@@ -1126,6 +1126,19 @@ pub fn append_entry(
                     true,
                     "append_entry",
                 )?);
+            } else {
+                // No write: the mark already covers the adopted id, so the section and the mark
+                // are on disk. They were put there by an earlier call whose commit failed, and
+                // that rollback took the row refresh with it, so the row may still hash the
+                // older bytes. Bring it up to the text this call just read, inside this
+                // transaction, so `doctor` does not report `row_behind_file` until a reindex.
+                // docs/issues/2026-11-14-adopted-append-entry-with-no-write-never-records-the-file-on-the-row.md
+                crate::librarian::catalog::dual_write::record_written_file(
+                    &tx,
+                    artifact_id,
+                    path,
+                    doc,
+                )?;
             }
             // `snapshot_missing` was derived from a body read taken BEFORE this write, so
             // it still lists the id whose row was just added. Reporting it would ask the
@@ -6156,9 +6169,41 @@ mod tests {
         );
         assert_eq!(params_ids(&cat, "art1"), vec!["F-1"]);
     }
+
     // mutation: skip the adoption lookup on the params path → F-2, two sections.
     // mutation: drop `&& !adopted` from the `warning` filter → the `warning.is_none()` assertion
     // red.
+
+    /// The no-write adoption: the committed mark already holds the adopted id, so the retry writes
+    /// no file. The earlier failed call left the section on disk and its row refresh rolled back, so
+    /// the row still hashes the older bytes. The retry must bring the row up to the file, or
+    /// `doctor` reports `row_behind_file` until a `reindex`.
+    #[test]
+    fn a_params_adoption_that_writes_nothing_still_brings_the_row_up_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let md = orphan_fixture(dir.path(), &mut cat, Some(1));
+        // LOAD-BEARING: `abc` is no file's sha256 and `1` no real mtime.
+        cat.conn
+            .execute(
+                "UPDATE artifact SET file_sha256 = 'abc', file_mtime = 1 WHERE id = 'art1'",
+                [],
+            )
+            .unwrap();
+        let before = std::fs::read_to_string(&md).unwrap();
+
+        let out = append_first(&mut cat, &pending("first"));
+
+        assert_eq!((out.id.as_str(), out.adopted), ("F-1", true));
+        assert_eq!(
+            std::fs::read_to_string(&md).unwrap(),
+            before,
+            "control: this is the branch that writes no file"
+        );
+        assert_row_describes_file(&cat, "art1", &md, "a no-write adoption");
+    }
+    // mutation: drop the `else` that records the row in the no-write adoption → the row keeps
+    // the older hash and `assert_row_describes_file` is red.
 
     // ---- the params path writes the entry into the markdown ----------------------------------
     //
