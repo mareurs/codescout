@@ -1,16 +1,17 @@
 ---
 id: '78082c94e2a56ac6'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: an adopted append_entry call that writes nothing never records the file on the artifact row'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-14
 severity: low
-unverified: 'Read from the code, not reproduced. Not established: that a failed commit can leave the section on disk with the row behind it in practice (the commit path restores the file when it still holds the written bytes), nor what doctor reports after the adopting call. No test pins the row hash on the adopted no-write branch.'
+unverified: STANDING A failed commit that leaves the section on disk with the row behind it was built by hand in the fixture, not produced in practice. What doctor reports after the adopting call was not run.
 ---
 
 # BUG: an adopted append_entry call that writes nothing never records the file on the artifact row
@@ -47,16 +48,33 @@ experiments at fe5370c2f.
 None. Found by the Plan C1 whole-branch review (N-1), read from the code.
 
 ## Fix
-Not started. Options: call `record_written_file` with the file's current text in the no-write branch (the text is `section_doc`), or refresh the row from the file after the commit. Add a test that adopts with the mark already covering the id and asserts `file_sha256` equals the file hash.
+
+In `append_entry` (`src/librarian/catalog/augmentation.rs`), the adopted branch that writes no file now has an `else` that calls `record_written_file(&tx, artifact_id, path, doc)` with the text the call already read, inside the open transaction. This is the first option of the earlier text. If the row was already current, the call stores the same hash again.
+
+The prose allocator, `allocate_entry_id_with_cites`, had the same gap: its `written = None` branch (an adopted section whose mark already covers it) also skipped the row refresh. It now calls `record_written_file` too, in the change below.
+
+## Fix provenance
+
+- **SHA:** `93e451271` (`experiments`)
+- **patch-id:** `2e9248ef0e9f88ec72d91e33baffa4528be0e990`
+- **SHA:** `d7b65abc7` (`experiments`, the prose no-write adoption)
+- **patch-id:** `60ff0c8080287f1c4ea6c11b49053d3b14482af4`
+
+## Fix provenance
+
+- **SHA:** `93e451271` (`experiments`)
+- **patch-id:** `2e9248ef0e9f88ec72d91e33baffa4528be0e990`
 
 ## Tests added
-None.
+
+`a_params_adoption_that_writes_nothing_still_brings_the_row_up_to_the_file` in `src/librarian/catalog/augmentation.rs`. It makes the row stale (`file_sha256 = 'abc'`, `file_mtime = 1`), runs the adopting retry, checks that the file is unchanged, and calls `assert_row_describes_file`. Measured 2026-11-16: before the fix it failed with the row still at `abc`; after it, it passes, and so do the 534 `librarian::catalog` and 139 `librarian::tools::append_entry` tests. Clippy with `-D warnings` is clean. The state after a real failed commit was built by hand in the fixture, not produced by a failing commit.
 
 ## Workarounds
 `librarian(action="reindex")` refreshes the row.
 
 ## Resume
-Open. Not started.
+
+Fixed by `93e451271`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 - `src/librarian/catalog/augmentation.rs` (`append_entry`, line 1114)
