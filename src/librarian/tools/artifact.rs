@@ -489,7 +489,7 @@ impl Tool for Artifact {
                 "cites": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "append_entry: citations (16-hex id, `<slug>:<local>`, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; refs into another repository need its committed name. Not from a worktree."
+                    "description": "append_entry: citations (16-hex id, `<slug>:<local>`, or unique rel_path), each written into the entry as grammar text and recorded as an edge. Unresolvable, ambiguous or shared-key refs abort the call; refs into another repository need its committed name. From a worktree session, a call on a main ledger is refused like any append_entry id allocation: repeat it with the main row's id and `workspace=<main root>`."
                 },
                 "anchor_heading": {
                     "type": "string",

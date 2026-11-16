@@ -95,8 +95,7 @@ than drift.
 
 ### From the main checkout only
 
-`append_entry` refuses id allocation on a main ledger from a worktree session (a ledger born in the worktree has no main twin and is not refused), on the same grounds it
-refuses `cites`. An entry id is ledger-wide state and must key to the main tracker; left
+`append_entry` refuses id allocation on a main ledger from a worktree session (a ledger born in the worktree has no main twin and is not refused). A call with `cites` allocates an id like any other, so it meets the same refusal and has no rule of its own. An entry id is ledger-wide state and must key to the main tracker; left
 unguarded, the worktree's shadow row is a different `artifact_id`, so both trees issue the
 same number — and nothing repairs it at merge, because no tool renumbers an entry in both
 the params and the markdown. The refusal's hint names the route: repeat the call with the
@@ -134,7 +133,7 @@ writes the section (`title`, `body` and `anchor_heading` together): the citation
 the section as a `**Cites:**` line and as the same edges. Without a section there is no
 text to carry them, so the call is refused with nothing reserved.
 
-Not supported from a worktree checkout.
+From a worktree session, `cites` on a main ledger is refused with the id-allocation refusal described under [From the main checkout only](#from-the-main-checkout-only). On a ledger born in the worktree that refusal does not apply.
 
 ## Reading them back
 
