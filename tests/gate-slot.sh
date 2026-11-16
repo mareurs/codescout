@@ -122,7 +122,7 @@ run_gate() {
     scrub_ram_env
     ( echo "$BASHPID" > "$WORK/gatepid-$tag"; cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" \
         -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u CODEX_THREAD_ID -u CODESCOUT_CONTEXT_FILE \
-        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off CODESCOUT_GATE_TMP_PREFLIGHT=off \
         GATE_TEST_TAG="$tag" GATE_TEST_WORK="$WORK" "$@" bash "$GATE" "${mode[@]}" ) \
         > "$WORK/out-$tag" 2>&1
 }
@@ -156,8 +156,8 @@ hold_lock() {
 echo "A. an empty pool leases slot-0 for the whole run"
 run_gate a sid-a
 eq "first run leases slot-0" "$(first_seen a)" "$POOL/slot-0"
-eq "the stub was reached once per cargo command" "$(wc -l < "$WORK/seen-a" | tr -d ' ')" "5"
-eq "all five cargo commands share ONE target dir" "$(sort -u "$WORK/seen-a" | wc -l | tr -d ' ')" "1"
+eq "the stub was reached once per cargo command" "$(wc -l < "$WORK/seen-a" | tr -d ' ')" "6"
+eq "all six cargo commands share ONE target dir" "$(sort -u "$WORK/seen-a" | wc -l | tr -d ' ')" "1"
 # The remedy for bug 097aa5ca2222a91d has to sit where the path appears, or the path
 # stays the invitation.
 eq "the printed path names the leased way to reuse it" "$(grep -c 'scripts/with-slot.sh' "$WORK/out-a")" "1"
@@ -239,6 +239,25 @@ eq "the gate exits 2" "$NX_RC" "2"
 eq "and names the install command" "$(grep -c 'cargo install cargo-nextest --locked' "$WORK/out-nx")" "1"
 eq "no cargo lane ran" "$([ -e "$WORK/seen-nx" ] && echo ran || echo none)" "none"
 eq "and the pool holds nothing, so no lease was taken" "$(find "$POOL" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+echo "F3. a .git above the tests' temp dir stops the gate before any lane, in one line naming it"
+# run_gate turns the preflight off, because this suite's own temp dir may lie below a stray marker on a machine
+# that has the hazard (bug 3c5fa35d9d2754a7). The cases here turn it back on, with a TMPDIR whose parent holds
+# the marker, and the opt-out is shown to let the same TMPDIR through.
+POOL="$WORK/pool-pf"
+mkdir -p "$WORK/polluted/.git" "$WORK/polluted/tmp"
+POLLUTED="$(cd "$WORK/polluted" && pwd -P)"
+run_gate pf sid-pf CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$WORK/polluted/tmp"; PF_RC=$?
+eq "the gate exits 2" "$PF_RC" "2"
+eq "it names the directory that holds the marker" "$(grep -c -F "$POLLUTED holds a .git or .jj" "$WORK/out-pf")" "1"
+eq "and says which bug it is" "$(grep -c '3c5fa35d9d2754a7' "$WORK/out-pf")" "1"
+eq "no cargo lane ran" "$([ -e "$WORK/seen-pf" ] && echo ran || echo none)" "none"
+mkdir -p "$WORK/polluted-jj/.jj" "$WORK/polluted-jj/tmp"
+run_gate pj sid-pj CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$WORK/polluted-jj/tmp"; PJ_RC=$?
+eq "a .jj marker stops it the same way" "$PJ_RC" "2"
+run_gate po sid-po CODESCOUT_GATE_TMP_PREFLIGHT=off TMPDIR="$WORK/polluted/tmp"; PO_RC=$?
+eq "with the preflight off the same TMPDIR runs the lanes" "$PO_RC" "0"
+eq "and a cargo lane was reached" "$([ -e "$WORK/seen-po" ] && echo ran || echo none)" "ran"
 
 echo "G. a slot grown past the ceiling is emptied under its lock before the lanes run"
 POOL="$WORK/pool-g"; fill "$POOL/slot-0/stale"

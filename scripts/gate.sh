@@ -176,8 +176,14 @@ echo
 # get it: clippy, the doctest steps and the Python lane were not measured. It is used only when the base is a
 # tmpfs with CODESCOUT_GATE_TMPFS_MIN_MB free (default 1024); CODESCOUT_GATE_TMPFS_BASE moves the base, and
 # `off` or an empty value switches it off.
+#
+# The default base is /dev/shm, not /tmp: its ancestors are /dev and /. An empty `.git` directory appeared in
+# /tmp (and in ~/.cache/cc-tmp) from a creator nobody has found, and with it above the temp dir about 50 tests
+# fail, because each expects no repository above its own temp dir (bug 3c5fa35d9d2754a7, recurrences on
+# 2026-11-16). On the machine where it happened, no marker was ever seen in /dev/shm; that is an observation,
+# not a guarantee, which is why the preflight below also looks.
 GATE_TMP=""
-gate_tmp_base="${CODESCOUT_GATE_TMPFS_BASE-/tmp}"
+gate_tmp_base="${CODESCOUT_GATE_TMPFS_BASE-/dev/shm}"
 gate_tmp_min="${CODESCOUT_GATE_TMPFS_MIN_MB:-1024}"
 if [ -n "$gate_tmp_base" ] && [ "$gate_tmp_base" != off ] && [ -d "$gate_tmp_base" ] \
         && [[ "$gate_tmp_min" =~ ^[0-9]{1,12}$ ]] \
@@ -194,6 +200,26 @@ GATE_TMP_ENV=()
 if [ -n "$GATE_TMP" ]; then
     GATE_TMP_ENV=(env "TMPDIR=$GATE_TMP")
     echo "gate.sh: test temp files in $GATE_TMP (tmpfs), removed when the gate exits"
+fi
+
+# A `.git` or `.jj` at or above the directory the tests make their temp dirs in turns every "no repository
+# above me" test red, and only three grep tests say why, minutes into a lane (bug 3c5fa35d9d2754a7: about 50
+# tests red on 2026-11-16 from an empty `.git` in /tmp). Look before any lane starts, and say it in one line.
+# CODESCOUT_GATE_TMP_PREFLIGHT=off skips the look (tests/gate-slot.sh drives this script from a temp dir of
+# its own, which may lie below such a marker on a machine that has the hazard).
+if [ "${CODESCOUT_GATE_TMP_PREFLIGHT:-on}" != off ]; then
+    gate_tmp_root="${GATE_TMP:-${TMPDIR:-/tmp}}"
+    gate_marker_dir=""
+    gate_d=$(cd "$gate_tmp_root" 2>/dev/null && pwd -P) || gate_d=""
+    while [ -n "$gate_d" ]; do
+        if [ -e "$gate_d/.git" ] || [ -e "$gate_d/.jj" ]; then gate_marker_dir="$gate_d"; break; fi
+        [ "$gate_d" = / ] && break
+        gate_d=$(dirname -- "$gate_d")
+    done
+    if [ -n "$gate_marker_dir" ]; then
+        echo "gate.sh: refusing to start: $gate_marker_dir holds a .git or .jj, and the tests' temp dir ($gate_tmp_root) lies below it, so every test that expects no repository above its temp dir would fail (bug 3c5fa35d9d2754a7). Remove the marker (rmdir refuses a non-empty directory), or set CODESCOUT_GATE_TMPFS_BASE to a tmpfs directory with none above it." >&2
+        exit 2
+    fi
 fi
 
 # The light Python lane needs neither the leased target dir nor a built binary (tests/test_python_runner.py
