@@ -342,7 +342,7 @@ async fn export_run(
         .old_db
         .parent()
         .ok_or_else(|| anyhow!("the old catalog has no directory to keep the report in"))?;
-    let (md_path, json_path) = report_paths(dir, &loaded.plan.repo_name, &loaded.plan.commit);
+    let (md_path, json_path) = claim_report_paths(dir, &loaded.plan.repo_name, &loaded.plan.commit);
     let name_of = |p: &Path| {
         p.file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -647,11 +647,20 @@ fn build_run(
     Ok(Outcome { code: 0, stdout })
 }
 
-/// The first of `cutover-report-<name>-<commit12>.md`, `…-2.md`, `…-3.md`, … in `dir` that does
-/// not exist, with its `.json` twin: a report is never overwritten (D-R17). Only the name and the
-/// first 12 characters of `commit` are used, and every character of the repository name that is
-/// not a letter, a digit, `-`, `_` or `.` becomes `_`, so the result is always a file in `dir`.
-pub(crate) fn report_paths(dir: &Path, repo_name: &str, commit: &str) -> (PathBuf, PathBuf) {
+/// Claim the first of `cutover-report-<name>-<commit12>.md`, `…-2.md`, `…-3.md`, … in `dir` whose
+/// `.md` and `.json` names are both free, and return both paths: a report is never overwritten
+/// (D-R17). Only the name and the first 12 characters of `commit` are used, and every character of
+/// the repository name that is not a letter, a digit, `-`, `_` or `.` becomes `_`, so the result is
+/// always a file in `dir`.
+///
+/// **The claim is an exclusive create, not a check.** Each name is made with `create_new`, so two
+/// exports that run together (for example from two worktrees of one repository) cannot take the same
+/// name: the second sees `AlreadyExists` and tries the next number. The claimed files are empty; the
+/// caller writes the report into them. If the `.json` name is taken after the `.md` name was made,
+/// the `.md` file this call made is removed and the next number is tried. An error other than
+/// `AlreadyExists` (a read-only directory, say) claims nothing and returns the names unclaimed, so
+/// the caller's own write reports the failure, as before.
+pub(crate) fn claim_report_paths(dir: &Path, repo_name: &str, commit: &str) -> (PathBuf, PathBuf) {
     let name: String = repo_name
         .chars()
         .map(|c| {
@@ -669,6 +678,13 @@ pub(crate) fn report_paths(dir: &Path, repo_name: &str, commit: &str) -> (PathBu
     };
     let commit12: String = commit.chars().take(12).collect();
     let stem = format!("cutover-report-{name}-{commit12}");
+    let claim = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map(drop)
+    };
     let mut n = 1u32;
     loop {
         let numbered = if n == 1 {
@@ -678,8 +694,18 @@ pub(crate) fn report_paths(dir: &Path, repo_name: &str, commit: &str) -> (PathBu
         };
         let md = dir.join(format!("{numbered}.md"));
         let json = dir.join(format!("{numbered}.json"));
-        if std::fs::symlink_metadata(&md).is_err() && std::fs::symlink_metadata(&json).is_err() {
-            return (md, json);
+        match claim(&md) {
+            Ok(()) => match claim(&json) {
+                Ok(()) => return (md, json),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&md);
+                    if e.kind() != std::io::ErrorKind::AlreadyExists {
+                        return (md, json);
+                    }
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return (md, json),
         }
         n += 1;
     }
@@ -1428,19 +1454,21 @@ mod tests {
 
     // mutation: skip the `.json` twin in the existence test; skip the `-<n>` loop; leave the name
     // unsanitised.
+    // mutation: skip the `.json` twin in the existence test; skip the `-<n>` loop; leave the name
+    // unsanitised; claim with a check instead of `create_new`.
     #[test]
     fn report_paths_picks_the_first_free_name_and_keeps_the_name_a_file_name() {
         let dir = tempfile::tempdir().unwrap();
         let commit = "0123456789abcdef0123456789abcdef01234567";
-        let (md, json) = report_paths(dir.path(), "proj", commit);
+        let (md, json) = claim_report_paths(dir.path(), "proj", commit);
         assert_eq!(md, dir.path().join("cutover-report-proj-0123456789ab.md"));
         assert_eq!(
             json,
             dir.path().join("cutover-report-proj-0123456789ab.json")
         );
 
-        std::fs::write(&md, b"x").unwrap();
-        let (md, json) = report_paths(dir.path(), "proj", commit);
+        // The first pair is claimed, so the next claim takes the next number without any write.
+        let (md, json) = claim_report_paths(dir.path(), "proj", commit);
         assert_eq!(md, dir.path().join("cutover-report-proj-0123456789ab-2.md"));
         assert_eq!(
             json,
@@ -1448,11 +1476,21 @@ mod tests {
         );
 
         // A lone `.json` twin takes the name too.
-        std::fs::write(&json, b"x").unwrap();
-        let (md, _) = report_paths(dir.path(), "proj", commit);
-        assert_eq!(md, dir.path().join("cutover-report-proj-0123456789ab-3.md"));
+        std::fs::write(
+            dir.path().join("cutover-report-proj-0123456789ab-3.json"),
+            b"x",
+        )
+        .unwrap();
+        let (md, _) = claim_report_paths(dir.path(), "proj", commit);
+        assert_eq!(md, dir.path().join("cutover-report-proj-0123456789ab-4.md"));
+        assert!(
+            !dir.path()
+                .join("cutover-report-proj-0123456789ab-3.md")
+                .exists(),
+            "the `.md` made for a taken `.json` name must be removed again"
+        );
 
-        let (md, json) = report_paths(dir.path(), "a/b c..", commit);
+        let (md, json) = claim_report_paths(dir.path(), "a/b c..", commit);
         assert_eq!(md.parent(), Some(dir.path()), "no path separator survives");
         assert_eq!(json.parent(), Some(dir.path()));
         assert!(
@@ -1462,6 +1500,38 @@ mod tests {
                 .starts_with("cutover-report-a_b_c"),
             "{md:?}"
         );
+    }
+
+    /// Two exports of one commit that run together, for example from two worktrees, must not take
+    /// one name. The check-then-write order let both see the name free; a claim by `create_new`
+    /// gives the second caller the next number, and both claimed files exist and are empty.
+    #[test]
+    fn two_claims_of_one_commit_never_share_a_report_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let first = claim_report_paths(dir.path(), "proj", commit);
+        let second = claim_report_paths(dir.path(), "proj", commit);
+        assert_ne!(first.0, second.0, "one `.md` name was handed out twice");
+        assert_ne!(first.1, second.1, "one `.json` name was handed out twice");
+        for path in [&first.0, &first.1, &second.0, &second.1] {
+            assert_eq!(
+                std::fs::metadata(path).unwrap().len(),
+                0,
+                "{path:?} is claimed and empty"
+            );
+        }
+    }
+
+    /// A claim that cannot be made for a reason other than a taken name (here, no such directory)
+    /// claims nothing and returns names, so the caller's own write reports the failure.
+    #[test]
+    fn a_claim_that_fails_for_another_reason_still_returns_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-such-dir");
+        let (md, json) = claim_report_paths(&missing, "proj", "0123456789abcdef");
+        assert_eq!(md.parent(), Some(missing.as_path()));
+        assert_eq!(json.parent(), Some(missing.as_path()));
+        assert!(!md.exists() && !json.exists());
     }
     // ---- cutover build ----
 
