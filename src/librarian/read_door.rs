@@ -279,10 +279,7 @@ impl ReadDoor {
                 if climbs || !real.starts_with(&root_real) {
                     // The repository root is named; the resolved location outside it is not (it would
                     // tell the caller that the target exists, and where).
-                    return Some(format!(
-                        "it resolves outside the repository root `{}`",
-                        root_real.display()
-                    ));
+                    return Some("it resolves outside the repository root".to_string());
                 }
             }
             None => {

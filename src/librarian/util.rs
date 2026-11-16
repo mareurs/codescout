@@ -71,16 +71,15 @@ pub(crate) fn refuse_write_through_symlink(path: &std::path::Path) -> anyhow::Re
     if !meta.file_type().is_symlink() {
         return Ok(());
     }
-    let target = std::fs::read_link(path)
-        .map(|t| t.display().to_string())
-        .unwrap_or_else(|_| "<unreadable>".to_string());
+    let label = crate::librarian::catalog::dual_write::document_label(path);
     Err(
         crate::librarian::tools::LibrarianRecoverableError::with_hint(
+            // The document by its label, and not where the link points: a link target is an
+            // absolute path, and a refusal never names one.
             format!(
-            "refusing to write `{}`: it is a symbolic link (-> `{target}`), so the write would \
-             modify a file the link points at rather than this path",
-            path.display()
-        ),
+                "refusing to write {label}: it is a symbolic link, so the write would modify a \
+                 file the link points at rather than this path"
+            ),
             "Nothing was written. A symbolic link is never written through, so the librarian \
          refuses to write this path (it can still move or delete a catalogued link itself). If the link points at a file inside this repository, change that file \
          under its own id; if it points outside, edit the target directly with your file tools, \
@@ -416,10 +415,8 @@ pub(crate) fn refuse_path_outside_root(
         return Err(
             crate::librarian::tools::LibrarianRecoverableError::with_hint(
                 format!(
-                    "refusing to {verb} `{}`: it resolves to `{}`, outside the repository root `{}`",
-                    path.display(),
-                    resolved.display(),
-                    root_resolved.display()
+                    "refusing to {verb} {}: it resolves outside the repository root",
+                    crate::librarian::catalog::dual_write::document_label(path)
                 ),
                 "Nothing was changed. The path passes through a symbolic link, or a `..` that \
                  could not be resolved, that leaves the repository root. Use a path that stays \
@@ -1054,6 +1051,44 @@ mod tests {
             .file_type()
             .is_symlink());
         assert_eq!(staging_files(dir.path()), Vec::<String>::new());
+    }
+
+    /// A refusal names the document by its label and never by an absolute path, a link target or the
+    /// repository root: each of those tells the caller where something is on the machine. The two
+    /// write-door refusals and the read-door verdict are asked about with paths whose parts are all
+    /// distinct, so a leak of any one of them shows. Mutation: restore the `{target}` in the symlink
+    /// refusal, or the `{}` of the resolved path or the root in the outside-root one.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_never_names_a_path_a_link_target_or_the_root() {
+        let repo = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let secret = elsewhere.path().join("secret-target.md");
+        std::fs::write(&secret, "x").unwrap();
+        let link = repo.path().join("doc.md");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let esc = repo.path().join("esc");
+        std::os::unix::fs::symlink(elsewhere.path(), &esc).unwrap();
+
+        let leaf = refuse_write_through_symlink(&link).unwrap_err().to_string();
+        let outside = refuse_path_outside_root(&esc.join("x.md"), repo.path(), "write")
+            .unwrap_err()
+            .to_string();
+
+        for (what, text) in [("symlink", &leaf), ("outside root", &outside)] {
+            for part in [
+                repo.path().to_str().unwrap(),
+                elsewhere.path().to_str().unwrap(),
+                "secret-target",
+            ] {
+                assert!(
+                    !text.contains(part),
+                    "the {what} refusal names `{part}`: {text}"
+                );
+            }
+        }
+        assert!(leaf.contains("doc.md"), "the document is named: {leaf}");
+        assert!(outside.contains("x.md"), "the document is named: {outside}");
     }
 
     #[cfg(unix)]

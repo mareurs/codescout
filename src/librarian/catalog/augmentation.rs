@@ -941,9 +941,18 @@ pub fn append_entry(
                 .map_err(|e| match e {
                     crate::librarian::read_door::ReadError::Refused(r) => r,
                     crate::librarian::read_door::ReadError::Io(e) => {
+                        // The document by its label and the underlying error without the path:
+                        // a refusal never names an absolute path.
+                        let p = std::path::Path::new(path);
+                        let label = crate::librarian::catalog::dual_write::document_label(p);
                         LibrarianRecoverableError::new(format!(
-                            "append_entry: cannot read `{path}` to write the section: {e} — no id was \
-                             allocated and nothing was written"
+                            "append_entry: cannot read {label} to write the section: {} — no id \
+                             was allocated and nothing was written",
+                            crate::librarian::catalog::dual_write::without_path(
+                                &e.to_string(),
+                                p,
+                                &label
+                            )
                         ))
                     }
                 })?,
@@ -1866,14 +1875,22 @@ pub fn allocate_entry_id_with_cites(
             "allocate_entry_id: unknown artifact `{artifact_id}`"
         )));
     };
+    // The document as a refusal may name it: its label, never the absolute path.
+    let label =
+        crate::librarian::catalog::dual_write::document_label(std::path::Path::new(&abs_path));
     let doc = crate::librarian::read_door::ReadDoor::new(roots.clone())
         .text_for_write(std::path::Path::new(&abs_path))
         .map_err(|e| match e {
             crate::librarian::read_door::ReadError::Refused(r) => r,
             crate::librarian::read_door::ReadError::Io(e) => {
                 LibrarianRecoverableError::new(format!(
-                    "allocate_entry_id: cannot read `{abs_path}`: {e} — the ledger's own body is \
-                 where the id maximum is derived from"
+                    "allocate_entry_id: cannot read {label}: {} — the ledger's own body is \
+                 where the id maximum is derived from",
+                    crate::librarian::catalog::dual_write::without_path(
+                        &e.to_string(),
+                        std::path::Path::new(&abs_path),
+                        &label
+                    )
                 ))
             }
         })?;
@@ -1890,7 +1907,7 @@ pub fn allocate_entry_id_with_cites(
 
     if declared.is_empty() {
         return Err(LibrarianRecoverableError::with_hint(
-            format!("allocate_entry_id: `{abs_path}` does not declare an entry_prefix"),
+            format!("allocate_entry_id: {label} does not declare an entry_prefix"),
             format!(
                 "A ledger declares its id namespace in FRONTMATTER, so the declaration is \
                  committed and survives a fresh clone: doc(action=\"update\", id=\"{artifact_id}\", \
@@ -1903,7 +1920,7 @@ pub fn allocate_entry_id_with_cites(
         return Err(LibrarianRecoverableError::with_hint(
             format!("allocate_entry_id: `{id_prefix}` is not declared by this ledger"),
             format!(
-                "`{abs_path}` declares `{ENTRY_PREFIX_KEY}: {}` — pass one of those, or add \
+                "{label} declares `{ENTRY_PREFIX_KEY}: {}` — pass one of those, or add \
                  `{id_prefix}` to the list.",
                 declared.join(", ")
             ),
@@ -2375,9 +2392,12 @@ fn resync_snapshot_row(
     // `write_catalogued_file` refuses a link, inside the caller's transaction.
     crate::librarian::util::write_catalogued_file(roots, std::path::Path::new(&abs_path), &text)
         .map_err(|e| {
+            let p = std::path::Path::new(&abs_path);
+            let label = crate::librarian::catalog::dual_write::document_label(p);
             LibrarianRecoverableError::new(format!(
                 "update_entry: `{entry_id}` was patched, but writing the snapshot row to \
-                 {abs_path} failed: {e:#} — the params change was rolled back"
+                 {label} failed: {} — the params change was rolled back",
+                crate::librarian::catalog::dual_write::without_path(&format!("{e:#}"), p, &label)
             ))
         })?;
     record_written_file(tx, artifact_id, &abs_path, &text)?;
@@ -7287,8 +7307,42 @@ mod tests {
         );
         assert_row_describes_file(&cat, "art1", &md, "a no-write prose adoption");
     }
+
     // mutation: drop the `record_written_file` call in the no-write prose adoption → the row keeps
     // the older hash and `assert_row_describes_file` is red.
+
+    /// The refusals of the prose allocator name the ledger by its label, never by its absolute path.
+    /// Mutation: put `{abs_path}` back into either text.
+    #[test]
+    fn the_allocators_refusals_never_name_an_absolute_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let (md, _) = ledger_fixture(dir.path(), &mut cat);
+        let root = dir.path().to_str().unwrap().to_owned();
+
+        // No declaration at all.
+        std::fs::write(&md, "---\nkind: tracker\n---\n\n# Ledger\n").unwrap();
+        let undeclared = allocate_entry_id(&mut cat, "art1", "F", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            undeclared.contains("does not declare an entry_prefix"),
+            "{undeclared}"
+        );
+        assert!(!undeclared.contains(&root), "{undeclared}");
+
+        // A declaration that does not hold the prefix asked for.
+        std::fs::write(
+            &md,
+            "---\nkind: tracker\nentry_prefix: F\n---\n\n# Ledger\n",
+        )
+        .unwrap();
+        let other = allocate_entry_id(&mut cat, "art1", "Z", None)
+            .unwrap_err()
+            .to_string();
+        assert!(other.contains("declares `entry_prefix: F`"), "{other}");
+        assert!(!other.contains(&root), "{other}");
+    }
 
     // mutation: skip the adoption lookup on the prose path → F-2.
 
