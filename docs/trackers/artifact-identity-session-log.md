@@ -9,8 +9,8 @@ topic: artifact identity refactor
 entry_prefix:
 - F
 - W
-entry_high_water_F: 30
-entry_high_water_W: 13
+entry_high_water_F: 33
+entry_high_water_W: 14
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
 
@@ -130,6 +130,9 @@ entry_high_water_W: 13
 | F-28 | 2026-11-14 | med | plan-prose | mitigated | **Plan D's citation rewrite can write the wrong bytes or guess** — lowercase-only qualifier regex vs its own `My_Notes:F-2` test; merged Text runs across escapes; tokens inside URLs; history maps a deleted file's id by key equality |
 | F-29 | 2026-11-14 | low | plan-prose | mitigated | **Plan D: nine smaller drifts between its text and the code** — a byte-for-byte stamp test vs `frontmatter::write`; fence length; a refusal with no command; two dry runs reading two catalogs; no side-file re-check; report overwritten |
 | F-30 | 2026-11-14 | high | review-gap | fixed-verified | **Plan D Task 1: the side-file refusal misses a symlinked catalog path, so an immutable open reads stale rows silently** — SQLite keeps `-wal` beside the symlink target; measured 0 rows read vs 1 held |
+| F-31 | 2026-11-16 | high | architectural | open | **Cutover dry run on the live catalog: 419 of 541 params entries, 35 of 38 observations and 4589 citations cannot move** — frozen files (code names the path), 54 key collisions, 1050 ambiguous citations; research doc `9128c351f4a8bc46` |
+| F-32 | 2026-11-16 | low | self-friction | mitigated | **Removed four worktrees with a bare `git worktree remove` although RELEASE.md names `scripts/worktree-remove.sh`** — one rust-analyzer mux tree kept a deleted directory for 12 minutes; no data lost |
+| F-33 | 2026-11-16 | low | self-friction | fixed-verified | **A gate red in the lean lane was first blamed on the shell's embedder variables; an unset run and the plain tip showed the fixture needs `remote-embed`** — the merge added no failure; fixed by the peer in `0e53e96ab` |
 
 ## Wins Index
 
@@ -148,6 +151,7 @@ entry_high_water_W: 13
 | W-11 | 2026-11-14 | med | independent review of a plan: read every named test and caller | a probe that turns the read-door source gate red after the Task 1 commit; a test predicted green that is red | validated |
 | W-12 | 2026-11-14 | high | independent review of a plan: read each fill and eviction rule against the path that reaches it | a cache that starts empty and evicts stable content at 90 days while every test passes; a guard rustfmt breaks | validated |
 | W-13 | 2026-11-14 | high | independent review of a plan: test the riskiest claim with a scratch experiment and each rule against the real file list | an immutable open that reads stale data without the side-file refusal; renames of `include_str!` targets and harness-named files | validated |
+| W-14 | 2026-11-16 | high | land a branch on a shared checkout by building the merge in a scratch worktree, gating that commit, then `--ff-only` | a merge commit that carries another session's six staged files | validated |
 
 ---
 
@@ -1326,6 +1330,54 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 **Status:** fixed-verified — fixed in D task 1 fix round 1 (`b77e49679`, on `integration/identity-lifecycle-20261114`; the scoped Opus re-review found it addressed). Verified 2026-11-16: `open_old` in `src/cli/derive_shadow.rs` canonicalizes the path before the side-file check and the URL. Reaches `experiments` with the next integration merge.
 
 **Also seen in the same review:** the refusal's remedy (`sqlite3 <file> 'PRAGMA wal_checkpoint(TRUNCATE)'`) leaves a zero-length `-journal` in place (measured: WAL and rollback databases both keep `c.db-journal`), so a leftover empty journal refuses forever.
+
+## F-31 — Cutover dry run on the live catalog: 419 of 541 params entries, 35 of 38 observations and 4589 citations cannot move
+
+**Valid:** dated 2026-11-16
+
+**Observed:** `codescout cutover plan` was run on a consistent copy of the live old catalog (540 MB), at `HEAD` `0e53e96ab`, in 19 s, and wrote nothing (measurement and method: research doc `9128c351f4a8bc46`). Of 541 params entries, 0 moved, 122 were skipped and **419 are unrecoverable**, every one "frozen: code names its path". Also unrecoverable: 24 of 85 params outside entries, 35 of 38 observations (20 "document not in HEAD", 15 frozen), 41 events, 21 of 41 augmentation shapes, 5 of 10 manual links, 67 of 71 renames (54 "key collision", 13 frozen) and 4589 citations (1050 "ambiguous"). Moved: 15 shapes, 5 links, 4 renames, 2004 citations.
+
+**Cost:** a cutover window run today would leave most of the facts that only the old catalog holds without a committed home. The old catalog retires after E8 (ruling Q6), so those facts would be lost. This is the largest known blocker before the window.
+
+**Fix:** open. The operator must decide, per class, to unfreeze (change the code that names the path, or extend `.codescout/key-space.toml`) or to accept the loss. Not read or tested yet: the manual section "Frozen files" and the report section "Rows with no committed home" (a per-document list). Rerun the dry run on a fresh copy before any real window.
+
+**Status:** open
+
+## F-32 — Removed four worktrees with a bare git worktree remove although RELEASE.md names scripts/worktree-remove.sh
+
+**Valid:** dated 2026-11-16
+
+**Observed:** On 2026-11-16 I removed three worktrees (Plan D, E1, E2) and one scratch worktree with a bare `git worktree remove`. `docs/RELEASE.md` (line 15) and `docs/conventions/removing-a-worktree.md` say to use `scripts/worktree-remove.sh`, because a bare removal can leave a `rust-analyzer` mux and its `cargo check` child holding the deleted directory. I found the rule only later, while reading RELEASE.md for the merge procedure. Checked afterwards: all four directories were gone and git no longer listed them; no `<main>_<worktree>.db` delta database was left; one mux tree (a mux, `rust-analyzer` and two proc-macro helpers, pids 2345980, 2346052, 2346546, 2346553) from my scratch worktree still ran, and I stopped it with SIGTERM.
+
+**Cost:** no data lost and no directory left behind. The mux held a deleted working directory for about 12 minutes. The next removals (the merge scratch worktree and the push-gate worktree) used the script and had no holders.
+
+**Fix:** none by mechanism: nothing blocks a bare `git worktree remove`. The rule stays in RELEASE.md. Before removing any worktree, read that line and run the script.
+
+**Status:** mitigated
+
+## F-33 — A gate red in the lean lane was first blamed on the shell's embedder variables; an unset run and the plain tip showed the fixture needs remote-embed
+
+**Valid:** dated 2026-11-16
+
+**Observed:** The first gate on the merge candidate of `experiments` and integration was red in the LEAN lane (`--no-default-features`) on three `worktree_store_tests` of the peer commit `5d356cbe1` (#34). The failure text said "an embedder url is configured, but this build has no HTTP embed transport", and my shell sets seven `CODESCOUT_EMBED*` variables. I reported the variables as my working explanation and marked it unproven. A run of the same three tests with all seven unset failed the same way, so the explanation was wrong. The real cause: the test fixture writes `[embeddings] url = "http://127.0.0.1:9/v1"` into its own `project.toml`, so it needs the HTTP transport that the lean build lacks. The check that fixed the question was the plain `experiments` tip (no integration code): the same three tests fail there too, so the merge added no failure.
+
+**Cost:** one wrong cause, corrected in the next report. No action rested on it. The peer fixed the lean lane in `0e53e96ab` (gate the module on `remote-embed`); my full gate on `afac1bb72` then passed every lane.
+
+**Fix:** none needed. The lesson: a hypothesis that fits the message (a configured URL, a build without a transport) is not evidence. Run the decisive pair (with and without the suspect, then the base tree) before the explanation goes into a report.
+
+**Status:** fixed-verified
+
+## W-14 — Land a branch on a shared checkout by a scratch-worktree merge, a gate on that commit, and --ff-only
+
+**Valid:** dated 2026-11-16
+
+**Observed:** To land integration on `experiments` without touching other sessions' files in the shared checkout, I built the merge commit in a scratch worktree on a temp branch (`git worktree add -b tmp/... <path> experiments`, then `git merge --no-ff integration/...`), ran `./scripts/gate.sh` on that exact commit (`7f801fddc`), and then ran `git merge --ff-only tmp/...` in the main checkout, re-reading the tip in the same command. Before and after, `git diff --cached --name-only` listed the same six staged paths of a peer and `git status` listed the same modified files. The fast-forward moved only the 29 changed files. Then the scratch worktree went through `scripts/worktree-remove.sh` and the temp branch with `git branch -d`.
+
+**Counterfactual:** a bare `git merge` in the main checkout would have been a non-fast-forward merge commit written from that checkout's index, which held six paths staged by a peer; the merge commit would have carried them under a message about something else (the sweep rule in `docs/RELEASE.md` § Concurrent-Work Rules). `--ff-only` also refuses, instead of merging, if `experiments` moved after the gate began.
+
+**Cost of the pattern:** one scratch worktree and one temp branch, and a second gate run (7.5 min) because `experiments` gained a docs commit after the first run.
+
+**Status:** validated
 
 ## Template for new entries
 
