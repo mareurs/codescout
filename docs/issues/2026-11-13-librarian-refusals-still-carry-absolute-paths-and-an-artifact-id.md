@@ -1,16 +1,17 @@
 ---
 id: '3f0dfd4524d7164f'
 kind: bug
-status: open
+status: mitigated
 title: Refusals and hints in the librarian write path still carry absolute paths and an artifact id
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-13
 severity: low
-unverified: Line numbers come from the Plan C1 branch at about 7846817b0 and were read by reviewers, not re-checked on experiments. The race-only sites were not triggered by a test.
+unverified: STANDING The sweep covered the sites of the older list that are still present; no search for other refusal sites was made, no grep gate exists, and the caller's own artifact id still appears in some hints.
 ---
 
 # BUG: Refusals and hints in the librarian write path still carry absolute paths and an artifact id
@@ -55,11 +56,26 @@ None.
 
 ## Fix
 
-Not made. Direction: map write-door and read-door refusals to fixed wording that names the document by `document_label`, and replace the remaining `{abs_path}` / `{path}` / `{artifact_id}` uses. The read door already refuses to name link targets for this reason (`read_door.rs` ~177-179, R2-9).
+Done 2026-11-16, for the absolute paths, link targets and repository roots (the sites of the earlier list that are still on `experiments`):
+
+- `refuse_write_through_symlink` and `refuse_path_outside_root` (`src/librarian/util.rs`) name the document by `document_label` and no longer name the link target, the resolved path or the root.
+- The read-door `verdict` (`src/librarian/read_door.rs`) says "it resolves outside the repository root" without the root.
+- In `src/librarian/catalog/augmentation.rs`, the read refusals of `append_entry` and `allocate_entry_id`, the two `allocate_entry_id` declaration refusals and the `update_entry` snapshot write refusal use the label, and pass the lower layer's error text through `without_path`.
+
+Not done:
+
+- The `{artifact_id}` in `has no augmentation`, `unknown artifact` and in the hint `doc(action="update", id="…")`. The id there is the one the caller sent, and the hint needs it to be actionable, so I left it. If the rule is meant to cover that too, the hint would need another way to name the document.
+- The grep gate over `src/librarian` refusal texts that the earlier text proposed. No gate exists, so a new `{abs_path}` can be added again.
+- A sweep of refusal sites outside the list (this session did not search for them).
+
+## Fix provenance
+
+- **SHA:** `af4a996d1` (`experiments`)
+- **patch-id:** `9794b2cc7a0cdf22297665c43f9b7ffbb6d12e9c`
 
 ## Tests added
 
-None.
+`a_refusal_never_names_a_path_a_link_target_or_the_root` (`src/librarian/util.rs`, Unix) and `the_allocators_refusals_never_name_an_absolute_path` (`src/librarian/catalog/augmentation.rs`). Measured 2026-11-16: with the old texts put back, both fail and print the path they found; with the fix they pass. The 7434 tests that match `librarian` or `tools::` pass and clippy with `-D warnings` is clean. No existing test asserted the old texts. The read-door verdict and the `append_entry` and `update_entry` texts have no test of their own.
 
 ## Workarounds
 
@@ -67,7 +83,7 @@ None needed; the leak is information only.
 
 ## Resume
 
-Do the sweep as one task in Plan D or E, with a grep gate over `src/librarian` refusal texts.
+Mitigated by `af4a996d1` on 2026-11-16. What stays open: a grep gate that stops a new path from entering a refusal, and the choice about the caller's own artifact id in hints (see Fix). Reopen or file a new bug when either matters.
 
 ## References
 
