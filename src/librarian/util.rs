@@ -1087,8 +1087,16 @@ mod tests {
                 );
             }
         }
-        assert!(leaf.contains("doc.md"), "the document is named: {leaf}");
-        assert!(outside.contains("x.md"), "the document is named: {outside}");
+        // The label is the file name, or `[[key]]` when the document lies in a git repository (as
+        // it does when the temp dir sits below a git root), so both spellings name the document.
+        assert!(
+            leaf.contains("doc.md") || leaf.contains("[[doc]]"),
+            "the document is named: {leaf}"
+        );
+        assert!(
+            outside.contains("x.md") || outside.contains("[[x]]"),
+            "the document is named: {outside}"
+        );
     }
 
     #[cfg(unix)]
