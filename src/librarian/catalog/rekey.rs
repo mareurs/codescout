@@ -214,11 +214,20 @@ fn continues_a_name(b: u8) -> bool {
 /// name or follows a repo `/` is left alone.** A key segment may start with a digit
 /// (`2026-08-18-x`), so the qualifier group takes `[a-z0-9][a-z0-9_-]*`. When the byte before it is
 /// ASCII alphanumeric, `_` or `-`, the group caught only the tail of a longer name
-/// (`[[2026-11-ledger:F-1]]` yields `ledger`, `[[Foo-ledger:F-1]]` yields `oo-ledger`), a cite of
-/// another document. When it is `/`, the cite is repo-qualified (`[[repo/key:F-1]]`), and several
+/// (`[[Foo-ledger:F-1]]` yields `oo-ledger`), a cite of another document. A digit-leading name
+/// stays whole in the group (`[[2026-11-ledger:F-1]]` yields `2026-11-ledger`), so it is a
+/// qualifier naming someone else and the arm below leaves it alone. When it is `/`, the cite is repo-qualified (`[[repo/key:F-1]]`), and several
 /// repositories hold a ledger of the same key and prefix. Either way the rekey cannot show the
 /// cite is its own and has no authority over it. The check reads bytes of `text`, so it cannot
 /// split a character.
+///
+/// **Accepted gap: a qualifier is recognised by its shape alone.** Prose such as `at 12:F-1` or
+/// `v2:F-1` has a run before the colon that fits the qualifier group, and it is neither this
+/// ledger's slug nor its key, so the token stays when `F` is rekeyed. The grammar has no escape
+/// for a number or version tag before a colon, and the rewriter cannot tell one from the slug of
+/// another ledger. Moving a cite that belongs to another ledger is the worse error (nothing
+/// repairs it, because the prose itself is then wrong), so the rewriter keeps the token. The
+/// maintainer of the ledger rewrites such a mention by hand.
 fn retarget_prose(
     text: &str,
     from_prefix: &str,
@@ -1126,6 +1135,19 @@ mod tests {
         );
         let edges = retarget_prose("ledger:F-1 x ledger:F-2", "F", "G", None, Some("ledger"));
         assert_eq!(edges.unwrap(), "ledger:G-1 x ledger:G-2");
+    }
+
+    /// The accepted gap, pinned so it stays a decision and not an accident: a number or version
+    /// tag before the colon fits the qualifier group, names no known ledger, and its token stays.
+    /// The same text with the ledger's own slug before the colon moves. Mutation: treat every
+    /// qualifier as own → the first three come out as `X-1`, and a foreign ledger's cite moves.
+    #[test]
+    fn a_number_or_version_tag_before_the_colon_is_left_alone_as_a_foreign_qualifier() {
+        let text = "see v2:F-1 and at 12:F-1 and T9:F-1 and mine:F-1";
+
+        let out = retarget_prose(text, "F", "X", Some("mine"), None).unwrap();
+
+        assert_eq!(out, "see v2:F-1 and at 12:F-1 and T9:F-1 and mine:X-1");
     }
 
     /// With no slug known, every qualified token is someone else's as far as this rewriter
