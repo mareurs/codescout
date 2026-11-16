@@ -1,16 +1,17 @@
 ---
 id: '6b48ebbadbf3753d'
 kind: bug
-status: open
+status: mitigated
 title: The append_entry retry hint promises adoption that some heading spellings never get
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-13
 severity: low
-unverified: The duplicate for the three shapes is inferred from reading entry_sections, def_re and heading_number; no test writes one.
+unverified: STANDING No test shows a duplicate section actually written for the two shapes; the exceptions named in the remedy were read from `entry_sections` and the splice, not run.
 ---
 
 # BUG: The append_entry retry hint promises adoption that some heading spellings never get
@@ -53,11 +54,16 @@ None.
 
 ## Fix
 
-Not made. Options: widen `heading_number` to the three dashes, or narrow the remedy text to say adoption works for a section the server wrote with its own heading and a body without top-level headings. No test shows a duplicate actually written for the three shapes.
+The second option of the earlier text, the narrower remedy. The `RetryRule::Adopts` text now comes from `adopts_remedy` (`src/librarian/catalog/dual_write.rs`). It keeps the promise (do not delete, retry as is) and adds that the retry finds the section only if the body holds no heading at or above the entry's level and `anchor_heading` is not deeper than the entry's level; otherwise a second section is written under a new id, and the caller must delete the orphan first. The third shape of the earlier text, a hand-written `-` or `–` in the heading, cannot come from a server-written orphan, so the remedy does not name it; `find_unrecorded_section` still lists it in its own doc. `heading_number` was not widened. So the code adopts what it did before, and only the promise changed.
+
+## Fix provenance
+
+- **SHA:** `8eb218b6f` (`experiments`)
+- **patch-id:** `d548dcb1eb8a36aee5d4cb87f09974f15ded6555`
 
 ## Tests added
 
-None for the three shapes.
+`the_adoption_remedy_names_what_a_retry_does_not_adopt` in `src/librarian/catalog/dual_write.rs` pins the promise, both exceptions and the exit. It tests the text, not a duplicate written for the three shapes: no test writes one, as before. Measured 2026-11-16: the 4093 `librarian` tests pass and clippy with `-D warnings` is clean.
 
 ## Workarounds
 
@@ -65,7 +71,7 @@ Check the ledger for an orphan section before retrying after a failed append.
 
 ## Resume
 
-Settle with Plan D, which reuses the dual-write library.
+Mitigated by `8eb218b6f` on 2026-11-16: the remedy no longer promises more than the code keeps. The root cause stands: adoption still matches only the server's own spelling and bounds. Widen `heading_number` and the section bounds in Plan D's reuse of the dual-write library if the duplicates are ever seen.
 
 ## References
 
