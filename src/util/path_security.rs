@@ -1220,22 +1220,55 @@ pub fn is_linked_worktree(root: &Path) -> bool {
 /// `.git`-file `gitdir: <main>/.git/worktrees/<name>` pointer — the same file
 /// [`is_linked_worktree`] reads. Filesystem-only (no `git` subprocess).
 ///
-/// Returns `None` if `root` has no readable `.git` file, or if the pointer's
-/// `gitdir:` path has no `.git` path component to split the main root on
-/// (i.e. `root` is not actually a linked worktree).
+/// Answers only for that exact shape: the pointer's last three components must be
+/// `.git`, `worktrees` and `<name>`, and the main root is what lies above `.git`. It is always
+/// an absolute path.
+///
+/// - A relative pointer (`worktree.useRelativePaths`) is relative to the directory of the `.git`
+///   file, which is `root`. It is resolved there and cleaned lexically (`.` and `..` are removed
+///   without touching the file system, so a symbolic link in the path is not followed).
+/// - A SUBMODULE's linked worktree points at
+///   `<super>/.git/modules/<sub>/worktrees/<name>`. Its main checkout is the submodule, which
+///   the pointer does not name, so the answer is `None`, not `<super>`.
+///
+/// Returns `None` if `root` has no readable `.git` file, if the pointer has no `gitdir:` line, or
+/// if the pointer is not of the shape above (i.e. `root` is not a linked worktree of a main
+/// checkout whose git dir is `<main>/.git`; a bare repository has no `.git` component and is
+/// also `None`).
 pub fn worktree_main_root(root: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
     let pointer = crate::util::fs::read_git_pointer(&root.join(".git"))?;
     let gitdir = pointer
         .lines()
         .find_map(|l| l.strip_prefix("gitdir:").map(str::trim))?;
-    let mut main = PathBuf::new();
-    for component in Path::new(gitdir).components() {
-        if component.as_os_str() == ".git" {
-            return Some(main);
+    // `join` keeps an absolute pointer as it is and resolves a relative one against `root`.
+    let mut resolved = PathBuf::new();
+    for component in root.join(gitdir).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // `..` at the top of a path stays at the top, as the file system does.
+                if !matches!(
+                    resolved.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    resolved.pop();
+                }
+            }
+            other => resolved.push(other),
         }
-        main.push(component);
     }
-    None
+    let admin = resolved.parent()?; // <main>/.git/worktrees
+    if admin.file_name()? != "worktrees" {
+        return None;
+    }
+    let dot_git = admin.parent()?; // <main>/.git
+    if dot_git.file_name()? != ".git" {
+        return None;
+    }
+    let main = dot_git.parent()?;
+    main.is_absolute().then(|| main.to_path_buf())
 }
 
 // ---------------------------------------------------------------------------
@@ -10305,6 +10338,58 @@ mod git_pointer_read_tests {
         std::fs::write(empty.path().join(".git"), [0xff, 0xfe]).unwrap();
         assert_eq!(worktree_main_root(empty.path()), None, "invalid UTF-8");
         assert!(!is_linked_worktree(empty.path()));
+    }
+
+    /// A linked worktree of a SUBMODULE has the pointer
+    /// `gitdir: <super>/.git/modules/<sub>/worktrees/<name>`. Its main checkout is the submodule,
+    /// not the superproject, and the pointer does not name the submodule's work tree, so there is
+    /// no main root to give. The old split at the first `.git` component answered `<super>`.
+    #[test]
+    fn a_submodule_worktree_pointer_gives_no_main_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".git"),
+            "gitdir: /somewhere/super/.git/modules/sub/worktrees/feat\n",
+        )
+        .unwrap();
+        assert_eq!(worktree_main_root(dir.path()), None);
+    }
+
+    /// `worktree.useRelativePaths` makes git write a pointer relative to the directory of the
+    /// `.git` file, which is the worktree root. The main root is that pointer resolved there, an
+    /// absolute path, never the relative prefix (`..`) the old split returned.
+    #[test]
+    fn a_relative_pointer_is_resolved_against_the_worktree_root() {
+        let base = tempfile::tempdir().unwrap();
+        let wt = base.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/feat\n").unwrap();
+        assert_eq!(
+            worktree_main_root(&wt),
+            Some(base.path().join("main")),
+            "a relative pointer resolves to the absolute main root"
+        );
+
+        let nested = base.path().join("main/.worktrees/feat");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join(".git"), "gitdir: ../../.git/worktrees/feat\n").unwrap();
+        assert_eq!(worktree_main_root(&nested), Some(base.path().join("main")));
+    }
+
+    /// Only the exact shape `<main>/.git/worktrees/<name>` names a main root.
+    #[test]
+    fn a_pointer_that_is_not_a_worktree_admin_dir_gives_no_main_root() {
+        for pointer in [
+            "gitdir: ../x\n",
+            "gitdir: /somewhere/main/.git\n",
+            "gitdir: /somewhere/main/.git/worktrees\n",
+            "gitdir: /somewhere/main/.git/worktrees/feat/extra\n",
+            "gitdir: /somewhere/main.git/worktrees/feat\n",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(".git"), pointer).unwrap();
+            assert_eq!(worktree_main_root(dir.path()), None, "{pointer:?}");
+        }
     }
 
     /// A normal checkout: `.git` is a directory. No main root, not a linked worktree, and no
