@@ -459,6 +459,22 @@ pub(crate) fn twin_rollback_sentence(rollback: &SectionRollback, added: &str) ->
     }
 }
 
+/// The remedy for a section that is still on disk after a failed `append_entry` on the params
+/// path, where a retry normally ADOPTS it. Adoption has limits, and the text names them, because
+/// a caller who trusts a promise the code does not keep writes a duplicate entry: the match is
+/// on the heading the server wrote and on the body text up to the next heading at or above the
+/// entry's level (`find_unrecorded_section` lists what is not adopted).
+fn adopts_remedy(token: &str) -> String {
+    format!(
+        "The section is the one this call was writing, so do NOT delete it: retry with the \
+         same title, body and cites, and the call finds `{token}` in the file, records it, and \
+         writes no second section (an edit to the section's title, body or cites since then makes \
+         the retry a new entry). The retry finds it only if the body holds no heading at or above \
+         the entry's level and `anchor_heading` is not deeper than the entry's level; otherwise \
+         it writes a second section under a new id, so delete the `{token}` section first."
+    )
+}
+
 /// The remedy for a section that is still on disk when a retry cannot be trusted to adopt it:
 /// delete it first. "Can", not "will": a retry usually finds the section, and fails to only when
 /// the recorded test covers it (a peer's later reservation on the prose path).
@@ -590,12 +606,7 @@ fn commit_failed_after_section_write(
     // What the caller does about a section that is still on disk. Only the SECTION branch reads
     // it: the mark-only branch above has no section for either remedy to be about.
     let remedy = match retry {
-        RetryRule::Adopts => format!(
-            "The section is the one this call was writing, so do NOT delete it: retry with the \
-                   same title, body and cites, and the call finds `{token}` in the file, records it, and \
-                   writes no second section (an edit to the section's title, body or cites since then makes \
-                   the retry a new entry)."
-        ),
+        RetryRule::Adopts => adopts_remedy(token),
         RetryRule::DeleteFirst | RetryRule::AdoptedOrphan => delete_first_remedy(token),
     };
     match rollback {
@@ -874,6 +885,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&md).unwrap(), LEDGER);
         assert!(hint_of(err).contains("safe to retry as-is"));
     }
+
+    /// The adoption remedy promises what `find_unrecorded_section` keeps and names what it does
+    /// not adopt, so a caller does not trust a retry that will write a second section. The text
+    /// keeps the promise, the two shapes a server-written orphan can have that are not adopted, and
+    /// the way out. Mutation: return the text without the second sentence.
+    #[test]
+    fn the_adoption_remedy_names_what_a_retry_does_not_adopt() {
+        let text = adopts_remedy("F-3");
+
+        assert!(
+            text.contains("do NOT delete it") && text.contains("writes no second section"),
+            "the promise: {text}"
+        );
+        assert!(
+            text.contains("no heading at or above the entry's level"),
+            "the body shape that is not adopted: {text}"
+        );
+        assert!(
+            text.contains("`anchor_heading` is not deeper than the entry's level"),
+            "the anchor shape that is not adopted: {text}"
+        );
+        assert!(
+            text.contains("delete the `F-3` section first"),
+            "the exit when it is not adopted: {text}"
+        );
+    }
+
     // mutation: put back the bare `tx.commit()?` -> the file keeps `## F-1`.
 
     #[test]
