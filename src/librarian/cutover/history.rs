@@ -17,6 +17,9 @@ pub struct HistoryIds {
     ids: HashMap<String, String>,
     /// Old path to `(position in the walk, new path)`: a smaller position is a newer commit.
     renames: HashMap<String, Vec<(usize, String)>>,
+    /// Path to the positions in the walk of the commits that deleted it (not counting a rename
+    /// away from it): a smaller position is a newer commit.
+    deleted: HashMap<String, Vec<usize>>,
     /// The markdown paths the commit itself holds.
     head: HashSet<String>,
 }
@@ -46,6 +49,7 @@ impl HistoryIds {
 
         let mut seen: HashSet<String> = HashSet::new();
         let mut renames: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+        let mut deleted: HashMap<String, Vec<usize>> = HashMap::new();
         let mut walk = repo.revwalk()?;
         walk.push(head.id())?;
         walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
@@ -80,6 +84,7 @@ impl HistoryIds {
                     }
                     (git2::Delta::Deleted, Some(old), _) if is_markdown(old) => {
                         seen.insert(old.to_owned());
+                        deleted.entry(old.to_owned()).or_default().push(position);
                     }
                     (_, _, Some(new)) if is_markdown(new) => {
                         seen.insert(new.to_owned());
@@ -101,14 +106,17 @@ impl HistoryIds {
         Ok(HistoryIds {
             ids,
             renames,
+            deleted,
             head: held,
         })
     }
 
     /// The path of `head` that the id's own path became: the path itself when `head` holds it,
     /// else the end of the chain of git renames from it. `Err(historical path)` when the id's
-    /// path is known and no such chain reaches `head`, or when two renames of the path lead
-    /// to different places; `None` when no history path hashes to it.
+    /// path is known and no such chain reaches `head`, when two renames of the path lead
+    /// to different places, or when a commit newer than the rename that reached a path deleted it
+    /// (a file `head` holds there then is another document that took the name, not the one the
+    /// chain followed); `None` when no history path hashes to it.
     pub fn head_path(&self, id: &str) -> Option<Result<String, String>> {
         let origin = self.ids.get(id)?;
         let mut path = origin.clone();
@@ -116,7 +124,19 @@ impl HistoryIds {
         let mut older_than = usize::MAX;
         loop {
             if self.head.contains(&path) {
-                return Some(Ok(path));
+                // A path reached through a rename is the same document only if it was never deleted
+                // after that rename: a smaller position is a newer commit. The id's own path
+                // (`older_than` is still the start value) is the document by definition.
+                let reused = older_than != usize::MAX
+                    && self
+                        .deleted
+                        .get(&path)
+                        .is_some_and(|at| at.iter().any(|p| *p < older_than));
+                return Some(if reused {
+                    Err(origin.clone())
+                } else {
+                    Ok(path)
+                });
             }
             let next: Vec<&(usize, String)> = self
                 .renames
@@ -209,6 +229,53 @@ mod tests {
             h.head_path(&id("/r", "b.md")),
             Some(Ok("sub/c.md".to_owned()))
         );
+    }
+
+    /// A rename whose destination was deleted later, and the name then taken by an unrelated file,
+    /// leaves `HEAD` holding a path that is NOT the document the id named: the chain from `a.md`
+    /// reaches `b.md`, which `HEAD` holds, but a newer commit deleted that `b.md` first. The id is
+    /// reported with its own path and bound to nothing, as for a chain that never reaches `HEAD`.
+    /// Mutation: drop the deletion check in `head_path` → `Ok("b.md")`.
+    #[test]
+    fn a_rename_destination_that_was_deleted_and_reused_binds_nothing() {
+        const OTHER: &[u8] = b"# Unrelated\n\nTotally different words here.\n";
+        const KEEP: &[u8] = b"# Keep\n\nA file that stays through every commit.\n";
+        let h = history(
+            &[
+                &[("a.md", BODY), ("keep.md", KEEP)],
+                &[("b.md", BODY), ("keep.md", KEEP)],
+                &[("keep.md", KEEP)],
+                &[("b.md", OTHER), ("keep.md", KEEP)],
+            ],
+            &["/r"],
+        );
+
+        assert_eq!(
+            h.head_path(&id("/r", "a.md")),
+            Some(Err("a.md".to_owned())),
+            "the b.md of HEAD is not the document that a.md became"
+        );
+        assert_eq!(
+            h.head_path(&id("/r", "b.md")),
+            Some(Ok("b.md".to_owned())),
+            "a path HEAD holds is itself"
+        );
+    }
+
+    /// The control for the one above: a rename destination that was never deleted still binds.
+    #[test]
+    fn a_rename_destination_that_stayed_still_binds() {
+        const KEEP: &[u8] = b"# Keep\n\nA file that stays through every commit.\n";
+        let h = history(
+            &[
+                &[("a.md", BODY), ("keep.md", KEEP)],
+                &[("b.md", BODY), ("keep.md", KEEP)],
+                &[("b.md", BODY), ("keep.md", KEEP), ("more.md", KEEP)],
+            ],
+            &["/r"],
+        );
+
+        assert_eq!(h.head_path(&id("/r", "a.md")), Some(Ok("b.md".to_owned())));
     }
 
     #[test]
