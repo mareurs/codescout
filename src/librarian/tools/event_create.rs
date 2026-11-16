@@ -303,6 +303,31 @@ fn next_monotonic_id() -> String {
     })
 }
 
+/// True when `uri` is a path on THIS machine rather than a reference another reader can follow:
+/// an absolute Unix path, a Windows drive or UNC path, or a `file:` URI. The event section is
+/// committed text, so a machine path in it would be published with the document.
+fn holds_machine_path(uri: &str) -> bool {
+    let u = uri.trim();
+    u.starts_with('/')
+        || u.starts_with('\\')
+        || u.to_ascii_lowercase().starts_with("file:")
+        || matches!(u.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic())
+}
+
+/// A `source.uri` is written into the document's event section unchanged, so it must be a
+/// reference that holds on another machine: a URL, an identifier, or a path relative to the
+/// repository. The refusal does not repeat the value, which may be the very path it refuses.
+fn validate_source(source: Option<&SourceArg>) -> Result<()> {
+    match source {
+        Some(s) if holds_machine_path(&s.uri) => Err(LibrarianRecoverableError::with_hint(
+            "event.source.uri holds an absolute file path or a file: URI",
+            "The uri is written into the document, which is committed. Pass a URL, an \
+             identifier, or a path relative to the repository.",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Argument parse for `event_create` (on the flattened args): pure, no catalog or filesystem
 /// access — deserialisation plus the kind and payload checks. `call` runs it first, and
 /// [`preflight`] runs it alone so the worktree write guard can sit behind it.
@@ -323,6 +348,7 @@ fn parse_args(args: Value) -> Result<Args> {
         ));
     }
     validate_payload(&a.kind, &a.payload)?;
+    validate_source(a.source.as_ref())?;
     Ok(a)
 }
 
@@ -1468,6 +1494,64 @@ pub(crate) mod tests {
         assert_eq!(source.kind, "manual");
         assert_eq!(source.payload, Some(json!({"sha": "abc", "n": [1, 2]})));
     }
+
+    /// The section is committed text, so a `source.uri` that is a path on this machine is refused
+    /// with nothing written, and the refusal does not repeat the path. A URL, an identifier and a
+    /// repository-relative path are references another reader can follow and are kept.
+    #[tokio::test]
+    async fn a_source_uri_that_is_a_machine_path_is_refused_and_nothing_is_written() {
+        for uri in [
+            "/home/someone/notes/x.md",
+            "C:\\Users\\someone\\x.md",
+            "c:/Users/someone/x.md",
+            "\\\\host\\share\\x.md",
+            "file:///home/someone/x.md",
+            "FILE:///home/someone/x.md",
+        ] {
+            let (_tmp, ctx, path) = twin_fixture(FLAGGED);
+            let before = std::fs::read_to_string(&path).unwrap();
+            let err = call(
+                &ctx,
+                json!({
+                    "artifact_id": "doc1", "kind": "note", "payload": {"text": "seen"},
+                    "source": {"kind": "manual", "uri": uri}
+                }),
+            )
+            .await
+            .expect_err(uri);
+            let recoverable = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("{uri}: a recoverable refusal, got {err:#}"));
+            let shown = format!("{recoverable:?} {err:#}");
+            assert!(
+                !shown.contains("someone"),
+                "the refusal must not repeat the path: {shown}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                before,
+                "{uri}: nothing is written"
+            );
+        }
+        for uri in [
+            "https://example.org/a",
+            "gh:owner/repo#12",
+            "docs/notes/x.md",
+            "doctor://tool-usage",
+        ] {
+            let (_tmp, ctx, _path) = twin_fixture(FLAGGED);
+            call(
+                &ctx,
+                json!({
+                    "artifact_id": "doc1", "kind": "note", "payload": {"text": "seen"},
+                    "source": {"kind": "manual", "uri": uri}
+                }),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{uri} is a followable reference: {e:#}"));
+        }
+    }
+    // mutation: drop the `validate_source` call in `parse_args` → the machine-path half is red.
 
     #[tokio::test]
     async fn a_failed_commit_restores_the_file() {

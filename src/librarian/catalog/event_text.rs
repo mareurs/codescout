@@ -106,6 +106,21 @@ pub(crate) fn one_line(s: &str) -> String {
         .to_owned()
 }
 
+/// [`one_line`] for caller text that must not become a citation. The grammar reads a wiki link
+/// or a Markdown link in a heading as a citation of the document, so square brackets show as
+/// parentheses. The exact value stays in the comment JSON, which the grammar does not read and
+/// which a reader of the section uses.
+fn heading_text(s: &str) -> String {
+    one_line(s)
+        .chars()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            c => c,
+        })
+        .collect()
+}
+
 fn timestamp(ms: i64) -> String {
     chrono::DateTime::<chrono::Utc>::from_timestamp_millis(ms)
         .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
@@ -158,7 +173,7 @@ pub(crate) fn render_event_section(e: &EventText) -> String {
     let author = e
         .author
         .as_deref()
-        .map(one_line)
+        .map(heading_text)
         .filter(|a| !a.is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
 
@@ -501,6 +516,39 @@ mod tests {
             payload: json!({ "text": text }),
         }
     }
+
+    /// The author is caller text and lands in the section heading and in the comment JSON. The
+    /// grammar reads a wiki link in a heading as a citation of the document, so an author such as
+    /// `[[some-key]]` would add an edge nobody asked for. Nothing the caller puts in `author` may
+    /// become a citation.
+    #[test]
+    fn an_author_never_becomes_a_citation() {
+        use crate::librarian::identity::grammar;
+        let mut e = note("ev-1", "no link in the note");
+        assert!(
+            grammar::extract(&render_event_section(&e)).is_empty(),
+            "control: the plain section cites nothing"
+        );
+        for author in [
+            "[[some-key]]",
+            "see [[some-key]] now",
+            "[[a]][[b]]",
+            "[x](some-key.md)",
+        ] {
+            e.author = Some(author.to_owned());
+            let section = render_event_section(&e);
+            assert!(
+                grammar::extract(&section).is_empty(),
+                "author {author:?} became a citation in:\n{section}"
+            );
+            // The heading shows parentheses; the exact author stays in the comment JSON.
+            let parsed = parse_event_sections(&section);
+            assert_eq!(parsed.len(), 1, "{section}");
+            assert_eq!(parsed[0].author.as_deref(), Some(author), "{section}");
+        }
+    }
+    // mutation: write the author into the heading with `one_line` instead of `heading_text` → the
+    // first author is read as a citation.
 
     fn lines_starting(doc: &str, prefix: &str) -> usize {
         doc.lines().filter(|l| l.starts_with(prefix)).count()
