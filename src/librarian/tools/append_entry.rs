@@ -459,6 +459,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if !outcome.cites.is_empty() {
             out["cites"] = json!(outcome.cites);
         }
+        if let Some(note) = outcome.key_note {
+            out["key_note"] = json!(note);
+        }
         return Ok(out);
     }
 
@@ -2192,7 +2195,47 @@ mod tests {
         assert!(note.contains("Ledger_One.md"), "{note}");
         assert!(out.get("cites").is_none(), "no cites were given: {out}");
     }
+
     // mutation: drop the `out["key_note"]` assignment in `call` → `expect` panics.
+
+    /// The prose branch of the tool returns the same note by file name. Without `.git` at the
+    /// root the ledger has no git root to judge the name against, so the first half runs in a
+    /// repository, and a ledger whose name is a key gets no note.
+    #[tokio::test]
+    async fn the_prose_response_carries_a_key_note_when_the_ledger_name_is_not_a_key() {
+        for (name, expect_note) in [("Ledger_One.md", true), ("ledger-one.md", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+            let md = dir.path().join(name);
+            std::fs::write(
+                &md,
+                "---\nkind: tracker\nentry_prefix: R\n---\n\n# Ledger\n\n## Template\n",
+            )
+            .unwrap();
+            let ctx = mk_ctx();
+            seed_prose(&ctx, "art1", &md);
+
+            let out = call(
+                &ctx,
+                json!({"id": "art1", "id_prefix": "R", "anchor_heading": "## Template",
+                       "title": "t", "body": "b"}),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(out["id"], "R-1", "{name}: {out}");
+            if expect_note {
+                let note = out["key_note"]
+                    .as_str()
+                    .expect("the prose response carries a key_note");
+                assert!(note.contains(name), "{note}");
+            } else {
+                assert!(out.get("key_note").is_none(), "{name}: {out}");
+            }
+        }
+    }
+    // mutation: drop the `out["key_note"]` assignment in the prose branch of `call` → `expect`
+    // panics.
 
     /// A context rooted at `root` (a git root), for a call that appends and then scans.
     fn scan_ctx(root: &std::path::Path) -> ToolContext {

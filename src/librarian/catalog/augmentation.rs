@@ -1224,6 +1224,11 @@ pub struct AllocateOutcome {
     /// Each cite of the call as the grammar text written into the section, in input order with
     /// exact repeats dropped. Empty when the call carried no cites.
     pub cites: Vec<String>,
+    /// Set when the ledger's own file name is not a canonical key and a section was written: the
+    /// entry is in the file and its bare token resolves inside the ledger, but `[[key:TOKEN]]`
+    /// cannot name it from another document until the file is renamed. The params path carries
+    /// the same note (`AppendOutcome::key_note`).
+    pub key_note: Option<String>,
 }
 
 /// Frontmatter key by which an artifact declares itself a ledger owning an id
@@ -2036,6 +2041,16 @@ pub fn allocate_entry_id_with_cites(
     // repository; the write refuses a link. Before the commit, so the reservation
     // inserted above rolls back with the transaction.
     let written: Option<FileWrite> = if adopted && frontmatter_max.is_some_and(|m| m >= next) {
+        // No write, so no row refresh from `write_entry_into_ledger`. The section and the mark
+        // are on disk because an earlier call put them there and its commit failed; that
+        // rollback took the row refresh with it, so the row may still hash the older bytes.
+        // docs/issues/2026-11-14-adopted-append-entry-with-no-write-never-records-the-file-on-the-row.md
+        crate::librarian::catalog::dual_write::record_written_file(
+            &tx,
+            artifact_id,
+            &abs_path,
+            &doc,
+        )?;
         None
     } else {
         Some(write_entry_into_ledger(
@@ -2069,6 +2084,13 @@ pub fn allocate_entry_id_with_cites(
         },
     )?;
 
+    // After the commit, like the params path: the note reads the file name and must never be
+    // able to fail a write that already succeeded.
+    let key_note = if section.is_some() {
+        ledger_key_note(&abs_path, &id)
+    } else {
+        None
+    };
     Ok(AllocateOutcome {
         id,
         body_max,
@@ -2078,6 +2100,7 @@ pub fn allocate_entry_id_with_cites(
         section_written: section.is_some(),
         adopted,
         cites: resolved.forms,
+        key_note,
     })
 }
 /// [`allocate_entry_id_with_cites`] for a caller with no cites: the same call with `&[]`, so the
@@ -6837,7 +6860,35 @@ mod tests {
             "a file name, not a path: {note}"
         );
     }
+
     // mutation: never set `key_note` → `expect` panics.
+
+    /// The prose path writes the same kind of section and must carry the same note.
+    #[test]
+    fn a_prose_ledger_whose_own_name_is_not_a_key_still_takes_the_entry_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let md = cite_repo(dir.path(), &mut cat, "Ledger_One.md");
+
+        let out = allocate_entry_id(&mut cat, "art1", "F", Some(&pending("first"))).unwrap();
+
+        let text = std::fs::read_to_string(&md).unwrap();
+        assert!(text.contains("## F-1 — first"), "{text}");
+        let note = out.key_note.expect("the ledger's name is not a key");
+        assert!(
+            note.contains("Ledger_One.md") && note.contains("F-1"),
+            "{note}"
+        );
+        assert!(
+            !note.contains(&dir.path().display().to_string()),
+            "a file name, not a path: {note}"
+        );
+
+        // A reserve-only call writes no section, so it has no entry to warn about.
+        let reserve = allocate_entry_id(&mut cat, "art1", "F", None).unwrap();
+        assert_eq!(reserve.key_note, None, "{reserve:?}");
+    }
+    // mutation: never set `key_note` in `allocate_entry_id_with_cites` → `expect` panics.
 
     // ---- the prose path writes `cites` too ----------------------------------------------------
     //
@@ -7208,6 +7259,37 @@ mod tests {
             "the committed mark already holds 1, so the adoption has nothing to write"
         );
     }
+
+    /// The no-write prose adoption has the same row gap as the params one: the earlier failed call
+    /// left the section and the mark on disk and its row refresh rolled back, so the retry must
+    /// bring the row up to the file.
+    #[test]
+    fn a_prose_adoption_that_writes_nothing_still_brings_the_row_up_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let md = orphan_fixture(dir.path(), &mut cat, Some(1));
+        // LOAD-BEARING: `abc` is no file's sha256 and `1` no real mtime.
+        cat.conn
+            .execute(
+                "UPDATE artifact SET file_sha256 = 'abc', file_mtime = 1 WHERE id = 'art1'",
+                [],
+            )
+            .unwrap();
+        let before = std::fs::read_to_string(&md).unwrap();
+
+        let out = allocate_entry_id(&mut cat, "art1", "F", Some(&pending("first"))).unwrap();
+
+        assert_eq!((out.id.as_str(), out.adopted), ("F-1", true));
+        assert_eq!(
+            std::fs::read_to_string(&md).unwrap(),
+            before,
+            "control: this is the branch that writes no file"
+        );
+        assert_row_describes_file(&cat, "art1", &md, "a no-write prose adoption");
+    }
+    // mutation: drop the `record_written_file` call in the no-write prose adoption → the row keeps
+    // the older hash and `assert_row_describes_file` is red.
+
     // mutation: skip the adoption lookup on the prose path → F-2.
 
     #[test]
