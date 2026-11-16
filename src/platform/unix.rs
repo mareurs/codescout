@@ -337,10 +337,6 @@ pub fn process_alive(pid: u32) -> bool {
     unsafe { libc::kill(target, 0) == 0 }
 }
 
-pub fn rename_overwrite(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    std::fs::rename(from, to)
-}
-
 pub fn lsp_binary_name(base: &str) -> String {
     base.to_string()
 }

@@ -331,13 +331,6 @@ pub fn process_alive(pid: u32) -> bool {
     }
 }
 
-pub fn rename_overwrite(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    if to.exists() {
-        std::fs::remove_file(to)?;
-    }
-    std::fs::rename(from, to)
-}
-
 /// Resolve the on-disk binary name for an LSP server on Windows.
 ///
 /// Several Node-based servers (typescript, json, yaml, bash) ship as npm

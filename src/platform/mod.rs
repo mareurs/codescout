@@ -121,13 +121,6 @@ pub(crate) fn open_file_paths() -> Option<std::collections::HashSet<PathBuf>> {
     None
 }
 
-/// Platform-aware rename that overwrites the destination.
-/// On Unix this is a no-op wrapper around `std::fs::rename`.
-/// On Windows this uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`.
-pub fn rename_overwrite(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    imp::rename_overwrite(from, to)
-}
-
 /// Platform-aware LSP server binary name.
 /// On Windows, appends `.cmd` or `.exe` as needed.
 pub fn lsp_binary_name(base: &str) -> String {
