@@ -1,16 +1,17 @@
 ---
 id: a6f259bd8bc32a62
 kind: bug
-status: open
+status: fixed
 title: 'BUG: the `cites` schema text and the manual say "Not from a worktree", but the code refuses id allocation on a main ledger, not cites'
 owners:
 - marius
 tags:
 - cluster/doc-contradicted-by-code
 - librarian
+closed: 2026-11-16
 opened: 2026-11-14
 severity: low
-unverified: 'Read from the code, not run. Not established: that `cites` on a worktree-born ledger works end to end (the born-here test passes no cites; the cite resolver was not read for worktree cases), and whether other prompt or guide text repeats the sentence.'
+unverified: STANDING That `cites` works end to end on a worktree-born ledger was not run; the new text says only that the refusal does not apply there.
 ---
 
 # BUG: the `cites` schema text and the manual say "Not from a worktree", but the code refuses id allocation on a main ledger, not cites
@@ -44,16 +45,24 @@ See Reproduction. The Plan C1 review also noted that the manual heading "From th
 None. Found by the Plan C1 whole-branch review (N-6).
 
 ## Fix
-Not started. Reword both texts, for example: "`append_entry` refuses id allocation on a main ledger from a worktree session; repeat the call with the main row's id and `workspace=<main root>`." Drop "Not from a worktree" from the `cites` description. Check the prompt surfaces that copy the text.
+
+The `cites` description in `src/librarian/tools/artifact.rs` no longer ends with "Not from a worktree." It now says that, from a worktree session, a call on a main ledger is refused like any `append_entry` id allocation, and names the route (the main row's id and `workspace=<main root>`). In `docs/manual/src/concepts/entry-citations.md` the sentence "on the same grounds it refuses `cites`" is replaced by one that says a call with `cites` allocates an id like any other and has no rule of its own, and the closing "Not supported from a worktree checkout." now says the refusal is the id-allocation refusal and does not apply to a ledger born in the worktree. A grep over `src/`, `docs/manual/`, `docs/conventions/` and `.codescout/` finds no other copy of the sentence, except the `Pre-cut text` quotation in `docs/conventions/tracker-conventions-derivations.md`, which is history and was left.
+
+## Fix provenance
+
+- **SHA:** `29e93173a` (`experiments`)
+- **patch-id:** `5362793ddd24e581f606303e0fabe186e17d44c0`
 
 ## Tests added
-None.
+
+N/A: the fix changes text only. Measured 2026-11-16: the 191 tests of `librarian::tools::artifact`, `prompts` and `tools::schema` pass after the schema text change.
 
 ## Workarounds
 Read the refusal text, which names the route.
 
 ## Resume
-Open. Not started.
+
+Fixed by `29e93173a`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 - `src/librarian/tools/artifact.rs` (`cites` schema, line 484)
