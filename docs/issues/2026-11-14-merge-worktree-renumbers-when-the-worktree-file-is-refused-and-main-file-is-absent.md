@@ -1,16 +1,17 @@
 ---
 id: '75e128d67e85d17b'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: merge_worktree renumbers an entry when the worktree file is refused and main''s file is absent'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-14
 severity: low
-unverified: 'Read from the code, not reproduced. Not established: that a merge can reach this state in practice (a shadow row whose main twin has no file on disk), nor whether a refused worktree file in that state ever defines an id by heading. No test covers the combination.'
+unverified: STANDING That a real merge reaches this state (a shadow row whose main twin has no file on disk) was not established; the fix is proven on a hand-built scenario. Whether a refused worktree file in that state ever defines an id by heading was not established.
 ---
 
 # BUG: merge_worktree renumbers an entry when the worktree file is refused and main's file is absent
@@ -46,16 +47,24 @@ The `NotFound` arm for main's file assumes that no main file means no heading to
 None. Found by the Plan C1 whole-branch review (N-3), read from the code.
 
 ## Fix
-Not started. For a source that was present but refused (`WorktreeFileRefused`), treat an absent main file like an unreadable one: hold every renumbered id (`remap.keys()`), report source `unreadable` or `worktree_file_refused`, and name the exits in `remedy`. Keep the empty-list arm for a source that was absent and has no branch tip only if that case is judged safe. Add the missing test.
+
+In `renumbers_defined_by_heading` (`src/librarian/tools/merge_worktree.rs`), the `NotFound` arm for main's file now checks why the source gave no text. If the source was present and refused (`WorktreeFileRefused`), it returns every renumbered id (`remap.keys()`) with `DecidedBy::Unreadable`, so the merge skips the row and says neither file could be read. For an absent source (no shadow file) the arm still returns the empty list, so a params-only ledger merges as before. The doc comment says so.
+
+## Fix provenance
+
+- **SHA:** `71d93d4b6` (`experiments`)
+- **patch-id:** `cde51cbcc8fd21789157d3f175c9c86f30c373da`
 
 ## Tests added
-None.
+
+`a_refused_shadow_file_and_an_absent_main_file_hold_every_id` in `src/librarian/tools/merge_worktree.rs`: the shadow file is a dangling link (refused), main's file is removed, and the merge must skip the row with `source` `unreadable`. Measured 2026-11-16: before the fix it failed because the merge went through and renumbered `F-2` to `F-3`; after it, it passes with the 17 other `merge_worktree` tests, including `an_unreadable_source_with_no_heading_in_main_still_renumbers`. Clippy with `-D warnings` is clean.
 
 ## Workarounds
 Before a merge, make the worktree's file a readable regular file inside the repository.
 
 ## Resume
-Open. Not started.
+
+Fixed by `71d93d4b6`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 - `src/librarian/tools/merge_worktree.rs` (`renumbers_defined_by_heading`, `DecidedBy`)

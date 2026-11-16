@@ -1,16 +1,17 @@
 ---
 id: '46099dbdb68e0d7b'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: event_create writes source.uri and author into committed text unchanged'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-14
 severity: low
-unverified: Read from the code and the review, not reproduced.
+unverified: STANDING The rule (parentheses for brackets in the heading, refusal of machine-path uris) was chosen by this session and was not reviewed by the owner. A path inside `source.payload` is not checked.
 ---
 
 # BUG: event_create writes source.uri and author into committed text unchanged
@@ -34,10 +35,29 @@ experiments at 5fc3680f4.
 No scrubbing step between the argument and `render_event_section`, apart from control characters in the heading.
 
 ## Fix
-Decide the rule (for example: escape `[[` in the heading text, and write a `source.uri` that is a path as a repo-relative path or refuse it). Add tests for both inputs. Also see bug `3f0dfd4524d7164f` (paths in refusal texts).
+
+The rule, chosen 2026-11-16:
+
+- **Author.** The section heading shows the author through `heading_text` (`src/librarian/catalog/event_text.rs`), which turns `[` and `]` into `(` and `)`, because the grammar reads a wiki link or a Markdown link in a heading as a citation of the document. The exact author stays in the comment JSON. The grammar does not read that JSON, which a test showed, and a reader of the section gets the exact value back from it. `one_line` itself is unchanged, because `cutover/entries.rs` uses it for entry titles.
+- **Source uri.** `parse_args` in `src/librarian/tools/event_create.rs` calls `validate_source`. It refuses a `source.uri` that is a machine path (an absolute Unix path, a Windows drive or UNC path, or a `file:` URI) with a recoverable error and a hint to pass a URL, an identifier or a repository-relative path. The refusal does not repeat the value. It does not rewrite the path to a repo-relative one, because the section is the text twin of the `sources` row and a rewrite would make the two differ.
+
+Not done: the sibling bug `3f0dfd4524d7164f` (paths in refusal texts) is separate and stays open.
+
+## Fix provenance
+
+- **SHA:** `6478312d1` (`experiments`)
+- **patch-id:** `26ee1ed3ee4dbe70c7173f5ec20ac5021caa13b0`
+
+## Tests added
+
+- `an_author_never_becomes_a_citation` (`event_text.rs`): four authors with wiki or Markdown links produce no citation through `grammar::extract`, and each author round-trips exactly through `parse_event_sections`. Measured 2026-11-16: it failed before the fix with `author "[[some-key]]" became a citation`.
+- `a_source_uri_that_is_a_machine_path_is_refused_and_nothing_is_written` (`event_create.rs`): six machine-path spellings are refused with nothing written and without the path in the message, and a URL, an identifier, a relative path and a `doctor://` URI are kept. Measured 2026-11-16: with the `validate_source` call removed, it fails because the path is written.
+
+With the fix, the 4093 `librarian`, `tools::schema` and tool-surface tests pass, and clippy with `-D warnings` is clean.
 
 ## Resume
-Open. Not started. Found by the Plan C2 whole-branch review (M-8).
+
+Fixed by `6478312d1`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate. Found by the Plan C2 whole-branch review (M-8).
 
 ## References
 - `src/librarian/catalog/event_text.rs` (`render_event_section`, `one_line`)
