@@ -353,22 +353,6 @@ pub(super) fn is_iso_date(v: &Value) -> bool {
         .is_some_and(|s| s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
 }
 
-/// Undo a `create` whose disk write failed. The catalog row is written first (BUG-058), so a
-/// failed write leaves a row for a file that is missing or, after a full disk or a quota error,
-/// empty or partial: `fs::write` truncates before it writes. Removing the row also removes its
-/// augmentation, events and links (`ON DELETE CASCADE`), of which a row this call just made has
-/// none beyond the augmentation. Best effort: the error the caller returns is the write's own.
-fn undo_failed_create(cat: &crate::librarian::catalog::Catalog, id: &str, full: &std::path::Path) {
-    if let Err(e) = crate::librarian::catalog::artifact::delete(cat, id) {
-        tracing::warn!(id, error = %e, "could not take back the catalog row of a failed create");
-    }
-    if let Err(e) = std::fs::remove_file(full) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(path = %full.display(), error = %e, "could not remove the file a failed create left");
-        }
-    }
-}
-
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a = parse_args(args)?;
     if a.collection.is_some() {
@@ -474,8 +458,9 @@ pub(super) fn resolve_base_dir(
 
 /// How [`write_new`] puts the row and the file down.
 pub(super) enum WriteMode {
-    /// `create` as it always was: `upsert_and_mint_slug`, then `fs::write`, and on a failed write
-    /// [`undo_failed_create`].
+    /// `create` with an upsert: `upsert_and_mint_slug`, then a no-clobber file publish inside the
+    /// same transaction. A file that appears at the path first makes the publish fail, and the
+    /// transaction rolls back.
     Plain,
     /// The first writer of a path wins and is never harmed by a second: see
     /// [`insert_and_create_exclusive`].
@@ -667,9 +652,8 @@ pub(super) async fn write_new(
             )
         }
     };
-    // This write does not go through `atomic_write` (the disk write below is a plain
-    // `fs::write`), so the guard on codescout's own config files is asked here, before the
-    // catalog row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
+    // `write_new_utf8` below asks this guard too, but the answer is wanted before the catalog
+    // row exists. Measured: `rel_path = ".codescout/project.toml"` was written.
     crate::config::protected_files::check_write(&full, &content)
         .map_err(|msg| anyhow::anyhow!(msg))?;
     let now = chrono::Utc::now().timestamp_millis();
@@ -692,40 +676,44 @@ pub(super) async fn write_new(
     };
     match mode {
         WriteMode::Plain => {
-            // Finalize the catalog atomically before creating a directory or file.
-            // A slug, augmentation or registration failure must not leave earlier writes.
-            {
-                let cat = ctx.catalog.lock();
-                let tx = cat.conn.unchecked_transaction()?;
-                artifact::upsert_and_mint_slug(&cat, &row)?;
-                finalize_in_tx(&cat, &id, art.augment, ctx.current_project.as_deref())?;
-                tx.commit()?;
-            }
-            // Disk write last — the file is the user-visible side effect; the DB row
-            // is the durable record. If a catalog upsert above fails, no orphan file
-            // is left on disk to block a retry (BUG-058).
+            // The catalog rows and the file go down together. The file is published INSIDE the open
+            // transaction with a no-clobber step, and the transaction commits only after the
+            // publish. A document that appeared at `full` after the check above makes the publish
+            // fail with `AlreadyExists`; the dropped transaction rolls back, so the winner's row is
+            // untouched. That matters because the row id is `sha256(abs_path)` and the upsert is
+            // `ON CONFLICT(id) DO UPDATE`: a loser that committed first would overwrite the winner's
+            // row and augmentation. A failed write leaves no row, so a full disk or a quota error
+            // cannot leave a row for a missing or empty file.
+            // Nothing inside the transaction reads `full`, opens a second connection or takes the
+            // catalog lock again (it is not re-entrant): `cat` is held to the end of this arm.
             //
-            // The parent directory is built here and not earlier: every validator above can still
-            // refuse, and a refusal that had already made the directory left it behind, empty. The
-            // symlink guards stay ahead of everything because they judge the path, not the
-            // directory.
+            // `write_new_utf8` builds the parent directory and not an earlier step, so every
+            // validator above can still refuse without leaving an empty directory behind.
             // docs/issues/archive/2026-10-31-a-refused-doc-create-leaves-the-empty-parent-directory-it-already-made.md
-            // A failed write attempts to take the catalog row back (`undo_failed_create`): it was
-            // written above, so without this a full disk or a quota error leaves a row for a missing
-            // or empty file, and the next create of the path is refused as "path exists".
-            // docs/issues/2026-10-29-artifact-create-partial-filesystem-failure.md
-            let written = (|| -> std::io::Result<()> {
-                if let Some(parent) = full.parent() {
-                    std::fs::create_dir_all(parent)?;
+            // docs/issues/2026-11-14-doc-create-plain-fs-write-after-exists-check-overwrites-a-document-that-appears-between.md
+            let cat = ctx.catalog.lock();
+            let tx = cat.conn.unchecked_transaction()?;
+            artifact::upsert_and_mint_slug(&cat, &row)?;
+            finalize_in_tx(&cat, &id, art.augment, ctx.current_project.as_deref())?;
+            if let Err(e) = crate::util::fs::write_new_utf8(&full, &content) {
+                // `tx` is dropped on return, and the drop rolls the catalog writes back.
+                if e.kind() == std::io::ErrorKind::AlreadyExists && full.symlink_metadata().is_ok()
+                {
+                    return Err(LibrarianRecoverableError::new(format!(
+                        "path exists: {}",
+                        full.display()
+                    )));
                 }
-                std::fs::write(&full, &content)
-            })();
-            if let Err(e) = written {
-                undo_failed_create(&ctx.catalog.lock(), &id, &full);
                 return Err(anyhow::Error::from(e).context(format!(
-                    "could not write {}; cleanup was attempted, but the catalog row or a partial file may remain",
+                    "could not write {}; nothing was catalogued",
                     full.display()
                 )));
+            }
+            if let Err(e) = tx.commit() {
+                // The file is this call's own: `write_new_utf8` published it only because the path
+                // was free. It goes, so a failed commit leaves neither row nor file.
+                let _ = std::fs::remove_file(&full);
+                return Err(e.into());
             }
         }
         WriteMode::Exclusive => {
@@ -1792,106 +1780,168 @@ mod tests {
         assert!(!docs.join("ro.md").exists());
     }
 
-    /// The file a failed `fs::write` leaves is empty or partial, because `write` truncates before it
-    /// writes. `undo_failed_create` removes it together with the row.
-    #[test]
-    fn undoing_a_failed_create_removes_the_row_and_the_partial_file() {
-        use crate::librarian::catalog::{artifact, Catalog};
+    /// A failed disk write leaves no catalog row: the file is published inside the open
+    /// transaction, so the transaction rolls back and nothing was catalogued.
+    #[tokio::test]
+    async fn a_failed_disk_write_leaves_no_row_and_says_nothing_was_catalogued() {
         let tmp = TempDir::new().unwrap();
-        let cat = Catalog::open_in_memory().unwrap();
-        let full = tmp.path().join("half.md");
-        std::fs::write(&full, "").unwrap(); // what a full disk leaves behind
-        let row = artifact::ArtifactRow {
-            id: "partial-1".into(),
-            abs_path: full.clone(),
-            kind: "doc".into(),
-            status: "draft".into(),
-            title: Some("X".into()),
-            owners: vec![],
-            tags: vec![],
-            topic: None,
-            time_scope: None,
-            source: Some("generated".into()),
-            created_at: 1,
-            updated_at: 1,
-            file_mtime: 1,
-            file_sha256: String::new(),
-            confidence: 1.0,
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        // A regular file cannot be a parent directory, even for root. The path validators admit
+        // this in-root spelling; the directory step fails only after the catalog writes ran.
+        let blocker = tmp.path().join("blocked");
+        std::fs::write(&blocker, "keep me").unwrap();
+
+        let err = call(
+            &ctx,
+            json!({
+                "repo": "r", "rel_path": "blocked/new.md",
+                "kind": "tracker", "title": "X", "body": "hi",
+                "augment": { "prompt": "p", "params": {} }
+            }),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            err.downcast_ref::<std::io::Error>().is_some(),
+            "the original disk error must remain the cause: {err:#}"
+        );
+        let count = |table: &str| -> i64 {
+            ctx.catalog
+                .lock()
+                .conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
         };
-        artifact::upsert(&cat, &row).unwrap();
-
-        undo_failed_create(&cat, "partial-1", &full);
-
-        assert!(artifact::get(&cat, "partial-1").unwrap().is_none());
-        assert!(!full.exists(), "the empty file must be removed");
-        // Undoing twice, or when nothing was written, must not fail or panic.
-        undo_failed_create(&cat, "partial-1", &full);
+        assert_eq!(count("artifact"), 0);
+        assert_eq!(count("artifact_augmentation"), 0);
+        assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "keep me");
+        // Fatal MCP rendering exposes this outer Display, not its sources.
+        let message = err.to_string();
+        assert!(
+            message.contains("nothing was catalogued"),
+            "the message must say that no row was written: {message}"
+        );
     }
 
+    /// A file that appears at the path after the existence check, and before the publish, is the
+    /// winner. The loser is refused, the winner's bytes stay, and the catalog holds no row for
+    /// the loser. Without the no-clobber publish the loser's plain write replaced the file.
     #[tokio::test]
-    async fn failed_disk_write_reports_best_effort_cleanup_without_promising_rollback() {
-        for delete_fails in [true, false] {
-            let tmp = TempDir::new().unwrap();
-            let ctx = mk_ctx(tmp.path().to_path_buf());
-            // A regular file cannot be a parent directory, even for root. The
-            // path validators admit this in-root spelling; create_dir_all fails
-            // only after the artifact and augmentation have been inserted.
-            let blocker = tmp.path().join("blocked");
-            std::fs::write(&blocker, "keep me").unwrap();
-            if delete_fails {
-                ctx.catalog
-                    .lock()
-                    .conn
-                    .execute_batch(
-                        "CREATE TRIGGER fail_cleanup BEFORE DELETE ON artifact \
-                     BEGIN SELECT RAISE(ABORT, 'simulated cleanup failure'); END;",
-                    )
-                    .unwrap();
-            }
+    async fn a_file_planted_after_the_check_is_refused_and_left_unchanged() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let full = tmp.path().join("docs/x.md");
+        let _planted = crate::util::fs::set_before_publish(|p| {
+            std::fs::write(p, "RACER").unwrap();
+        });
 
-            let err = call(
-                &ctx,
-                json!({
-                    "repo": "r", "rel_path": "blocked/new.md",
-                    "kind": "tracker", "title": "X", "body": "hi",
-                    "augment": { "prompt": "p", "params": {} }
-                }),
+        let err = call(
+            &ctx,
+            json!({
+                "repo": "r", "rel_path": "docs/x.md",
+                "kind": "tracker", "title": "LOSER", "body": "hi",
+                "augment": { "prompt": "p", "params": {} }
+            }),
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>()
+                .is_some_and(|r| r.message.starts_with("path exists:")),
+            "must be the recoverable `path exists:` refusal: {err:#}"
+        );
+        assert_eq!(std::fs::read_to_string(&full).unwrap(), "RACER");
+        let count = |table: &str| -> i64 {
+            ctx.catalog
+                .lock()
+                .conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count("artifact"), 0, "the loser must leave no row");
+        assert_eq!(count("artifact_augmentation"), 0);
+    }
+
+    /// The row id is `sha256(abs_path)` and the upsert is `ON CONFLICT(id) DO UPDATE`, so a loser
+    /// that committed its row first would overwrite the winner's. The winner's row is compared
+    /// field by field after the refused call.
+    #[tokio::test]
+    async fn the_loser_of_a_race_does_not_touch_the_winners_row() {
+        use crate::librarian::catalog::artifact;
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let full = tmp.path().join("docs/x.md");
+        let mut winner = exclusive_row(&full, "WINNER BYTES", 1);
+        winner.title = Some("WINNER".into());
+        artifact::upsert(&ctx.catalog.lock(), &winner).unwrap();
+        let _planted = crate::util::fs::set_before_publish(|p| {
+            std::fs::write(p, "WINNER BYTES").unwrap();
+        });
+
+        call(
+            &ctx,
+            json!({
+                "repo": "r", "rel_path": "docs/x.md",
+                "kind": "tracker", "title": "LOSER", "body": "hi"
+            }),
+        )
+        .await
+        .unwrap_err();
+
+        let after = artifact::get(&ctx.catalog.lock(), &winner.id)
+            .unwrap()
+            .expect("the winner's row must still exist");
+        assert_eq!(after.title.as_deref(), Some("WINNER"));
+        assert_eq!(after.file_sha256, winner.file_sha256);
+        assert_eq!(after.created_at, winner.created_at);
+        assert_eq!(std::fs::read_to_string(&full).unwrap(), "WINNER BYTES");
+    }
+
+    /// When the COMMIT fails after the file was published, the file this call made is removed,
+    /// so a failed create leaves neither row nor file. The failure is a deferred foreign-key
+    /// violation: every statement and the file write succeed, and only the commit fails (a
+    /// statement-time trigger would fire before the publish and prove nothing).
+    #[tokio::test]
+    async fn a_commit_failure_removes_the_file_this_call_published() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        ctx.catalog
+            .lock()
+            .conn
+            .execute_batch(
+                "CREATE TABLE commit_tripwire(
+                     missing TEXT REFERENCES artifact(id) DEFERRABLE INITIALLY DEFERRED
+                 );
+                 CREATE TRIGGER commit_tripwire_trg AFTER INSERT ON artifact
+                 BEGIN
+                     INSERT INTO commit_tripwire(missing) VALUES ('no-such-artifact');
+                 END;",
             )
-            .await
-            .unwrap_err();
+            .unwrap();
 
-            assert!(
-                err.downcast_ref::<std::io::Error>().is_some(),
-                "the original disk error must remain the cause, not a preflight or cleanup error: {err:#}"
-            );
-            let count = |table: &str| -> i64 {
-                ctx.catalog
-                    .lock()
-                    .conn
-                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-                    .unwrap()
-            };
-            let expected_rows = if delete_fails { 1 } else { 0 };
-            assert_eq!(
-                count("artifact"),
-                expected_rows,
-                "delete_fails={delete_fails}"
-            );
-            assert_eq!(
-                count("artifact_augmentation"),
-                expected_rows,
-                "delete_fails={delete_fails}"
-            );
-            assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "keep me");
+        call(
+            &ctx,
+            json!({
+                "repo": "r", "rel_path": "docs/x.md",
+                "kind": "tracker", "title": "X", "body": "hi"
+            }),
+        )
+        .await
+        .unwrap_err();
 
-            // Fatal MCP rendering exposes this outer Display, not its sources.
-            let message = err.to_string();
-            assert!(
-                message.contains("cleanup was attempted") && message.contains("may remain")
-                    && !message.contains("catalog row was taken back"),
-                "failed create must warn about uncertain cleanup rather than promise rollback: {message}"
-            );
-        }
+        assert!(
+            !tmp.path().join("docs/x.md").exists(),
+            "the published file must be removed when the commit fails"
+        );
+        let rows: i64 = ctx
+            .catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM artifact", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
     }
 
     #[tokio::test]
