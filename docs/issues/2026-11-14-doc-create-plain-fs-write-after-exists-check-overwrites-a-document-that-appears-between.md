@@ -1,16 +1,17 @@
 ---
 id: '07ebee9fd570c738'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: doc(create) writes with a plain fs::write after an exists check, so a document that appears in between is overwritten'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-14
 severity: low
-unverified: 'Read from the code, not reproduced. Not established: that two sessions have ever hit the window, how wide the window is under load, and how a Windows target behaves. The file that is lost is one a concurrent writer put at the path. A file that exists at check time is refused, so a document that git holds is not at risk by this path.'
+unverified: STANDING How a Windows target behaves was not run. That two sessions ever hit the window was not established; the fix is proven by a test seam, not by a live race.
 ---
 
 # BUG: doc(create) writes with a plain fs::write after an exists check, so a document that appears in between is overwritten
@@ -36,24 +37,35 @@ Branch feat/atomic-write-door-20261114 at 346fd5e0b. Read during Task 3 of the a
 
 ## Fix
 
-Publish the new document with a no-clobber, atomic step, and publish it **inside the open catalog transaction**, before `tx.commit()`.
+`write_new`'s `Plain` arm (`src/librarian/tools/create.rs`) now publishes the file inside the open catalog transaction with `crate::util::fs::write_new_utf8`, before `tx.commit()`:
 
-The first version of this section said: on `AlreadyExists`, take the catalog row back. That is wrong. The artifact id is `sha256(abs_path)` (`ids::artifact_id_from_abs`) and `artifact::upsert` is `ON CONFLICT(id) DO UPDATE`. The loser of a race commits the same row id, which overwrites the winner's row and augmentation. A later `artifact::delete(id)` by the loser would then remove the row the winner relies on. The disk write comes after the commit today, so the catalog is already shared by the time the race is lost.
+- On `AlreadyExists` with the leaf still present, it returns `path exists:` and the dropped transaction rolls back. The winner's row is untouched.
+- Any other write error rolls back too. The message now says `nothing was catalogued`.
+- If `tx.commit()` fails after the publish, the call removes the file it made, with the catalog guard it already holds.
+- `undo_failed_create` and its test are deleted. The old `failed_disk_write_reports_best_effort_cleanup_without_promising_rollback` test is replaced by `a_failed_disk_write_leaves_no_row_and_says_nothing_was_catalogued`.
 
-The corrected design:
-- Move `create_dir_all` and `crate::util::fs::write_new_utf8` (a hard-link publish that fails with `AlreadyExists`, and leaves no partial file) inside the transaction, after the catalog writes and before `tx.commit()`. Nothing inside the transaction reads the target file, opens a second connection or takes the catalog lock again (checked by an Opus plan review, 2026-11-15); the catalog is WAL with `busy_timeout = 5000`.
-- On `AlreadyExists` (and `symlink_metadata(full).is_ok()`), return the `path exists:` refusal and let the dropped transaction roll back. The winner's row is untouched.
-- Any other write error rolls back too. The error text at `create.rs` ("cleanup was attempted, but the catalog row or a partial file may remain") becomes false and must change: nothing was catalogued, and only directories this call created may remain.
-- If `tx.commit()` fails after a successful publish, remove the file this call made with the held catalog guard (never `ctx.catalog.lock()` again; the lock is not re-entrant), then return the commit error.
-- Delete `undo_failed_create` and its test: it has no caller left, and its unconditional `remove_file(full)` removes a concurrent writer's file.
-- Update `failed_disk_write_reports_best_effort_cleanup_without_promising_rollback`: its `delete_fails = true` arm expects one row and gets none.
-- Tests: a file planted through the seam (`util::fs::set_before_publish`) stays unchanged and the winner's row, compared field by field (title, `file_sha256`, augmentation prompt), is unchanged; a commit failure removes the published file, built with the deferred foreign-key tripwire in `dual_write.rs:852-863` (a statement-time trigger would fire before the publish and prove nothing); a failed write leaves no row, no file and no staging file.
+Not changed: the `Exclusive` arm still uses `OpenOptions::create_new` and `write_all`. It cannot overwrite a file, so it is not this bug. It takes its row back on failure and removes no file, so a partial file can remain there.
 
-The helper this needs exists: `write_new_utf8` and `rename_no_clobber` landed on `experiments` (see the `create_file` and `doc(move)` sibling bugs, and the plan `docs/superpowers/plans/2026-11-15-no-clobber-publish.md`, Task 4).
+## Fix provenance
+
+- **SHA:** `4a8b2fcff` (`experiments`)
+- **patch-id:** `e8f0270d7f75ee13a4b0f1c32bf1fae8a6b5e41f`
+
+
+## Tests added
+
+In `src/librarian/tools/create.rs` (module `tests`):
+
+- `a_file_planted_after_the_check_is_refused_and_left_unchanged`: a file planted through `util::fs::set_before_publish` stays unchanged, the call returns `path exists:`, and no row or augmentation exists.
+- `the_loser_of_a_race_does_not_touch_the_winners_row`: the winner's row is compared by title, `file_sha256` and `created_at`.
+- `a_commit_failure_removes_the_file_this_call_published`: a deferred foreign-key tripwire makes only the commit fail.
+- `a_failed_disk_write_leaves_no_row_and_says_nothing_was_catalogued`.
+
+Measured 2026-11-16: with the publish swapped for `create_dir_all` plus `fs::write` and the `remove_file` removed, exactly the first three fail. The loser then replaces the file, overwrites the winner's row, and leaves the file after a failed commit. With the real code, the whole `librarian` suite passes (4084 passed, 0 failed) and clippy with `-D warnings` is clean. Windows was not run.
 
 ## Resume
 
-Blocked on a base decision, not on design. Task 4 of `docs/superpowers/plans/2026-11-15-no-clobber-publish.md` is written and reviewed, and was left out of that branch on purpose: `integration/identity-lifecycle-20261114` rewrites `src/librarian/tools/create.rs` (+832/−139). On that branch `create::call` delegates to `write_new(…, WriteMode::{Plain, Exclusive})`. `Plain` keeps the old order (commit, `std::fs::write`, `undo_failed_create`). `Exclusive` uses `insert_new`, then `OpenOptions::create_new` and `write_all`, and takes the row back on failure without removing a file, so a partial file can remain. Two ways forward, the operator's choice: (a) land Task 4 after that branch merges into `experiments`, applying the new order inside `write_new`'s `Plain` arm and switching `Exclusive` from `create_new` + `write_all` to `write_new_utf8`; or (b) build it on the integration branch through that line's own landing protocol.
+Fixed by `4a8b2fcff`, built after `integration/identity-lifecycle-20261114` reached `experiments` as `7f801fddc`, so the base decision no longer applies. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 - `src/librarian/tools/create.rs:412`, `src/librarian/tools/create.rs:569`, `src/librarian/tools/create.rs:330`

@@ -1,16 +1,17 @@
 ---
 id: e0a1ec8d7f0e76f9
 kind: bug
-status: open
+status: wontfix
 title: 'BUG: librarian import_codescout checks that workspace.toml is absent and then writes it with a truncating std::fs::write'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-16
 opened: 2026-11-15
 severity: low
-unverified: 'Read from the code, not reproduced. Established: the exists check at L499 and the std::fs::write at L597 are separate calls in the same function. Not established: that anyone has run two imports together; the path is CLI only.'
+unverified: 'CLEARED 2026-11-16. Was: the path is CLI only. It is not: `import_codescout` is cfg(test) and has one test caller.'
 ---
 
 # BUG: librarian import_codescout checks that workspace.toml is absent and then writes it with a truncating std::fs::write
@@ -34,13 +35,16 @@ Branch `experiments` at `1c6ec18e3`. Found by the whole-branch review of the no-
 The check and the write are two calls and the write replaces by design. The helper that closes this exists now: `crate::util::fs::write_new_utf8`, which publishes with a hard link and fails with `AlreadyExists` when anything is at the path. (inferred from the code, not measured)
 
 ## Fix
-Replace the `std::fs::write` with `write_new_utf8(ws_path, &toml_str)`. On `AlreadyExists` (with `symlink_metadata(ws_path).is_ok()`) return the same "already exists ... Merge manually." error. Keep the early check for the common case. Test through the seam `crate::util::fs::set_before_publish`: a file planted between the check and the write stays unchanged and the import fails with the message above.
+
+Not fixed, on purpose. Read 2026-11-16 at the bytes: `import_codescout` (`src/librarian/mod.rs:566-567`) carries `#[cfg(test)]`, so it does not exist in a normal build. A grep over `src/` finds one caller, the test `imports_codescout_projects` in the same file, and no hit in `scripts/`. The "CLI only" statement in this file's earlier text was wrong. No production path reaches the check and the write, so the race has no victim. A fix would be `write_new_utf8(ws_path, &toml_str)` with the same "already exists ... Merge manually." refusal on `AlreadyExists`. It would guard test-only code, so it was not made. If the function ever leaves `cfg(test)`, reopen this bug and apply that fix then.
 
 ## Tests added
-None yet.
+
+N/A: not fixed, because the code is test-only. See Fix.
 
 ## Resume
-Open. Not started. A small change with the existing helper; the test uses the seam as `create_file` does (`src/tools/create_file.rs`, module `tests`).
+
+Closed as `wontfix` on 2026-11-16. The function is `#[cfg(test)]` only. Reopen it if the function moves into a normal build.
 
 ## References
 - `src/librarian/mod.rs:499`, `src/librarian/mod.rs:597`

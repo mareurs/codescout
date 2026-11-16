@@ -1,16 +1,17 @@
 ---
 id: df45ce3cd83e2693
 kind: bug
-status: open
+status: fixed
 title: 'BUG: platform::rename_overwrite has no caller and its docs promise MOVEFILE_REPLACE_EXISTING while the Windows body is remove_file then rename'
 owners:
 - marius
 tags:
 - cluster/unclassified
 - platform
+closed: 2026-11-16
 opened: 2026-11-15
 severity: low
-unverified: 'Read from the code, not run on Windows. Established: no caller exists in the *.rs files under src/ and tests/. Not established: whether a script or an external crate calls it.'
+unverified: 'CLEARED 2026-11-16. Was: whether a script or an external crate calls it. Greps over `src/`, `scripts/`, `tests/` and `crates/` find no use. Other repositories were not searched.'
 ---
 
 # BUG: platform::rename_overwrite has no caller and its docs promise MOVEFILE_REPLACE_EXISTING while the Windows body is remove_file then rename
@@ -34,13 +35,21 @@ Branch `experiments` at `1c6ec18e3`. Found while scouting the no-clobber publish
 The Windows body was written as a portable fallback and the doc comment describes the intended call, not the one made. (inferred from the code, not measured)
 
 ## Fix
-Decide first whether the function is wanted. If not, delete it with its two bodies. If it is, give the Windows body `MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING)` (`windows-sys` is already a dependency) or `std::fs::rename`, which already replaces on Windows, and make the doc comment true. Do not use it as the no-clobber step: it replaces by design. The no-clobber step is `crate::util::fs::rename_no_clobber`.
+
+The function was deleted with its two platform bodies (`src/platform/mod.rs`, `unix.rs`, `windows.rs`), the first option of the earlier text. A grep over `**/*.rs` found no caller, and only archived plans name it. The no-clobber step stays `crate::util::fs::rename_no_clobber`.
+
+## Fix provenance
+
+- **SHA:** `66008e62d` (`experiments`)
+- **patch-id:** `37fbd19b1f2a62b6f45599ae1033bc0a0b47e3bf`
 
 ## Tests added
-None. The bug is dead code with a wrong comment.
+
+N/A: the fix deletes code that nothing calls, so no behaviour changed. Measured 2026-11-16: `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` is clean after the deletion. The Windows body was not compiled here, and it was only a deletion.
 
 ## Resume
-Open. Not started. First decision: delete the function or fix its Windows body.
+
+Fixed by `66008e62d`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 - `src/platform/mod.rs:124-129`, `src/platform/unix.rs:340`, `src/platform/windows.rs:334`
