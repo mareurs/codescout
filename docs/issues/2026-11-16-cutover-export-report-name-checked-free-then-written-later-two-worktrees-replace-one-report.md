@@ -1,15 +1,16 @@
 ---
 id: '4f4b90618909a5e2'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: two worktrees that run cutover export together can replace one report, because the report name is checked free before the write'
 owners:
 - marius
 tags:
 - cluster/guard-narrower-than-its-name
+closed: 2026-11-16
 opened: 2026-11-16
 severity: low
-unverified: The failing interleaving was not run. The check and the write were read at the bytes (cutover.rs:681 and :371); the race was not reproduced, and no test pins it.
+unverified: STANDING The race was tested as two claims in one process. Two real processes at the same instant were not run.
 ---
 
 # BUG: two worktrees that run cutover export together can replace one report, because the report name is checked free before the write
@@ -56,19 +57,24 @@ None. The cause is read from the code.
 
 ## Fix
 
-Take the name with an exclusive create, not a check: open `<name>.md` with `create_new` (and the `.json` twin), and on `AlreadyExists` try the next number; then write into the file that this process created. Or keep the check and add a lock on the report directory.
+`claim_report_paths` (the renamed `report_paths`, `src/cli/cutover.rs`) now takes each name with an exclusive create: it opens `<name>.md` and then `<name>.json` with `create_new`. On `AlreadyExists` it tries the next number. If the `.json` name is taken after the `.md` name was made, it removes the `.md` it made and tries the next number. `export_run` then writes the report into the files that this process claimed. Any other error (for example a read-only directory) claims nothing and returns the names, so the later write reports the failure as before.
+
+## Fix provenance
+
+- **SHA:** `2063ed04f` (`experiments`)
+- **patch-id:** `38cfb0d83b2da7cc1c496ae5f2e95acf66b074c6`
 
 ## Tests added
 
-None.
+In `src/cli/cutover.rs` (module `tests`): `two_claims_of_one_commit_never_share_a_report_name`, `a_claim_that_fails_for_another_reason_still_returns_names`, and the rewritten `report_paths_picks_the_first_free_name_and_keeps_the_name_a_file_name`, which now also pins the removal of the `.md` made for a taken `.json` name. Measured 2026-11-16: with `create_new` replaced by `create`, the first and the third fail (the same `.md` name is handed out twice), and with `create_new` all 49 `cli::cutover` tests pass. Clippy with `-D warnings` is clean. The race itself was tested as two claims in one process, not as two processes.
 
 ## Workarounds
 
-Run `cutover export` from one checkout at a time. A real run also needs every codescout process stopped, so the case is rare.
+None are needed after `2063ed04f`.
 
 ## Resume
 
-Open. Low severity: it needs two exports at the same moment from two worktrees of one repository at the same commit.
+Fixed by `2063ed04f`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 
