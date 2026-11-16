@@ -46,7 +46,14 @@ None. Found by the Plan C1 whole-branch review (N-6).
 
 ## Fix
 
-The `cites` description in `src/librarian/tools/artifact.rs` no longer ends with "Not from a worktree." It now says that, from a worktree session, a call on a main ledger is refused like any `append_entry` id allocation, and names the route (the main row's id and `workspace=<main root>`). In `docs/manual/src/concepts/entry-citations.md` the sentence "on the same grounds it refuses `cites`" is replaced by one that says a call with `cites` allocates an id like any other and has no rule of its own, and the closing "Not supported from a worktree checkout." now says the refusal is the id-allocation refusal and does not apply to a ledger born in the worktree. A grep over `src/`, `docs/manual/`, `docs/conventions/` and `.codescout/` finds no other copy of the sentence, except the `Pre-cut text` quotation in `docs/conventions/tracker-conventions-derivations.md`, which is history and was left.
+The false sentence "Not from a worktree." was removed from the `cites` description in `src/librarian/tools/artifact.rs`. A first version replaced it with a longer sentence, and that grew the advertised tool surface by 73 characters over its budget (`tool_surface_under_budget` and `the_advertised_surface_is_net_neutral` failed). Nothing replaces it: the refusal text itself names the route (the main row's id and `workspace=<main root>`). In `docs/manual/src/concepts/entry-citations.md` the sentence "on the same grounds it refuses `cites`" is replaced by one that says a call with `cites` allocates an id like any other and has no rule of its own, and the closing "Not supported from a worktree checkout." now says the refusal is the id-allocation refusal and does not apply to a ledger born in the worktree. A grep over `src/`, `docs/manual/`, `docs/conventions/` and `.codescout/` finds no other copy of the sentence, except the `Pre-cut text` quotation in `docs/conventions/tracker-conventions-derivations.md`, which is history and was left.
+
+## Fix provenance
+
+- **SHA:** `29e93173a` (`experiments`)
+- **patch-id:** `5362793ddd24e581f606303e0fabe186e17d44c0`
+- **SHA:** `a36de09fc` (`experiments`, the schema text shortened to fit the budget)
+- **patch-id:** `b0b6cc05abd9ba79edcfbea0bdd9a30142407ab6`
 
 ## Fix provenance
 
@@ -55,7 +62,7 @@ The `cites` description in `src/librarian/tools/artifact.rs` no longer ends with
 
 ## Tests added
 
-N/A: the fix changes text only. Measured 2026-11-16: the 191 tests of `librarian::tools::artifact`, `prompts` and `tools::schema` pass after the schema text change.
+N/A: the fix changes text only. Measured 2026-11-16: the two tool-surface budget tests pass after `a36de09fc`, and a full `cargo nextest run --workspace --features local-embed` shows only two failures that need `CODESCOUT_TEST_ONNX_DIR` (`codescout-embed` `from_dir_*`), which this change does not touch.
 
 ## Workarounds
 Read the refusal text, which names the route.

@@ -1,16 +1,17 @@
 ---
 id: d372d3a36336b251
 kind: bug
-status: open
+status: fixed
 title: worktree_main_root maps a submodule worktree to the superproject and a relative pointer to a relative path
 owners:
 - marius
 tags:
 - cluster/unclassified
 - worktrees
+closed: 2026-11-16
 opened: 2026-11-13
 severity: low
-unverified: 'The wrong main_root for CurrentProject::resolve was inferred by two reviewers from the helper bodies, not shown by a test on that function. Not established: whether any real session uses a submodule worktree or relative worktree paths.'
+unverified: STANDING Whether a real session uses a submodule worktree or relative worktree paths was not established. `CurrentProject::resolve` on a submodule worktree was not tested directly; the helper it calls is.
 ---
 
 # BUG: worktree_main_root maps a submodule worktree to the superproject and a relative pointer to a relative path
@@ -51,19 +52,30 @@ None.
 
 ## Fix
 
-Not made. Direction: make `worktree_main_root` require that the pointed git dir's parent is `<main>/.git/worktrees`, return only an absolute path, and fix its doc; then drop the duplicate gate in `cite_text::repository_root`. Check `CurrentProject::resolve` and the umbrella lookup against both layouts.
+`worktree_main_root` (`src/util/path_security.rs`) now answers only for the exact shape `<main>/.git/worktrees/<name>`:
+
+- It resolves a relative pointer against the worktree root (the directory of the `.git` file) and cleans `.` and `..` lexically, so the result is always an absolute path.
+- It returns `None` for a submodule worktree (`<super>/.git/modules/<sub>/worktrees/<name>`), for a pointer with no `.git` and `worktrees` components in that order, and for a bare repository.
+- Its doc comment now states this. The old doc said it answered only for linked worktrees, and it answered for any pointer.
+
+Not done: the duplicate gate in `cite_text::repository_root` still stands. It is harmless, and removing it is a cleanup, not part of this bug.
+
+## Fix provenance
+
+- **SHA:** `b87e4fc0a` (`experiments`)
+- **patch-id:** `69afa9b8958f08f464506e11ca48865b4374ee51`
 
 ## Tests added
 
-None for the shared helper; the cite_text tests cover the workaround.
+In `src/util/path_security.rs` (module `git_pointer_read_tests`): `a_submodule_worktree_pointer_gives_no_main_root`, `a_relative_pointer_is_resolved_against_the_worktree_root` and `a_pointer_that_is_not_a_worktree_admin_dir_gives_no_main_root`. Measured 2026-11-16 before the fix: all three failed with the wrong answers of the bug (`/somewhere/super` and `../main`). After the fix they pass, and so do the 262 tests that match `git_pointer_read_tests`, `current_project` or `worktree`. A full `cargo nextest run --workspace --features local-embed` showed no test that depends on another pointer shape; its only failures were two tool-surface budget tests (fixed in the `cites` bug) and two `codescout-embed` tests that need `CODESCOUT_TEST_ONNX_DIR`. A test of `CurrentProject::resolve` itself on a submodule worktree was not written.
 
 ## Workarounds
 
-`cite_text::repository_root` guards its own use.
+None are needed after `b87e4fc0a`.
 
 ## Resume
 
-Plan E1 (layout C: `<git root>/.codescout/derived.db`, E1-R10) does not need a correct main root: it takes the nearest directory holding `.git` (`lookup_git_root`), so a linked worktree or a submodule has its own root and never calls `worktree_main_root`. The bug stays open for `CurrentProject::resolve` and any caller that still wants the main checkout root; fix it with whichever Plan E step first needs that root (none planned yet).
+Fixed by `b87e4fc0a`. The full `./scripts/gate.sh` has not run on the fix. Archive after a green gate.
 
 ## References
 
