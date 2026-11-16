@@ -537,7 +537,9 @@ fn merge_one(
 /// rebased, file absent at the tip, or a door refusal of a PRESENT shadow file, which never
 /// falls through to the tip): the ids count as defined whenever main's file defines them by
 /// heading, and a main file the door refuses counts every id. A main file that is not on disk
-/// defines nothing, so a params-only ledger merges as before. The second value says which
+/// defines nothing, so a params-only ledger merges as before, unless the SOURCE was present and
+/// refused: then nobody could read the file that may define the ids, and every id is held
+/// (`DecidedBy::Unreadable`). The second value says which
 /// source decided, so the skip can say whether the split is proven.
 fn renumbers_defined_by_heading(
     cat: &Catalog,
@@ -582,7 +584,14 @@ fn renumbers_defined_by_heading(
         Err(crate::librarian::read_door::ReadError::Io(e))
             if e.kind() == std::io::ErrorKind::NotFound =>
         {
-            (Vec::new(), unreadable_by)
+            if unreadable_by == DecidedBy::WorktreeFileRefused {
+                // The source is PRESENT and nobody could read it, so main's missing file is no
+                // evidence that the ids are undefined: the refused file may define them. Fail
+                // closed, as for a main file the door refuses.
+                (remap.keys().cloned().collect(), DecidedBy::Unreadable)
+            } else {
+                (Vec::new(), unreadable_by)
+            }
         }
         Err(_) => (remap.keys().cloned().collect(), DecidedBy::Unreadable),
     }
@@ -1603,6 +1612,42 @@ mod tests {
             .await
             .unwrap();
         assert_skipped_for_markdown(&s, &out, "worktree_file_refused");
+    }
+
+    /// A refused worktree file plus a main file that is not on disk: the source was present and
+    /// nobody could read it, so main's absence is no evidence that the ids are undefined. The
+    /// merge fails closed (every renumbered id is held) and says neither file could be read,
+    /// instead of renumbering as a params-only ledger would. Mutation: return the empty list in
+    /// the `NotFound` arm whatever the source was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refused_shadow_file_and_an_absent_main_file_hold_every_id() {
+        let s = renumber_scenario(
+            "# T\n\n## F-1 — a\n",
+            Some("# T\n\n## F-1 — a\n"),
+            Some("feat"),
+            None,
+        );
+        let (shadow_file, main_file) = {
+            let c = s.ctx.catalog.lock();
+            (
+                artifact::get(&c, &s.shadow_id).unwrap().unwrap().abs_path,
+                artifact::get(&c, &s.main_id).unwrap().unwrap().abs_path,
+            )
+        };
+        std::fs::create_dir_all(shadow_file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(s._tmp.path().join("nowhere.md"), &shadow_file).unwrap();
+        std::fs::remove_file(&main_file).unwrap();
+        assert!(
+            shadow_file.symlink_metadata().is_ok() && !main_file.exists(),
+            "precondition: the shadow file is a refused link and main's file is gone"
+        );
+
+        let out = call(&s.ctx, serde_json::json!({"root": s.wt_root}))
+            .await
+            .unwrap();
+
+        assert_skipped_for_markdown(&s, &out, "unreadable");
     }
 
     /// A present shadow file whose heading is only in the working file (the branch tip and main
