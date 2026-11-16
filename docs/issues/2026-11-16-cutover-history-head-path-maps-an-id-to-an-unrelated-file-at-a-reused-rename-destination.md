@@ -1,15 +1,16 @@
 ---
 id: '056847ab0ed7d3e9'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: cutover maps an old document id to an unrelated file when the rename destination was later deleted and the path reused'
 owners:
 - marius
 tags:
 - cluster/unclassified
+closed: 2026-11-16
 opened: 2026-11-16
 severity: low
-unverified: The wrong mapping was not run. It follows from the code of head_path (history.rs:112-137); no test builds the history that triggers it.
+unverified: STANDING A reuse that happens through a merge commit (the walk diffs each commit to its first parent only) was not tested.
 ---
 
 # BUG: cutover maps an old document id to an unrelated file when the rename destination was later deleted and the path reused
@@ -55,11 +56,16 @@ None. The cause is read from the code.
 
 ## Fix
 
-Record, per path, the position of its last deletion. In `head_path`, accept a path from the rename chain only when no deletion of that path comes after the rename edge that reached it. Then report the id as unresolved (`Err(origin)`), as the code already does for a chain that does not reach `HEAD`.
+`HistoryIds` (`src/librarian/cutover/history.rs`) now records, per path, the positions of the commits that deleted it (`deleted`; a rename away from a path is not a deletion). In `head_path`, a path reached through a rename edge is accepted only if no deletion of that path lies newer than the edge (a smaller position is a newer commit). Otherwise the id is reported as unresolved, `Err(origin)`, as for a chain that never reaches `HEAD`. The id's own path, when `HEAD` holds it, is unchanged: it is the document by definition. This is the fix the earlier text described.
+
+## Fix provenance
+
+- **SHA:** `10404fc5c` (`experiments`)
+- **patch-id:** `a242623f380cfc7d6ed9f5f8d39a1b384e620cb3`
 
 ## Tests added
 
-None.
+In `src/librarian/cutover/history.rs` (module `tests`): `a_rename_destination_that_was_deleted_and_reused_binds_nothing` builds the history of the bug (add `a.md`, rename to `b.md`, delete `b.md`, add an unrelated `b.md`), and `a_rename_destination_that_stayed_still_binds` is the control. Measured 2026-11-16: before the fix the first failed with `Some(Ok("b.md"))`; after it, it passes with the 296 other `cutover` tests, and clippy with `-D warnings` is clean. A gate with the temp base in `/dev/shm` ran FMT, CLIPPY and the LEAN lane green; its only DEFAULT failure was this test, compiled before the fix.
 
 ## Workarounds
 
@@ -67,7 +73,7 @@ Read the cutover report for citations by old hex id and check the target of each
 
 ## Resume
 
-Open. Low severity: it needs a rename, then a deletion of the destination, then a reuse of the same name, and a citation by the old id.
+Fixed by `10404fc5c`. A new gate run with the fix has not been made. Archive after a green gate.
 
 ## References
 
