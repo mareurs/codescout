@@ -1086,6 +1086,35 @@ fn clean_refuses_a_container_or_a_venvs_directory_that_is_a_link() {
         .file_type()
         .is_symlink());
 
+    // A link to another project's container: it resolves directly under `venvs`, so only the
+    // link refusal (not the containment check) stops `clean` here.
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let own = self::container(&fx);
+    std::fs::remove_dir_all(&own).unwrap();
+    let sibling = own.with_file_name("ffffffffffffffff");
+    std::fs::create_dir(&sibling).unwrap();
+    std::fs::write(sibling.join("stamp"), "keep-me\n").unwrap();
+    std::os::unix::fs::symlink(&sibling, &own).unwrap();
+
+    let out = py(&fx, &["clean"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(70), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("symbolic link"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        std::fs::symlink_metadata(&own)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link is left in place"
+    );
+    assert_eq!(std::fs::read(sibling.join("stamp")).unwrap(), b"keep-me\n");
+
     // `venvs` itself moved out through a link: the container under it is outside the state
     // directory.
     let fx = fixture();
