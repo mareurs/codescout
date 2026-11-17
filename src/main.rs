@@ -241,6 +241,8 @@ enum Commands {
     /// lives outside the checkout, in `<state dir>/codescout/venvs/<key>/`: the state directory is
     /// `$XDG_STATE_HOME`, else `~/.local/state` (the local data directory on macOS and Windows),
     /// and the key is the first 16 hex digits of the SHA-256 of the project root's canonical path.
+    /// The caller's `HOME` and `XDG_STATE_HOME` are trusted: if they point into a checkout, the
+    /// environment is there.
     /// It is set up on first use with `uv` when it is on PATH, else `python3 -m venv` and pip;
     /// `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. `codescout py clean` removes it. A
     /// `.codescout/venv/` that an older build left in the project is never used; `status` names
@@ -249,13 +251,17 @@ enum Commands {
     /// The packages the environment holds are listed one per line in the committed
     /// `<project>/.codescout/py/requirements.txt`. The installer runs in the environment's
     /// directory, and uv with no configuration, so a `.python-version`, `uv.toml` or
-    /// `pyproject.toml` in the project cannot choose the interpreter; a relative manifest line
-    /// (`./vendor/pkg`, `-e .`) therefore names a path there, not in the project, and fails.
+    /// `pyproject.toml` in the project cannot choose the interpreter. A relative local path in the
+    /// manifest (`./vendor/pkg`, `-e .`) therefore resolves in the environment's directory, not
+    /// in the project, and fails.
     ///
-    /// The first run in a checkout installs what that committed manifest declares, and the file
-    /// is passed to the installer as `-r`, so it can name another index (`--index-url`), an
-    /// editable or URL requirement, or a source package whose build runs code at install time.
-    /// Read it first in a checkout you do not trust. A built environment is marked by a stamp
+    /// The manifest is code you run. The first run in a checkout installs what it declares, and
+    /// the file is passed to the installer as `-r`, so it can name another index
+    /// (`--index-url`), an editable or URL requirement, or a source package whose build runs code
+    /// at install time. Its `-r <file>` and `-c <file>` lines read those files from beside the
+    /// manifest, in the repository: an `-r` file adds requirements, a `-c` file constrains their
+    /// versions. Read the manifest and each file it names first in a checkout you do not trust.
+    /// A built environment is marked by a stamp
     /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
     ///
     /// A script receives four environment variables: `CODESCOUT_BIN` (the path of this binary),
