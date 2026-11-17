@@ -1,5 +1,6 @@
 //! Git fixtures shared by the librarian tool tests: a real repository with one commit, and one
-//! with a registered linked worktree, both made by git itself rather than faked.
+//! with a registered linked worktree, both made by git itself rather than faked; and the context
+//! of a session that reads an opted-in checkout's derived index (`plain`, `derived_ctx`).
 
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -44,6 +45,56 @@ pub(crate) fn repo_with_worktree() -> (TempDir, PathBuf, PathBuf) {
 pub(crate) fn repo_with_registered_worktree() -> (TempDir, PathBuf) {
     let (tmp, root, _worktree) = repo_with_worktree();
     (tmp, root)
+}
+/// The session's project in a plain checkout at `root`: the project is the git root, with no
+/// main checkout and no umbrella.
+pub(crate) fn plain(root: &std::path::Path) -> crate::librarian::current_project::CurrentProject {
+    crate::librarian::current_project::CurrentProject {
+        abs_path: root.to_path_buf(),
+        git_root: root.to_path_buf(),
+        main_root: None,
+        umbrella: None,
+    }
+}
+
+/// A context that reads `project`'s derived index, its old catalog holding `rows`, with the git
+/// root as the one catalog root `r` (`doc(create)` names it). `project` must be a temp directory
+/// that is its own opted-in repository (`derived::testkit::opted_in`).
+pub(crate) fn derived_ctx(
+    project: crate::librarian::current_project::CurrentProject,
+    rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+) -> super::ToolContext {
+    let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+    for row in rows {
+        crate::librarian::catalog::artifact::upsert(&cat, row).unwrap();
+    }
+    let ctx = super::TestToolContextBuilder::new(cat)
+        .with_root(crate::librarian::workspace::Root {
+            name: "r".into(),
+            path: project.git_root.clone(),
+        })
+        .with_current_project(std::sync::Arc::new(project))
+        .with_derived_reads()
+        .build();
+    assert!(
+        super::derived_checkout(&ctx).unwrap().is_some(),
+        "precondition: the context reads the checkout's derived index"
+    );
+    ctx
+}
+/// The id E3's rule gives the file `rel` under `root`.
+pub(crate) fn id_at(root: &std::path::Path, rel: &str) -> String {
+    crate::librarian::ids::artifact_id_from_abs(&root.join(rel))
+}
+
+/// The commit time of `HEAD` in `root`, in milliseconds.
+pub(crate) fn head_ms(root: &std::path::Path) -> i64 {
+    let seconds: i64 =
+        crate::librarian::derived::testkit::git(root, &["log", "-1", "--format=%ct"])
+            .trim()
+            .parse()
+            .unwrap();
+    seconds * 1000
 }
 
 #[test]

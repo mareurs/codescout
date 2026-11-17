@@ -13,8 +13,9 @@ use serde_json::{json, Value};
 use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact::ArtifactRow;
+use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query;
-use crate::librarian::derived::reader::open_fresh;
+use crate::librarian::derived::reader::{open_fresh, Fresh};
 
 /// What a `doc(get)` call reads.
 pub(super) enum Subject {
@@ -48,19 +49,7 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
     let Some(project) = derived_checkout(ctx)? else {
         return Ok(Subject::OldCatalog(id.to_string()));
     };
-    let git_root = project.git_root.clone();
-    let fresh = tokio::task::spawn_blocking(move || open_fresh(&git_root))
-        .await
-        .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
-        .map_err(|e| {
-            if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
-                e
-            } else {
-                LibrarianRecoverableError::new(format!(
-                    "the derived index of this checkout could not be read: {e}"
-                ))
-            }
-        })?;
+    let fresh = read_fresh(project, Ok).await?;
     let target = match resolve_for_read(ctx, project, &fresh, "id", id)? {
         ReadResolution::OldCatalog { id } => return Ok(Subject::OldCatalog(id)),
         ReadResolution::Checkout(target) => target,
@@ -123,4 +112,27 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         confidence: document.confidence,
     };
     Ok(Subject::Derived(Box::new(Derived { row, head })))
+}
+/// `read` over the derived index of `project`'s checkout, opened and refreshed by [`open_fresh`]:
+/// both run on a blocking thread, with no catalog lock held (E4a-R20), and give back owned data.
+/// A refusal is passed on; any other error becomes a recoverable refusal that carries its
+/// outermost message only (an inner git message can name an absolute path). A panic of the thread
+/// stays a plain error: it is a bug.
+pub(super) async fn read_fresh<T: Send + 'static>(
+    project: &CurrentProject,
+    read: impl FnOnce(Fresh) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let git_root = project.git_root.clone();
+    tokio::task::spawn_blocking(move || read(open_fresh(&git_root)?))
+        .await
+        .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
+        .map_err(|e| {
+            if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
+                e
+            } else {
+                LibrarianRecoverableError::new(format!(
+                    "the derived index of this checkout could not be read: {e}"
+                ))
+            }
+        })
 }

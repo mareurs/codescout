@@ -79,11 +79,14 @@ fn default_limit() -> usize {
 /// chunks of one ledger genuinely share its augmentation and its overlay
 /// status, so a lookup by id is correct there and a per-hit copy would only
 /// duplicate it.
-struct PageItem {
-    row: crate::librarian::catalog::artifact::ArtifactRow,
+pub(super) struct PageItem {
+    pub(super) row: crate::librarian::catalog::artifact::ArtifactRow,
     /// `None` on the non-semantic path, which has no distance to report.
-    distance: Option<f32>,
-    chunk: Option<crate::librarian::catalog::find::ChunkHit>,
+    pub(super) distance: Option<f32>,
+    pub(super) chunk: Option<crate::librarian::catalog::find::ChunkHit>,
+    /// What a document of the checkout's derived index adds to its row (E4a-R9); `None` on the
+    /// old catalog's paths. Rendering reads its `updated_at_ms`, not the row's `updated_at`.
+    pub(super) derived: Option<super::find_derived::DerivedFacts>,
 }
 
 fn merge_kind_status(
@@ -255,6 +258,7 @@ fn build_hints(
     offset: usize,
     exclude_worktrees: &[String],
     deduped_main_ids: &[String],
+    derived_total: Option<usize>,
     cutoff_ms: i64,
 ) -> Result<Value> {
     let mut hints = serde_json::Map::new();
@@ -266,15 +270,25 @@ fn build_hints(
         );
     }
 
-    let here = count_for_scope(
-        cat,
-        base,
-        ws,
-        current,
-        applied.scope,
-        exclude_worktrees,
-        cutoff_ms,
-    )?;
+    // On the derived path a filter may name `key`, a field of the index that the old catalog has
+    // no column for; the counts of the old catalog cannot be taken against it, so the hints that
+    // compare with them (`more_in_repo`, `more_in_umbrella`, `more_in_workspace`,
+    // `hidden_archived`) are not computed for such a filter.
+    let old_counts = derived_total.is_none()
+        || base.is_none_or(|b| crate::librarian::filter::check_allowed(b, &[]).is_ok());
+    let here = if old_counts {
+        count_for_scope(
+            cat,
+            base,
+            ws,
+            current,
+            applied.scope,
+            exclude_worktrees,
+            cutoff_ms,
+        )?
+    } else {
+        0
+    };
     // Overlay dedup (see `call`) drops main twins whose shadow lives under
     // this worktree session's own root before `items` is built, but `here` is
     // a raw scope COUNT that still counts both the shadow and its main twin.
@@ -283,25 +297,32 @@ fn build_hints(
     // pre-dedup union. A worktree session's own root is never excluded from
     // scope (see `exclude_worktrees`), so a deduped main id counted here
     // always has its shadow counted here too — the adjustment never
-    // over-subtracts.
-    let deduped_here = count_deduped_main_ids(
-        cat,
-        base,
-        ws,
-        current,
-        applied.scope,
-        exclude_worktrees,
-        deduped_main_ids,
-        cutoff_ms,
-    )?;
-    let here = here.saturating_sub(deduped_here);
+    // over-subtracts. Skipped on the derived path, where no dedup ran (E4a-R9, plan review I-6).
+    let here = match derived_total {
+        Some(_) => here,
+        None => {
+            let deduped_here = count_deduped_main_ids(
+                cat,
+                base,
+                ws,
+                current,
+                applied.scope,
+                exclude_worktrees,
+                deduped_main_ids,
+                cutoff_ms,
+            )?;
+            here.saturating_sub(deduped_here)
+        }
+    };
 
     // More matched in THIS scope than were returned on this page? The result
     // set is capped by `limit`/`offset`; without this signal an agent reads the
     // returned page as the complete set (silent-cap bug — see
     // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
+    // On the derived path the page's own total is the count of this scope (E4a-R9); `here`
+    // stays the old catalog's, the baseline of the widening hints below.
     let shown_through = offset.saturating_add(returned_count);
-    let more_in_scope = here.saturating_sub(shown_through);
+    let more_in_scope = derived_total.unwrap_or(here).saturating_sub(shown_through);
     if more_in_scope > 0 {
         hints.insert("more_in_scope".into(), json!(more_in_scope));
         hints.insert(
@@ -313,7 +334,7 @@ fn build_hints(
         );
     }
 
-    if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
+    if old_counts && !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
         let in_repo = count_for_scope(
             cat,
             base,
@@ -352,7 +373,8 @@ fn build_hints(
     // which held at umbrella scope (where its test lives) and left the repo-scope
     // twin reporting an unreachable total. See
     // docs/issues/archive/2026-08-17-find-more-in-workspace-hint-counts-rows-the-alias-cannot-reach.md.
-    if !matches!(applied.scope, Scope::Umbrella | Scope::All)
+    if old_counts
+        && !matches!(applied.scope, Scope::Umbrella | Scope::All)
         && current.and_then(|c| c.umbrella.as_deref()).is_some()
     {
         let in_umbrella = count_for_scope(
@@ -391,7 +413,7 @@ fn build_hints(
         }
     }
 
-    if !user_constrains_status && !include_archived {
+    if old_counts && !user_constrains_status && !include_archived {
         let stripped = base.cloned().map(strip_status_clause);
         let with_archived = count_for_scope(
             cat,
@@ -428,8 +450,9 @@ fn build_hints(
     // directly, so a worktree-rooted disk count and the (overlay) catalog
     // count are not the same quantity — comparing them would be a category
     // error, not a staleness signal. Cheap because the walk is bounded by
-    // this ONE root's own file count, not the workspace's.
-    if matches!(applied.scope, Scope::Project | Scope::Repo) {
+    // this ONE root's own file count, not the workspace's. Not computed on the derived path
+    // (E4a-R9): its working-tree layer covers the tree.
+    if derived_total.is_none() && matches!(applied.scope, Scope::Project | Scope::Repo) {
         if let Some(cp) = current {
             if cp.main_root.is_none() {
                 let disk_root = match applied.scope {
@@ -876,6 +899,24 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         &exclude_worktrees,
     )?;
 
+    // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
+    // files and working tree from its derived index when the call reads it. The page is filtered
+    // by `base`, not `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion
+    // describe the old catalog's rows, and the index holds this checkout's documents only. Built
+    // here, before any catalog lock is taken: a refresh can take seconds (E4a-R20).
+    let derived_project = if a.semantic.is_none() && effective_scope == Scope::Project {
+        super::derived_checkout(ctx)?
+    } else {
+        None
+    };
+    let mut derived_page = match derived_project {
+        Some(project) => Some(
+            super::find_derived::derived_page(ctx, project, base.as_ref(), limit, offset).await?,
+        ),
+        None => None,
+    };
+    let derived_total = derived_page.as_ref().map(|page| page.total);
+
     // No scan of the catalog for refused rows (review round 3, R3-8): the reindex judges every
     // stored row of its root (the walk through the read door, reclamation through the same door
     // and `stored_path_is_risky`) and clears or removes, with the audit elision, every row whose
@@ -960,12 +1001,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // unexpected one, and it is the reader's cheapest substrate check.
         let catalog_value: Option<serde_json::Value> = if is_cold_call || no_augmentations_anywhere
         {
-            let summary = catalog_summary(&cat, scoped_filter.as_ref(), cutoff_ms)?;
-            Some(serde_json::json!({
-                "total": summary.total,
-                "by_kind": summary.by_kind,
-                "augmented": summary.augmented,
-            }))
+            match &derived_page {
+                Some(page) => Some(page.catalog_summary(&cat)?),
+                None => {
+                    let summary = catalog_summary(&cat, scoped_filter.as_ref(), cutoff_ms)?;
+                    Some(serde_json::json!({
+                        "total": summary.total,
+                        "by_kind": summary.by_kind,
+                        "augmented": summary.augmented,
+                    }))
+                }
+            }
         } else {
             None
         };
@@ -992,6 +1038,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                         row: hit.row,
                         distance: Some(hit.distance),
                         chunk: hit.chunk,
+                        derived: None,
                     })
                     .collect();
                 (Some(items), Some(starvation), cap_suppressed, unresolved)
@@ -1003,6 +1050,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // The "match nothing" filter the engine refuses to compile, applied here
             // instead. Everything downstream — scope, hints, catalog — still runs.
             Vec::new()
+        } else if let Some(page) = derived_page.take() {
+            page.items
         } else {
             match semantic_items {
                 Some(r) => r,
@@ -1025,6 +1074,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     row,
                     distance: None,
                     chunk: None,
+                    derived: None,
                 })
                 .collect(),
             }
@@ -1036,11 +1086,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // survivors carrying a shadow are flagged `overlay: true` below. Gated
         // on `main_root.is_some()` — a plain (non-worktree) session never runs
         // this query and its find results are unaffected. `shadow_main_pairs`
-        // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern.
+        // (shared with get.rs) wildcard-escapes the worktree-root LIKE pattern. Not on the
+        // derived path (E4a-R9): there a worktree is its own checkout, whose index holds its
+        // own documents only, so there is no main twin to drop.
         let mut rows = rows;
         let mut overlay_ids: std::collections::HashSet<String> = Default::default();
         let mut deduped_main_ids: Vec<String> = Vec::new();
-        if let Some(cp) = current.filter(|c| c.main_root.is_some()) {
+        if let Some(cp) = current
+            .filter(|c| c.main_root.is_some())
+            .filter(|_| derived_total.is_none())
+        {
             let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
             let pairs = crate::librarian::tools::worktree::shadow_main_pairs(&cat, &wt)?;
             let shadowed: std::collections::HashSet<&str> =
@@ -1077,16 +1132,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     row: r,
                     distance,
                     chunk,
+                    derived,
                 } = it;
                 let refusal = door.refusal(&r.abs_path);
+                // On the derived path `updated_at` is a value of the history CACHE (E4a-R15):
+                // milliseconds of the newest `doc_history.committed_at`, `null` without history.
+                let updated_at = match &derived {
+                    Some(facts) => json!(facts.updated_at_ms),
+                    None => json!(r.updated_at),
+                };
                 let mut item = json!({
                     "id": r.id,
                     "kind": r.kind,
                     "status": r.status,
                     "title": r.title,
                     "abs_path": r.abs_path.display().to_string(),
-                    "updated_at": r.updated_at,
+                    "updated_at": updated_at,
                 });
+                if let Some(facts) = derived {
+                    if let Some(key) = facts.key {
+                        item["key"] = json!(key);
+                    }
+                    if facts.uncommitted {
+                        item["uncommitted"] = json!(true);
+                    }
+                }
                 if let Some(e) = &refusal {
                     crate::librarian::read_door::withhold_row_fields(&mut item, e);
                 }
@@ -1251,6 +1321,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 offset,
                 &exclude_worktrees,
                 &deduped_main_ids,
+                derived_total,
                 cutoff_ms,
             )?
         };
@@ -1260,7 +1331,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // When a rel_path filter returns nothing, scan the filesystem for unindexed
     // matching files so the caller gets an actionable error instead of silent empty.
-    if items.is_empty() && a.semantic.is_none() {
+    // Not on the derived path (E4a-R9): the working-tree layer covers the tree, so a file the
+    // page lacks is no stale catalog's, and its refusals never name `reindex` (E4a-R10).
+    if items.is_empty() && a.semantic.is_none() && derived_total.is_none() {
         if let Some(ref hint) = rel_path_filter_hint {
             if let Some(ref cp) = ctx.current_project {
                 let unindexed =

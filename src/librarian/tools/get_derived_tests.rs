@@ -14,10 +14,9 @@ use crate::librarian::catalog::events::{self, TestEventRowBuilder};
 use crate::librarian::catalog::links::{self, LinkRow};
 use crate::librarian::catalog::observations::{self, ObservationRow};
 use crate::librarian::catalog::Catalog;
-use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
-use crate::librarian::ids::artifact_id_from_abs;
 use crate::librarian::tools::artifact::Artifact;
+use crate::librarian::tools::testfixture::{derived_ctx, head_ms, id_at, plain};
 use crate::librarian::tools::{
     derived_checkout, LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
 };
@@ -26,42 +25,6 @@ use crate::librarian::workspace::Root;
 /// A document with every frontmatter field the head block shows.
 const PLAN: &str =
     "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\ncommitted line\n";
-
-fn plain(root: &Path) -> CurrentProject {
-    CurrentProject {
-        abs_path: root.to_path_buf(),
-        git_root: root.to_path_buf(),
-        main_root: None,
-        umbrella: None,
-    }
-}
-
-/// A context that reads `project`'s derived index, its old catalog holding `rows`, with the git
-/// root as the one catalog root `r` (`doc(create)` names it).
-fn derived_ctx(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
-    let cat = Catalog::open_in_memory().unwrap();
-    for row in rows {
-        artifact::upsert(&cat, row).unwrap();
-    }
-    let ctx = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: project.git_root.clone(),
-        })
-        .with_current_project(Arc::new(project))
-        .with_derived_reads()
-        .build();
-    assert!(
-        derived_checkout(&ctx).unwrap().is_some(),
-        "precondition: the context reads the checkout's derived index"
-    );
-    ctx
-}
-
-/// The id E3's rule gives the file `rel` under `root`.
-fn id_at(root: &Path, rel: &str) -> String {
-    artifact_id_from_abs(&root.join(rel))
-}
 
 /// An old-catalog row at `root/rel` with the id `id` and a title only the old catalog holds.
 fn old_row(id: &str, root: &Path, rel: &str, title: &str) -> ArtifactRow {
@@ -89,15 +52,6 @@ fn refusal(err: anyhow::Error) -> String {
     err.downcast::<LibrarianRecoverableError>()
         .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
         .message
-}
-
-/// The commit time of `HEAD` in `root`, in milliseconds.
-fn head_ms(root: &Path) -> i64 {
-    let seconds: i64 = git(root, &["log", "-1", "--format=%ct"])
-        .trim()
-        .parse()
-        .unwrap();
-    seconds * 1000
 }
 
 #[tokio::test]

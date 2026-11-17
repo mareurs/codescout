@@ -9,13 +9,13 @@ mod history;
 pub mod incremental;
 pub mod old_catalog;
 pub mod query;
-// `doc(get)` calls the reader from E4a Task 5 on; `Fresh::root` and `Fresh::refresh` have no
+// `doc(get)` and `doc(find)` call the reader; `Fresh::root` and `Fresh::refresh` have no
 // production reader yet.
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "doc(get) and doc(find) call it from E4a Task 5 on"
+        reason = "`Fresh::root` and `Fresh::refresh` have no production reader"
     )
 )]
 pub mod reader;
