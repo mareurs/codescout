@@ -1349,6 +1349,8 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Update 2026-11-17 (missing fields measured):** Of the 2399 fields that the cutover's strict rule calls missing in the 382 skipped entries, 1875 (78%) are in the file in another shape (926 in the entry's Index row, 838 in its own section, 111 elsewhere). 524 are absent from the file, mostly long free-text fields that only params held (`next` 56, `title` 42, `evidence` 37, `notes` 34, `task` 34, `detail` 30). Research doc `9128c351f4a8bc46` § Missing fields. These 524, plus the 121 entries with non-token ids, are what the migration would drop, whatever happens to the freeze.
 
+**Update 2026-11-17 (fix built, measured):** Branch `cutover-fields-20261117` (plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-sections.md`) makes `cutover` write a defined entry's missing fields into a `params-entry` block. Dry run on the same catalog and `HEAD` (research doc `9128c351f4a8bc46` § Cutover change measured): `params_entry` goes from 0 moved / 122 skipped to 104 moved / 18 already exported / 0 skipped, and no other class changes. 419 frozen entries stay `unrecoverable` (P-5). Of 524 absent fields, 91 are saved; 433 lie in frozen trackers and are still dropped by `trackers apply` unless the code that names those trackers is repaired before `export`. Side effect P-7: 25 to 36 migrated entries get `closed` = the cutover date. Status of the branch: not merged.
+
 ## F-32 — Removed four worktrees with a bare git worktree remove although RELEASE.md names scripts/worktree-remove.sh
 
 **Valid:** dated 2026-11-16

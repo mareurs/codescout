@@ -111,6 +111,26 @@ The question: the cutover reports 382 params entries as "entry exists; fields no
 
 **Limits.** The loose rule matches a prefix of 60 normalised characters, so a field reworded in the text counts as absent, and a short value that occurs by chance counts as present. "Elsewhere in the file" (111) does not prove the text belongs to that entry. One snapshot, one `HEAD`.
 
+## Cutover change measured, 2026-11-17
+
+The plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-sections.md` (branch `cutover-fields-20261117`) makes `cutover` write the fields that a defined entry's section lacks into a `params-entry` block, and relaxes the held rule (P-3). Task 3 of that plan measured it.
+
+**Method.** Two release binaries, one from the branch base `9e59750ea` and one from the branch tip, ran `cutover plan --old-db` from the main checkout on a copy of the catalog snapshot (the first snapshot had a non-empty `-shm` file, so the tool refused it; the copy was taken with `.backup` and converted out of WAL mode). `HEAD` of the main checkout was `93416e385` before, between and after both runs. Reports: `.superpowers/sdd/2026-11-16-cutover-dry-run/plan-report-93416e3-base2.md` and `...-fields-new.md`. Probe: `missing_fields_probe_p3.py` and `missing-fields-p3-93416e3.txt` beside them.
+
+**Result.** Only the `params_entry` row changed. The other eight classes and the rows in scope are identical.
+
+| `params_entry` | moved | already exported | skipped | unrecoverable |
+|---|---|---|---|---|
+| base | 0 | 0 | 122 | 419 |
+| new | 104 | 18 | 0 | 419 |
+
+- The 122 skipped entries are now 104 `moved` (a block is written) and 18 `already exported` (the P-3 rule finds their fields in the file).
+- The 419 frozen entries stay `unrecoverable`, as ruled in P-5.
+- Under the P-3 rule, 364 entries (2036 fields) are still strictly missing, against 382 entries (2399 fields) under the old rule. `status` duplicates fell from 246 to 154, and `title` duplicates from 155 to 57 (363 fields removed in all).
+- No section already holds a `params-entry` block (P-4 count 0).
+- Of the 524 fields that occur nowhere in their file, 91 lie in trackers that the plan reaches (the blocks carry all of them), and 433 lie in frozen trackers. `trackers apply` still drops the 433 unless the code that names those trackers is repaired before `export`.
+- P-7 (the `closed` date of a migrated entry becomes the cutover date): 25 moved defined entries have a status that I count as terminal (`done`) and no stated closed date; 36 with a wider word list (`dropped`, `accepted`, `done <date>`). No migration mapping exists for these trackers, so the word list is a best effort; I did not run `trackers apply`.
+
 ## Related
 
 Session log `abff63149e3c24e8` (F-14, F-31), E2 state doc `82be9a55b2fe0746`, the manual page `docs/manual/src/concepts/artifact-cutover.md`, open bugs `4f4b90618909a5e2` and `056847ab0ed7d3e9` (Plan D residuals).
