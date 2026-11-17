@@ -61,6 +61,76 @@ Reasons, in the tool's own words, as far as I read them:
 - "Unrecoverable" is the tool's label. I did not check any single row by hand.
 - I read the opening 175 lines, the section starts and samples of the report, not all 26,244 lines.
 
+## Freeze cost, measured 2026-11-17
+
+The operator asked whether the frozen facts are lost or already in the files. This section answers it with a second pair of runs.
+
+**Method.** A throwaway build at `76ee35810` added one env switch to `CodeRefs::frozen` (`src/librarian/cutover/code_refs.rs`). With `CS_SPIKE_NO_CODE_FREEZE` set, a file is never frozen because code names it. The dot-directory and mdBook freezes stayed on. The same binary ran `cutover plan --old-db` on the same snapshot, from the main checkout, once without the switch (base) and once with it. `HEAD` was `76ee35810` before, between and after the runs. The patch was never committed, and the worktree was removed with `scripts/worktree-remove.sh`. Reports and the patch are in `.superpowers/sdd/2026-11-16-cutover-dry-run/` (`plan-report-76ee35810-base.md`, `plan-report-76ee35810-no-code-freeze.md`, `spike-freeze-off.patch`).
+
+| Class | Base: moved / exported / skipped / unrecoverable | No code freeze | What the freeze costs |
+|---|---|---|---|
+| params entries | 0 / 0 / 122 / 419 | 38 / 0 / 382 / 121 | 38 sections |
+| params outside entries | 0 / 0 / 0 / 24 | 0 / 0 / 0 / 24 | nothing |
+| augmentation shapes | 15 / 5 / 1 / 21 | 16 / 24 / 1 / 1 | 1 sidecar written; 19 more already equal |
+| events | 0 / 0 / 7116 / 41 | 0 / 0 / 7133 / 24 | nothing (the 17 become skipped) |
+| observations | 0 / 0 / 3 / 35 | 0 / 0 / 18 / 20 | nothing (the 15 become skipped) |
+| manual links | 5 / 0 / 0 / 5 | 10 / 0 / 0 / 0 | 5 relation lines |
+| renames | 4 / 0 / 0 / 67 | 4 / 0 / 0 / 67 | nothing (renames use their own `named by code` check) |
+| citations | 2002 / 0 / 6512 / 4594 | 4036 / 0 / 6512 / 2500 | 2034 citation rewrites |
+
+**Findings.**
+
+- The freeze costs much less than 419 entries. Unfrozen, 260 of the 298 frozen-and-recoverable params entries become `Skipped` with "entry exists; fields not in text", and `trackers apply` drops a `Skipped` item the same way as an `Unrecoverable` one (`src/cli/trackers.rs`, `CatalogCheck::dropped`). Only 38 entries gain a section.
+- The cutover never adds missing fields to an entry section that already exists (`src/librarian/cutover/entries.rs:400-407`). So, with or without the freeze, 382 params entries would lose the fields the check did not find in their text. This loss does not depend on the freeze. I did not check whether those fields are in the text in another shape, such as an Index table row, which the check does not count.
+- 121 params entries stay unrecoverable as "entry id is not a token". The freeze does not cause them.
+- Events and observations gain nothing from an unfreeze: the frozen ones become "not a single-writer document" or similar `Skipped` items.
+- The real gains are 38 entry sections, 5 manual links, 1 sidecar (plus 19 shapes that are already equal), and 2034 citation rewrites. I did not check how `trackers apply` treats a citation that the cutover left in its old form.
+
+**Limits.** One pair of runs, one `HEAD`, one snapshot from 2026-11-16. The switch removes every code-mention freeze, including the real readers (`scripts/measure/judge.py:270`, `.codescout/requirements.toml:20`), so the gains above are an upper bound.
+
+## Missing fields, measured 2026-11-17
+
+The question: the cutover reports 382 params entries as "entry exists; fields not in text". Are those fields lost, or does the file hold them in a shape the check does not count?
+
+**Method.** A read-only Python probe (`.superpowers/sdd/2026-11-16-cutover-dry-run/missing_fields_probe.py`) read the params rows from the same snapshot and the tracker files at `HEAD`. It re-applied the cutover's rule (`missing_fields` and `line_says` in `src/librarian/cutover/entries.rs`: the `params-entry` block, or one prose line, not a heading or `**Valid:**` line, that holds the key name case-sensitively and the value). It found the same 382 entries in 17 trackers, which cross-checks the replica. Then it classified each strictly missing field by looser rules, in this order: the value is in the entry's own section in any shape (heading included, case and `*`, `_`, backticks ignored, the first 60 characters of a long string); the value is in an Index table row that holds the entry's id; the value is elsewhere in the file; the value is absent. The 17 trackers are byte-identical at `76ee35810` and `20f561b28`. Output: `missing-fields-76ee35810.txt` beside the probe.
+
+| Class | Fields |
+|---|---|
+| In an Index row of the entry | 926 |
+| In the entry's own section, in another shape | 838 |
+| Elsewhere in the file | 111 |
+| Absent from the file | **524** |
+| Total strictly missing | 2399 |
+
+**Findings.**
+
+- 1875 of 2399 strictly missing fields (78%) are in the file in another shape. The strict rule is the cause: `**Status:** open` does not hold the key `status` (case), and a title lives in the heading, which the rule skips. Short fields such as `status` (2 of 246 absent), `date` (1 of 108), `phase`, `author`, `priority` and `severity` (0 absent) are safe.
+- 524 fields are absent from the file. They are mostly long free-text fields that only the params held: `next` (56 of 56, all in `open-issue-work-queue.md`), `evidence` (37 of 41), `notes` (34 of 37), `detail` (30 of 30), `title` (42 of 155), `task` (34 of 118), `summary` (27 of 70), `prediction` (22 of 47), `move` (21 of 47), `prompt_gap` (20 of 27), `eval_gate`, `note`, `home`, `sites` (all absent).
+- By tracker, the most absent fields are in `prompt-hamsa-audit-log.md` (115), `provenance-subsystem.md` (77), `open-issue-work-queue.md` (67), `tool-usage-patterns.md` (55), `claim-decay.md` (45) and `structural-debt-refactor.md` (44). `review-catches.md` (0 of 581) and `fable-tuning-findings.md` (0 of 90) lose nothing.
+- A sample of 40 absent fields is in the output file. They are real content, for example the `next` field of BL-7 ("DONE 2026-08-16 in fe7732e2. The bug's title was wrong ...").
+
+**Limits.** The loose rule matches a prefix of 60 normalised characters, so a field reworded in the text counts as absent, and a short value that occurs by chance counts as present. "Elsewhere in the file" (111) does not prove the text belongs to that entry. One snapshot, one `HEAD`.
+
+## Cutover change measured, 2026-11-17
+
+The plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-sections.md` (branch `cutover-fields-20261117`) makes `cutover` write the fields that a defined entry's section lacks into a `params-entry` block, and relaxes the held rule (P-3). Task 3 of that plan measured it.
+
+**Method.** Two release binaries, one from the branch base `9e59750ea` and one from the branch tip, ran `cutover plan --old-db` from the main checkout on a copy of the catalog snapshot (the first snapshot had a non-empty `-shm` file, so the tool refused it; the copy was taken with `.backup` and converted out of WAL mode). `HEAD` of the main checkout was `93416e385` before, between and after both runs. Reports: `.superpowers/sdd/2026-11-16-cutover-dry-run/plan-report-93416e3-base2.md` and `...-fields-new.md`. Probe: `missing_fields_probe_p3.py` and `missing-fields-p3-93416e3.txt` beside them.
+
+**Result.** Only the `params_entry` row changed. The other eight classes and the rows in scope are identical.
+
+| `params_entry` | moved | already exported | skipped | unrecoverable |
+|---|---|---|---|---|
+| base | 0 | 0 | 122 | 419 |
+| new | 104 | 18 | 0 | 419 |
+
+- The 122 skipped entries are now 104 `moved` (a block is written) and 18 `already exported` (the P-3 rule finds their fields in the file).
+- The 419 frozen entries stay `unrecoverable`, as ruled in P-5.
+- Under the P-3 rule, 364 entries (2036 fields) are still strictly missing, against 382 entries (2399 fields) under the old rule. `status` duplicates fell from 246 to 154, and `title` duplicates from 155 to 57 (363 fields removed in all).
+- No section already holds a `params-entry` block (P-4 count 0).
+- Of the 524 fields that occur nowhere in their file, 91 lie in trackers that the plan reaches (the blocks carry all of them), and 433 lie in frozen trackers. `trackers apply` still drops the 433 unless the code that names those trackers is repaired before `export`.
+- P-7 (the `closed` date of a migrated entry becomes the cutover date): 25 moved defined entries have a status that I count as terminal (`done`) and no stated closed date; 36 with a wider word list (`dropped`, `accepted`, `done <date>`). No migration mapping exists for these trackers, so the word list is a best effort; I did not run `trackers apply`.
+
 ## Related
 
 Session log `abff63149e3c24e8` (F-14, F-31), E2 state doc `82be9a55b2fe0746`, the manual page `docs/manual/src/concepts/artifact-cutover.md`, open bugs `4f4b90618909a5e2` and `056847ab0ed7d3e9` (Plan D residuals).

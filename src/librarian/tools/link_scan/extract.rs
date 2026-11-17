@@ -594,7 +594,7 @@ fn scan_events(text: &str, ranges: bool, sink: &mut impl FnMut(CitationSpan)) ->
                 if in_heading && heading_first_inline {
                     heading_first_inline = false;
                 }
-                scan_tokens(sink, content.as_ref(), line, None, true);
+                scan_tokens(sink, content.as_ref(), line, None, None, true);
             }
             Event::Text(content) if !in_code_block => {
                 let mut rest = content.as_ref();
@@ -614,9 +614,10 @@ fn scan_events(text: &str, ranges: bool, sink: &mut impl FnMut(CitationSpan)) ->
                 // bytes into the event's source when the event is its own source slice.
                 // Defensive under pulldown-cmark 0.13.3: no input found where a text event
                 // differs from its source slice; re-check on a parser upgrade.
-                let src = (ranges && text.get(span.clone()) == Some(content.as_ref()))
+                let context = (text.get(span.clone()) == Some(content.as_ref()))
                     .then(|| (text, span.start + (content.len() - rest.len())));
-                scan_tokens(sink, rest, line, src, false);
+                let src = context.filter(|_| ranges);
+                scan_tokens(sink, rest, line, src, context, false);
             }
             _ => {}
         }
@@ -673,6 +674,21 @@ pub(crate) struct CitationSpan {
     pub in_code: bool,
 }
 
+/// True when `chunk[..start]` ends with `[[<repo>/`, the repository qualifier of a grammar cite
+/// `[[repo/key:TOKEN]]`. The old scanner has no repository to look `key` up in, so it must not
+/// read the rest of that cite as a local `key:TOKEN`.
+fn follows_repo_qualifier(chunk: &str, start: usize) -> bool {
+    let Some(repo_end) = chunk.get(..start).and_then(|s| s.strip_suffix('/')) else {
+        return false;
+    };
+    let repo_start = repo_end
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    repo_start < repo_end.len() && repo_end[..repo_start].ends_with("[[")
+}
+
 /// Scan one text chunk for double-qualified (malformed), cross-repo, and entry
 /// tokens, and artifact ids. Double-qualified matches are found first and masked so
 /// `cross_repo_re`'s own slide never re-claims their tail as a working two-part
@@ -683,6 +699,7 @@ fn scan_tokens(
     chunk: &str,
     line: u32,
     src: Option<(&str, usize)>,
+    context: Option<(&str, usize)>,
     in_code: bool,
 ) {
     // `src` is the document and the offset of `chunk[0]` in it, when `chunk` is its own source
@@ -719,6 +736,14 @@ fn scan_tokens(
                 continue;
             }
             masked.push((m.start(), m.end()));
+            // `[[repo/key:TOKEN]]` names a document of another repository. Its `key:TOKEN`
+            // is no local file stem: claim the span so the bare token is not read either.
+            if context.map_or_else(
+                || follows_repo_qualifier(chunk, m.start()),
+                |(text, base)| follows_repo_qualifier(text, base + m.start()),
+            ) {
+                continue;
+            }
             emit(&m, CitationKind::CrossRepoToken);
         }
     }
@@ -1891,6 +1916,19 @@ gamma
         assert_eq!(bare.len(), 1, "{bare:?}");
         assert_eq!(&text[bare[0].range.clone()], "F-1");
         assert!(link.start <= bare[0].range.start && bare[0].range.end <= link.end);
+    }
+
+    // `[[repo/key:TOKEN]]` names a document of another repository: the old scanner reads neither
+    // `key:TOKEN` (a local stem) nor the bare token out of it, while the same shape outside a
+    // repository-qualified link is still a cross-repo token.
+    #[test]
+    fn a_repo_qualified_wiki_link_yields_no_local_stem_or_bare_token() {
+        let text = "see [[other-repo/notes:F-3]] and my-notes:F-4";
+        assert_eq!(
+            sliced(text),
+            vec![(CitationKind::CrossRepoToken, "my-notes:F-4")],
+            "{text}"
+        );
     }
 
     // `cross_repo_re` is lowercase-only: a mixed-case qualifier is no qualifier, so the token

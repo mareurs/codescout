@@ -2371,15 +2371,12 @@ mod tests {
         );
     }
 
-    /// KNOWN GAP, tracked in
-    /// `docs/issues/2026-11-13-old-scanner-reads-a-cross-repo-grammar-cite-as-a-local-stem-and-writes-a-wrong-edge.md`.
-    /// This pins today's WRONG edge: when the repository being scanned holds a DIFFERENT file
-    /// whose stem equals the foreign key and that file defines the token, `key:F-3` inside
-    /// `[[foreign/key:F-3]]` resolves to it and `write=true` records an edge to the wrong
-    /// document, beside the right write row. When the scanner is fixed this test must flip to
-    /// `written: 0` and the write row alone.
+    /// `[[foreign/key:F-3]]` names a document of another repository. When the repository being
+    /// scanned holds a DIFFERENT file whose stem equals the foreign key and that file defines the
+    /// token, the old scanner must still make no edge to it: the write row alone points at the cited
+    /// foreign document.
     #[tokio::test]
-    async fn known_gap_a_write_scan_of_a_cross_repository_cite_edges_to_a_local_file_that_shares_the_stem(
+    async fn a_write_scan_of_a_cross_repository_cite_makes_no_edge_to_a_local_file_that_shares_the_stem(
     ) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("mine");
@@ -2401,16 +2398,13 @@ mod tests {
 
         assert_eq!(
             scan["counts"]["entry_edges"]["written"],
-            json!(1),
+            json!(0),
             "{scan:#}"
         );
         assert_eq!(
             rows_for(&ctx, &new_id),
-            vec![
-                ("local-namesake:F-3".to_string(), "scan".to_string()),
-                ("xslug:F-3".to_string(), "write".to_string()),
-            ],
-            "the scan row points at the local namesake, not at the cited foreign document"
+            vec![("xslug:F-3".to_string(), "write".to_string())],
+            "the scan must not edge to the local namesake of the foreign key"
         );
     }
 

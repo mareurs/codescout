@@ -9,7 +9,7 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 6
+entry_high_water_F: 7
 entry_high_water_W: 6
 ---
 # Session Log — Tracker Organization
@@ -116,6 +116,7 @@ entry_high_water_W: 6
 | F-4 | 2026-11-14 | med | process-gap | open | **Ten green task reviews, red gate** — the read-door scanner flags a write-only `OpenOptions` and runs only in the full gate |
 | F-5 | 2026-11-14 | med | stale-claim | mitigated | **The routing rule "place(rel_path) gives Role::Entry" held only for rows directly under a managed root** — a nested-worktree row skipped the lifecycle route silently; fixed for Unix, Windows parked |
 | F-6 | 2026-11-15 | med | process-gap | mitigated | **A second gate-only test missed by six green task reviews** — `result_caps` wants a `cap-class` line on `KEY_HOT_CAP`; per-task reviews run no suite (see F-4) |
+| F-7 | 2026-11-17 | med | process-gap | open | **A fix for a race that the server's write guard already prevents** — the reproduction called the tool body below the guard; three gate runs and a review did not ask what runs above `call` |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
 ## Wins Index
@@ -505,6 +506,26 @@ be reshaped after the plan was written.
 **Counterfactual:** The cap would have hidden the stale entries it exists to surface; the order, cap and stale tests would have gone green against a sort by `created`; a readme with a huge `stale_after` would have crashed the session-start command; the hook would have met exit 2 with empty stdout under version skew with a doc that promised a reason. The whole-branch review later found the last one anyway (the doc was still false), which shows the plan review did not replace it.
 
 **Rests on:** the review report of 2026-11-15 (read against `fddfe01f2`); the plan's § Self-review notes and § Outcome; the later whole-branch review (second occurrence of the pattern of W-5).
+
+## F-7 — A fix for a race that the server's write guard already prevents
+
+**Status:** open
+
+**Valid:** dated 2026-11-17
+
+**Observed:** Bug `e620f5f67712182b` said two parallel `doc(create)` calls in different collections can share a key. Two reviewers read it from the code. I then built a fix (a catalog-lock check, later a `KEY_GATE`), mutation-tested it, gated it green and had an Opus review it. The review found a real defect in my design, but not that the fix was needless. A peer session found it: every `doc` create runs under the server's write guard (`CodeScoutServer::acquire_write_guard_if_writing`, `src/server.rs`: an async mutex plus the `.codescout/write.lock` flock, held for the whole call), so two creates in one project root never overlap, across processes too. My tests called the inner `call(&ctx, args)`, below that guard, so the "reproduction" (two documents in round 0) showed a world the server never allows.
+
+**Expected:** A race found by reading one module is checked against the layers above it before it is called a bug or fixed.
+
+**Cost:** One design, a review, three gate runs (about 8 minutes each), a merge into the branch, and an unmerged branch. The false claim "two server processes can still overlap" reached a bug file, a commit message and a report to the operator.
+
+**Root cause of the miss:** Every reviewer and I read `check_key` and `write_new`. No one asked what runs above `call`. A mutation test proves that the code under test matters at the level where the test calls it. It does not prove that production reaches that level concurrently.
+
+**What worked:** The operator-side rule "always verify" caught it late: reading `acquire_write_guard_if_writing` and `is_write_call` settled it in two calls. The peer's uncommitted edit also stopped the fast-forward, because the main checkout refused to overwrite it.
+
+**Rule:** Before fixing a concurrency bug in a tool body, read where the server dispatches that tool and what it holds (`is_write` and the write guard). A test that calls the tool body directly must say which guard it bypasses.
+
+**Disposition:** The fix branch `feat/key-uniqueness-race-20261117` is not merged. The bug stays `wontfix` (peer's closure).
 
 ## Template for new entries
 
