@@ -259,3 +259,18 @@ The `clap` shape; the stamp format; the setup lock; the runner's failure exit co
 - Builder check, 2026-11-17 (an Opus subagent, read-only): it found that the CLI has no entry or collection verbs, that `doc find --json` returns an envelope, that the stamp could not rest on the binary's version, and the constraints of § 6.
 - Bug: `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`.
 - Memories: `research/managed-agents-interfaces-20261115`, `tracker-lifecycle-parked-items`.
+
+## Amendments from plan reconnaissance (2026-11-17)
+
+Read in code while the plan was written. Where a line here differs from a section above, this line is the current design.
+
+- **The door has the guards of `Artifact::call`, not all the guards of the MCP path.** `LibrarianAdapter::call` (`src/librarian/adapter.rs:335`) also runs `guard_worktree_write`, which needs the server's agent state. The door cannot run it. The plan tests what a write from a linked worktree does, and stops for a decision if the write lands in the wrong place.
+- **The door applies the `doc` parameter aliases** (`query` and `q` mean `semantic`). Without them `find` drops `query` and returns unfiltered rows.
+- **Layout.** `.codescout/venv/` is a container that ignores itself. The virtual environment is `.codescout/venv/env/`. The stamp and the setup lock are beside it.
+- **The helper module is not in `site-packages`.** It is `.codescout/venv/lib/codescout.py`, and the runner puts that directory first on `PYTHONPATH`. A package named `codescout` from an index can then never shadow it.
+- **The stamp has no Python version.** It hashes the manifest and the module text. A version check would start an interpreter on every run, against G1. A broken interpreter shows as a runner failure (exit 70) that names `codescout py sync`.
+- **`pip` path:** the venv is made with `--without-pip`, and `ensurepip` runs only before the first install. An empty manifest needs no network.
+- **`CODESCOUT_PY_INSTALLER`** (`uv` or `pip`) overrides the installer choice.
+- **The guide topic is pull-only**, named in the server instructions.
+- **`usage.db` has `tool_calls.input_json`.** The plan's last task checks that `run_command` fills it.
+- Plan: `docs/superpowers/plans/2026-11-17-python-script-runner.md`.
