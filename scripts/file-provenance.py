@@ -51,7 +51,11 @@ zero reproduced on demand and read as corroboration. It was corrected twice befo
 found (substrate → version → neither). Re-derived 2026-09-12 outside the window, one
 checkout, three profiles: 756 subagent transcript files, 755 carrying the flag, 192,797
 records, newest same-day under 2.1.267 — a version the superseded claim named as
-emitting none. **Bash remains the one real blind spot.**
+emitting none. **Bash is the one real blind spot.** A `doc` write that names its document
+by key rather than by id (`doc(action="update", id="conventions")`) is resolved against the
+catalog as the server resolves it (`catalog_targets`); a key that names no single catalogued
+document of the call's repository, or a call whose project the stream cannot place, yields no
+target, which reads as UNKNOWN.
 
 THE OTHER DIRECTION: what SHARED / PEER may claim
 -------------------------------------------------
@@ -140,6 +144,35 @@ def catalog_paths() -> dict[str, str]:
     except Exception:
         pass
     return _CATALOG
+
+
+_LIVE: list[str] | None = None
+
+
+def catalog_live_paths() -> list[str]:
+    """abs_path of every catalog row not marked missing, read once, read-only: the rows a document
+    key is resolved against (`catalog_targets`). A catalog with no `missing_since` column gives
+    every row. Empty on any other failure, so an unresolvable key degrades to UNKNOWN."""
+    global _LIVE
+    if _LIVE is not None:
+        return _LIVE
+    _LIVE = []
+    db = os.environ.get("FILE_PROVENANCE_CATALOG") or str(
+        Path.home() / ".local/share/librarian/catalog.db")
+    try:
+        import sqlite3
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("SELECT abs_path FROM artifact "
+                               "WHERE abs_path IS NOT NULL AND missing_since IS NULL").fetchall()
+        except sqlite3.OperationalError:
+            rows = con.execute("SELECT abs_path FROM artifact WHERE abs_path IS NOT NULL").fetchall()
+        _LIVE = [p for (p,) in rows]
+        con.close()
+    except Exception:
+        pass
+    return _LIVE
+
 
 def repo_root() -> Path:
     env = os.environ.get("REPO_ROOT")
@@ -445,10 +478,16 @@ def normalize(p: str, root: Path, base: Path | None = None) -> str | None:
     return os.path.normpath(p).replace(os.sep, "/")
 
 
-def catalog_targets(name: str, inp: object):
-    """The doc tool's artifact-id lookups: ids in `inp` resolved to paths through the live
-    catalog. Never cached: a catalog row can move between two scans, and `static_targets`
-    (write_targets.py) holds everything that is a pure function of the call."""
+def catalog_targets(name: str, inp: object, key_root: Path | None = None,
+                    memo: dict | None = None):
+    """The doc tool's document lookups: ids, and keys, in `inp` resolved to paths through the
+    live catalog. Never cached across scans: a catalog row can move between two scans, and
+    `static_targets` (write_targets.py) holds everything that is a pure function of the call.
+
+    A value that is not a catalog id is read as a document key in the fields where the server
+    reads one (`_KEY_FIELDS_BY_ACTION`), against the repository at `key_root`: see `key_target`.
+    With no `key_root` (the call's project is unknown) a key yields nothing. `memo` holds one key
+    index per repository root for the length of one scan."""
     if not isinstance(inp, dict):
         return
     if name not in _TARGET_NAMES:
@@ -457,10 +496,106 @@ def catalog_targets(name: str, inp: object):
                 "mcp__codescout__artifact",          # legacy -> doc: pre-ceb5b57a name
                 "mcp__codescout__artifact_augment"):  # legacy -> doc: now doc(action="augment")
         if inp.get("action") in ARTIFACT_WRITE_ACTIONS or name.endswith("_augment"):
+            key_fields = (_KEY_FIELDS_BY_ACTION.get(inp.get("action"), ())
+                          if name == "mcp__codescout__doc" else ())
             for key in ("id", "src_id", "dst_id", "into_id", "artifact_id"):
-                got = catalog_paths().get(inp.get(key))
+                value = inp.get(key)
+                got = catalog_paths().get(value)
+                if not got and key in key_fields and key_root is not None:
+                    got = key_target(value, key_root, memo)
                 if got:
                     yield got
+
+
+# The write actions of `doc` whose `id`, and the one whose `src_id`/`dst_id`, the server reads as
+# a document key: `key_fields` in src/librarian/tools/doc_ref.rs, restricted to the actions in
+# ARTIFACT_WRITE_ACTIONS. A key in any other field is not read, so it names no target.
+_KEY_FIELDS_BY_ACTION = {
+    **{action: ("id",) for action in
+       ("update", "move", "delete", "append_entry", "update_entry", "augment")},
+    "link": ("src_id", "dst_id"),
+}
+_KEY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_HEX16_RE = re.compile(r"[0-9a-f]{16}")
+# Rust's `is_ascii_whitespace`, the set `resolve_doc_refs` trims.
+_ASCII_WS = " \t\n\x0c\r"
+
+
+def _ascii_lower(text: str) -> str:
+    return "".join(c.lower() if c.isascii() else c for c in text)
+
+
+def document_key(rel: str) -> str | None:
+    """The key of the markdown document at the repository-relative path `rel`, by the rule of
+    `key_of` (src/librarian/identity/key.rs): the ASCII-lowercased file stem, and for a
+    `readme.md` (any case) the name of its folder. None when the file is not markdown or the name
+    is not a key (outside `^[a-z0-9]+(-[a-z0-9]+)*$`, or exactly 16 hex characters)."""
+    if rel.endswith(("/", "\\")):
+        return None
+    parts = [c for c in rel.replace("\\", "/").split("/") if c and c != "."]
+    if not parts:
+        return None
+    stem, dot, ext = parts[-1].rpartition(".")
+    if not dot or _ascii_lower(ext) != "md":
+        return None
+    key = _ascii_lower(stem)
+    if _ascii_lower(parts[-1]) == "readme.md" and len(parts) >= 2:
+        key = _ascii_lower(parts[-2])
+    return key if _KEY_RE.fullmatch(key) and not _HEX16_RE.fullmatch(key) else None
+
+
+def key_text(value: object) -> str | None:
+    """The document key a `doc` argument spells, read as the server reads it: outer ASCII
+    whitespace and one `[[` ... `]]` pair removed. None for a 16-hex id, a key qualified with a
+    repository (`repo/key`), an entry (`key:TOKEN`), an uppercase key and anything else the
+    server does not resolve to a document of this repository."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip(_ASCII_WS)
+    if text.startswith("[[") and text.endswith("]]"):
+        text = text[2:-2].strip(_ASCII_WS)
+    if not _KEY_RE.fullmatch(text) or _HEX16_RE.fullmatch(text):
+        return None
+    return text
+
+
+def key_index(root: Path) -> dict[str, set[str]]:
+    """key -> the paths of the live catalog rows that hold it in the repository at `root`.
+
+    A row counts when its path lies below `root` (as written, or with `root` resolved) and no
+    component of the remainder is `.worktrees`: a linked worktree's copy is another checkout's
+    document. `a//b` is `a/b`, so two spellings of one path are one holder."""
+    prefixes = {str(r).rstrip(os.sep) + os.sep for r in (root, root.resolve())}
+    index: dict[str, set[str]] = {}
+    for raw in catalog_live_paths():
+        path = os.path.normpath(raw)
+        prefix = next((p for p in prefixes if path.startswith(p)), None)
+        if prefix is None:
+            continue
+        rel = path[len(prefix):].replace(os.sep, "/")
+        if ".worktrees" in rel.split("/"):
+            continue
+        key = document_key(rel)
+        if key is not None:
+            index.setdefault(key, set()).add(path)
+    return index
+
+
+def key_target(value: object, root: Path, memo: dict | None = None) -> str | None:
+    """The path of the one catalogued document of the repository at `root` whose key `value`
+    spells, else None: a key two documents share, a key no document has and a value that is not
+    a key of this repository (`key_text`) all name no target, which reads as UNKNOWN. Not
+    mirrored: the key space file, which can make the server refuse a key this finds."""
+    key = key_text(value)
+    if key is None:
+        return None
+    index = memo.get(root) if memo is not None else None
+    if index is None:
+        index = key_index(root)
+        if memo is not None:
+            memo[root] = index
+    holders = index.get(key, set())
+    return next(iter(holders)) if len(holders) == 1 else None
 
 
 def write_targets(name: str, inp: dict, root: Path):
@@ -833,6 +968,8 @@ def scan_provenance(root: Path, environ: dict[str, str], modified_since: float |
     # is now, so the memo is a local and never a module global: a second scan must see a retargeted
     # link. 27,707 of 76,207 calls over the real corpus had distinct arguments (bug 20927ccfe293c34e).
     memo: dict = {}
+    # One key index per repository root, for this scan only (`catalog_targets`).
+    key_memo: dict = {}
     streams = {}
     operations = sorted(batch.operations, key=lambda op: op.timestamp or "")
     facts = operation_activations(operations)
@@ -852,9 +989,14 @@ def scan_provenance(root: Path, environ: dict[str, str], modified_since: float |
         relative_cs = op.name.startswith("mcp__codescout__")
         pin = op.input.get("workspace")
         pinned = isinstance(pin, str) and Path(pin).is_absolute()
+        # The repository a `doc` key is resolved in: the checkout of the call's project, unless
+        # the project is not known at this point of the stream.
+        key_root = (checkout_root(str(base)) if op.name == "mcp__codescout__doc"
+                    and base is not None and base is not UNKNOWN_TREE
+                    and not (unknowable and not pinned) else None)
         targets = [] if op.atomic and op.outcome == "no-write-refused" else (
             list(op.targets if op.targets is not None else static_targets(op.name, op.input))
-            + list(catalog_targets(op.name, op.input)))
+            + list(catalog_targets(op.name, op.input, key_root, key_memo)))
         capable = (op.name in CS_WRITE_TOOLS or op.name in NATIVE_WRITE_TOOLS
                    or op.name == "apply_patch"
                    or op.name in ("mcp__codescout__doc",

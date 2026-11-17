@@ -323,3 +323,83 @@ def test_a_warm_scan_uses_the_stored_targets_and_does_not_recompute_them(fp, war
     warm = fp.scan_provenance(root, env)
     assert warm.owners, "the fixture must produce owners, or the check is empty"
     assert recomputed == [], "a warm scan re-derived targets that the cache holds"
+
+
+# ---- a `doc` write that names its document by key ------------------------------------------------
+#
+# The server reads `id` (and `src_id`/`dst_id` of `link`) as a key when it is not a 16-hex id, and
+# resolves it in the session's repository. A transcript holds the raw input, so the key is read
+# against the live catalog rows under the repository root of the call's project, the way the server
+# reads it; anything short of one document is no target (UNKNOWN), never a guess.
+
+DOC = "mcp__codescout__doc"
+
+
+def _key_rows(fp, monkeypatch, root, rels):
+    paths = [str(root / rel) for rel in rels]
+    monkeypatch.setattr(fp, "catalog_live_paths", lambda: list(paths))
+
+
+def test_a_unique_key_attributes_its_path(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/trackers/x.md", "docs/other.md",
+                                      "docs/research/README.md"])
+    for text in ("x", "[[x]]", " [[ x ]] ", "\tx\n"):
+        got = list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root))
+        assert got == [str(root / "docs/trackers/x.md")], text
+    readme = list(fp.catalog_targets(DOC, {"action": "augment", "id": "research"}, root))
+    assert readme == [str(root / "docs/research/README.md")], "a readme takes its folder's name"
+    link = list(fp.catalog_targets(
+        DOC, {"action": "link", "src_id": "other", "dst_id": "[[x]]", "rel": "implements"}, root))
+    assert link == [str(root / "docs/other.md"), str(root / "docs/trackers/x.md")]
+
+
+def test_a_shared_or_absent_key_attributes_nothing(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/a/notes.md", "docs/b/notes.md", "docs/x.md"])
+    for text in ("notes", "nothing-has-this-key"):
+        assert list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root)) == [], text
+
+
+def test_a_qualified_entry_uppercase_or_hex_form_attributes_nothing(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/x.md"])
+    for text in ("[[other/x]]", "other/x", "[[x:F-3]]", "x:F-3", "X", "[[X]]",
+                 "0123456789abcdef", "docs/x.md"):
+        assert list(fp.catalog_targets(DOC, {"action": "update", "id": text}, root)) == [], text
+
+
+def test_a_key_reads_only_this_repository_and_no_worktree_copy(fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    rows = [str(root / "docs/x.md"), str(root / ".worktrees/feat/docs/x.md"),
+            str(tmp_path / "elsewhere/docs/x.md"), str(tmp_path / "repo-other/docs/x.md")]
+    monkeypatch.setattr(fp, "catalog_live_paths", lambda: list(rows))
+    got = list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, root))
+    assert got == [str(root / "docs/x.md")]
+    # From the linked worktree, its own row is the one the key names.
+    wt = root / ".worktrees/feat"
+    got = list(fp.catalog_targets(DOC, {"action": "update", "id": "x"}, wt))
+    assert got == [str(wt / "docs/x.md")]
+
+
+def test_a_key_without_a_repository_or_in_a_field_the_action_does_not_read_attributes_nothing(
+        fp, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    _key_rows(fp, monkeypatch, root, ["docs/x.md"])
+    assert list(fp.catalog_targets(DOC, {"action": "update", "id": "x"})) == [], "no project"
+    for inp in ({"action": "create", "rel_path": "docs/new.md", "id": "x"},
+                {"action": "update", "id": "nothing-has-this-key", "dst_id": "x"},
+                {"action": "update", "into_id": "x", "artifact_id": "x"}):
+        assert list(fp.catalog_targets(DOC, inp, root)) == [], inp
+
+
+def test_a_doc_write_by_key_is_attributed_by_the_scan(fp, checkout, monkeypatch):  # noqa: F811
+    root, env = checkout
+    env = env | {"FILE_PROVENANCE_CACHE_DIR": ""}
+    _doc_history(root, env, {"action": "update", "id": "[[x]]", "patch": {"status": "done"}})
+    top = Path(fp.checkout_root(str(root)))
+    monkeypatch.setattr(fp, "catalog_paths", lambda: {})
+    monkeypatch.setattr(fp, "catalog_live_paths", lambda: [str(top / "docs" / "trackers" / "x.md")])
+    scan = fp.scan_provenance(root, env)
+    assert "docs/trackers/x.md" in scan.owners, scan.owners
+    assert not [g for g in scan.gaps if g.reason == "write target is not recoverable"], scan.gaps
