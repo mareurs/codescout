@@ -206,6 +206,7 @@ class _Doc:
         `page` is the SQL page size, 1 to 500 (the server clamps `limit` to 500); `offset` advances
         by `page`. A page can hold fewer rows than `page` and still not be the last. A semantic
         query (`semantic`, `query`, `q`) is refused: ranked chunk results do not page by offset.
+        Raises `CodescoutError` when the next offset would pass 100000, the server's offset clamp.
         """
         if not 1 <= page <= _MAX_PAGE:
             raise ValueError(f"page must be between 1 and {_MAX_PAGE}, the server's limit clamp")
