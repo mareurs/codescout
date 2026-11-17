@@ -620,7 +620,8 @@ pub mod tracker_design;
 
 pub mod artifact;
 // Not a registered `Tool`: `call` of `artifact` turns a key in `id`/`src_id`/`dst_id` into an id
-// before any verb runs; the CLI's `doc` command calls it too.
+// before any verb runs. Only the MCP `doc` tool calls it; the CLI's `doc` command (src/cli/doc.rs)
+// calls the verbs directly, and E4 wires it there.
 pub(crate) mod doc_ref;
 pub mod librarian;
 

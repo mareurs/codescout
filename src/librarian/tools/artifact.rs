@@ -545,9 +545,10 @@ impl Tool for Artifact {
         }
         // Before anything is stamped or dispatched: a refused call must leave no trace.
         refuse_dry_run(action, &args)?;
-        // A key (`conventions`, `[[conventions]]`) in `id`/`src_id`/`dst_id` becomes the document's
-        // id here, so `write_target_id`, the flatteners and every verb below read ids only. Before
-        // the audit stamp, so a refused key leaves no trace; the catalog lock is not held past it.
+        // A key (`conventions`, `[[conventions]]`) in the `id`/`src_id`/`dst_id` the action reads
+        // becomes the document's id here, so `write_target_id`, the flatteners and every verb below
+        // read ids only. Before the audit stamp, so a refused key leaves no trace; the catalog lock
+        // is not held past it.
         super::doc_ref::resolve_doc_refs(ctx, &mut args)?;
         // Best-effort: identity enrichment must never fail a tool call; a failed
         // stamp degrades the row to verb=NULL, which audit_log surfaces honestly.
@@ -1072,31 +1073,33 @@ mod tests {
 
     #[tokio::test]
     async fn update_action_passes_through_dispatcher_without_unknown_field_error() {
-        // Regression: deny_unknown_fields on update::Args used to reject the
-        // outer dispatcher's `action` field, breaking every doc(update)
-        // call through the Tool surface. Unit tests of update::call directly
-        // missed this because they passed args without `action`. Going through
-        // Artifact.call exercises the dispatcher pass-through.
+        // Regression: deny_unknown_fields on update::Args rejects the outer
+        // dispatcher's `action` field, which breaks every doc(update) call through
+        // the Tool surface. Unit tests of update::call directly miss this because
+        // they pass args without `action`. Going through Artifact.call exercises the
+        // dispatcher pass-through. The id is a 16-hex id no row has: a key would be
+        // refused by the key resolver before update::call runs, and so would pass
+        // whatever update::Args does with `action`.
         // See docs/issues/archive/2026-05-25-augmented-artifact-body-overwrite.md.
         let err = Artifact
             .call(
                 &mk_ctx(),
                 serde_json::json!({
                     "action": "update",
-                    "id": "nonexistent",
+                    "id": "0123456789abcdef",
                     "patch": {"title": "X"},
                 }),
             )
             .await
-            .expect_err("update on nonexistent id should error");
+            .expect_err("update on an unknown id should error");
         let msg = err.to_string();
         assert!(
             !msg.contains("unknown field `action`"),
             "outer dispatcher's `action` must pass through to update::call; got: {msg}"
         );
         assert!(
-            msg.contains("unknown id") || msg.contains("nonexistent"),
-            "expected unknown-id error after dispatcher passes; got: {msg}"
+            msg.contains("unknown id"),
+            "expected update::call's unknown-id error after the dispatcher passes; got: {msg}"
         );
     }
 

@@ -236,7 +236,8 @@ pub(crate) fn document_id_of(
         if matches!(&problem, GateProblem::DuplicateKey { key: held, .. } if held == key) {
             return Err(neutral_refusal(format!(
                 "the key `{key}` does not name one document: {}; name the one you mean by its \
-                 16-hex id instead",
+                 16-hex id instead, and if one of these files was moved or deleted, run \
+                 librarian(action=\"reindex\") and retry",
                 problem.render()
             )));
         }
@@ -951,6 +952,12 @@ mod tests {
             "{msg}"
         );
         assert!(msg.contains("16-hex"), "{msg}");
+        // Two live rows for one moved file give the same refusal; the remedy for a stale row is
+        // named beside the hex one, so the caller does not pick a row whose file is gone.
+        assert!(
+            msg.contains("moved or deleted") && msg.contains("librarian(action=\"reindex\")"),
+            "{msg}"
+        );
         assert!(!msg.contains(&root.display().to_string()), "{msg}");
         assert!(
             !msg.contains("id-a-notes") && !msg.contains("id-b-notes"),

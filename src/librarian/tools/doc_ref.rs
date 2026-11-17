@@ -1,8 +1,8 @@
 //! A document key where `doc` takes a document id.
 //!
-//! `id`, `src_id` and `dst_id` take a 16-hex id, a bare key (`conventions`) or a key in the
-//! citation grammar (`[[conventions]]`). [`resolve_doc_refs`] turns the second and third into the
-//! id before any verb runs, so a verb only ever sees an id and a hex id is read exactly as it
+//! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
+//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`).
+//! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb only ever sees an id and a hex id is read exactly as it
 //! was. The key is resolved in the repository of the session's current project, from the old
 //! catalog's rows (`cite_text::document_id_of`); nothing here reads the derived index.
 
@@ -14,10 +14,22 @@ use crate::librarian::identity::repo_name::{is_hex16, RepoName};
 use anyhow::Result;
 use serde_json::Value;
 
-/// The top-level `doc` arguments that name a document and so take a key.
-pub(crate) const DOC_REF_FIELDS: [&str; 3] = ["id", "src_id", "dst_id"];
+/// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
+/// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
+/// any other action. A field an action does not read is passed on as it came, so a stray one
+/// changes nothing about the call (`create` and `find` drop an undeclared key).
+pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
+    match action {
+        "get" | "update" | "move" | "delete" | "graph" | "state_at" | "append_entry"
+        | "update_entry" | "rekey_prefix" | "event_create" | "event_list" | "gather"
+        | "augment" => &["id"],
+        "link" => &["src_id", "dst_id"],
+        _ => &[],
+    }
+}
 
-/// Replace each key in [`DOC_REF_FIELDS`] of `args` by the id of the document it names.
+/// Replace each key in the fields `args["action"]` reads ([`key_fields`]) by the id of the
+/// document it names; with no `action` string no field is read.
 ///
 /// A field is read only when it is a non-empty string; a missing field, a value of another type
 /// and `""` are left for the verb's own error. Outer ASCII whitespace is trimmed, and a 16-hex id
@@ -39,8 +51,13 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
     let Some(fields) = args.as_object_mut() else {
         return Ok(());
     };
+    let action = fields
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let mut resolved: Vec<(&str, String)> = Vec::new();
-    for field in DOC_REF_FIELDS {
+    for &field in key_fields(&action) {
         let Some(text) = fields.get(field).and_then(Value::as_str) else {
             continue;
         };
@@ -65,19 +82,42 @@ fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
         .strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
         .unwrap_or(trimmed);
+    let lowercase = inner.trim().to_ascii_lowercase();
+    if is_hex16(&lowercase) {
+        return Err(refused(format!(
+            "`{field}` is {trimmed:?}, a 16-hex id; pass it bare and lowercase: \
+             {field}=\"{lowercase}\"."
+        )));
+    }
     let reference = parse_target(inner);
     match &reference {
         Reference::File { .. } => {}
-        Reference::Entry { repo, key, token } => {
-            let document = qualified(repo.as_ref(), key);
+        Reference::Entry {
+            repo: Some(repo),
+            key,
+            token,
+        } => {
+            let document = qualified(Some(repo), key);
             return Err(refused(format!(
                 "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{document}]]`, not a \
-                 document. Pass {field}=\"[[{document}]]\" for the document, and for \
+                 document. A document of another repository cannot be addressed here: across \
+                 repositories a citation is report-only. For a document of this repository, \
+                 pass its key: {field}=\"[[{key}]]\", and for doc(action=\"update_entry\") the \
+                 entry in entry_id=\"{token}\"."
+            )));
+        }
+        Reference::Entry {
+            repo: None,
+            key,
+            token,
+        } => {
+            return Err(refused(format!(
+                "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{key}]]`, not a \
+                 document. Pass {field}=\"[[{key}]]\" for the document, and for \
                  doc(action=\"update_entry\") pass the entry in entry_id=\"{token}\"."
             )));
         }
         Reference::Bare { .. } | Reference::Malformed { .. } => {
-            let lowercase = inner.trim().to_ascii_lowercase();
             let did_you_mean = match Key::parse(&lowercase) {
                 Ok(key) if lowercase != inner.trim() => {
                     format!(" A key is lowercase: did you mean `{key}`?")
@@ -211,15 +251,16 @@ mod tests {
             let ctx = ctx_with_rows(&root, &[], project);
             let out = resolved(
                 &ctx,
-                json!({"action": "link", "src_id": HEX, "dst_id": format!(" {HEX}\n"), "id": HEX}),
+                json!({"action": "link", "src_id": HEX, "dst_id": format!(" {HEX}\n")}),
             )
             .unwrap();
-            assert_eq!(out["id"], HEX);
             assert_eq!(out["src_id"], HEX);
             assert_eq!(
                 out["dst_id"], HEX,
                 "the outer whitespace is trimmed off a hex id"
             );
+            let out = resolved(&ctx, json!({"action": "get", "id": format!("\t{HEX} ")})).unwrap();
+            assert_eq!(out["id"], HEX);
         }
     }
 
@@ -321,7 +362,7 @@ mod tests {
             "\tconventions\n",
             "[[conventions]]  ",
         ] {
-            let out = resolved(&ctx, json!({"id": text})).unwrap();
+            let out = resolved(&ctx, json!({"action": "get", "id": text})).unwrap();
             assert_eq!(out["id"], "id-conv", "{text:?}");
         }
     }
@@ -337,7 +378,10 @@ mod tests {
             msg.contains("no active project") && msg.contains("16-hex id"),
             "{msg}"
         );
-        assert_eq!(resolved(&ctx, json!({"id": HEX})).unwrap()["id"], HEX);
+        assert_eq!(
+            resolved(&ctx, json!({"action": "get", "id": HEX})).unwrap()["id"],
+            HEX
+        );
     }
 
     #[test]
@@ -372,11 +416,12 @@ mod tests {
             ("id", "docs/conventions.md"),
         ];
         for (field, text) in cases {
-            let msg = refusal(&ctx, json!({ field: text }));
+            let action = if field == "id" { "get" } else { "link" };
+            let msg = refusal(&ctx, json!({ "action": action, field: text }));
             assert!(msg.starts_with(&format!("`{field}`")), "{msg}");
             assert!(!msg.contains("cite refused"), "{msg}");
         }
-        let unknown = refusal(&ctx, json!({"id": "nothing-has-this-key"}));
+        let unknown = refusal(&ctx, json!({"action": "get", "id": "nothing-has-this-key"}));
         assert!(
             unknown.contains("catalog") && unknown.contains("16-hex"),
             "{unknown}"
@@ -388,7 +433,7 @@ mod tests {
             &[("id-a", "docs/a/notes.md"), ("id-b", "docs/b/notes.md")],
             true,
         );
-        let msg = refusal(&shared, json!({"id": "notes"}));
+        let msg = refusal(&shared, json!({"action": "get", "id": "notes"}));
         assert!(
             msg.contains("docs/a/notes.md") && !msg.contains("cite refused"),
             "{msg}"
@@ -401,9 +446,9 @@ mod tests {
         let root = git_root(tmp.path(), "mine");
         let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
 
-        resolved(&ctx, json!({"id": "conventions"})).unwrap();
+        resolved(&ctx, json!({"action": "get", "id": "conventions"})).unwrap();
         assert!(ctx.catalog.try_lock().is_some(), "held after a resolution");
-        resolved(&ctx, json!({"id": "nothing-has-this-key"})).unwrap_err();
+        resolved(&ctx, json!({"action": "get", "id": "nothing-has-this-key"})).unwrap_err();
         assert!(ctx.catalog.try_lock().is_some(), "held after a refusal");
     }
 
@@ -413,10 +458,126 @@ mod tests {
         let root = git_root(tmp.path(), "mine");
         let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
 
-        let mut args = json!({"src_id": "conventions", "dst_id": "nothing-has-this-key"});
+        let mut args = json!({"action": "link", "src_id": "conventions",
+                              "dst_id": "nothing-has-this-key"});
         let msg = resolve_doc_refs(&ctx, &mut args).unwrap_err().to_string();
         assert!(msg.starts_with("`dst_id`"), "{msg}");
         assert_eq!(args["src_id"], "conventions", "no half-resolved arguments");
+    }
+
+    /// `create` and `find` read no document argument, and their `Args` drop a key they do not
+    /// declare: a stray `id` there, or a stray `dst_id` on `update`, is passed on untouched, as
+    /// the verb would have received it with no resolver in front of it.
+    #[test]
+    fn a_key_in_a_field_the_action_does_not_read_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
+
+        for args in [
+            json!({"action": "create", "id": "my-plan", "rel_path": "docs/p.md"}),
+            json!({"action": "create", "id": "docs/p.md"}),
+            json!({"action": "find", "id": "nothing-has-this-key"}),
+            json!({"action": "find", "src_id": "conventions", "dst_id": "[[x:F-1]]"}),
+            json!({"action": "list_stale", "id": "conventions"}),
+            json!({"action": "update", "id": HEX, "dst_id": "docs/not-a-key.md",
+                   "src_id": "nothing-has-this-key"}),
+            json!({"action": "link", "id": "nothing-has-this-key", "src_id": HEX, "dst_id": HEX}),
+            json!({"id": "conventions"}),
+        ] {
+            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args);
+        }
+        // The fields an action reads still resolve beside a stray one.
+        let out = resolved(
+            &ctx,
+            json!({"action": "update", "id": "conventions", "dst_id": "conventions"}),
+        )
+        .unwrap();
+        assert_eq!(
+            (out["id"].as_str(), out["dst_id"].as_str()),
+            (Some("id-conv"), Some("conventions"))
+        );
+    }
+
+    /// The actions that read a key in `id` are exactly the ones the schema's `id` description
+    /// names, and no other advertised action reads one; only `link` reads `src_id`/`dst_id`.
+    #[test]
+    fn the_actions_that_read_a_key_in_id_are_the_ones_the_schema_names() {
+        let schema = Artifact.input_schema();
+        let described = schema["properties"]["id"]["description"]
+            .as_str()
+            .expect("`id` is described");
+        let (named, _) = described
+            .split_once(':')
+            .expect("the description leads with the actions it serves");
+        let named: Vec<&str> = named.split('/').collect();
+        assert!(named.len() >= 13, "{named:?}");
+        for action in crate::librarian::tools::schema_actions(&schema) {
+            let expected: &[&str] = if named.contains(&action.as_str()) {
+                &["id"]
+            } else if action == "link" {
+                &["src_id", "dst_id"]
+            } else {
+                &[]
+            };
+            assert_eq!(key_fields(&action), expected, "{action}");
+        }
+    }
+
+    /// A 16-hex id written in brackets or in uppercase is an id, not a malformed key: the refusal
+    /// names the spelling that is accepted.
+    #[test]
+    fn a_bracketed_or_uppercase_hex_id_is_refused_naming_the_bare_lowercase_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
+
+        for text in [
+            "[[0123456789abcdef]]",
+            " [[ 0123456789abcdef ]] ",
+            "0123456789ABCDEF",
+            "[[0123456789ABCDEF]]",
+        ] {
+            let msg = refusal(&ctx, json!({"action": "get", "id": text}));
+            assert!(
+                msg.starts_with("`id`") && msg.contains("id=\"0123456789abcdef\""),
+                "{text:?}: {msg}"
+            );
+            assert!(
+                !msg.contains("neither a document key nor a 16-hex id"),
+                "{text:?}: {msg}"
+            );
+        }
+    }
+
+    /// An entry of a document qualified with a repository name: the correction does not prescribe
+    /// the qualified document, which another repository's name makes a refused value.
+    #[test]
+    fn a_qualified_entry_is_refused_without_prescribing_the_qualified_document() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-conv", "conventions.md")], true);
+
+        for text in ["[[other/conventions:F-3]]", "other/conventions:F-3"] {
+            let msg = refusal(&ctx, json!({"action": "update_entry", "id": text}));
+            assert!(msg.starts_with("`id`"), "{msg}");
+            assert!(!msg.contains("id=\"[[other/conventions]]\""), "{msg}");
+            assert!(
+                msg.contains("report-only")
+                    && msg.contains("id=\"[[conventions]]\"")
+                    && msg.contains("entry_id=\"F-3\""),
+                "{msg}"
+            );
+            // The bare key it names for this repository's document is one that resolves.
+            assert_eq!(
+                resolved(
+                    &ctx,
+                    json!({"action": "update_entry", "id": "[[conventions]]"})
+                )
+                .unwrap()["id"],
+                "id-conv"
+            );
+        }
     }
 
     // ---- through `Artifact::call` -------------------------------------------------------
@@ -684,10 +845,11 @@ mod tests {
 
         let edit =
             json!({"body_edits": [{"action": "replace", "heading": "## Probe", "content": "X"}]});
+        // The four refusals: a key no document has, a path, a key in `dst_id` of `link`, and an
+        // entry.
         for args in [
             json!({"action": "update", "id": "nothing-has-this-key", "patch": edit}),
-            json!({"action": "update", "id": "probe", "patch": edit,
-                   "dst_id": "docs/not-a-key.md"}),
+            json!({"action": "update", "id": "docs/not-a-key.md", "patch": edit}),
             json!({"action": "link", "src_id": "probe", "dst_id": "nothing-has-this-key",
                    "rel": "implements"}),
             json!({"action": "event_create", "id": "[[probe:F-1]]",
@@ -703,6 +865,75 @@ mod tests {
             assert!(!rec.message.contains("cite refused"), "{}", rec.message);
             assert_eq!(trace(&ctx, &root.join("probe.md")), before, "{args}");
         }
+    }
+
+    /// `doc(find, rel_path="probe.md")` with the fields of `extra` added.
+    async fn find_probe(ctx: &ToolContext, extra: Value) -> Value {
+        let mut args = json!({"action": "find", "rel_path": "probe.md"});
+        if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {
+            args.extend(extra.clone());
+        }
+        Artifact
+            .call(ctx, args)
+            .await
+            .unwrap_or_else(|e| panic!("find: {e:#}"))
+    }
+
+    /// A stray key-shaped `id` on `create` or `find`, and a stray `dst_id` on `update`, change
+    /// nothing about the call: each answers as the same call without the stray field.
+    #[tokio::test]
+    async fn a_stray_key_on_an_action_that_does_not_read_it_changes_nothing() {
+        let (_a, root_a, ctx_a) = fixture();
+        let (_b, root_b, ctx_b) = fixture();
+        let made_a = make(&ctx_a, "probe.md", "## Probe\n\noriginal\n").await;
+        let made_b = Artifact
+            .call(
+                &ctx_b,
+                json!({"action": "create", "repo": "r", "rel_path": "probe.md", "kind": "note",
+                       "title": "probe.md", "body": "## Probe\n\noriginal\n", "id": "my-plan"}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("create with a stray key in id: {e:#}"));
+        assert!(is_hex16(made_b["id"].as_str().unwrap()), "{made_b}");
+        let without_id = |text: String| {
+            text.lines()
+                .filter(|line| !line.starts_with("id:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert_eq!(
+            without_id(std::fs::read_to_string(root_b.join("probe.md")).unwrap()),
+            without_id(std::fs::read_to_string(root_a.join("probe.md")).unwrap()),
+            "create bytes"
+        );
+
+        let plain = find_probe(&ctx_a, json!({})).await;
+        let stray = find_probe(&ctx_a, json!({"id": "nothing-has-this-key"})).await;
+        assert_eq!(stray, plain, "find");
+        assert_eq!(plain["items"][0]["id"], json!(made_a), "{plain}");
+
+        let patch = json!({"status": "done"});
+        let by_hex = Artifact
+            .call(
+                &ctx_a,
+                json!({"action": "update", "id": made_a, "patch": patch}),
+            )
+            .await
+            .unwrap();
+        let with_stray = Artifact
+            .call(
+                &ctx_b,
+                json!({"action": "update", "id": "probe", "patch": patch,
+                       "dst_id": "nothing-has-this-key"}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("update with a stray dst_id: {e:#}"));
+        assert_eq!(with_stray["updated"], by_hex["updated"]);
+        assert_eq!(
+            without_id(std::fs::read_to_string(root_b.join("probe.md")).unwrap()),
+            without_id(std::fs::read_to_string(root_a.join("probe.md")).unwrap()),
+            "update bytes"
+        );
     }
     /// The ids `doc(find)` lists for the document at `rel`, in a session.
     async fn found_ids(ctx: &ToolContext, rel: &str) -> Vec<String> {
@@ -723,7 +954,8 @@ mod tests {
 
     /// The id a key resolves to in the session of `ctx`.
     fn key_id(ctx: &ToolContext, key: &str) -> Result<String> {
-        resolved(ctx, json!({"id": key})).map(|args| args["id"].as_str().unwrap().to_string())
+        resolved(ctx, json!({"action": "get", "id": key}))
+            .map(|args| args["id"].as_str().unwrap().to_string())
     }
 
     /// A main checkout `repo`, one linked worktree of it (`repo/.worktrees/feat`), and a session
