@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use rusqlite::Connection;
 
-use super::build::{BuildInput, HistoryWork, PARSER_VERSION};
+use super::build::{BuildInput, BuildReport, HistoryWork, RefreshWork, PARSER_VERSION};
 use super::guard::{open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path};
 use super::schema::{self, derived_catalog_in};
 use super::worktree::{layer_matches, update_with_working_tree};
@@ -54,9 +54,13 @@ pub(crate) struct Fresh {
 pub(crate) enum Refresh {
     /// The index was current: nothing was written.
     Current,
-    /// The index was rebuilt from `HEAD` with the working tree laid over it. `history` is what
-    /// the update reported, a diagnostic only.
-    Updated { history: HistoryWork },
+    /// The index was brought to `HEAD` with the working tree laid over it. `history` and `work`
+    /// are what the update reported (how it got the history, and whether it rewrote every table
+    /// or reread the changed documents), diagnostics only.
+    Updated {
+        history: HistoryWork,
+        work: RefreshWork,
+    },
 }
 
 /// Open the derived index of the checkout at `git_root`, and refresh it unless it is current
@@ -70,7 +74,7 @@ pub(crate) enum Refresh {
 /// index is current when `checkout` has one row, for this root and `HEAD`, `history_meta` has one
 /// row, for `HEAD` and this build's `PARSER_VERSION`, and the stored working-tree layer is the
 /// working tree's ([`layer_matches`]); the checks read one snapshot. Otherwise
-/// [`update_with_working_tree`] rebuilds it.
+/// [`update_with_working_tree`] refreshes it.
 ///
 /// Every state-driven refusal is a [`LibrarianRecoverableError`] that names no absolute path: not
 /// a checkout root, no commit, a guard refusal, a refusal of the open (a file that is not a
@@ -92,8 +96,11 @@ pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
         Refresh::Current
     } else {
         let started = std::time::Instant::now();
-        let history = refresh_at(&mut conn, &repo, &head, &root)?;
-        let refresh = Refresh::Updated { history };
+        let report = refresh_at(&mut conn, &repo, &head, &root)?;
+        let refresh = Refresh::Updated {
+            history: report.history,
+            work: report.work,
+        };
         tracing::info!(
             refresh_ms = started.elapsed().as_millis() as u64,
             ?refresh,
@@ -168,7 +175,7 @@ fn is_current(
     layer_matches(&tx, repo, head)
 }
 
-/// Rebuild the index from `head` with the working tree laid over it; what the history work was.
+/// Bring the index to `head` with the working tree laid over it; what the update reported.
 ///
 /// [`update_with_working_tree`] re-reads `HEAD` and refuses a commit that is not it. When the
 /// update fails and `HEAD` is no longer `head`, the failure is the recoverable "HEAD moved during
@@ -178,10 +185,10 @@ fn refresh_at<'a>(
     repo: &'a git2::Repository,
     head: &'a git2::Commit<'a>,
     root: &'a Path,
-) -> anyhow::Result<HistoryWork> {
+) -> anyhow::Result<BuildReport> {
     let input = BuildInput::from_commit(repo, head, root)?;
     match update_with_working_tree(conn, &input) {
-        Ok(report) => Ok(report.history),
+        Ok(report) => Ok(report),
         Err(_) if head_moved(repo, head) => Err(LibrarianRecoverableError::new(HEAD_MOVED)),
         Err(e) => Err(e),
     }
@@ -204,7 +211,9 @@ mod tests {
     use rusqlite::Connection;
 
     use super::*;
-    use crate::librarian::derived::build::{build_full, BuildInput, HistoryWork, PARSER_VERSION};
+    use crate::librarian::derived::build::{
+        build_full, BuildInput, FullReason, HistoryWork, PARSER_VERSION,
+    };
     use crate::librarian::derived::query::document_at;
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::{self, derived_catalog_in, dump_all, open_in_memory};
@@ -369,7 +378,8 @@ mod tests {
         assert_eq!(
             first.refresh,
             Refresh::Updated {
-                history: HistoryWork::Walked
+                history: HistoryWork::Walked,
+                work: RefreshWork::Full(FullReason::NoCheckout),
             }
         );
         assert_eq!(first.root, fx.root);
@@ -396,7 +406,8 @@ mod tests {
         assert_eq!(
             fresh.refresh,
             Refresh::Updated {
-                history: HistoryWork::Extended { commits: 1 }
+                history: HistoryWork::Extended { commits: 1 },
+                work: RefreshWork::Incremental { reread: 1 },
             }
         );
         let b = document_at(&fresh.conn, "docs/b.md").unwrap().unwrap();
@@ -421,7 +432,8 @@ mod tests {
         assert_eq!(
             fresh.refresh,
             Refresh::Updated {
-                history: HistoryWork::Reused
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 1 },
             }
         );
         let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();

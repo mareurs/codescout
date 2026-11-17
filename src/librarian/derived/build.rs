@@ -135,7 +135,7 @@ pub(super) const PARSE_NOTE_FRONTMATTER_ERROR: &str = "frontmatter_error";
 /// The tables a build rewrites. `parse_cache` is not here: it caches parse products and is no
 /// part of the answer. The history tables (`history_meta`, `doc_history`) are not here either:
 /// the history walk owns them.
-const DERIVED_TABLES: [&str; 11] = [
+pub(super) const DERIVED_TABLES: [&str; 11] = [
     "checkout",
     "document",
     "entry",
@@ -397,9 +397,9 @@ impl Parser<'static> {
     };
 }
 
-/// The one write path of `build_full` and of the incremental update: they differ only in whether
-/// a document's parse products may come from the cache (`reuse_cache`) and in `changes`, the
-/// counts the update reports.
+/// The full write path (every table rewritten) of `build_full` and of a refresh that goes full:
+/// they differ only in whether a document's parse products may come from the cache
+/// (`reuse_cache`) and in `changes`, the counts an update reports.
 ///
 /// The key index is built over the whole tree and every document's citations are resolved
 /// against it on every call, so a document that did not change still gets the edges the new
@@ -425,8 +425,10 @@ pub(super) fn rebuild(
 /// [`rebuild`] with the scan of the commit passed in, so that a test can hand the build the same
 /// files in another order and see that nothing stored depends on it. `scan` runs once, after the
 /// repo name is read, as the scan always did; production passes [`scan_commit`] and nothing else,
-/// except [`update_with_working_tree`](super::worktree::update_with_working_tree), which passes
-/// the commit's scan with the working tree's changed markdown laid over it.
+/// except a refresh that goes full (`refresh::refresh`), which passes the commit's scan with its
+/// working-tree layer (empty for a refresh to the commit alone) laid over it.
+///
+/// It reports `work = Full(Build)`; a refresh that goes full sets its own reason on the report.
 ///
 /// `layer` is what `worktree_layer` stores: one row per working-tree file laid over the commit,
 /// and empty for a build of the commit alone.
@@ -441,9 +443,86 @@ pub(super) fn rebuild_from(
 ) -> anyhow::Result<BuildReport> {
     let (name, name_source) = repo_name_of(input.repo, input.commit)?;
 
+    // Every parse, every cache read and every sidecar read happens here and not inside the write
+    // transaction: the write lock is held for the deletes and inserts alone.
+    let prepared = prepare(conn, input, parser, reuse_cache, scan()?)?;
+
+    // `build` keeps no text, so one document's copy lives only while it is read.
+    let index = KeyIndex::build(
+        name.clone(),
+        prepared.documents.iter().map(|d| DocInput {
+            rel_path: d.rel_path.clone(),
+            text: d.text.clone(),
+        }),
+    );
+
+    let (walked, history_work) = history_step(conn, input, reuse_cache)?;
+
+    // What the rows were built under: the digest of the inputs besides the documents' own text,
+    // with the parser this build runs (a test parser has its own version).
+    let inputs_digest = input
+        .inputs_digest(parser.version)
+        .context("digesting the build's inputs")?;
+
+    let tx = conn.transaction()?;
+    for table in DERIVED_TABLES {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    tx.execute(
+        "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha, \
+         inputs_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            input.root.to_string_lossy(),
+            name.as_str(),
+            name_source,
+            RULES_SOURCE,
+            input.commit.id().to_string(),
+            inputs_digest
+        ],
+    )?;
+    store_layer(&tx, layer)?;
+
+    let mut report = BuildReport {
+        changes,
+        history: history_work,
+        work: RefreshWork::Full(FullReason::Build),
+        ..BuildReport::default()
+    };
+    store_prepared(&tx, &prepared, &index, true, &mut report)?;
+    incremental::sync_cache(&tx, &prepared.parsed).context("writing the parse cache")?;
+    // Under the write lock the reuse is checked again: another writer may have stored another
+    // commit's history since the check above.
+    history::settle(&tx, input.repo, input.commit, walked.as_ref())
+        .context("writing the git history")?;
+    tx.commit()?;
+    Ok(report)
+}
+
+/// What a write stores of some scanned files, made before its write transaction opens: the
+/// documents (in the order given) with their parse products, the skips (sorted), each document's
+/// augmentation row, and the problems its sidecar gives.
+pub(super) struct Prepared {
+    pub(super) documents: Vec<Document>,
+    pub(super) skipped: Vec<(String, &'static str)>,
+    /// One per document, in its order.
+    pub(super) parsed: Vec<Parsed>,
+    augmentations: Vec<Option<AugmentationRow>>,
+    sidecar_problems: Vec<ProblemRow>,
+}
+
+/// Split `files` into documents and skips, take each document's parse products from the cache
+/// (when `reuse_cache`) or parse it, and read each document's sidecar from the commit. It reads
+/// `conn` and writes nothing, so it runs before the write transaction opens.
+pub(super) fn prepare(
+    conn: &Connection,
+    input: &BuildInput,
+    parser: &Parser,
+    reuse_cache: bool,
+    files: Vec<ScannedFile>,
+) -> anyhow::Result<Prepared> {
     let mut documents: Vec<Document> = Vec::new();
     let mut skipped: Vec<(String, &'static str)> = Vec::new();
-    for file in scan()? {
+    for file in files {
         match file.text {
             Ok(text) => documents.push(Document {
                 rel_path: file.rel_path,
@@ -456,17 +535,6 @@ pub(super) fn rebuild_from(
     // Sorted by the pair: two reasons for one lossy path are two rows, in a fixed order.
     skipped.sort();
 
-    // `build` keeps no text, so one document's copy lives only while it is read.
-    let index = KeyIndex::build(
-        name.clone(),
-        documents.iter().map(|d| DocInput {
-            rel_path: d.rel_path.clone(),
-            text: d.text.clone(),
-        }),
-    );
-
-    // Every parse, and every cache read, happens here and not inside the write transaction: the
-    // write lock is held for the deletes and inserts alone.
     let rules_hash = incremental::rules_hash(&input.rules);
     let mut parsed: Vec<Parsed> = Vec::with_capacity(documents.len());
     for doc in &documents {
@@ -492,10 +560,10 @@ pub(super) fn rebuild_from(
         });
     }
 
-    // The sidecars are read here too, from the commit, before the write transaction opens: the
-    // shape is not cached (a sidecar is another blob, so an edit to it alone must be seen), and
-    // the problems this finds join the list the entry documents' problems are pushed onto below.
-    let mut document_problems: Vec<ProblemRow> = Vec::new();
+    // The sidecars are read from the commit: the shape is not cached (a sidecar is another blob,
+    // so an edit to it alone must be seen), and the problems this finds join the entry documents'
+    // problems when the rows are stored.
+    let mut sidecar_problems: Vec<ProblemRow> = Vec::new();
     let augmentations: Vec<Option<AugmentationRow>> = documents
         .iter()
         .zip(&parsed)
@@ -505,21 +573,81 @@ pub(super) fn rebuild_from(
                 input.commit,
                 doc,
                 &parsed.products.augmentation,
-                &mut document_problems,
+                &mut sidecar_problems,
             )
         })
         .collect();
+    Ok(Prepared {
+        documents,
+        skipped,
+        parsed,
+        augmentations,
+        sidecar_problems,
+    })
+}
 
-    // The git history is walked here too, before the write transaction: a walk reads the object
-    // database and takes as long as the repository is deep. An update at the commit, parse
-    // version and shallow state the stored history was walked from keeps it; one whose stored
-    // commit is on the first-parent line behind this commit extends it by the new segment; any
-    // other update walks in full, and `build_full` never reuses anything.
-    let (walked, history_work) = if !reuse_cache {
-        (
-            Some(history::walk(input.repo, input.commit).context("walking the git history")?),
-            HistoryWork::Walked,
-        )
+/// Store the rows of `prepared` and count them: each document's rows ([`store_document`], its
+/// citations resolved against `index`) and its augmentation row, the key index's own problems
+/// when `index_problems`, the problems one document alone decides, and the skips. A refresh that
+/// keeps the key index's problem rows passes `index_problems = false`.
+pub(super) fn store_prepared(
+    tx: &Connection,
+    prepared: &Prepared,
+    index: &KeyIndex,
+    index_problems: bool,
+    report: &mut BuildReport,
+) -> anyhow::Result<()> {
+    let mut document_problems = prepared.sidecar_problems.clone();
+    for ((doc, parsed), augmentation) in prepared
+        .documents
+        .iter()
+        .zip(&prepared.parsed)
+        .zip(&prepared.augmentations)
+    {
+        store_document(tx, doc, &parsed.products, index, report)
+            .with_context(|| format!("storing {}", doc.rel_path))?;
+        if let Some(row) = augmentation {
+            store_augmentation(tx, row)
+                .with_context(|| format!("storing the augmentation of {}", doc.rel_path))?;
+        }
+        document_problems.extend(entry_problem(doc, &parsed.products));
+    }
+    if index_problems {
+        for problem in index.problems() {
+            insert_problem(tx, report, problem_row(problem))?;
+        }
+    }
+    // The problems that one document alone decides (not the key index): one list, sorted by
+    // `(kind, key, rel_paths)` so that the order does not depend on the scan, stored after the
+    // index's own rows. A later source of such a problem pushes its rows onto this list.
+    document_problems.sort();
+    for problem in document_problems {
+        insert_problem(tx, report, problem)?;
+    }
+    for (rel_path, reason) in &prepared.skipped {
+        // `OR IGNORE`: the same pair twice is one row, and only a stored row is counted.
+        report.skipped += tx
+            .prepare_cached("INSERT OR IGNORE INTO skipped (rel_path, reason) VALUES (?1, ?2)")?
+            .execute(params![rel_path, reason])?;
+    }
+    Ok(())
+}
+
+/// The git history step of a write, run before its write transaction: a walk reads the object
+/// database and takes as long as the repository is deep. A refresh (`reuse_cache`) at the commit,
+/// parse version and shallow state the stored history was walked from keeps it (`None`); one
+/// whose stored commit is on the first-parent line behind this commit extends it by the new
+/// segment; any other walks in full, and `build_full` (`!reuse_cache`) never reuses anything.
+/// `history::extend` opens its own read transaction on `conn`, so this cannot run inside a write
+/// transaction; `history::settle` finishes the step under the write lock.
+pub(super) fn history_step(
+    conn: &Connection,
+    input: &BuildInput,
+    reuse_cache: bool,
+) -> anyhow::Result<(Option<history::History>, HistoryWork)> {
+    let walk = || history::walk(input.repo, input.commit).context("walking the git history");
+    Ok(if !reuse_cache {
+        (Some(walk()?), HistoryWork::Walked)
     } else if history::reusable(conn, input.repo, input.commit)? {
         (None, HistoryWork::Reused)
     } else if let Some((extended, commits)) =
@@ -527,35 +655,13 @@ pub(super) fn rebuild_from(
     {
         (Some(extended), HistoryWork::Extended { commits })
     } else {
-        (
-            Some(history::walk(input.repo, input.commit).context("walking the git history")?),
-            HistoryWork::Walked,
-        )
-    };
+        (Some(walk()?), HistoryWork::Walked)
+    })
+}
 
-    // What the rows were built under: the digest of the inputs besides the documents' own text,
-    // with the parser this build runs (a test parser has its own version).
-    let inputs_digest = input
-        .inputs_digest(parser.version)
-        .context("digesting the build's inputs")?;
-
-    let tx = conn.transaction()?;
-    for table in DERIVED_TABLES {
-        tx.execute(&format!("DELETE FROM {table}"), [])?;
-    }
-    tx.execute(
-        "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha, \
-         inputs_digest) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            input.root.to_string_lossy(),
-            name.as_str(),
-            name_source,
-            RULES_SOURCE,
-            input.commit.id().to_string(),
-            inputs_digest
-        ],
-    )?;
-
+/// Insert the `worktree_layer` rows `layer`; the caller holds the write transaction and has
+/// emptied the table.
+pub(super) fn store_layer(tx: &Connection, layer: &[LayerRow]) -> anyhow::Result<()> {
     for row in layer {
         tx.prepare_cached(
             "INSERT INTO worktree_layer (rel_path, state, sha256) VALUES (?1, ?2, ?3)",
@@ -563,52 +669,14 @@ pub(super) fn rebuild_from(
         .execute(params![row.rel_path, row.state, row.sha256])
         .with_context(|| format!("storing the working-tree layer row of {}", row.rel_path))?;
     }
-
-    let mut report = BuildReport {
-        changes,
-        history: history_work,
-        work: RefreshWork::Full(FullReason::Build),
-        ..BuildReport::default()
-    };
-    for ((doc, parsed), augmentation) in documents.iter().zip(&parsed).zip(&augmentations) {
-        store_document(&tx, doc, &parsed.products, &index, &mut report)
-            .with_context(|| format!("storing {}", doc.rel_path))?;
-        if let Some(row) = augmentation {
-            store_augmentation(&tx, row)
-                .with_context(|| format!("storing the augmentation of {}", doc.rel_path))?;
-        }
-        document_problems.extend(entry_problem(doc, &parsed.products));
-    }
-    for problem in index.problems() {
-        insert_problem(&tx, &mut report, problem_row(problem))?;
-    }
-    // The problems that one document alone decides (not the key index): one list, sorted by
-    // `(kind, key, rel_paths)` so that the order does not depend on the scan, stored after the
-    // index's own rows. A later source of such a problem pushes its rows onto this list.
-    document_problems.sort();
-    for problem in document_problems {
-        insert_problem(&tx, &mut report, problem)?;
-    }
-    for (rel_path, reason) in &skipped {
-        // `OR IGNORE`: the same pair twice is one row, and only a stored row is counted.
-        report.skipped += tx
-            .prepare_cached("INSERT OR IGNORE INTO skipped (rel_path, reason) VALUES (?1, ?2)")?
-            .execute(params![rel_path, reason])?;
-    }
-    incremental::sync_cache(&tx, &parsed).context("writing the parse cache")?;
-    // Under the write lock the reuse is checked again: another writer may have stored another
-    // commit's history since the check above.
-    history::settle(&tx, input.repo, input.commit, walked.as_ref())
-        .context("writing the git history")?;
-    tx.commit()?;
-    Ok(report)
+    Ok(())
 }
 
-/// One indexed markdown file of the commit.
-struct Document {
-    rel_path: String,
-    sha256: String,
-    text: String,
+/// One indexed markdown file of the commit (or of the working tree laid over it).
+pub(super) struct Document {
+    pub(super) rel_path: String,
+    pub(super) sha256: String,
+    pub(super) text: String,
 }
 
 /// The repo name of `commit`: its `.codescout/repo.toml` blob (`committed`), or the literal

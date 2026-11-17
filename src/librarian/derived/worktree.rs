@@ -12,8 +12,10 @@
 //!    not, renames not detected: a rename is a delete and an add) and names the state of each path.
 //! 2. [`read_layer`] reads each changed file through the read door and turns it into the same
 //!    [`ScannedFile`] the commit scan makes, or into a removal.
-//! 3. The commit's scan, with the removals taken out and the files read put in, goes to
-//!    [`rebuild_from`] with the layer's rows, which it stores in `worktree_layer`.
+//! 3. The layer goes to `refresh::refresh`, which rereads the paths of the stored and the new
+//!    layer (and of any commit change) with the removals taken out and the files read put in, or,
+//!    when its plan says so, hands the commit's whole scan laid over the same way to
+//!    `rebuild_from`; either way the layer's rows are stored in `worktree_layer`.
 //!
 //! [`layer_matches`] runs steps 1 and 2 again and compares their rows with the stored ones: the
 //! reader's check that the stored layer is the working tree's.
@@ -37,8 +39,9 @@ use anyhow::{bail, Context};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use super::build::{key_space_from_commit, rebuild_from, BuildInput, BuildReport, Parser};
-use super::scan::{scan_commit, ScannedFile, Skip};
+use super::build::{key_space_from_commit, BuildInput, BuildReport, Parser};
+use super::refresh::refresh;
+use super::scan::{ScannedFile, Skip};
 use crate::librarian::identity::key_space::KeySpace;
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
 
@@ -283,7 +286,7 @@ fn read_present(
 
 /// The commit's files with `layer` laid over them: its removals taken out, its files put in
 /// (replacing the commit's file of the same path), sorted by path.
-fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
+pub(super) fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
     let replaced: BTreeSet<&str> = layer.upserts.iter().map(|f| f.rel_path.as_str()).collect();
     files.retain(|f| {
         !layer.removed.contains(&f.rel_path) && !replaced.contains(f.rel_path.as_str())
@@ -320,8 +323,11 @@ pub(super) fn layer_matches(
     Ok(now == stored)
 }
 
-/// Rebuild the derived index from `input.commit` with the working tree's changed markdown laid
-/// over it, and record what was laid over in `worktree_layer`.
+/// Bring the derived index to `input.commit` with the working tree's changed markdown laid over
+/// it, and record what was laid over in `worktree_layer`: through `refresh::refresh`, which
+/// rereads the documents the change reaches or rewrites every table, as in
+/// [`update`](super::incremental::update); the result dumps equal to a fresh index given this one
+/// call.
 ///
 /// `input.commit` must be `HEAD`'s commit: the status says how the working tree differs from
 /// `HEAD`, so it says nothing about another commit. The repo name, the rules, the key space and
@@ -336,6 +342,13 @@ pub fn update_with_working_tree(
     conn: &mut Connection,
     input: &BuildInput,
 ) -> anyhow::Result<BuildReport> {
+    let layer = working_tree_layer(input)?;
+    refresh(conn, input, &Parser::PRODUCTION, &layer, None)
+}
+
+/// The working tree's changed markdown over `input.commit`, which must be `HEAD`'s commit, read
+/// as [`update_with_working_tree`] lays it over the commit.
+fn working_tree_layer(input: &BuildInput) -> anyhow::Result<Layer> {
     let workdir = workdir_of(input.repo)?;
     let head = input
         .repo
@@ -352,21 +365,7 @@ pub fn update_with_working_tree(
     }
     let paths = changed_markdown(input.repo, input.commit)?;
     let door = read_door::for_project(workdir);
-    let layer = read_layer(&door, workdir, &input.space, &paths)?;
-    rebuild_from(
-        conn,
-        input,
-        &Parser::PRODUCTION,
-        true,
-        None,
-        &|| {
-            Ok(laid_over(
-                scan_commit(input.repo, input.commit, &input.space)?,
-                &layer,
-            ))
-        },
-        &layer.rows,
-    )
+    read_layer(&door, workdir, &input.space, &paths)
 }
 
 #[cfg(test)]

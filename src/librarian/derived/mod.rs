@@ -11,6 +11,7 @@ pub mod incremental;
 pub mod old_catalog;
 pub mod query;
 pub mod reader;
+mod refresh;
 pub mod scan;
 pub mod schema;
 pub mod worktree;

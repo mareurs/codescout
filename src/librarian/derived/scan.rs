@@ -214,7 +214,6 @@ fn scanned(
 ///
 /// Every path is valid UTF-8 without `\` or U+FFFD (the refresh plan goes full for any other), so
 /// a path names one tree entry, looked up by its exact bytes.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by E4b-1 Task 4"))]
 pub(super) fn scan_paths(
     repo: &git2::Repository,
     commit: &git2::Commit,

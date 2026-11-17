@@ -38,7 +38,6 @@ use super::worktree::Layer;
 /// What the plan read of the stored index, for the write to check again under its lock (E4b1-R8):
 /// the stored commit, the stored inputs digest, and the stored `worktree_layer` rows as
 /// `(rel_path, state, sha256)`, sorted.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by E4b-1 Task 4"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Base {
     pub(super) commit_sha: String,
@@ -47,7 +46,6 @@ pub(super) struct Base {
 }
 
 /// What a refresh does: rewrite every table (and why), or reread `paths` over `base`.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by E4b-1 Task 4"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RefreshPlan {
     Full(FullReason),
@@ -62,7 +60,6 @@ pub(super) enum RefreshPlan {
 /// The plan of a refresh of the index in `conn` to `input` (its commit) with `layer` (the
 /// working-tree layer over it; empty for a refresh to the commit alone), under the rules of the
 /// module doc. The digest compared is `input.inputs_digest(parser.version)`. It writes nothing.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by E4b-1 Task 4"))]
 pub(super) fn plan(
     conn: &Connection,
     input: &BuildInput,

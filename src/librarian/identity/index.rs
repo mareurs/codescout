@@ -120,25 +120,41 @@ fn normalised(rel_path: &str) -> String {
 }
 
 impl KeyIndex {
+    /// The index of `docs`, each a path and its text, of which only the entry tokens it defines
+    /// count: [`KeyIndex::from_tokens`] of `(rel_path, defined_tokens(&text))`, so the two agree by
+    /// construction.
     pub fn build(this_repo: RepoName, docs: impl IntoIterator<Item = DocInput>) -> KeyIndex {
+        KeyIndex::from_tokens(
+            this_repo,
+            docs.into_iter()
+                .map(|d| (d.rel_path, defined_tokens(&d.text))),
+        )
+    }
+
+    /// The index of `docs` given as `(rel_path, tokens)`: the entry tokens each document defines,
+    /// in any order and with repeats, as [`defined_tokens`] gives them. A caller that holds the
+    /// tokens and not the text (the derived index's stored `entry` rows) builds the index
+    /// [`KeyIndex::build`] builds over the texts. The precondition of [`DocInput`] holds for the
+    /// paths.
+    pub fn from_tokens(
+        this_repo: RepoName,
+        docs: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) -> KeyIndex {
         let mut invalid: Vec<(String, KeyError)> = Vec::new();
         // The tokens a document with no valid key defines: it is no candidate to cite, but it is
         // an owner, and a token with several owners is not rewritten to one of them.
         let mut invalid_tokens: Vec<(String, HashSet<String>)> = Vec::new();
         let mut valid: Vec<Doc> = Vec::new();
-        for d in docs {
-            match key_of(&d.rel_path) {
+        for (rel_path, tokens) in docs {
+            match key_of(&rel_path) {
                 Ok(key) => valid.push(Doc {
-                    tokens: defined_tokens(&d.text).into_iter().collect(),
-                    rel_path: d.rel_path,
+                    tokens: tokens.into_iter().collect(),
+                    rel_path,
                     key,
                 }),
                 Err(e) => {
-                    invalid_tokens.push((
-                        d.rel_path.clone(),
-                        defined_tokens(&d.text).into_iter().collect(),
-                    ));
-                    invalid.push((d.rel_path, e));
+                    invalid_tokens.push((rel_path.clone(), tokens.into_iter().collect()));
+                    invalid.push((rel_path, e));
                 }
             }
         }
@@ -959,5 +975,82 @@ mod tests {
         assert_eq!(ix.key_at("one/dup.md"), None, "its key is held twice");
         assert_eq!(ix.key_at("Bad Name.md"), None, "no valid key");
         assert_eq!(ix.key_at("nowhere.md"), None);
+    }
+
+    /// `from_tokens` over `(rel_path, defined_tokens(&text))` is `build` over the texts: every
+    /// resolution and every problem agree, on a fixture with a key collision, folder indexes that
+    /// own tokens, a token two owned documents define, an invalid key that defines a token, and a
+    /// token defined twice in one document.
+    // mutation: `from_tokens` drops the tokens of a document with an invalid key, or keeps only
+    // the first token of each document.
+    #[test]
+    fn from_tokens_resolves_as_build() {
+        let docs = vec![
+            doc(
+                "docs/trackers/ledgers/readme.md",
+                "# Ledgers\n\n## L-1 — top\n",
+            ),
+            doc(
+                "docs/trackers/ledgers/frictions/readme.md",
+                "# Frictions\n\n## FR-1 — in the index\n",
+            ),
+            doc(
+                "docs/trackers/ledgers/frictions/2026-11-11-fr-two.md",
+                "## FR-2 — own file\n\n## FR-2 — again\n\n## FR-4 — more\n",
+            ),
+            doc("docs/trackers/ledgers/logs/a-log.md", "## F-1 — a\n"),
+            doc("docs/trackers/ledgers/logs/b-log.md", "## F-1 — b\n"),
+            doc("docs/one/dup.md", "## D-1 — one\n"),
+            doc("docs/two/dup.md", ""),
+            doc("docs/Bad Name.md", "## X-1 — in a bad name\n"),
+        ];
+        let built = KeyIndex::build(repo(), docs.clone());
+        let tokened = KeyIndex::from_tokens(
+            repo(),
+            docs.iter()
+                .map(|d| (d.rel_path.clone(), defined_tokens(&d.text))),
+        );
+        let other = RepoName::parse("elsewhere").unwrap();
+        let references = [
+            file("frictions"),
+            file("dup"),
+            file("nowhere"),
+            entry("frictions", "FR-1"),
+            entry("frictions", "FR-2"),
+            entry("frictions", "FR-4"),
+            entry("ledgers", "F-1"),
+            entry("ledgers", "X-1"),
+            entry("dup", "D-1"),
+            Reference::Bare {
+                token: "FR-2".into(),
+            },
+            Reference::File {
+                repo: Some(other),
+                key: k("frictions"),
+            },
+            Reference::Malformed {
+                raw: "[[ bad ]]".into(),
+            },
+        ];
+        let sources = [
+            "docs/x.md",
+            "docs/trackers/ledgers/frictions/2026-11-11-fr-two.md",
+        ];
+        for src in sources {
+            for reference in &references {
+                assert_eq!(
+                    tokened.resolve(src, reference),
+                    built.resolve(src, reference),
+                    "{src}: {reference:?}"
+                );
+            }
+        }
+        assert_eq!(tokened.problems(), built.problems());
+        assert!(
+            built.problems().len() >= 2,
+            "precondition: an invalid key and a collision"
+        );
+        assert_eq!(tokened.owner(&k("frictions")), built.owner(&k("frictions")));
+        assert_eq!(tokened.definers_of("X-1"), built.definers_of("X-1"));
     }
 }
