@@ -368,8 +368,10 @@ mod tests {
 
     #[test]
     fn a_helper_directory_that_holds_the_separator_is_an_error_not_a_split() {
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        let lib = PathBuf::from(format!("a{sep}b"));
+        // Unix joins with `:` and refuses an entry that holds one. Windows joins with `;` but quotes
+        // such an entry; there the one character `join_paths` refuses is `"`.
+        let bad = if cfg!(windows) { '"' } else { ':' };
+        let lib = PathBuf::from(format!("a{bad}b"));
         let err = python_path(&lib, None).unwrap_err().to_string();
         assert!(err.contains("PYTHONPATH"), "{err}");
     }
