@@ -603,9 +603,12 @@ fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
 fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
     match installer {
         Installer::Uv(uv) => run(Command::new(uv).arg("venv").arg(&env.venv), "`uv venv`"),
+        // `-I` on every Python the setup starts: `-m` would otherwise put the working directory
+        // first on `sys.path`, where a repository's `venv.py`, `ensurepip.py` or `pip/` would
+        // run in place of the real module.
         Installer::Pip(python3) => run(
             Command::new(python3)
-                .args(["-m", "venv", "--without-pip"])
+                .args(["-I", "-m", "venv", "--without-pip"])
                 .arg(&env.venv),
             "`python3 -m venv`",
         ),
@@ -633,11 +636,11 @@ fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Res
             // The environment is made without pip; ensurepip brings it from the interpreter's
             // own bundle, with no network. It is a no-op when pip is already there.
             run(
-                Command::new(&python).args(["-m", "ensurepip"]),
+                Command::new(&python).args(["-I", "-m", "ensurepip"]),
                 "`python -m ensurepip`",
             )?;
             let mut cmd = Command::new(&python);
-            cmd.args(["-m", "pip", "install", "--disable-pip-version-check"]);
+            cmd.args(["-I", "-m", "pip", "install", "--disable-pip-version-check"]);
             add_install_args(&mut cmd, env, &target);
             run(&mut cmd, "`python -m pip install`")
         }

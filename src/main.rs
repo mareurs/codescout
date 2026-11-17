@@ -249,9 +249,13 @@ enum Commands {
     /// stamp that a repository commits never matches; a file under `.codescout/venv/` that git
     /// tracks is refused (exit 70), because a pull would put it in place of the built one.
     ///
-    /// A script receives three environment variables: `CODESCOUT_BIN` (the path of this binary),
-    /// `CODESCOUT_PROJECT` (the project root) and `PYTHONPATH` (the helper directory first, then
-    /// your own value). It runs in your working directory with your stdin, stdout and stderr.
+    /// A script receives four environment variables: `CODESCOUT_BIN` (the path of this binary),
+    /// `CODESCOUT_PROJECT` (the project root), `PYTHONPATH` (the helper directory first, then
+    /// your own value) and `PYTHONSAFEPATH=1`. With it, Python 3.11 and later keep the working
+    /// directory and the script's own directory off `sys.path`, so a `codescout.py` or `json.py`
+    /// there cannot shadow the helper or the standard library; Python 3.10 and older ignore it,
+    /// and there such a file does shadow them. It runs in your working directory with your
+    /// stdin, stdout and stderr.
     ///
     /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
     /// (its message on stderr starts with `codescout py:`); 2 is a usage error.

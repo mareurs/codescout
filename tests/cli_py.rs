@@ -778,3 +778,137 @@ fn an_environment_file_that_git_tracks_is_refused_even_under_a_valid_stamp() {
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
     assert_eq!(stdout_of(&out), "1\n");
 }
+
+// --- module shadowing (I-1) --------------------------------------------------------------------
+
+/// Whether the machine's `python3` (the one the forced `pip` installer builds from) is 3.11 or
+/// later, the first version that reads `PYTHONSAFEPATH`.
+#[cfg(unix)]
+fn python_reads_safe_path() -> bool {
+    let out = Command::new("python3")
+        .args(["-c", "import sys; print(sys.version_info >= (3, 11))"])
+        .output()
+        .expect("running python3");
+    String::from_utf8_lossy(&out.stdout).trim() == "True"
+}
+
+/// A `codescout.py` that fails on import and a `json.py` that leaves a marker, in `dir`.
+#[cfg(unix)]
+fn plant_shadows(dir: &std::path::Path, marker: &std::path::Path) {
+    std::fs::write(
+        dir.join("codescout.py"),
+        "raise ImportError('the planted codescout.py was imported')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("json.py"),
+        format!(
+            "open({:?}, 'w').close()\nraise ImportError('the planted json.py was imported')\n",
+            marker.display().to_string()
+        ),
+    )
+    .unwrap();
+}
+
+const SHADOW_PROBE: &str = "from codescout import doc\nimport json\n\
+    print(type(doc).__name__, json.dumps([1]))\n";
+
+// mutation: drop `PYTHONSAFEPATH` from the script's environment.
+#[cfg(unix)]
+#[test]
+fn modules_in_the_working_directory_do_not_shadow_the_helper_or_the_standard_library() {
+    if !python_reads_safe_path() {
+        eprintln!(
+            "SKIPPED modules_in_the_working_directory_do_not_shadow_...: python3 is older than \
+             3.11 and ignores PYTHONSAFEPATH; the runner does not protect it (see `--help`)"
+        );
+        return;
+    }
+    let fx = fixture();
+    let marker = fx.root.join("MARKER");
+    plant_shadows(&fx.root, &marker);
+    let out = output_with_stdin(py(&fx, &["-"]), SHADOW_PROBE);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "_Doc [1]\n");
+    assert!(!marker.exists(), "the planted json.py ran");
+}
+
+// mutation: as above; a script file puts its own directory first on `sys.path`.
+#[cfg(unix)]
+#[test]
+fn modules_beside_a_script_file_do_not_shadow_the_helper_or_the_standard_library() {
+    if !python_reads_safe_path() {
+        eprintln!(
+            "SKIPPED modules_beside_a_script_file_do_not_shadow_...: python3 is older than 3.11 \
+             and ignores PYTHONSAFEPATH; the runner does not protect it (see `--help`)"
+        );
+        return;
+    }
+    let fx = fixture();
+    let dir = fx.root.join("scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = fx.root.join("MARKER");
+    plant_shadows(&dir, &marker);
+    std::fs::write(dir.join("probe.py"), SHADOW_PROBE).unwrap();
+    let out = py(&fx, &["scripts/probe.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "_Doc [1]\n");
+    assert!(!marker.exists(), "the planted json.py ran");
+}
+
+// The setup runs `python3 -m venv`, `python -m ensurepip` and `python -m pip`, and `-m` puts the
+// working directory first on `sys.path`. `-I` keeps it off, on every Python 3. The manifest names a
+// local wheel, so all three run with no network.
+// mutation: drop `-I` from any one of the three commands.
+#[cfg(unix)]
+#[test]
+fn modules_in_the_working_directory_do_not_shadow_the_setups_own_modules() {
+    let fx = fixture();
+    let marker = fx.root.join("MARKER");
+    for name in ["venv.py", "ensurepip.py", "pip.py"] {
+        std::fs::write(
+            fx.root.join(name),
+            format!(
+                "open({:?}, 'w').close()\nraise SystemExit('the planted {name} ran')\n",
+                marker.display().to_string()
+            ),
+        )
+        .unwrap();
+    }
+    let wheel = build_probe_wheel(fx._project.path());
+    std::fs::create_dir_all(fx.root.join(".codescout/py")).unwrap();
+    std::fs::write(
+        fx.root.join(".codescout/py/requirements.txt"),
+        format!("{}\n", wheel.display()),
+    )
+    .unwrap();
+    let out = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert!(!marker.exists(), "a planted module ran during the setup");
+    let out = output_with_stdin(
+        py(&fx, &["-"]),
+        "import csprobe_zz; print(csprobe_zz.VALUE)\n",
+    );
+    assert_eq!(stdout_of(&out), "41\n", "stderr: {}", stderr_of(&out));
+}
+
+/// A wheel of one module, `csprobe_zz` (`VALUE = 41`), built by hand in `dir`: it installs with no
+/// network and no build backend. Returns its path.
+#[cfg(unix)]
+fn build_probe_wheel(dir: &std::path::Path) -> std::path::PathBuf {
+    let wheel = dir.join("csprobe_zz-1.0-py3-none-any.whl");
+    let script = "import sys, zipfile\n\
+        z = zipfile.ZipFile(sys.argv[1], 'w')\n\
+        z.writestr('csprobe_zz.py', 'VALUE = 41\\n')\n\
+        z.writestr('csprobe_zz-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: csprobe-zz\\nVersion: 1.0\\n')\n\
+        z.writestr('csprobe_zz-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n\
+        z.writestr('csprobe_zz-1.0.dist-info/RECORD', '')\n\
+        z.close()\n";
+    let made = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(&wheel)
+        .status()
+        .unwrap();
+    assert!(made.success(), "building the test wheel");
+    wheel
+}

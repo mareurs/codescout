@@ -164,6 +164,9 @@ fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
         .env("CODESCOUT_BIN", exe)
         .env("CODESCOUT_PROJECT", &env.root)
         .env("PYTHONPATH", python_path)
+        // Python 3.11 and later then leave the working directory (stdin) or the script's own
+        // directory off `sys.path`, so a `codescout.py` or `json.py` there shadows nothing.
+        .env("PYTHONSAFEPATH", "1")
         .status()
         .with_context(|| {
             format!(
