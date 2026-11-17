@@ -9,7 +9,7 @@ topic: artifact identity refactor
 entry_prefix:
 - F
 - W
-entry_high_water_F: 33
+entry_high_water_F: 35
 entry_high_water_W: 14
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
@@ -133,6 +133,8 @@ entry_high_water_W: 14
 | F-31 | 2026-11-16 | high | architectural | open | **Cutover dry run on the live catalog: 419 of 541 params entries, 35 of 38 observations and 4589 citations cannot move** — frozen files (code names the path), 54 key collisions, 1050 ambiguous citations; research doc `9128c351f4a8bc46` |
 | F-32 | 2026-11-16 | low | self-friction | mitigated | **Removed four worktrees with a bare `git worktree remove` although RELEASE.md names `scripts/worktree-remove.sh`** — one rust-analyzer mux tree kept a deleted directory for 12 minutes; no data lost |
 | F-33 | 2026-11-16 | low | self-friction | fixed-verified | **A gate red in the lean lane was first blamed on the shell's embedder variables; an unset run and the plain tip showed the fixture needs `remote-embed`** — the merge added no failure; fixed by the peer in `0e53e96ab` |
+| F-34 | 2026-11-17 | high | plan-drift | mitigated | **The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has** — the E3 plan resolves over the old catalog with the `grammar_form_of` collision rule |
+| F-35 | 2026-11-17 | high | plan-drift | mitigated | **Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents** — the plan now resolves over the session's view: main rows overlaid by worktree rows |
 
 ## Wins Index
 
@@ -1378,6 +1380,37 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 **Cost of the pattern:** one scratch worktree and one temp branch, and a second gate run (7.5 min) because `experiments` gained a docs commit after the first run.
 
 **Status:** validated
+
+## F-34 — The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has
+
+**Valid:** dated 2026-11-17
+
+**Observed:** The Plan E scout (`02d716631c64e393`, § E3) says every `doc` action that takes `id`, `src_id` or `dst_id` accepts a key, "resolved through the derived index". Three facts in the code contradict it or drift from it:
+
+1. `tests/inline_gates.rs` `only_the_cutover_uses_the_checkouts_catalog_path` (E1-R9) allows only `src/cli/cutover.rs` and `src/librarian/derived/schema.rs` to name `derived_catalog_in` or `DERIVED_CATALOG_REL` in production code. Its doc says Q4 forbids a server read of `.codescout/derived.db` until Plan E4. The E2 state doc also calls E4 "the first production reader of `derived.db`".
+2. No `derived.db` exists in the main checkout or in `.worktrees/integration-identity-lifecycle` (checked with `ls`, 2026-11-17). It appears only after an operator runs `codescout cutover build`. Q4 lets E3 reach `experiments`, where a derived-index resolver would find nothing.
+3. The scout names `tools/artifact.rs`; the file is `src/librarian/tools/artifact.rs`. The `codescout doc` CLI (`src/cli/doc.rs`, for example `run_link`) calls the verb modules directly (`link::call`) and never passes through `Artifact::call`, so a translation at the top of `Artifact::call` does not reach the CLI.
+
+**Cost if not caught:** a plan that turns the E1-R9 tripwire red, or that edits the tripwire and ships a resolver that answers "unknown key" on every checkout without a cutover build. Implementer retries at the least; a silent no-op feature at worst.
+
+**Resolution in the plan:** E3 resolves a key over the OLD catalog's rows, with the collision rule that `cite_text::grammar_form_of` already uses (`population_of` plus `identity::gate::check_tree`), so key-to-id is the exact inverse of id-to-key. The derived index stays unread until E4. The CLI stays out of E3 scope (the scout lists `cli/doc.rs` under E4).
+
+## F-35 — Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents
+
+**Valid:** dated 2026-11-17
+
+**Observed:** The first draft of Plan E3 (`4977b4449ac88981`, Task 2 rule 3) resolved a key against `current_project.main_root` (else `git_root`). The worktree overlay makes that wrong in a linked-worktree session:
+
+- `find` (`src/librarian/tools/find.rs`, overlay dedup near line 1033) drops a main row whose shadow lives under the session's worktree root and lists the **shadow** id instead.
+- `get` (`src/librarian/tools/get.rs`, near line 513) is id-literal: a main id reads the MAIN row and adds an `overlay_hint` that says "reads of the worktree state and all writes use the shadow id".
+- `resolve_write_target` (`src/librarian/tools/worktree.rs`) forks a main id into a shadow on the first write and returns a shadow id unchanged.
+- A document created in the worktree session has a row under the worktree root and no main twin, so a main-only population does not see it at all.
+
+So the first draft's key gave the main id: reads after a fork showed main state, and a worktree-only document answered "no such key". The plan's own Review Focus test 1 would have gone red, and its text told the implementer to stop and report: one subagent round and a controller ruling at the least.
+
+Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/tools/mod.rs`) says it is "resolved at server startup from the process cwd", but `LibrarianAdapter::derive_ctx` rebuilds it on every call from the active project (and the `workspace=` pin). Doc-vs-code drift; low.
+
+**Resolution in the plan:** in a worktree session the population is the union of the main checkout's rows and the rows under the session's worktree root, keyed by repo-relative path; a worktree row wins for the same path. This is the session's view, the same one `find` shows. Key space and repo name are read from the session's own checkout (`git_root`).
 
 ## Template for new entries
 
