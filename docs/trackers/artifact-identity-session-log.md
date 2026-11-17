@@ -9,7 +9,7 @@ topic: artifact identity refactor
 entry_prefix:
 - F
 - W
-entry_high_water_F: 35
+entry_high_water_F: 36
 entry_high_water_W: 14
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
@@ -133,8 +133,9 @@ entry_high_water_W: 14
 | F-31 | 2026-11-16 | high | architectural | open | **Cutover dry run on the live catalog: 419 of 541 params entries, 35 of 38 observations and 4589 citations cannot move** — frozen files (code names the path), 54 key collisions, 1050 ambiguous citations; research doc `9128c351f4a8bc46` |
 | F-32 | 2026-11-16 | low | self-friction | mitigated | **Removed four worktrees with a bare `git worktree remove` although RELEASE.md names `scripts/worktree-remove.sh`** — one rust-analyzer mux tree kept a deleted directory for 12 minutes; no data lost |
 | F-33 | 2026-11-16 | low | self-friction | fixed-verified | **A gate red in the lean lane was first blamed on the shell's embedder variables; an unset run and the plain tip showed the fixture needs `remote-embed`** — the merge added no failure; fixed by the peer in `0e53e96ab` |
-| F-34 | 2026-11-17 | high | plan-drift | mitigated | **The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has** — the E3 plan resolves over the old catalog with the `grammar_form_of` collision rule |
-| F-35 | 2026-11-17 | high | plan-drift | mitigated | **Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents** — the plan now resolves over the session's view: main rows overlaid by worktree rows |
+| F-34 | 2026-11-17 | high | plan-drift | fixed-verified | **The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has** — the E3 plan resolves over the old catalog with the `grammar_form_of` collision rule; landed on `experiments` as `63ec66c60`, gate green, tripwire test unchanged |
+| F-35 | 2026-11-17 | high | plan-drift | fixed-verified | **Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents** — the plan now resolves over the session's view: main rows overlaid by worktree rows; landed as `63ec66c60` with the worktree tests; E7 deletes the overlay rule |
+| F-36 | 2026-11-17 | low | landing-friction | fixed-verified | **Landing E3 took three gates because `experiments` moved twice, and the first gate had one unrelated flaky red** — the post-gate ancestor check caught both moves; bug `a08b8d70c5867f5d` for the flaky test |
 
 ## Wins Index
 
@@ -1403,6 +1404,8 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Resolution in the plan:** E3 resolves a key over the OLD catalog's rows, with the collision rule that `cite_text::grammar_form_of` already uses (`population_of` plus `identity::gate::check_tree`), so key-to-id is the exact inverse of id-to-key. The derived index stays unread until E4. The CLI stays out of E3 scope (the scout lists `cli/doc.rs` under E4).
 
+**Status:** fixed-verified — landed on `experiments` as `63ec66c60`; the E1-R9 tripwire test is unchanged and green; E4 owns the `derived.db` resolver and the CLI.
+
 ## F-35 — Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents
 
 **Valid:** dated 2026-11-17
@@ -1419,6 +1422,22 @@ So the first draft's key gave the main id: reads after a fork showed main state,
 Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/tools/mod.rs`) says it is "resolved at server startup from the process cwd", but `LibrarianAdapter::derive_ctx` rebuilds it on every call from the active project (and the `workspace=` pin). Doc-vs-code drift; low.
 
 **Resolution in the plan:** in a worktree session the population is the union of the main checkout's rows and the rows under the session's worktree root, keyed by repo-relative path; a worktree row wins for the same path. This is the session's view, the same one `find` shows. Key space and repo name are read from the session's own checkout (`git_root`).
+
+**Status:** fixed-verified — landed on `experiments` as `63ec66c60`; the worktree tests in `cite_text.rs` and `doc_ref.rs` pin the overlay rule. E7 deletes the rule.
+
+## F-36 — Landing E3 took three gates because experiments moved twice, and the first gate had one unrelated flaky red
+
+**Valid:** dated 2026-11-17
+
+**Observed:** Landing E3 took three gates, not one. `experiments` moved twice while the branch was being gated: first to `829673302`, then to `c5e8734f4` (the cutover-fields branch landed as `9b8d6f3ea`). A `--ff-only` after the first green gate would have been refused, and the gate itself would have covered a tree that no longer matched the tip. Separately, the first gate on `f4ff6d7c0` had one red default-lane test (`tools::provenance_fence_context::tests::native_formatter_sanitizes_the_actual_shell_environment`) that passed alone 3 of 3 and on a full rerun; bug `a08b8d70c5867f5d`, cause not established. Also: `scripts/worktree-remove.sh` refused at first (exit 3) because two language-server muxes held the worktree; both exited on their idle timeout and the plain rerun removed it, so `--stop` was never needed.
+
+**Cost:** two extra full gates (about 8 minutes each) and one extra merge; no wrong code reached `experiments`.
+
+**What worked:** the landing route re-checks `git merge-base --is-ancestor experiments HEAD` after the gate and before the fast-forward, so a moved tip is caught, not discovered at `--ff-only`.
+
+**What to change:** none needed in the route. When a peer lands a large branch during a landing, expect to merge again and re-gate.
+
+**Status:** fixed-verified
 
 ## Template for new entries
 
