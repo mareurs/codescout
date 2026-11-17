@@ -605,8 +605,8 @@ fn set_mode(path: &std::path::Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// `<state>/codescout`, `<state>/codescout/venvs` and the container: the directories codescout
-/// makes private.
+/// `<state>/codescout` (0700 when the setup makes it; the MCP server may make it first, with the
+/// user's umask), `<state>/codescout/venvs` and the container (always 0700).
 fn private_chain(fx: &Fixture) -> [std::path::PathBuf; 3] {
     let container = container(fx);
     let venvs = container.parent().unwrap().to_path_buf();
@@ -678,11 +678,12 @@ fn the_state_directories_are_created_private() {
     }
 }
 
-// mutation: drop the private-directory check on any one of the three directories, in the
-// currency check or in the setup.
+// mutation: drop the private-directory check on `venvs` or the container, in the currency check
+// or in the setup. (`<state>/codescout` is shared with the MCP server and checked for less:
+// `under_umask_002_a_codescout_directory_the_server_made_first_is_used`.)
 #[test]
 fn a_directory_in_the_chain_that_others_can_write_is_refused() {
-    for level in 0..3 {
+    for level in 1..3 {
         let fx = fixture();
         let sync = py(&fx, &["sync"]).output().unwrap();
         assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
@@ -702,6 +703,187 @@ fn a_directory_in_the_chain_that_others_can_write_is_refused() {
         let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
         assert_eq!(v["current"], false, "{}: {v}", dir.display());
     }
+}
+
+/// `cmd` run under the file mode creation mask `mask`, set in the child only.
+fn with_umask(mut cmd: Command, mask: libc::mode_t) -> Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `umask` is async-signal-safe and changes nothing but the child's own mask.
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::umask(mask);
+            Ok(())
+        });
+    }
+    cmd
+}
+
+// I-2: the MCP server makes `<state>/codescout` (for its `servers`, `guide_hints`, `guide_rearm`)
+// with the user's umask, so under umask 002 it is 0775 before any `codescout py` runs.
+// mutation: apply the private-directory check to `<state>/codescout` again.
+#[test]
+fn under_umask_002_a_codescout_directory_the_server_made_first_is_used() {
+    let fx = fixture();
+    let codescout = fx.state.path().join("codescout");
+    std::fs::create_dir_all(codescout.join("servers")).unwrap();
+    set_mode(&codescout, 0o775);
+    set_mode(&codescout.join("servers"), 0o775);
+
+    let out = output_with_stdin(with_umask(py(&fx, &["-"]), 0o002), "print(\"ran\")\n");
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "ran\n");
+    assert_eq!(
+        mode_of(&codescout),
+        0o775,
+        "the shared directory is left as it is"
+    );
+    for dir in &private_chain(&fx)[1..] {
+        assert_eq!(mode_of(dir), 0o700, "{}", dir.display());
+    }
+    let second = output_with_stdin(with_umask(py(&fx, &["-"]), 0o002), "print(\"again\")\n");
+    assert_eq!(second.status.code(), Some(0), "{}", stderr_of(&second));
+    assert!(
+        !stderr_of(&second).contains("setting up"),
+        "the environment is current: {}",
+        stderr_of(&second)
+    );
+}
+
+// mutation: make `venvs` or the container with the umask's mode.
+#[test]
+fn under_umask_077_the_environment_is_built_and_private() {
+    let fx = fixture();
+    let out = output_with_stdin(with_umask(py(&fx, &["-"]), 0o077), "print(\"ran\")\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "ran\n");
+    for dir in private_chain(&fx) {
+        assert_eq!(mode_of(&dir), 0o700, "{}", dir.display());
+    }
+}
+
+// The mode is set, not left to the umask: a umask that takes away the owner's write bit would
+// leave a 0500 directory that the setup cannot make `venvs` in. The run itself may fail later
+// (the installer writes under the same umask); only the chain's modes are asserted.
+// mutation: drop the explicit mode set after a private directory is made.
+#[test]
+fn the_chain_is_made_0700_whatever_the_umask_takes_away() {
+    let fx = fixture();
+    let _ = output_with_stdin(with_umask(py(&fx, &["-"]), 0o200), "print(1)\n");
+    for dir in private_chain(&fx) {
+        assert!(dir.is_dir(), "{} was made", dir.display());
+        assert_eq!(mode_of(&dir), 0o700, "{}", dir.display());
+    }
+}
+
+// mutation: accept, or chmod, a `venvs` that exists with a mode others can write.
+#[test]
+fn a_venvs_directory_made_before_the_first_run_with_mode_0775_is_refused() {
+    let fx = fixture();
+    let venvs = fx.state.path().join("codescout/venvs");
+    std::fs::create_dir_all(&venvs).unwrap();
+    set_mode(&venvs, 0o775);
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    assert!(stderr.contains(&venvs.display().to_string()), "{stderr}");
+    assert!(
+        stderr.contains("mode 0775 is writable by group or other"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("chmod 700"), "names the remedy: {stderr}");
+    assert_eq!(stdout_of(&out), "", "the script did not run");
+    assert_eq!(mode_of(&venvs), 0o775, "refused, never repaired");
+}
+
+// `<state>` and `<state>/codescout` need not be private, but each must be a real directory: a
+// link there would move the whole container.
+// mutation: drop the link check on `<state>` or on `<state>/codescout`.
+#[test]
+fn a_state_or_codescout_directory_that_is_a_link_is_refused() {
+    for level in ["state", "codescout"] {
+        let fx = fixture();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let (state, link) = if level == "state" {
+            let link = holder.path().join("state-link");
+            std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+            (link.clone(), link)
+        } else {
+            let link = fx.state.path().join("codescout");
+            std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+            (fx.state.path().to_path_buf(), link)
+        };
+        let mut cmd = py(&fx, &["-"]);
+        cmd.env("XDG_STATE_HOME", &state);
+
+        let out = output_with_stdin(cmd, "print(1)\n");
+
+        assert_refused_as_a_link(&out, &link.display().to_string());
+        assert_eq!(
+            std::fs::read_dir(elsewhere.path()).unwrap().count(),
+            0,
+            "{level}: nothing was made through the link"
+        );
+    }
+}
+
+// The stamp key's directory is a 0700 directory of its own under `<cache>/codescout`, which the
+// runner does not check: a group-writable `<cache>/codescout` is used.
+#[test]
+fn under_umask_002_a_group_writable_cache_codescout_directory_is_used() {
+    let fx = fixture();
+    let cache_codescout = fx.state.path().join("cache/codescout");
+    std::fs::create_dir_all(&cache_codescout).unwrap();
+    set_mode(&cache_codescout, 0o775);
+
+    let out = output_with_stdin(with_umask(py(&fx, &["-"]), 0o002), "print(\"ran\")\n");
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(mode_of(&cache_codescout.join("py-stamp")), 0o700);
+    assert_eq!(mode_of(&cache_codescout.join("py-stamp/key")), 0o600);
+}
+
+// m-c: a refused environment is not one the next run builds; `status` says why it cannot be used.
+// mutation: print the "next run builds it" hint whatever the reason the environment is not
+// current.
+#[test]
+fn status_says_why_a_refused_environment_cannot_be_used() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let venvs = private_chain(&fx)[1].clone();
+    set_mode(&venvs, 0o770);
+
+    let text = py(&fx, &["status"]).output().unwrap();
+    let json = py(&fx, &["status", "--json"]).output().unwrap();
+    set_mode(&venvs, 0o700);
+    let fresh = fixture();
+    let missing = py(&fresh, &["status"]).output().unwrap();
+
+    let text = stdout_of(&text);
+    assert!(text.contains("current:   no"), "{text}");
+    assert!(text.contains("cannot be used"), "{text}");
+    assert!(text.contains(&venvs.display().to_string()), "{text}");
+    assert!(text.contains("writable by group or other"), "{text}");
+    assert!(text.contains("chmod 700"), "names the remedy: {text}");
+    assert!(!text.contains("the next script run"), "{text}");
+    let v: Value = serde_json::from_str(stdout_of(&json).trim()).unwrap();
+    assert!(
+        v["refused"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("writable by group or other")),
+        "{v}"
+    );
+    let missing = stdout_of(&missing);
+    assert!(missing.contains("the next script run"), "{missing}");
+    assert!(!missing.contains("cannot be used"), "{missing}");
+    assert!(
+        !stdout_of(&py(&fresh, &["status", "--json"]).output().unwrap()).contains("refused"),
+        "no `refused` key when nothing is refused"
+    );
 }
 
 // The XDG base directory rule: a relative `XDG_STATE_HOME` counts as unset, and unset means

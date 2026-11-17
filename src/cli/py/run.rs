@@ -215,8 +215,9 @@ fn exit_code_of(status: ExitStatus) -> i32 {
     RUNNER_FAILURE_EXIT
 }
 
-/// The plain-text form of `status`: a hint line when the environment is missing or stale, and a
-/// line for a legacy venv in the checkout.
+/// The plain-text form of `status`: a hint line when the environment is missing or stale (or,
+/// when it is refused, why the next run fails instead), and a line for a legacy venv in the
+/// checkout.
 fn render_status(report: &env::Status) -> String {
     let mut text = format!(
         "venv:      {}\ninstaller: {}\npython:    {}\ncurrent:   {}\ndeclared:  {}\n",
@@ -226,7 +227,11 @@ fn render_status(report: &env::Status) -> String {
         if report.current { "yes" } else { "no" },
         report.declared,
     );
-    if !report.current {
+    if let Some(reason) = &report.refused {
+        text.push_str(&format!(
+            "hint:      the environment cannot be used, and the next run fails: {reason}\n"
+        ));
+    } else if !report.current {
         text.push_str(
             "hint:      the next script run or `codescout py sync` builds it; \
              `codescout py clean` removes it\n",
@@ -378,6 +383,7 @@ mod tests {
             current: true,
             declared: 2,
             legacy_venv: None,
+            refused: None,
         };
         assert_eq!(
             render_status(&report),
@@ -395,6 +401,17 @@ mod tests {
              hint:      the next script run or `codescout py sync` builds it; \
              `codescout py clean` removes it\n\
              legacy venv at /p/.codescout/venv: unused, delete it\n"
+        );
+
+        // m-c: a refused environment gets the reason, not the promise of a build.
+        report.legacy_venv = None;
+        report.refused = Some("/s/codescout/venvs cannot hold the Python environment".to_string());
+        assert_eq!(
+            render_status(&report),
+            "venv:      /s/codescout/venvs/0123456789abcdef\ninstaller: pip\npython:    none\n\
+             current:   no\ndeclared:  2\n\
+             hint:      the environment cannot be used, and the next run fails: \
+             /s/codescout/venvs cannot hold the Python environment\n"
         );
     }
 

@@ -194,7 +194,7 @@ Layout, fixed:
 
 | Path | Content |
 |---|---|
-| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); it and its two parents are made 0700 |
+| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); `venvs` and the container are made 0700 and must stay private, `<state>/codescout` (shared with the MCP server, which makes it with the user's umask) and `<state>` must be real directories the user owns |
 | `<container>/env/` | the virtual environment |
 | `<container>/lib/codescout.py` | `MODULE_TEXT` |
 | `<container>/stamp` | `expected_stamp(…)` |

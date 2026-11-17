@@ -12,10 +12,13 @@
 //! | `stamp` | [`expected_stamp`] of the manifest and the module, keyed, written last |
 //! | `setup.lock` | the lock that serialises setup and `clean`, held for as long as one runs |
 //!
-//! `<state dir>/codescout`, `venvs` and the container are made with mode 0700 and must pass
-//! [`verify_private_dir`] on every use, so only this user can put a file in them. No part of the
-//! layout may be a symbolic link ([`refuse_links`]). The stamp is keyed with a per-user secret
-//! ([`stamp_key`]), so a stamp written anywhere but by this user's setup never matches.
+//! `venvs` and the container are made with mode 0700 and must pass [`verify_private_dir`] on
+//! every use, so only this user can put a file in them. The state directory and
+//! `<state dir>/codescout` are shared (the MCP server makes `codescout` with the user's umask)
+//! and must be real directories that this user owns ([`ChainRule`] says what a user who can
+//! write them can still do). No part of the layout may be a symbolic link ([`refuse_links`]).
+//! The stamp is keyed with a per-user secret ([`stamp_key`]), so a stamp written anywhere but by
+//! this user's setup never matches.
 //!
 //! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty. It is
 //! the one file the runner reads from the checkout, and `add` the one it writes there. A
@@ -46,7 +49,9 @@ use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
 use crate::cli::write_lock::lock_root_for;
 use crate::librarian::current_project::lookup_git_root;
-use crate::util::private_dir::{create_private_dir, effective_uid, verify_private_dir};
+use crate::util::private_dir::{
+    create_private_dir, effective_uid, verify_owned_dir, verify_private_dir, DirRefusal, Uid,
+};
 
 /// How long a setup waits for another process's setup to finish.
 const SETUP_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -146,13 +151,46 @@ impl PyEnv {
         }
     }
 
-    /// `<state>/codescout`, `<state>/codescout/venvs` and the container, parent first: the
-    /// directories this user's setup makes private and checks on every use.
-    fn private_chain(&self) -> [PathBuf; 3] {
+    /// `<state>`, `<state>/codescout`, `<state>/codescout/venvs` and the container, parent first,
+    /// each with the rule [`verify_chain`] checks it by.
+    fn chain(&self) -> [(PathBuf, ChainRule); 4] {
         let codescout = self.state.join("codescout");
         let venvs = codescout.join("venvs");
-        [codescout, venvs, self.container.clone()]
+        [
+            (self.state.clone(), ChainRule::Owned),
+            (codescout, ChainRule::Owned),
+            (venvs, ChainRule::Private),
+            (self.container.clone(), ChainRule::Private),
+        ]
     }
+}
+
+/// How [`verify_chain`] judges a directory on the way to the environment.
+///
+/// `<state>` and `<state>/codescout` are shared: the MCP server makes `codescout` (for its
+/// `servers`, `guide_hints` and `guide_rearm`) with the user's umask, so under umask 002 it is
+/// 0775 before any setup runs, and a mode check there would refuse every run. They are
+/// [`Owned`](Self::Owned). `venvs` and the container are made by this user's setup alone, with
+/// mode 0700, and are [`Private`](Self::Private); everything below the container (`env`, `lib`,
+/// `stamp`, `setup.lock`) is reachable only through it, and [`refuse_links`] refuses a link
+/// there.
+///
+/// A user who can write `codescout` (a member of its group, when it is 0775) can rename `venvs`
+/// away and put a directory of his own in its place, or put one there before the first setup.
+/// He cannot put a file into this user's `venvs` or container, which are 0700, and a directory
+/// of his that stands there when [`verify_chain`] runs (on every use, and again after the setup
+/// lock is taken) is refused: he can deny service. The check cannot refuse a swap made after it
+/// ran: the installer and Python name every file by its path, so a swap while a setup or a
+/// script runs sends what they open next (an `import`) into his directory. Only a `codescout`,
+/// and directories above it, that no one else can write rule that out. In a user-private group
+/// (the setup that makes 002 the default umask) the group normally holds no one else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainRule {
+    /// A real directory (not a link) owned by this user ([`verify_owned_dir`]).
+    Owned,
+    /// That, and writable by no one else ([`verify_private_dir`], the check the stamp key's
+    /// directory passes).
+    Private,
 }
 
 /// The per-user state directory, as `src/cli/py/stamp_key.rs` picks the cache directory:
@@ -286,7 +324,7 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 /// local files only: it starts no interpreter and no installer, and creates no key. A key that is
 /// missing or refused means not current.
 pub(crate) fn is_current(env: &PyEnv) -> bool {
-    if refuse_links(env).is_err() || verify_private_chain(env).is_err() {
+    if refuse_links(env).is_err() || verify_chain(env).is_err() {
         return false;
     }
     let Some(key) = env
@@ -427,6 +465,10 @@ pub(crate) struct Status {
     /// [`PyEnv::legacy`] when something stands there; absent from the JSON when nothing does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_venv: Option<PathBuf>,
+    /// [`refusal`]: why the environment cannot be used as it stands, so that the next run fails
+    /// rather than builds it; absent from the JSON when nothing is refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// A report on the environment. Starts the environment's interpreter once, to read its version,
@@ -469,6 +511,7 @@ pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
         legacy_venv: fs::symlink_metadata(&env.legacy)
             .is_ok()
             .then(|| env.legacy.clone()),
+        refused: if current { None } else { refusal(env) },
     }
 }
 
@@ -483,8 +526,8 @@ pub(crate) enum Cleaned {
 
 /// Removes this project's container, and nothing else: not another project's, not the legacy
 /// venv. Takes the setup lock first, so no setup is half way through. Refuses, and removes
-/// nothing, when the container or a directory above it in the state directory is a link or not a
-/// directory, or when the container does not resolve to a directory directly under
+/// nothing, when the state directory, the container or a directory between them is a link or
+/// not a directory, or when the container does not resolve to a directory directly under
 /// `<state>/codescout/venvs/`.
 pub(crate) fn clean(env: &PyEnv) -> Result<Cleaned> {
     clean_within(env, SETUP_LOCK_TIMEOUT)
@@ -492,7 +535,7 @@ pub(crate) fn clean(env: &PyEnv) -> Result<Cleaned> {
 
 /// [`clean`] with its own wait for the setup lock.
 fn clean_within(env: &PyEnv, lock_timeout: Duration) -> Result<Cleaned> {
-    for dir in env.private_chain() {
+    for (dir, _) in env.chain() {
         match fs::symlink_metadata(&dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Cleaned::Nothing(env.container.clone()));
@@ -533,7 +576,7 @@ fn lock_setup(env: &PyEnv, lock_timeout: Duration) -> Result<SetupLock> {
     prepare_container(env)?;
     let lock = acquire_setup_lock(&env.container, lock_timeout)?;
     refuse_links(env)?;
-    verify_private_chain(env)?;
+    verify_chain(env)?;
     Ok(lock)
 }
 
@@ -602,13 +645,13 @@ fn still_at(file: &File, path: &Path) -> bool {
 }
 
 /// Every path that a setup creates, writes, reads as the manifest, or deletes: the checkout's
-/// `.codescout`, `.codescout/py` and manifest, then the container's private directories and its
-/// entries.
+/// `.codescout`, `.codescout/py` and manifest, then the state directory, the directories of the
+/// chain down to the container ([`PyEnv::chain`]) and the container's entries.
 fn layout_paths(env: &PyEnv) -> Vec<PathBuf> {
     let codescout = env.root.join(".codescout");
     let mut paths = vec![codescout.join("py"), env.manifest.clone()];
     paths.insert(0, codescout);
-    paths.extend(env.private_chain());
+    paths.extend(env.chain().map(|(dir, _)| dir));
     paths.extend([
         env.venv.clone(),
         env.lib.clone(),
@@ -634,19 +677,67 @@ fn refuse_links(env: &PyEnv) -> Result<()> {
     Ok(())
 }
 
-/// Refuses unless `<state>/codescout`, `venvs` and the container are each a real directory that
-/// only this user can write ([`verify_private_dir`], the check the stamp key's directory passes).
-fn verify_private_chain(env: &PyEnv) -> Result<()> {
-    for dir in env.private_chain() {
-        if let Err(refusal) = verify_private_dir(&dir, effective_uid()) {
-            bail!(
-                "{} cannot hold the Python environment: {refusal}. `codescout py` keeps it in \
-                 directories only you can write (it makes them with mode 0700)",
-                dir.display()
-            );
+/// Refuses unless each directory of [`PyEnv::chain`] passes its [`ChainRule`]: `<state>` and
+/// `<state>/codescout` real directories that this user owns, `venvs` and the container also
+/// writable by no one else.
+fn verify_chain(env: &PyEnv) -> Result<()> {
+    verify_chain_as(env, effective_uid())
+}
+
+/// [`verify_chain`] for the user `uid`.
+fn verify_chain_as(env: &PyEnv, uid: Uid) -> Result<()> {
+    for (dir, rule) in env.chain() {
+        if let Err(refusal) = verify_chain_dir(&dir, rule, uid) {
+            match rule {
+                ChainRule::Owned => bail!(
+                    "{} cannot hold the Python environment: {refusal}. `codescout py` keeps it \
+                     under the state directory and its `codescout` directory only while each is \
+                     a real directory that you own",
+                    dir.display()
+                ),
+                ChainRule::Private => bail!(
+                    "{} cannot hold the Python environment: {refusal}. `codescout py` makes \
+                     `venvs` and each project's directory in it with mode 0700, and uses one only \
+                     while it is a real directory that you own and no one else can write: \
+                     `chmod 700` it if you made it, else remove it",
+                    dir.display()
+                ),
+            }
         }
     }
     Ok(())
+}
+
+/// Whether the one directory `dir` passes `rule` for the user `uid`.
+fn verify_chain_dir(dir: &Path, rule: ChainRule, uid: Uid) -> Result<(), DirRefusal> {
+    match rule {
+        ChainRule::Owned => verify_owned_dir(dir, uid),
+        ChainRule::Private => verify_private_dir(dir, uid),
+    }
+}
+
+/// Why the environment cannot be used as it stands, when that is so: a link in the layout, a
+/// directory of the chain that fails its rule, or a stamp key that is refused. A directory or a
+/// key that does not exist yet is not a refusal: the next setup makes it.
+pub(crate) fn refusal(env: &PyEnv) -> Option<String> {
+    if let Err(e) = refuse_links(env) {
+        return Some(format!("{e:#}"));
+    }
+    for (dir, rule) in env.chain() {
+        if fs::symlink_metadata(&dir).is_err() {
+            break;
+        }
+        if verify_chain_dir(&dir, rule, effective_uid()).is_err() {
+            return verify_chain(env).err().map(|e| format!("{e:#}"));
+        }
+    }
+    match env.key_dir.as_deref() {
+        None => key_dir(env).err().map(|e| format!("{e:#}")),
+        Some(dir) if fs::symlink_metadata(dir).is_ok() => {
+            stamp_key::load(dir).err().map(|e| format!("{e:#}"))
+        }
+        Some(_) => None,
+    }
 }
 
 /// Errs unless the container, resolved, is a directory directly under
@@ -671,15 +762,16 @@ fn check_contained(env: &PyEnv) -> Result<()> {
 }
 
 /// The checks and the directories a setup needs before it takes the lock: no link in the layout,
-/// the state directory made, its `codescout/venvs/<key>` chain made private and checked, and the
-/// container where it belongs.
+/// the state directory made, `codescout`, `venvs` and the container made (each with mode 0700
+/// when this call makes it; one that exists keeps its mode), the chain checked
+/// ([`verify_chain`]), and the container where it belongs.
 fn prepare_container(env: &PyEnv) -> Result<()> {
     refuse_links(env)?;
     fs::create_dir_all(&env.state).with_context(|| format!("creating {}", env.state.display()))?;
-    for dir in env.private_chain() {
-        create_private_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    for (dir, _) in &env.chain()[1..] {
+        create_private_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    verify_private_chain(env)?;
+    verify_chain(env)?;
     check_contained(env)
 }
 
@@ -825,8 +917,10 @@ const UV_REMOVED_VARIABLES: &[&str] = &[
 ];
 
 /// [`installer_command`] for uv, with `UV_NO_CONFIG=1` and none of [`UV_REMOVED_VARIABLES`], so
-/// neither the repository nor the caller's environment picks what the setup starts. The callers
-/// add `--no-config` (and `--no-project` where the subcommand takes it) as well.
+/// neither the repository's uv configuration nor a uv variable of the caller picks the
+/// interpreter the setup starts. The rest of the caller's environment is trusted: `PATH` picks
+/// `uv` and `python3`. The callers add `--no-config` (and `--no-project` where the subcommand
+/// takes it) as well.
 fn uv_command(uv: &Path, env: &PyEnv) -> Command {
     let mut cmd = installer_command(uv, env);
     for name in UV_REMOVED_VARIABLES {
@@ -1807,6 +1901,152 @@ mod tests {
         });
 
         assert!(format!("{err:#}").contains("was removed"), "{err:#}");
+    }
+
+    // I-2: `venvs` and the container are private; `<state>` and `<state>/codescout` are shared
+    // with the MCP server and need only be real directories this user owns.
+    // mutation: give `venvs` or the container the `Owned` rule; give `codescout` the `Private`
+    // rule.
+    #[test]
+    fn the_chain_is_the_state_directory_down_to_the_container_with_its_rules() {
+        let env = at(Path::new("/nonexistent-project-zz"));
+        let state = PathBuf::from("/nonexistent-state-zz");
+        assert_eq!(
+            env.chain(),
+            [
+                (state.clone(), ChainRule::Owned),
+                (state.join("codescout"), ChainRule::Owned),
+                (state.join("codescout/venvs"), ChainRule::Private),
+                (env.container.clone(), ChainRule::Private),
+            ]
+        );
+    }
+
+    // The owner check, which a test that is not root cannot reach end to end: a directory this
+    // user did not make. `uid` here is a user that is not this one.
+    // mutation: skip the owner check on `venvs` (the `Private` rule) or on `codescout` (the
+    // `Owned` rule).
+    #[cfg(unix)]
+    #[test]
+    fn a_chain_directory_owned_by_another_user_is_refused_by_either_rule() {
+        let (_tmp, env) = project();
+        prepare_container(&env).unwrap();
+        let other = effective_uid().wrapping_add(1);
+        for (dir, rule) in env.chain() {
+            assert!(matches!(
+                verify_chain_dir(&dir, rule, other),
+                Err(DirRefusal::ForeignOwner { .. })
+            ));
+            assert_eq!(verify_chain_dir(&dir, rule, effective_uid()), Ok(()));
+        }
+        let err = verify_chain_as(&env, other).unwrap_err();
+        assert!(format!("{err:#}").contains("owned by uid"), "{err:#}");
+    }
+
+    // mutation: apply the mode check of the `Private` rule to `Owned` directories, or drop it from
+    // `Private` ones.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_private_rule_refuses_a_directory_its_group_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o775)).unwrap();
+        let me = effective_uid();
+        assert_eq!(verify_chain_dir(dir.path(), ChainRule::Owned, me), Ok(()));
+        assert_eq!(
+            verify_chain_dir(dir.path(), ChainRule::Private, me),
+            Err(DirRefusal::GroupOrOtherWritable { mode: 0o775 })
+        );
+    }
+
+    // m-c: what `status` says about an environment that is not current.
+    // mutation: report a refusal for a chain directory or a key directory that does not exist
+    // yet; report none for a refused one.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_names_a_refused_directory_and_never_a_missing_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, env) = project();
+        assert_eq!(refusal(&env), None, "nothing exists yet");
+        prepare_container(&env).unwrap();
+        assert_eq!(refusal(&env), None, "a chain with no key yet");
+        let venvs = env.container.parent().unwrap().to_path_buf();
+        fs::set_permissions(&venvs, fs::Permissions::from_mode(0o770)).unwrap();
+        let reason = refusal(&env).expect("a group-writable venvs is refused");
+        assert!(reason.contains(&venvs.display().to_string()), "{reason}");
+        assert!(reason.contains("chmod 700"), "{reason}");
+        fs::set_permissions(&venvs, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let key_dir = env.key_dir.clone().unwrap();
+        stamp_key::load_or_create(&key_dir).unwrap();
+        fs::set_permissions(&key_dir, fs::Permissions::from_mode(0o777)).unwrap();
+        let reason = refusal(&env).expect("a refused key directory is refused");
+        assert!(reason.contains("stamp key"), "{reason}");
+        fs::set_permissions(&key_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(refusal(&env), None);
+    }
+
+    /// Runs [`lock_setup`] in a thread while this thread holds the setup lock, calls `change` once
+    /// the waiter has had time to pass [`prepare_container`] and block on the lock, then releases
+    /// the lock and returns what the waiter got. A `change` the waiter's own checks would refuse
+    /// before it blocked is refused either way; only the check after the lock sees one made
+    /// during the wait.
+    #[cfg(unix)]
+    fn lock_setup_across(env: &PyEnv, change: impl FnOnce()) -> Result<()> {
+        prepare_container(env).unwrap();
+        let held = acquire_setup_lock(&env.container, Duration::from_secs(5)).unwrap();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| lock_setup(env, Duration::from_secs(10)).map(drop));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!waiter.is_finished(), "the waiter is blocked on the lock");
+            change();
+            drop(held);
+            waiter.join().unwrap()
+        })
+    }
+
+    // m-b: a link put into the layout while a setup waits for the lock.
+    // mutation: drop the `refuse_links` call after the lock in `lock_setup`.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_put_in_place_while_a_setup_waits_for_the_lock_is_refused() {
+        let (_tmp, env) = project();
+        let victim = tempfile::tempdir().unwrap();
+
+        let err = lock_setup_across(&env, || {
+            std::os::unix::fs::symlink(victim.path(), &env.lib).unwrap();
+        })
+        .unwrap_err();
+
+        assert!(format!("{err:#}").contains("is a symbolic link"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains(&env.lib.display().to_string()),
+            "{err:#}"
+        );
+    }
+
+    // m-b: a private directory opened to others while a setup waits for the lock.
+    // mutation: drop the `verify_chain` call after the lock in `lock_setup`.
+    #[cfg(unix)]
+    #[test]
+    fn a_venvs_directory_opened_to_others_while_a_setup_waits_for_the_lock_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, env) = project();
+        let venvs = env.container.parent().unwrap().to_path_buf();
+
+        let err = lock_setup_across(&env, || {
+            fs::set_permissions(&venvs, fs::Permissions::from_mode(0o770)).unwrap();
+        })
+        .unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains("writable by group or other"),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains(&venvs.display().to_string()),
+            "{err:#}"
+        );
     }
 
     #[test]
