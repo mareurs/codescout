@@ -47,7 +47,7 @@ Each ruling names what it costs if it is wrong. The executor records further rul
 - **E4a-R12 The guard moves verbatim.** Its texts keep the word "build" (cutover tests assert them); the reader prefixes them. The E1 gap stays as it is: on a platform without a link count a hard link is not refused (`has_other_hard_links`). Cost: on Windows a read could write through a hard-linked `derived.db`.
 - **E4a-R13 Tripwire edit** (E1-R9 names E4 as the plan that edits it): the allowlist of `only_the_cutover_uses_the_checkouts_catalog_path` gains `src/librarian/derived/reader.rs`, and its doc comment and name are updated.
 - **E4a-R14 `get` resolves its own `id` (moved to Task 5).** `resolve_doc_refs` leaves `get`'s `id` as given only in the commit where `get` resolves it itself (Task 5), so no commit of the branch breaks `doc(get, id=<key>)`: Task 4 leaves `resolve_doc_refs` exactly as E3 left it. `key_fields` is unchanged, so the hand copy in `scripts/file-provenance.py` stays true.
-- **E4a-R15 Times from history.** `created_at` and `updated_at` are milliseconds since the epoch from `doc_history.committed_at` (seconds × 1000): `updated_at` from the newest row, `created_at` from the `added` row. Each is `null` when there is no such row, and `created_at` is `null` whenever `history_meta.shallow = 1` (an `added` row at a shallow boundary is the graft commit, not a creation: E2 known limit). A document in `worktree_layer` carries `uncommitted: true`.
+- **E4a-R15 Times from history.** `created_at` and `updated_at` are milliseconds since the epoch from `doc_history.committed_at` (seconds × 1000): `updated_at` from the newest row, `created_at` from the `added` row. Each is `null` when there is no such row, and `created_at` is `null` whenever `history_meta.shallow = 1` (an `added` row at a shallow boundary is the graft commit, not a creation: E2 known limit). A document in `worktree_layer` carries `uncommitted: true`. **Amended 2026-11-17 by the spec amendment b6770f764 ("A git-history cache is a cache"):** for an entry document (a row in `entry_doc`) `created_at` is its frontmatter `created` date at 00:00:00 UTC in milliseconds; every other document's `created_at` and every `updated_at` stays a labelled cache value from `doc_history`; nothing may show `doc_history.status` or `doc_history.author` as the record. Applied in Task 6b.
 - **E4a-R16 The CLI stays on the old catalog until E4c** (plan review I-4). `open_ctx` (`src/cli/mod.rs:71`) builds its context with `build_tool_context` and calls `find::call` and `get::call` directly, so without a rule E4a would flip `codescout doc find|get` and the goal hook. `open_ctx` sets `derived = Absent` after building; a test pins it. Cost: the CLI shows no `key` until E4c.
 - **E4a-R17 A repository opts in by ignoring the catalog** (plan review I-9; replaces the blanket reading of R4). `derived_checkout` is `Some` only when git ignores all four `CATALOG_NAMES` of the repository; a project whose repository has not got the line (no cutover has run there) reads the old catalog, by construction and not as a fallback after a failure. A `Repository::open` failure other than `ErrorCode::NotFound` is an error, not the old path. The guard still refuses a linked or tracked catalog path as an error. Cost: other repositories read the old catalog until the window adds the line (this repository has it since E1).
 - **E4a-R18 A hex id keeps working** (plan review I-5). `get` with a hex id: an old row outside this checkout's roots (and `main_root`) is served by the old path for that call (ids from `scope=umbrella|all` stay valid); a hex id with no old row is matched against `old_id_for` of the derived documents (one `rows_under` read per call), so an id copied from a derived `find` resolves. No match anywhere: the refusal "the document with id `<hex>` is not among this checkout's committed files and working tree" (it never names `reindex`: E4a-R10). A hex id whose path the index holds only in `skipped` (for any reason: `outside_key_space`, `symlink`, `not_utf8`) resolves to the old catalog for that call (`ReadResolution::OldCatalog`), so such a file of the checkout stays reachable.
@@ -365,6 +365,21 @@ When `derived_checkout(ctx)` is `Some`: `resolve_doc_refs` now leaves `get`'s `i
 - [ ] **Step 5: Commit** `feat(identity): structured doc(find) at project scope reads the derived index (E4a Task 6)`.
 
 ---
+
+### Task 6b: `created_at` of an entry document comes from its frontmatter
+
+**Files:**
+- Modify: `src/librarian/derived/query.rs` (`DOCUMENT_SELECT`, the `created_at_ms` rule), its tests; `src/librarian/tools/get_derived.rs` (the cache-value comment)
+
+**Interfaces:**
+- Consumes: `entry_doc.created` (`%Y-%m-%d`, written by `build.rs` `entry_doc_of`); Task 3 `DocumentRow.created_at_ms`.
+- Produces: no signature change.
+
+- [ ] **Step 1: Write the failing tests** (in `query.rs` tests; a real build with an entry document and an ordinary document): `an_entry_documents_created_at_is_its_frontmatter_date` (`created: 2026-03-04` gives `created_at_ms == 1772582400000` whatever the history says, and also in a shallow clone), `an_ordinary_documents_created_at_still_comes_from_the_added_row`, `updated_at_is_still_the_newest_history_row_for_an_entry_document`.
+- [ ] **Step 2: Run them and see them fail.** `TMPDIR=/dev/shm scripts/with-slot.sh cargo test --lib derived::query`.
+- [ ] **Step 3: Implement** in `DOCUMENT_SELECT`: `created_at_ms` is the `entry_doc.created` date converted to milliseconds at 00:00:00 UTC when the document has an `entry_doc` row, else the current history rule. Say in the doc comment of `query.rs` and in the comment of `get_derived.rs` which values are record (the entry's frontmatter) and which are cache (everything from `doc_history`).
+- [ ] **Step 4: Run** `derived::query`, `tools::get`, `tools::find`, then `librarian::` once. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(identity): an entry document's created_at is its frontmatter date, not the git history (E4a Task 6b)`.
 
 ### Task 7: Guide line, measurement, gate
 
