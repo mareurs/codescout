@@ -21,8 +21,10 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
-use crate::librarian::adapter::{librarian_call_is_write, librarian_param_aliases};
-use crate::librarian::tools::{all_tools, LibrarianRecoverableError, ToolContext};
+use crate::librarian::adapter::{
+    bridge_recoverable_error, librarian_call_is_write, librarian_param_aliases,
+};
+use crate::librarian::tools::{all_tools, ToolContext};
 use crate::tools::param_alias::normalize_params;
 
 /// The tools the door runs. Another tool joins by one more name, after someone has checked that it
@@ -62,18 +64,19 @@ fn failure(error: impl Into<String>, hint: Option<String>) -> Outcome {
     }
 }
 
-/// `anyhow` error to a failure outcome: a recoverable error carries its hint over.
-fn failure_of(e: &anyhow::Error) -> Outcome {
-    if let Some(r) = e.downcast_ref::<LibrarianRecoverableError>() {
-        return failure(r.message.clone(), r.hint.clone());
+/// `anyhow` error to a failure outcome. A recoverable error is bridged to the host type and
+/// rendered by `RecoverableError::to_body`, the renderer the MCP server uses, so a script sees the
+/// same fields (`hint`, `warning` or `must_follow`, and every `extra` key such as
+/// `scoped_miss_tier`) that an MCP caller sees. Any other error is `{"ok":false,"error":…}`.
+fn failure_of(e: anyhow::Error) -> Outcome {
+    let e = bridge_recoverable_error(e);
+    match e.downcast_ref::<crate::tools::RecoverableError>() {
+        Some(r) => Outcome {
+            code: 1,
+            stdout: r.to_body().to_string(),
+        },
+        None => failure(format!("{e:#}"), None),
     }
-    if let Some(r) = e.downcast_ref::<crate::tools::RecoverableError>() {
-        return failure(
-            r.message.clone(),
-            r.guidance.as_ref().map(|g| g.text().to_owned()),
-        );
-    }
-    failure(format!("{e:#}"), None)
 }
 
 /// The refusal for a tool the door does not run, or `None` when it runs it.
@@ -118,7 +121,7 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
         let action = input.get("action").and_then(Value::as_str).unwrap_or("");
         match write_lock::take(ctx, &format!("call {tool}.{action}")).await {
             Ok(guard) => Some(guard),
-            Err(e) => return failure_of(&e),
+            Err(e) => return failure_of(e),
         }
     } else {
         None
@@ -129,7 +132,7 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
             code: 0,
             stdout: v.to_string(),
         },
-        Err(e) => failure_of(&e),
+        Err(e) => failure_of(e),
     }
 }
 
@@ -174,7 +177,7 @@ async fn outcome_of(args: &CallArgs) -> Outcome {
     };
     let ctx = match open_ctx(&opts).await {
         Ok(c) => c,
-        Err(e) => return failure_of(&e),
+        Err(e) => return failure_of(e),
     };
     call_tool(&ctx, &args.tool, &raw).await
 }

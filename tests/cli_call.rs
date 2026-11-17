@@ -240,6 +240,45 @@ fn a_recoverable_error_carries_its_hint() {
     assert!(v["hint"].is_string(), "a recoverable error has a hint: {v}");
 }
 
+// A body edit whose `old_string` is not in the named section fails with a host `RecoverableError`
+// that carries `scoped_miss_tier` as an `extra`. The door renders it with the server's own
+// renderer (`RecoverableError::to_body`), so a script sees the key an MCP caller sees.
+// mutation: render a recoverable error as `{ok, error, hint}` only, dropping `extra`.
+#[test]
+fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
+    let fx = fixture(1);
+    let created = door(
+        &fx,
+        &json!({"action": "create", "kind": "spec", "title": "Edits",
+                "rel_path": "docs/edits.md",
+                "body": "# Edits\n\n## Section A\n\nthe real text\n"}),
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
+    let id = printed(&created)["id"].as_str().unwrap().to_owned();
+
+    let out = door(
+        &fx,
+        &json!({"action": "update", "id": id, "patch": {"body_edits": [
+            {"heading": "## Section A", "action": "edit",
+             "old_string": "zzzz not in the section zzzz", "new_string": "x"}]}}),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("not found in section"),
+        "{v}"
+    );
+    assert!(
+        v["scoped_miss_tier"].is_string(),
+        "the extra key is spliced at the top level: {v}"
+    );
+    assert!(v["hint"].is_string(), "and the hint is kept: {v}");
+}
+
 // mutation: drop the `normalize_params` call from `call_tool`; `query` is then ignored and the
 // two calls give different outcomes, because only `semantic` is checked for an embedder.
 //

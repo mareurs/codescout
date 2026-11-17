@@ -1196,7 +1196,10 @@ fn doc_call_can_write(input: &Value) -> bool {
 /// and hard-fails, aborting sibling parallel calls — exactly what the type
 /// exists to prevent. See
 /// docs/issues/archive/2026-07-10-librarian-recoverable-error-downcast-never-matches.md.
-fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
+///
+/// `codescout call` (`src/cli/call.rs`) applies it too, so a script sees the body the MCP
+/// caller sees.
+pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
     match e.downcast::<crate::librarian::tools::LibrarianRecoverableError>() {
         Ok(lib) => match lib.hint {
             Some(h) => crate::tools::RecoverableError::with_hint(lib.message, h).into(),
