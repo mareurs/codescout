@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: known
+status: fixed
 title: edit_code rename reports textual_match_count 0 while a mention of the old name remains
 build: afac1bb72
 closed: 2026-11-17
@@ -9,6 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 - '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 known -> fixed codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: med
 status_since: 2026-11-17
 surface: edit_code action rename, textual sweep
@@ -44,6 +45,8 @@ __init__.py:9: from library.pricing.duties import duty_factor as apply_duty
 **Root cause:** Not read. Albert's hypothesis: the sweep excludes files the rename already edited.
 
 **Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The reply had `textual_match_count: 0` while `# duty_multiplier returns the flat rate` remained in the edited file. Filed as `docs/issues/2026-11-17-edit-code-rename-reports-textual-match-count-0-while-a-mention-remains.md`.
+
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). The sweep after a rename also scans the files the rename edited, so `textual_matches` and `textual_match_count` name a leftover mention there. Issue: `docs/issues/2026-11-17-edit-code-rename-reports-textual-match-count-0-while-a-mention-remains.md`. The sweep function is unit-tested; its call in `do_rename` was read, not run.
 
 **Cost:** An agent that trusts `0` skips its own `grep` and leaves stale names in comments and docstrings.
 

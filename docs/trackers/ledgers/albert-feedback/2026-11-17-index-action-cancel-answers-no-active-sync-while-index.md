@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: known
+status: fixed
 title: index(action="cancel") answers no_active_sync while index(status) reports a build running_elsewhere, and the build keeps running
 build: afac1bb72
 closed: 2026-11-17
@@ -9,6 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 - '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 known -> fixed codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: low
 status_since: 2026-11-17
 surface: index(action=cancel) and index(action=status)
@@ -29,6 +30,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-004, reported 
 **Evidence:** Albert kept `raw/A-004-cancel-vs-status.txt` (not sent).
 
 **Re-check 2026-11-17 (server build `325a43f86`):** the `cancel` arm in `src/tools/semantic/index.rs` still reads only the in-process `active_sync_abort` handle and answers `no_active_sync` when it is empty. Confirmed by reading the code; the `running_elsewhere` case was not run. Filed as `docs/issues/2026-11-17-index-cancel-answers-no-active-sync-while-another-process-holds-the-build.md`.
+
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `index(cancel)` now peeks the index lock and answers `running_elsewhere` with the holder pid when another process holds it. Issue: `docs/issues/2026-11-17-index-cancel-answers-no-active-sync-while-another-process-holds-the-build.md`. Not run with a real second process; the answer builder is unit-tested.
 
 **Cost:** Two extra tool calls and a manual `kill`. An agent that trusts `no_active_sync` would tell the user the build had stopped while it was still running.
 

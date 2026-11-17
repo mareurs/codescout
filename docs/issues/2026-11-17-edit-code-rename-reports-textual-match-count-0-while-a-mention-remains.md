@@ -1,7 +1,7 @@
 ---
 id: '683421ffeaec4e88'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: edit_code rename reports textual_match_count 0 while a mention of the old name remains in an edited file'
 owners:
 - marius
@@ -9,9 +9,10 @@ tags:
 - cluster/selector-narrower-than-its-population
 - albert-feedback
 - edit_code
+closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: Why the sweep misses the file was not read. That the sweep excludes already-edited files is Albert's hypothesis.
+unverified: text_sweep_in_files is unit-tested. Its call in do_rename was read, not run (it needs a language server). The running server predates the fix.
 ---
 
 # BUG: edit_code rename reports textual_match_count 0 while a mention of the old name remains in an edited file
@@ -66,7 +67,22 @@ Run `grep` for the old name after a rename.
 
 ## Resume
 
-Include edited files in the sweep and list remaining mentions with line numbers. If some files are excluded, say which and why.
+Fixed by `7eab3a15d`. See Fix.
+
+## Fix
+
+The cause was what Albert guessed: `text_sweep` skips the files the language server edited. After the writes, `do_rename` (`src/tools/symbol/edit_code.rs`) now also calls the new `text_sweep_in_files` (`src/symbol/edit.rs`) on exactly those files and adds what it finds to `textual_matches`, `textual_match_count` and `textual_files_total`. These matches are kept out of the under-reach test (`rename_under_reached`, `uncovered_source_files`): a leftover in a file the rename did reach is not evidence of a missed caller. `text_sweep` and the new function share one file scanner (`scan_file_for_matches`).
+
+## Fix provenance
+
+- **SHA:** `7eab3a15d` (`experiments`)
+- **patch-id:** `f9c0fb70b38f234191e492a3555791fbb996d24c`
+
+The same commit fixes eight other findings of Albert's batch.
+
+## Tests added
+
+Two tests in `src/tools/symbol/tests.rs`: `the_sweep_of_named_files_finds_what_a_rename_left_in_an_edited_file` (failed against the stub, measured 2026-11-17) and the control `the_sweep_of_named_files_is_empty_when_the_old_name_is_gone`. The existing `text_sweep` tests still pass.
 
 ## References
 

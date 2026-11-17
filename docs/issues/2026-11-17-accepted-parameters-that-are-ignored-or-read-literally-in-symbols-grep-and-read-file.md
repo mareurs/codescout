@@ -1,7 +1,7 @@
 ---
 id: a6cb5a7508b2d5c4
 kind: bug
-status: open
+status: fixed
 title: 'BUG: parameters accepted and then ignored or read literally: symbols kind and limit, grep multi-line and invalid regex, read_file negative start_line'
 owners:
 - marius
@@ -11,8 +11,10 @@ tags:
 - symbols
 - grep
 - read_file
+closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
+unverified: The read_file negative start_line call is NOT fixed. Verified by unit tests and the gate for the other four. The running server predates the fix. An agent that passed an unknown kind such as 'method' now gets a refusal instead of an unfiltered result; no existing test did.
 ---
 
 # BUG: parameters accepted and then ignored or read literally: symbols kind and limit, grep multi-line and invalid regex, read_file negative start_line
@@ -64,7 +66,25 @@ Check `kind` against the valid list; never pass `limit=0`; use single-line patte
 
 ## Resume
 
-One shared validator per tool: enum parameters checked against their list, integer parameters checked for range, with the tool's existing "valid values" wording in the error. A pattern with a newline gets a warning or multi-line matching. The literal fallback says "invalid regex: <reason>". A negative `start_line` is named as invalid.
+Fixed by `7eab3a15d` for four of the five calls. The fifth (`read_file` negative `start_line`) was left on purpose. See Fix.
+
+## Fix
+
+- `symbols` refuses an unknown `kind` (`unrecognized kind 'bogus'`, with the list in `KIND_FILTERS`, `src/symbol/query.rs`) and `limit=0` (`refuse_zero_bound`, `src/tools/core/params.rs`).
+- `grep` refuses a pattern that holds a newline (it matches one line at a time, so it can never match).
+- The compact `grep` header now says why: `[literal fallback] (pattern was not valid regex; searched as literal text)`.
+- NOT changed: `read_file` with a negative `start_line`. `requested_line_range` (`src/tools/read_file.rs`) documents that a `start_line` that is not a non-negative integer reads as absent, and a test pins `start_line=-1` reading the whole file. Changing the message alone would need that design decision first.
+
+## Fix provenance
+
+- **SHA:** `7eab3a15d` (`experiments`)
+- **patch-id:** `f9c0fb70b38f234191e492a3555791fbb996d24c`
+
+The same commit fixes eight other findings of Albert's batch.
+
+## Tests added
+
+Four tests: `an_unknown_symbols_kind_is_refused_with_the_valid_list` and `a_zero_symbols_limit_is_refused_not_answered_as_no_match` in `src/tools/symbol/tests.rs`; `the_literal_fallback_header_says_why` and `a_pattern_holding_a_newline_is_refused_because_lines_match_one_at_a_time` in `src/tools/edit_file/tests.rs`. All four failed against the old code (measured 2026-11-17).
 
 ## References
 
