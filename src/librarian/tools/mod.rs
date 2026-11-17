@@ -129,7 +129,76 @@ pub struct ToolContext {
     /// call `ctx.progress.as_ref()`"*, which was true of core tools and impossible here
     /// until this field existed.
     pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+    /// Whether a read may come from the checkout's derived index (E4a-R4). Chosen by
+    /// construction, never by a fallback after a failure: `Checkout` in every production
+    /// context of the MCP server, `Absent` in the CLI's (E4a-R16) and by default in tests.
+    /// [`derived_checkout`] says whether a call reads the derived index.
+    pub derived: DerivedSource,
 }
+
+/// Where a librarian read may come from, fixed when the [`ToolContext`] is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DerivedSource {
+    /// The current project's checkout, when its repository has opted in ([`derived_checkout`]).
+    Checkout,
+    /// The old catalog only.
+    Absent,
+}
+
+/// The current project, when a read of `ctx` comes from its checkout's derived index: `ctx` was
+/// built with [`DerivedSource::Checkout`], there is a current project, its `git_root` opens as a
+/// git repository, and git ignores all four [`CATALOG_NAMES`] there (E4a-R4, E4a-R17). Otherwise
+/// `None`, and the call reads the old catalog: a repository that has not got the ignore line (no
+/// cutover has run there) has not opted in, and a `git_root` with no repository at it (git2's
+/// `NotFound`; the repository is not searched for upward) is no checkout.
+///
+/// A repository that git cannot open for any other reason, or whose ignore rules git cannot
+/// read, is a recoverable refusal that names no absolute path, never a switch to the old
+/// catalog. Takes no catalog lock.
+///
+/// [`CATALOG_NAMES`]: crate::librarian::derived::guard::CATALOG_NAMES
+pub(crate) fn derived_checkout(
+    ctx: &ToolContext,
+) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
+    use crate::librarian::derived::guard::CATALOG_NAMES;
+    use crate::librarian::derived::schema::DERIVED_CATALOG_REL;
+
+    if ctx.derived != DerivedSource::Checkout {
+        return Ok(None);
+    }
+    let Some(project) = ctx.current_project.as_deref() else {
+        return Ok(None);
+    };
+    let repo = match git2::Repository::open(&project.git_root) {
+        Ok(repo) => repo,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(e) => {
+            let root = project.git_root.display().to_string();
+            let reason = e
+                .message()
+                .replace(&format!("{root}/"), "")
+                .replace(&root, "the checkout");
+            return Err(LibrarianRecoverableError::new(format!(
+                "git cannot open the repository of this checkout ({reason}), so it is not known \
+                 whether its documents are read from the derived index; repair the repository, \
+                 then retry"
+            )));
+        }
+    };
+    for name in CATALOG_NAMES {
+        let ignored = repo.is_path_ignored(name).map_err(|_| {
+            LibrarianRecoverableError::new(format!(
+                "git cannot tell whether {DERIVED_CATALOG_REL} is ignored in this checkout, so \
+                 it is not known whether its documents are read from the derived index"
+            ))
+        })?;
+        if !ignored {
+            return Ok(None);
+        }
+    }
+    Ok(Some(project))
+}
+
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
     catalog: Catalog,
@@ -143,6 +212,7 @@ pub(crate) struct TestToolContextBuilder {
     /// do not care. The temp-guard wiring tests set it, because inheriting is
     /// exactly what made them fail from a cwd under `/tmp`.
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
+    derived: DerivedSource,
 }
 
 #[cfg(test)]
@@ -157,6 +227,7 @@ impl TestToolContextBuilder {
             artifact_store: None,
             current_project: None,
             temp_guard: None,
+            derived: DerivedSource::Absent,
         }
     }
 
@@ -198,6 +269,14 @@ impl TestToolContextBuilder {
         current_project: Arc<crate::librarian::current_project::CurrentProject>,
     ) -> Self {
         self.current_project = Some(current_project);
+        self
+    }
+
+    /// Build the context with [`DerivedSource::Checkout`], as the MCP server builds it. A test that
+    /// sets this reads the current project's derived index, so its project must be a temp directory
+    /// that is its own git repository: anything else can index whatever repository lies above it.
+    pub(crate) fn with_derived_reads(mut self) -> Self {
+        self.derived = DerivedSource::Checkout;
         self
     }
 
@@ -248,6 +327,7 @@ impl TestToolContextBuilder {
             // `ProgressReporter::with_sink` and set this field; the ~100 that do not
             // care get the production shape for a client that sent no token.
             progress: None,
+            derived: self.derived,
         }
     }
 }

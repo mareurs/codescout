@@ -107,7 +107,8 @@ const CHUNK_CHARS: usize = 2048;
 
 /// The repo name used when the commit holds no `.codescout/repo.toml`.
 const UNCONFIRMED_NAME: &str = "repo";
-const NAME_COMMITTED: &str = "committed";
+/// The `checkout.name_source` of a name the commit's `.codescout/repo.toml` gave.
+pub(crate) const NAME_COMMITTED: &str = "committed";
 const NAME_UNCONFIRMED: &str = "unconfirmed";
 
 /// Where the rules came from: the commit's own file, then the compiled-in defaults.

@@ -56,6 +56,7 @@ fn ctx_for(
         rules: Arc::new(vec![]),
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
+        derived: codescout::librarian::tools::DerivedSource::Absent,
         embedding: None,
         artifact_store: None,
         current_project: Some(Arc::new(CurrentProject {

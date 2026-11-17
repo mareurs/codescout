@@ -11,7 +11,7 @@ use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::derived::diff::{scope_of, Scope};
 use crate::librarian::identity::gate::{check_tree, GateProblem};
 use crate::librarian::identity::grammar::{parse_target, Reference};
-use crate::librarian::identity::key::{key_of, KeyError};
+use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::librarian::tools::LibrarianRecoverableError;
@@ -194,30 +194,16 @@ pub(crate) fn document_id_of(
         repo_name::read(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
     if let Some(qualifier) = repo {
         if committed.as_ref() != Some(qualifier) {
-            return Err(neutral_refusal(format!(
-                "`[[{qualifier}/{key}]]` names another repository; across repositories a \
-                 citation is report-only, so only a key of this repository can address a \
-                 document here"
-            )));
+            return Err(another_repository_refusal(qualifier, key));
         }
     }
     let space =
         key_space::load(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
 
-    // path -> (plain spelling, id): the main rows, then the worktree rows over them.
-    let mut view: BTreeMap<String, (bool, String)> = BTreeMap::new();
+    // path -> id: the main rows, then the worktree rows over them.
+    let mut view: BTreeMap<String, String> = BTreeMap::new();
     for root in std::iter::once(main_root).chain(worktree_root) {
-        let mut chosen: BTreeMap<String, (bool, String)> = BTreeMap::new();
-        for found in rows_under(conn, root)? {
-            let candidate = (!found.canonical, found.id);
-            match chosen.get(&found.rel) {
-                Some(best) if *best <= candidate => {}
-                _ => {
-                    chosen.insert(found.rel, candidate);
-                }
-            }
-        }
-        view.extend(chosen);
+        view.extend(chosen_rows_under(conn, root)?);
     }
 
     let holders: Vec<&String> = view
@@ -246,12 +232,9 @@ pub(crate) fn document_id_of(
     match inside.as_slice() {
         [rel] => view
             .get(*rel)
-            .map(|(_, id)| id.clone())
+            .cloned()
             .ok_or_else(|| anyhow::anyhow!("internal: a holder of the key has no row")),
-        [] if !outside.is_empty() => Err(neutral_refusal(format!(
-            "the key `{key}` belongs to a document that lies outside the key space \
-             ({KEY_SPACE_FILE_REL}), so it has no key; use its 16-hex id instead"
-        ))),
+        [] if !outside.is_empty() => Err(outside_key_space_refusal(key)),
         [] => Err(neutral_refusal(format!(
             "no catalogued document of this repository has the key `{key}`; if the file exists, \
              run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
@@ -260,6 +243,46 @@ pub(crate) fn document_id_of(
             "internal: the key check passed a key held by several documents"
         )),
     }
+}
+
+/// The refusal of `[[qualifier/key]]` where `qualifier` is not this repository's name: across
+/// repositories a citation is report-only. The old catalog's resolver ([`document_id_of`]) and
+/// the derived one (`doc_ref::resolve_for_read`) refuse with this one text.
+pub(crate) fn another_repository_refusal(qualifier: &RepoName, key: &Key) -> anyhow::Error {
+    neutral_refusal(format!(
+        "`[[{qualifier}/{key}]]` names another repository; across repositories a citation is \
+         report-only, so only a key of this repository can address a document here"
+    ))
+}
+
+/// The refusal of a key whose only holders lie outside the key space, shared like
+/// [`another_repository_refusal`].
+pub(crate) fn outside_key_space_refusal(key: &Key) -> anyhow::Error {
+    neutral_refusal(format!(
+        "the key `{key}` belongs to a document that lies outside the key space \
+         ({KEY_SPACE_FILE_REL}), so it has no key; use its 16-hex id instead"
+    ))
+}
+
+/// The old catalog's rows under `root` ([`rows_under`]), one per repository-relative path: where
+/// a path has several rows (a `//` spelling beside the plain one) the plain spelling is chosen,
+/// then the least id. [`document_id_of`] builds a session's view from it, and
+/// `doc_ref::old_ids` the worktree rows of E4a-R8.
+pub(crate) fn chosen_rows_under(
+    conn: &rusqlite::Connection,
+    root: &Path,
+) -> Result<BTreeMap<String, String>> {
+    let mut chosen: BTreeMap<String, (bool, String)> = BTreeMap::new();
+    for found in rows_under(conn, root)? {
+        let candidate = (!found.canonical, found.id);
+        match chosen.get(&found.rel) {
+            Some(best) if *best <= candidate => {}
+            _ => {
+                chosen.insert(found.rel, candidate);
+            }
+        }
+    }
+    Ok(chosen.into_iter().map(|(rel, (_, id))| (rel, id)).collect())
 }
 
 /// A refusal of a cite: an input-driven failure the caller can correct.

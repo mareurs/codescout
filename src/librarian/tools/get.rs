@@ -289,6 +289,18 @@ impl Args {
     }
 }
 
+/// The old catalog's refusal of an id it holds no row for. `doc_ref::resolve_for_read` gives the
+/// same text for a 16-hex id that neither the old catalog nor the derived index knows (E4a-R18).
+pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "unknown artifact id '{id}'. If this id came from an earlier call, an \
+         doc(action=\"move\") since then will have re-keyed it (id = \
+         sha256(abs_path)); find it by path with doc(action=\"find\", \
+         filter={{\"rel_path\": {{\"contains\": …}}}}, include_archived=true). If \
+         it was never seen before, run librarian(action=\"reindex\")."
+    ))
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if args.get("include_body").is_some() {
         return Err(LibrarianRecoverableError::new(
@@ -328,16 +340,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let cat = ctx.catalog.lock();
         let row = match artifact::get(&cat, &a.id)? {
             Some(r) => r,
-            None => {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "unknown artifact id '{}'. If this id came from an earlier call, an \
-                     doc(action=\"move\") since then will have re-keyed it (id = \
-                     sha256(abs_path)); find it by path with doc(action=\"find\", \
-                     filter={{\"rel_path\": {{\"contains\": …}}}}, include_archived=true). If \
-                     it was never seen before, run librarian(action=\"reindex\").",
-                    a.id
-                )));
-            }
+            None => return Err(unknown_id_refusal(&a.id)),
         };
 
         let observations_json = if want_observations {

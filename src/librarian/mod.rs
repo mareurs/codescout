@@ -560,6 +560,10 @@ pub async fn build_tool_context_with(
         // per call from the core context, so a reporter cached here would belong to
         // whichever request happened to construct this one.
         progress: None,
+        // Every MCP context reads a checkout's derived index where its repository has opted
+        // in (E4a-R4, E4a-R17). No switch: the integration branch is not released before the
+        // cutover window (E4a-R22).
+        derived: tools::DerivedSource::Checkout,
     })
 }
 

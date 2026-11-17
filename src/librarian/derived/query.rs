@@ -83,6 +83,14 @@ pub(crate) fn skipped_with_key(conn: &Connection, key: &str) -> rusqlite::Result
         .collect())
 }
 
+/// The repository name the index was built with and its source: `committed` when the commit's
+/// `.codescout/repo.toml` gave it, `unconfirmed` for the literal `repo` (`build::repo_name_of`).
+pub(crate) fn checkout_name(conn: &Connection) -> rusqlite::Result<(String, String)> {
+    conn.query_row("SELECT repo_name, name_source FROM checkout", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+}
+
 fn document_row(r: &Row) -> rusqlite::Result<DocumentRow> {
     Ok(DocumentRow {
         rel_path: r.get(0)?,

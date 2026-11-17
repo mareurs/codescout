@@ -150,6 +150,7 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         temp_guard: TempGuardEnv::from_env(),
         progress: None,
+        derived: codescout::librarian::tools::DerivedSource::Absent,
     };
 
     let result = reindex::call(&ctx, json!({})).await.unwrap();

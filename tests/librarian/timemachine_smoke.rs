@@ -46,6 +46,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         // env is correct here because this test writes only under its own TempDir.
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
+        derived: codescout::librarian::tools::DerivedSource::Absent,
     }
 }
 

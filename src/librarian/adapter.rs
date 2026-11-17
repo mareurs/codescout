@@ -699,6 +699,9 @@ impl LibrarianAdapter {
             // context types meet, and the progress reporter is per-call state that only
             // the core side receives. `None` when the client sent no progress token.
             progress,
+            // Carried over like `temp_guard`: a per-call context rebuilt without it would read
+            // the old catalog on every MCP call while every test of the constructor passed.
+            derived: self.ctx.derived,
         })
     }
 }
@@ -2623,6 +2626,46 @@ mod tests {
             cp.main_root.is_none(),
             "plain repo must not get a main_root"
         );
+    }
+
+    /// `derive_ctx` rebuilds the context for every MCP call, so the boot context's `derived` must
+    /// reach it: dropped there, every call would read the old catalog while every test of the
+    /// constructor stayed green. Both values are checked, so a constant in `derive_ctx` fails one.
+    #[test]
+    fn derive_ctx_carries_the_boot_contexts_derived_source() {
+        use crate::librarian::tools::DerivedSource;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        for (builder, expected) in [
+            (
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                )
+                .with_derived_reads(),
+                DerivedSource::Checkout,
+            ),
+            (
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                ),
+                DerivedSource::Absent,
+            ),
+        ] {
+            let adapter = LibrarianAdapter {
+                inner: lib_all_tools()
+                    .into_iter()
+                    .next()
+                    .expect("at least one librarian tool registered"),
+                ctx: Arc::new(builder.build()),
+            };
+            assert_eq!(adapter.ctx.derived, expected);
+            assert_eq!(
+                adapter.derive_ctx(Some(tmp.path()), None).derived,
+                expected,
+                "the per-call context carries the boot context's source"
+            );
+            assert_eq!(adapter.derive_ctx(None, None).derived, expected);
+        }
     }
 
     #[test]

@@ -150,6 +150,37 @@ pub(crate) fn clone_repo(src: &std::path::Path, dst: &std::path::Path) {
     );
 }
 
+/// A git repository with a working tree at `root` (created), its config pinned (no line-ending
+/// conversion, no global ignore file, so what libgit2's status and ignore checks see does not
+/// depend on the machine), and `files` (`path`, `text`) written and committed in one commit on
+/// its `HEAD` branch. `root` is its own repository, so a temp project made this way is never read
+/// through a `.git` that lies above the temp directory.
+pub(crate) fn committed_checkout(root: &std::path::Path, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(root).unwrap();
+    git(root, &["init", "--quiet"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    git(root, &["config", "core.excludesFile", "/dev/null"]);
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    );
+}
+
 /// A repo whose root tree is built by hand, so an entry name can be raw bytes.
 pub(crate) fn repo_with_raw_tree(
     dir: &std::path::Path,

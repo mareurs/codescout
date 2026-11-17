@@ -3935,6 +3935,7 @@ mod tests {
             rules: ctx_all.rules.clone(),
             temp_guard: ctx_all.temp_guard.clone(),
             progress: None,
+            derived: crate::librarian::tools::DerivedSource::Absent,
             embedding: None,
             artifact_store: None,
             current_project: Some(Arc::new(

@@ -1411,6 +1411,7 @@ mod tests {
             rules: Arc::new(vec![]),
             temp_guard: crate::librarian::tools::TempGuardEnv::from_env(),
             progress: None,
+            derived: crate::librarian::tools::DerivedSource::Absent,
             embedding: Some(svc),
             // Exercise the semantic path against the in-memory artifact_vec_v2 via
             // the sqlite-vec backend (no Qdrant daemon in tests).

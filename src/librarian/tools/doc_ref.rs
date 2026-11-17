@@ -2,17 +2,35 @@
 //!
 //! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
 //! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`).
-//! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb only ever sees an id and a hex id is read exactly as it
-//! was. The key is resolved in the repository of the session's current project, from the old
-//! catalog's rows (`cite_text::document_id_of`); nothing here reads the derived index.
+//! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
+//! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
+//! repository of the session's current project, from the old catalog's rows
+//! (`cite_text::document_id_of`). The one exception is `get` on the derived read
+//! ([`derived_checkout`]), which resolves its own `id` (E4a-R14).
+//!
+//! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
+//! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
+//! (E4a-R8). Both share [`classify`], the validation half of the old resolver.
 
-use super::{LibrarianRecoverableError, ToolContext};
-use crate::librarian::catalog::cite_text::document_id_of;
+use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
+use crate::librarian::catalog::artifact;
+use crate::librarian::catalog::cite_text::{
+    another_repository_refusal, chosen_rows_under, document_id_of, outside_key_space_refusal,
+};
+use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::build::NAME_COMMITTED;
+use crate::librarian::derived::diff::{scope_of, Scope};
+use crate::librarian::derived::query;
+use crate::librarian::derived::reader::Fresh;
 use crate::librarian::identity::grammar::{parse_target, Reference};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::{is_hex16, RepoName};
+use crate::librarian::ids::artifact_id_from_abs;
+use crate::librarian::tools::get::unknown_id_refusal;
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -45,6 +63,10 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// A refusal is a [`LibrarianRecoverableError`] that names the field and does not start with
 /// "cite refused:". `args` is changed only when every field resolves.
 ///
+/// When `action` is `get` and the call reads the derived index ([`derived_checkout`] is
+/// `Some`), `id` is left as given: `get` resolves it itself ([`resolve_for_read`], E4a-R14).
+/// [`key_fields`] is unchanged by that.
+///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
@@ -64,6 +86,10 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         if text.is_empty() {
             continue;
         }
+        if action == "get" && derived_checkout(ctx)?.is_some() {
+            // E4a-R14: on the derived read `get` resolves its own `id` (`resolve_for_read`).
+            continue;
+        }
         resolved.push((field, resolve_one(ctx, field, text)?));
     }
     for (field, id) in resolved {
@@ -72,66 +98,15 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
     Ok(())
 }
 
-/// The id `text` names, for the argument `field`.
+/// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
+/// the session's view of the repository (`document_id_of`).
 fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
-    let trimmed = text.trim_matches(|c: char| c.is_ascii_whitespace());
-    if is_hex16(trimmed) {
-        return Ok(trimmed.to_string());
-    }
-    let inner = trimmed
-        .strip_prefix("[[")
-        .and_then(|rest| rest.strip_suffix("]]"))
-        .unwrap_or(trimmed);
-    let lowercase = inner.trim().to_ascii_lowercase();
-    if is_hex16(&lowercase) {
-        return Err(refused(format!(
-            "`{field}` is {trimmed:?}, a 16-hex id; pass it bare and lowercase: \
-             {field}=\"{lowercase}\"."
-        )));
-    }
-    let reference = parse_target(inner);
-    match &reference {
-        Reference::File { .. } => {}
-        Reference::Entry {
-            repo: Some(repo),
-            key,
-            token,
-        } => {
-            let document = qualified(Some(repo), key);
-            return Err(refused(format!(
-                "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{document}]]`, not a \
-                 document. A document of another repository cannot be addressed here: across \
-                 repositories a citation is report-only. For a document of this repository, \
-                 pass its key: {field}=\"[[{key}]]\", and for doc(action=\"update_entry\") the \
-                 entry in entry_id=\"{token}\"."
-            )));
-        }
-        Reference::Entry {
-            repo: None,
-            key,
-            token,
-        } => {
-            return Err(refused(format!(
-                "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{key}]]`, not a \
-                 document. Pass {field}=\"[[{key}]]\" for the document, and for \
-                 doc(action=\"update_entry\") pass the entry in entry_id=\"{token}\"."
-            )));
-        }
-        Reference::Bare { .. } | Reference::Malformed { .. } => {
-            let did_you_mean = match Key::parse(&lowercase) {
-                Ok(key) if lowercase != inner.trim() => {
-                    format!(" A key is lowercase: did you mean `{key}`?")
-                }
-                _ => String::new(),
-            };
-            return Err(refused(format!(
-                "`{field}` is {trimmed:?}, which is neither a document key nor a 16-hex id. Paths \
-                 are not accepted: doc(action=\"find\", rel_path=\"...\") returns the id of the \
-                 document at a path.{did_you_mean}"
-            )));
-        }
-    }
+    let reference = match classify(field, text)? {
+        Input::Hex(id) => return Ok(id),
+        Input::Document(reference) => reference,
+    };
     let Some(project) = ctx.current_project.as_deref() else {
+        let trimmed = trimmed(text);
         return Err(refused(format!(
             "`{field}` is {trimmed:?}, a document key, but there is no active project, so there \
              is no repository to resolve it in. Pass the 16-hex id, or activate the project."
@@ -148,6 +123,295 @@ fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
         }
     };
     resolved.map_err(|e| name_the_field(field, e))
+}
+
+/// What the text of a key field names, once its form is checked ([`classify`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Input {
+    /// A 16-hex id, trimmed.
+    Hex(String),
+    /// A whole document: always a [`Reference::File`], `[[key]]` or `[[repo/key]]`.
+    Document(Reference),
+}
+
+/// The validation half of resolving `text` for the argument `field`; it reads neither the
+/// context nor a catalog. Outer ASCII whitespace is trimmed; a 16-hex id is [`Input::Hex`];
+/// otherwise one `[[` ... `]]` pair is removed if there is one and the rest is read as a
+/// citation target. A bracketed or uppercase hex id, an entry (`[[key:TOKEN]]`, qualified or
+/// not), a path and anything else the grammar does not read as a whole document are refused,
+/// each with the correction, as a [`LibrarianRecoverableError`] that names the field.
+pub(crate) fn classify(field: &str, text: &str) -> Result<Input> {
+    let trimmed = trimmed(text);
+    if is_hex16(trimmed) {
+        return Ok(Input::Hex(trimmed.to_string()));
+    }
+    let inner = trimmed
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(trimmed);
+    let lowercase = inner.trim().to_ascii_lowercase();
+    if is_hex16(&lowercase) {
+        return Err(refused(format!(
+            "`{field}` is {trimmed:?}, a 16-hex id; pass it bare and lowercase: \
+             {field}=\"{lowercase}\"."
+        )));
+    }
+    let reference = parse_target(inner);
+    match &reference {
+        Reference::File { .. } => Ok(Input::Document(reference)),
+        Reference::Entry {
+            repo: Some(repo),
+            key,
+            token,
+        } => {
+            let document = qualified(Some(repo), key);
+            Err(refused(format!(
+                "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{document}]]`, not a \
+                 document. A document of another repository cannot be addressed here: across \
+                 repositories a citation is report-only. For a document of this repository, \
+                 pass its key: {field}=\"[[{key}]]\", and for doc(action=\"update_entry\") the \
+                 entry in entry_id=\"{token}\"."
+            )))
+        }
+        Reference::Entry {
+            repo: None,
+            key,
+            token,
+        } => Err(refused(format!(
+            "`{field}` is {trimmed:?}, which names entry `{token}` of `[[{key}]]`, not a \
+             document. Pass {field}=\"[[{key}]]\" for the document, and for \
+             doc(action=\"update_entry\") pass the entry in entry_id=\"{token}\"."
+        ))),
+        Reference::Bare { .. } | Reference::Malformed { .. } => {
+            let did_you_mean = match Key::parse(&lowercase) {
+                Ok(key) if lowercase != inner.trim() => {
+                    format!(" A key is lowercase: did you mean `{key}`?")
+                }
+                _ => String::new(),
+            };
+            Err(refused(format!(
+                "`{field}` is {trimmed:?}, which is neither a document key nor a 16-hex id. Paths \
+                 are not accepted: doc(action=\"find\", rel_path=\"...\") returns the id of the \
+                 document at a path.{did_you_mean}"
+            )))
+        }
+    }
+}
+
+/// `text` without its outer ASCII whitespace.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_ascii_whitespace())
+}
+
+/// A document of this checkout's derived index that a read names ([`resolve_for_read`]).
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadTarget {
+    /// The document's repository-relative path, as the derived index holds it.
+    pub rel_path: String,
+    /// The id the old catalog's facts about the document are read by (E4a-R8, [`old_id_for`]).
+    pub old_id: String,
+    /// The input was a 16-hex id, not a key.
+    pub hex_input: bool,
+}
+
+/// Where a read that a key field names is served from ([`resolve_for_read`]).
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReadResolution {
+    /// A document of this checkout's derived index.
+    Checkout(ReadTarget),
+    /// A 16-hex id whose old-catalog row lies outside this checkout: in another repository, or
+    /// in another worktree of this one. The caller serves this call from the old catalog with
+    /// `id`, as for a context that does not read the derived index (E4a-R18), so an id from
+    /// `scope=umbrella|all` stays valid.
+    OldCatalog { id: String },
+}
+
+/// Resolve the text of the key field `field` for a read over `fresh`, the derived index of
+/// `project`'s checkout ([`derived_checkout`](super::derived_checkout) is `Some(project)`).
+///
+/// [`classify`] first, with its refusals. Then:
+///
+/// - a key reads the index's documents with that key: one resolves; several are refused naming
+///   each path; none is refused with E3's outside-key-space text when the key space keeps a file
+///   with that key out of the index, else as unknown to this checkout. `[[repo/key]]` is
+///   accepted only when `repo` is the name the commit gives the repository (`name_source`
+///   committed), with E3's refusal otherwise;
+/// - a 16-hex id with an old-catalog row reads the row's path relative to the git root, or to
+///   the main checkout in a linked-worktree session: a path the index holds resolves, any other
+///   such path is refused, and a row outside both roots is [`ReadResolution::OldCatalog`];
+/// - a 16-hex id with no old-catalog row is matched against the old id of every document of the
+///   index (an id copied from a derived `find`); with no match it is refused with the old
+///   catalog's own text for an unknown id.
+///
+/// The old id of a resolved document is [`old_id_for`]'s, read once per call. Every refusal is
+/// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
+/// `reindex`, except the old catalog's unknown-id text, which is its own. Takes the catalog lock
+/// only inside each old-catalog read; it does not refresh `fresh`.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
+pub(crate) fn resolve_for_read(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    field: &str,
+    text: &str,
+) -> Result<ReadResolution> {
+    let resolution = match classify(field, text)? {
+        Input::Document(reference) => read_by_reference(ctx, project, fresh, &reference),
+        Input::Hex(id) => read_by_hex(ctx, project, fresh, id),
+    };
+    resolution.map_err(|e| name_the_field(field, e))
+}
+
+/// [`resolve_for_read`] for a whole-document reference.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
+fn read_by_reference(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    reference: &Reference,
+) -> Result<ReadResolution> {
+    let Reference::File { repo, key } = reference else {
+        return Err(anyhow::anyhow!(
+            "internal: classify passes only a whole-document reference"
+        ));
+    };
+    if let Some(qualifier) = repo {
+        let (name, source) = query::checkout_name(&fresh.conn)?;
+        if source != NAME_COMMITTED || name != qualifier.as_str() {
+            return Err(another_repository_refusal(qualifier, key));
+        }
+    }
+    let paths = query::documents_with_key(&fresh.conn, key.as_str())?;
+    match paths.as_slice() {
+        [rel_path] => Ok(ReadResolution::Checkout(ReadTarget {
+            old_id: old_id_for(ctx, project, rel_path)?,
+            rel_path: rel_path.clone(),
+            hex_input: false,
+        })),
+        [] if !query::skipped_with_key(&fresh.conn, key.as_str())?.is_empty() => {
+            Err(outside_key_space_refusal(key))
+        }
+        [] => Err(refused(format!(
+            "no committed or working-tree document of this checkout has the key `{key}`; \
+             doc(action=\"find\") lists the keys"
+        ))),
+        several => {
+            let named: Vec<String> = several.iter().map(|path| format!("`{path}`")).collect();
+            Err(refused(format!(
+                "the key `{key}` does not name one document in this checkout: {} share it; \
+                 rename one of them",
+                named.join(", ")
+            )))
+        }
+    }
+}
+
+/// [`resolve_for_read`] for a 16-hex id.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
+fn read_by_hex(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    fresh: &Fresh,
+    id: String,
+) -> Result<ReadResolution> {
+    let stored = {
+        let cat = ctx.catalog.lock();
+        artifact::get(&cat, &id)?.map(|row| row.abs_path)
+    };
+    let Some(abs_path) = stored else {
+        let old_ids = old_ids(ctx, project)?;
+        for document in query::documents(&fresh.conn)? {
+            if old_ids.id_for(&document.rel_path) == id {
+                return Ok(ReadResolution::Checkout(ReadTarget {
+                    rel_path: document.rel_path,
+                    old_id: id,
+                    hex_input: true,
+                }));
+            }
+        }
+        return Err(unknown_id_refusal(&id));
+    };
+    let inside = abs_path.to_str().and_then(|abs_path| {
+        std::iter::once(project.git_root.as_path())
+            .chain(project.main_root.as_deref())
+            .find_map(|root| match scope_of(root, abs_path) {
+                Scope::Inside(rel) => Some(rel),
+                Scope::OtherRoot | Scope::Worktree => None,
+            })
+    });
+    let Some(rel_path) = inside else {
+        return Ok(ReadResolution::OldCatalog { id });
+    };
+    if query::document_at(&fresh.conn, &rel_path)?.is_none() {
+        return Err(refused(format!(
+            "the document with id `{id}` is not among this checkout's committed files and \
+             working tree"
+        )));
+    }
+    Ok(ReadResolution::Checkout(ReadTarget {
+        old_id: old_id_for(ctx, project, &rel_path)?,
+        rel_path,
+        hex_input: true,
+    }))
+}
+
+/// The old ids of a session's documents, from one read of the old catalog (E4a-R8):
+/// [`OldIds::id_for`] gives each.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
+pub(crate) struct OldIds {
+    /// The main checkout of a linked-worktree session, else the git root.
+    root: PathBuf,
+    /// The worktree's own rows of a linked-worktree session, path to id (as E3 chooses one per
+    /// path); empty for a plain session.
+    worktree: BTreeMap<String, String>,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
+impl OldIds {
+    /// The old id of the document at `rel_path`: the worktree's row where the old catalog holds
+    /// one, else the id of `<root>/<rel_path>`, whatever row the old catalog holds there.
+    pub(crate) fn id_for(&self, rel_path: &str) -> String {
+        match self.worktree.get(rel_path) {
+            Some(id) => id.clone(),
+            None => artifact_id_from_abs(&self.root.join(rel_path)),
+        }
+    }
+}
+
+/// [`OldIds`] for `project`'s session: in a linked-worktree session one read of the rows under
+/// the worktree (`chosen_rows_under`, as `document_id_of` reads them), no read otherwise. The
+/// batched form of [`old_id_for`], for a caller that needs the old id of many documents.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
+pub(crate) fn old_ids(ctx: &ToolContext, project: &CurrentProject) -> Result<OldIds> {
+    let worktree = match project.main_root.as_deref() {
+        None => BTreeMap::new(),
+        Some(_) => {
+            let cat = ctx.catalog.lock();
+            chosen_rows_under(&cat.conn, &project.git_root)?
+        }
+    };
+    Ok(OldIds {
+        root: project
+            .main_root
+            .clone()
+            .unwrap_or_else(|| project.git_root.clone()),
+        worktree,
+    })
+}
+
+/// The id by which the old catalog's facts about the document at `rel_path` are read (E4a-R8):
+/// in a linked-worktree session the worktree's row where the old catalog holds one for the path,
+/// else `artifact_id_from_abs(<root>/<rel_path>)` with the main checkout as the root when there
+/// is one, else the git root.
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
+pub(crate) fn old_id_for(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    rel_path: &str,
+) -> Result<String> {
+    Ok(old_ids(ctx, project)?.id_for(rel_path))
 }
 
 /// `repo/key` for a qualified reference, `key` otherwise.
@@ -1113,5 +1377,436 @@ mod tests {
             main_file,
             "a write from the worktree session reached the main checkout"
         );
+    }
+
+    // --- E4a: a read target over the derived index -------------------------------------------
+
+    /// A temp project that is its own git repository, `files` committed with a `.gitignore` that
+    /// holds the catalog's ignore line, so the repository has opted in (E4a-R17).
+    fn opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        let ignore = format!("{IGNORE_LINE}\n");
+        let mut all = vec![(".gitignore", ignore.as_str())];
+        all.extend_from_slice(files);
+        committed_checkout(&root, &all);
+        (tmp, root)
+    }
+
+    /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`); it reads
+    /// the derived index when `derived` is true.
+    fn ctx_at(root: &Path, rows: &[(&str, String)], derived: bool) -> ToolContext {
+        let cat = Catalog::open_in_memory().unwrap();
+        for (id, abs_path) in rows {
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(id)
+                    .with_abs_path(abs_path.clone())
+                    .build(),
+            )
+            .unwrap();
+        }
+        let builder = TestToolContextBuilder::new(cat).with_current_project(Arc::new(plain(root)));
+        if derived {
+            builder.with_derived_reads().build()
+        } else {
+            builder.build()
+        }
+    }
+
+    /// The stored path of `rel` under `root`, spelled as the indexer stores it.
+    fn abs(root: &Path, rel: &str) -> String {
+        format!("{}/{rel}", root.display())
+    }
+
+    /// The id the old catalog gives the file `rel` under `root`.
+    fn id_at(root: &Path, rel: &str) -> String {
+        crate::librarian::ids::artifact_id_from_abs(&root.join(rel))
+    }
+
+    fn read_at(
+        ctx: &ToolContext,
+        fresh: &crate::librarian::derived::reader::Fresh,
+        text: &str,
+    ) -> Result<ReadResolution> {
+        let project = ctx.current_project.as_deref().unwrap();
+        resolve_for_read(ctx, project, fresh, "id", text)
+    }
+
+    /// The message of the recoverable refusal `resolve_for_read` gave.
+    fn read_refusal(
+        ctx: &ToolContext,
+        fresh: &crate::librarian::derived::reader::Fresh,
+        text: &str,
+    ) -> String {
+        let err = read_at(ctx, fresh, text).expect_err("the reference must be refused");
+        err.downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+            .message
+    }
+
+    fn in_checkout(rel: &str, old_id: &str, hex_input: bool) -> ReadResolution {
+        ReadResolution::Checkout(ReadTarget {
+            rel_path: rel.to_string(),
+            old_id: old_id.to_string(),
+            hex_input,
+        })
+    }
+
+    fn fresh_of(root: &Path) -> crate::librarian::derived::reader::Fresh {
+        crate::librarian::derived::reader::open_fresh(root)
+            .unwrap_or_else(|e| panic!("open the derived index: {e:#}"))
+    }
+
+    /// A committed document the old catalog has no row for resolves by its key, bare or in the
+    /// grammar, to its path and to the id E3's rule gives it; a file only the working tree holds
+    /// resolves too. The old path refuses the same key: only the derived index knows it.
+    #[test]
+    fn a_key_resolves_to_a_committed_document_the_old_catalog_lacks() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        std::fs::write(root.join("docs/draft.md"), "# Draft\n").unwrap();
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        for text in ["plan", "[[plan]]", " [[plan]]\n"] {
+            assert_eq!(
+                read_at(&ctx, &fresh, text).unwrap(),
+                in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md"), false),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            read_at(&ctx, &fresh, "draft").unwrap(),
+            in_checkout("docs/draft.md", &id_at(&root, "docs/draft.md"), false),
+            "a working-tree document resolves by its key"
+        );
+        let old = ctx_at(&root, &[], false);
+        assert!(
+            refusal(&old, json!({"action": "get", "id": "plan"}))
+                .contains("no catalogued document"),
+            "precondition: the old catalog does not know the document"
+        );
+    }
+
+    #[test]
+    fn a_key_two_documents_share_is_refused_naming_both_and_not_reindex() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# A\n"), ("notes/plan.md", "# B\n")]);
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        let msg = read_refusal(&ctx, &fresh, "[[plan]]");
+        assert_eq!(
+            msg,
+            "`id`: the key `plan` does not name one document in this checkout: `docs/plan.md`, \
+         `notes/plan.md` share it; rename one of them"
+        );
+        assert!(!msg.contains("reindex"), "{msg}");
+    }
+
+    #[test]
+    fn an_unknown_key_is_refused_naming_the_checkout() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        assert_eq!(
+            read_refusal(&ctx, &fresh, "nothing"),
+            "`id`: no committed or working-tree document of this checkout has the key `nothing`; \
+         doc(action=\"find\") lists the keys"
+        );
+    }
+
+    /// A file the key space keeps out of the index is refused with E3's text, not as unknown.
+    #[test]
+    fn a_key_outside_the_key_space_is_refused() {
+        let (_tmp, root) = opted_in(&[
+            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+            ("contrib/vendor.md", "# Vendor\n"),
+            ("docs/plan.md", "# Plan\n"),
+        ]);
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        assert_eq!(
+            read_refusal(&ctx, &fresh, "vendor"),
+            "`id`: the key `vendor` belongs to a document that lies outside the key space \
+         (.codescout/key-space.toml), so it has no key; use its 16-hex id instead"
+        );
+    }
+
+    /// A qualified key is this checkout's only under the name its commit gives it.
+    #[test]
+    fn a_qualified_key_resolves_only_under_the_committed_name() {
+        let (_tmp, root) = opted_in(&[
+            (".codescout/repo.toml", "name = \"home\"\n"),
+            ("docs/plan.md", "# Plan\n"),
+        ]);
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        assert_eq!(
+            read_at(&ctx, &fresh, "[[home/plan]]").unwrap(),
+            in_checkout("docs/plan.md", &id_at(&root, "docs/plan.md"), false)
+        );
+        assert_eq!(
+            read_refusal(&ctx, &fresh, "[[other/plan]]"),
+            "`id`: `[[other/plan]]` names another repository; across repositories a citation is \
+         report-only, so only a key of this repository can address a document here"
+        );
+
+        // With no committed name the index calls the repository `repo`, which names nothing.
+        let (_tmp2, unnamed) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let ctx = ctx_at(&unnamed, &[], true);
+        let fresh = fresh_of(&unnamed);
+        assert!(
+            read_refusal(&ctx, &fresh, "[[repo/plan]]").contains("names another repository"),
+            "an unconfirmed name is not a committed one"
+        );
+    }
+
+    /// A hex id with an old row reads the row's path; the old id is E3's for that path, which is
+    /// the input for a row stored as the indexer spells it and not for a `//` spelling.
+    #[test]
+    fn a_hex_id_resolves_through_its_old_row_to_the_same_document() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let hex = id_at(&root, "docs/plan.md");
+        let doubled = format!("{}//docs/plan.md", root.display());
+        let ctx = ctx_at(
+            &root,
+            &[(&hex, abs(&root, "docs/plan.md")), (HEX, doubled)],
+            true,
+        );
+        let fresh = fresh_of(&root);
+
+        assert_eq!(
+            read_at(&ctx, &fresh, &format!(" {hex}\t")).unwrap(),
+            in_checkout("docs/plan.md", &hex, true)
+        );
+        assert_eq!(
+            read_at(&ctx, &fresh, "plan").unwrap(),
+            in_checkout("docs/plan.md", &hex, false),
+            "the key and the hex id name one document"
+        );
+        assert_eq!(
+            read_at(&ctx, &fresh, HEX).unwrap(),
+            in_checkout("docs/plan.md", &hex, true),
+            "the old id follows the path, not the row a `//` spelling holds"
+        );
+    }
+
+    /// An old row inside this checkout whose file the checkout does not hold is refused naming
+    /// the checkout; an id nothing knows gets the old catalog's own refusal.
+    #[tokio::test]
+    async fn a_hex_id_this_checkout_does_not_hold_is_refused() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let gone = id_at(&root, "docs/gone.md");
+        let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))], true);
+        let fresh = fresh_of(&root);
+
+        let msg = read_refusal(&ctx, &fresh, &gone);
+        assert_eq!(
+            msg,
+            format!(
+                "`id`: the document with id `{gone}` is not among this checkout's committed files \
+             and working tree"
+            )
+        );
+        assert!(!msg.contains("reindex"), "{msg}");
+
+        let old = ctx_at(&root, &[], false);
+        let old_text = crate::librarian::tools::get::call(&old, json!({"id": HEX}))
+            .await
+            .expect_err("the old catalog has no row")
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap()
+            .message;
+        assert_eq!(
+            read_refusal(&ctx, &fresh, HEX),
+            format!("`id`: {old_text}"),
+            "an id nothing knows is refused as the old catalog refuses it"
+        );
+    }
+
+    /// E4a-R8: the worktree's row where the old catalog holds one for the path (its plain
+    /// spelling chosen over a `//` one, as E3 chooses), else the id of the path under the main
+    /// checkout, or under the git root of a plain session, whatever row the old catalog holds there.
+    #[test]
+    fn the_old_id_is_the_worktree_row_when_one_exists_else_the_main_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = git_root(tmp.path(), "repo");
+        let wt = main.join(".worktrees/feat");
+        let cat = Catalog::open_in_memory().unwrap();
+        for (id, abs_path) in [
+            ("wt-a", abs(&wt, "docs/a.md")),
+            ("wt-a-doubled", format!("{}//docs/a.md", wt.display())),
+            ("main-a", abs(&main, "docs/a.md")),
+            ("main-b", abs(&main, "docs/b.md")),
+        ] {
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(id)
+                    .with_abs_path(abs_path)
+                    .build(),
+            )
+            .unwrap();
+        }
+        let worktree = CurrentProject {
+            abs_path: wt.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        };
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_current_project(Arc::new(worktree.clone()))
+            .build();
+
+        assert_eq!(old_id_for(&ctx, &worktree, "docs/a.md").unwrap(), "wt-a");
+        assert_eq!(
+            old_id_for(&ctx, &worktree, "docs/b.md").unwrap(),
+            id_at(&main, "docs/b.md")
+        );
+        assert_eq!(
+            old_id_for(&ctx, &worktree, "docs/new.md").unwrap(),
+            id_at(&main, "docs/new.md")
+        );
+        let ids = old_ids(&ctx, &worktree).unwrap();
+        assert_eq!(
+            (ids.id_for("docs/a.md"), ids.id_for("docs/b.md")),
+            ("wt-a".to_string(), id_at(&main, "docs/b.md")),
+            "the batched form gives what the single one gives"
+        );
+
+        let session = plain(&main);
+        assert_eq!(
+            old_id_for(&ctx, &session, "docs/a.md").unwrap(),
+            id_at(&main, "docs/a.md"),
+            "a plain session has no worktree row to prefer"
+        );
+    }
+
+    /// E4a-R14: with the derived read active, `get` resolves its own `id`, so the resolver leaves it
+    /// as given; every other action, and `get` on the old path, still has its key resolved here.
+    #[test]
+    fn resolve_doc_refs_leaves_gets_id_alone_only_when_the_derived_read_is_active() {
+        let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
+        let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
+
+        let derived = ctx_at(&root, &rows, true);
+        for text in ["conventions", " [[conventions]]"] {
+            let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
+            assert_eq!(out["id"], text, "get's id is left as given");
+        }
+        let out = resolved(&derived, json!({"action": "update", "id": "conventions"})).unwrap();
+        assert_eq!(out["id"], "id-conv", "update's id is still resolved");
+
+        let old = ctx_at(&root, &rows, false);
+        let out = resolved(&old, json!({"action": "get", "id": "conventions"})).unwrap();
+        assert_eq!(
+            out["id"], "id-conv",
+            "without the derived read get's id is resolved"
+        );
+    }
+
+    #[test]
+    fn a_project_that_is_not_a_git_repository_has_no_derived_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("plain");
+        std::fs::create_dir_all(&root).unwrap();
+        let ctx = ctx_at(&root, &[], true);
+        assert!(derived_checkout(&ctx).unwrap().is_none());
+
+        // A `.git` directory that holds no repository, the shape of the old-path fixtures: git2
+        // reports it as not found, so it reads the old catalog rather than failing the call.
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        assert!(derived_checkout(&ctx).unwrap().is_none());
+
+        // No current project at all.
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_derived_reads()
+            .build();
+        assert!(derived_checkout(&ctx).unwrap().is_none());
+
+        // An opted-in repository, read by a context built without the derived read.
+        let (_tmp2, repo) = opted_in(&[("docs/a.md", "# A\n")]);
+        assert!(derived_checkout(&ctx_at(&repo, &[], false))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            derived_checkout(&ctx_at(&repo, &[], true))
+                .unwrap()
+                .map(|p| p.git_root.clone()),
+            Some(repo),
+            "positive control: the same repository with the derived read"
+        );
+    }
+
+    /// All four catalog names must be ignored: the catalog alone does not opt a repository in.
+    #[test]
+    fn a_repository_that_does_not_ignore_the_catalog_has_no_derived_checkout() {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&root, &[("docs/a.md", "# A\n")]);
+        let ctx = ctx_at(&root, &[], true);
+        assert!(derived_checkout(&ctx).unwrap().is_none(), "no ignore line");
+
+        std::fs::write(root.join(".gitignore"), "/.codescout/derived.db\n").unwrap();
+        assert!(
+            derived_checkout(&ctx).unwrap().is_none(),
+            "the side files are not ignored"
+        );
+
+        std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
+        assert!(
+            derived_checkout(&ctx).unwrap().is_some(),
+            "positive control: the ignore line opts the repository in"
+        );
+    }
+
+    /// An id copied from a derived `find` (the old id of a document the old catalog has no row
+    /// for) resolves to that document.
+    #[test]
+    fn a_hex_id_with_no_old_row_resolves_through_old_id_for() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n"), ("docs/other.md", "# O\n")]);
+        let ctx = ctx_at(&root, &[], true);
+        let fresh = fresh_of(&root);
+
+        let hex = id_at(&root, "docs/plan.md");
+        assert_eq!(
+            read_at(&ctx, &fresh, &hex).unwrap(),
+            in_checkout("docs/plan.md", &hex, true)
+        );
+    }
+
+    /// E4a-R18: a row of another repository, or of another worktree of this one, is served by the
+    /// old path for the call (ids from `scope=umbrella|all` stay valid).
+    #[test]
+    fn a_hex_id_of_an_old_row_outside_this_checkout_uses_the_old_path() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let elsewhere = root.parent().unwrap().join("other-repo");
+        let other_worktree = root.join(".worktrees/feat");
+        let wt_id = "fedcba9876543210";
+        let ctx = ctx_at(
+            &root,
+            &[
+                (HEX, abs(&elsewhere, "docs/plan.md")),
+                (wt_id, abs(&other_worktree, "docs/plan.md")),
+            ],
+            true,
+        );
+        let fresh = fresh_of(&root);
+
+        for (text, id) in [(format!(" {HEX}\n"), HEX), (wt_id.to_string(), wt_id)] {
+            assert_eq!(
+                read_at(&ctx, &fresh, &text).unwrap(),
+                ReadResolution::OldCatalog { id: id.to_string() },
+                "{text:?}"
+            );
+        }
     }
 }
