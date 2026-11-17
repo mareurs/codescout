@@ -1,0 +1,31 @@
+---
+kind: entry
+status: open
+title: workspace(activate) says "Returned to home project" when the project was already home
+build: afac1bb72
+created: 2026-11-17
+entry_kind: friction
+log:
+- '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+severity: low
+status_since: 2026-11-17
+surface: workspace(activate) hint text
+---
+
+Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-102, reported 2026-11-16.
+
+**Did:** In a session where the private project was already the home and active project (no foreign activation had happened), called `workspace(action="activate", path="<project>")`. Repeated once later in the same session.
+
+**Expected:** A hint that matches what happened, for example "Already the active home project; re-activated", or no hint.
+
+**Got:** `"hint": "Returned to home project. CWD: <project>. Run workspace(action='status') to check memory staleness."` both times. "Returned" implies that the server had been pointed at another project, which it had not.
+
+**Repro:** 2/2. Fresh session, home project active, call activate on the same path.
+
+**Evidence:** None kept.
+
+**Cost:** Small. The agent has to reason about whether some other caller moved the active project (the workspace-state guide warns about that race), and may run an extra status call.
+
+**Known?** No open issue found in a quick search.
+
+**Idea:** Distinguish "re-activated (already home)" from "returned to home from <other project>".

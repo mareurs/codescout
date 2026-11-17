@@ -1,0 +1,48 @@
+---
+kind: entry
+status: open
+title: edit_code rename reports textual_match_count 0 while a mention of the old name remains
+build: afac1bb72
+created: 2026-11-17
+entry_kind: bug
+log:
+- '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+severity: med
+status_since: 2026-11-17
+surface: edit_code action rename, textual sweep
+---
+
+Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-008, reported 2026-11-17.
+
+**Did:** Python fixture `tests/fixtures/python-library`. Added a comment inside the function with `edit_file` (`# duty_multiplier returns the flat rate`). Then `edit_code(action="rename", symbol="duty_multiplier", path="library/pricing/duties.py", new_name="duty_factor", workspace=<fixture root>)`, then `grep "duty_multiplier|duty_factor"` over the fixture. Reverted afterwards.
+
+**Expected:** The sweep section lists the comment as a textual mention of the old name. Or it states that it does not scan files the rename already edited.
+
+**Got:**
+
+```
+{"status":"ok","old_name":"duty_multiplier","new_name":"duty_factor",
+ "files_changed":2,"total_edits":2,
+ "textual_matches":[],"textual_match_count":0,"textual_matches_shown":0,
+ "textual_files_total":0,"textual_files_truncated":false,"sweep_skipped":false, …}
+```
+
+and the `grep` afterwards:
+
+```
+duties.py:4:  def duty_factor() -> float:
+duties.py:6:  # duty_multiplier returns the flat rate
+__init__.py:9: from library.pricing.duties import duty_factor as apply_duty
+```
+
+`sweep_skipped` is `false` and the match list is empty, so the reply reads as "nothing else mentions the old name". The mention is in a file the rename itself edited.
+
+**Repro:** 1/1 (a subagent saw the same with a docstring, a comment and a string).
+
+**Root cause:** Not read. Albert's hypothesis: the sweep excludes files the rename already edited.
+
+**Cost:** An agent that trusts `0` skips its own `grep` and leaves stale names in comments and docstrings.
+
+**Known?** Related, not the same: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed; introduced the sweep) and `docs/issues/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (open; same sweep, a path bug). The class is a zero that does not name its scope: `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
+
+**Idea:** Include edited files in the sweep and list remaining mentions with line numbers. If some files are excluded, say which and why.
