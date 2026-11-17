@@ -25,6 +25,12 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 const ENTRY_INFO: &str = "params-entry";
 
 pub const REASON_ENTRY_RECOVERED: &str = "section recovered from params";
+/// The reason of a defined entry whose missing fields went into a `params-entry` block in its section.
+pub const REASON_FIELDS_RECOVERED: &str =
+    "missing fields written to the entry's params-entry block";
+/// The reason of a defined entry whose fields block could not be written: the insertion point is
+/// inside a code fence, or the text does not read back with the fields in the entry's section.
+pub const REASON_FIELDS_UNREADABLE: &str = "the fields block would not read back as the entry's";
 /// The reason of an entry whose section would not read back: an unclosed code fence before the
 /// insertion point swallows it, so every run would add it again.
 pub const REASON_SECTION_UNREADABLE: &str =
@@ -323,6 +329,61 @@ fn home_offset(doc: &str) -> Option<usize> {
     Some(body_start + before)
 }
 
+/// Whether `section` holds a `params-entry` opener line: a fence of three or more backticks whose
+/// info string is `params-entry`, whether or not its JSON parses. Such a section is not edited.
+fn has_entry_opener(section: &str) -> bool {
+    section.lines().any(|line| {
+        let trimmed = line.trim_start();
+        let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+        ticks >= 3 && trimmed[ticks..].trim() == ENTRY_INFO
+    })
+}
+
+/// `doc` with `block` (a fenced block ending in a line end) inside the first section that defines
+/// `token`: after the last non-blank line of the section's heading line up to the first heading
+/// line that follows it, else up to its end. One blank line goes before the block and one after
+/// it (an existing blank line there counts), and every line of `doc` keeps its bytes; the
+/// inserted lines end in `\n`. `None` when `doc` defines no section for `token`, or the insertion
+/// line is inside a code fence.
+fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
+    let section = entry_sections(doc).into_iter().find(|s| s.id == token)?;
+    let lines: Vec<&str> = doc.split_inclusive('\n').collect();
+    let first = section.heading_line as usize - 1;
+    let end = (section.end_line as usize).min(lines.len());
+    // The first heading line after the entry's own: a nested entry's heading is one of them.
+    let next_heading = headings::parse(doc)
+        .into_iter()
+        .map(|h| h.line)
+        .find(|&line| line > section.heading_line as usize && line <= end);
+    let segment_end = next_heading.map_or(end, |line| line - 1);
+    let last = (first..segment_end)
+        .rev()
+        .find(|&i| !lines[i].trim().is_empty())
+        .unwrap_or(first);
+    let mut fence = crate::util::markdown_fence::FenceState::new();
+    for line in &lines[..=last] {
+        fence.feed(line.trim_end_matches(['\n', '\r']));
+    }
+    if fence.in_fence() {
+        return None;
+    }
+    let mut out = String::with_capacity(doc.len() + block.len() + 2);
+    out.extend(lines[..=last].iter().copied());
+    if !lines[last].ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(block);
+    if lines
+        .get(last + 1)
+        .is_some_and(|line| !line.trim().is_empty())
+    {
+        out.push('\n');
+    }
+    out.extend(lines[last + 1..].iter().copied());
+    Some(out)
+}
+
 /// `doc` with `section` before the first `## Events` or `## Relations` heading, else at the end,
 /// with a blank line between it and the text before it. At the end only the line ends of `doc` go:
 /// its last line keeps its bytes (trailing spaces too), so the step changes no line of `doc` and
@@ -355,8 +416,15 @@ fn insert_section(doc: &str, section: &str) -> String {
 /// entry (D-R13). Returns the new text and one item per entry, in the order of the collection; the
 /// citation items of a recovered section follow its entry's item.
 ///
-/// An entry whose token the text defines is `already_exported` when its fields are in the section,
-/// and `skipped` with the fields it lacks otherwise. A field is in the section when the section's
+/// An entry whose token the text defines is `already_exported` when its fields are in the section.
+/// When it lacks some, the fields the section does not hold go into one `params-entry` block (keys
+/// sorted) inside the section, before the first heading line that follows the entry's own and
+/// else at the end of its first owned run, and the entry is `moved`; lines already there keep
+/// their bytes. The entry is `unrecoverable` when the insertion point is inside a code fence or the
+/// text would not read back with the fields in the section, and `skipped` with the fields it
+/// lacks when the section already holds a `params-entry` opener line (it is not edited).
+/// `entry_high_water_<P>` does not move for a defined entry.
+/// A field is in the section when the section's
 /// `params-entry` block holds the key with an equal value, or when one prose line of the section
 /// (outside its headings and its `**Valid:**` line) holds the key and the value; a value that says
 /// nothing is always in. The section of a recovered entry is a `params-entry` block holding the
@@ -432,12 +500,51 @@ pub fn recover_params_entries(
 
         if let Some(section) = sections.get(token) {
             let missing = missing_fields(entry, section);
-            items.push(if missing.is_empty() {
-                report(Status::AlreadyExported, REASON_ENTRY_DEFINED, detail)
-            } else {
+            if missing.is_empty() {
+                items.push(report(
+                    Status::AlreadyExported,
+                    REASON_ENTRY_DEFINED,
+                    detail,
+                ));
+                continue;
+            }
+            if has_entry_opener(section) {
                 let reason = format!("entry exists; fields not in text: {}", missing.join(", "));
-                report(Status::Skipped, &reason, detail)
-            });
+                items.push(report(Status::Skipped, &reason, detail));
+                continue;
+            }
+            let payload: BTreeMap<&String, &Value> = missing
+                .iter()
+                .filter_map(|key| entry.get_key_value(key))
+                .collect();
+            let json = serde_json::to_string(&payload).expect("a JSON value always serializes");
+            let fence = fence_for(&json);
+            let block = format!("{fence}{ENTRY_INFO}\n{json}\n{fence}\n");
+            let Some(inserted) = insert_fields_block(&doc, token, &block) else {
+                items.push(report(
+                    Status::Unrecoverable,
+                    REASON_FIELDS_UNREADABLE,
+                    detail,
+                ));
+                continue;
+            };
+            let (next, cites) = rewrite(&doc, &inserted);
+            let next_sections = section_texts(&next);
+            let read_back = next_sections
+                .get(token)
+                .is_some_and(|section| missing_fields(entry, section).is_empty());
+            if !read_back {
+                items.push(report(
+                    Status::Unrecoverable,
+                    REASON_FIELDS_UNREADABLE,
+                    detail,
+                ));
+                continue;
+            }
+            doc = next;
+            sections = next_sections;
+            items.push(report(Status::Moved, REASON_FIELDS_RECOVERED, detail));
+            items.extend(cites);
             continue;
         }
 
@@ -693,12 +800,18 @@ mod tests {
         let text = format!("{LEDGER}\n### F-2 — nested\n\nseverity: high\n");
         let row = entries_row(r#"[{"id":"F-1","severity":"high"},{"id":"F-2","severity":"high"}]"#);
         let (out, items) = recover("l.md", &text, &row);
-        assert_eq!(out, text);
+        assert_eq!(
+            out,
+            LEDGER.to_owned()
+                + "\n```params-entry\n{\"severity\":\"high\"}\n```\n\n### F-2 — nested\n\nseverity: high\n",
+            "the block goes between F-1's own lines and F-2's heading"
+        );
         assert_eq!(
             statuses(&items),
-            [Status::Skipped, Status::AlreadyExported],
+            [Status::Moved, Status::AlreadyExported],
             "{items:?}"
         );
+        assert_eq!(items[0].reason, REASON_FIELDS_RECOVERED);
     }
 
     /// A heading with no line under it is the whole section of its token: the entry is defined, and
@@ -723,12 +836,13 @@ mod tests {
         // does not count for F-1.
         let row = entries_row(r#"[{"id":"F-1","severity":"high"}]"#);
         let (out, items) = recover("l.md", &text, &row);
-        assert_eq!(out, text);
-        assert_eq!(statuses(&items), [Status::Skipped]);
+        let block = "\n```params-entry\n{\"severity\":\"high\"}\n```\n";
         assert_eq!(
-            items[0].reason,
-            "entry exists; fields not in text: severity"
+            out,
+            text.replacen("body one\n", &format!("body one\n{block}"), 1)
         );
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert_eq!(items[0].reason, REASON_FIELDS_RECOVERED);
         // The same field, now in the entry's own section, is exported.
         let held = text.replace("body one", "severity: high");
         let (out, items) = recover("l.md", &held, &row);
@@ -739,10 +853,13 @@ mod tests {
         let row = entries_row(
             r#"[{"id":"F-1","zeta":"z1","alpha":3,"empty":"","none":null,"list":[],"id2":"body one"}]"#,
         );
-        let (_, items) = recover("l.md", &text, &row);
-        assert_eq!(
-            items[0].reason,
-            "entry exists; fields not in text: alpha, id2, zeta"
+        let (out, items) = recover("l.md", &text, &row);
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert!(
+            out.contains(
+                "\n```params-entry\n{\"alpha\":3,\"id2\":\"body one\",\"zeta\":\"z1\"}\n```\n"
+            ),
+            "{out}"
         );
     }
 
@@ -927,9 +1044,168 @@ mod tests {
     const FIELD_DOC: &str =
         "---\nentry_prefix: F\n---\n\n# L\n\n## F-1 — x\n\n**Valid:** dated 2026-01-01\n\nprose\n";
 
+    /// The fields of `entry` that the section of F-1 in `doc` lacks.
     fn field_reasons(doc: &str, entry: &str) -> Vec<String> {
         let entry: Value = serde_json::from_str(entry).expect("entry json");
-        missing_fields(entry.as_object().expect("entry object"), doc)
+        let sections = section_texts(doc);
+        let section = sections.get("F-1").expect("doc defines F-1");
+        missing_fields(entry.as_object().expect("entry object"), section)
+    }
+
+    /// The block of a fields entry whose JSON is `json`, as a fence of three backticks.
+    fn block_of(json: &str) -> String {
+        format!("```params-entry\n{json}\n```\n")
+    }
+
+    #[test]
+    fn a_defined_entry_gets_its_missing_fields_in_a_block() {
+        let row = entries_row(r#"[{"id":"F-1","next":"ship it","severity":"high"}]"#);
+        let (out, items) = recover("l.md", LEDGER, &row);
+        let block = block_of(r#"{"next":"ship it","severity":"high"}"#);
+        assert_eq!(out, format!("{LEDGER}\n{block}"));
+        assert_eq!(out.replacen(&format!("\n{block}"), "", 1), LEDGER);
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert_eq!(items[0].reason, REASON_FIELDS_RECOVERED);
+        assert_eq!(items[0].detail.as_deref(), Some("F-1"));
+        assert!(section_texts(&out)["F-1"].contains(&block), "{out}");
+    }
+
+    #[test]
+    fn only_the_missing_fields_go_into_the_block() {
+        let text = LEDGER.replace("body one", "severity: high");
+        let row = entries_row(r#"[{"id":"F-1","next":"x","severity":"high"}]"#);
+        let (out, items) = recover("l.md", &text, &row);
+        let block = block_of(r#"{"next":"x"}"#);
+        assert_eq!(out, format!("{text}\n{block}"));
+        assert_eq!(statuses(&items), [Status::Moved]);
+    }
+
+    #[test]
+    fn a_second_recovery_adds_nothing() {
+        let row = entries_row(r#"[{"id":"F-1","next":"ship it","severity":"high"}]"#);
+        let (once, _) = recover("l.md", LEDGER, &row);
+        let (twice, items) = recover("l.md", &once, &row);
+        assert_eq!(twice, once);
+        assert_eq!(statuses(&items), [Status::AlreadyExported]);
+    }
+
+    #[test]
+    fn a_section_with_a_params_entry_opener_is_left_alone() {
+        let row = entries_row(r#"[{"id":"F-1","b":2}]"#);
+        for opener in ["{\"a\":1}", "{not json"] {
+            let text = format!("{LEDGER}\n{}", block_of(opener));
+            let (out, items) = recover("l.md", &text, &row);
+            assert_eq!(out, text, "{opener}");
+            assert_eq!(statuses(&items), [Status::Skipped], "{opener}");
+            assert_eq!(items[0].reason, "entry exists; fields not in text: b");
+        }
+    }
+
+    #[test]
+    fn the_block_goes_before_a_nested_child_entry() {
+        let text = "## F-1 — p\n### F-2 — c\nchild\n";
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(
+            out,
+            "## F-1 — p\n\n```params-entry\n{\"next\":\"x\"}\n```\n\n### F-2 — c\nchild\n"
+        );
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert_eq!(defined(&out), ["F-1", "F-2"]);
+        // The tracker splitter puts the block (lines 2-5) and its blank line in F-1's record.
+        use crate::librarian::tracker_migration::records::{split_source, SourceKind};
+        let split = split_source(&out, &SourceKind::File, &[]);
+        let lines_of = |token: &str| {
+            split
+                .records
+                .iter()
+                .find(|r| r.token.as_deref() == Some(token))
+                .map(|r| r.lines.clone())
+                .unwrap_or_else(|| panic!("no record for {token}: {split:?}"))
+        };
+        let f1 = lines_of("F-1");
+        assert!((2..=6).all(|line| f1.contains(&line)), "{f1:?}");
+        assert!(!lines_of("F-2").contains(&5), "{:?}", lines_of("F-2"));
+    }
+
+    #[test]
+    fn the_block_goes_before_a_non_entry_heading_inside_the_entry() {
+        let text = "## F-1 — p\nprose\n### Notes\nmore\n";
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (out, _) = recover("l.md", text, &row);
+        assert_eq!(
+            out,
+            "## F-1 — p\nprose\n\n```params-entry\n{\"next\":\"x\"}\n```\n\n### Notes\nmore\n"
+        );
+    }
+
+    #[test]
+    fn the_last_section_without_a_trailing_newline_keeps_its_bytes() {
+        let text = "## F-1 — p\nprose  ";
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(
+            out,
+            "## F-1 — p\nprose  \n\n```params-entry\n{\"next\":\"x\"}\n```\n"
+        );
+        assert_eq!(statuses(&items), [Status::Moved]);
+    }
+
+    #[test]
+    fn a_field_with_backticks_gets_a_longer_fence_in_a_defined_section() {
+        let row = entries_row(r#"[{"id":"F-1","note":"a ``` b"}]"#);
+        let (out, items) = recover("l.md", LEDGER, &row);
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert!(
+            out.ends_with("\n````params-entry\n{\"note\":\"a ``` b\"}\n````\n"),
+            "{out}"
+        );
+        let (again, items) = recover("l.md", &out, &row);
+        assert_eq!(again, out);
+        assert_eq!(statuses(&items), [Status::AlreadyExported]);
+    }
+
+    #[test]
+    fn a_token_defined_twice_gets_one_block() {
+        let text = "## F-1 — a\none\n\n## F-1 — b\ntwo\n";
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(
+            out,
+            "## F-1 — a\none\n\n```params-entry\n{\"next\":\"x\"}\n```\n\n## F-1 — b\ntwo\n"
+        );
+        assert_eq!(out.matches("params-entry").count(), 1);
+        assert_eq!(statuses(&items), [Status::Moved]);
+    }
+
+    #[test]
+    fn an_insertion_point_inside_an_unclosed_fence_writes_nothing() {
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let text = format!("{LEDGER}\n```\nunclosed\n");
+        let (out, items) = recover("l.md", &text, &row);
+        assert_eq!(out, text, "the text is not touched");
+        assert_eq!(statuses(&items), [Status::Unrecoverable]);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+        let (again, items) = recover("l.md", &out, &row);
+        assert_eq!(again, out);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+    }
+
+    #[test]
+    fn the_mark_does_not_move_for_a_defined_entry() {
+        let text =
+            "---\nentry_prefix: F\nentry_high_water_F: 1\n---\n\n# L\n\n## F-5 — five\n\nbody\n";
+        let row = entries_row(r#"[{"id":"F-5","next":"x"}]"#);
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(statuses(&items), [Status::Moved]);
+        assert_eq!(frontmatter_mark(&out, "F"), Some(1), "{out}");
+    }
+
+    #[test]
+    fn a_longer_value_holds_a_shorter_one_for_an_exact_case_key() {
+        // The exact-case rule is a substring rule: `highest` holds `high`.
+        let section = "## F-1 — t\n\nseverity: highest\n";
+        assert!(field_reasons(section, r#"{"id":"F-1","severity":"high"}"#).is_empty());
     }
 
     #[test]
