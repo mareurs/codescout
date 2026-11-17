@@ -2190,6 +2190,15 @@ mod tests {
             "Every method except `find_iter` returns the tool's JSON unchanged",
             "`find_iter` yields the items",
             "A script runs with your full rights",
+            // The first run installs what the committed manifest declares.
+            "installs the packages its committed manifest declares",
+            "read `.codescout/py/requirements.txt` first",
+            // A setup outlives the default `run_command` timeout.
+            "give it a `timeout_secs`",
+            "a killed setup restarts from nothing",
+            "Outside `run_command`, call `codescout` by absolute path unless it is on PATH",
+            "It reads every page before it yields, so a loop may update rows",
+            "Pass no `workspace`",
         ] {
             assert!(
                 body.contains(required),

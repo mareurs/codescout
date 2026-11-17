@@ -16,9 +16,11 @@ print("open bugs on cache:", len(hits), *(d["id"] for d in hits))
 ```
 
 - Every method except `find_iter` returns the tool's JSON unchanged, `hints` included; `find_iter` yields the items. An item has `id`, `kind`, `status`, `title`, `abs_path`, `updated_at`.
-- `doc.find_iter(**filters)` pages through every row. It refuses `semantic`, `query` and `q`: ranked chunks do not page, so call `doc.find` once with a `limit`.
-- A failed call raises `CodescoutError` with `error` and `hint`.
+- `doc.find_iter(**filters)` pages through every row. It reads every page before it yields, so a loop may update rows. It refuses `semantic`, `query` and `q`: ranked chunks do not page, so call `doc.find` once with a `limit`.
+- A failed call raises `CodescoutError` with `error` and `hint`. Pass no `workspace`: a script works on its own project.
 - Exit code 70 marks a runner failure (setup, spawn) and 2 a bad command line; any other code is the script's own. Stderr lines starting `codescout py:` come from the runner: progress, or the reason for a 70 or a 2.
 - `help(doc)` lists the `doc` methods. `codescout call doc --schema` prints the `doc` input schema.
+
+The first run in a checkout installs the packages its committed manifest declares: in a checkout you do not trust, read `.codescout/py/requirements.txt` first. A first run or an `add` can pass the 30 s default of `run_command`, so give it a `timeout_secs`; a killed setup restarts from nothing. Outside `run_command`, call `codescout` by absolute path unless it is on PATH.
 
 A script runs with your full rights: it reads and writes any file you can, runs commands and uses the network.
