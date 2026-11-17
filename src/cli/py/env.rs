@@ -561,6 +561,23 @@ mod tests {
         fs::write(&env.manifest, text).unwrap();
     }
 
+    /// A path that reaches `real` through a symlinked parent (`<holder>/via`), where the platform
+    /// has symlinks without privilege; `real` itself elsewhere. A `resolve` that handed back its
+    /// start unnormalised would return the link's spelling and fail the tests that use this.
+    fn reach_through_link(holder: &Path, real: &Path) -> PathBuf {
+        #[cfg(unix)]
+        {
+            let via = holder.join("via");
+            std::os::unix::fs::symlink(real, &via).unwrap();
+            via
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = holder;
+            real.to_path_buf()
+        }
+    }
+
     /// A manifest line that fails in pip with no network: a local path that does not exist.
     const OFFLINE_FAILING_LINE: &str = "./no-such-dir-zz";
 
@@ -858,7 +875,11 @@ mod tests {
     #[test]
     fn the_root_is_the_write_lock_root() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
+        // `resolve` returns canonical paths (verbatim `\\?\` and long names on Windows, resolved
+        // links on macOS), so the expected paths are canonical too, and the start reaches the
+        // tree through a link where the platform has them.
+        let tmp_c = fs::canonicalize(tmp.path()).unwrap();
+        let repo = tmp_c.join("repo");
         fs::create_dir_all(repo.join(".git")).unwrap();
         let app = repo.join("packages/app");
         fs::create_dir_all(app.join(".codescout")).unwrap();
@@ -871,8 +892,10 @@ mod tests {
         fs::create_dir_all(&deep).unwrap();
         let bare = repo.join("docs");
         fs::create_dir_all(&bare).unwrap();
+        let link_holder = tempfile::tempdir().unwrap();
+        let via = reach_through_link(link_holder.path(), &tmp_c);
 
-        let from_deep = PyEnv::resolve(&deep);
+        let from_deep = PyEnv::resolve(&via.join("repo/packages/app/src/deep"));
         assert_eq!(from_deep.root, lock_root_for(&deep, &repo));
         assert_eq!(from_deep.root, app, "the nearest project.toml");
         assert_eq!(from_deep.container, app.join(".codescout/venv"));
@@ -884,20 +907,26 @@ mod tests {
             app.join(".codescout/py/requirements.txt")
         );
 
-        let from_bare = PyEnv::resolve(&bare);
+        let from_bare = PyEnv::resolve(&via.join("repo/docs"));
         assert_eq!(from_bare.root, repo, "no project.toml: the git root");
     }
 
     #[test]
     fn a_start_outside_git_is_its_own_root() {
         let tmp = tempfile::tempdir().unwrap();
-        if lookup_git_root(tmp.path()).is_some() {
+        // The root is the canonical spelling of the start (see `the_root_is_the_write_lock_root`).
+        let tmp_c = fs::canonicalize(tmp.path()).unwrap();
+        if lookup_git_root(&tmp_c).is_some() {
             // The machine's temp directory sits inside a repository; nothing to assert here.
             eprintln!("skipped: the temp directory is inside a git repository");
             return;
         }
-        let env = PyEnv::resolve(tmp.path());
-        assert_eq!(env.root, tmp.path());
+        let link_holder = tempfile::tempdir().unwrap();
+        let via = reach_through_link(link_holder.path(), &tmp_c);
+
+        let env = PyEnv::resolve(&via);
+
+        assert_eq!(env.root, tmp_c);
     }
 
     #[test]
