@@ -738,8 +738,10 @@ fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-// A repository that commits `.codescout/venv/env/bin/python` and a stamp anyone can compute must
-// not get its interpreter run, by a script or by `status`.
+// A repository that commits `.codescout/venv/` (an interpreter, the helper module and a stamp
+// anyone can compute) must not get its interpreter run, by a script or by `status`. The user has
+// a stamp key already (an earlier setup made it) and the helper module is there, so the stamp is
+// the only guard that can refuse this layout.
 // mutation: accept the public v1 stamp again; or let `status` start an interpreter that is not
 // current.
 #[cfg(unix)]
@@ -747,6 +749,10 @@ fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
 fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
     use std::os::unix::fs::PermissionsExt;
     let fx = fixture();
+    let first = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", stderr_of(&first));
+    std::fs::remove_dir_all(fx.root.join(".codescout/venv")).unwrap();
+    // The layout as a clone of the repository brings it.
     let marker = fx.root.join("MARKER");
     let bin = fx.root.join(".codescout/venv/env/bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -761,6 +767,8 @@ fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
     .unwrap();
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
     let module = include_str!("../src/cli/py/codescout.py");
+    std::fs::create_dir_all(fx.root.join(".codescout/venv/lib")).unwrap();
+    std::fs::write(fx.root.join(".codescout/venv/lib/codescout.py"), module).unwrap();
     std::fs::write(
         fx.root.join(".codescout/venv/stamp"),
         public_v1_stamp(b"", module),
@@ -785,6 +793,37 @@ fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
         "1\n",
         "the rebuilt environment ran the script"
     );
+}
+
+// The same layout on a machine where `codescout py` never ran: no key exists, so nothing is
+// current and the first run builds.
+#[cfg(unix)]
+#[test]
+fn a_committed_interpreter_on_a_machine_with_no_key_is_rebuilt_not_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let marker = fx.root.join("MARKER");
+    let bin = fx.root.join(".codescout/venv/env/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = bin.join("python");
+    std::fs::write(
+        &python,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let module = include_str!("../src/cli/py/codescout.py");
+    std::fs::write(
+        fx.root.join(".codescout/venv/stamp"),
+        public_v1_stamp(b"", module),
+    )
+    .unwrap();
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    assert!(!marker.exists(), "the committed interpreter ran");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "1\n");
 }
 
 /// Runs `git` in `dir` with an identity and no global, system or hook configuration.

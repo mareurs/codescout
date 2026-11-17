@@ -1043,6 +1043,28 @@ mod tests {
         );
     }
 
+    // Every other guard admits this layout (interpreter, helper module, a stamp that matches a
+    // key): only the missing key can refuse it. The all-zero key is the `Default` a fallback
+    // would reach for.
+    // mutation: use a default key when none can be loaded.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn no_key_means_not_current_even_for_a_stamp_made_with_the_default_key() {
+        let installer = pip_installer();
+        let (_tmp, mut env) = project();
+        sync(&env, &installer).unwrap();
+        fs::write(
+            &env.stamp,
+            expected_stamp(&[0u8; KEY_LEN], b"", MODULE_TEXT),
+        )
+        .unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        env.key_dir = Some(empty.path().join("py-stamp"));
+
+        assert!(!is_current(&env), "no key vouches for nothing");
+    }
+
     // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
