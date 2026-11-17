@@ -9,7 +9,7 @@ Albert's batch `albert-feedback-2026-11-part1` (zip `~/Downloads/albert-feedback
 ### codescout, shared checkout, branch `experiments`
 - `7440c020f` A-002 fix (index-status note covers the incremental build; gate was green); `72095c62a` archive of that issue (patch-id `ac3bd64058a2`).
 - `a66ee6aec` the albert-feedback ledger. `2c807e2fa` bug: the prepare-commit-msg shell suite is red since `41bfc5311` and no lane I found runs it (status open, decision needed).
-- UNCOMMITTED in the shared checkout (mine, commit by exact name): `docs/issues/2026-09-25-mcp-reconnect-can-leave-the-replaced-server-connected.md` (new Evidence subsection, 2.1.325 data point), ledger entries `2026-11-17-session-bridge-text-leaves-the-receiver-the-backup-s.md` (Filed: line) and `2026-11-17-mcp-reconnect-left-the-replaced-server-running-still.md` (pointer line), and this memory file.
+- DONE `a881108e8`: the docs below were committed (issue `2026-09-25-mcp-reconnect-...` Evidence subsection with the 2.1.325 data point, the two ledger entries' pointer lines, and this memory). Step 4 of "On resume" is therefore already done; this memory file itself may carry a later one-line edit.
 ### codescout worktree `.worktrees/sbg-trailer-20261117`, branch `feat/session-bridge-core-trailer` from `ed25461dd`: ALL UNCOMMITTED
 - NEW: `scripts/session-bridge-git-hooks/{prepare-commit-msg,session-bridge-lib.sh,SOURCE,MANIFEST.sha256}` (SOURCE = `claude-plugins:257309c`), `scripts/sync-session-bridge-hooks.sh`, `tests/session-bridge-vendored-core.sh` (24 assertions, passes), `tests/session_bridge_vendored_core_script.rs` (cargo wrapper so the gate runs it).
 - CHANGED: `scripts/prepare-commit-msg-session-id.sh` is now an adapter: resolves identity with `publish_identity`, passes it to the core through `SESSION_BRIDGE_IDENTITY_CMD`, degrades OPEN and loud when the core is missing, keeps the codescout-only tail (bare co-author warning, `CODESCOUT_INDEX_ACK` stamping).
@@ -25,7 +25,7 @@ Albert's batch `albert-feedback-2026-11-part1` (zip `~/Downloads/albert-feedback
 1. Read the gate result: `tail -40 @bg_00000021` (the handle may be gone after a server restart; then read the record JSON above, and if the job is lost, re-run `./scripts/gate.sh` with cwd `.worktrees/sbg-trailer-20261117`, in the background, then end the turn and wait for the wake).
 2. If green: in the worktree stage by EXACT file names (the 9 paths listed above), `git diff --cached --name-only`, then `git commit -m ... -- <paths>`; then merge into `experiments` following `docs/RELEASE.md` § Git Workflow (read it first; do not guess the branch policy). Then delete the worktree and branch.
 3. If red: read which lane; a stored-count or ledger gate may want the new test counted. Do not touch the shared checkout's live hook until the gate is green.
-4. Commit the uncommitted docs in the shared checkout by exact name (see State), with `git commit -m ... -- <paths>`.
+4. (Done in `a881108e8`.) Commit any later edit to this memory file by exact name.
 
 ## Remaining (in order, after the above)
 1. Decide the bug `2c807e2fa`: an amend of an acked commit warns about a bare `Co-Authored-Session-Id` token that the hook wrote itself. Either the hook stops warning for its own tokens, or the shell suite is stale. Then wire the shell suite into a lane (a Rust wrapper like `tests/worktree_remove_script.rs` is the pattern); check `tests/pre-push-foreign-session-guard.sh` and `tests/hooks-discrimination.sh` for the same gap.
