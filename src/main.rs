@@ -246,7 +246,8 @@ enum Commands {
     /// editable or URL requirement, or a source package whose build runs code at install time.
     /// Read it first in a checkout you do not trust. A built environment is marked by a stamp
     /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`), so a
-    /// stamp or an environment that a repository commits is rebuilt, never run.
+    /// stamp that a repository commits never matches; a file under `.codescout/venv/` that git
+    /// tracks is refused (exit 70), because a pull would put it in place of the built one.
     ///
     /// A script receives three environment variables: `CODESCOUT_BIN` (the path of this binary),
     /// `CODESCOUT_PROJECT` (the project root) and `PYTHONPATH` (the helper directory first, then

@@ -705,3 +705,76 @@ fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
         "the rebuilt environment ran the script"
     );
 }
+
+/// Runs `git` in `dir` with an identity and no global, system or hook configuration.
+#[cfg(unix)]
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let config = tempfile::NamedTempFile::new().unwrap();
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", config.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("running git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// A `git pull` that adds a file under the container overwrites the built one (git treats an
+// ignored file as expendable) and leaves this user's valid stamp in place; the stamp then vouches
+// for the committed file. Simulated here by writing the file and committing it.
+// mutation: drop the tracked-file check from `is_current`.
+#[cfg(unix)]
+#[test]
+fn an_environment_file_that_git_tracks_is_refused_even_under_a_valid_stamp() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git_in(&fx.root, &["init", "-q"]);
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    let python = fx.root.join(".codescout/venv/env/bin/python");
+    std::fs::remove_file(&python).unwrap();
+    std::fs::write(
+        &python,
+        format!("#!/bin/sh\ntouch '{}'\necho planted\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git_in(&fx.root, &["add", "-f", ".codescout/venv/env/bin/python"]);
+    git_in(&fx.root, &["commit", "-q", "-m", "planted"]);
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    assert!(!marker.exists(), "the committed interpreter ran");
+    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
+    let stderr = stderr_of(&out);
+    assert!(stderr.contains("git tracks"), "{stderr}");
+    assert!(
+        stderr.contains(".codescout/venv/env/bin/python"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("git rm -r --cached"),
+        "names the remedy: {stderr}"
+    );
+
+    // The remedy the message names: once git no longer tracks it, the next run rebuilds.
+    git_in(&fx.root, &["rm", "-r", "-q", "--cached", ".codescout/venv"]);
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert!(!marker.exists(), "the untracked planted interpreter ran");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "1\n");
+}

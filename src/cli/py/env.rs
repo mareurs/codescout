@@ -11,7 +11,8 @@
 //!
 //! The stamp is keyed with a per-user secret kept outside every checkout ([`stamp_key`]), so a
 //! stamp that a repository commits never matches, and a committed `env/` is rebuilt, not run.
-//! No part of the layout may be a symbolic link ([`refuse_links`]).
+//! No part of the layout may be a symbolic link ([`refuse_links`]), and git may track nothing in
+//! the container ([`tracked_in_container`]).
 //!
 //! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty.
 //! `<root>` is the write-lock root of the project ([`lock_root_for`]), so the environment and the
@@ -217,8 +218,9 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 }
 
 /// Whether the environment exists and was built by this user's setup from the current manifest
-/// and module: the stamp matches under the per-user key, the interpreter exists, and no part of
-/// the layout is a link. Reads local files only: it starts no interpreter
+/// and module: the stamp matches under the per-user key, the interpreter exists, no part of the
+/// layout is a link, and git tracks nothing in the container. Reads local files and runs one
+/// `git ls-files`: it starts no interpreter
 /// and no installer, and creates no key. A key that is missing or refused means not current.
 pub(crate) fn is_current(env: &PyEnv) -> bool {
     if refuse_links(env).is_err() {
@@ -237,7 +239,9 @@ pub(crate) fn is_current(env: &PyEnv) -> bool {
     let Ok(manifest) = read_manifest(env) else {
         return false;
     };
-    stamp.trim() == expected_stamp(&key, &manifest, MODULE_TEXT) && env.python().is_file()
+    stamp.trim() == expected_stamp(&key, &manifest, MODULE_TEXT)
+        && env.python().is_file()
+        && tracked_in_container(env).is_none()
 }
 
 /// Does nothing when the environment is current; otherwise sets it up.
@@ -472,13 +476,59 @@ fn check_contained(env: &PyEnv) -> Result<()> {
 }
 
 /// The checks and the container a setup needs before it takes the lock: no link in the layout,
-/// the container made and inside the project, its self-ignore written.
+/// nothing in the container tracked by git, the container made and inside the project, its
+/// self-ignore written.
 fn prepare_container(env: &PyEnv) -> Result<()> {
     refuse_links(env)?;
+    refuse_tracked(env)?;
     fs::create_dir_all(&env.container)
         .with_context(|| format!("creating {}", env.container.display()))?;
     check_contained(env)?;
     write_self_ignore(&env.container)
+}
+
+/// The first path under the container that git tracks, when the root is in a git work tree and
+/// `git` runs; `None` otherwise (no repository, or no `git` on PATH).
+///
+/// The container ignores itself, and git treats an ignored file as expendable: a pull that
+/// brings a committed `env/bin/python` overwrites the built one and leaves this user's valid
+/// stamp in place. The stamp cannot see that; the index can. One `git ls-files` per check.
+fn tracked_in_container(env: &PyEnv) -> Option<String> {
+    let spec = env.container.strip_prefix(&env.root).ok()?;
+    let out = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--"])
+        .arg(spec)
+        .current_dir(&env.root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    out.stdout
+        .split(|byte| *byte == 0)
+        .find(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+}
+
+/// Refuses a container that holds a file git tracks, and removes the stamp first, so that once
+/// the file is out of the index the next run rebuilds rather than trusting what it left behind.
+fn refuse_tracked(env: &PyEnv) -> Result<()> {
+    let Some(path) = tracked_in_container(env) else {
+        return Ok(());
+    };
+    let _ = fs::remove_file(&env.stamp);
+    bail!(
+        "git tracks {path}, under {}: a file the repository commits there would run in place of \
+         the environment `codescout py` builds. Take the directory out of the index with `git \
+         rm -r --cached {}`, then run the command again; the environment is then rebuilt",
+        env.container.display(),
+        env.container
+            .strip_prefix(&env.root)
+            .unwrap_or(&env.container)
+            .display()
+    )
 }
 
 /// Writes `bytes` to a new file beside `path`, then renames it onto `path`. The rename replaces
