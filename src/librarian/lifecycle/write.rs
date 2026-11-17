@@ -54,6 +54,8 @@ pub enum WriteProblem {
     ClosedMismatch { terminal: bool },
     #[error("status {0:?} cannot be written to the entry log; use a status word without \"->\" and without leading or trailing whitespace")]
     StatusNotLoggable(String),
+    #[error("the entry's own status {0:?} cannot be written to the entry log; edit the entry file by hand to a status word without \"->\" and without leading or trailing whitespace, then update it")]
+    StoredStatusNotLoggable(String),
     #[error("the update changes nothing; pass at least one of status, revisit_by, title, tags, valid or fields")]
     EmptyUpdate,
     #[error("entry_kind is fixed: an update cannot change it; remove entry_kind from the update")]
@@ -211,7 +213,7 @@ pub(crate) fn set_date(fm: &mut Frontmatter, key: &str, date: Option<NaiveDate>)
 /// terminal and has one, else `today`. A blocked or deferred target takes the call's `revisit_by`
 /// over the stored one; an open or terminal target drops the stored one and refuses a passed one.
 /// A blocked or deferred target whose date (passed or stored) is before `today` is refused with
-/// `RevisitPast`; `today` itself is allowed.
+/// `RevisitPast`; `today` itself is allowed. A log item is appended (see `apply_status`).
 /// The result is re-read.
 pub fn change_status(
     doc: &str,
@@ -269,12 +271,12 @@ fn apply_status(
             },
             ..item
         };
-        let culprit = if new_alone.render().is_some() {
-            meta.status.clone()
+        let problem = if new_alone.render().is_some() {
+            WriteProblem::StoredStatusNotLoggable(meta.status.clone())
         } else {
-            new_status.to_string()
+            WriteProblem::StatusNotLoggable(new_status.to_string())
         };
-        return Err(vec![WriteProblem::StatusNotLoggable(culprit)]);
+        return Err(vec![problem]);
     };
     if !class.needs_revisit() && revisit_by.is_some() {
         return Err(vec![WriteProblem::RevisitNotNeeded(new_status.to_string())]);
@@ -309,14 +311,17 @@ fn apply_status(
     Ok(())
 }
 
-/// Append `line` to the `log` list of `fm`, creating the list when absent. A line equal to the
-/// last one is not appended. The caller has read the frontmatter as an entry, so an existing
-/// `log` is a list of strings.
+/// Append `line` to the `log` list of `fm`, creating the list when absent or null. A line equal
+/// to the last one is not appended. The caller has read the frontmatter as an entry, so an
+/// existing `log` is a list of strings or null.
 fn append_log(fm: &mut Frontmatter, line: String) {
     let slot = fm
         .extra
         .entry(KEY_LOG.to_string())
         .or_insert_with(|| Value::Array(Vec::new()));
+    if slot.is_null() {
+        *slot = Value::Array(Vec::new());
+    }
     if let Value::Array(items) = slot {
         if items.last().and_then(Value::as_str) != Some(line.as_str()) {
             items.push(Value::String(line));
@@ -426,7 +431,9 @@ pub struct UpdateSpec<'a> {
 /// together.
 /// `entry_kind` is fixed: setting it is `KindFixed`, and a document whose own kind the schema
 /// does not declare is `KindNotRepairable`, which names that kind. A document that does not parse as an entry is `Invalid`; neither is
-/// repairable here. An empty spec is `EmptyUpdate`.
+/// repairable here. An empty spec is `EmptyUpdate`. When the update writes the status, a log item
+/// is appended as `change_status` does, in the name of `actor`; no other part of the update
+/// appends one.
 pub fn update_entry(
     doc: &str,
     schema: &CollectionSchema,
