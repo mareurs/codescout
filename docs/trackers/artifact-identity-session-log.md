@@ -10,7 +10,7 @@ entry_prefix:
 - F
 - W
 entry_high_water_F: 39
-entry_high_water_W: 15
+entry_high_water_W: 16
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
 
@@ -159,6 +159,7 @@ entry_high_water_W: 15
 | W-13 | 2026-11-14 | high | independent review of a plan: test the riskiest claim with a scratch experiment and each rule against the real file list | an immutable open that reads stale data without the side-file refusal; renames of `include_str!` targets and harness-named files | validated |
 | W-14 | 2026-11-16 | high | land a branch on a shared checkout by building the merge in a scratch worktree, gating that commit, then `--ff-only` | a merge commit that carries another session's six staged files | validated |
 | W-15 | 2026-11-17 | high | Opus plan review run beside the first independent tasks | a torn read of a stored history that a peer could make persistent; a CLI flip against the plan's own rule; eight SQL-versus-evaluator filter differences; a shallow-clone `created_at` that is false; every git project losing `get` and `find` | validated |
+| W-16 | 2026-11-17 | high | phase-time the real corpus before planning a performance change | a seeding-only plan that leaves a worktree created behind its seed at 18 s and the 16 s walk in every first read | validated |
 
 ---
 
@@ -1486,6 +1487,16 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 **Counterfactual:** without it, Task 1 would have shipped a history cache that can persist wrong rows (found only by a later reviewer, after Tasks 3 to 6 built on it), the CLI flip would have changed the goal hook's `find`-then-`get` round trip in E4a, and the filter differences would have shown up as agents getting different `find` answers on the derived path than before, with no test to say which differences were intended.
 
 **Cost:** one Opus review (about 300k tokens), run in parallel with Task 1's first implementation, so no wall-clock was added; the plan text was amended in one commit and Task 1 got one fix round.
+
+## W-16 — Phase timings on the real corpus before planning the refresh redesigned E4b-1
+
+**Valid:** dated 2026-11-17
+
+**Observed:** Before writing the E4b-1 plan, the controller added phase timers to `rebuild_from` in a detached scratch worktree (never committed) and ran E4a's `measure_refresh_timings` in release on a `/dev/shm` clone, extended with seeded and unseeded linked worktrees. The steady refresh (1.8 to 2.0 s) was 60 to 65 % the delete and reinsert of 48,461 chunk rows (40.5 MB), not the parse; only 61 of 4,952 edges depend on the key index; every cold case (first build, unseeded worktree, worktree behind its seed) was 85 % the single-threaded history walk (16.3 s over 8237 first-parent commits).
+
+**Counterfactual:** The E4a state doc's E4b gate read "seed a new worktree's derived.db from the main checkout's ... and make a refresh proportional". A plan built on that text alone ships seeding as the worktree fix, but the measured case (g), a worktree created at `HEAD~1` and seeded, still costs 18.1 s, because a seed's history at a descendant commit is not reusable. It also leaves the 16 s walk inside every first read. The measurement added Task 1 (parallel walk) and shaped Tasks 4 and 5 (rewrite the changed documents' rows; re-resolve only the index-dependent rows), with thresholds fixed from the data (E4b1-R12).
+
+**Rule:** Before planning a performance change, time the phases on the real corpus and count the rows; plan from the dominant phase, not from the gate's wording.
 
 ## Template for new entries
 
