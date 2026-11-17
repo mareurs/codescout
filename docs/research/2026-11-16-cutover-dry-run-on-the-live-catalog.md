@@ -88,6 +88,29 @@ The operator asked whether the frozen facts are lost or already in the files. Th
 
 **Limits.** One pair of runs, one `HEAD`, one snapshot from 2026-11-16. The switch removes every code-mention freeze, including the real readers (`scripts/measure/judge.py:270`, `.codescout/requirements.toml:20`), so the gains above are an upper bound.
 
+## Missing fields, measured 2026-11-17
+
+The question: the cutover reports 382 params entries as "entry exists; fields not in text". Are those fields lost, or does the file hold them in a shape the check does not count?
+
+**Method.** A read-only Python probe (`.superpowers/sdd/2026-11-16-cutover-dry-run/missing_fields_probe.py`) read the params rows from the same snapshot and the tracker files at `HEAD`. It re-applied the cutover's rule (`missing_fields` and `line_says` in `src/librarian/cutover/entries.rs`: the `params-entry` block, or one prose line, not a heading or `**Valid:**` line, that holds the key name case-sensitively and the value). It found the same 382 entries in 17 trackers, which cross-checks the replica. Then it classified each strictly missing field by looser rules, in this order: the value is in the entry's own section in any shape (heading included, case and `*`, `_`, backticks ignored, the first 60 characters of a long string); the value is in an Index table row that holds the entry's id; the value is elsewhere in the file; the value is absent. The 17 trackers are byte-identical at `76ee35810` and `20f561b28`. Output: `missing-fields-76ee35810.txt` beside the probe.
+
+| Class | Fields |
+|---|---|
+| In an Index row of the entry | 926 |
+| In the entry's own section, in another shape | 838 |
+| Elsewhere in the file | 111 |
+| Absent from the file | **524** |
+| Total strictly missing | 2399 |
+
+**Findings.**
+
+- 1875 of 2399 strictly missing fields (78%) are in the file in another shape. The strict rule is the cause: `**Status:** open` does not hold the key `status` (case), and a title lives in the heading, which the rule skips. Short fields such as `status` (2 of 246 absent), `date` (1 of 108), `phase`, `author`, `priority` and `severity` (0 absent) are safe.
+- 524 fields are absent from the file. They are mostly long free-text fields that only the params held: `next` (56 of 56, all in `open-issue-work-queue.md`), `evidence` (37 of 41), `notes` (34 of 37), `detail` (30 of 30), `title` (42 of 155), `task` (34 of 118), `summary` (27 of 70), `prediction` (22 of 47), `move` (21 of 47), `prompt_gap` (20 of 27), `eval_gate`, `note`, `home`, `sites` (all absent).
+- By tracker, the most absent fields are in `prompt-hamsa-audit-log.md` (115), `provenance-subsystem.md` (77), `open-issue-work-queue.md` (67), `tool-usage-patterns.md` (55), `claim-decay.md` (45) and `structural-debt-refactor.md` (44). `review-catches.md` (0 of 581) and `fable-tuning-findings.md` (0 of 90) lose nothing.
+- A sample of 40 absent fields is in the output file. They are real content, for example the `next` field of BL-7 ("DONE 2026-08-16 in fe7732e2. The bug's title was wrong ...").
+
+**Limits.** The loose rule matches a prefix of 60 normalised characters, so a field reworded in the text counts as absent, and a short value that occurs by chance counts as present. "Elsewhere in the file" (111) does not prove the text belongs to that entry. One snapshot, one `HEAD`.
+
 ## Related
 
 Session log `abff63149e3c24e8` (F-14, F-31), E2 state doc `82be9a55b2fe0746`, the manual page `docs/manual/src/concepts/artifact-cutover.md`, open bugs `4f4b90618909a5e2` and `056847ab0ed7d3e9` (Plan D residuals).
