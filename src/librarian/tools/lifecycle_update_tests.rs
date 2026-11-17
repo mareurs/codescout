@@ -879,3 +879,140 @@ async fn a_malformed_log_is_named_in_the_update_refusal() {
     assert!(text.contains("`log` is not a list"), "{text}");
     assert_eq!(read(tmp.path(), ENTRY), broken);
 }
+
+async fn event(ctx: &ToolContext, id: &str, kind: &str, payload: Value) -> anyhow::Result<Value> {
+    super::event_create::call(
+        ctx,
+        json!({"artifact_id": id, "kind": kind, "payload": payload}),
+    )
+    .await
+}
+
+const PLAIN: &str = "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n";
+const PLAIN_REL: &str = "docs/notes/plain.md";
+
+/// An entry that `doc(update)` has moved to `waiting`, so its log holds one item.
+async fn waiting_entry(ctx: &ToolContext, root: &Path) -> (String, String) {
+    let id = seed(ctx, root, ENTRY, &open_entry(), "entry", "open");
+    update(
+        ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = read(root, ENTRY);
+    assert_eq!(log_lines(&before).len(), 1, "{before}");
+    (id, before)
+}
+
+fn assert_entry_status_refusal(text: &str) {
+    assert!(text.contains("doc(action=\"update\")"), "{text}");
+    assert!(text.contains("also records it in the entry log"), "{text}");
+    assert_one_remedy(text);
+}
+
+#[tokio::test]
+async fn a_status_change_event_on_an_entry_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let (id, before) = waiting_entry(&ctx, tmp.path()).await;
+    let err = event(&ctx, &id, "status_change", json!({"to": "done"}))
+        .await
+        .unwrap_err();
+    assert_entry_status_refusal(&format!("{err:#}"));
+    let after = read(tmp.path(), ENTRY);
+    assert_eq!(after, before, "byte-identical");
+    assert_eq!(log_lines(&after), log_lines(&before));
+}
+
+#[tokio::test]
+async fn a_field_patch_event_on_an_entrys_status_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let (id, before) = waiting_entry(&ctx, tmp.path()).await;
+    let err = event(
+        &ctx,
+        &id,
+        "field_patch",
+        json!({"field": "status", "to": "done"}),
+    )
+    .await
+    .unwrap_err();
+    assert_entry_status_refusal(&format!("{err:#}"));
+    let after = read(tmp.path(), ENTRY);
+    assert_eq!(after, before, "byte-identical");
+    assert_eq!(log_lines(&after), log_lines(&before));
+}
+
+#[tokio::test]
+async fn a_note_event_on_an_entry_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    event(&ctx, &id, "note", json!({"text": "a remark"}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_status_change_event_on_a_non_entry_document_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    event(&ctx, &id, "status_change", json!({"to": "done"}))
+        .await
+        .unwrap();
+    let text = read(tmp.path(), PLAIN_REL);
+    assert!(has_line(&text, "status: done"), "{text}");
+}
+
+#[tokio::test]
+async fn a_supersedes_link_onto_an_entry_is_refused_and_the_entry_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let src = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    let dst = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let (src_before, dst_before) = (read(tmp.path(), PLAIN_REL), read(tmp.path(), ENTRY));
+    let err = super::link::call(
+        &ctx,
+        json!({"src_id": src, "dst_id": dst, "rel": "supersedes"}),
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert_entry_status_refusal(&text);
+    assert!(
+        text.contains("cite the successor in the entry body"),
+        "{text}"
+    );
+    assert_eq!(
+        read(tmp.path(), ENTRY),
+        dst_before,
+        "destination byte-identical"
+    );
+    assert_eq!(read(tmp.path(), PLAIN_REL), src_before, "source untouched");
+}
+
+#[tokio::test]
+async fn a_supersedes_link_onto_a_non_entry_document_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let src = seed(
+        &ctx,
+        tmp.path(),
+        "docs/notes/src.md",
+        PLAIN,
+        "tracker",
+        "active",
+    );
+    let dst = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    super::link::call(
+        &ctx,
+        json!({"src_id": src, "dst_id": dst, "rel": "supersedes"}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), PLAIN_REL);
+    assert!(has_line(&text, "status: superseded"), "{text}");
+}

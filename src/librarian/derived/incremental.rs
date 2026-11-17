@@ -1878,6 +1878,12 @@ mod tests {
             Some("conditional — the plan edit lands")
         );
         assert_eq!(entry_doc("docs/entries/unparsed.md"), EntryDoc::Unparsed);
+        // The `log` fixture reads as an entry whose `log` is a reserved key, so `fields_json` holds
+        // nothing: a re-pinned digest cannot accept a fixture that no longer parses.
+        match entry_doc("docs/entries/logged.md") {
+            EntryDoc::Parsed(row) => assert_eq!(row.fields_json, "{}"),
+            other => panic!("logged.md reads as an entry: {other:?}"),
+        }
         assert_eq!(entry_doc("docs/specs/one.md"), EntryDoc::NotAnEntry);
     }
     /// The corpus must keep one document of each augmentation form the cache holds: a sidecar

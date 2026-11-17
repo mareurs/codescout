@@ -2,7 +2,7 @@
 //! collection schema.
 //!
 //! Pure: `parse_entry` reads an already-parsed `Frontmatter` and reports every problem it
-//! finds; `validate_entry` checks the result against a `CollectionSchema`. Only frontmatter
+//! finds (for `log`, only the first bad item); `validate_entry` checks the result against a `CollectionSchema`. Only frontmatter
 //! dates and statuses are read, never a git date. A YAML null counts as an absent key, the
 //! same rule `schema.rs` uses.
 
