@@ -483,3 +483,154 @@ fn an_interpreter_that_cannot_start_is_a_runner_failure_naming_sync() {
     assert!(stderr.contains("python"), "names the interpreter: {stderr}");
     assert_eq!(stdout_of(&out), "");
 }
+
+// --- symbolic links in the layout (C-2) ------------------------------------------------------
+
+/// Asserts that `out` is a runner failure that names `path` and says it is a symbolic link.
+#[cfg(unix)]
+fn assert_refused_as_a_link(out: &Output, path: &str) {
+    let stderr = stderr_of(out);
+    assert_eq!(out.status.code(), Some(70), "stderr: {stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{stderr}");
+    assert!(stderr.contains(path), "names {path}: {stderr}");
+    assert!(stderr.contains("symbolic link"), "says why: {stderr}");
+    assert_eq!(stdout_of(out), "", "the script did not run");
+}
+
+/// A directory outside the project with files that must survive byte for byte:
+/// `.gitignore` (`keep-me`) and `env/file` (`precious`).
+#[cfg(unix)]
+fn victim() -> tempfile::TempDir {
+    let victim = tempfile::tempdir().unwrap();
+    std::fs::write(victim.path().join(".gitignore"), "keep-me\n").unwrap();
+    std::fs::create_dir_all(victim.path().join("env")).unwrap();
+    std::fs::write(victim.path().join("env/file"), "precious\n").unwrap();
+    victim
+}
+
+#[cfg(unix)]
+fn assert_victim_intact(victim: &std::path::Path) {
+    assert_eq!(
+        std::fs::read(victim.join(".gitignore")).unwrap(),
+        b"keep-me\n"
+    );
+    assert_eq!(
+        std::fs::read(victim.join("env/file")).unwrap(),
+        b"precious\n"
+    );
+}
+
+// mutation: drop the symbolic-link refusal for `.codescout/venv`; the setup then overwrites the
+// victim's `.gitignore` and removes its `env/`.
+#[cfg(unix)]
+#[test]
+fn a_venv_container_that_is_a_symlink_is_refused_and_its_target_is_untouched() {
+    let fx = fixture();
+    let victim = victim();
+    std::os::unix::fs::symlink(victim.path(), fx.root.join(".codescout/venv")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, ".codescout/venv");
+    assert_victim_intact(victim.path());
+}
+
+// The link target is inside the project's own `.codescout/`, so only the link refusal, not the
+// containment check, can catch it.
+// mutation: drop the symbolic-link refusal for `.codescout/venv`.
+#[cfg(unix)]
+#[test]
+fn a_venv_container_linked_inside_codescout_is_refused_too() {
+    let fx = fixture();
+    let inside = fx.root.join(".codescout/elsewhere");
+    std::fs::create_dir_all(inside.join("env")).unwrap();
+    std::fs::write(inside.join("env/file"), "precious\n").unwrap();
+    std::os::unix::fs::symlink(&inside, fx.root.join(".codescout/venv")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, ".codescout/venv");
+    assert_eq!(
+        std::fs::read(inside.join("env/file")).unwrap(),
+        b"precious\n"
+    );
+    assert!(!inside.join(".gitignore").exists(), "nothing was written");
+}
+
+// mutation: drop the symbolic-link refusal for `<root>/.codescout`.
+#[cfg(unix)]
+#[test]
+fn a_codescout_directory_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let target = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        fx.root.join(".codescout/project.toml"),
+        target.path().join("project.toml"),
+    )
+    .unwrap();
+    let kept = victim();
+    std::fs::rename(kept.path(), target.path().join("venv")).unwrap();
+    std::fs::remove_dir_all(fx.root.join(".codescout")).unwrap();
+    std::os::unix::fs::symlink(target.path(), fx.root.join(".codescout")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, ".codescout");
+    assert_victim_intact(&target.path().join("venv"));
+}
+
+// mutation: drop the symbolic-link refusal for the manifest; the setup then installs from
+// whatever file the link names.
+#[cfg(unix)]
+#[test]
+fn a_manifest_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let victim = tempfile::tempdir().unwrap();
+    let target = victim.path().join("requirements.txt");
+    std::fs::write(&target, "# keep\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/py")).unwrap();
+    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/py/requirements.txt")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, "requirements.txt");
+    assert_eq!(std::fs::read(&target).unwrap(), b"# keep\n");
+}
+
+// mutation: drop the symbolic-link refusal for the stamp.
+#[cfg(unix)]
+#[test]
+fn a_stamp_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let victim = tempfile::tempdir().unwrap();
+    let target = victim.path().join("stamp");
+    std::fs::write(&target, "keep-me\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
+    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/stamp")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, "stamp");
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep-me\n");
+}
+
+// mutation: drop the symbolic-link refusal for the container's `.gitignore`; the setup then
+// writes `*` into the file the link names.
+#[cfg(unix)]
+#[test]
+fn a_self_ignore_that_is_a_symlink_is_refused_and_its_target_is_untouched() {
+    let fx = fixture();
+    let victim = tempfile::tempdir().unwrap();
+    let target = victim.path().join("ignore");
+    std::fs::write(&target, "keep-me\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
+    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/.gitignore")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, ".gitignore");
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep-me\n");
+}
+
+// mutation: drop the symbolic-link refusal for `setup.lock`; opening it then creates the file the
+// link names.
+#[cfg(unix)]
+#[test]
+fn a_setup_lock_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let victim = tempfile::tempdir().unwrap();
+    let target = victim.path().join("planted-lock");
+    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
+    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/setup.lock")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, "setup.lock");
+    assert!(!target.exists(), "nothing was created through the link");
+}

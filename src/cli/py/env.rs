@@ -190,6 +190,9 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 /// Whether the environment exists and was built from the current manifest and module. Reads
 /// local files only: it starts no interpreter and no installer.
 pub(crate) fn is_current(env: &PyEnv) -> bool {
+    if refuse_links(env).is_err() {
+        return false;
+    }
     let Ok(stamp) = fs::read_to_string(&env.stamp) else {
         return false;
     };
@@ -215,6 +218,7 @@ pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
 
 /// [`sync`] with its own wait for the setup lock.
 fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
+    prepare_container(env)?;
     let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
     if is_current(env) {
         return Ok(());
@@ -248,6 +252,7 @@ fn add_within(
             );
         }
     }
+    prepare_container(env)?;
     let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
     if !is_current(env) {
         rebuild(env, installer)?;
@@ -269,8 +274,7 @@ fn add_within(
     if let Some(dir) = env.manifest.parent() {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    fs::write(&env.manifest, &manifest)
-        .with_context(|| format!("writing {}", env.manifest.display()))?;
+    write_atomically(&env.manifest, &manifest)?;
     write_stamp(env, &manifest)
 }
 
@@ -334,17 +338,19 @@ impl Drop for SetupLock {
     }
 }
 
-/// Makes the container (with its self-ignore) and takes the setup lock, polling until `timeout`.
-/// The lock file holds no record of its holder.
+/// Makes the container and takes the setup lock, polling until `timeout`. The lock file holds no
+/// record of its holder, and a symbolic link in its place is not followed.
 fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> {
     fs::create_dir_all(container).with_context(|| format!("creating {}", container.display()))?;
-    write_self_ignore(container)?;
     let path = container.join("setup.lock");
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
+    let mut options = OpenOptions::new();
+    options.create(true).read(true).write(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
     let start = Instant::now();
@@ -367,13 +373,103 @@ fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> 
     }
 }
 
+/// Every path under the root that a setup creates, writes, reads as the manifest, or deletes.
+fn layout_paths(env: &PyEnv) -> [PathBuf; 9] {
+    let codescout = env.root.join(".codescout");
+    [
+        codescout.clone(),
+        env.container.clone(),
+        env.venv.clone(),
+        env.lib.clone(),
+        codescout.join("py"),
+        env.manifest.clone(),
+        env.stamp.clone(),
+        env.container.join("setup.lock"),
+        env.container.join(".gitignore"),
+    ]
+}
+
+/// Refuses when one of [`layout_paths`] exists and is a symbolic link: a link committed into the
+/// repository would send a create, a write or a delete to a place outside the project. The paths
+/// are checked parent first, so a link is reported by its own name.
+fn refuse_links(env: &PyEnv) -> Result<()> {
+    for path in layout_paths(env) {
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            bail!(
+                "{} is a symbolic link: `codescout py` does not create, write, read or delete \
+                 through a link in its own layout. Remove the link (a repository may have \
+                 committed it), then run the command again",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Errs unless the container, resolved, lies under `<root>/.codescout/`. [`refuse_links`] already
+/// refuses the links that could move it; this check holds whatever else the path holds.
+fn check_contained(env: &PyEnv) -> Result<()> {
+    let container = fs::canonicalize(&env.container)
+        .with_context(|| format!("resolving {}", env.container.display()))?;
+    let root =
+        fs::canonicalize(&env.root).with_context(|| format!("resolving {}", env.root.display()))?;
+    let codescout = root.join(".codescout");
+    if container == codescout || !container.starts_with(&codescout) {
+        bail!(
+            "{} resolves to {}, which is not under {}: `codescout py` keeps its environment \
+             inside the project",
+            env.container.display(),
+            container.display(),
+            codescout.display()
+        );
+    }
+    Ok(())
+}
+
+/// The checks and the container a setup needs before it takes the lock: no link in the layout,
+/// the container made and inside the project, its self-ignore written.
+fn prepare_container(env: &PyEnv) -> Result<()> {
+    refuse_links(env)?;
+    fs::create_dir_all(&env.container)
+        .with_context(|| format!("creating {}", env.container.display()))?;
+    check_contained(env)?;
+    write_self_ignore(&env.container)
+}
+
+/// Writes `bytes` to a new file beside `path`, then renames it onto `path`. The rename replaces
+/// whatever stood at `path`, a symbolic link included, and never writes through it.
+fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    let name = path
+        .file_name()
+        .with_context(|| format!("{} has no file name", path.display()))?;
+    let temp = path.with_file_name(format!(
+        ".{}.tmp-{}-{}",
+        name.to_string_lossy(),
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut file| file.write_all(bytes));
+    if let Err(e) = written.and_then(|()| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(&temp);
+        return Err(e).with_context(|| format!("writing {}", path.display()));
+    }
+    Ok(())
+}
+
 /// A `.gitignore` of `*` inside the container, so that no repository needs a rule for it.
 fn write_self_ignore(container: &Path) -> Result<()> {
     let path = container.join(".gitignore");
     if fs::read(&path).is_ok_and(|bytes| bytes == b"*\n") {
         return Ok(());
     }
-    fs::write(&path, "*\n").with_context(|| format!("writing {}", path.display()))
+    write_atomically(&path, b"*\n")
 }
 
 /// The setup itself; the caller holds the setup lock. Writes the stamp last.
@@ -395,14 +491,12 @@ fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
         install(env, installer, InstallTarget::Manifest)?;
     }
     fs::create_dir_all(&env.lib).with_context(|| format!("creating {}", env.lib.display()))?;
-    let module = env.lib.join("codescout.py");
-    fs::write(&module, MODULE_TEXT).with_context(|| format!("writing {}", module.display()))?;
+    write_atomically(&env.lib.join("codescout.py"), MODULE_TEXT.as_bytes())?;
     write_stamp(env, &manifest)
 }
 
 fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
-    fs::write(&env.stamp, expected_stamp(manifest, MODULE_TEXT))
-        .with_context(|| format!("writing {}", env.stamp.display()))
+    write_atomically(&env.stamp, expected_stamp(manifest, MODULE_TEXT).as_bytes())
 }
 
 fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
@@ -921,6 +1015,25 @@ mod tests {
         let env = PyEnv::resolve(&via);
 
         assert_eq!(env.root, tmp_c);
+    }
+
+    // A link in a place `refuse_links` does not look (here the container field itself points
+    // through one) is still caught by the containment check.
+    // mutation: make `check_contained` accept any container.
+    #[cfg(unix)]
+    #[test]
+    fn a_container_that_resolves_outside_the_codescout_directory_is_refused() {
+        let (tmp, mut env) = project();
+        fs::create_dir_all(&env.container).unwrap();
+        check_contained(&env).expect("the real layout is contained");
+        let outside = tempfile::tempdir().unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        env.container = link;
+
+        let err = check_contained(&env).unwrap_err();
+
+        assert!(format!("{err:#}").contains("is not under"), "{err:#}");
     }
 
     #[test]
