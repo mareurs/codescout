@@ -5,14 +5,13 @@
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
 //! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
 //! repository of the session's current project, from the old catalog's rows
-//! (`cite_text::document_id_of`). The one exception is `get` on the derived read
-//! ([`derived_checkout`]), which resolves its own `id` (E4a-R14).
+//! (`cite_text::document_id_of`), for every action and every context.
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
 //! (E4a-R8). Both share [`classify`], the validation half of the old resolver.
 
-use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::{
     another_repository_refusal, chosen_rows_under, document_id_of, outside_key_space_refusal,
@@ -26,7 +25,6 @@ use crate::librarian::identity::grammar::{parse_target, Reference};
 use crate::librarian::identity::key::Key;
 use crate::librarian::identity::repo_name::{is_hex16, RepoName};
 use crate::librarian::ids::artifact_id_from_abs;
-use crate::librarian::tools::get::unknown_id_refusal;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -63,10 +61,6 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// A refusal is a [`LibrarianRecoverableError`] that names the field and does not start with
 /// "cite refused:". `args` is changed only when every field resolves.
 ///
-/// When `action` is `get` and the call reads the derived index ([`derived_checkout`] is
-/// `Some`), `id` is left as given: `get` resolves it itself ([`resolve_for_read`], E4a-R14).
-/// [`key_fields`] is unchanged by that.
-///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
@@ -84,10 +78,6 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
             continue;
         };
         if text.is_empty() {
-            continue;
-        }
-        if action == "get" && derived_checkout(ctx)?.is_some() {
-            // E4a-R14: on the derived read `get` resolves its own `id` (`resolve_for_read`).
             continue;
         }
         resolved.push((field, resolve_one(ctx, field, text)?));
@@ -239,16 +229,18 @@ pub(crate) enum ReadResolution {
 ///   accepted only when `repo` is the name the commit gives the repository (`name_source`
 ///   committed), with E3's refusal otherwise;
 /// - a 16-hex id with an old-catalog row reads the row's path relative to the git root, or to
-///   the main checkout in a linked-worktree session: a path the index holds resolves, any other
-///   such path is refused, and a row outside both roots is [`ReadResolution::OldCatalog`];
+///   the main checkout in a linked-worktree session: a path the index holds resolves; a path the
+///   index keeps in `skipped` (a file of the checkout with no document: outside the key space, a
+///   symlink, not UTF-8) and a row outside both roots are [`ReadResolution::OldCatalog`], so a
+///   hex id keeps working (E4a-R18); any other path is refused as not among this checkout's
+///   committed files and working tree;
 /// - a 16-hex id with no old-catalog row is matched against the old id of every document of the
-///   index (an id copied from a derived `find`); with no match it is refused with the old
-///   catalog's own text for an unknown id.
+///   index (an id copied from a derived `find`); with no match it is refused with the same text.
 ///
 /// The old id of a resolved document is [`old_id_for`]'s, read once per call. Every refusal is
 /// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
-/// `reindex`, except the old catalog's unknown-id text, which is its own. Takes the catalog lock
-/// only inside each old-catalog read; it does not refresh `fresh`.
+/// `reindex` (E4a-R10). Takes the catalog lock only inside each old-catalog read; it does not
+/// refresh `fresh`.
 #[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 pub(crate) fn resolve_for_read(
     ctx: &ToolContext,
@@ -316,6 +308,12 @@ fn read_by_hex(
     fresh: &Fresh,
     id: String,
 ) -> Result<ReadResolution> {
+    let not_held = |id: &str| {
+        refused(format!(
+            "the document with id `{id}` is not among this checkout's committed files and \
+             working tree"
+        ))
+    };
     let stored = {
         let cat = ctx.catalog.lock();
         artifact::get(&cat, &id)?.map(|row| row.abs_path)
@@ -331,7 +329,7 @@ fn read_by_hex(
                 }));
             }
         }
-        return Err(unknown_id_refusal(&id));
+        return Err(not_held(&id));
     };
     let inside = abs_path.to_str().and_then(|abs_path| {
         std::iter::once(project.git_root.as_path())
@@ -345,10 +343,12 @@ fn read_by_hex(
         return Ok(ReadResolution::OldCatalog { id });
     };
     if query::document_at(&fresh.conn, &rel_path)?.is_none() {
-        return Err(refused(format!(
-            "the document with id `{id}` is not among this checkout's committed files and \
-             working tree"
-        )));
+        // A file of this checkout the index keeps no document for (outside the key space, a
+        // symlink, not UTF-8) is still the old catalog's to serve: it is in the checkout.
+        if query::is_skipped(&fresh.conn, &rel_path)? {
+            return Ok(ReadResolution::OldCatalog { id });
+        }
+        return Err(not_held(&id));
     }
     Ok(ReadResolution::Checkout(ReadTarget {
         old_id: old_id_for(ctx, project, &rel_path)?,
@@ -448,7 +448,9 @@ mod tests {
     use crate::librarian::catalog::Catalog;
     use crate::librarian::current_project::CurrentProject;
     use crate::librarian::tools::artifact::Artifact;
-    use crate::librarian::tools::{LibrarianRecoverableError, TestToolContextBuilder};
+    use crate::librarian::tools::{
+        derived_checkout, LibrarianRecoverableError, TestToolContextBuilder,
+    };
     use crate::librarian::tools::{Tool, ToolContext};
     use crate::librarian::workspace::Root;
     use serde_json::json;
@@ -1597,8 +1599,9 @@ mod tests {
         );
     }
 
-    /// An old row inside this checkout whose file the checkout does not hold is refused naming
-    /// the checkout; an id nothing knows gets the old catalog's own refusal.
+    /// A hex id this checkout does not hold is refused naming the checkout and never `reindex`
+    /// (E4a-R10): an old row inside the checkout for a file it does not hold, and an id that neither
+    /// the old catalog nor any derived document's old id matches. The old path keeps its own text.
     #[tokio::test]
     async fn a_hex_id_this_checkout_does_not_hold_is_refused() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
@@ -1606,16 +1609,19 @@ mod tests {
         let ctx = ctx_at(&root, &[(&gone, abs(&root, "docs/gone.md"))], true);
         let fresh = fresh_of(&root);
 
-        let msg = read_refusal(&ctx, &fresh, &gone);
-        assert_eq!(
-            msg,
-            format!(
-                "`id`: the document with id `{gone}` is not among this checkout's committed files \
-             and working tree"
-            )
-        );
-        assert!(!msg.contains("reindex"), "{msg}");
+        for id in [gone.as_str(), HEX] {
+            let msg = read_refusal(&ctx, &fresh, id);
+            assert_eq!(
+                msg,
+                format!(
+                    "`id`: the document with id `{id}` is not among this checkout's committed files \
+                 and working tree"
+                )
+            );
+            assert!(!msg.contains("reindex"), "{msg}");
+        }
 
+        // The old catalog's refusal of the same id is unchanged.
         let old = ctx_at(&root, &[], false);
         let old_text = crate::librarian::tools::get::call(&old, json!({"id": HEX}))
             .await
@@ -1623,10 +1629,9 @@ mod tests {
             .downcast::<LibrarianRecoverableError>()
             .unwrap()
             .message;
-        assert_eq!(
-            read_refusal(&ctx, &fresh, HEX),
-            format!("`id`: {old_text}"),
-            "an id nothing knows is refused as the old catalog refuses it"
+        assert!(
+            old_text.starts_with(&format!("unknown artifact id '{HEX}'")),
+            "{old_text}"
         );
     }
 
@@ -1687,26 +1692,34 @@ mod tests {
         );
     }
 
-    /// E4a-R14: with the derived read active, `get` resolves its own `id`, so the resolver leaves it
-    /// as given; every other action, and `get` on the old path, still has its key resolved here.
+    /// Until `get` resolves its own `id` (E4a Task 5), a context that reads the derived index has
+    /// every key resolved through the old catalog exactly as E3 resolved it, `get`'s included: the
+    /// project is an opted-in repository, so nothing but `resolve_doc_refs` decides this.
     #[test]
-    fn resolve_doc_refs_leaves_gets_id_alone_only_when_the_derived_read_is_active() {
+    fn a_derived_reading_context_still_resolves_gets_key_through_the_old_catalog() {
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
         let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
-
         let derived = ctx_at(&root, &rows, true);
-        for text in ["conventions", " [[conventions]]"] {
-            let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
-            assert_eq!(out["id"], text, "get's id is left as given");
-        }
-        let out = resolved(&derived, json!({"action": "update", "id": "conventions"})).unwrap();
-        assert_eq!(out["id"], "id-conv", "update's id is still resolved");
+        assert!(
+            derived_checkout(&derived).unwrap().is_some(),
+            "precondition: the context reads this checkout's derived index"
+        );
 
+        for action in ["get", "update"] {
+            for text in ["conventions", " [[conventions]]"] {
+                let out = resolved(&derived, json!({"action": action, "id": text})).unwrap();
+                assert_eq!(out["id"], "id-conv", "{action} {text:?}");
+            }
+        }
         let old = ctx_at(&root, &rows, false);
-        let out = resolved(&old, json!({"action": "get", "id": "conventions"})).unwrap();
         assert_eq!(
-            out["id"], "id-conv",
-            "without the derived read get's id is resolved"
+            resolved(&derived, json!({"action": "get", "id": "nothing"}))
+                .unwrap_err()
+                .to_string(),
+            resolved(&old, json!({"action": "get", "id": "nothing"}))
+                .unwrap_err()
+                .to_string(),
+            "a refusal is E3's too"
         );
     }
 
@@ -1808,5 +1821,198 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// A file the index keeps in `skipped` has no document, but it is a file of this checkout, so
+    /// its hex id is served by the old path (E4a-R18: a hex id keeps working), for every reason a
+    /// file is skipped. Refusing it as "not among this checkout's committed files" would be false.
+    #[test]
+    fn a_hex_id_of_a_document_the_index_skips_uses_the_old_path() {
+        let (_tmp, root) = opted_in(&[
+            (".codescout/key-space.toml", "exclude = [\"contrib\"]\n"),
+            ("contrib/vendor.md", "# Vendor\n"),
+            ("docs/plan.md", "# Plan\n"),
+        ]);
+        #[cfg(unix)]
+        {
+            use crate::librarian::derived::testkit::git;
+            std::os::unix::fs::symlink("plan.md", root.join("docs/link.md")).unwrap();
+            git(&root, &["add", "-A"]);
+            git(
+                &root,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "a symlink",
+                ],
+            );
+        }
+        let mut skipped = vec!["contrib/vendor.md"];
+        if cfg!(unix) {
+            skipped.push("docs/link.md");
+        }
+        let rows: Vec<(String, String)> = skipped
+            .iter()
+            .map(|rel| (id_at(&root, rel), abs(&root, rel)))
+            .collect();
+        let rows: Vec<(&str, String)> = rows
+            .iter()
+            .map(|(id, p)| (id.as_str(), p.clone()))
+            .collect();
+        let ctx = ctx_at(&root, &rows, true);
+        let fresh = fresh_of(&root);
+
+        for rel in skipped {
+            assert!(
+                query::document_at(&fresh.conn, rel).unwrap().is_none()
+                    && query::is_skipped(&fresh.conn, rel).unwrap(),
+                "precondition: the index skips {rel}"
+            );
+            let id = id_at(&root, rel);
+            assert_eq!(
+                read_at(&ctx, &fresh, &id).unwrap(),
+                ReadResolution::OldCatalog { id: id.clone() },
+                "{rel}"
+            );
+        }
+    }
+
+    /// A linked worktree of an opted-in repository, made by `git worktree add` at
+    /// `<main>/.worktrees/feat`, and the session's project in it as production resolves it.
+    fn linked_worktree(
+        files: &[(&str, &str)],
+    ) -> (tempfile::TempDir, PathBuf, PathBuf, CurrentProject) {
+        use crate::librarian::derived::testkit::git;
+
+        let (tmp, main) = opted_in(files);
+        let wt = main.join(".worktrees/feat");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        let project = crate::librarian::current_project::resolve(
+            &wt,
+            &crate::librarian::workspace::WorkspaceConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            (project.git_root.as_path(), project.main_root.as_deref()),
+            (wt.as_path(), Some(main.as_path())),
+            "precondition: a linked-worktree session"
+        );
+        (tmp, main, wt, project)
+    }
+
+    /// A derived-reading context for `project`, its old catalog holding `rows`.
+    fn worktree_ctx(project: &CurrentProject, rows: &[(&str, String)]) -> ToolContext {
+        let cat = Catalog::open_in_memory().unwrap();
+        for (id, abs_path) in rows {
+            upsert(
+                &cat,
+                &TestArtifactRowBuilder::new(id)
+                    .with_abs_path(abs_path.clone())
+                    .build(),
+            )
+            .unwrap();
+        }
+        TestToolContextBuilder::new(cat)
+            .with_current_project(Arc::new(project.clone()))
+            .with_derived_reads()
+            .build()
+    }
+
+    /// In a linked-worktree session the old row of a hex id is most often the main checkout's: it
+    /// resolves through `main_root`, and its old id is the worktree's row where one exists.
+    #[test]
+    fn a_hex_id_of_a_main_row_resolves_in_a_worktree_session() {
+        let (_tmp, main, wt, project) =
+            linked_worktree(&[("docs/plan.md", "# Plan\n"), ("docs/b.md", "# B\n")]);
+        let plan_main = id_at(&main, "docs/plan.md");
+        let b_main = id_at(&main, "docs/b.md");
+        let b_wt = id_at(&wt, "docs/b.md");
+        let ctx = worktree_ctx(
+            &project,
+            &[
+                (&plan_main, abs(&main, "docs/plan.md")),
+                (&b_main, abs(&main, "docs/b.md")),
+                (&b_wt, abs(&wt, "docs/b.md")),
+            ],
+        );
+        let fresh = fresh_of(&wt);
+
+        assert_eq!(
+            read_at(&ctx, &fresh, &plan_main).unwrap(),
+            in_checkout("docs/plan.md", &plan_main, true),
+            "a main row resolves through main_root"
+        );
+        for id in [&b_main, &b_wt] {
+            assert_eq!(
+                read_at(&ctx, &fresh, id).unwrap(),
+                in_checkout("docs/b.md", &b_wt, true),
+                "the worktree's row is the old id of a document it forked"
+            );
+        }
+    }
+
+    /// In a linked-worktree session an id with no old row matches the old id E4a-R8 gives: the id
+    /// of the path under the main checkout, for a committed document and for one only the
+    /// worktree's working tree holds. The id of the worktree's own path is no old id there.
+    #[test]
+    fn a_hex_id_with_no_old_row_resolves_through_old_id_for_in_a_worktree_session() {
+        let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", "# Plan\n")]);
+        std::fs::write(wt.join("docs/draft.md"), "# Draft\n").unwrap();
+        let ctx = worktree_ctx(&project, &[]);
+        let fresh = fresh_of(&wt);
+
+        for rel in ["docs/plan.md", "docs/draft.md"] {
+            let id = id_at(&main, rel);
+            assert_eq!(
+                read_at(&ctx, &fresh, &id).unwrap(),
+                in_checkout(rel, &id, true),
+                "{rel}"
+            );
+        }
+        assert!(
+            read_refusal(&ctx, &fresh, &id_at(&wt, "docs/plan.md"))
+                .contains("is not among this checkout"),
+            "the worktree path's id is not an old id in a worktree session"
+        );
+    }
+
+    /// A repository git cannot open (here its config does not parse) is a recoverable refusal,
+    /// never the old path, and its text is fixed: no absolute path, nothing git2 wrote.
+    #[test]
+    fn a_repository_git_cannot_open_is_refused_naming_no_path() {
+        let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
+        std::fs::write(
+            root.join(".git/config"),
+            "[core\n\trepositoryformatversion = x\n",
+        )
+        .unwrap();
+        let ctx = ctx_at(&root, &[], true);
+
+        let err = derived_checkout(&ctx).expect_err("an unreadable repository is not the old path");
+        let msg = err
+            .downcast::<LibrarianRecoverableError>()
+            .unwrap_or_else(|e| panic!("the refusal must be recoverable, got: {e:#}"))
+            .message;
+        assert!(
+            msg.starts_with("git cannot open the repository of this checkout (git2 error class "),
+            "{msg}"
+        );
+        assert!(!msg.contains('/'), "no path in the refusal: {msg}");
     }
 }

@@ -289,8 +289,7 @@ impl Args {
     }
 }
 
-/// The old catalog's refusal of an id it holds no row for. `doc_ref::resolve_for_read` gives the
-/// same text for a 16-hex id that neither the old catalog nor the derived index knows (E4a-R18).
+/// The old catalog's refusal of an id it holds no row for.
 pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
     LibrarianRecoverableError::new(format!(
         "unknown artifact id '{id}'. If this id came from an earlier call, an \

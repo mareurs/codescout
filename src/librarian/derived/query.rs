@@ -83,6 +83,13 @@ pub(crate) fn skipped_with_key(conn: &Connection, key: &str) -> rusqlite::Result
         .collect())
 }
 
+/// Whether `skipped` holds `rel_path`, for any reason: a file of the checkout (committed, or in
+/// the working tree) that the index keeps no document for.
+pub(crate) fn is_skipped(conn: &Connection, rel_path: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM skipped WHERE rel_path = ?1)")?
+        .query_row(params![rel_path], |r| r.get(0))
+}
+
 /// The repository name the index was built with and its source: `committed` when the commit's
 /// `.codescout/repo.toml` gave it, `unconfirmed` for the literal `repo` (`build::repo_name_of`).
 pub(crate) fn checkout_name(conn: &Connection) -> rusqlite::Result<(String, String)> {

@@ -157,6 +157,7 @@ pub enum DerivedSource {
 /// catalog. Takes no catalog lock.
 ///
 /// [`CATALOG_NAMES`]: crate::librarian::derived::guard::CATALOG_NAMES
+#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 pub(crate) fn derived_checkout(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
@@ -173,15 +174,15 @@ pub(crate) fn derived_checkout(
         Ok(repo) => repo,
         Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(e) => {
-            let root = project.git_root.display().to_string();
-            let reason = e
-                .message()
-                .replace(&format!("{root}/"), "")
-                .replace(&root, "the checkout");
+            // A fixed text and git2's class and code, never git2's message: in a linked worktree
+            // the repository opens through the main checkout's `.git`, so its message can name
+            // a path outside the git root.
             return Err(LibrarianRecoverableError::new(format!(
-                "git cannot open the repository of this checkout ({reason}), so it is not known \
-                 whether its documents are read from the derived index; repair the repository, \
-                 then retry"
+                "git cannot open the repository of this checkout (git2 error class {:?}, code \
+                 {:?}), so it is not known whether its documents are read from the derived \
+                 index; repair the repository, then retry",
+                e.class(),
+                e.code()
             )));
         }
     };
