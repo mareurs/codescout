@@ -6,7 +6,7 @@
 //! acked commit, and the warning for a Session-Id outside the final paragraph. It is a bash
 //! script, not Rust, and no job in `ci.yml` or the gate ran it: commit `41bfc5311` changed the
 //! hook and left this suite red for nine days
-//! (`docs/issues/2026-11-17-prepare-commit-msg-shell-suite-is-red-and-no-lane-runs-it.md`).
+//! (`docs/issues/archive/2026-11-17-prepare-commit-msg-shell-suite-is-red-and-no-lane-runs-it.md`).
 //!
 //! Asserts one thing: the suite exits zero. On failure it prints the suite's own output, which
 //! names the failing case and the values it saw.

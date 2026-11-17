@@ -5,7 +5,7 @@
 //! vendored files in `scripts/session-bridge-git-hooks/`. The suite is a bash script, not Rust,
 //! and nothing else in the gate runs it: without this wrapper a hand edit of a vendored file, or
 //! a broken sync script, is invisible to `cargo nextest run`
-//! (`docs/issues/2026-11-17-prepare-commit-msg-shell-suite-is-red-and-no-lane-runs-it.md` is the
+//! (`docs/issues/archive/2026-11-17-prepare-commit-msg-shell-suite-is-red-and-no-lane-runs-it.md` is the
 //! same gap for another suite).
 //!
 //! Asserts one thing: the suite exits zero. On failure it prints the suite's own output, which
