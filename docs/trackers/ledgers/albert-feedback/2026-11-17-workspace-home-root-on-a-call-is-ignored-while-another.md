@@ -46,6 +46,8 @@ The pin to the workspace's own root is treated as no pin. A pin to any other reg
 
 **Repro:** 1/1 sequence; calls 1 to 4 each reproduce. No other caller was active.
 
+**Re-check 2026-11-17 (server build `325a43f86`): not reproduced.** With the `rust-library` fixture active read-only (the activation answered `languages: ["rust"]`, not `[]`), `tree(path="src", workspace=<home root>)` listed the real tree (38 entries) and `grep(pattern="enum WriteOutcome", workspace=<home root>, mode="files")` found `src/tools/core/write_ack.rs`. Without the pin the same `tree` showed the fixture's tree. So the home-root pin is honoured on this build. Whether a fix or the different activation state (`languages: []` in Albert's run) explains the difference was not established. The entry stays open.
+
 **Cost:** The guide tells parallel callers to pin every call instead of activating. If the pin is ignored for the home root, a caller that pins to home while a peer has moved the default silently reads and writes the wrong project. With a read-only default its writes are refused (a subagent saw `doc(create)` refused as read-only in that state). It also removes the recovery path for the hazard in A-011.
 
 **Known?** No open issue states this. Related, different symptoms: `docs/issues/archive/2026-09-28-a-pinned-write-lifts-a-read-only-activation-for-every-caller.md`, `docs/issues/archive/2026-07-10-memory-cross-embed-ignores-workspace-pin.md`, and open `docs/issues/2026-10-18-a-workspace-pin-naming-a-path-that-does-not-exist-creates-a-project-there.md`. Albert did not compare them line by line.

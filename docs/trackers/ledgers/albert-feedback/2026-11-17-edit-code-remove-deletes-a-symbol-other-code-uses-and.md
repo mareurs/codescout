@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: known
 title: edit_code remove deletes a symbol other code uses and answers ok with no warning
 build: afac1bb72
+closed: 2026-11-17
 created: 2026-11-17
 entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: med
 status_since: 2026-11-17
 surface: edit_code action remove
@@ -32,6 +34,8 @@ B: {"status":"ok","removed_lines":"4-6","line_count":3,"rel_path":"library/prici
 Case A leaves `caller()` calling a function that no longer exists. Case B breaks the import of the whole package. Neither reply mentions callers.
 
 **Repro:** 2/2 (a subagent saw the same in a separate run).
+
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces for the Python case (`remove` answered `ok`, then `ImportError: cannot import name 'duty_multiplier'`). The Rust case was not re-run. Filed as `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`.
 
 **Cost:** The agent must remember to run `references` before every removal. The breakage shows up at the next build or import, not at the edit.
 

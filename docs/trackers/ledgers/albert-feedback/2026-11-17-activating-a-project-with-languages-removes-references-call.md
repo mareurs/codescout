@@ -29,6 +29,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-011, reported 
 
 **Repro:** 2/2. The announcement comes from the harness. Albert did not determine whether the server withdrew the tools from its list, or the harness reacted to a change in it. The tools were absent from the callable list while the fixture was active.
 
+**Re-check 2026-11-17 (server build `325a43f86`): not reproduced.** Activating `tests/fixtures/rust-library` read-only answered `languages: ["rust"]`, not `[]`, so the trigger did not occur. Whether the tool list changed was not observed (no harness announcement was seen). The entry stays open: the `languages: []` case was not tried.
+
 **Cost:** Every caller sharing the server loses the navigation tools mid-task, not only the caller who switched. The activation response does not mention it. Together with A-010 a caller has no clean way to peek at another project.
 
 **Known?** No. Related guide text: `get_guide("workspace-state")` § Unpinned concurrent use is unsupported (covers the default root, not the tool list).

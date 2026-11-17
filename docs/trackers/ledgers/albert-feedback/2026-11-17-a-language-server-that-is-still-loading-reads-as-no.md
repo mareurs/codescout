@@ -40,6 +40,8 @@ In case 1 the message says the symbol has no references, which is false. In the 
 
 **Root cause:** Not investigated. Case 1 maps an LSP error to a message that reads as a result.
 
+**Re-check 2026-11-17 (server build `325a43f86`): partly.** A cold Python language server during an `edit_code rename` gave `status: incomplete` with a `completeness_warning` ("the LSP resolved no reference outside the declaration file … the language server under-reported"), not the false "No references found at position" error of case 1. `references` and `call_graph` timeouts were not re-run.
+
 **Cost:** 30 s per timeout. For case 1, a misleading "no references" that could send an agent to a manual find and replace.
 
 **Known?** Same family: `docs/trackers/frictions/symbols-zero-matches-hides-a-failed-language-server.md` (other tool), `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md`, `docs/issues/archive/2026-08-27-references-symbol-not-found-while-lsp-warms.md`, and the class `docs/trackers/issue-clusters/IC-7-lazy-warmup-bills-the-first-caller.md`. The cold-start latency is in the memory `research/lsp-cold-start-latency-20261110`.

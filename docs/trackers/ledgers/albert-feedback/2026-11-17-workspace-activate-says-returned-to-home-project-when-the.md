@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: known
 title: workspace(activate) says "Returned to home project" when the project was already home
 build: afac1bb72
+closed: 2026-11-17
 created: 2026-11-17
 entry_kind: friction
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: low
 status_since: 2026-11-17
 surface: workspace(activate) hint text
@@ -23,6 +25,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-102, reported 
 **Repro:** 2/2. Fresh session, home project active, call activate on the same path.
 
 **Evidence:** None kept.
+
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The first activation of the session, with no other project active, answered "Returned to home project". Filed as `docs/issues/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
 
 **Cost:** Small. The agent has to reason about whether some other caller moved the active project (the workspace-state guide warns about that race), and may run an extra status call.
 

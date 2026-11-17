@@ -31,6 +31,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-015, reported 
 
 **Re-checked on the current build (2026-11-17, this session):** `symbols(name="WriteOutcome", limit=0)` still answers `0 matches`. The other four were not re-run.
 
+**Re-check 2026-11-17 (server build `325a43f86`):** all five calls reproduce (`kind="bogus"` gives 122 matches as without `kind`; `limit=0` gives `0 matches`; the multi-line grep pattern gives `0 matches` with no warning; `grep(pattern="(")` shows `[literal fallback]` with no reason; a negative `start_line` is reported as `end_line provided without start_line`). The specific calls are now filed as `docs/issues/2026-11-17-accepted-parameters-that-are-ignored-or-read-literally-in-symbols-grep-and-read-file.md`.
+
 **Cost:** Each case returns something that looks like an answer. The first two can make an agent conclude that a symbol does not exist.
 
 **Known?** Same class as `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. The zero results also fall under `docs/adrs/2026-08-27-negative-results-name-their-scope.md`. These specific calls are not filed.

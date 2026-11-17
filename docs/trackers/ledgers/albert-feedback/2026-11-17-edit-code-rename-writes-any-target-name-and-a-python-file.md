@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: known
 title: edit_code rename writes any target name, and a Python file stops parsing
 build: afac1bb72
+closed: 2026-11-17
 created: 2026-11-17
 entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: high
 status_since: 2026-11-17
 surface: edit_code action rename
@@ -44,6 +46,8 @@ After case 1 the file no longer parses, so the symbol cannot be addressed by nam
 **Repro:** 3/3 for cases 1 to 3.
 
 **Root cause:** Not investigated. The Rust result suggests that the validation, where it exists, belongs to the language server.
+
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces for `new_name="class"`: the file holds `def class() -> float:` and `ast.parse` raises `SyntaxError`. In that run the language server resolved no reference outside the declaration file, so the reply was `status: incomplete` with a `completeness_warning`, not `ok`; the invalid name was still written and not flagged. The cases `1x`, the empty name and the rename back were not re-run. Filed as `docs/issues/2026-11-17-edit-code-rename-writes-any-target-name-and-a-python-file-stops-parsing.md`.
 
 **Cost:** A silent break across two files, found only at import or test time, plus a lookup trap afterwards.
 
