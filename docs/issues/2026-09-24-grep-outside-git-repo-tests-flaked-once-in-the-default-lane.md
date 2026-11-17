@@ -1,15 +1,17 @@
 ---
 id: '3c5fa35d9d2754a7'
 kind: bug
-status: open
+status: mitigated
 title: 'BUG: three tools::grep "outside a git repo" tests failed once in the gate''s default lane and passed on re-run'
 tags:
 - cluster/unclassified
+closed: 2026-11-17
 last_observed: 2026-11-16
 opened: 2026-09-24
 owner: marius
 reopen_trigger: 'Any of a_gitignore_outside_a_git_repo_is_not_applied, include_hidden_suppresses_the_warning_even_on_a_zero or widening_outside_a_git_repo_stays_bare fails again in tools::grep; triage per § Zombie 2026-11-02 (named ancestor = environment fault; bare left: 0 right: 1 = premise held, check CWD-changing tests).'
 severity: medium
+unverified: STANDING The creator of the empty `.git` directories in /tmp and ~/.cache/cc-tmp is unknown, so the hazard still exists for targeted runs through with-slot.sh and for any tool that uses those roots.
 ---
 
 # BUG: three `tools::grep` "outside a git repo" tests failed once in the gate's default lane and passed on re-run
@@ -168,13 +170,29 @@ The gate log above, plus the re-run (3 passed, 0 failed). The lean lane of the s
 
 ## Fix
 
-Not started for the flake: the root cause is unknown, so the status is `zombie` (since 2026-11-02; see § Zombie 2026-11-02), not `fixed`. Commit `1e67e8a3` only makes the next occurrence self-diagnosing; the second pass (2026-10-16) widened that diagnosis and the completeness warning's gate to `.jj` (`WalkAudit::nearest_vcs_marker_dir` in `src/tools/grep.rs`).
+Not fixed at the source: the process that creates the empty `.git` directories in `/tmp` and `~/.cache/cc-tmp` is still unknown. Commit `1e67e8a3` only makes the next occurrence of the grep tests self-diagnosing; the second pass (2026-10-16) widened that diagnosis and the completeness warning's gate to `.jj` (`WalkAudit::nearest_vcs_marker_dir` in `src/tools/grep.rs`).
+
+Mitigated for the gate on 2026-11-17, by the two follow-ups the 2026-11-16 recurrence listed:
+
+- `scripts/gate.sh` now defaults the test temp base to `/dev/shm` (`CODESCOUT_GATE_TMPFS_BASE`, default `/dev/shm` in place of `/tmp`), whose ancestors are `/dev` and `/`.
+- `scripts/gate.sh` runs a preflight before any lane. It walks from the effective test temp dir (the private gate directory, else `$TMPDIR`, else `/tmp`) to `/` and stops with exit 2 and one line naming the directory that holds a `.git` or `.jj`. `CODESCOUT_GATE_TMP_PREFLIGHT=off` skips it. `tests/gate-slot.sh` (case F3) and the Python gate-runner fixture (`tests/test_python_runner.py`) turn it off for their own runs, because their temp dirs may lie below a marker on a machine that has the hazard.
+
+Not done: finding the creator; the other tests that need "no git above" using `tempdir_with_no_git_above()`; and `scripts/with-slot.sh`, which still sets `TMPDIR=~/.cache/cc-tmp`, so a targeted run on a machine with the hazard needs `TMPDIR=/dev/shm`.
+
+## Fix provenance
+
+- **SHA:** `bbeb5d8b1` (`experiments`)
+- **patch-id:** `0f711eabcf56db23e31afd602e09358d0154eaa4`
+- **SHA:** `cc1e8f2f7` (`experiments`)
+- **patch-id:** `c4e3777b5fcef40a551acfeae526b5d4c1f871a3`
 
 ## Tests added
 
 `an_ancestor_git_is_named_whether_it_is_a_directory_or_a_worktree_link_file` in `src/tools/grep.rs` (commit `1e67e8a3`). It pins the helper that names the ancestor `.git`, for both a directory and a worktree link file. It is not a regression test for the flake itself.
 
 Second pass 2026-10-16: `an_ancestor_jj_marker_is_named_like_a_git_one` and `a_jj_workspace_applies_gitignore_so_the_widened_zero_names_it`, both red before `WalkAudit::nearest_vcs_marker_dir` and green after. They cover the `.jj` gap, not the flake.
+
+2026-11-17, for the gate preflight: case F3 of `tests/gate-slot.sh` (a `.git` above the temp dir exits 2 and names it; a `.jj` does the same; with the preflight off the same TMPDIR runs the lanes). Measured: the whole harness passes (481 passed, 0 failed), and `HEAD` before the change failed one stale assertion (it expected 5 cargo commands and the gate runs 6), which was corrected in the same commit. End to end: with `/tmp/.git` present, `./scripts/gate.sh` with no override printed `test temp files in /dev/shm/…` and ended `FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0` (11057 and 11155 tests passed) with the Python light lane at 1836 passed. Before the change, the same machine state gave 41 red tests.
 
 ## Workarounds
 
