@@ -767,7 +767,9 @@ impl Tool for IndexStatus {
                             "0/0 is the healthy in-progress shape for project-scope \
                              builds (per-file progress isn't streamed), not a stall. \
                              chunk_count climbs from 0 on an initial build; on a \
-                             force re-embed it stays ~stable (chunks upserted in place)."
+                             force re-embed it stays ~stable (chunks upserted in place); \
+                             on an incremental catch-up (after a pull or a branch switch) \
+                             it moves only by the changed files, and there is no total."
                         );
                         indexing["chunks_so_far"] = result
                             .get("chunk_count")

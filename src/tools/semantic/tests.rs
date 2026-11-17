@@ -172,6 +172,10 @@ async fn index_status_running_zero_zero_carries_liveness_note() {
         "note must explain 0/0 is the healthy in-progress shape, not a stall, got: {note}"
     );
     assert!(
+        note.contains("incremental") && note.contains("no total"),
+        "note must also cover the incremental catch-up (small chunk_count moves, no total), got: {note}"
+    );
+    assert!(
         indexing["chunks_so_far"].is_u64(),
         "chunks_so_far must be present as the adjacent liveness number, got: {}",
         indexing["chunks_so_far"]
