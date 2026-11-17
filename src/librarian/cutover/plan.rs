@@ -473,7 +473,8 @@ fn augmentations_by_path<'a>(
 /// defines with the reader the index uses (`entry_sections`), and the citation rewrite changes no
 /// line that reader reads as a definer: no heading, nothing inside a code fence and nothing in the
 /// frontmatter. A line it does change, such as a seven-hash line, defines nothing before or after.
-/// So the rewrite does not change which sections a document defines or which read back.
+/// So the rewrite does not change which sections a document defines or which read back. The fields
+/// block of a defined entry defines no token, so the same holds for it.
 fn texts_with_entries(
     old: &OldRows,
     head: &Head,
@@ -3143,6 +3144,83 @@ mod tests {
         assert_eq!(
             citation_reasons_in(&first, "docs/src.md"),
             [(Status::Moved, "rewritten: stem token")]
+        );
+        assert_fixed_point(&second);
+    }
+
+    /// A defined entry that lacks a field gets a fields block in its section, and the old citation
+    /// form in the section's prose is rewritten in the same plan. After the commit the entry is
+    /// already exported and nothing changes.
+    #[test]
+    fn a_defined_entry_gets_its_missing_field_in_a_block_and_the_commit_is_a_fixed_point() {
+        let ledger = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n\n## F-1 \u{2014} one\n\nsee [[My_Notes]]\n";
+        let (first, second) = plan_commit_and_replan(
+            &[
+                ("docs/ledger.md", ledger.as_bytes()),
+                ("docs/my-notes.md", b"# My\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/ledger.md");
+                add_doc(cat, root, "0123456789abcdef", "docs/My_Notes.md");
+                add_augmentation(
+                    cat,
+                    "led",
+                    r#"{"entries":[{"id":"F-1","next":"ship it"}]}"#,
+                    Some("entries"),
+                );
+            },
+        );
+        let text = &first.files["docs/ledger.md"].new_text;
+        assert!(
+            text.ends_with("see [[my-notes]]\n\n```params-entry\n{\"next\":\"ship it\"}\n```\n"),
+            "{text}"
+        );
+        assert_eq!(
+            statuses_of(&first, Class::ParamsEntry),
+            [Status::Moved],
+            "{:#?}",
+            first.items
+        );
+        assert_eq!(
+            items_of(&first, Class::ParamsEntry)[0].reason,
+            crate::librarian::cutover::entries::REASON_FIELDS_RECOVERED
+        );
+        assert_fixed_point(&second);
+        assert_eq!(
+            statuses_of(&second, Class::ParamsEntry),
+            [Status::AlreadyExported]
+        );
+    }
+
+    /// A fence CommonMark reads differently from the heading reader is refused, so the text after
+    /// the entry reads the same before and after: the plan after the commit writes nothing.
+    #[test]
+    fn a_citation_after_a_refused_block_is_left_as_it_is_and_the_commit_is_a_fixed_point() {
+        let ledger = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n\n## F-1 \u{2014} p\n- step\n  ```\n  code\n```\nprose\n\n## F-2 \u{2014} q\n\nsee [[My_Notes]]\n";
+        let (first, second) = plan_commit_and_replan(
+            &[
+                ("docs/ledger.md", ledger.as_bytes()),
+                ("docs/my-notes.md", b"# My\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/ledger.md");
+                add_doc(cat, root, "0123456789abcdef", "docs/My_Notes.md");
+                add_augmentation(
+                    cat,
+                    "led",
+                    r#"{"entries":[{"id":"F-1","next":"x"},{"id":"F-2"}]}"#,
+                    Some("entries"),
+                );
+            },
+        );
+        let text = &first.files["docs/ledger.md"].new_text;
+        assert!(!text.contains("params-entry"), "{text}");
+        // CommonMark reads the rest of the file as the runaway fence's code: the form is no
+        // citation before the plan and none after it.
+        assert!(text.ends_with("see [[My_Notes]]\n"), "{text}");
+        assert_eq!(
+            statuses_of(&first, Class::ParamsEntry),
+            [Status::Unrecoverable, Status::AlreadyExported]
         );
         assert_fixed_point(&second);
     }
