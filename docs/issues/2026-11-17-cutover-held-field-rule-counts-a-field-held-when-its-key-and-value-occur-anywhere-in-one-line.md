@@ -34,6 +34,15 @@ How many of the 2036 strictly missing fields on the live catalog (`docs/research
 
 Hold a field only when the value stands as a whole word on a line, for every key, or when the line has the shape `key: value` or `**Key:** value`. Either choice makes more fields count as missing, so more blocks are written. The plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-sections.md` P-3 kept the old rule for an exact-case key on purpose, so a change belongs in a new plan with a measurement first.
 
+
+## Progress, 2026-11-17
+
+The substring part is fixed: `line_says` now needs the value as a whole token for every key, so `severity: highest` no longer holds `high`, `status: reopened` no longer holds `open`, and `next steps: fix the index` no longer holds `x` (SHA `325a5844c` on `experiments`, landed by the merge `af59ac971`; patch-id `3ead49c9eabc08e234e67a09f6de345c7d7d73a7`). Test: `a_value_that_only_a_longer_word_contains_is_not_held` (`src/librarian/cutover/entries.rs`), which failed before the change.
+
+Measured on the live catalog at `a66ee6aec`: no change. The plan reports are byte-identical, and `export` wrote the same 104 blocks and the same 433 files before and after (`docs/research/2026-11-16-cutover-dry-run-on-the-live-catalog.md`, section "Held rule: whole token for every key"). So the substring accident did not occur in the live data.
+
+The bug stays open because the title still holds: a key and a value that stand far apart in one prose line still count as held (`next steps: ... x` holds `next: "x"`). Closing it needs the stricter line shape (`key: value` or `**Key:** value`). That would hold fewer fields, so it needs its own measurement on the live catalog first.
+
 ## Class fit
 
 The held check is an assertion that the file holds the field, and a line that merely contains both strings satisfies it by accident, like the other members of the class that a check passes for the wrong reason.
