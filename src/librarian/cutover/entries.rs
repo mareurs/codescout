@@ -228,25 +228,58 @@ fn holds_token(line: &str, token: &str) -> bool {
     })
 }
 
-/// Whether a prose line says `key` and `value`: the key name in the line, and the value as text
-/// (a string) or as a whole token (anything else).
+/// Whether a prose line says `key` and `value`. An exact-case `key` in the line holds the value as
+/// text (a string) or as a whole token (anything else). A key that differs only in case holds the
+/// value only as a whole token, so `open` is not held by `reopened`.
 fn line_says(line: &str, key: &str, value: &Value) -> bool {
-    line.contains(key)
+    let text = match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    if line.contains(key)
         && match value {
             Value::String(s) => line.contains(s.as_str()),
-            other => holds_token(line, &other.to_string()),
+            _ => holds_token(line, &text),
         }
+    {
+        return true;
+    }
+    line.to_lowercase().contains(&key.to_lowercase()) && holds_token(line, &text)
+}
+
+/// The title part of the heading of `token` in `section`: the text after `<TOKEN> — ` on its
+/// first heading line.
+fn heading_title<'a>(section: &'a str, token: &str) -> Option<&'a str> {
+    let prefix = format!("{token} — ");
+    section.lines().find_map(|line| {
+        let rest = line.trim_start_matches('#');
+        let hashes = line.len() - rest.len();
+        if !(1..=6).contains(&hashes) {
+            return None;
+        }
+        rest.strip_prefix(' ')?
+            .strip_prefix(prefix.as_str())
+            .map(str::trim_end)
+    })
 }
 
 /// The fields of `entry` (other than `id`) that `section` does not hold, sorted. A field is held
 /// when the section's `params-entry` block has the key with an equal value, or one prose line
-/// (outside the heading and the validity stamp) says the key and the value. A value that says
-/// nothing is always held.
+/// (outside the heading and the validity stamp) says the key and the value, or, for `title`, the
+/// entry's own heading carries it. A value that says nothing is always held.
 fn missing_fields(entry: &Map<String, Value>, section: &str) -> Vec<String> {
     let (block, prose) = block_and_prose(section);
+    let heading_title = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|token| heading_title(section, token));
     let held = |key: &String, value: &Value| {
         block.as_ref().and_then(|b| b.get(key)) == Some(value)
             || prose.iter().any(|line| line_says(line, key, value))
+            || (key == "title"
+                && value
+                    .as_str()
+                    .is_some_and(|t| heading_title == Some(one_line(t).as_str())))
     };
     let missing: BTreeSet<&String> = entry
         .iter()
@@ -895,36 +928,26 @@ mod tests {
         "---\nentry_prefix: F\n---\n\n# L\n\n## F-1 — x\n\n**Valid:** dated 2026-01-01\n\nprose\n";
 
     fn field_reasons(doc: &str, entry: &str) -> Vec<String> {
-        let row = entries_row(&format!("[{entry}]"));
-        let (out, items) = recover("l.md", doc, &row);
-        assert_eq!(out, doc, "a defined entry never changes the text");
-        items.into_iter().map(|i| i.reason).collect()
+        let entry: Value = serde_json::from_str(entry).expect("entry json");
+        missing_fields(entry.as_object().expect("entry object"), doc)
     }
 
     #[test]
     fn a_number_is_not_found_in_the_heading_or_the_stamp() {
         // The `1` of `F-1` and of the date must not make `severity: 1` present.
         let reasons = field_reasons(FIELD_DOC, r#"{"id":"F-1","severity":1}"#);
-        assert_eq!(reasons, ["entry exists; fields not in text: severity"]);
+        assert_eq!(reasons, ["severity"]);
         let reasons = field_reasons(FIELD_DOC, r#"{"id":"F-1","date":"2026-01-01"}"#);
-        assert_eq!(
-            reasons,
-            ["entry exists; fields not in text: date"],
-            "the stamp line is not prose"
-        );
+        assert_eq!(reasons, ["date"], "the stamp line is not prose");
         let reasons = field_reasons(FIELD_DOC, r#"{"id":"F-1","note":"x"}"#);
-        assert_eq!(
-            reasons,
-            ["entry exists; fields not in text: note"],
-            "the heading line is not prose"
-        );
+        assert_eq!(reasons, ["note"], "the heading line is not prose");
     }
 
     #[test]
     fn a_field_is_present_as_a_prose_line_naming_key_and_value_or_as_its_block_entry() {
         let present = |extra: &str, entry: &str| {
             let doc = FIELD_DOC.replace("prose\n", extra);
-            field_reasons(&doc, entry) == [REASON_ENTRY_DEFINED]
+            field_reasons(&doc, entry).is_empty()
         };
         assert!(present("severity: 1\n", r#"{"id":"F-1","severity":1}"#));
         assert!(present(
@@ -950,6 +973,40 @@ mod tests {
         assert!(present(block, r#"{"id":"F-1","severity":1,"tags":["a"]}"#));
         let other = "```params-entry\n{\"severity\":2}\n```\n";
         assert!(!present(other, r#"{"id":"F-1","severity":1}"#));
+    }
+
+    #[test]
+    fn a_bold_label_holds_its_field_whatever_the_case_of_the_key() {
+        let section = "## F-1 — t\n\n**Status:** open\n";
+        assert!(field_reasons(section, r#"{"id":"F-1","status":"open"}"#).is_empty());
+    }
+
+    #[test]
+    fn a_case_insensitive_key_needs_the_value_as_a_whole_token() {
+        let section = "## F-1 — t\n\n**Status:** reopened\n";
+        assert_eq!(
+            field_reasons(section, r#"{"id":"F-1","status":"open"}"#),
+            ["status"]
+        );
+    }
+
+    #[test]
+    fn the_value_match_stays_case_sensitive() {
+        let section = "## F-1 — t\n\n**Status:** open\n";
+        assert_eq!(
+            field_reasons(section, r#"{"id":"F-1","status":"Open"}"#),
+            ["status"]
+        );
+    }
+
+    #[test]
+    fn the_heading_title_part_holds_the_title() {
+        let section = "## F-1 — Second try\n\nbody\n";
+        assert!(field_reasons(section, r#"{"id":"F-1","title":"Second try"}"#).is_empty());
+        assert_eq!(
+            field_reasons(section, r#"{"id":"F-1","title":"Second"}"#),
+            ["title"]
+        );
     }
 
     #[test]
