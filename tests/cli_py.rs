@@ -579,12 +579,14 @@ fn container(fx: &Fixture) -> std::path::PathBuf {
     container_under(fx.state.path(), &fx.root)
 }
 
-/// The container of the project at `root` under the state directory `state`.
+/// The container of the project at `root` under the state directory `state`, resolved as the
+/// runner resolves it (when it exists).
 fn container_under(state: &std::path::Path, root: &std::path::Path) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
     let canonical = std::fs::canonicalize(root).unwrap();
     let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
-    state
+    std::fs::canonicalize(state)
+        .unwrap_or_else(|_| state.to_path_buf())
         .join("codescout")
         .join("venvs")
         .join(&hex::encode(digest)[..16])
@@ -798,28 +800,53 @@ fn a_venvs_directory_made_before_the_first_run_with_mode_0775_is_refused() {
     assert_eq!(mode_of(&venvs), 0o775, "refused, never repaired");
 }
 
-// `<state>` and `<state>/codescout` need not be private, but each must be a real directory: a
-// link there would move the whole container.
-// mutation: drop the link check on `<state>` or on `<state>/codescout`.
+// The user's own choice of where state lives is trusted, links included (a dotfile manager such
+// as stow links `~/.local` or `~/.local/state`): `<state>` is resolved once, and the checks apply
+// to the directory it resolves to.
+// mutation: use `<state>` as given, not resolved (the link is then refused).
 #[test]
-fn a_state_or_codescout_directory_that_is_a_link_is_refused() {
-    for level in ["state", "codescout"] {
+fn a_state_directory_that_is_a_link_to_a_real_directory_is_followed() {
+    let fx = fixture();
+    let target = tempfile::tempdir().unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let link = holder.path().join("state-link");
+    std::os::unix::fs::symlink(target.path(), &link).unwrap();
+    let with_link = |args: &[&str]| {
+        let mut cmd = py(&fx, args);
+        cmd.env("XDG_STATE_HOME", &link);
+        cmd
+    };
+
+    let out = output_with_stdin(with_link(&["-"]), "print(\"ran\")\n");
+    let status = with_link(&["status", "--json"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "ran\n");
+    let real = std::fs::canonicalize(target.path()).unwrap();
+    let built = container_under(&real, &fx.root);
+    assert!(built.join("stamp").is_file(), "built at the target");
+    let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
+    assert_eq!(v["current"], true, "{v}");
+    assert_eq!(v["venv"], built.display().to_string().as_str(), "{v}");
+}
+
+// `codescout`, `venvs` and the container are the entries a checkout or another user could plant:
+// a link there is refused, and nothing is made through it.
+// mutation: resolve `<state>/codescout` (or `venvs`) as `<state>` is resolved; drop its link check.
+#[test]
+fn a_codescout_or_venvs_directory_that_is_a_link_is_refused() {
+    for level in ["codescout", "venvs"] {
         let fx = fixture();
         let elsewhere = tempfile::tempdir().unwrap();
-        let holder = tempfile::tempdir().unwrap();
-        let (state, link) = if level == "state" {
-            let link = holder.path().join("state-link");
-            std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
-            (link.clone(), link)
+        let link = if level == "codescout" {
+            fx.state.path().join("codescout")
         } else {
-            let link = fx.state.path().join("codescout");
-            std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
-            (fx.state.path().to_path_buf(), link)
+            std::fs::create_dir_all(fx.state.path().join("codescout")).unwrap();
+            fx.state.path().join("codescout/venvs")
         };
-        let mut cmd = py(&fx, &["-"]);
-        cmd.env("XDG_STATE_HOME", &state);
+        std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
 
-        let out = output_with_stdin(cmd, "print(1)\n");
+        let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
 
         assert_refused_as_a_link(&out, &link.display().to_string());
         assert_eq!(
@@ -828,6 +855,28 @@ fn a_state_or_codescout_directory_that_is_a_link_is_refused() {
             "{level}: nothing was made through the link"
         );
     }
+}
+
+// mutation: create the target of a dangling `<state>` link, or fall back to the link's own path.
+#[test]
+fn a_dangling_state_link_exits_70_naming_it() {
+    let fx = fixture();
+    let holder = tempfile::tempdir().unwrap();
+    let link = holder.path().join("state-link");
+    let target = holder.path().join("gone");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env("XDG_STATE_HOME", &link);
+
+    let out = output_with_stdin(cmd, "print(1)\n");
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{stderr}");
+    assert!(stderr.contains(&link.display().to_string()), "{stderr}");
+    assert!(stderr.contains("points to nothing"), "{stderr}");
+    assert_eq!(stdout_of(&out), "", "the script did not run");
+    assert!(!target.exists(), "the link's target was not made");
 }
 
 // The stamp key's directory is a 0700 directory of its own under `<cache>/codescout`, which the

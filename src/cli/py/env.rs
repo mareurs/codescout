@@ -3,7 +3,8 @@
 //! The environment lives outside every checkout, in a container in the per-user state directory:
 //! `<state dir>/codescout/venvs/<project key>/` ([`PyEnv::container`]). The state directory is
 //! `dirs::state_dir()` (`$XDG_STATE_HOME` when it is absolute, else `~/.local/state`), else
-//! `dirs::data_local_dir()`; the project key is [`project_key`] of the project root.
+//! `dirs::data_local_dir()`, resolved once with its links ([`resolve_state`]); the project key is
+//! [`project_key`] of the project root.
 //!
 //! | Path (under the container) | Content |
 //! |---|---|
@@ -16,7 +17,8 @@
 //! every use, so only this user can put a file in them. The state directory and
 //! `<state dir>/codescout` are shared (the MCP server makes `codescout` with the user's umask)
 //! and must be real directories that this user owns ([`ChainRule`] says what a user who can
-//! write them can still do). No part of the layout may be a symbolic link ([`refuse_links`]).
+//! write them can still do). No part of the layout below the resolved state directory may be a
+//! symbolic link ([`refuse_links`]).
 //! The stamp is keyed with a per-user secret ([`stamp_key`]), so a stamp written anywhere but by
 //! this user's setup never matches.
 //!
@@ -71,7 +73,8 @@ pub(crate) struct PyEnv {
     /// The write-lock root of the project: the directory whose `.codescout/py/` holds the
     /// manifest.
     pub root: PathBuf,
-    /// The per-user state directory (`~/.local/state`) that holds `codescout/venvs/`.
+    /// The per-user state directory (`~/.local/state`) that holds `codescout/venvs/`, resolved
+    /// ([`resolve_state`]).
     pub state: PathBuf,
     /// `<state>/codescout/venvs/<project key>/`: holds the rest, outside every checkout.
     pub container: PathBuf,
@@ -100,7 +103,8 @@ impl PyEnv {
         Self::resolve_with(start, default_state_dir(), stamp_key::default_key_dir())
     }
 
-    /// [`resolve`](Self::resolve) with the state and key directories given: the root is the
+    /// [`resolve`](Self::resolve) with the state and key directories given: the state directory is
+    /// resolved ([`resolve_state`]), and the root is the
     /// write-lock root of `start` inside its git repository, or `start` itself when it is not
     /// inside one.
     ///
@@ -118,6 +122,7 @@ impl PyEnv {
              `<state dir>/codescout/venvs/` (`$XDG_STATE_HOME`, else `~/.local/state`) and never \
              in the checkout",
         )?;
+        let state = resolve_state(&state)?;
         let start = fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
         let root = match lookup_git_root(&start) {
             Some(git_root) => lock_root_for(&start, &git_root),
@@ -191,6 +196,35 @@ enum ChainRule {
     /// That, and writable by no one else ([`verify_private_dir`], the check the stamp key's
     /// directory passes).
     Private,
+}
+
+/// `state` resolved once, links included: where the user's state lives is the user's own choice
+/// (a dotfile manager may link `~/.local` or `~/.local/state`), as trusted as the `HOME` and
+/// `XDG_STATE_HOME` that name it. The checks of [`PyEnv::chain`] then apply to the directory it
+/// resolves to; `codescout` and everything below it are never resolved, so a link there is
+/// refused. A part of `state` that does not exist yet is kept as given under its resolved
+/// parent, and the setup makes it a real directory. A link that points to nothing is an error.
+fn resolve_state(state: &Path) -> Result<PathBuf> {
+    match fs::canonicalize(state) {
+        Ok(resolved) => Ok(resolved),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(state).is_ok() {
+                bail!(
+                    "the state directory {} is a symbolic link that points to nothing: \
+                     `codescout py` keeps each project's environment under it. Point it at a \
+                     directory, or remove it",
+                    state.display()
+                );
+            }
+            match (state.parent(), state.file_name()) {
+                (Some(parent), Some(name)) => Ok(resolve_state(parent)?.join(name)),
+                _ => Ok(state.to_path_buf()),
+            }
+        }
+        Err(e) => {
+            Err(e).with_context(|| format!("resolving the state directory {}", state.display()))
+        }
+    }
 }
 
 /// The per-user state directory, as `src/cli/py/stamp_key.rs` picks the cache directory:
@@ -1901,6 +1935,32 @@ mod tests {
         });
 
         assert!(format!("{err:#}").contains("was removed"), "{err:#}");
+    }
+
+    // A state directory that does not exist yet, under a linked parent (`~/.local` linked by a
+    // dotfile manager, `state` not made yet), resolves through the parent's link.
+    // mutation: return a missing `state` as given; resolve only a `state` that exists.
+    #[cfg(unix)]
+    #[test]
+    fn a_state_directory_not_made_yet_resolves_through_its_linked_parent() {
+        let target = tempfile::tempdir().unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let link = holder.path().join("local");
+        std::os::unix::fs::symlink(target.path(), &link).unwrap();
+        let real = fs::canonicalize(target.path()).unwrap();
+
+        assert_eq!(
+            resolve_state(&link.join("state")).unwrap(),
+            real.join("state")
+        );
+        assert_eq!(
+            resolve_state(&link.join("state/deeper")).unwrap(),
+            real.join("state/deeper")
+        );
+        let dangling = holder.path().join("dangling");
+        std::os::unix::fs::symlink(holder.path().join("gone"), &dangling).unwrap();
+        let err = resolve_state(&dangling.join("state")).unwrap_err();
+        assert!(format!("{err:#}").contains("points to nothing"), "{err:#}");
     }
 
     // I-2: `venvs` and the container are private; `<state>` and `<state>/codescout` are shared
