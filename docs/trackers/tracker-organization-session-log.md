@@ -10,7 +10,7 @@ entry_prefix:
 - F
 - W
 entry_high_water_F: 7
-entry_high_water_W: 6
+entry_high_water_W: 7
 ---
 # Session Log — Tracker Organization
 
@@ -129,6 +129,7 @@ entry_high_water_W: 6
 | W-4 | 2026-11-12 | med | an Opus plan review with the code open, before the first dispatch | a correct implementation would have failed the plan's own first check test, and a behaviour change of an existing check would have shipped unannounced | validated |
 | W-5 | 2026-11-14 | med | a whole-branch Opus review after ten task reviews, with the deferred Minors and the Review Focus in the brief | I-1 would have shipped as a silent skip of the lifecycle route for nested-worktree rows, and I-2 as a lost body edit on `extra:{}` | validated |
 | W-6 | 2026-11-15 | high | an Opus plan review with the code open before the first dispatch, and ranking fixtures whose two dates are set independently | the cap would have hidden the stale entries, three tests would have passed against a sort by `created`, and a huge `stale_after` would have panicked the hook's command | validated |
+| W-7 | 2026-11-17 | med | read the write path, its two callers and its tests before writing a plan against an approved spec | a red pre-existing test with no ruling, and duplicate log items on a same-day re-confirmation | validated |
 | W-<n> | YYYY-MM-DD | low/med/high | <pattern> | <what-would-have-happened> | open |
 
 ---
@@ -526,6 +527,21 @@ be reshaped after the plan was written.
 **Rule:** Before fixing a concurrency bug in a tool body, read where the server dispatches that tool and what it holds (`is_write` and the write guard). A test that calls the tool body directly must say which guard it bypasses.
 
 **Disposition:** The fix branch `feat/key-uniqueness-race-20261117` is not merged. The bug stays `wontfix` (peer's closure).
+
+## W-7 — A plan scout of the entry write path found two things the approved box spec did not say
+
+**Valid:** dated 2026-11-17
+
+**Pattern:** before the plan for the entry log (spec `docs/superpowers/specs/2026-11-17-box-pattern-design.md` § 7) was written, the session read `parse_entry`, `render_entry`, `new_entry`, `update_entry`, `apply_status`, both production callers (`src/librarian/tools/create_lifecycle.rs` `entry_mode`, `src/librarian/tools/lifecycle_update.rs` `entry_update`) and the existing tests in `src/librarian/lifecycle/write/tests.rs`.
+
+**Found:**
+
+1. The spec says "one item each time `status_since` is set". `apply_status` sets `status_since` on every call, including a re-confirmation on the same day. Read literally, two re-confirmations on one day by one session append two equal items, and an update that changes nothing is then no longer refused as empty. The plan adds the rule "an item equal to the last item is not appended".
+2. The test `rewriting_the_same_status_advances_status_since` compares the whole `EntryMeta` with a struct update (`EntryMeta { status_since: d1(), ..b }`). A `log` field in `EntryMeta` makes it red. The plan changes that test in the commit that adds the field, as the shared-checkout rule for a gate and the change that falsifies it requires.
+
+**Counterfactual:** an implementer subagent would have met a red pre-existing test with no instruction (one retry or an edited assertion with no ruling), and the duplicate-item behaviour would have shipped, because no test in the spec's list expresses a same-day re-confirmation.
+
+**Not established:** that `rewrite_frontmatter_normalizing` keeps a list under `extra` byte-stable on the generic body path. The plan pins it with a test; it was not run.
 
 ## Template for new entries
 

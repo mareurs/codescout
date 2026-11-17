@@ -396,3 +396,17 @@ Settled by the builder check on 2026-11-17 (a fresh reviewer read the code; I re
 - `docs/trackers/tracker-management-redesign.md` (TMR-1 to TMR-7).
 - Memories `research/managed-agents-interfaces-20261115`, `collection-hot-view-state`, `research/python-script-runner-state-20261117`.
 - Operator's note outside the repository: `/home/marius/work/claude/plugins/notes/2026-11-15-memory-system-for-ledgers-design-note.md`.
+
+
+## Amendments from plan reconnaissance (2026-11-17)
+
+Read in code while the first plan was written. Where a line here differs from a section above, this line is the current design.
+
+- **Two plans.** The entry log (§ 7 and § 8) touches only the lifecycle layer and needs no runner. It is planned first: `docs/superpowers/plans/2026-11-17-entry-log.md`. The box command, the root index, the `file` verb and the `CLAUDE.md` section are a second plan, written after the runner is merged into `experiments`.
+- **An item equal to the last item is not appended.** `apply_status` sets `status_since` on every call. Without this rule a second re-confirmation on one day by one session adds a second equal item, and an update that changes nothing is no longer refused as empty.
+- **Item grammar.** `<date> <status> created <actor>`, `<date> <from> -> <to> <actor>`, `<date> <status> confirmed <actor>`. The date is the first token and the actor is the last. The actor is stored as one token: whitespace in it becomes `_`.
+- **A malformed `log` makes the entry invalid.** A `log` that is not a list of text items, or an item that does not read as one, is an entry parse error. The entry then shows in the hot view's problems line, and an update refuses it until a person fixes the file.
+- **`render_entry` writes the creation item only when its rules name the creator.** `new_entry` passes the actor; the tracker migration passes none.
+- **The test "the same holds through `codescout call doc`"** moves to the second plan: the door is on the runner's branch. The door runs the same tool body, which the first plan tests.
+- **`rewriting_the_same_status_advances_status_since`** (`src/librarian/lifecycle/write/tests.rs`) compares a whole `EntryMeta`. It changes in the commit that makes the write path append items.
+- Recorded as `W-7` in `docs/trackers/tracker-organization-session-log.md`.
