@@ -258,10 +258,11 @@ fn build_hints(
     offset: usize,
     exclude_worktrees: &[String],
     deduped_main_ids: &[String],
-    derived_total: Option<usize>,
+    derived: Option<super::find_derived::DerivedCounts>,
     cutoff_ms: i64,
 ) -> Result<Value> {
     let mut hints = serde_json::Map::new();
+    let derived_total = derived.map(|counts| counts.total);
 
     if scope_fallback {
         hints.insert(
@@ -271,9 +272,9 @@ fn build_hints(
     }
 
     // On the derived path a filter may name `key`, a field of the index that the old catalog has
-    // no column for; the counts of the old catalog cannot be taken against it, so the hints that
-    // compare with them (`more_in_repo`, `more_in_umbrella`, `more_in_workspace`,
-    // `hidden_archived`) are not computed for such a filter.
+    // no column for; the counts of the old catalog cannot be taken against it, so the widening
+    // hints that compare with them (`more_in_repo`, `more_in_umbrella`, `more_in_workspace`) are
+    // not computed for such a filter (E4a-R23).
     let old_counts = derived_total.is_none()
         || base.is_none_or(|b| crate::librarian::filter::check_allowed(b, &[]).is_ok());
     let here = if old_counts {
@@ -413,25 +414,32 @@ fn build_hints(
         }
     }
 
-    if old_counts && !user_constrains_status && !include_archived {
-        let stripped = base.cloned().map(strip_status_clause);
-        let with_archived = count_for_scope(
-            cat,
-            stripped.as_ref(),
-            ws,
-            current,
-            applied.scope,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
-        let hidden = with_archived.saturating_sub(here);
-        if hidden > 0 {
-            hints.insert("hidden_archived".into(), json!(hidden));
-            hints.insert(
-                "include_archived_hint".into(),
-                json!("pass include_archived=true to surface archived/superseded rows"),
-            );
+    // On the derived path the count is the derived set's, like `more_in_scope`: the documents the
+    // caller's filter matches without the archived-hide, less the page's total (`derived_page`).
+    // The old catalog's count is not taken there: it would describe rows the page cannot show.
+    let hidden = match derived {
+        Some(counts) => counts.hidden_archived.unwrap_or(0),
+        None if !user_constrains_status && !include_archived => {
+            let stripped = base.cloned().map(strip_status_clause);
+            let with_archived = count_for_scope(
+                cat,
+                stripped.as_ref(),
+                ws,
+                current,
+                applied.scope,
+                exclude_worktrees,
+                cutoff_ms,
+            )?;
+            with_archived.saturating_sub(here)
         }
+        None => 0,
+    };
+    if hidden > 0 {
+        hints.insert("hidden_archived".into(), json!(hidden));
+        hints.insert(
+            "include_archived_hint".into(),
+            json!("pass include_archived=true to surface archived/superseded rows"),
+        );
     }
 
     // Unindexed-on-disk staleness signal. `find` answers from the catalog,
@@ -867,6 +875,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .as_ref()
             .map(filter_mentions_status)
             .unwrap_or(false);
+    // The caller's filter without the archived-hide, kept for the derived path's
+    // `hidden_archived` count: `Some` exactly when the hide below is applied.
+    let unhidden_filter: Option<Option<FilterNode>> =
+        (!a.include_archived && !user_constrains_status).then(|| user_filter.clone());
     let base =
         combine_user_with_archived_hide(user_filter, a.include_archived, user_constrains_status);
 
@@ -910,12 +922,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         None
     };
     let mut derived_page = match derived_project {
-        Some(project) => Some(
-            super::find_derived::derived_page(ctx, project, base.as_ref(), limit, offset).await?,
-        ),
+        Some(project) => {
+            let archived = match &unhidden_filter {
+                Some(unhidden) => super::find_derived::ArchivedCount::Hidden(unhidden.as_ref()),
+                None => super::find_derived::ArchivedCount::NotHidden,
+            };
+            Some(
+                super::find_derived::derived_page(
+                    ctx,
+                    project,
+                    base.as_ref(),
+                    archived,
+                    limit,
+                    offset,
+                )
+                .await?,
+            )
+        }
         None => None,
     };
-    let derived_total = derived_page.as_ref().map(|page| page.total);
+    let derived_counts = derived_page.as_ref().map(|page| page.counts);
+    let derived_total = derived_counts.map(|counts| counts.total);
 
     // No scan of the catalog for refused rows (review round 3, R3-8): the reindex judges every
     // stored row of its root (the walk through the read door, reclamation through the same door
@@ -1321,7 +1348,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 offset,
                 &exclude_worktrees,
                 &deduped_main_ids,
-                derived_total,
+                derived_counts,
                 cutoff_ms,
             )?
         };

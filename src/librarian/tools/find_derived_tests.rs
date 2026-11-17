@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::derived_page;
+use super::{derived_page, ArchivedCount};
 use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
 use crate::librarian::catalog::augmentation::{self, AugmentationRow};
 use crate::librarian::catalog::Catalog;
@@ -133,6 +133,24 @@ fn recoverable(e: &anyhow::Error) -> String {
         e.downcast_ref::<RecoverableError>()
             .unwrap_or_else(|| panic!("not a recoverable refusal: {e:#}"))
     )
+}
+/// The hint of the recoverable refusal `e`.
+fn hint(e: &anyhow::Error) -> String {
+    match &e
+        .downcast_ref::<RecoverableError>()
+        .unwrap_or_else(|| panic!("not a recoverable refusal: {e:#}"))
+        .guidance
+    {
+        Some(crate::tools::Guidance::Hint(h)) => h.clone(),
+        other => panic!("no hint: {other:?}"),
+    }
+}
+/// The message of the recoverable refusal `e` (its `Display` carries the hint too).
+fn message(e: &anyhow::Error) -> String {
+    e.downcast_ref::<RecoverableError>()
+        .unwrap_or_else(|| panic!("not a recoverable refusal: {e:#}"))
+        .message
+        .clone()
 }
 
 fn parse(v: Value) -> FilterNode {
@@ -257,19 +275,67 @@ async fn archived_documents_are_hidden_unless_asked_for() {
     assert_eq!(rels(&v, &root), ["docs/a.md"], "{v}");
     assert_eq!(
         v["hints"]["hidden_archived"],
-        Value::Null,
-        "hidden_archived stays a count of the old catalog, which holds nothing here: {v}"
+        json!(1),
+        "the archived document the index holds (and the old catalog lacks) is counted: {v}"
     );
+    assert!(v["hints"]["include_archived_hint"].is_string(), "{v}");
     let v = found(&ctx, json!({"include_archived": true})).await;
     assert_eq!(rels(&v, &root), ["docs/a.md", "docs/b.md"], "{v}");
+    assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
     let v = found(&ctx, json!({"status": "archived"})).await;
     assert_eq!(rels(&v, &root), ["docs/b.md"], "{v}");
+    assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
     let v = found(&ctx, json!({"filter": {"status": {"in": ["archived"]}}})).await;
     assert_eq!(
         rels(&v, &root),
         ["docs/b.md"],
         "a status in the filter turns the hiding off: {v}"
     );
+    assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
+}
+/// `hidden_archived` on the derived path counts the derived documents, like `more_in_scope`:
+/// a document archived by a working-tree edit is counted, an archived old row of a file that is
+/// gone is not, and the count is right under a filter, a `key` filter among them.
+#[tokio::test]
+async fn hidden_archived_counts_the_derived_documents() {
+    let live = md("spec", "active", "Live", "");
+    let note = md("note", "active", "Note", "");
+    let (_tmp, root) = opted_in(&[
+        ("docs/a.md", &live),
+        ("docs/b.md", &live),
+        ("docs/n.md", &note),
+    ]);
+    // The old catalog: an archived row of a file that is gone.
+    let mut gone = old_row(&root, "docs/gone.md", "Gone");
+    gone.status = "archived".into();
+    let ctx = derived_ctx(plain(&root), &[gone]);
+    // Archived in the working tree only.
+    std::fs::write(
+        root.join("docs/b.md"),
+        live.replace("status: active", "status: archived"),
+    )
+    .unwrap();
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(rels(&v, &root), ["docs/a.md", "docs/n.md"], "{v}");
+    assert_eq!(v["hints"]["hidden_archived"], json!(1), "{v}");
+    let v = found(&ctx, json!({"kind": "spec"})).await;
+    assert_eq!(rels(&v, &root), ["docs/a.md"], "{v}");
+    assert_eq!(v["hints"]["hidden_archived"], json!(1), "{v}");
+    let v = found(&ctx, json!({"kind": "note"})).await;
+    assert!(
+        v["hints"].get("hidden_archived").is_none(),
+        "no archived note: {v}"
+    );
+    let v = found(&ctx, json!({"filter": {"key": {"in": ["a", "b"]}}})).await;
+    assert_eq!(rels(&v, &root), ["docs/a.md"], "{v}");
+    assert_eq!(
+        v["hints"]["hidden_archived"],
+        json!(1),
+        "a `key` filter keeps the count: {v}"
+    );
+    let v = found(&ctx, json!({"filter": {"key": {"eq": "a"}}})).await;
+    assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
 }
 
 #[tokio::test]
@@ -341,10 +407,15 @@ async fn rel_path_contains_matches_and_a_range_op_is_refused_with_the_old_text()
         json!({"not": {"rel_path": {"lte": "z"}}}),
     ] {
         let e = find(&ctx, json!({"filter": range})).await.unwrap_err();
-        let Err(want) = filter::compile(&parse(range.clone())) else {
+        let Err(sql) = filter::compile(&parse(range.clone())) else {
             panic!("compile accepted {range}")
         };
-        assert_eq!(recoverable(&e), recoverable(&want), "{range}");
+        assert_eq!(message(&e), message(&sql), "the old message: {range}");
+        assert!(
+            hint(&e).starts_with("`rel_path` is the path relative to the repository root"),
+            "the hint describes the derived path's rel_path: {}",
+            hint(&e)
+        );
     }
 
     // An empty page with a `rel_path` filter scans no disk and so never names `reindex`; the
@@ -375,10 +446,15 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
 
     let unknown = json!({"nope": {"eq": 1}});
     let e = find(&ctx, json!({"filter": unknown})).await.unwrap_err();
-    let Err(want) = filter::compile(&parse(unknown)) else {
+    let Err(sql) = filter::compile(&parse(unknown)) else {
         panic!("compile accepted an unknown field")
     };
-    assert_eq!(recoverable(&e), recoverable(&want));
+    assert_eq!(message(&e), message(&sql), "the old message");
+    assert!(
+        hint(&e).ends_with("\"id\", \"key\"]"),
+        "the hint makes `key` discoverable: {}",
+        hint(&e)
+    );
 
     let v = found(&ctx, json!({"filter": {"key": {"eq": "plan"}}})).await;
     assert_eq!(rels(&v, &root), ["docs/plan.md"], "{v}");
@@ -396,6 +472,36 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
         json!(1),
         "more_in_scope still counts the derived page: {v}"
     );
+}
+/// A filter `compile` refuses is refused on the derived path with the same recoverable error,
+/// whatever the documents: here none is in scope, and the bad leaf follows a `key` leaf (so the
+/// old catalog's counts, which would compile it, are not taken).
+#[tokio::test]
+async fn a_malformed_filter_is_refused_with_no_document_in_scope() {
+    let (_tmp, root) = opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    assert_eq!(
+        found(&ctx, json!({"include_archived": true})).await["count"],
+        0,
+        "precondition: no document in scope"
+    );
+
+    for bad in [
+        json!({"topic": {"in": "a"}}),
+        json!({"topic": {"in": []}}),
+        json!({"title": {"prefix": 5}}),
+        json!({"title": {"contains": ["x"]}}),
+        json!({"topic": {"near": "a"}}),
+        json!({"topic": {"eq": "a", "ne": "b"}}),
+        json!({"or": []}),
+    ] {
+        let filter = json!({"and": [{"key": {"eq": "x"}}, bad.clone()]});
+        let e = find(&ctx, json!({"filter": filter})).await.unwrap_err();
+        let Err(sql) = filter::compile(&parse(bad.clone())) else {
+            panic!("compile accepted {bad}")
+        };
+        assert_eq!(recoverable(&e), recoverable(&sql), "{bad}");
+    }
 }
 
 /// E4a-R9's order: uncommitted documents first, then `updated_at` descending (a document with no
@@ -476,6 +582,23 @@ async fn a_subdirectory_project_lists_only_its_own_documents() {
     let v = found(&ctx, json!({})).await;
     assert_eq!(rels(&v, &root), ["sub/docs/a.md"], "{v}");
     assert_eq!(v["items"][0]["key"], "a");
+
+    // `rel_path` stays relative to the git root in a subdirectory project (E4a-R19).
+    for (filter, want) in [
+        (
+            json!({"rel_path": {"eq": "sub/docs/a.md"}}),
+            vec!["sub/docs/a.md"],
+        ),
+        (
+            json!({"rel_path": {"prefix": "sub/"}}),
+            vec!["sub/docs/a.md"],
+        ),
+        (json!({"rel_path": {"eq": "docs/a.md"}}), vec![]),
+        (json!({"rel_path": {"prefix": "docs/"}}), vec![]),
+    ] {
+        let v = found(&ctx, json!({"filter": filter})).await;
+        assert_eq!(rels(&v, &root), want, "{filter}: {v}");
+    }
 }
 
 /// The page is filtered by `base`, the filter before `apply_scope`: a stale worktree registration
@@ -718,10 +841,18 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
     let index = |filter: Value| {
         let derived = &derived;
         async move {
-            let page = derived_page(derived, project, Some(&parse(filter.clone())), 500, 0)
-                .await
-                .unwrap_or_else(|e| panic!("derived {filter}: {e:#}"));
-            assert_eq!(page.total, page.items.len(), "{filter}");
+            let page = derived_page(
+                derived,
+                project,
+                Some(&parse(filter.clone())),
+                ArchivedCount::NotHidden,
+                500,
+                0,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("derived {filter}: {e:#}"));
+            assert_eq!(page.counts.total, page.items.len(), "{filter}");
+            assert_eq!(page.counts.hidden_archived, None, "{filter}");
             page.items
                 .into_iter()
                 .map(|i| i.row.id)
@@ -821,6 +952,11 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
     assert_eq!(sql(f.clone()).await, all);
     let mut dated = all.clone();
     dated.remove(&id_at(&root, "docs/new.md"));
+    assert_eq!(index(f).await, dated);
+    // A time the document has not got is an ABSENT key, not `null`: `ne` matches nothing there
+    // (a `null` would be "not equal" and match).
+    let f = json!({"updated_at": {"ne": 0}});
+    assert_eq!(sql(f.clone()).await, all);
     assert_eq!(index(f).await, dated);
     // A mixed-type comparison matches nothing (SQLite orders every integer before every text).
     let f = json!({"updated_at": {"lt": "z"}});

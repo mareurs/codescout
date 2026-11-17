@@ -90,21 +90,28 @@ const ALLOWED_FIELDS: &[&str] = &[
 ];
 
 pub fn compile(node: &FilterNode) -> Result<SqlFragment> {
+    compile_with(node, &[])
+}
+
+/// [`compile`], with the fields of `extra` accepted beside [`ALLOWED_FIELDS`]. A non-empty
+/// `extra` is the dialect of [`check_allowed`]: its SQL is never run, and two refusal texts
+/// describe the derived path (see [`check_field`] and [`rel_path_range_refusal`]).
+fn compile_with(node: &FilterNode, extra: &[&str]) -> Result<SqlFragment> {
     match node {
-        FilterNode::And { and } => compile_composition("AND", and),
-        FilterNode::Or { or } => compile_composition("OR", or),
+        FilterNode::And { and } => compile_composition("AND", and, extra),
+        FilterNode::Or { or } => compile_composition("OR", or, extra),
         FilterNode::Not { not } => {
-            let inner = compile(not)?;
+            let inner = compile_with(not, extra)?;
             Ok(SqlFragment {
                 sql: format!("NOT ({})", inner.sql),
                 params: inner.params,
             })
         }
-        FilterNode::Leaf(map) => compile_leaf(map),
+        FilterNode::Leaf(map) => compile_leaf(map, extra),
     }
 }
 
-fn compile_composition(op: &str, children: &[FilterNode]) -> Result<SqlFragment> {
+fn compile_composition(op: &str, children: &[FilterNode], extra: &[&str]) -> Result<SqlFragment> {
     if children.is_empty() {
         return Err(RecoverableError::with_hint(
             format!("empty composition `{op}`"),
@@ -115,7 +122,7 @@ fn compile_composition(op: &str, children: &[FilterNode]) -> Result<SqlFragment>
     let mut parts = Vec::new();
     let mut params = Vec::new();
     for c in children {
-        let f = compile(c)?;
+        let f = compile_with(c, extra)?;
         parts.push(f.sql);
         params.extend(f.params);
     }
@@ -125,7 +132,7 @@ fn compile_composition(op: &str, children: &[FilterNode]) -> Result<SqlFragment>
     })
 }
 
-fn compile_leaf(map: &serde_json::Map<String, Value>) -> Result<SqlFragment> {
+fn compile_leaf(map: &serde_json::Map<String, Value>, extra: &[&str]) -> Result<SqlFragment> {
     if map.len() != 1 {
         return Err(RecoverableError::with_hint(
             format!("leaf must have exactly one field, got {}", map.len()),
@@ -135,7 +142,7 @@ fn compile_leaf(map: &serde_json::Map<String, Value>) -> Result<SqlFragment> {
     }
     let (field, ops) = map.iter().next().unwrap();
 
-    check_field(field, &[])?;
+    check_field(field, extra)?;
 
     // rel_path was dropped in schema v6; abs_path is the DB column now.
     // Remap here so documented filter examples continue to work.
@@ -246,7 +253,7 @@ fn compile_leaf(map: &serde_json::Map<String, Value>) -> Result<SqlFragment> {
             // never depended on where the relative part begins.
             LeafOp::Contains => {}
             LeafOp::Gt | LeafOp::Lt | LeafOp::Gte | LeafOp::Lte => {
-                return Err(rel_path_range_refusal(op_name));
+                return Err(rel_path_range_refusal(op_name, !extra.is_empty()));
             }
             LeafOp::Prefix => {
                 let escaped = crate::librarian::util::escape_like_pattern(&as_str(value)?);
@@ -354,27 +361,38 @@ fn compile_leaf(map: &serde_json::Map<String, Value>) -> Result<SqlFragment> {
     }
 }
 /// The field gate of [`compile`] and [`check_allowed`]: `field` is one of [`ALLOWED_FIELDS`] or of
-/// `extra`. The refusal lists [`ALLOWED_FIELDS`], one text for both callers.
+/// `extra`. The refusal lists every field the caller accepts: [`ALLOWED_FIELDS`], then `extra`.
 fn check_field(field: &str, extra: &[&str]) -> Result<()> {
     if ALLOWED_FIELDS.contains(&field) || extra.contains(&field) {
         return Ok(());
     }
+    let allowed: Vec<&str> = ALLOWED_FIELDS.iter().chain(extra).copied().collect();
     Err(RecoverableError::with_hint(
         format!("unknown field `{}`", field),
-        format!("allowed fields: {:?}", ALLOWED_FIELDS),
+        format!("allowed fields: {:?}", allowed),
     )
     .into())
 }
 
-/// The refusal of the range op `op_name` on `rel_path`, for [`compile`] and [`check_allowed`].
-fn rel_path_range_refusal(op_name: &str) -> anyhow::Error {
-    RecoverableError::with_hint(
-        format!("`{op_name}` is not meaningful on `rel_path`"),
+/// The refusal of the range op `op_name` on `rel_path`, for [`compile`] and, with `relative` set
+/// (the derived path, where `rel_path` is matched as the repository-relative path), for
+/// [`check_allowed`]. Only the hint's first sentence differs between the two.
+fn rel_path_range_refusal(op_name: &str, relative: bool) -> anyhow::Error {
+    let what = if relative {
+        "`rel_path` is the path relative to the repository root, so ordering it compares \
+         paths as strings, not directories."
+    } else {
         "`rel_path` is an alias for the absolute `abs_path` column, so ordering \
          a repo-relative value against it compares a different string than the \
-         one you wrote. Use `prefix` for a directory, `eq` for one file, \
-         `contains` for a fragment — or order on `updated_at` / `created_at` \
-         if a range was what you meant.",
+         one you wrote."
+    };
+    RecoverableError::with_hint(
+        format!("`{op_name}` is not meaningful on `rel_path`"),
+        format!(
+            "{what} Use `prefix` for a directory, `eq` for one file, \
+             `contains` for a fragment — or order on `updated_at` / `created_at` \
+             if a range was what you meant."
+        ),
     )
     .into()
 }
@@ -496,33 +514,17 @@ fn eval_with(
     }
 }
 
-/// The field gate of [`compile`] and its refusal of a range op on `rel_path`, with the same texts,
-/// for an AST that [`eval_catalog`] will run: at any depth, every leaf's field is one of
-/// [`ALLOWED_FIELDS`] or of `extra`, and no leaf orders `rel_path`. The rest of a leaf's shape
-/// (one field, one op, a known op, the operand's type) is `eval`'s to refuse.
+/// Refuse, for an AST that [`eval_catalog`] will run over the derived index's documents, exactly
+/// what [`compile`] refuses, with the same recoverable errors, whatever the documents in scope
+/// (`eval` checks an operand only when a document holds the field, and `and`/`or` stop early):
+/// an empty composition, a leaf that is not one field with one known op, an unknown field, an
+/// operand of the wrong type, an empty `in`/`nin` list, a range op on `rel_path`. It is
+/// [`compile`]'s own walk, with the fields of `extra` accepted as well. A non-empty `extra` is the
+/// derived path's dialect, and two texts say so: the unknown-field hint lists `extra` among the
+/// allowed fields, and the `rel_path` range refusal calls `rel_path` the path relative to the
+/// repository root.
 pub fn check_allowed(node: &FilterNode, extra: &[&str]) -> Result<()> {
-    match node {
-        FilterNode::And { and } => and.iter().try_for_each(|c| check_allowed(c, extra)),
-        FilterNode::Or { or } => or.iter().try_for_each(|c| check_allowed(c, extra)),
-        FilterNode::Not { not } => check_allowed(not, extra),
-        FilterNode::Leaf(map) => {
-            for (field, ops) in map {
-                check_field(field, extra)?;
-                if field != "rel_path" {
-                    continue;
-                }
-                for op_name in ops.as_object().into_iter().flat_map(|ops| ops.keys()) {
-                    if matches!(
-                        op_name.parse::<LeafOp>(),
-                        Ok(LeafOp::Gt | LeafOp::Lt | LeafOp::Gte | LeafOp::Lte)
-                    ) {
-                        return Err(rel_path_range_refusal(op_name));
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
+    compile_with(node, extra).map(|_| ())
 }
 
 /// Collect the set of field names referenced by any leaf in the filter AST.
@@ -1461,5 +1463,98 @@ mod tests {
             compile(&node).unwrap();
             check_allowed(&node, &[]).unwrap_or_else(|e| panic!("{fj}: {e}"));
         }
+    }
+    /// The hint of a recoverable refusal.
+    fn hint_of(e: &anyhow::Error) -> String {
+        match &e.downcast_ref::<RecoverableError>().unwrap().guidance {
+            Some(crate::tools::Guidance::Hint(h)) => h.clone(),
+            other => panic!("no hint: {other:?}"),
+        }
+    }
+
+    /// `check_allowed` is `compile`'s own walk: every shape `compile` refuses is refused with the
+    /// same error, whatever an `eval` over documents would reach (here the bad leaf follows a
+    /// `key` leaf, which `eval` would short-circuit on).
+    #[test]
+    fn check_allowed_refuses_every_malformed_leaf_compile_refuses() {
+        for bad in [
+            json!({"topic": {"in": "a"}}),
+            json!({"topic": {"in": []}}),
+            json!({"topic": {"nin": [[1]]}}),
+            json!({"title": {"prefix": 5}}),
+            json!({"title": {"contains": 5}}),
+            json!({"tags": {"contains": ["x"]}}),
+            json!({"rel_path": {"eq": 5}}),
+            json!({"rel_path": {"in": []}}),
+            json!({"topic": {"eq": {"a": 1}}}),
+            json!({"topic": {"near": "a"}}),
+            json!({"topic": "a"}),
+            json!({"topic": {"eq": "a", "ne": "b"}}),
+            json!({"topic": {"eq": "a"}, "kind": {"eq": "b"}}),
+            json!({"and": []}),
+            json!({"or": []}),
+        ] {
+            let node = parse(json!({"and": [{"key": {"eq": "x"}}, bad.clone()]}));
+            let Err(e) = check_allowed(&node, &["key"]) else {
+                panic!("check_allowed accepted {bad}")
+            };
+            assert_eq!(
+                format!("{:?}", e.downcast_ref::<RecoverableError>().unwrap()),
+                compile_refusal(&parse(bad.clone())),
+                "{bad}"
+            );
+        }
+    }
+
+    /// With a non-empty `extra` (the derived path) the unknown-field hint names `extra` too and
+    /// the `rel_path` range refusal describes a repository-relative `rel_path`; `compile`'s own
+    /// texts are byte-identical to what they were.
+    #[test]
+    fn the_derived_dialect_names_its_fields_and_its_rel_path() {
+        let unknown = parse(json!({"nope": {"eq": 1}}));
+        let derived = check_allowed(&unknown, &["key"]).unwrap_err();
+        let Err(sql) = compile(&unknown) else {
+            panic!("compile accepted an unknown field")
+        };
+        assert_eq!(
+            derived.downcast_ref::<RecoverableError>().unwrap().message,
+            sql.downcast_ref::<RecoverableError>().unwrap().message
+        );
+        assert_eq!(
+            hint_of(&sql),
+            "allowed fields: [\"kind\", \"status\", \"topic\", \"time_scope\", \"updated_at\", \
+             \"created_at\", \"confidence\", \"tags\", \"owners\", \"rel_path\", \"abs_path\", \
+             \"title\", \"id\"]"
+        );
+        assert_eq!(
+            hint_of(&derived),
+            "allowed fields: [\"kind\", \"status\", \"topic\", \"time_scope\", \"updated_at\", \
+             \"created_at\", \"confidence\", \"tags\", \"owners\", \"rel_path\", \"abs_path\", \
+             \"title\", \"id\", \"key\"]"
+        );
+
+        let range = parse(json!({"rel_path": {"gte": "docs/"}}));
+        let derived = check_allowed(&range, &["key"]).unwrap_err();
+        let Err(sql) = compile(&range) else {
+            panic!("compile accepted a rel_path range")
+        };
+        assert_eq!(
+            derived.downcast_ref::<RecoverableError>().unwrap().message,
+            sql.downcast_ref::<RecoverableError>().unwrap().message
+        );
+        assert_eq!(
+            hint_of(&sql),
+            "`rel_path` is an alias for the absolute `abs_path` column, so ordering a \
+             repo-relative value against it compares a different string than the one you \
+             wrote. Use `prefix` for a directory, `eq` for one file, `contains` for a fragment \
+             — or order on `updated_at` / `created_at` if a range was what you meant."
+        );
+        assert_eq!(
+            hint_of(&derived),
+            "`rel_path` is the path relative to the repository root, so ordering it compares \
+             paths as strings, not directories. Use `prefix` for a directory, `eq` for one \
+             file, `contains` for a fragment — or order on `updated_at` / `created_at` if a \
+             range was what you meant."
+        );
     }
 }

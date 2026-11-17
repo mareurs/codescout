@@ -39,12 +39,32 @@ pub(super) struct DerivedFacts {
 pub(super) struct DerivedPage {
     /// The page, in E4a-R9's order.
     pub items: Vec<PageItem>,
-    /// How many documents match in all (`more_in_scope` is measured from it).
-    pub total: usize,
+    /// What `find`'s hints read of the whole match set.
+    pub counts: DerivedCounts,
     /// The matches by kind (the cold-call `catalog` summary).
     pub by_kind: BTreeMap<String, usize>,
     /// The old ids of every match (the summary's `augmented` count).
     pub matched_ids: Vec<String>,
+}
+
+/// The counts of the derived path that `find`'s hints of this scope are measured from.
+#[derive(Clone, Copy)]
+pub(super) struct DerivedCounts {
+    /// How many documents match in all (`more_in_scope`).
+    pub total: usize,
+    /// How many documents the archived-hide keeps off the page (`hidden_archived`); `None` when
+    /// the call hides nothing ([`ArchivedCount::NotHidden`]).
+    pub hidden_archived: Option<usize>,
+}
+
+/// Whether the page hides archived documents, and so whether [`derived_page`] counts them.
+pub(super) enum ArchivedCount<'a> {
+    /// Nothing is hidden: `include_archived`, or the caller's filter constrains `status`.
+    NotHidden,
+    /// `find`'s archived-hide is part of the filter; this is the caller's filter without it
+    /// (`None`: no filter, every document in scope). The documents it matches and the page's
+    /// filter does not are the hidden ones.
+    Hidden(Option<&'a FilterNode>),
 }
 
 impl DerivedPage {
@@ -59,7 +79,7 @@ impl DerivedPage {
             .filter(|id| augmented_ids.contains(*id))
             .count();
         Ok(json!({
-            "total": self.total,
+            "total": self.counts.total,
             "by_kind": self.by_kind,
             "augmented": augmented,
         }))
@@ -67,14 +87,20 @@ impl DerivedPage {
 }
 
 /// The documents of `project`'s checkout that `filter` matches, the page `offset..offset + limit`
-/// of them, and their count.
+/// of them, and their counts.
 ///
 /// `filter` is `find`'s `base`: the caller's AST with the `kind`/`status` shortcuts, the
 /// `rel_path` lift, the archived-hide and the `augmented` id list merged in, before `apply_scope`
-/// (whose `abs_path` prefixes and worktree exclusion describe the old catalog's rows). Its fields
-/// are gated as `compile` gates them, with `key` accepted too ([`filter::check_allowed`]), and
-/// each document is matched as [`document_json`] shapes it. A project that is a subdirectory of
-/// its git root keeps the documents under it only.
+/// (whose `abs_path` prefixes and worktree exclusion describe the old catalog's rows). It is
+/// refused as `compile` refuses it, with `key` accepted too ([`filter::check_allowed`]), whatever
+/// the documents in scope, and each document is matched as [`document_json`] shapes it. A project
+/// that is a subdirectory of its git root keeps the documents under it only; `rel_path` stays
+/// relative to the git root there, so `docs/a.md` of project `sub` is matched as `sub/docs/a.md`
+/// (E4a-R19).
+///
+/// With [`ArchivedCount::Hidden`], the documents the caller's filter matches without the
+/// archived-hide are counted over the same documents, and the difference is
+/// [`DerivedCounts::hidden_archived`].
 ///
 /// The order is E4a-R9's, a total one: uncommitted documents first, then `updated_at` descending
 /// (a document with no history after every dated one), then `rel_path` ascending.
@@ -85,10 +111,15 @@ pub(super) async fn derived_page(
     ctx: &ToolContext,
     project: &CurrentProject,
     filter: Option<&FilterNode>,
+    archived: ArchivedCount<'_>,
     limit: usize,
     offset: usize,
 ) -> Result<DerivedPage> {
-    if let Some(f) = filter {
+    let unhidden = match archived {
+        ArchivedCount::NotHidden => None,
+        ArchivedCount::Hidden(unhidden) => Some(unhidden),
+    };
+    for f in [filter, unhidden.flatten()].into_iter().flatten() {
         filter::check_allowed(f, &["key"])?;
     }
     let documents = read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?)).await?;
@@ -96,6 +127,7 @@ pub(super) async fn derived_page(
     let under = subdirectory_prefix(project)?;
 
     let mut matched: Vec<(DocumentRow, String)> = Vec::new();
+    let mut unhidden_matches = 0usize;
     for document in documents {
         if under
             .as_deref()
@@ -104,13 +136,18 @@ pub(super) async fn derived_page(
             continue;
         }
         let id = ids.id_for(&document.rel_path);
-        if let Some(f) = filter {
-            let abs_path = project.git_root.join(&document.rel_path);
-            if !filter::eval_catalog(f, &document_json(&document, &id, &abs_path))? {
-                continue;
+        let abs_path = project.git_root.join(&document.rel_path);
+        let entry = document_json(&document, &id, &abs_path);
+        let matches =
+            |f: Option<&FilterNode>| f.map_or(Ok(true), |f| filter::eval_catalog(f, &entry));
+        if let Some(unhidden) = unhidden {
+            if matches(unhidden)? {
+                unhidden_matches += 1;
             }
         }
-        matched.push((document, id));
+        if matches(filter)? {
+            matched.push((document, id));
+        }
     }
     matched.sort_by(|(a, _), (b, _)| {
         b.uncommitted
@@ -125,6 +162,10 @@ pub(super) async fn derived_page(
     });
 
     let total = matched.len();
+    let counts = DerivedCounts {
+        total,
+        hidden_archived: unhidden.map(|_| unhidden_matches.saturating_sub(total)),
+    };
     let mut by_kind = BTreeMap::new();
     for (document, _) in &matched {
         *by_kind.entry(document.kind.clone()).or_insert(0) += 1;
@@ -138,7 +179,7 @@ pub(super) async fn derived_page(
         .collect();
     Ok(DerivedPage {
         items,
-        total,
+        counts,
         by_kind,
         matched_ids,
     })
