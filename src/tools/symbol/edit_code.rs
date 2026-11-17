@@ -423,6 +423,105 @@ pub(super) fn renamed_name_path(name_path: &str, new_name: &str) -> String {
         None => new_name.to_string(),
     }
 }
+
+/// The new name of a rename must be an identifier of the file's language. The language
+/// server was the only check, and for Python it accepts `class`, `1x` and the empty name,
+/// writes them, and leaves a file that no longer parses. Albert's finding A-007.
+///
+/// Only the languages whose identifier rules are known are checked. For the others an empty
+/// name is still refused and anything else is left to the language server, because some of
+/// them allow names this check would refuse (Kotlin backtick names, C# `@` names).
+pub(crate) fn validate_rename_target(new_name: &str, lang: &str) -> Result<(), RecoverableError> {
+    if new_name.trim().is_empty() {
+        return Err(RecoverableError::with_hint(
+            "new_name is empty",
+            "Pass the identifier the symbol should have, for example new_name=\"parse_config\".",
+        ));
+    }
+    // (allows `$`, allows a `r#` raw prefix, keywords that cannot name a symbol)
+    let (dollar, raw_prefix, keywords): (bool, bool, &[&str]) = match lang {
+        "python" => (false, false, PYTHON_KEYWORDS),
+        // rust-analyzer writes a keyword as a raw identifier (`r#fn`), which is valid code.
+        "rust" => (false, true, &[]),
+        "go" => (false, false, &[]),
+        "java" | "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => {
+            (true, false, &[])
+        }
+        _ => return Ok(()),
+    };
+    let ident = if raw_prefix {
+        new_name.strip_prefix("r#").unwrap_or(new_name)
+    } else {
+        new_name
+    };
+    let mut chars = ident.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || (dollar && c == '$'));
+    let rest_ok = chars.all(|c| c.is_alphanumeric() || c == '_' || (dollar && c == '$'));
+    if !first_ok || !rest_ok {
+        return Err(RecoverableError::with_hint(
+            format!("new_name '{new_name}' is not a valid {lang} identifier"),
+            "Use letters, digits and underscores, and do not start with a digit.",
+        ));
+    }
+    if keywords.contains(&ident) {
+        return Err(RecoverableError::with_hint(
+            format!("new_name '{new_name}' is a {lang} keyword and cannot name a symbol"),
+            "Choose another name. Nothing was written.",
+        ));
+    }
+    Ok(())
+}
+
+/// Python's reserved words (`keyword.kwlist`): none of them can name a function, class or
+/// variable, and a rename to one writes a file that no longer parses.
+const PYTHON_KEYWORDS: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield",
+];
+
+/// What a removal left behind: source files that still name the removed symbol. `None` when
+/// no source file does. Documentation and config files that mention the name are expected
+/// and do not make a removal incomplete. Albert's finding A-006.
+pub(crate) fn remove_leftover_report(
+    name: &str,
+    matches: &[crate::symbol::edit::TextualMatch],
+) -> Option<Value> {
+    let source_files: Vec<&str> = matches
+        .iter()
+        .filter(|m| m.kind == "source")
+        .map(|m| m.file.as_str())
+        .collect();
+    if source_files.is_empty() {
+        return None;
+    }
+    let remaining: Vec<Value> = matches
+        .iter()
+        .map(|m| {
+            json!({
+                "file": m.file,
+                "lines": m.lines,
+                "previews": m.previews,
+                "occurrence_count": m.occurrence_count,
+                "kind": m.kind,
+            })
+        })
+        .collect();
+    Some(json!({
+        "remaining_references": remaining,
+        "completeness_warning": format!(
+            "`{name}` was removed, but {} source file(s) still name it: {}. \
+             Those references no longer resolve and the code that holds them may not build or \
+             import. Update or remove them, or restore the symbol with git.",
+            source_files.len(),
+            source_files.join(", ")
+        ),
+    }))
+}
+
 /// Rollback message for a `replace` whose body declares a DIFFERENT symbol than the target.
 ///
 /// `appeared` is the name path the post-edit AST gained (`CorruptionVerdict::TargetRenamed`),
@@ -742,6 +841,10 @@ impl EditCode {
         )
         .await?;
 
+        // The language server is the only other check on `new_name`, and for Python it writes
+        // `class` and `1x`. Albert's finding A-007.
+        validate_rename_target(new_name, &lang)?;
+
         let symbols = client.document_symbols(&full_path, &lang).await?;
         let sym = find_unique_symbol_by_name_path(&symbols, name_path)?;
 
@@ -977,7 +1080,6 @@ impl EditCode {
             };
 
         let textual_total: usize = textual.iter().map(|m| m.occurrence_count).sum();
-        let textual_shown = textual.len();
 
         // Did the rename actually reach the callers?
         //
@@ -1011,6 +1113,40 @@ impl EditCode {
             .filter(|m| m.kind == "source")
             .map(|m| m.file.clone())
             .collect();
+
+        // `text_sweep` skips the files the language server edited, so a comment or string that
+        // still held the old name in an edited file was never counted, and the reply read
+        // "nothing else mentions it". Look in those files too, after the writes. These matches
+        // are kept out of `under_reached` and `uncovered_sources` above: a leftover in a file
+        // the rename DID reach is not evidence that the rename missed a caller. Albert's
+        // finding A-008.
+        let mut textual = textual;
+        let mut textual_files_total = textual_files_total;
+        let mut textual_total = textual_total;
+        if !sweep_skipped {
+            let edited_root = root.clone();
+            let edited_name = old_name_str.to_string();
+            let edited_files = lsp_files.clone();
+            let left = tokio::task::spawn_blocking(move || {
+                crate::symbol::edit::text_sweep_in_files(
+                    &edited_root,
+                    &edited_name,
+                    &edited_files,
+                    2,
+                )
+            })
+            .await;
+            match left {
+                Ok(Ok(left)) => {
+                    textual_files_total += left.len();
+                    textual_total += left.iter().map(|m| m.occurrence_count).sum::<usize>();
+                    textual.extend(left);
+                }
+                Ok(Err(e)) => tracing::warn!("sweep of the edited files after rename failed: {e}"),
+                Err(e) => tracing::warn!("sweep task of the edited files failed: {e}"),
+            }
+        }
+        let textual_shown = textual.len();
 
         let textual_json: Vec<Value> = textual
             .into_iter()
@@ -1296,6 +1432,46 @@ impl EditCode {
                 "The removal was written but NOT verified against dropped siblings. \
                  Re-read the file with symbols(path) to confirm it is intact."
             );
+        }
+        // `remove` deleted the symbol without asking whether anything still names it, so a
+        // caller or an import left behind surfaced at the next build, under `status: "ok"`.
+        // Sweep for the name after the write, in every file (the edited one too). The check is
+        // textual: it can name a same-named symbol that is unrelated, which is why it warns
+        // and does not refuse. Albert's finding A-006.
+        if sym.name.len() >= 4 {
+            if let Ok(sweep_root) = ctx
+                .agent
+                .require_project_root_for(ctx.workspace_override.as_deref())
+                .await
+            {
+                let sweep_name = sym.name.clone();
+                let swept = tokio::task::spawn_blocking(move || {
+                    text_sweep(
+                        &sweep_root,
+                        &sweep_name,
+                        &std::collections::HashSet::new(),
+                        20,
+                        2,
+                    )
+                })
+                .await;
+                if let Ok(Ok((matches, _total_files))) = swept {
+                    if let Some(report) = remove_leftover_report(&sym.name, &matches) {
+                        let note = report["completeness_warning"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string();
+                        response["remaining_references"] = report["remaining_references"].clone();
+                        response["completeness_warning"] = json!(note);
+                        // `warning` is what the compact form prints, so the note reaches the
+                        // caller in both forms.
+                        response["warning"] = match response["warning"].as_str() {
+                            Some(w) => json!(format!("{w} {note}")),
+                            None => json!(note),
+                        };
+                    }
+                }
+            }
         }
         Ok(response)
     }
@@ -1887,6 +2063,12 @@ impl EditCode {
             return Err(refuse_insert());
         }
 
+        // The text above is joined with "\n". A CRLF file keeps its endings (Albert's A-009).
+        let final_content = if crate::symbol::edit::dominant_line_ending(&content) == "\r\n" {
+            final_content.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            final_content
+        };
         crate::util::fs::atomic_write(&full_path, &final_content)?;
         ctx.lsp.notify_file_changed(&full_path).await;
         ctx.agent

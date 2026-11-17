@@ -239,6 +239,9 @@ impl Tool for Symbols {
         // docs/issues/archive/2026-09-11-the-symbols-no-name-refusal-is-unreachable.md
         let is_name_path =
             optional_bool_param(&input, "exact").unwrap_or_else(|| pattern.contains('/'));
+        // A zero `limit` returns nothing, and "0 matches" reads as "no such symbol".
+        // Albert's finding A-015.
+        crate::tools::refuse_zero_bound(&input, "limit")?;
         let mut guard = OutputGuard::from_input(&input);
         // Search uses a tighter exploring cap than the default 200.
         // Skip the clobber when caller passed an explicit limit — from_input already
@@ -281,6 +284,20 @@ impl Tool for Symbols {
         // redundant there rather than wrong, and applying it removes both the
         // special case and the silent discard.
         let kind_filter: Option<&str> = input["kind"].as_str();
+        // An unknown kind matched everything, so the caller got the unfiltered result under
+        // their own filter. Refuse it and list what works. Albert's finding A-015.
+        if let Some(k) = kind_filter {
+            if !crate::symbol::query::KIND_FILTERS.contains(&k) {
+                return Err(RecoverableError::with_hint(
+                    format!("unrecognized kind '{k}'"),
+                    format!(
+                        "kind is one of: {}. Omit kind to search every kind.",
+                        crate::symbol::query::KIND_FILTERS.join(", ")
+                    ),
+                )
+                .into());
+            }
+        }
 
         let include_body_explicit = optional_bool_param(&input, "include_body");
         let include_body = include_body_explicit.unwrap_or_else(|| guard.should_include_body());

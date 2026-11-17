@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: known
+status: fixed
 title: edit_code remove deletes a symbol other code uses and answers ok with no warning
 build: afac1bb72
 closed: 2026-11-17
@@ -9,6 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 - '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 known -> fixed codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: med
 status_since: 2026-11-17
 surface: edit_code action remove
@@ -36,6 +37,8 @@ Case A leaves `caller()` calling a function that no longer exists. Case B breaks
 **Repro:** 2/2 (a subagent saw the same in a separate run).
 
 **Re-check 2026-11-17 (server build `325a43f86`):** reproduces for the Python case (`remove` answered `ok`, then `ImportError: cannot import name 'duty_multiplier'`). The Rust case was not re-run. Filed as `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`.
+
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`), as a warning and not a refusal. After a removal, a textual sweep adds `remaining_references` and a `warning` when a source file still names the symbol. Issue: `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`. The report builder is unit-tested; the wiring in `do_remove` needs a language server and was read, not run.
 
 **Cost:** The agent must remember to run `references` before every removal. The breakage shows up at the next build or import, not at the edit.
 

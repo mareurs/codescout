@@ -1288,6 +1288,43 @@ async fn activate_hint_shows_returned_when_back_home() {
     assert!(hint.contains(&crate::util::fs::to_forward_slash(&root1)));
 }
 
+/// Activating the project that is already the active home project moved nothing. The hint
+/// must not say "Returned to home project", which tells the caller that the server had been
+/// pointed elsewhere. Albert's finding A-102.
+#[tokio::test]
+async fn activate_hint_says_already_home_when_the_root_did_not_change() {
+    let dir1 = tempdir().unwrap();
+    std::fs::create_dir_all(dir1.path().join(".codescout")).unwrap();
+    let root1 = std::fs::canonicalize(dir1.path()).unwrap();
+    let agent = Agent::new(Some(root1.clone())).await.unwrap();
+    let ctx = ToolContext {
+        agent,
+        lsp: lsp(),
+        output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let result = ActivateProject
+        .call(json!({ "path": root1.to_str().unwrap() }), &ctx)
+        .await
+        .unwrap();
+    let hint = result["hint"].as_str().unwrap();
+    assert!(
+        !hint.contains("Returned to home project"),
+        "the server was already on this project, hint: {hint}"
+    );
+    assert!(
+        hint.contains("Already the active home project"),
+        "hint: {hint}"
+    );
+    assert!(hint.contains(&crate::util::fs::to_forward_slash(&root1)));
+}
+
 #[tokio::test]
 async fn project_status_shows_workspace_projects() {
     let dir = tempdir().unwrap();

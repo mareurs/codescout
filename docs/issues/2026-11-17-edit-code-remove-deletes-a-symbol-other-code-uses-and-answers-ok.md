@@ -1,7 +1,7 @@
 ---
 id: '2c2cde8364fb9767'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: edit_code remove deletes a symbol that other code uses and answers ok with no warning'
 owners:
 - marius
@@ -9,9 +9,10 @@ tags:
 - cluster/unclassified
 - albert-feedback
 - edit_code
+closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: Only the Python case was re-run on build 325a43f86 (the language server was cold, see the ledger entry for A-016). The Rust case is Albert's run on afac1bb72.
+unverified: The report builder is unit-tested; the sweep inside do_remove and its wiring need a language server and were read, not run. The sweep is textual, so it can name an unrelated symbol of the same name, and it skips names shorter than 4 characters. The fix warns; it does not refuse. The running server predates the fix.
 ---
 
 # BUG: edit_code remove deletes a symbol that other code uses and answers ok with no warning
@@ -65,7 +66,22 @@ Run `references` before every `remove`.
 
 ## Resume
 
-`remove` checks references first and refuses with the caller list unless `force=true`, or returns `warnings: ["N references remain in M files"]` in the same reply. Add a test for each language that has a language server.
+Fixed by `7eab3a15d` as a warning, not a refusal. See Fix.
+
+## Fix
+
+After the write, `do_remove` (`src/tools/symbol/edit_code.rs`) sweeps the project for the removed name (`text_sweep`, all files, the edited one too). `remove_leftover_report` turns the matches into `remaining_references` and a `completeness_warning` when at least one source file still names the symbol; the text is also placed in `warning`, which the compact form prints. Documentation and config mentions do not trigger it. `status` stays `ok`. This is the second option of the finding's Idea (a warning in the same reply).
+
+## Fix provenance
+
+- **SHA:** `7eab3a15d` (`experiments`)
+- **patch-id:** `f9c0fb70b38f234191e492a3555791fbb996d24c`
+
+The same commit fixes eight other findings of Albert's batch.
+
+## Tests added
+
+Two tests in `src/tools/symbol/tests.rs`: `a_removal_that_leaves_a_source_mention_is_reported_incomplete` (failed against the stub, measured 2026-11-17) and the control `a_removal_whose_only_mentions_are_documentation_is_not_incomplete`. No test runs `do_remove` with a language server.
 
 ## References
 

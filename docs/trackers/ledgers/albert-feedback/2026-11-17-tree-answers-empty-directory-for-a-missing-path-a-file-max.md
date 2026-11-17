@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: known
+status: fixed
 title: tree answers "(empty directory)" for a missing path, a file, max_depth=0 and limit=0
 build: afac1bb72
 closed: 2026-11-17
@@ -9,6 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 - '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 known -> fixed codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: high
 status_since: 2026-11-17
 surface: tree
@@ -34,6 +35,8 @@ Control in the same state: `tree(path="src", depth=1)` lists 38 entries.
 **Re-checked on the current build (2026-11-17, this session):** `tree(path="src/this/does/not/exist")` still answers `(empty directory)`. Cases 2 to 4 were not re-run. The renderer in `src/tools/tree.rs` returns that string for any empty or non-array `entries` list, so the three other cases are likely to share the cause (read, not run).
 
 **Re-check 2026-11-17 (server build `325a43f86`, 8 commits behind HEAD):** reproduces in all four cases (missing path, a file, `max_depth=0`, `limit=0`: each `(empty directory)`). Filed as `docs/issues/2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-and-zero-limits.md`.
+
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `tree` refuses a missing path (naming the nearest directory), a file, `max_depth=0` and `limit=0`. Issue: `docs/issues/2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-and-zero-limits.md`. Unit-tested; not repeated through a rebuilt server.
 
 **Cost:** An agent that mistypes a directory name, or passes a file path, concludes the directory is empty and carries on with a false premise.
 

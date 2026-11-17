@@ -1,7 +1,7 @@
 ---
 id: '03837215e22b4189'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: index(action="cancel") answers no_active_sync while index(status) reports a build running_elsewhere'
 owners:
 - marius
@@ -9,9 +9,10 @@ tags:
 - cluster/selector-narrower-than-its-population
 - albert-feedback
 - index
+closed: 2026-11-17
 opened: 2026-11-17
 severity: low
-unverified: 'The running_elsewhere case was not run on build 325a43f86: no build was held by another process. The cancel branch was read in the code (src/tools/semantic/index.rs), and Albert''s original run on afac1bb72 is the only run.'
+unverified: The cancel arm and its wiring to index_lock::peek were read, and the answer builder is unit-tested. No second process held a real index lock in a test, so running_elsewhere through index(cancel) was not run. The running server predates the fix.
 ---
 
 # BUG: index(action="cancel") answers no_active_sync while index(status) reports a build running_elsewhere
@@ -61,7 +62,22 @@ Find the holder PID with `index(status)` and stop it with `kill <pid>`; or set `
 
 ## Resume
 
-When the in-process handle is empty, peek the lock and answer `{"status": "running_elsewhere", "holder_pid": N}` with a hint that this server cannot cancel it. Or let the lock carry a cancel flag that the holder polls. Add a test with a lock held by a second process.
+Fixed by `7eab3a15d`. See Fix.
+
+## Fix
+
+`index(action="cancel")` with no in-process handle now peeks the index lock (`index_lock::peek`). `cancel_answer_without_a_handle` (`src/tools/semantic/index.rs`) answers `{"status": "running_elsewhere", "holder_pid": N, "hint": …}` when another process holds it, and still `no_active_sync` when nobody does. The hint says that this server cannot cancel a build it did not start, and names `kill <pid>` and `auto_index: false`.
+
+## Fix provenance
+
+- **SHA:** `7eab3a15d` (`experiments`)
+- **patch-id:** `f9c0fb70b38f234191e492a3555791fbb996d24c`
+
+The same commit fixes eight other findings of Albert's batch; the patch-id covers all of it.
+
+## Tests added
+
+Three tests in `src/tools/semantic/tests.rs`: `cancel_without_a_handle_reports_a_build_another_process_holds`, `cancel_without_a_handle_and_without_a_lock_still_says_no_active_sync` and `cancel_names_a_holder_whose_pid_is_unknown`. The first and third failed against the old answer (measured 2026-11-17). The gate was green in the worktree before the rebase (`./scripts/gate.sh`: python 1842, fmt, clippy, nextest 11191 and 11289).
 
 ## References
 

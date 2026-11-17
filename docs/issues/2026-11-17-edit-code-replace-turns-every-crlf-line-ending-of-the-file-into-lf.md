@@ -1,7 +1,7 @@
 ---
 id: '5188180e526ae269'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: edit_code replace turns every CRLF line ending of the file into LF'
 owners:
 - marius
@@ -9,8 +9,10 @@ tags:
 - cluster/unclassified
 - albert-feedback
 - edit_code
+closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
+unverified: write_lines is unit-tested. The CRLF conversion in do_insert is not covered by a test (it needs a language server). A file with mixed endings takes the dominant one, so its minority endings change. The running server predates the fix.
 ---
 
 # BUG: edit_code replace turns every CRLF line ending of the file into LF
@@ -60,7 +62,22 @@ Convert the file after the edit, or avoid `edit_code replace` on CRLF files.
 
 ## Resume
 
-Detect the dominant line ending of the file and apply it to the spliced body. Leave the rest of the bytes untouched. Add a test with a CRLF file.
+Fixed by `7eab3a15d`. See Fix.
+
+## Fix
+
+The cause: `edit_code` split the file with `str::lines`, which strips `\r\n`, and `write_lines` joined with `\n`. `write_lines` (`src/symbol/edit.rs`) now reads the file as it stands on disk and joins with its dominant ending (`dominant_line_ending`: CRLF when CRLF endings outnumber bare LF endings). That covers `replace` and `remove`, and their rollbacks. `do_insert` writes through `atomic_write`, so it converts its final text to CRLF when the original was CRLF.
+
+## Fix provenance
+
+- **SHA:** `7eab3a15d` (`experiments`)
+- **patch-id:** `f9c0fb70b38f234191e492a3555791fbb996d24c`
+
+The same commit fixes eight other findings of Albert's batch.
+
+## Tests added
+
+Three tests in `src/tools/symbol/tests.rs`: `write_lines_keeps_the_crlf_endings_of_a_crlf_file` and `write_lines_keeps_crlf_without_adding_a_trailing_newline` (both failed against the old writer, measured 2026-11-17) and the control `write_lines_keeps_lf_when_lf_dominates_the_file`.
 
 ## References
 

@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: known
+status: fixed
 title: edit_code replace turns every CRLF line ending of the file into LF
 build: afac1bb72
 closed: 2026-11-17
@@ -9,6 +9,7 @@ entry_kind: bug
 log:
 - '2026-11-17 open created codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 - '2026-11-17 open -> known codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
+- '2026-11-17 known -> fixed codescout:820e18c8-f707-471c-86cf-6c9fcf7aee22'
 severity: med
 status_since: 2026-11-17
 surface: edit_code action replace
@@ -33,6 +34,8 @@ All ten line endings are LF, including the lines of `one` and `three` that were 
 **Repro:** 1/1 (a subagent saw the same on a separate file).
 
 **Re-check 2026-11-17 (server build `325a43f86`):** reproduces. CRLF count went from 10 to 0 after replacing one function. Filed as `docs/issues/2026-11-17-edit-code-replace-turns-every-crlf-line-ending-of-the-file-into-lf.md`.
+
+**Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `write_lines` keeps the dominant line ending of the file on disk, so `replace` and `remove` keep CRLF; `insert` converts its final text when the original was CRLF. Issue: `docs/issues/2026-11-17-edit-code-replace-turns-every-crlf-line-ending-of-the-file-into-lf.md`. `write_lines` is unit-tested; the `insert` conversion is not covered by a test.
 
 **Cost:** A one-function edit becomes a whole-file diff. That is noisy in review and harmful on repositories that enforce CRLF; a formatter or a Windows checkout then flips it back.
 

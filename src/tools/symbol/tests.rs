@@ -692,6 +692,66 @@ async fn tools_error_without_project() {
         .is_err());
 }
 
+/// An unknown `kind` used to be dropped, so the answer was the unfiltered result under the
+/// caller's filter. Refuse it and list the values that work. Albert's finding A-015.
+#[tokio::test]
+async fn an_unknown_symbols_kind_is_refused_with_the_valid_list() {
+    let ctx = ToolContext {
+        agent: Agent::new(None).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: buf(),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let err = Symbols
+        .call(json!({"name": "Agent", "kind": "bogus"}), &ctx)
+        .await
+        .expect_err("an unknown kind must be refused");
+    let said = err.to_string();
+    assert!(said.contains("unrecognized kind 'bogus'"), "got: {said}");
+    for valid in [
+        "function",
+        "class",
+        "struct",
+        "interface",
+        "type",
+        "enum",
+        "module",
+        "constant",
+    ] {
+        assert!(said.contains(valid), "the list must name {valid}: {said}");
+    }
+}
+
+/// `limit=0` was read literally, and `0 matches` reads as "the symbol does not exist".
+/// Albert's finding A-015.
+#[tokio::test]
+async fn a_zero_symbols_limit_is_refused_not_answered_as_no_match() {
+    let ctx = ToolContext {
+        agent: Agent::new(None).await.unwrap(),
+        lsp: lsp(),
+        output_buffer: buf(),
+        progress: None,
+        peer: None,
+        section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+            crate::tools::section_coverage::SectionCoverage::new(),
+        )),
+        guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(Default::default())),
+        workspace_override: None,
+    };
+    let err = Symbols
+        .call(json!({"name": "WriteOutcome", "limit": 0}), &ctx)
+        .await
+        .expect_err("a zero limit must be refused");
+    let said = err.to_string();
+    assert!(said.contains("limit must be at least 1"), "got: {said}");
+}
+
 #[test]
 fn apply_text_edits_simple_replacement() {
     let content = "hello world\nfoo bar\nbaz\n";
@@ -2936,6 +2996,194 @@ fn write_lines_empty_with_trailing_newline() {
     write_lines(&file, &lines, true).unwrap();
     // Empty content should not become "\n"
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+}
+
+/// A CRLF file keeps its CRLF endings when lines are written back. `lines()` strips them and
+/// the writer joined with "\n", so replacing one function turned all ten endings of a file into
+/// LF. Albert's finding A-009.
+#[test]
+fn write_lines_keeps_the_crlf_endings_of_a_crlf_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("crlf.txt");
+    std::fs::write(&file, "one\r\ntwo\r\nthree\r\n").unwrap();
+    let lines: Vec<&str> = vec!["one", "TWO", "three"];
+    write_lines(&file, &lines, true).unwrap();
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"one\r\nTWO\r\nthree\r\n".to_vec()
+    );
+}
+
+/// The dominant ending wins: a file with one stray CRLF among LF endings stays LF.
+#[test]
+fn write_lines_keeps_lf_when_lf_dominates_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mixed.txt");
+    std::fs::write(&file, "a\r\nb\nc\nd\n").unwrap();
+    let lines: Vec<&str> = vec!["a", "B", "c", "d"];
+    write_lines(&file, &lines, true).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"a\nB\nc\nd\n".to_vec());
+}
+
+/// A CRLF file with no trailing newline keeps CRLF between its lines and adds none at the end.
+#[test]
+fn write_lines_keeps_crlf_without_adding_a_trailing_newline() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("crlf-no-eol.txt");
+    std::fs::write(&file, "x\r\ny\r\nz").unwrap();
+    let lines: Vec<&str> = vec!["x", "Y", "z"];
+    write_lines(&file, &lines, false).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"x\r\nY\r\nz".to_vec());
+}
+
+// ── rename and remove: what the language server does not check ──────────
+
+/// Albert's A-007: `class`, `1x` and the empty name were written into a Python file.
+#[test]
+fn a_python_rename_target_must_be_a_non_keyword_identifier() {
+    use super::edit_code::validate_rename_target;
+    for bad in [
+        "class",
+        "def",
+        "None",
+        "1x",
+        "",
+        "  ",
+        "has space",
+        "a-b",
+        "x.y",
+    ] {
+        let err = validate_rename_target(bad, "python")
+            .expect_err(&format!("{bad:?} must be refused for python"));
+        assert!(
+            err.to_string().contains("new_name"),
+            "the message names the parameter: {err}"
+        );
+    }
+    for good in ["duty_factor", "_private", "x1", "Größe", "__init__"] {
+        assert!(
+            validate_rename_target(good, "python").is_ok(),
+            "{good:?} is a valid python identifier"
+        );
+    }
+}
+
+/// Rust: rust-analyzer writes a keyword as a raw identifier (`r#fn`), which is valid code,
+/// so a keyword stays allowed. A name that is not an identifier at all is still refused.
+#[test]
+fn a_rust_rename_target_keeps_keywords_but_refuses_non_identifiers() {
+    use super::edit_code::validate_rename_target;
+    assert!(validate_rename_target("fn", "rust").is_ok());
+    assert!(validate_rename_target("r#fn", "rust").is_ok());
+    assert!(validate_rename_target("renamed_fn", "rust").is_ok());
+    for bad in ["1x", "", "a b", "a-b"] {
+        assert!(
+            validate_rename_target(bad, "rust").is_err(),
+            "{bad:?} must be refused for rust"
+        );
+    }
+}
+
+/// `$` is a letter in JavaScript, TypeScript and Java identifiers.
+#[test]
+fn a_dollar_prefixed_name_is_valid_for_the_languages_that_allow_it() {
+    use super::edit_code::validate_rename_target;
+    for lang in ["javascript", "typescript", "java"] {
+        assert!(validate_rename_target("$el", lang).is_ok(), "{lang}");
+    }
+    assert!(validate_rename_target("$el", "python").is_err());
+}
+
+/// A language whose identifier rules are not checked here still refuses the empty name and
+/// leaves every other name to the language server (Kotlin allows backtick names with spaces).
+#[test]
+fn an_unchecked_language_refuses_only_the_empty_name() {
+    use super::edit_code::validate_rename_target;
+    assert!(validate_rename_target("", "kotlin").is_err());
+    assert!(validate_rename_target("`my name`", "kotlin").is_ok());
+}
+
+/// Albert's A-006: `remove` answered a bare `ok` while a source file still imported the
+/// removed function.
+#[test]
+fn a_removal_that_leaves_a_source_mention_is_reported_incomplete() {
+    use super::edit_code::remove_leftover_report;
+    use crate::symbol::edit::TextualMatch;
+    let left = vec![
+        TextualMatch {
+            file: "library/pricing/__init__.py".to_string(),
+            lines: vec![9],
+            previews: vec![
+                "from library.pricing.duties import duty_multiplier as apply_duty".to_string(),
+            ],
+            occurrence_count: 1,
+            kind: "source",
+        },
+        TextualMatch {
+            file: "docs/pricing.md".to_string(),
+            lines: vec![3],
+            previews: vec!["duty_multiplier is the flat rate".to_string()],
+            occurrence_count: 1,
+            kind: "documentation",
+        },
+    ];
+    let report = remove_leftover_report("duty_multiplier", &left)
+        .expect("a source file still names the removed symbol");
+    let warning = report["completeness_warning"].as_str().unwrap();
+    assert!(warning.contains("duty_multiplier"), "{warning}");
+    assert!(warning.contains("library/pricing/__init__.py"), "{warning}");
+    assert_eq!(report["remaining_references"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_removal_whose_only_mentions_are_documentation_is_not_incomplete() {
+    use super::edit_code::remove_leftover_report;
+    use crate::symbol::edit::TextualMatch;
+    let docs_only = vec![TextualMatch {
+        file: "docs/pricing.md".to_string(),
+        lines: vec![3],
+        previews: vec!["duty_multiplier is the flat rate".to_string()],
+        occurrence_count: 1,
+        kind: "documentation",
+    }];
+    assert!(remove_leftover_report("duty_multiplier", &docs_only).is_none());
+    assert!(remove_leftover_report("duty_multiplier", &[]).is_none());
+}
+
+/// Albert's A-008: the sweep skipped the files the rename edited, so a comment that still
+/// held the old name in an edited file was never counted.
+#[test]
+fn the_sweep_of_named_files_finds_what_a_rename_left_in_an_edited_file() {
+    let dir = tempdir().unwrap();
+    let edited = dir.path().join("duties.py");
+    std::fs::write(
+        &edited,
+        "def duty_factor():\n    # duty_multiplier returns the flat rate\n    return 1.15\n",
+    )
+    .unwrap();
+    let untouched = dir.path().join("other.py");
+    std::fs::write(&untouched, "# duty_multiplier is mentioned here too\n").unwrap();
+
+    let files: std::collections::HashSet<PathBuf> = [edited.clone()].into_iter().collect();
+    let found =
+        crate::symbol::edit::text_sweep_in_files(dir.path(), "duty_multiplier", &files, 2).unwrap();
+
+    assert_eq!(found.len(), 1, "only the named file is scanned: {found:?}");
+    assert_eq!(found[0].file, "duties.py");
+    assert_eq!(found[0].lines, vec![2]);
+    assert_eq!(found[0].occurrence_count, 1);
+    assert!(found[0].previews[0].contains("duty_multiplier returns"));
+}
+
+#[test]
+fn the_sweep_of_named_files_is_empty_when_the_old_name_is_gone() {
+    let dir = tempdir().unwrap();
+    let edited = dir.path().join("duties.py");
+    std::fs::write(&edited, "def duty_factor():\n    return 1.15\n").unwrap();
+    let files: std::collections::HashSet<PathBuf> = [edited].into_iter().collect();
+    let found =
+        crate::symbol::edit::text_sweep_in_files(dir.path(), "duty_multiplier", &files, 2).unwrap();
+    assert!(found.is_empty());
 }
 
 /// Simulates the replace_symbol pattern: lines before + multi-line body + lines after.
