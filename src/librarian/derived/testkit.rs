@@ -252,6 +252,15 @@ pub(crate) fn repo_with_raw_tree(
     }
     repo
 }
+/// Remove the loose object file of `oid` from `repo`'s object database: a partial clone's absent
+/// object, or a garbage-collected one. Every object of these fixtures is loose: libgit2 writes
+/// loose objects and nothing here packs. A handle that read the object before may still hold it in
+/// its cache, so a test reopens the repository after the removal.
+pub(crate) fn delete_loose_object(repo: &git2::Repository, oid: git2::Oid) {
+    let hex = oid.to_string();
+    let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+    std::fs::remove_file(&file).unwrap_or_else(|e| panic!("removing {}: {e}", file.display()));
+}
 
 /// The tables of a hand-built "old" catalog, with only the columns the shadow diff reads. The
 /// diff's tests never go through `Catalog::open`: it migrates, and a test that needed it would

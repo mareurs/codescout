@@ -3,6 +3,7 @@
 //! over it on request (`worktree`).
 
 pub mod build;
+mod changes;
 pub mod diff;
 pub mod guard;
 mod history;

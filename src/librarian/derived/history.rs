@@ -672,13 +672,13 @@ fn diff_step(repo: &git2::Repository, step: &Step) -> Diffed {
 /// Whether `e` says the object database lacks an object: a partial clone's absent commit, tree or
 /// blob. libgit2 reports each such read as class `Odb`, code `NotFound`. A path that a tree lacks
 /// is `NotFound` of another class (`Tree`), and is not this.
-fn is_absent_object(e: &git2::Error) -> bool {
+pub(super) fn is_absent_object(e: &git2::Error) -> bool {
     e.code() == git2::ErrorCode::NotFound && e.class() == git2::ErrorClass::Odb
 }
 
 /// `Ok(None)` for an object the object database lacks ([`is_absent_object`]); any other error
 /// stays an error.
-fn present<T>(read: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> {
+pub(super) fn present<T>(read: Result<T, git2::Error>) -> Result<Option<T>, git2::Error> {
     match read {
         Ok(value) => Ok(Some(value)),
         Err(e) if is_absent_object(&e) => Ok(None),
@@ -848,7 +848,9 @@ mod tests {
     use super::*;
     use crate::librarian::derived::build::{build_full, BuildInput};
     use crate::librarian::derived::schema::open_in_memory;
-    use crate::librarian::derived::testkit::{git, repo_with_raw_tree, tree_of, FILE, LINK};
+    use crate::librarian::derived::testkit::{
+        delete_loose_object, git, repo_with_raw_tree, tree_of, FILE, LINK,
+    };
     use std::path::Path;
 
     /// Executable regular file: a document like any other.
@@ -1048,14 +1050,6 @@ mod tests {
             .map(|(k, e)| (e.as_slice(), 1_700_000_000 + k as i64))
             .collect();
         chain(repo, &timed)
-    }
-
-    /// Remove the loose object file of `oid` from `repo`'s object database. Every object of these
-    /// fixtures is loose: libgit2 writes loose objects and nothing here packs.
-    fn delete_loose_object(repo: &git2::Repository, oid: git2::Oid) {
-        let hex = oid.to_string();
-        let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
-        std::fs::remove_file(&file).unwrap_or_else(|e| panic!("removing {}: {e}", file.display()));
     }
 
     /// Replace the loose object file of `oid` with bytes that are not a zlib stream: a read of the

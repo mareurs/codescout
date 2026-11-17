@@ -260,6 +260,44 @@ pub enum HistoryWork {
     /// commit and this one.
     Extended { commits: usize },
 }
+/// Why a refresh rewrote every table instead of rereading the changed documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullReason {
+    /// A build of a commit from scratch ([`build_full`]), which never plans.
+    Build,
+    /// The index holds no `checkout` row: nothing was built into it yet.
+    NoCheckout,
+    /// The stored inputs digest ([`BuildInput::inputs_digest`]) is not the new one: the rows were
+    /// built under other rules, another key space, another repo name, schema or parser.
+    InputsChanged,
+    /// The stored commit, or its tree, or an object the diff from it reads, is not in the object
+    /// database (garbage-collected, or a partial clone).
+    CommitUnreadable,
+    /// A path of the change (either side of the diff, either working-tree layer, or a document a
+    /// changed sidecar marks) is not valid UTF-8, or holds `\` or U+FFFD: the scan spells such
+    /// names lossily, so one spelling can name two files and a reread by spelling would be wrong.
+    UnspellablePath,
+    /// The stored base changed between the plan and the write (another refresh wrote first).
+    BaseMoved,
+    /// A reread document changes what the key index is built from.
+    IndexChanged,
+}
+
+/// How a refresh got the rows it stored: every table rewritten, or the changed documents reread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshWork {
+    /// Every table rewritten, and why.
+    Full(FullReason),
+    /// The `reread` documents' paths read again; the other rows kept.
+    Incremental { reread: usize },
+}
+
+impl Default for RefreshWork {
+    /// A full build: what [`build_full`] does.
+    fn default() -> Self {
+        RefreshWork::Full(FullReason::Build)
+    }
+}
 
 /// What one build stored: the rows of each table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -276,6 +314,9 @@ pub struct BuildReport {
     pub changes: Option<ChangeCounts>,
     /// How the git history was obtained. Nothing stored depends on it.
     pub history: HistoryWork,
+    /// How the rows were obtained: every table rewritten, and why, or the changed documents
+    /// reread. Nothing stored depends on it.
+    pub work: RefreshWork,
 }
 
 /// The `.md` files a git diff between two commits reports, by kind of change. A rename counts
@@ -526,6 +567,7 @@ pub(super) fn rebuild_from(
     let mut report = BuildReport {
         changes,
         history: history_work,
+        work: RefreshWork::Full(FullReason::Build),
         ..BuildReport::default()
     };
     for ((doc, parsed), augmentation) in documents.iter().zip(&parsed).zip(&augmentations) {

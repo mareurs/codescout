@@ -3,6 +3,8 @@
 //! Nothing here touches the working tree: the derived index describes a commit, so a dirty
 //! checkout cannot change it. Every blob is read from the object database.
 
+use std::collections::BTreeSet;
+
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
@@ -144,49 +146,113 @@ fn collect(
             ),
         };
         let rel_path = format!("{prefix}{name}");
-        match entry.kind() {
-            Some(git2::ObjectType::Tree) => {
-                let sub = repo
-                    .find_tree(entry.id())
-                    .with_context(|| format!("reading tree {rel_path}"))?;
-                collect(
-                    repo,
-                    &sub,
-                    &format!("{rel_path}/"),
-                    path_ok && name_ok,
-                    space,
-                    out,
-                )?;
-            }
-            // Submodules (commit entries) have no blob here.
-            Some(git2::ObjectType::Blob) if name.ends_with(".md") => {
-                let blob = repo
-                    .find_blob(entry.id())
-                    .with_context(|| format!("reading blob {rel_path}"))?;
-                let bytes = blob.content();
-                let sha256 = format!("{:x}", Sha256::digest(bytes));
-                // An excluded path's bytes are never decoded.
-                let text = if space.is_outside(&rel_path) {
-                    Err(Skip::OutsideKeySpace)
-                } else if entry.filemode() == SYMLINK_MODE {
-                    Err(Skip::Symlink)
-                } else if !(path_ok && name_ok) {
-                    Err(Skip::NotUtf8)
-                } else {
-                    std::str::from_utf8(bytes)
-                        .map(str::to_string)
-                        .map_err(|_| Skip::NotUtf8)
-                };
-                out.push(ScannedFile {
-                    rel_path,
-                    sha256,
-                    text,
-                });
-            }
-            _ => {}
+        if entry.kind() == Some(git2::ObjectType::Tree) {
+            let sub = repo
+                .find_tree(entry.id())
+                .with_context(|| format!("reading tree {rel_path}"))?;
+            collect(
+                repo,
+                &sub,
+                &format!("{rel_path}/"),
+                path_ok && name_ok,
+                space,
+                out,
+            )?;
+        } else if let Some(file) = scanned(repo, &entry, rel_path, path_ok && name_ok, space)? {
+            out.push(file);
         }
     }
     Ok(())
+}
+
+/// What the scan lists for the tree entry `entry` that is no tree, found at `rel_path`: a `.md`
+/// blob (the extension compared case-sensitively) as a [`ScannedFile`], and anything else (a
+/// submodule, which is a commit entry with no blob here, or another name) as `None`.
+///
+/// `path_ok` is false when `rel_path` was spelled lossily because a name on it is not UTF-8. The
+/// one classification of [`scan_commit`] and [`scan_paths`].
+fn scanned(
+    repo: &git2::Repository,
+    entry: &git2::TreeEntry,
+    rel_path: String,
+    path_ok: bool,
+    space: &KeySpace,
+) -> anyhow::Result<Option<ScannedFile>> {
+    // `rel_path` ends with the entry's own name after a `/` (or is that name), so it ends with
+    // `.md` exactly when the name does.
+    if entry.kind() != Some(git2::ObjectType::Blob) || !rel_path.ends_with(".md") {
+        return Ok(None);
+    }
+    let blob = repo
+        .find_blob(entry.id())
+        .with_context(|| format!("reading blob {rel_path}"))?;
+    let bytes = blob.content();
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    // An excluded path's bytes are never decoded.
+    let text = if space.is_outside(&rel_path) {
+        Err(Skip::OutsideKeySpace)
+    } else if entry.filemode() == SYMLINK_MODE {
+        Err(Skip::Symlink)
+    } else if !path_ok {
+        Err(Skip::NotUtf8)
+    } else {
+        std::str::from_utf8(bytes)
+            .map(str::to_string)
+            .map_err(|_| Skip::NotUtf8)
+    };
+    Ok(Some(ScannedFile {
+        rel_path,
+        sha256,
+        text,
+    }))
+}
+
+/// The files [`scan_commit`] lists at `paths` of `commit`, classified as it classifies them,
+/// sorted by path: a `.md` blob (a regular file, a symlink, a file outside the key space) is its
+/// [`ScannedFile`]; a path the commit holds as no blob (a directory, a submodule, a path under a
+/// file or a link, a missing one) is absent from the result, as it is from the scan.
+///
+/// Every path is valid UTF-8 without `\` or U+FFFD (the refresh plan goes full for any other), so
+/// a path names one tree entry, looked up by its exact bytes.
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by E4b-1 Task 4"))]
+pub(super) fn scan_paths(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    space: &KeySpace,
+    paths: &BTreeSet<String>,
+) -> anyhow::Result<Vec<ScannedFile>> {
+    let root = commit.tree()?;
+    let mut files = Vec::new();
+    'paths: for rel_path in paths {
+        let parts: Vec<&str> = rel_path.split('/').collect();
+        let Some((leaf, dirs)) = parts.split_last() else {
+            continue;
+        };
+        let mut tree = root.clone();
+        for (i, part) in dirs.iter().enumerate() {
+            let next = {
+                // The scan descends into trees alone: a path under a file, a link or a submodule
+                // is not listed.
+                let Some(entry) = tree.get_name(part) else {
+                    continue 'paths;
+                };
+                if entry.kind() != Some(git2::ObjectType::Tree) {
+                    continue 'paths;
+                }
+                repo.find_tree(entry.id())
+                    .with_context(|| format!("reading tree {}", parts[..=i].join("/")))?
+            };
+            tree = next;
+        }
+        let Some(entry) = tree.get_name(leaf) else {
+            continue;
+        };
+        // A tree at the path is a directory: `scanned` lists blobs alone.
+        if let Some(file) = scanned(repo, &entry, rel_path.clone(), true, space)? {
+            files.push(file);
+        }
+    }
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -503,5 +569,71 @@ mod tests {
         assert_eq!(blob_text(&repo, &commit, "nodir/repo.toml").unwrap(), None);
         // A regular file where a directory is expected is an absent path, not an error.
         assert_eq!(blob_text(&repo, &commit, "plain/repo.toml").unwrap(), None);
+    }
+    // mutation: classify a path in `scan_paths` other than `scan_commit` does (drop the key-space
+    // check, read a link's text, list a directory, a non-`.md` file or a path under a link): the
+    // files differ from the scan's.
+    #[test]
+    fn scan_paths_classifies_as_scan_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("a.md", FILE, b"a"),
+                ("bad.md", FILE, &[0x66, 0xff]),
+                ("contrib/c.md", FILE, b"c"),
+                ("dir.md/x.md", FILE, b"x"),
+                ("docs/deep/b.md", FILE, b"b"),
+                ("link.md", LINK, b"a.md"),
+                ("linked", LINK, b"docs"),
+                ("notes.txt", FILE, b"t"),
+            ],
+        );
+        let space = KeySpace::from_patterns(&["contrib"]).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let all = scan_commit(&repo, &commit, &space).unwrap();
+        // The premise: every classification the scan makes is here.
+        let texts: Vec<(&str, &Result<String, Skip>)> =
+            all.iter().map(|f| (f.rel_path.as_str(), &f.text)).collect();
+        assert_eq!(
+            texts,
+            [
+                ("a.md", &Ok("a".to_string())),
+                ("bad.md", &Err(Skip::NotUtf8)),
+                ("contrib/c.md", &Err(Skip::OutsideKeySpace)),
+                ("dir.md/x.md", &Ok("x".to_string())),
+                ("docs/deep/b.md", &Ok("b".to_string())),
+                ("link.md", &Err(Skip::Symlink)),
+            ]
+        );
+
+        for file in &all {
+            let one = BTreeSet::from([file.rel_path.clone()]);
+            assert_eq!(
+                scan_paths(&repo, &commit, &space, &one).unwrap(),
+                std::slice::from_ref(file),
+                "{}",
+                file.rel_path
+            );
+        }
+        // Paths the scan does not list: a directory (one named like a document too), a missing
+        // file, a path under a file and under a link, a file that is not `.md`, an empty path.
+        let unlisted: BTreeSet<String> = [
+            "",
+            "a.md/x.md",
+            "dir.md",
+            "docs",
+            "docs/deep",
+            "docs/missing.md",
+            "linked/deep/b.md",
+            "missing.md",
+            "notes.txt",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(scan_paths(&repo, &commit, &space, &unlisted).unwrap(), []);
+        let mut every: BTreeSet<String> = all.iter().map(|f| f.rel_path.clone()).collect();
+        every.extend(unlisted);
+        assert_eq!(scan_paths(&repo, &commit, &space, &every).unwrap(), all);
     }
 }
