@@ -235,22 +235,15 @@ fn holds_token(line: &str, token: &str) -> bool {
     })
 }
 
-/// Whether a prose line says `key` and `value`. An exact-case `key` in the line holds the value as
-/// text (a string) or as a whole token (anything else). A key that differs only in case holds the
-/// value only as a whole token, so `open` is not held by `reopened`.
+/// Whether a prose line says `key` and `value`: the line has `key` (in any case) and holds the
+/// value as a whole token, so `open` is not held by `reopened` and `high` is not held by `highest`.
+/// The key and the value still only have to occur in the same line (bug 5fb6548e80e7ad81, the part
+/// that remains).
 fn line_says(line: &str, key: &str, value: &Value) -> bool {
     let text = match value {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    if line.contains(key)
-        && match value {
-            Value::String(s) => line.contains(s.as_str()),
-            _ => holds_token(line, &text),
-        }
-    {
-        return true;
-    }
     line.to_lowercase().contains(&key.to_lowercase()) && holds_token(line, &text)
 }
 
@@ -350,7 +343,8 @@ fn has_entry_opener(section: &str) -> bool {
 /// line that follows it, else up to its end. One blank line goes before the block and one after
 /// it (an existing blank line there counts), and every line of `doc` keeps its bytes; the
 /// inserted lines end in `\n`. `None` when `doc` defines no section for `token`, the insertion
-/// line is inside a code fence, or CommonMark (the reader of the citation rewrite) does not read
+/// line is inside a code fence, an HTML block of `doc` runs across the insertion point (the blank
+/// line would end it), or CommonMark (the reader of the citation rewrite) does not read
 /// the block as its own fenced code block in the result.
 fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
     let section = entry_sections(doc).into_iter().find(|s| s.id == token)?;
@@ -374,6 +368,10 @@ fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
         fence.feed(line.trim_end_matches(['\n', '\r']).trim_start());
     }
     if fence.in_fence() {
+        return None;
+    }
+    let at: usize = lines[..=last].iter().map(|line| line.len()).sum();
+    if html_block_crosses(doc, at) {
         return None;
     }
     let mut out = String::with_capacity(doc.len() + block.len() + 2);
@@ -412,6 +410,27 @@ fn starts_fenced_block(text: &str, opener: usize) -> bool {
                 event,
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if &*info == ENTRY_INFO
             ) && range.start + base == opener
+        })
+}
+
+/// Whether CommonMark, read as [`starts_fenced_block`] reads it, has an HTML block in `text` that
+/// starts before byte `at` and runs on past it. A blank line inserted at `at` ends such a block when
+/// its kind ends at a blank line (`<details>`, `<div>`, a bare tag line), so the lines after `at`
+/// would read as markdown that the original text read as HTML. [`starts_fenced_block`] looks at the
+/// new text only and cannot see that.
+fn html_block_crosses(text: &str, at: usize) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let base = frontmatter::parse(text).map_or(0, |(_, body)| text.len() - body.len());
+    if at < base {
+        return false;
+    }
+    let opts = Options::ENABLE_WIKILINKS | Options::ENABLE_TABLES;
+    Parser::new_ext(&text[base..], opts)
+        .into_offset_iter()
+        .any(|(event, range)| {
+            matches!(event, Event::Start(Tag::HtmlBlock))
+                && range.start + base < at
+                && at < range.end + base
         })
 }
 
@@ -1111,6 +1130,58 @@ mod tests {
         assert_eq!(statuses(&items), [Status::Moved]);
     }
 
+    /// Bug 5fb6548e80e7ad81: a line holds a field when it says the key and the value, not when the
+    /// key and the value occur apart in the same line.
+    #[test]
+    fn a_value_that_only_a_longer_word_contains_is_not_held() {
+        for (prose, entry, key) in [
+            (
+                "severity: highest",
+                r#"{"id":"F-1","severity":"high"}"#,
+                "severity",
+            ),
+            (
+                "status: reopened",
+                r#"{"id":"F-1","status":"open"}"#,
+                "status",
+            ),
+            (
+                "next steps: fix the index",
+                r#"{"id":"F-1","next":"x"}"#,
+                "next",
+            ),
+        ] {
+            let doc = FIELD_DOC.replace("prose", prose);
+            assert_eq!(field_reasons(&doc, entry), [key], "{prose}");
+        }
+    }
+
+    /// Bug 520777c205237698: the blank line before the block closes an HTML block that ran on into
+    /// the next heading, so the insert would change how the rest of the file reads.
+    #[test]
+    fn a_block_whose_blank_line_closes_an_html_block_is_refused() {
+        let text = "## F-1 — p\n<details>\n<summary>s</summary>\nbody\n</details>\n## F-2 — q\nsee [[My_Notes]]\n";
+        let block = block_of(r#"{"next":"x"}"#);
+        assert_eq!(insert_fields_block(text, "F-1", &block), None);
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(out, text, "the text is not touched");
+        assert_eq!(statuses(&items), [Status::Unrecoverable]);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+    }
+
+    /// Control for 520777c205237698: an HTML block that ends at its own blank line, before the
+    /// insertion point, does not stop the write.
+    #[test]
+    fn an_html_block_that_ends_before_the_insertion_point_does_not_block_it() {
+        let text = "## F-1 — p\n<details>\nbody\n</details>\n\nafter\n## F-2 — q\n";
+        let block = block_of(r#"{"next":"x"}"#);
+        let out = insert_fields_block(text, "F-1", &block).expect("the block is written");
+        assert!(out.contains(&format!("after\n\n{block}\n## F-2")), "{out}");
+        let ending = "## F-1 — p\n<details>\nbody\n</details>\n\n## F-2 — q\n";
+        assert!(insert_fields_block(ending, "F-1", &block).is_some());
+    }
+
     #[test]
     fn a_second_recovery_adds_nothing() {
         let row = entries_row(r#"[{"id":"F-1","next":"ship it","severity":"high"}]"#);
@@ -1284,10 +1355,20 @@ mod tests {
     }
 
     #[test]
-    fn a_longer_value_holds_a_shorter_one_for_an_exact_case_key() {
-        // The exact-case rule is a substring rule: `highest` holds `high`.
-        let section = "## F-1 — t\n\nseverity: highest\n";
-        assert!(field_reasons(section, r#"{"id":"F-1","severity":"high"}"#).is_empty());
+    fn an_exact_case_key_holds_a_value_that_stands_as_a_whole_token() {
+        // Bug 5fb6548e80e7ad81: the exact-case rule is no longer a substring rule. `highest` does not
+        // hold `high` (see `a_value_that_only_a_longer_word_contains_is_not_held`); these do.
+        for prose in [
+            "severity: high",
+            "severity: high.",
+            "- severity: `high` (set late)",
+        ] {
+            let section = format!("## F-1 — t\n\n{prose}\n");
+            assert!(
+                field_reasons(&section, r#"{"id":"F-1","severity":"high"}"#).is_empty(),
+                "{prose}"
+            );
+        }
     }
 
     #[test]

@@ -131,6 +131,16 @@ The plan `docs/superpowers/plans/2026-11-17-cutover-fields-into-existing-section
 - Of the 524 fields that occur nowhere in their file, 91 lie in trackers that the plan reaches (the blocks carry all of them), and 433 lie in frozen trackers. `trackers apply` still drops the 433 unless the code that names those trackers is repaired before `export`.
 - P-7 (the `closed` date of a migrated entry becomes the cutover date): 25 moved defined entries have a status that I count as terminal (`done`) and no stated closed date; 36 with a wider word list (`dropped`, `accepted`, `done <date>`). No migration mapping exists for these trackers, so the word list is a best effort; I did not run `trackers apply`.
 
+## Held rule: whole token for every key, measured 2026-11-17
+
+Bug `5fb6548e80e7ad81` showed that an exact-case key held a text value when the value was a substring of the line (`highest` held `high`). Commit `325a5844c` makes the rule a whole-token rule for every key. Plan P-3 had kept the substring rule on purpose, so the change was measured first.
+
+**Method.** A fresh `.backup` copy of the live catalog (converted out of WAL mode). Two release binaries, one from `3cf62ee44` (before) and one from `325a5844c` (after). Both ran at the same `HEAD`, `a66ee6aec`, which was unchanged before, between and after the runs. First `cutover plan`, then `cutover export` in two scratch worktrees at `a66ee6aec` (`--old-root` the main checkout).
+
+**Result.** The two plan reports are byte-identical (3,142,615 bytes each, `params_entry` 104 moved, 18 already exported, 0 skipped, 419 unrecoverable). The two `export` runs each changed 433 files and wrote 104 `params-entry` blocks, and `diff -r` between the two trees found no difference. On this catalog the new rule writes exactly what the old rule wrote. The change matters only for inputs that the live catalog does not hold.
+
+**What this does not show.** The part of the bug that remains is untouched: a key and a value that stand far apart in one line still count as held. Closing it needs the stricter `key: value` line shape. That would hold fewer fields and is a separate decision. Reports: `.superpowers/sdd/2026-11-16-cutover-dry-run/plan-report-a66ee6aec-wholetoken-base.md` and `...-new.md`.
+
 ## Related
 
 Session log `abff63149e3c24e8` (F-14, F-31), E2 state doc `82be9a55b2fe0746`, the manual page `docs/manual/src/concepts/artifact-cutover.md`, open bugs `4f4b90618909a5e2` and `056847ab0ed7d3e9` (Plan D residuals).
