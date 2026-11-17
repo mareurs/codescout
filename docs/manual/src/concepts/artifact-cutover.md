@@ -211,11 +211,11 @@ A field counts as held in these cases:
 - The value says nothing: `null`, an empty text, an empty list, or an empty
   object.
 
-On a prose line, two rules apply. If the key has the same case as in the entry, a
-text value only has to occur in the line. If the key has another case, as in
-`**Status:** open`, the value must stand as a whole word. So `reopened` does not
-hold `open`. A value that is not text always has to stand as a whole word. The
-tool writes only the fields that no case holds.
+On a prose line, the key may have any case, and a text value must stand as a whole
+word. So `reopened` does not hold `open`, and `highest` does not hold `high`. A
+value that is not text always has to stand as a whole word. The key and the value
+still only have to occur in the same line. The tool writes only the fields that
+no line holds.
 
 The values in a `params-entry` block are inert. The derived catalog and
 `trackers apply` never read them, and `status` is no exception. The tool does not
