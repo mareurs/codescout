@@ -241,6 +241,13 @@ enum Commands {
     /// `python3 -m venv` and pip; `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. The packages
     /// it holds are listed one per line in the committed `<project>/.codescout/py/requirements.txt`.
     ///
+    /// The first run in a checkout installs what that committed manifest declares, and the file
+    /// is passed to the installer as `-r`, so it can name another index (`--index-url`), an
+    /// editable or URL requirement, or a source package whose build runs code at install time.
+    /// Read it first in a checkout you do not trust. A built environment is marked by a stamp
+    /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`), so a
+    /// stamp or an environment that a repository commits is rebuilt, never run.
+    ///
     /// A script receives three environment variables: `CODESCOUT_BIN` (the path of this binary),
     /// `CODESCOUT_PROJECT` (the project root) and `PYTHONPATH` (the helper directory first, then
     /// your own value). It runs in your working directory with your stdin, stdout and stderr.

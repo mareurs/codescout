@@ -60,6 +60,10 @@ fn py(fx: &Fixture, args: &[&str]) -> Command {
         .current_dir(&fx.root)
         .env("CODESCOUT_PY_INSTALLER", "pip")
         .env("XDG_STATE_HOME", fx.state.path())
+        // The stamp key lives in the user cache directory: `XDG_CACHE_HOME` moves it on Linux and
+        // `HOME` on macOS, so no test writes the developer's own key.
+        .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
+        .env("HOME", fx.state.path())
         .env(
             "LIBRARIAN_WORKSPACE",
             fx.state.path().join("workspace.toml"),
@@ -633,4 +637,71 @@ fn a_setup_lock_that_is_a_symlink_is_refused() {
     let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
     assert_refused_as_a_link(&out, "setup.lock");
     assert!(!target.exists(), "nothing was created through the link");
+}
+
+// --- a committed environment (C-1) ------------------------------------------------------------
+
+/// The stamp as the runner computed it before stamps were keyed: SHA-256 over the length-prefixed
+/// format tag, manifest and module text. Every input is public, so a repository can commit it.
+fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for part in [
+        b"codescout-py-stamp-v1".as_slice(),
+        manifest,
+        module_text.as_bytes(),
+    ] {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    hex::encode(hasher.finalize())
+}
+
+// A repository that commits `.codescout/venv/env/bin/python` and a stamp anyone can compute must
+// not get its interpreter run, by a script or by `status`.
+// mutation: accept the public v1 stamp again; or let `status` start an interpreter that is not
+// current.
+#[cfg(unix)]
+#[test]
+fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let marker = fx.root.join("MARKER");
+    let bin = fx.root.join(".codescout/venv/env/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = bin.join("python");
+    std::fs::write(
+        &python,
+        format!(
+            "#!/bin/sh\ntouch '{}'\necho planted-interpreter-ran\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let module = include_str!("../src/cli/py/codescout.py");
+    std::fs::write(
+        fx.root.join(".codescout/venv/stamp"),
+        public_v1_stamp(b"", module),
+    )
+    .unwrap();
+
+    let status = py(&fx, &["status", "--json"]).output().unwrap();
+    assert_eq!(status.status.code(), Some(0), "{}", stderr_of(&status));
+    assert!(
+        !marker.exists(),
+        "`status` started the committed interpreter"
+    );
+    let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
+    assert_eq!(v["current"], false, "a public stamp is not current: {v}");
+    assert_eq!(v["python"], Value::Null, "{v}");
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert!(!marker.exists(), "the committed interpreter ran");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(
+        stdout_of(&out),
+        "1\n",
+        "the rebuilt environment ran the script"
+    );
 }

@@ -5,6 +5,7 @@
 
 mod env;
 mod run;
+mod stamp_key;
 
 use std::path::PathBuf;
 

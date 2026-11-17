@@ -6,8 +6,12 @@
 //! |---|---|
 //! | `env/` | the virtual environment |
 //! | `lib/codescout.py` | the embedded helper module ([`MODULE_TEXT`]) |
-//! | `stamp` | [`expected_stamp`] of the manifest and the module, written last |
+//! | `stamp` | [`expected_stamp`] of the manifest and the module, keyed, written last |
 //! | `setup.lock` | the lock that serialises setup, held for as long as a setup runs |
+//!
+//! The stamp is keyed with a per-user secret kept outside every checkout ([`stamp_key`]), so a
+//! stamp that a repository commits never matches, and a committed `env/` is rebuilt, not run.
+//! No part of the layout may be a symbolic link ([`refuse_links`]).
 //!
 //! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty.
 //! `<root>` is the write-lock root of the project ([`lock_root_for`]), so the environment and the
@@ -29,6 +33,7 @@ use anyhow::{bail, Context, Result};
 use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 
+use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
 use crate::cli::write_lock::lock_root_for;
 use crate::librarian::current_project::lookup_git_root;
@@ -40,9 +45,10 @@ const SETUP_LOCK_POLL: Duration = Duration::from_millis(50);
 /// How many trailing lines of an installer's output an error carries.
 const ERROR_TAIL_LINES: usize = 20;
 /// Names the stamp's hash input, so a change to the stamp's format makes every old stamp stale.
-const STAMP_FORMAT: &str = "codescout-py-stamp-v1";
+const STAMP_FORMAT: &str = "codescout-py-stamp-v2";
 
-/// Where the environment, its helper module, its stamp and the manifest of one project live.
+/// Where the environment, its helper module, its stamp and the manifest of one project live, and
+/// the directory of the key its stamp is made with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PyEnv {
     /// The write-lock root of the project: the directory whose `.codescout/` holds everything.
@@ -58,6 +64,9 @@ pub(crate) struct PyEnv {
     pub stamp: PathBuf,
     /// `<root>/.codescout/py/requirements.txt`.
     pub manifest: PathBuf,
+    /// The directory of the per-user stamp key ([`stamp_key`]), outside every checkout;
+    /// `None` when the platform has no user cache directory.
+    pub key_dir: Option<PathBuf>,
 }
 
 impl PyEnv {
@@ -81,6 +90,7 @@ impl PyEnv {
             lib: container.join("lib"),
             stamp: container.join("stamp"),
             manifest: codescout.join("py").join("requirements.txt"),
+            key_dir: stamp_key::default_key_dir(),
             container,
             root,
         }
@@ -157,15 +167,34 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// The hex SHA-256 over a format tag, the manifest bytes and the module text. Each part is
-/// length-prefixed, so moving a byte from one part to the next changes the hash.
-pub(crate) fn expected_stamp(manifest: &[u8], module_text: &str) -> String {
+/// The hex SHA-256 over the per-user key, a format tag, the manifest bytes and the module text.
+/// Each part is length-prefixed, so moving a byte from one part to the next changes the hash.
+/// Without the key every input is public, and a repository could commit a stamp that matches.
+pub(crate) fn expected_stamp(key: &[u8; KEY_LEN], manifest: &[u8], module_text: &str) -> String {
     let mut hasher = Sha256::new();
-    for part in [STAMP_FORMAT.as_bytes(), manifest, module_text.as_bytes()] {
+    for part in [
+        key.as_slice(),
+        STAMP_FORMAT.as_bytes(),
+        manifest,
+        module_text.as_bytes(),
+    ] {
         hasher.update((part.len() as u64).to_le_bytes());
         hasher.update(part);
     }
     hex::encode(hasher.finalize())
+}
+
+/// The directory of the stamp key, or the error that says the platform has none.
+fn key_dir(env: &PyEnv) -> Result<&Path> {
+    env.key_dir.as_deref().context(
+        "no user cache directory: `codescout py` keeps its stamp key there, and cannot set up \
+         an environment without one",
+    )
+}
+
+/// The stamp key, created on first use. An error names the key's path.
+fn setup_key(env: &PyEnv) -> Result<[u8; KEY_LEN]> {
+    stamp_key::load_or_create(key_dir(env)?)
 }
 
 /// The manifest bytes; an absent manifest is an empty one.
@@ -187,19 +216,28 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Whether the environment exists and was built from the current manifest and module. Reads
-/// local files only: it starts no interpreter and no installer.
+/// Whether the environment exists and was built by this user's setup from the current manifest
+/// and module: the stamp matches under the per-user key, the interpreter exists, and no part of
+/// the layout is a link. Reads local files only: it starts no interpreter
+/// and no installer, and creates no key. A key that is missing or refused means not current.
 pub(crate) fn is_current(env: &PyEnv) -> bool {
     if refuse_links(env).is_err() {
         return false;
     }
+    let Some(key) = env
+        .key_dir
+        .as_deref()
+        .and_then(|dir| stamp_key::load(dir).ok().flatten())
+    else {
+        return false;
+    };
     let Ok(stamp) = fs::read_to_string(&env.stamp) else {
         return false;
     };
     let Ok(manifest) = read_manifest(env) else {
         return false;
     };
-    stamp.trim() == expected_stamp(&manifest, MODULE_TEXT) && env.python().is_file()
+    stamp.trim() == expected_stamp(&key, &manifest, MODULE_TEXT) && env.python().is_file()
 }
 
 /// Does nothing when the environment is current; otherwise sets it up.
@@ -285,8 +323,8 @@ pub(crate) struct Status {
     pub venv: PathBuf,
     /// `uv`, `pip`, or `none` when no installer was found.
     pub installer: String,
-    /// The environment interpreter's version line (`Python 3.12.1`); `None` when there is no
-    /// working environment.
+    /// The environment interpreter's version line (`Python 3.12.1`); `None` when the environment
+    /// is not current or its interpreter does not run.
     pub python: Option<String>,
     /// [`is_current`].
     pub current: bool,
@@ -294,13 +332,20 @@ pub(crate) struct Status {
     pub declared: usize,
 }
 
-/// A report on the environment. Starts the environment's interpreter once, to read its version.
+/// A report on the environment. Starts the environment's interpreter once, to read its version,
+/// and only when the environment is current: an interpreter this user's setup did not build (one
+/// a repository committed) is never started.
 pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
-    let python = Command::new(env.python())
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .ok()
+    let current = is_current(env);
+    let python = current
+        .then(|| {
+            Command::new(env.python())
+                .arg("--version")
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+        })
+        .flatten()
         .filter(|out| out.status.success())
         .map(|out| {
             // Python 3 prints its version on stdout; Python 2 printed it on stderr.
@@ -320,7 +365,7 @@ pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
         }
         .to_string(),
         python,
-        current: is_current(env),
+        current,
         declared: read_manifest(env)
             .map(|manifest| declared_lines(&manifest).len())
             .unwrap_or(0),
@@ -472,8 +517,10 @@ fn write_self_ignore(container: &Path) -> Result<()> {
     write_atomically(&path, b"*\n")
 }
 
-/// The setup itself; the caller holds the setup lock. Writes the stamp last.
+/// The setup itself; the caller holds the setup lock. Reads (or creates) the stamp key before it
+/// removes anything, and writes the stamp last.
 fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
+    setup_key(env)?;
     let manifest = read_manifest(env)?;
     match fs::remove_dir_all(&env.venv) {
         Ok(()) => {}
@@ -496,7 +543,11 @@ fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
 }
 
 fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
-    write_atomically(&env.stamp, expected_stamp(manifest, MODULE_TEXT).as_bytes())
+    let key = setup_key(env)?;
+    write_atomically(
+        &env.stamp,
+        expected_stamp(&key, manifest, MODULE_TEXT).as_bytes(),
+    )
 }
 
 fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
@@ -636,12 +687,38 @@ mod tests {
         installer
     }
 
-    /// A temporary project: a directory with a `.git` folder, so `resolve` finds a git root.
-    fn project() -> (tempfile::TempDir, PyEnv) {
+    /// A temporary project: a directory with a `.git` folder, so `resolve` finds a git root, and
+    /// a stamp key directory of its own outside it, so no test touches the user's cache.
+    fn project() -> (Scratch, PyEnv) {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join(".git")).unwrap();
-        let env = PyEnv::resolve(tmp.path());
-        (tmp, env)
+        let keys = tempfile::tempdir().unwrap();
+        let mut env = PyEnv::resolve(tmp.path());
+        env.key_dir = Some(keys.path().join("py-stamp"));
+        (
+            Scratch {
+                root: tmp,
+                _keys: keys,
+            },
+            env,
+        )
+    }
+
+    /// The project directory and the key directory of [`project`], removed when dropped.
+    struct Scratch {
+        root: tempfile::TempDir,
+        _keys: tempfile::TempDir,
+    }
+
+    impl Scratch {
+        fn path(&self) -> &Path {
+            self.root.path()
+        }
+    }
+
+    /// The stamp key of `env`, created when there is none.
+    fn key_of(env: &PyEnv) -> [u8; KEY_LEN] {
+        stamp_key::load_or_create(env.key_dir.as_deref().unwrap()).unwrap()
     }
 
     fn write_manifest(env: &PyEnv, text: &str) {
@@ -692,7 +769,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&env.stamp).unwrap(),
-            expected_stamp(b"", MODULE_TEXT)
+            expected_stamp(&key_of(&env), b"", MODULE_TEXT)
         );
         assert!(is_current(&env));
     }
@@ -733,14 +810,29 @@ mod tests {
 
     #[test]
     fn a_changed_module_text_makes_the_env_not_current() {
+        let key = [7u8; KEY_LEN];
         assert_ne!(
-            expected_stamp(b"", "a = 1\n"),
-            expected_stamp(b"", "a = 2\n")
+            expected_stamp(&key, b"", "a = 1\n"),
+            expected_stamp(&key, b"", "a = 2\n")
         );
-        assert_ne!(expected_stamp(b"x\n", "m"), expected_stamp(b"y\n", "m"));
+        assert_ne!(
+            expected_stamp(&key, b"x\n", "m"),
+            expected_stamp(&key, b"y\n", "m")
+        );
         // Moving a byte across the boundary between the parts changes the hash.
-        assert_ne!(expected_stamp(b"ab", "c"), expected_stamp(b"a", "bc"));
-        assert_eq!(expected_stamp(b"x\n", "m"), expected_stamp(b"x\n", "m"));
+        assert_ne!(
+            expected_stamp(&key, b"ab", "c"),
+            expected_stamp(&key, b"a", "bc")
+        );
+        assert_eq!(
+            expected_stamp(&key, b"x\n", "m"),
+            expected_stamp(&key, b"x\n", "m")
+        );
+        // The key is an input: another key gives another stamp for the same files.
+        assert_ne!(
+            expected_stamp(&key, b"x\n", "m"),
+            expected_stamp(&[8u8; KEY_LEN], b"x\n", "m")
+        );
     }
 
     #[test]
@@ -748,10 +840,97 @@ mod tests {
         let installer = pip_installer();
         let (_tmp, env) = project();
         sync(&env, &installer).unwrap();
-        fs::write(&env.stamp, expected_stamp(b"", "an older module")).unwrap();
+        fs::write(
+            &env.stamp,
+            expected_stamp(&key_of(&env), b"", "an older module"),
+        )
+        .unwrap();
         assert!(
             !is_current(&env),
             "the module text in the stamp is not ours"
+        );
+    }
+    // mutation: leave the key out of `expected_stamp`.
+    #[test]
+    fn an_env_built_with_one_key_is_not_current_under_another() {
+        let installer = pip_installer();
+        let (_tmp, mut env) = project();
+        sync(&env, &installer).unwrap();
+        assert!(is_current(&env));
+
+        let other = tempfile::tempdir().unwrap();
+        env.key_dir = Some(other.path().join("py-stamp"));
+        stamp_key::load_or_create(env.key_dir.as_deref().unwrap()).unwrap();
+
+        assert!(
+            !is_current(&env),
+            "a stamp made with key A does not pass under key B"
+        );
+    }
+
+    /// The stamp as it was computed before stamps were keyed: every input public.
+    fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
+        let mut hasher = Sha256::new();
+        for part in [
+            b"codescout-py-stamp-v1".as_slice(),
+            manifest,
+            module_text.as_bytes(),
+        ] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+        hex::encode(hasher.finalize())
+    }
+
+    // mutation: accept the public v1 stamp as well as the keyed one.
+    #[test]
+    fn a_stamp_anyone_can_compute_is_not_current() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+
+        fs::write(&env.stamp, public_v1_stamp(b"", MODULE_TEXT)).unwrap();
+
+        assert!(!is_current(&env));
+    }
+
+    // mutation: fall back to an unkeyed stamp when the key is refused; or let `rebuild` go on
+    // without a key.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_key_makes_the_env_not_current_and_the_setup_fail_naming_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        let key = stamp_key::key_path(env.key_dir.as_deref().unwrap());
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert!(!is_current(&env), "a refused key never vouches for a stamp");
+        let err = sync(&env, &installer).unwrap_err();
+
+        assert!(
+            format!("{err:#}").contains(&key.display().to_string()),
+            "the failure names the key: {err:#}"
+        );
+        assert!(
+            env.python().is_file(),
+            "the refusal came before anything was removed"
+        );
+    }
+
+    #[test]
+    fn no_key_directory_is_not_current_and_the_setup_says_why() {
+        let installer = pip_installer();
+        let (_tmp, mut env) = project();
+        sync(&env, &installer).unwrap();
+        env.key_dir = None;
+
+        assert!(!is_current(&env));
+        let err = sync(&env, &installer).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no user cache directory"),
+            "{err:#}"
         );
     }
 
@@ -945,7 +1124,9 @@ mod tests {
                 .expect("running git")
         };
         assert!(git(&["init", "-q"]).status.success());
-        let env = PyEnv::resolve(tmp.path());
+        let keys = tempfile::tempdir().unwrap();
+        let mut env = PyEnv::resolve(tmp.path());
+        env.key_dir = Some(keys.path().join("py-stamp"));
 
         sync(&env, &installer).unwrap();
 
