@@ -15,10 +15,10 @@ hits = [d for d in doc.find_iter(kind="bug", status="open")
 print("open bugs on cache:", len(hits), *(d["id"] for d in hits))
 ```
 
-- Every call returns the tool's JSON unchanged, `hints` included. An item has `id`, `kind`, `status`, `title`, `abs_path`, `updated_at`.
+- Every method except `find_iter` returns the tool's JSON unchanged, `hints` included; `find_iter` yields the items. An item has `id`, `kind`, `status`, `title`, `abs_path`, `updated_at`.
 - `doc.find_iter(**filters)` pages through every row. It refuses `semantic`, `query` and `q`: ranked chunks do not page, so call `doc.find` once with a `limit`.
 - A failed call raises `CodescoutError` with `error` and `hint`.
-- Exit code 70 marks a runner failure (setup, spawn); any other code is the script's own. Stderr lines starting `codescout py:` are progress, not errors.
-- `help(codescout)` lists the methods. `codescout call doc --schema` prints the `doc` input schema.
+- Exit code 70 marks a runner failure (setup, spawn) and 2 a bad command line; any other code is the script's own. Stderr lines starting `codescout py:` come from the runner: progress, or the reason for a 70 or a 2.
+- `help(doc)` lists the `doc` methods. `codescout call doc --schema` prints the `doc` input schema.
 
 A script runs with your full rights: it reads and writes any file you can, runs commands and uses the network.

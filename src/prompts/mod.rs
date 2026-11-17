@@ -2170,18 +2170,25 @@ mod tests {
              never a required item",
             body.len()
         );
+        assert!(body.is_ascii(), "the scripting guide is plain ASCII");
         for required in [
+            "three or more dependent",
             "codescout py -",
             "codescout py add",
-            "find_iter",
+            "from codescout import doc",
+            // The example's own line, not the prose bullet: the `doc_tool_refs` exemption is
+            // keyed on exactly this text.
+            "doc.find_iter(kind=\"bug\", status=\"open\")",
             "CodescoutError",
-            "help(codescout)",
+            "help(doc)",
             "codescout call doc --schema",
             "A one-off script goes on stdin; a script worth keeping is committed in the repository.",
             "Exit code 70 marks a runner failure",
+            "bad command line",
             "`semantic`",
             "`doc.find` once with a `limit`",
-            "unchanged",
+            "Every method except `find_iter` returns the tool's JSON unchanged",
+            "`find_iter` yields the items",
             "A script runs with your full rights",
         ] {
             assert!(
@@ -2189,6 +2196,11 @@ mod tests {
                 "the scripting guide must contain `{required}`"
             );
         }
+        // `help(codescout)` lists the module's names, not the `doc` methods.
+        assert!(
+            !body.contains("help(codescout)"),
+            "the scripting guide must point at `help(doc)`, not `help(codescout)`"
+        );
         // A kept script has no single home: the guide must not name one.
         assert!(
             !body.contains(".codescout/scripts"),
