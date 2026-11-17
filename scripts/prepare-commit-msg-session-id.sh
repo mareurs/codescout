@@ -121,9 +121,21 @@ fi
 # one. It NAMES the token and changes nothing, like the Session-Id check above: stderr here is the
 # committing session's own output, and that session can amend the message. Only the final
 # paragraph is read (`--parse`), the one place git reads trailers from.
-bare_co="$(git interpret-trailers --parse "$msg_file" \
+#
+# A token that THIS RUN's CODESCOUT_INDEX_ACK names is skipped: the hook writes that token itself
+# (below), the pre-commit guard has already validated it, and on an --amend it is already in the
+# message. Reporting it would make every amend of an acked commit warn about a line the hook put
+# in the right place (tests/prepare-commit-msg-session-id.sh, "and so is an --amend of it"). A
+# bare token the run's ack does not name is still reported.
+index_ack="$(printf '%s' "${CODESCOUT_INDEX_ACK:-}" | tr -d '[:space:]')"
+bare_co=""
+while IFS= read -r _tok; do
+    [ -n "$_tok" ] || continue
+    case ",$index_ack," in *",$_tok,"*) continue ;; esac
+    bare_co="${bare_co:+$bare_co,}$_tok"
+done < <(git interpret-trailers --parse "$msg_file" \
     | sed -n 's/^Co-Authored-Session-Id:[[:space:]]*//p' \
-    | grep -Ev '^(codex:|claude-code:|-$|$)' | paste -sd, -)"
+    | grep -Ev '^(codex:|claude-code:|-$|$)')
 if [ -n "$bare_co" ]; then
     echo "prepare-commit-msg-session-id: Co-Authored-Session-Id has a token with no harness prefix" \
         "($bare_co). The publish guard reads it as a Claude Code session. If a Codex thread wrote the" \
@@ -175,7 +187,7 @@ fi
 #
 # Absent or empty ack -> nothing written, not an empty trailer. A commit with no other
 # authors must look like one.
-index_ack="$(printf '%s' "${CODESCOUT_INDEX_ACK:-}" | tr -d '[:space:]')"
+# (`index_ack` is computed above, where the bare-token check needs it too.)
 if [ -n "$index_ack" ]; then
     ack_trailers=()
     while IFS= read -r _sid; do
