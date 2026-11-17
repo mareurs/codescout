@@ -33,7 +33,7 @@ statuses:
 
 # Albert field feedback
 
-Findings from Albert's use of codescout branch `experiments-albert` on real work, sent to the maintainer in batches (zip files named `albert-feedback-<YYYY-MM>-part<N>`). This ledger never ends: each new batch adds entries.
+Findings from Albert's use of codescout branch `experiments-albert` on real work, sent to the maintainer in batches (zip files named `albert-feedback-<YYYY-MM>-part<N>`). This ledger never ends: each new batch adds entries. The rest of each batch (his index, his originals, the environment note, the test log, and the deliverables he built) is kept as received in `docs/trackers/albert-feedback/`, a plain folder beside this ledger, outside the lifecycle layer and the key space. Nothing there is run.
 
 ## What goes in an entry
 
