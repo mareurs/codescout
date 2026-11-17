@@ -69,10 +69,16 @@ pub(crate) struct PyEnv {
 impl PyEnv {
     /// The environment of the project that `start` is in: the write-lock root of `start` inside
     /// its git repository, or `start` itself when it is not inside one.
+    ///
+    /// `start` is canonicalized first (symlinks and `.`/`..` resolved, a relative path made
+    /// absolute), because the git-root walk goes by parent directories and a relative or linked
+    /// path would walk the wrong ones. A `start` that cannot be canonicalized, for example one
+    /// that does not exist, is used as given.
     pub(crate) fn resolve(start: &Path) -> Self {
-        let root = match lookup_git_root(start) {
-            Some(git_root) => lock_root_for(start, &git_root),
-            None => start.to_path_buf(),
+        let start = fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+        let root = match lookup_git_root(&start) {
+            Some(git_root) => lock_root_for(&start, &git_root),
+            None => start,
         };
         let codescout = root.join(".codescout");
         let container = codescout.join("venv");
@@ -354,10 +360,10 @@ fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> 
             Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
                 if start.elapsed() >= timeout {
                     bail!(
-                        "another `codescout py` setup has held {} for {}s; wait for it, or \
-                         remove the file if no setup is running",
-                        path.display(),
-                        timeout.as_secs()
+                        "another `codescout py` setup is still running: it holds {}. Retry \
+                         later, or wait for it to finish (the lock is released when that \
+                         process ends)",
+                        path.display()
                     );
                 }
                 std::thread::sleep(SETUP_LOCK_POLL);
@@ -892,6 +898,85 @@ mod tests {
         }
         let env = PyEnv::resolve(tmp.path());
         assert_eq!(env.root, tmp.path());
+    }
+
+    #[test]
+    fn the_setup_lock_timeout_says_a_setup_is_running_and_never_advises_removing_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join("venv");
+        let _held = acquire_setup_lock(&container, Duration::from_secs(5)).unwrap();
+
+        let err = match acquire_setup_lock(&container, Duration::from_millis(100)) {
+            Ok(_) => panic!("a second holder got the lock"),
+            Err(e) => e,
+        };
+
+        let text = format!("{err:#}");
+        assert!(text.contains("setup.lock"), "names the file: {text}");
+        assert!(
+            text.contains("still running"),
+            "says a setup is running: {text}"
+        );
+        assert!(
+            !text.to_lowercase().contains("remove") && !text.to_lowercase().contains("delete"),
+            "the lock is a flock held by a live process; deleting the file would defeat it: {text}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_that_is_a_symlink_resolves_to_the_root_of_what_it_points_at() {
+        let repo_tmp = tempfile::tempdir().unwrap();
+        let repo = repo_tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let sub = repo.join("packages/app");
+        fs::create_dir_all(&sub).unwrap();
+        // The link lives outside the repository, so its own parents hold no `.git`.
+        let link_tmp = tempfile::tempdir().unwrap();
+        let link = link_tmp.path().join("link");
+        std::os::unix::fs::symlink(&sub, &link).unwrap();
+
+        let env = PyEnv::resolve(&link);
+
+        assert_eq!(
+            env.root,
+            fs::canonicalize(&repo).unwrap(),
+            "the root is the repository's, not the link"
+        );
+    }
+
+    #[test]
+    fn a_start_with_dot_dot_components_resolves_the_root_of_its_plain_form() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let app = repo.join("packages/app");
+        fs::create_dir_all(app.join(".codescout")).unwrap();
+        fs::write(
+            app.join(".codescout/project.toml"),
+            "[project]\nname = \"app\"\n",
+        )
+        .unwrap();
+        let deep = app.join("src/deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir_all(repo.join("docs")).unwrap();
+
+        let plain = PyEnv::resolve(&deep);
+        let dotted = PyEnv::resolve(&repo.join("docs/../packages/app/src/./deep/../deep"));
+
+        assert_eq!(dotted, plain);
+        assert_eq!(plain.root, fs::canonicalize(&app).unwrap());
+    }
+
+    #[test]
+    fn a_start_that_does_not_exist_is_used_as_given() {
+        let tmp = tempfile::tempdir().unwrap();
+        if lookup_git_root(tmp.path()).is_some() {
+            eprintln!("skipped: the temp directory is inside a git repository");
+            return;
+        }
+        let missing = tmp.path().join("no-such-dir-zz");
+        assert_eq!(PyEnv::resolve(&missing).root, missing);
     }
 
     #[test]
