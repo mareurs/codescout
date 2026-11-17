@@ -210,6 +210,12 @@ CLAUDE_CODE_SESSION_ID="$A" CODESCOUT_INDEX_ACK="$B" git commit -q -F "$T/m.txt"
 eq "an acked commit (a Co-Authored-Session-Id in its final block) is silent" "$(cat "$T/err")" ""
 CLAUDE_CODE_SESSION_ID="$A" CODESCOUT_INDEX_ACK="$B" git commit -q --amend --no-edit 2> "$T/err"
 eq "and so is an --amend of it" "$(cat "$T/err")" ""
+# THE DISCRIMINATING CONTROL for the two assertions above. A filter that skipped EVERY bare token
+# would pass them too. Here the message carries $B (written by the first commit) and this run's ack
+# names a different sid, so $B is a bare token the run did not write: it must still be named.
+C="cccccccc-2222-2222-2222-cccccccccccc"
+CLAUDE_CODE_SESSION_ID="$A" CODESCOUT_INDEX_ACK="$C" git commit -q --amend --no-edit 2> "$T/err"
+case "$(cat "$T/err")" in *"no harness prefix"*"$B"*) ok "a bare token the run's ack does not name is still reported" ;; *) no "a bare token the run's ack does not name is still reported" "stderr: $(cat "$T/err")" ;; esac
 rm -rf "$T"
 
 echo

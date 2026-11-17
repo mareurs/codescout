@@ -29,8 +29,16 @@ The operator wants tracker and document management moved from agent attention in
 - `305b2f32` (script runner): `codescout py` clears no environment variable; a `run_command` child has `CLAUDE_CODE_SESSION_ID`; a real `git commit` from a script is in its Task 7 live check. Its Task 6 guide no longer names `.codescout/scripts/` as the only place for a kept script.
 - The lifecycle line (SID `31731474`, reply came from the socket of pid 3996259): asked that `docs/trackers/tracker-organization-session-log.md` be written only through `doc(append_entry)`, and that its memories under `.codescout/memories/` stay in place. A direct message to pid 913367 was HELD by that session and never delivered.
 
+## Execution state of plan 1: FINISHED, awaiting the operator's merge decision (2026-11-17)
+- Worktree `/home/marius/work/claude/codescout/.worktrees/entry-log-20261117`, branch `feat/entry-log-20261117`, from `experiments` at `2b003f838`, head `4c1a72cd5`, 9 commits. NOT merged, NOT pushed. Full gate GREEN on `4c1a72cd5` (FMT, CLIPPY, LEAN 11165, DEFAULT 11263, python 1842; heavy Python, server-stack and local ONNX are CI-only).
+- Tasks 1 to 6 and one final fix wave done, each reviewed (opus); the final whole-branch review and its scoped re-review are clean. Task 6 (added during execution): `PARSER_VERSION` "2" -> "3" in `src/librarian/derived/build.rs` (peer `codescout-1f` found the need). Final fix wave: `event_create` and `link` refuse to write an entry's status (they bypassed the lifecycle path).
+- SDD ledger (git-ignored; keep it until the merge, the rulings list lives there): `<worktree>/.superpowers/sdd/2026-11-17-entry-log/progress.md`. Deferred minors and the rulings are in it.
+- Docs already on `experiments` (docs only): spec `ed25461dd`, plan and amendments `c0cca33d2` and `b6770f764`, bugs `0c3f2e6c9392410e` and `ab1812958958d04b` in `ef40717e5`.
+- Open decisions for the operator: merge `feat/entry-log-20261117` into `experiments` (never push without the word); then tell `codescout-1f` (it checks `PARSER_VERSION`, which may need "4" if its branch also bumps); release build plus `/mcp` before sessions write logs. Plan 2 (the box command) waits for the script runner's merge.
+- Known caveats (also in the final report): an entry whose `log` is malformed or whose collection declares a field `log` fails until edited by hand; a status word with `->` cannot be logged (bug `ab1812958958d04b`); only `field_patch` of `status` is tested for the new event_create refusal.
+
 ## Open
-- The operator must review plan 1 and choose the execution method (subagent-driven recommended). The lifecycle line owns the code plan 1 touches (`src/librarian/lifecycle/`); only one session should act on it at a time.
+- The operator reviewed plan 1 (answer "da, reflecta, continua, subagent driven").
 - Tell `71d13fb6` when plan 1's Task 5 lands (it may then change R15).
 - The trim in `CLAUDE.md` (5,895 of 5,900 bytes on 2026-11-17) that pays for the "Boxes" section: plan 2.
 - Not verified, not filed: session-bridge `ask_session` reported `cost_usd: 560.74` for one fork of session `e4a747a2`, and then refused every ask with "daily ask bound reached: 561.35 USD spent today, bound 2.00 USD". The plugin lives in `../claude-plugins/session-bridge`.

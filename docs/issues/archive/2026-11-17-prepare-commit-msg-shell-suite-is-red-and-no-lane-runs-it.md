@@ -1,10 +1,11 @@
 ---
-id: '359d2d88a82ba5c8'
+id: 3c4d5f5350dd950c
 kind: bug
-status: open
+status: fixed
 title: prepare-commit-msg shell suite is red since 41bfc5311 and no lane I found runs it
 tags:
 - cluster/declared-not-wired
+closed: 2026-11-17
 opened: 2026-11-17
 owner: marius
 severity: low
@@ -52,23 +53,37 @@ That the failure comes from the worktree: refuted, the shared checkout gives the
 
 ## Fix
 
-Not started. Two decisions, then a wiring step:
+Done on `experiments` in `a124f888a`:
 
-1. Decide the intended behaviour for an amend of an acked commit (silent, or warn).
-2. Make the hook and the suite agree.
-3. Wire the suite into a lane, or fold its cases into the Python lane, so the next change to the hook cannot leave it behind. Check `tests/pre-push-foreign-session-guard.sh` and `tests/hooks-discrimination.sh` for the same gap before choosing.
+1. Decision: an amend of an acked commit is silent. The hook wrote that co-author token itself, and the suite's own comment already stated the intent. `scripts/prepare-commit-msg-session-id.sh` now skips a bare token that this run's `CODESCOUT_INDEX_ACK` names. A bare token the ack does not name is still reported, so the nudge for a mistaken Codex id stays (`tests/test_codex_publish_hold.py` still passes, 41 tests).
+2. `tests/prepare-commit-msg-session-id.sh` is 22 of 22. The new case "a bare token the run's ack does not name is still reported" is the control.
+3. `tests/prepare_commit_msg_session_id_script.rs` runs the suite under `cargo test`, so the gate covers it (pattern of `tests/worktree_remove_script.rs`).
+4. The gap check: `tests/hooks-discrimination.sh` and `tests/pre-push-foreign-session-guard.sh` are NOT unwired. `.github/workflows/ci.yml` runs them (job `shell-tests` and job `push-guard-tests`). The root-cause text above says no runner exists for "this suite", which was true only for the prepare-commit-msg suite. `./scripts/gate.sh` does not run those two; only CI does.
 
 ## Tests added
 
-N/A. The existing suite is the test. It fails today.
+- `tests/prepare-commit-msg-session-id.sh`: one new case, the control above.
+- `tests/prepare_commit_msg_session_id_script.rs`: the wrapper.
+
+Mutations run on a scratch copy of the tree (the live hook was not touched):
+
+- Filter disabled (the `case` never matches): exactly one failure, `and so is an --amend of it`. That is the original red.
+- Filter skips every token: exactly one failure, `a bare token the run's ack does not name is still reported`.
+
+Not verified: that the wrapper itself goes red when the suite goes red. It copies the failure-path code of `tests/worktree_remove_script.rs` and was run only green.
 
 ## Workarounds
 
-Read this failure as the known one when you run the suite as an oracle: 20 passed, 1 failed, the --amend case. Any other failure is new.
+None needed. The suite is 22 of 22 and runs in the gate. Before the fix, the known failure was the --amend case (20 passed, 1 failed).
 
 ## Resume
 
-Open, 2026-11-17. Not started. The session-bridge generalization work uses the suite as an oracle with this one known failure (memory `research/session-bridge-git-hooks-generalization-20261117`).
+Fixed 2026-11-17 in `a124f888a` on `experiments` (not pushed). `./scripts/gate.sh` exited 0 (FMT, CLIPPY, LEAN, DEFAULT all 0; 1842 Python tests passed). The wrapper test ran green in the gate's slot.
+
+## Fix provenance
+
+- **SHA:** `a124f888a` (`experiments`)
+- **patch-id:** `1fad73341371`
 
 ## References
 
