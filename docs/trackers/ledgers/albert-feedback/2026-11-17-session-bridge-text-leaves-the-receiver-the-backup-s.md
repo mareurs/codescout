@@ -1,8 +1,9 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: session-bridge text leaves the receiver, the backup's preconditions and the timing rules unclear
 build: afac1bb72
+closed: 2026-11-17
 created: 2026-11-17
 entry_kind: doc-drift
 severity: med
@@ -41,6 +42,8 @@ Also: the push guard and the `Session-Id` trailer are not part of the plugin. Th
 
 **Known?** No. Albert searched `docs/issues/` and `docs/trackers/frictions/` for `session-bridge` and `post_notice`: only two archived, unrelated hits. Not re-checked here.
 
-**Filed:** 2026-11-17 in the claude-plugins repository as `docs/issues/2026-11-17-session-bridge-skill-omits-the-readme-conditions-the-receiver-side-and-ask-session.md`, with all twelve gaps re-checked against the files (gap 2 corrected: a notice posted after the commit, up to the scan, also suppresses the backup). Fixed on branch `feat/session-bridge-git-hooks` (commits `43a97ba`, `b1d2cbd`, `257309c`), not merged and not released. The entry stays `open` until the release. Gap 1 also got git hooks that write the `Session-Id:` trailer (`session-bridge/git-hooks/`).
+**Filed:** 2026-11-17 in the claude-plugins repository as `docs/issues/archive/2026-11-17-session-bridge-skill-omits-the-readme-conditions-the-receiver-side-and-ask-session.md` (archived as fixed), with all twelve gaps re-checked against the files (gap 2 corrected: a notice posted after the commit, up to the scan, also suppresses the backup). Gap 1 also got git hooks that write the `Session-Id:` trailer (`session-bridge/git-hooks/`).
+
+**Fixed:** 2026-11-17, in claude-plugins `main`, live in all four profiles. Hooks: `43a97ba` (patch-id `5b7d63c9a019`), merged by `a745205`, released in session-bridge 0.2.5. Skill text: `496e592` (patch-id `17333a7195d7`) folded `announcing-changes` into one `coordinating-sessions` skill with `references/commit-backup.md`, released in 0.2.4. All twelve gaps were read against the folded text and each is covered. A later improvement to the push guard (hold age and reason, prefix advice, non-branch refs; `ff25639`) is in 0.2.6. Not done: whether `post_notice` itself works without the messaging socket (the README is silent; a maintainer decision). `tests/test-session-bridge-skill.sh` exists on `main`; I did not read what it asserts.
 
 **Idea:** (a) Add a receiver section to `announcing-changes`, or a second skill, with the data-not-permission rule. (b) State the backup's three preconditions (watch file, trailer, session id) in the skill and ship a `prepare-commit-msg` hook with the plugin. (c) Say "post within 5 minutes before the commit, after the gate" and "put the action in the first 600 characters". (d) Document a fallback when the socket or the binary is missing, for example the file board in his deliverable.
