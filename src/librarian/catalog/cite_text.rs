@@ -254,7 +254,7 @@ pub(crate) fn document_id_of(
         ))),
         [] => Err(refused(format!(
             "no catalogued document of this repository has the key `{key}`; if the file exists, \
-             run librarian(action=\"reindex\") and retry"
+             run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
         ))),
         _ => Err(anyhow::anyhow!(
             "internal: the key check passed a key held by several documents"
@@ -962,6 +962,7 @@ mod tests {
             msg.contains("ghost") && msg.contains("catalog") && msg.contains("reindex"),
             "{msg}"
         );
+        assert!(msg.contains("16-hex"), "{msg}");
         assert!(!msg.contains(&root.display().to_string()), "{msg}");
     }
 
@@ -1091,11 +1092,17 @@ mod tests {
         let cat = Catalog::open_in_memory().unwrap();
         row(&cat, "id-main", &at(&main, "docs/plan.md"), None);
         row(&cat, "id-shadow", &at(&wt, "docs/plan.md"), None);
+        row(&cat, "id-unforked", &at(&main, "docs/unforked.md"), None);
         let plan = reference("[[plan]]");
 
         assert_eq!(
             document_id_of(&cat.conn, &main, Some(&wt), &plan).unwrap(),
             "id-shadow"
+        );
+        assert_eq!(
+            document_id_of(&cat.conn, &main, Some(&wt), &reference("[[unforked]]")).unwrap(),
+            "id-unforked",
+            "a main row the worktree has not forked resolves in a worktree session"
         );
         assert_eq!(
             document_id_of(&cat.conn, &main, None, &plan).unwrap(),
