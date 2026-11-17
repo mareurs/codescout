@@ -94,11 +94,22 @@ pub fn coordination_root() -> io::Result<PathBuf> {
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
         #[cfg(test)]
-        let root = Path::new("/tmp").join(format!(
-            "codescout-native-provenance-test-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = {
+            // The process id alone repeats once pids wrap, and these directories are never
+            // removed: a later process with the same pid would find the earlier one's
+            // unverified-shell marker and be refused. The start time tells them apart.
+            static STARTED: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+            let started = *STARTED.get_or_init(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_nanos())
+            });
+            Path::new("/tmp").join(format!(
+                "codescout-native-provenance-test-{}-{started}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ))
+        };
         #[cfg(not(test))]
         let root = {
             let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
