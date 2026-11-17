@@ -1,0 +1,126 @@
+//! What `doc(get)` reads when the call reads the checkout's derived index (E4a Task 5).
+//!
+//! [`subject`] resolves `get`'s `id` itself (`resolve_doc_refs` leaves it as given there,
+//! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
+//! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
+//! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
+//! links, entry links, observations, events, provenance, the overlay hint, `entry_filter`) are
+//! read by the subject's old id (E4a-R8).
+
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use super::doc_ref::{resolve_for_read, ReadResolution};
+use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
+use crate::librarian::catalog::artifact::ArtifactRow;
+use crate::librarian::derived::query;
+use crate::librarian::derived::reader::open_fresh;
+
+/// What a `doc(get)` call reads.
+pub(super) enum Subject {
+    /// The old catalog's row with this id serves the whole call: the context does not read the
+    /// derived index (the id is the one `resolve_doc_refs` gave), or the index sends a hex id to
+    /// the old catalog ([`ReadResolution::OldCatalog`], E4a-R18).
+    OldCatalog(String),
+    /// A document of the checkout's derived index.
+    Derived(Box<Derived>),
+}
+
+/// A document of the checkout's derived index, as `get::call` reads it.
+pub(super) struct Derived {
+    /// `id` is the old id (E4a-R8), `abs_path` the git root joined with the document's path, the
+    /// metadata the index's, `file_mtime` the file's own (milliseconds; 0 when the filesystem
+    /// gives none).
+    pub row: ArtifactRow,
+    /// The answer's head block.
+    pub head: Value,
+}
+
+/// The subject of `doc(get, id=<id>)`.
+///
+/// With no derived checkout ([`derived_checkout`] is `None`), `id` as given, for the old catalog.
+/// Otherwise the checkout's index is opened and refreshed ([`open_fresh`], on a blocking thread and
+/// with no catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose
+/// refusals never name `reindex`, E4a-R10). A refusal of the open is passed on; any other error of
+/// it becomes a recoverable refusal that carries its outermost message only (an inner git message
+/// can name an absolute path).
+pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
+    let Some(project) = derived_checkout(ctx)? else {
+        return Ok(Subject::OldCatalog(id.to_string()));
+    };
+    let git_root = project.git_root.clone();
+    let fresh = tokio::task::spawn_blocking(move || open_fresh(&git_root))
+        .await
+        .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
+        .map_err(|e| {
+            if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
+                e
+            } else {
+                LibrarianRecoverableError::new(format!(
+                    "the derived index of this checkout could not be read: {e}"
+                ))
+            }
+        })?;
+    let target = match resolve_for_read(ctx, project, &fresh, "id", id)? {
+        ReadResolution::OldCatalog { id } => return Ok(Subject::OldCatalog(id)),
+        ReadResolution::Checkout(target) => target,
+    };
+    let Some(document) = query::document_at(&fresh.conn, &target.rel_path)? else {
+        anyhow::bail!(
+            "internal: the read target `{}` is not a document of the derived index",
+            target.rel_path
+        );
+    };
+
+    let abs_path = project.git_root.join(&target.rel_path);
+    let file_mtime = std::fs::metadata(&abs_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    let mut head = json!({
+        "id": target.old_id,
+        "key": document.key,
+        "abs_path": abs_path.display().to_string(),
+        "kind": document.kind,
+        "status": document.status,
+        "title": document.title,
+        "owners": document.owners,
+        "tags": document.tags,
+        "topic": document.topic,
+        "time_scope": document.time_scope,
+        // Values of the history CACHE (E4a-R15): milliseconds of `doc_history.committed_at`, the
+        // newest row and the `added` row, `null` when there is none. Status history and
+        // authorship are not read from it.
+        "created_at": document.created_at_ms,
+        "updated_at": document.updated_at_ms,
+    });
+    if document.uncommitted {
+        head["uncommitted"] = json!(true);
+    }
+    if let (true, Some(key)) = (target.hex_input, document.key.as_deref()) {
+        // E4a-R11: the input as given, without its outer whitespace (`classify` trims it so).
+        let hex = id.trim_matches(|c: char| c.is_ascii_whitespace());
+        head["id_note"] = json!(format!(
+            "`{hex}` is a 16-hex id; this document's key is `{key}`, so pass id=\"[[{key}]]\""
+        ));
+    }
+    let row = ArtifactRow {
+        id: target.old_id,
+        abs_path,
+        kind: document.kind,
+        status: document.status,
+        title: document.title,
+        owners: document.owners,
+        tags: document.tags,
+        topic: document.topic,
+        time_scope: document.time_scope,
+        source: None,
+        created_at: document.created_at_ms.unwrap_or(0),
+        updated_at: document.updated_at_ms.unwrap_or(0),
+        file_mtime,
+        file_sha256: String::new(),
+        confidence: document.confidence,
+    };
+    Ok(Subject::Derived(Box::new(Derived { row, head })))
+}

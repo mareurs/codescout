@@ -180,6 +180,58 @@ pub(crate) fn committed_checkout(root: &std::path::Path, files: &[(&str, &str)])
         ],
     );
 }
+/// A temp project that is its own git repository, `files` committed with a `.gitignore` that
+/// holds the catalog's ignore line, so the repository has opted in to the derived read
+/// (E4a-R17). The root is `<canonical temp dir>/checkout`.
+pub(crate) fn opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+    use super::guard::IGNORE_LINE;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    let ignore = format!("{IGNORE_LINE}\n");
+    let mut all = vec![(".gitignore", ignore.as_str())];
+    all.extend_from_slice(files);
+    committed_checkout(&root, &all);
+    (tmp, root)
+}
+
+/// A linked worktree of an [`opted_in`] repository, made by `git worktree add` at
+/// `<main>/.worktrees/feat`, and the session's project in it as production resolves it: returns
+/// the temp dir, the main checkout, the worktree and the project.
+pub(crate) fn linked_worktree(
+    files: &[(&str, &str)],
+) -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    crate::librarian::current_project::CurrentProject,
+) {
+    let (tmp, main) = opted_in(files);
+    let wt = main.join(".worktrees/feat");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let wt = std::fs::canonicalize(&wt).unwrap();
+    let project = crate::librarian::current_project::resolve(
+        &wt,
+        &crate::librarian::workspace::WorkspaceConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (project.git_root.as_path(), project.main_root.as_deref()),
+        (wt.as_path(), Some(main.as_path())),
+        "precondition: a linked-worktree session"
+    );
+    (tmp, main, wt, project)
+}
 
 /// A repo whose root tree is built by hand, so an entry name can be raw bytes.
 pub(crate) fn repo_with_raw_tree(

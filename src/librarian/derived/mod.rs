@@ -8,15 +8,9 @@ pub mod guard;
 mod history;
 pub mod incremental;
 pub mod old_catalog;
-// Tasks 5 and 6 of Plan E4a (`doc(get)`, `doc(find)`) are the first production callers.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "doc(get) and doc(find) call it from E4a Task 5 on"
-    )
-)]
 pub mod query;
+// `doc(get)` calls the reader from E4a Task 5 on; `Fresh::root` and `Fresh::refresh` have no
+// production reader yet.
 #[cfg_attr(
     not(test),
     expect(

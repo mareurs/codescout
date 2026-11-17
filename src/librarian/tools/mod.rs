@@ -157,7 +157,6 @@ pub enum DerivedSource {
 /// catalog. Takes no catalog lock.
 ///
 /// [`CATALOG_NAMES`]: crate::librarian::derived::guard::CATALOG_NAMES
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 pub(crate) fn derived_checkout(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
@@ -658,6 +657,9 @@ pub(crate) mod lifecycle_update;
 // Not a registered `Tool`: the entry table of `get` on a lifecycle collection readme, called from
 // `get::call`.
 pub(crate) mod get_table;
+// Not a registered `Tool`: the subject of `get` over the checkout's derived index, called from
+// `get::call`.
+pub(crate) mod get_derived;
 pub mod update;
 
 pub mod link;

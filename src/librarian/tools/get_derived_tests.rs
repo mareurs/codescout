@@ -1,0 +1,486 @@
+//! `doc(get)` over the checkout's derived index (E4a Task 5): identity and metadata from the
+//! index, the body from the working tree, the old catalog's facts by the old id (E4a-R8).
+//!
+//! Every test builds a temp project that is its own opted-in git repository
+//! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
+
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::librarian::catalog::artifact::{self, ArtifactRow, TestArtifactRowBuilder};
+use crate::librarian::catalog::augmentation::{self, AugmentationRow};
+use crate::librarian::catalog::events::{self, TestEventRowBuilder};
+use crate::librarian::catalog::links::{self, LinkRow};
+use crate::librarian::catalog::observations::{self, ObservationRow};
+use crate::librarian::catalog::Catalog;
+use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
+use crate::librarian::ids::artifact_id_from_abs;
+use crate::librarian::tools::artifact::Artifact;
+use crate::librarian::tools::{
+    derived_checkout, LibrarianRecoverableError, TestToolContextBuilder, Tool, ToolContext,
+};
+use crate::librarian::workspace::Root;
+
+/// A document with every frontmatter field the head block shows.
+const PLAN: &str =
+    "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\ncommitted line\n";
+
+fn plain(root: &Path) -> CurrentProject {
+    CurrentProject {
+        abs_path: root.to_path_buf(),
+        git_root: root.to_path_buf(),
+        main_root: None,
+        umbrella: None,
+    }
+}
+
+/// A context that reads `project`'s derived index, its old catalog holding `rows`, with the git
+/// root as the one catalog root `r` (`doc(create)` names it).
+fn derived_ctx(project: CurrentProject, rows: &[ArtifactRow]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in rows {
+        artifact::upsert(&cat, row).unwrap();
+    }
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: project.git_root.clone(),
+        })
+        .with_current_project(Arc::new(project))
+        .with_derived_reads()
+        .build();
+    assert!(
+        derived_checkout(&ctx).unwrap().is_some(),
+        "precondition: the context reads the checkout's derived index"
+    );
+    ctx
+}
+
+/// The id E3's rule gives the file `rel` under `root`.
+fn id_at(root: &Path, rel: &str) -> String {
+    artifact_id_from_abs(&root.join(rel))
+}
+
+/// An old-catalog row at `root/rel` with the id `id` and a title only the old catalog holds.
+fn old_row(id: &str, root: &Path, rel: &str, title: &str) -> ArtifactRow {
+    TestArtifactRowBuilder::new(id)
+        .with_abs_path(root.join(rel))
+        .with_title(title)
+        .build()
+}
+
+/// `doc(get)` through the real dispatch (`Artifact::call`: `resolve_doc_refs` runs first).
+async fn get(ctx: &ToolContext, args: Value) -> anyhow::Result<Value> {
+    let mut args = args;
+    args["action"] = json!("get");
+    Artifact.call(ctx, args).await
+}
+
+async fn got(ctx: &ToolContext, args: Value) -> Value {
+    get(ctx, args.clone())
+        .await
+        .unwrap_or_else(|e| panic!("get {args}: {e:#}"))
+}
+
+/// The message of a recoverable refusal.
+fn refusal(err: anyhow::Error) -> String {
+    err.downcast::<LibrarianRecoverableError>()
+        .unwrap_or_else(|e| panic!("a refusal must be recoverable, got: {e:#}"))
+        .message
+}
+
+/// The commit time of `HEAD` in `root`, in milliseconds.
+fn head_ms(root: &Path) -> i64 {
+    let seconds: i64 = git(root, &["log", "-1", "--format=%ct"])
+        .trim()
+        .parse()
+        .unwrap();
+    seconds * 1000
+}
+
+#[tokio::test]
+async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let at = head_ms(&root);
+
+    for text in ["plan", "[[plan]]", " [[ plan ]] "] {
+        let v = got(&ctx, json!({"id": text})).await;
+        assert_eq!(v["id"], json!(id_at(&root, "docs/plan.md")), "{text:?}");
+        assert_eq!(v["key"], "plan");
+        assert_eq!(
+            v["abs_path"],
+            json!(root.join("docs/plan.md").display().to_string())
+        );
+        assert_eq!(
+            (&v["kind"], &v["status"], &v["title"]),
+            (&json!("spec"), &json!("active"), &json!("Plan A"))
+        );
+        assert_eq!(v["owners"], json!([]));
+        assert_eq!(v["tags"], json!([]));
+        assert_eq!(
+            v["created_at"],
+            json!(at),
+            "created_at is the commit's time"
+        );
+        assert_eq!(v["updated_at"], json!(at));
+        assert!(v["augmentation"].is_null(), "no augmentation: {v}");
+        assert!(v.get("uncommitted").is_none(), "a committed document: {v}");
+        assert!(
+            v.get("id_note").is_none(),
+            "a key input has no id note: {v}"
+        );
+        assert!(v["preview"].is_object(), "the body was read: {v}");
+    }
+}
+
+#[tokio::test]
+async fn a_working_tree_title_edit_is_shown_and_marked_uncommitted() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let at = head_ms(&root);
+    std::fs::write(
+        root.join("docs/plan.md"),
+        PLAN.replace("title: Plan A", "title: Plan B"),
+    )
+    .unwrap();
+
+    let v = got(&ctx, json!({"id": "plan"})).await;
+    assert_eq!(v["title"], "Plan B");
+    assert_eq!(v["uncommitted"], json!(true));
+    assert_eq!(
+        v["updated_at"],
+        json!(at),
+        "the times come from the history cache, which an edit does not change"
+    );
+}
+
+/// Review Focus 3: `doc(create)` writes a file and nothing commits it; `get` by its key, through
+/// the real dispatch, finds it in the working tree.
+#[tokio::test]
+async fn a_document_made_by_doc_create_is_got_by_its_key_before_any_commit() {
+    let (_tmp, root) = opted_in(&[]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let made = Artifact
+        .call(
+            &ctx,
+            json!({"action": "create", "repo": "r", "rel_path": "docs/fresh-note.md",
+                   "kind": "note", "title": "Fresh note", "body": "## Fresh\n\nnew\n"}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("create: {e:#}"));
+    assert_eq!(
+        git(&root, &["rev-list", "--count", "HEAD"]).trim(),
+        "1",
+        "precondition: nothing was committed after the fixture"
+    );
+
+    let v = got(&ctx, json!({"id": "fresh-note"})).await;
+    assert_eq!(v["key"], "fresh-note");
+    assert_eq!(v["id"], made["id"], "the id is the one create returned");
+    assert_eq!(v["title"], "Fresh note");
+    assert_eq!(v["uncommitted"], json!(true));
+    assert!(
+        v.get("id_note").is_none(),
+        "get resolved the key itself, so the input was no hex id: {v}"
+    );
+    assert!(
+        v["created_at"].is_null() && v["updated_at"].is_null(),
+        "no history yet: {v}"
+    );
+}
+
+#[tokio::test]
+async fn a_hex_id_gets_the_same_document_with_an_id_note() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let hex = id_at(&root, "docs/plan.md");
+    let ctx = derived_ctx(
+        plain(&root),
+        &[old_row(&hex, &root, "docs/plan.md", "Stale title")],
+    );
+
+    let by_key = got(&ctx, json!({"id": "plan"})).await;
+    let mut by_hex = got(&ctx, json!({"id": hex})).await;
+    assert_eq!(
+        by_hex["id_note"],
+        json!(format!(
+            "`{hex}` is a 16-hex id; this document's key is `plan`, so pass id=\"[[plan]]\""
+        ))
+    );
+    by_hex.as_object_mut().unwrap().remove("id_note");
+    assert_eq!(by_hex, by_key, "apart from the note, the same answer");
+    assert_eq!(by_key["title"], "Plan A", "the head comes from the index");
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_refused_without_naming_reindex() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let msg = refusal(get(&ctx, json!({"id": "nothing"})).await.unwrap_err());
+    assert!(
+        msg.contains("`id`")
+            && msg.contains(
+                "no committed or working-tree document of this checkout has the key `nothing`"
+            ),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("reindex") && !msg.contains("unknown artifact id"),
+        "{msg}"
+    );
+}
+
+/// Review Focus 4: a worktree session reads its own checkout, not the main one.
+#[tokio::test]
+async fn a_worktree_session_reads_its_own_checkout() {
+    let (_tmp, main, wt, project) =
+        linked_worktree(&[("docs/plan.md", PLAN), ("docs/gone.md", "# Gone\n")]);
+    // The old catalog as the main checkout's indexing left it.
+    let rows = [
+        old_row(
+            &id_at(&main, "docs/plan.md"),
+            &main,
+            "docs/plan.md",
+            "Main row",
+        ),
+        old_row(
+            &id_at(&main, "docs/gone.md"),
+            &main,
+            "docs/gone.md",
+            "Gone row",
+        ),
+    ];
+    let ctx = derived_ctx(project, &rows);
+    std::fs::write(
+        wt.join("docs/plan.md"),
+        PLAN.replace("title: Plan A", "title: Worktree"),
+    )
+    .unwrap();
+    std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
+
+    let v = got(&ctx, json!({"id": "plan", "full": true})).await;
+    assert_eq!(v["title"], "Worktree", "the worktree's title: {v}");
+    assert_eq!(v["uncommitted"], json!(true));
+    assert_eq!(
+        v["abs_path"],
+        json!(wt.join("docs/plan.md").display().to_string())
+    );
+    assert_eq!(
+        v["id"],
+        json!(id_at(&main, "docs/plan.md")),
+        "the old id is the main row's (E4a-R8)"
+    );
+
+    for text in ["gone".to_string(), id_at(&main, "docs/gone.md")] {
+        let msg = refusal(get(&ctx, json!({"id": text})).await.unwrap_err());
+        assert!(
+            msg.contains("`id`") && !msg.contains("reindex"),
+            "{text}: {msg}"
+        );
+        assert!(
+            msg.contains("this checkout"),
+            "a deleted file is not served from the main checkout: {msg}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn old_catalog_facts_still_come_by_the_old_id() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/other.md", "# Other\n")]);
+    let old = id_at(&root, "docs/plan.md");
+    let other = id_at(&root, "docs/other.md");
+    let ctx = derived_ctx(
+        plain(&root),
+        &[
+            old_row(&old, &root, "docs/plan.md", "Stale title"),
+            old_row(&other, &root, "docs/other.md", "Other"),
+        ],
+    );
+    {
+        let cat = ctx.catalog.lock();
+        augmentation::upsert(
+            &cat,
+            &AugmentationRow {
+                artifact_id: old.clone(),
+                prompt: "Keep updated".to_string(),
+                params: "{}".to_string(),
+                last_refreshed_at: None,
+                refresh_count: 2,
+                created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+                render_template: None,
+                params_schema: None,
+                append_mode: false,
+                history_cap: None,
+                entry_collection: None,
+                refreshed_at_commit: None,
+            },
+        )
+        .unwrap();
+        observations::insert(
+            &cat,
+            &ObservationRow {
+                id: None,
+                artifact_id: old.clone(),
+                text: "a note".into(),
+                source: None,
+                created_at: 0,
+            },
+        )
+        .unwrap();
+        links::insert(
+            &cat,
+            &LinkRow {
+                src_id: old.clone(),
+                dst_id: other.clone(),
+                rel: "implements".into(),
+                created_at: 0,
+            },
+        )
+        .unwrap();
+        events::insert(
+            &cat,
+            &TestEventRowBuilder::new(&old, "reviewed")
+                .with_created_at(5)
+                .build(),
+        )
+        .unwrap();
+    }
+
+    let v = got(
+        &ctx,
+        json!({"id": "plan", "include_observations": true, "include_links": true}),
+    )
+    .await;
+    assert_eq!(v["id"], json!(old));
+    assert_eq!(
+        v["title"], "Plan A",
+        "the head is the index's, not the row's"
+    );
+    assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
+    assert_eq!(v["observations"].as_array().map(Vec::len), Some(1), "{v}");
+    assert_eq!(
+        v["links"]["outgoing"],
+        json!([{"dst_id": other, "rel": "implements"}]),
+        "{v}"
+    );
+    assert_eq!(v["latest_event"]["kind"], "reviewed", "{v}");
+}
+/// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
+/// the main row), the main row's hex id reads the worktree's document by the worktree row's id
+/// (E4a-R8), and the overlay hint, which points a read of the main id at the shadow, compares the
+/// subject's id, not the caller's text, so it does not fire: the read is already the shadow's.
+#[tokio::test]
+async fn a_forked_main_id_reads_the_worktree_row_without_an_overlay_hint() {
+    use crate::librarian::tools::worktree::LINEAGE_REL;
+
+    let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", PLAN)]);
+    let main_id = id_at(&main, "docs/plan.md");
+    let shadow_id = id_at(&wt, "docs/plan.md");
+    let ctx = derived_ctx(
+        project,
+        &[
+            old_row(&main_id, &main, "docs/plan.md", "Main row"),
+            old_row(&shadow_id, &wt, "docs/plan.md", "Shadow row"),
+        ],
+    );
+    links::insert(
+        &ctx.catalog.lock(),
+        &LinkRow {
+            src_id: shadow_id.clone(),
+            dst_id: main_id.clone(),
+            rel: LINEAGE_REL.into(),
+            created_at: 0,
+        },
+    )
+    .unwrap();
+
+    let v = got(&ctx, json!({"id": main_id})).await;
+    assert_eq!(v["id"], json!(shadow_id), "{v}");
+    assert_eq!(v["title"], "Plan A");
+    assert!(v.get("overlay_hint").is_none(), "{v}");
+}
+
+#[tokio::test]
+async fn full_returns_the_working_tree_body() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    std::fs::write(
+        root.join("docs/plan.md"),
+        PLAN.replace("committed line", "working-tree line"),
+    )
+    .unwrap();
+
+    let v = got(&ctx, json!({"id": "plan", "full": true})).await;
+    let body = v["body"].as_str().unwrap();
+    assert!(
+        body.contains("working-tree line") && !body.contains("committed line"),
+        "{body}"
+    );
+    let v = got(&ctx, json!({"id": "plan", "start_line": 8, "end_line": 8})).await;
+    assert_eq!(v["body"], "working-tree line", "{v}");
+}
+
+/// A hex id with no old row, the old id a derived `find` lists, is got; a document without a key
+/// has no id note.
+#[tokio::test]
+async fn a_hex_id_copied_from_a_derived_find_is_got() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/Bad_Name.md", "# Bad\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let hex = id_at(&root, "docs/plan.md");
+    let v = got(&ctx, json!({"id": hex})).await;
+    assert_eq!((&v["id"], &v["key"]), (&json!(hex), &json!("plan")));
+    assert_eq!(v["title"], "Plan A");
+    assert!(v["id_note"].is_string(), "{v}");
+
+    let keyless = id_at(&root, "docs/Bad_Name.md");
+    let v = got(&ctx, json!({"id": keyless})).await;
+    assert_eq!(v["id"], json!(keyless));
+    assert!(v["key"].is_null(), "{v}");
+    assert_eq!(v["title"], "Bad");
+    assert!(v.get("id_note").is_none(), "no key, no note: {v}");
+}
+
+/// E4a-R18: an id from `scope=umbrella|all` (a row of another repository) is served by the old
+/// catalog for the call, exactly as a context without the derived read serves it.
+#[tokio::test]
+async fn a_hex_id_from_an_umbrella_find_is_still_got() {
+    const FAR: &str = "fedcba9876543210";
+    let (tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let elsewhere = std::fs::canonicalize(tmp.path())
+        .unwrap()
+        .join("other-repo");
+    std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
+    std::fs::write(elsewhere.join("docs/far.md"), "# Far\n\nfar body\n").unwrap();
+    let row = old_row(FAR, &elsewhere, "docs/far.md", "Far");
+    let ctx_with = |derived: bool| {
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(&cat, &row).unwrap();
+        let builder = TestToolContextBuilder::new(cat)
+            .with_root(Root {
+                name: "o".into(),
+                path: elsewhere.clone(),
+            })
+            .with_current_project(Arc::new(plain(&root)));
+        if derived {
+            builder.with_derived_reads().build()
+        } else {
+            builder.build()
+        }
+    };
+
+    let derived = ctx_with(true);
+    assert!(
+        derived_checkout(&derived).unwrap().is_some(),
+        "precondition"
+    );
+    let v = got(&derived, json!({"id": FAR})).await;
+    assert_eq!((&v["id"], &v["title"]), (&json!(FAR), &json!("Far")));
+    assert!(v.get("key").is_none(), "the old path invents no key: {v}");
+    assert!(v["preview"].is_object(), "the body was read: {v}");
+    assert_eq!(v, got(&ctx_with(false), json!({"id": FAR})).await);
+}

@@ -5,7 +5,9 @@
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
 //! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
 //! repository of the session's current project, from the old catalog's rows
-//! (`cite_text::document_id_of`), for every action and every context.
+//! (`cite_text::document_id_of`), for every action and every context but one: when the call reads
+//! the checkout's derived index ([`derived_checkout`](super::derived_checkout) is `Some`), `get`'s
+//! `id` is left as given and `get` resolves it itself (E4a-R14).
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
@@ -61,6 +63,9 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// A refusal is a [`LibrarianRecoverableError`] that names the field and does not start with
 /// "cite refused:". `args` is changed only when every field resolves.
 ///
+/// When the call reads the checkout's derived index ([`derived_checkout`](super::derived_checkout)
+/// is `Some`), `get`'s `id` is left as given: `get` resolves it over the index (E4a-R14).
+///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
@@ -78,6 +83,10 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
             continue;
         };
         if text.is_empty() {
+            continue;
+        }
+        // E4a-R14: with the derived read active, `get` resolves its own `id` (`get::call`).
+        if action == "get" && field == "id" && super::derived_checkout(ctx)?.is_some() {
             continue;
         }
         resolved.push((field, resolve_one(ctx, field, text)?));
@@ -194,7 +203,6 @@ fn trimmed(text: &str) -> &str {
 }
 
 /// A document of this checkout's derived index that a read names ([`resolve_for_read`]).
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadTarget {
     /// The document's repository-relative path, as the derived index holds it.
@@ -206,7 +214,6 @@ pub(crate) struct ReadTarget {
 }
 
 /// Where a read that a key field names is served from ([`resolve_for_read`]).
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReadResolution {
     /// A document of this checkout's derived index.
@@ -241,7 +248,6 @@ pub(crate) enum ReadResolution {
 /// a [`LibrarianRecoverableError`] led by `field` that names no absolute path and never names
 /// `reindex` (E4a-R10). Takes the catalog lock only inside each old-catalog read; it does not
 /// refresh `fresh`.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 pub(crate) fn resolve_for_read(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -257,7 +263,6 @@ pub(crate) fn resolve_for_read(
 }
 
 /// [`resolve_for_read`] for a whole-document reference.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 fn read_by_reference(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -301,7 +306,6 @@ fn read_by_reference(
 }
 
 /// [`resolve_for_read`] for a 16-hex id.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Task 5 calls it"))]
 fn read_by_hex(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -359,7 +363,6 @@ fn read_by_hex(
 
 /// The old ids of a session's documents, from one read of the old catalog (E4a-R8):
 /// [`OldIds::id_for`] gives each.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
 pub(crate) struct OldIds {
     /// The main checkout of a linked-worktree session, else the git root.
     root: PathBuf,
@@ -368,7 +371,6 @@ pub(crate) struct OldIds {
     worktree: BTreeMap<String, String>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
 impl OldIds {
     /// The old id of the document at `rel_path`: the worktree's row where the old catalog holds
     /// one, else the id of `<root>/<rel_path>`, whatever row the old catalog holds there.
@@ -383,7 +385,6 @@ impl OldIds {
 /// [`OldIds`] for `project`'s session: in a linked-worktree session one read of the rows under
 /// the worktree (`chosen_rows_under`, as `document_id_of` reads them), no read otherwise. The
 /// batched form of [`old_id_for`], for a caller that needs the old id of many documents.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
 pub(crate) fn old_ids(ctx: &ToolContext, project: &CurrentProject) -> Result<OldIds> {
     let worktree = match project.main_root.as_deref() {
         None => BTreeMap::new(),
@@ -405,7 +406,6 @@ pub(crate) fn old_ids(ctx: &ToolContext, project: &CurrentProject) -> Result<Old
 /// in a linked-worktree session the worktree's row where the old catalog holds one for the path,
 /// else `artifact_id_from_abs(<root>/<rel_path>)` with the main checkout as the root when there
 /// is one, else the git root.
-#[cfg_attr(not(test), expect(dead_code, reason = "E4a Tasks 5 and 6 call it"))]
 pub(crate) fn old_id_for(
     ctx: &ToolContext,
     project: &CurrentProject,
@@ -1383,20 +1383,7 @@ mod tests {
 
     // --- E4a: a read target over the derived index -------------------------------------------
 
-    /// A temp project that is its own git repository, `files` committed with a `.gitignore` that
-    /// holds the catalog's ignore line, so the repository has opted in (E4a-R17).
-    fn opted_in(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-        use crate::librarian::derived::guard::IGNORE_LINE;
-        use crate::librarian::derived::testkit::committed_checkout;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-        let ignore = format!("{IGNORE_LINE}\n");
-        let mut all = vec![(".gitignore", ignore.as_str())];
-        all.extend_from_slice(files);
-        committed_checkout(&root, &all);
-        (tmp, root)
-    }
+    use crate::librarian::derived::testkit::{linked_worktree, opted_in};
 
     /// A context plain in `root` whose old catalog holds `rows` (`id`, stored `abs_path`); it reads
     /// the derived index when `derived` is true.
@@ -1692,11 +1679,14 @@ mod tests {
         );
     }
 
-    /// Until `get` resolves its own `id` (E4a Task 5), a context that reads the derived index has
-    /// every key resolved through the old catalog exactly as E3 resolved it, `get`'s included: the
-    /// project is an opted-in repository, so nothing but `resolve_doc_refs` decides this.
+    /// E4a-R14: `get` resolves its own `id` when the derived read is active, so `resolve_doc_refs`
+    /// leaves it as given there, and only there: `update`'s `id` is still resolved through the old
+    /// catalog, and a context without the derived read, or in a repository that has not opted in,
+    /// resolves `get`'s key as E3 did.
     #[test]
-    fn a_derived_reading_context_still_resolves_gets_key_through_the_old_catalog() {
+    fn resolve_doc_refs_leaves_gets_id_alone_only_when_the_derived_read_is_active() {
+        use crate::librarian::derived::testkit::committed_checkout;
+
         let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
         let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
         let derived = ctx_at(&root, &rows, true);
@@ -1704,22 +1694,38 @@ mod tests {
             derived_checkout(&derived).unwrap().is_some(),
             "precondition: the context reads this checkout's derived index"
         );
-
-        for action in ["get", "update"] {
-            for text in ["conventions", " [[conventions]]"] {
-                let out = resolved(&derived, json!({"action": action, "id": text})).unwrap();
-                assert_eq!(out["id"], "id-conv", "{action} {text:?}");
-            }
+        for text in ["conventions", " [[conventions]]", "nothing"] {
+            let out = resolved(&derived, json!({"action": "get", "id": text})).unwrap();
+            assert_eq!(out["id"], text, "get's id is left as given: {text:?}");
         }
+        for text in ["conventions", " [[conventions]]"] {
+            let out = resolved(&derived, json!({"action": "update", "id": text})).unwrap();
+            assert_eq!(out["id"], "id-conv", "update {text:?}");
+        }
+
+        // Without the derived read, the same repository resolves get's key as E3 did.
         let old = ctx_at(&root, &rows, false);
         assert_eq!(
-            resolved(&derived, json!({"action": "get", "id": "nothing"}))
-                .unwrap_err()
-                .to_string(),
-            resolved(&old, json!({"action": "get", "id": "nothing"}))
-                .unwrap_err()
-                .to_string(),
-            "a refusal is E3's too"
+            resolved(&old, json!({"action": "get", "id": "conventions"})).unwrap()["id"],
+            "id-conv"
+        );
+
+        // A repository that has not opted in (no ignore line) resolves it as E3 did too.
+        let tmp = tempfile::tempdir().unwrap();
+        let plain_repo = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&plain_repo, &[("docs/conventions.md", "# C\n")]);
+        let not_opted_in = ctx_at(
+            &plain_repo,
+            &[("id-conv", abs(&plain_repo, "docs/conventions.md"))],
+            true,
+        );
+        assert!(
+            derived_checkout(&not_opted_in).unwrap().is_none(),
+            "precondition: the repository has not opted in"
+        );
+        assert_eq!(
+            resolved(&not_opted_in, json!({"action": "get", "id": "conventions"})).unwrap()["id"],
+            "id-conv"
         );
     }
 
@@ -1880,40 +1886,6 @@ mod tests {
                 "{rel}"
             );
         }
-    }
-
-    /// A linked worktree of an opted-in repository, made by `git worktree add` at
-    /// `<main>/.worktrees/feat`, and the session's project in it as production resolves it.
-    fn linked_worktree(
-        files: &[(&str, &str)],
-    ) -> (tempfile::TempDir, PathBuf, PathBuf, CurrentProject) {
-        use crate::librarian::derived::testkit::git;
-
-        let (tmp, main) = opted_in(files);
-        let wt = main.join(".worktrees/feat");
-        git(
-            &main,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "-b",
-                "feat",
-                wt.to_str().unwrap(),
-            ],
-        );
-        let wt = std::fs::canonicalize(&wt).unwrap();
-        let project = crate::librarian::current_project::resolve(
-            &wt,
-            &crate::librarian::workspace::WorkspaceConfig::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            (project.git_root.as_path(), project.main_root.as_deref()),
-            (wt.as_path(), Some(main.as_path())),
-            "precondition: a linked-worktree session"
-        );
-        (tmp, main, wt, project)
     }
 
     /// A derived-reading context for `project`, its old catalog holding `rows`.

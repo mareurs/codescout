@@ -322,6 +322,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
     }
 
+    // The subject, chosen once: a document of the checkout's derived index, or an old-catalog row.
+    // Every old-catalog read below is by `id`, the subject's (old) id, never by the caller's text
+    // `a.id`, which on the derived path can be a key (E4a-R8).
+    let (id, derived_row, derived_head) = match super::get_derived::subject(ctx, &a.id).await? {
+        super::get_derived::Subject::OldCatalog(id) => (id, None, None),
+        super::get_derived::Subject::Derived(derived) => {
+            let super::get_derived::Derived { row, head } = *derived;
+            (row.id.clone(), Some(row), Some(head))
+        }
+    };
+
     let want_observations = a.include_observations.unwrap_or(false);
     let want_links = a.include_links.unwrap_or(false);
     let (
@@ -337,13 +348,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         head_commit,
     ) = {
         let cat = ctx.catalog.lock();
-        let row = match artifact::get(&cat, &a.id)? {
+        let row = match derived_row {
             Some(r) => r,
-            None => return Err(unknown_id_refusal(&a.id)),
+            None => match artifact::get(&cat, &id)? {
+                Some(r) => r,
+                None => return Err(unknown_id_refusal(&id)),
+            },
         };
 
         let observations_json = if want_observations {
-            let obs = observations::list_for_artifact(&cat, &a.id)?;
+            let obs = observations::list_for_artifact(&cat, &id)?;
             Some(json!(obs
                 .into_iter()
                 .map(|o| json!({
@@ -368,7 +382,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             let rel_filter = a.links_rel.as_deref();
 
             let outgoing_items: Vec<Value> = if direction == "out" || direction == "both" {
-                links::outgoing(&cat, &a.id)?
+                links::outgoing(&cat, &id)?
                     .into_iter()
                     .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
                     .map(|l| json!({"dst_id": l.dst_id, "rel": l.rel}))
@@ -378,7 +392,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             };
 
             let incoming_items: Vec<Value> = if direction == "in" || direction == "both" {
-                links::incoming(&cat, &a.id)?
+                links::incoming(&cat, &id)?
                     .into_iter()
                     .filter(|l| rel_filter.is_none_or(|r| l.rel == r))
                     .map(|l| json!({"src_id": l.src_id, "rel": l.rel}))
@@ -400,12 +414,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .conn
                 .query_row(
                     "SELECT slug FROM artifact WHERE id = ?1",
-                    rusqlite::params![a.id],
+                    rusqlite::params![id],
                     |r| r.get(0),
                 )
                 .optional()?
                 .flatten();
-            let in_by_id = entry_cite::incoming(&cat, &a.id)?;
+            let in_by_id = entry_cite::incoming(&cat, &id)?;
             let (out_rows, in_like) = match &slug {
                 Some(s) => (
                     entry_cite::outgoing(&cat, s)?,
@@ -431,17 +445,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let latest_event_row = crate::librarian::catalog::events::latest_for_artifact(&cat, &a.id)?;
+        let latest_event_row = crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?;
         let latest_reviewed_at: Option<i64> = cat
             .conn
             .query_row(
                 "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
-                rusqlite::params![&a.id],
+                rusqlite::params![&id],
                 |r| r.get::<_, Option<i64>>(0),
             )
             .unwrap_or(None);
 
-        let aug = augmentation::get(&cat, &a.id)?;
+        let aug = augmentation::get(&cat, &id)?;
 
         // Server-computed provenance (finding 7): report staleness from an unforgeable
         // channel (git state the server computes), not content the artifact carries.
@@ -465,7 +479,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                         "SELECT head_commit FROM events \
                          WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
                          ORDER BY created_at DESC, id DESC LIMIT 1",
-                        rusqlite::params![&a.id],
+                        rusqlite::params![&id],
                         |r| r.get::<_, Option<String>>(0),
                     )
                     .ok()
@@ -498,19 +512,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )
     };
 
-    let mut out = json!({
-        "id": row.id,
-        "abs_path": row.abs_path.display().to_string(),
-        "kind": row.kind,
-        "status": row.status,
-        "title": row.title,
-        "owners": row.owners,
-        "tags": row.tags,
-        "topic": row.topic,
-        "time_scope": row.time_scope,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    });
+    // The head block: the derived index's (`get_derived`), else the old catalog row's.
+    let mut out = match derived_head {
+        Some(head) => head,
+        None => json!({
+            "id": row.id,
+            "abs_path": row.abs_path.display().to_string(),
+            "kind": row.kind,
+            "status": row.status,
+            "title": row.title,
+            "owners": row.owners,
+            "tags": row.tags,
+            "topic": row.topic,
+            "time_scope": row.time_scope,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }),
+    };
 
     // Overlay hint: a worktree session `get`-ing a main id that already has a
     // shadow forked in THIS worktree gets pointed at it — advisory only. `get`
@@ -529,7 +547,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let pairs = crate::librarian::tools::worktree::shadow_main_pairs(&cat, &wt)?;
         let shadow_id = pairs
             .into_iter()
-            .find_map(|(main_id, shadow_id)| (main_id == a.id).then_some(shadow_id));
+            .find_map(|(main_id, shadow_id)| (main_id == id).then_some(shadow_id));
         if let Some(sid) = shadow_id {
             out["overlay_hint"] = json!({
                 "shadow_id": sid,
@@ -2831,3 +2849,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "get_derived_tests.rs"]
+mod get_derived_tests;
