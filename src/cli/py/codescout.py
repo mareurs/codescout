@@ -17,6 +17,10 @@ import subprocess
 
 __all__ = ["CodescoutError", "call", "run", "hot_view", "doc"]
 
+_MAX_PAGE = 500
+_MAX_OFFSET = 100000
+_SEMANTIC_ARGUMENTS = ("semantic", "query", "q")
+
 
 class CodescoutError(Exception):
     """A codescout call failed: `exit_code`, `error`, `hint`, `stderr` and `body` say how."""
@@ -197,17 +201,35 @@ class _Doc:
         return call("doc", action="list_stale", **args)
 
     def find_iter(self, *, page=200, **filters):
-        """Yield every `find` item, paging with `offset` until a page is shorter than `page`."""
-        if page < 1:
-            raise ValueError("page must be at least 1")
+        """Yield every `find` item, paging with `offset` while `hints.more_in_scope` is positive.
+
+        `page` is the SQL page size, 1 to 500 (the server clamps `limit` to 500); `offset` advances
+        by `page`. A page can hold fewer rows than `page` and still not be the last. A semantic
+        query (`semantic`, `query`, `q`) is refused: ranked chunk results do not page by offset.
+        """
+        if not 1 <= page <= _MAX_PAGE:
+            raise ValueError(f"page must be between 1 and {_MAX_PAGE}, the server's limit clamp")
+        for name in _SEMANTIC_ARGUMENTS:
+            if name in filters:
+                raise CodescoutError(
+                    f"doc.find_iter does not take `{name}`: semantic results are ranked chunks "
+                    "and do not page by offset; call doc.find once with a limit",
+                    exit_code=-1,
+                )
         offset = 0
         while True:
             result = self.find(limit=page, offset=offset, **filters)
-            items = result.get("items", [])
-            yield from items
-            if len(items) < page:
+            yield from result.get("items", [])
+            more = (result.get("hints") or {}).get("more_in_scope")
+            if isinstance(more, bool) or not isinstance(more, (int, float)) or more <= 0:
                 return
             offset += page
+            if offset > _MAX_OFFSET:
+                raise CodescoutError(
+                    f"doc.find_iter cannot read past offset {_MAX_OFFSET}, the server's offset "
+                    f"clamp; {more} more rows match: narrow the filter",
+                    exit_code=-1,
+                )
 
 
 doc = _Doc()

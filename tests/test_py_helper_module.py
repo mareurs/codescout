@@ -25,6 +25,9 @@ config = json.loads((here / "config.json").read_text())
 seen = len(record.read_text().splitlines()) if record.exists() else 0
 with record.open("a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read()}}) + "\\n")
+if (here / "strict").exists() and seen >= len(config):
+    sys.stderr.write("stub reply queue exhausted")
+    sys.exit(97)
 reply = config[min(seen, len(config) - 1)]
 sys.stdout.write(reply.get("stdout", ""))
 sys.stderr.write(reply.get("stderr", ""))
@@ -47,8 +50,14 @@ class Stub:
         self.binary.write_text(STUB.format(python=sys.executable))
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
 
-    def reply(self, *replies):
+    def reply(self, *replies, strict=False):
+        """Queue the replies. A strict stub exits 97 for any call beyond the queue."""
         (self.directory / "config.json").write_text(json.dumps(list(replies)))
+        marker = self.directory / "strict"
+        if strict:
+            marker.write_text("")
+        elif marker.exists():
+            marker.unlink()
 
     def calls(self):
         text = (self.directory / "record.jsonl").read_text()
@@ -106,16 +115,91 @@ def test_failure_without_json_keeps_stderr(module, stub):
     assert caught.value.stderr == "boom"
 
 
-def test_find_iter_pages_until_a_short_page(module, stub):
+
+
+def _page(ids, **hints):
+    return {"stdout": json.dumps({"count": len(ids), "items": [{"id": i} for i in ids], "hints": hints})}
+
+
+def test_find_iter_goes_on_past_a_short_page_while_the_server_reports_more(module, stub):
+    # A page shortened by the server (a worktree session drops main twins after the SQL page)
+    # is not the last page: `more_in_scope` says rows remain.
     stub.reply(
-        {"stdout": json.dumps({"count": 2, "items": [{"id": "a"}, {"id": "b"}]})},
-        {"stdout": json.dumps({"count": 1, "items": [{"id": "c"}]})},
+        _page(["a", "b"], more_in_scope=4),
+        _page(["c", "d", "e"], more_in_scope=1),
+        _page(["f"]),
+        strict=True,
     )
-    got = list(module.doc.find_iter(page=2, kind="spec"))
-    assert [item["id"] for item in got] == ["a", "b", "c"]
+    got = list(module.doc.find_iter(page=3, kind="spec"))
+    assert [item["id"] for item in got] == ["a", "b", "c", "d", "e", "f"]
     sent = [json.loads(call["stdin"]) for call in stub.calls()]
-    assert [s["offset"] for s in sent] == [0, 2]
-    assert all(s["action"] == "find" and s["limit"] == 2 and s["kind"] == "spec" for s in sent)
+    assert len(sent) == 3
+    assert all(s["action"] == "find" and s["limit"] == 3 and s["kind"] == "spec" for s in sent)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"items": [{"id": "a"}, {"id": "b"}], "hints": {}},
+        {"items": [{"id": "a"}, {"id": "b"}], "hints": {"more_in_scope": 0}},
+        {"items": [{"id": "a"}, {"id": "b"}]},
+    ],
+    ids=["empty-hints", "zero", "no-hints-key"],
+)
+def test_find_iter_stops_on_a_full_page_when_nothing_is_left(module, stub, body):
+    stub.reply({"stdout": json.dumps(body)}, strict=True)
+    got = list(module.doc.find_iter(page=2))
+    assert [item["id"] for item in got] == ["a", "b"]
+    assert len(stub.calls()) == 1
+
+
+def test_find_iter_advances_the_offset_by_the_page_not_by_the_rows_received(module, stub):
+    stub.reply(
+        _page(["a"], more_in_scope=5),
+        _page([], more_in_scope=3),
+        _page(["b"]),
+        strict=True,
+    )
+    got = list(module.doc.find_iter(page=2))
+    assert [item["id"] for item in got] == ["a", "b"]
+    sent = [json.loads(call["stdin"]) for call in stub.calls()]
+    assert [s["offset"] for s in sent] == [0, 2, 4]
+
+
+@pytest.mark.parametrize("page", [0, -1, 501, 1000])
+def test_find_iter_refuses_a_page_outside_one_to_the_servers_limit_of_500(module, stub, page):
+    stub.reply(_page([]), strict=True)
+    with pytest.raises(ValueError, match="500"):
+        list(module.doc.find_iter(page=page))
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+def test_find_iter_accepts_the_servers_largest_page(module, stub):
+    stub.reply(_page(["a"]), strict=True)
+    assert [item["id"] for item in module.doc.find_iter(page=500)] == ["a"]
+    assert json.loads(stub.calls()[0]["stdin"])["limit"] == 500
+
+
+def test_find_iter_raises_instead_of_rereading_the_page_the_server_clamps_offset_to(module, stub):
+    # The server clamps `offset` to 100000; a request past it would return the page at 100000
+    # again. 201 pages cover offsets 0 through 100000, and the 202nd call must not be made.
+    stub.reply(*[_page([], more_in_scope=1) for _ in range(201)], strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(page=500))
+    assert "100000" in caught.value.error
+    sent = [json.loads(call["stdin"]) for call in stub.calls()]
+    assert len(sent) == 201
+    assert sent[-1]["offset"] == 100000
+
+
+@pytest.mark.parametrize("name", ["semantic", "query", "q"])
+def test_find_iter_refuses_a_semantic_query(module, stub, name):
+    stub.reply(_page([]), strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(**{name: "how does paging work"}))
+    assert "doc.find" in caught.value.error
+    assert not (stub.directory / "record.jsonl").exists()
+
 
 
 def test_hot_view_returns_the_not_shown_object(module, stub):
