@@ -2199,6 +2199,14 @@ mod tests {
                  created: 2026-10-30\nvalid: conditional — the plan edit lands\n---\n# Cond\n"
                     .to_owned(),
             ),
+            // `log` is a reserved key: it is in `EntryMeta.log`, not in `fields_json`.
+            (
+                "docs/entries/logged.md",
+                "---\nentry_kind: finding\ntitle: Logged\nstatus: fixed\nstatus_since: 2026-11-11\n\
+                       created: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:abc\n\
+                       - 2026-11-11 open -> fixed codescout:abc\n---\n# Logged\n"
+                    .to_owned(),
+            ),
             (
                 "docs/entries/unparsed.md",
                 "---\nentry_kind: finding\ntitle: Unparsed\nstatus: open\nstatus_since: 2026-11-01\n\
@@ -2365,7 +2373,7 @@ mod tests {
     /// or the shape the cache stores did. A parse change bumps `PARSER_VERSION`; a fact added to
     /// the cache with a required key does not (E2-R3: a row without it is a miss). Either way, set
     /// this to the new digest, after reading what changed.
-    const CORPUS_DIGEST: &str = "65181156700ef001fe9b13ba229c825952931cf2d2d68b76e8219e96b462ce53";
+    const CORPUS_DIGEST: &str = "183cd7f5696cc7ecfd98fb338d19b113b17b053a690f03c9f00583043c33a596";
 
     #[test]
     fn the_parse_of_a_pinned_corpus_is_tied_to_parser_version() {
