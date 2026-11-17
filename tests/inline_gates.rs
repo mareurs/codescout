@@ -697,6 +697,10 @@ fn tracked_src_files_lists_production_files_and_excludes_test_only_ones() {
 /// and `derived/schema.rs` defines it. A commit that reads `.codescout/derived.db` from the server
 /// (Q4 forbids it until Plan E4) turns this red.
 ///
+/// `derived/guard.rs` is the third user: the checkout guard (`refuse_unless_ignored`) moved there
+/// from `cutover.rs` so that the derived reader can run it too, and its refusal texts name the
+/// path. It reads no catalog.
+///
 /// Blind spots: a test-only file whose name lacks `tests` (`derived/testkit.rs`, which names
 /// neither), and a path built from the literal text.
 // mutation: use `derived_catalog_in` from `build_tool_context_with` in `src/librarian/mod.rs`,
@@ -713,10 +717,13 @@ fn only_the_cutover_uses_the_checkouts_catalog_path() {
             users.insert(file);
         }
     }
-    let want: std::collections::BTreeSet<String> =
-        ["src/cli/cutover.rs", "src/librarian/derived/schema.rs"]
-            .map(str::to_owned)
-            .into();
+    let want: std::collections::BTreeSet<String> = [
+        "src/cli/cutover.rs",
+        "src/librarian/derived/guard.rs",
+        "src/librarian/derived/schema.rs",
+    ]
+    .map(str::to_owned)
+    .into();
     assert_eq!(
         users, want,
         "production code that names the checkout's catalog path (E1-R9): only the cutover may"

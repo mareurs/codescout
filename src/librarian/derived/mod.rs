@@ -4,6 +4,7 @@
 
 pub mod build;
 pub mod diff;
+pub mod guard;
 mod history;
 pub mod incremental;
 pub mod old_catalog;
