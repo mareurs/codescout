@@ -324,7 +324,7 @@ impl Tool for Artifact {
                 },
                 "id": {
                     "type": "string",
-                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/gather/augment: document id (16-hex). No path form: find(rel_path=…) returns it."
+                    "description": "get/update/move/delete/graph/state_at/append_entry/update_entry/rekey_prefix/event_create/event_list/gather/augment: key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."
                 },
                 "threshold_hours": {
                     "type": "integer",
@@ -431,8 +431,8 @@ impl Tool for Artifact {
                     "type": "boolean",
                     "description": "update: atomically record a completed refresh cycle"
                 },
-                "src_id": { "type": "string", "description": "link: source artifact id" },
-                "dst_id": { "type": "string", "description": "link: destination artifact id" },
+                "src_id": { "type": "string", "description": "link: source key or id" },
+                "dst_id": { "type": "string", "description": "link: destination key or id" },
                 "from_id": { "type": "string", "description": "graft: id of the row whose history is folded in. This row is DELETED by the call — its events, links, observations and augmentation move to `into_id` first." },
                 "into_id": { "type": "string", "description": "graft: id of the surviving row that absorbs `from_id`'s history. Both ids are REQUIRED; graft is refused if either is unknown or the two are equal." },
                 "rel": { "type": "string", "description": "link: relation type (supersedes, implements, ...)" },
@@ -1151,6 +1151,33 @@ mod tests {
              rather than leading with an unrelated action's, or a reader has no reason to \
              expect it needs `id`: {augment_desc}"
         );
+    }
+    /// `id`, `src_id` and `dst_id` accept a key (`conventions`, `[[conventions]]`) as well as a
+    /// 16-hex id (`doc_ref`), and the schema is the only text every session reads. A
+    /// description that still said "id (16-hex)" alone would tell an agent a key is refused.
+    #[test]
+    fn doc_schema_names_the_key_forms() {
+        let schema = Artifact.input_schema();
+        let desc = |name: &str| -> String {
+            schema["properties"][name]["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("`{name}` must have a description"))
+                .to_string()
+        };
+        let id = desc("id");
+        for needle in ["[[key]]", "16-hex"] {
+            assert!(
+                id.contains(needle),
+                "`id` description must name {needle}: {id}"
+            );
+        }
+        for name in ["src_id", "dst_id"] {
+            let d = desc(name);
+            assert!(
+                d.contains("key"),
+                "`{name}` description must name a key: {d}"
+            );
+        }
     }
 
     /// Probe site for `doc`, forward direction. The rationale that used to live here — why two calls are compared rather
