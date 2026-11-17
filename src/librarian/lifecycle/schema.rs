@@ -95,6 +95,8 @@ pub struct CollectionSchema {
     /// than this many days have passed since its `status_since` (not since `created`). `None`
     /// means no stale flag.
     pub stale_after_days: Option<u32>,
+    /// Whether a write that creates an entry is committed (`commit: new-entries`).
+    pub commit_new_entries: bool,
 }
 
 /// One problem in a collection schema.
@@ -162,9 +164,11 @@ pub const KEY_REVIEW_EVERY: &str = "review_every";
 // cap-class: NOT_A_CAP — the name of a collection readme key, not a bound; the per-collection cap value is applied by the hot view, which reports how many entries it hid (`hidden`, `hidden_flagged`), so a capped result is never presented as complete
 pub const KEY_HOT_CAP: &str = "hot_cap";
 pub const KEY_STALE_AFTER: &str = "stale_after";
+/// The readme key that asks for new entries to be committed; its only value is `new-entries`.
+pub const KEY_COMMIT: &str = "commit";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 11] = [
+pub const SCHEMA_KEYS: [&str; 12] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -176,6 +180,7 @@ pub const SCHEMA_KEYS: [&str; 11] = [
     KEY_REVIEW_EVERY,
     KEY_HOT_CAP,
     KEY_STALE_AFTER,
+    KEY_COMMIT,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -374,6 +379,17 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     }
     cap
 }
+/// The string `new-entries`, or the key absent.
+fn parse_commit(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> bool {
+    let Some(raw) = present(fm, KEY_COMMIT) else {
+        return false;
+    };
+    if raw.as_str() == Some("new-entries") {
+        return true;
+    }
+    errs.push(malformed(KEY_COMMIT, "must be `new-entries`, or absent"));
+    false
+}
 
 /// Parse a collection's schema from its `readme.md` frontmatter, collecting every error.
 pub fn parse_schema(
@@ -434,6 +450,7 @@ pub fn parse_schema(
     let review_every_days = parse_days(fm, KEY_REVIEW_EVERY, &mut errs);
     let hot_cap = parse_hot_cap(fm, &mut errs);
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
+    let commit_new_entries = parse_commit(fm, &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -460,6 +477,7 @@ pub fn parse_schema(
                 review_every_days,
                 hot_cap,
                 stale_after_days,
+                commit_new_entries,
             })
         }
         _ => Err(errs),
@@ -512,6 +530,39 @@ mod tests {
         let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
         assert_eq!(s.hot_cap, None);
         assert_eq!(s.stale_after_days, None);
+    }
+    #[test]
+    fn commit_is_absent_by_default() {
+        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        assert!(!s.commit_new_entries);
+    }
+
+    #[test]
+    fn commit_new_entries_is_read() {
+        let text = format!("{LEDGER}commit: new-entries\n");
+        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        assert!(s.commit_new_entries);
+    }
+
+    #[test]
+    fn commit_takes_only_new_entries() {
+        for bad in ["true", "yes", "all", "5"] {
+            let text = format!("{LEDGER}commit: {bad}\n");
+            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed { key: "commit", detail } if detail.contains("new-entries")
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_keys_has_twelve_keys_and_commit_is_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 12);
+        assert_eq!(SCHEMA_KEYS[11], "commit");
     }
 
     #[test]

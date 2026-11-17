@@ -446,6 +446,15 @@ fn a_collection_readme_with_the_hot_view_keys_renders_and_parses() {
     assert_eq!(schema.hot_cap, Some(5));
     assert_eq!(schema.stale_after_days, Some(45));
 }
+#[test]
+fn a_collection_readme_can_carry_commit() {
+    let mut extra = ledger_extra();
+    extra.insert("commit".into(), serde_json::json!("new-entries"));
+    let text = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap();
+    let (fm, _) = frontmatter::parse(&text).unwrap();
+    let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
+    assert!(schema.commit_new_entries, "{text}");
+}
 
 #[test]
 fn a_stream_without_exit_when_is_refused() {
