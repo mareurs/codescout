@@ -446,6 +446,7 @@ fn a_collection_readme_with_the_hot_view_keys_renders_and_parses() {
     assert_eq!(schema.hot_cap, Some(5));
     assert_eq!(schema.stale_after_days, Some(45));
 }
+
 #[test]
 fn a_collection_readme_can_carry_commit() {
     let mut extra = ledger_extra();

@@ -1,9 +1,9 @@
 //! Pins that a collection readme written by hand with a key outside the schema
-//! (`commit: new-entries`) is read by the lifecycle readers as if the key were absent: the box
-//! design (docs/superpowers/specs/2026-11-17-box-pattern-design.md) puts such a key in a readme.
+//! (`box_note: x`) is read by the lifecycle readers as if the key were absent.
 //! `doc(create)` of a collection still refuses it (`collection_readme` takes only `SCHEMA_KEYS`).
-//! The control shows the same readers do refuse a malformed schema key, so the first test could
-//! have failed.
+//! `commit` is now a schema key with its own tests in src/librarian/lifecycle/schema.rs, so it
+//! is no longer an example of an unknown key. The control and the bad-commit test show the same
+//! readers do refuse a malformed schema key, so the first test could have failed.
 
 use std::path::Path;
 
@@ -54,7 +54,7 @@ fn today() -> NaiveDate {
 
 #[tokio::test]
 async fn an_extra_readme_key_is_ignored_by_every_lifecycle_reader() {
-    let tmp = checkout(&readme("commit: new-entries\n"));
+    let tmp = checkout(&readme("box_note: x\n"));
     let root = tmp.path();
     let ctx = mk_ctx(root);
 
@@ -90,6 +90,23 @@ fn control_a_malformed_schema_key_is_refused_by_the_same_readers() {
         load_collection(root, "d").is_err(),
         "a bad review_every loads"
     );
+    let report = lifecycle_findings(root, today(), &CheckPolicy::default()).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| matches!(f, Finding::CollectionInvalid { .. })),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn a_bad_commit_value_is_refused_by_the_same_readers() {
+    let tmp = checkout(&readme("commit: yes\n"));
+    let root = tmp.path();
+
+    assert!(load_collection(root, "d").is_err(), "a bad commit loads");
     let report = lifecycle_findings(root, today(), &CheckPolicy::default()).unwrap();
     assert!(
         report

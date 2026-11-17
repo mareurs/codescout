@@ -379,6 +379,7 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     }
     cap
 }
+
 /// The string `new-entries`, or the key absent.
 fn parse_commit(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> bool {
     let Some(raw) = present(fm, KEY_COMMIT) else {
@@ -531,6 +532,7 @@ mod tests {
         assert_eq!(s.hot_cap, None);
         assert_eq!(s.stale_after_days, None);
     }
+
     #[test]
     fn commit_is_absent_by_default() {
         let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
@@ -546,7 +548,7 @@ mod tests {
 
     #[test]
     fn commit_takes_only_new_entries() {
-        for bad in ["true", "yes", "all", "5"] {
+        for bad in ["true", "yes", "all", "5", "New-Entries", "[new-entries]"] {
             let text = format!("{LEDGER}commit: {bad}\n");
             let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
             assert!(

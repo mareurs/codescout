@@ -118,8 +118,7 @@ pub fn actor_token(actor: &str) -> String {
 pub fn log_disagreement(status: &str, log: &[LogItem]) -> Option<String> {
     let last = log.last()?;
     let logged = last.status_after();
-    (logged != status)
-        .then(|| format!("the log ends at \"{logged}\" but the status is \"{status}\""))
+    (logged != status).then(|| format!("the log ends at {logged:?} but the status is {status:?}"))
 }
 
 #[cfg(test)]
@@ -342,8 +341,6 @@ mod tests {
     #[test]
     fn a_hand_edited_status_disagrees() {
         let line = log_disagreement("fixed", &known_log()).expect("disagrees");
-        assert!(line.contains("\"known\""), "{line}");
-        assert!(line.contains("\"fixed\""), "{line}");
         assert_eq!(
             line,
             "the log ends at \"known\" but the status is \"fixed\""
@@ -354,8 +351,20 @@ mod tests {
     fn a_confirmation_counts_as_the_last_status() {
         let mut log = known_log();
         log.push(item(LogEvent::Confirmed {
-            status: "known".into(),
+            status: "fixed".into(),
         }));
-        assert_eq!(log_disagreement("known", &log), None);
+        assert_eq!(log_disagreement("fixed", &log), None);
+        assert_eq!(
+            log_disagreement("known", &log).as_deref(),
+            Some("the log ends at \"fixed\" but the status is \"known\"")
+        );
+    }
+
+    #[test]
+    fn a_status_with_a_quote_or_newline_stays_on_one_line() {
+        let line = log_disagreement("a\"b", &known_log()).expect("disagrees");
+        assert!(line.contains("a\\\"b"), "{line}");
+        let line = log_disagreement("a\nb", &known_log()).expect("disagrees");
+        assert!(!line.contains('\n'), "{line}");
     }
 }
