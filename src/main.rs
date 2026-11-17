@@ -232,7 +232,7 @@ enum Commands {
     ///   codescout py <script.py> [args...]   run a script file
     ///   codescout py - [args...]             run the script on stdin
     ///   codescout py add <package>...        install packages and record them in the manifest
-    ///   codescout py sync                    build the environment from the manifest
+    ///   codescout py sync                    rebuild the environment from the manifest
     ///   codescout py status [--json]         report on the environment
     ///
     /// A script whose file name is `add`, `sync` or `status` is run as `./add`. `--project <dir>`

@@ -249,11 +249,32 @@ pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> Result<()> {
     if is_current(env) {
         return Ok(());
     }
-    sync(env, installer)
+    ensure_within(env, installer, SETUP_LOCK_TIMEOUT)
 }
 
-/// Builds the environment from scratch, unless another process just did. Holds the setup lock
-/// for the whole run. A setup that fails leaves no stamp, so the next run repeats it.
+/// The locked half of [`ensure`]: takes the setup lock, then builds unless another process built
+/// the environment while this one waited. Says so on stderr only when it builds.
+fn ensure_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
+    prepare_container(env)?;
+    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    if is_current(env) {
+        return Ok(());
+    }
+    announce_setup(env);
+    rebuild(env, installer)
+}
+
+/// The stderr line that says a setup starts.
+fn announce_setup(env: &PyEnv) {
+    eprintln!(
+        "codescout py: setting up the Python environment in {}",
+        env.venv.display()
+    );
+}
+
+/// Builds the environment from scratch, whether or not it is current: an explicit sync is how a
+/// broken environment under a matching stamp gets repaired. Holds the setup lock for the whole
+/// run. A setup that fails leaves no stamp, so the next run repeats it.
 pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
     sync_within(env, installer, SETUP_LOCK_TIMEOUT)
 }
@@ -262,9 +283,6 @@ pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
 fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
     prepare_container(env)?;
     let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
-    if is_current(env) {
-        return Ok(());
-    }
     rebuild(env, installer)
 }
 
@@ -297,6 +315,7 @@ fn add_within(
     prepare_container(env)?;
     let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
     if !is_current(env) {
+        announce_setup(env);
         rebuild(env, installer)?;
     }
     let specs: Vec<&str> = packages.iter().map(|p| p.trim()).collect();
@@ -1053,6 +1072,7 @@ mod tests {
         let held = acquire_setup_lock(&env.container, Duration::from_secs(5)).unwrap();
 
         let synced = sync_within(&env, &installer, Duration::from_millis(150)).unwrap_err();
+        let ensured = ensure_within(&env, &installer, Duration::from_millis(150)).unwrap_err();
         let added = add_within(
             &env,
             &installer,
@@ -1061,7 +1081,7 @@ mod tests {
         )
         .unwrap_err();
 
-        for err in [synced, added] {
+        for err in [synced, ensured, added] {
             assert!(format!("{err:#}").contains("setup.lock"), "{err:#}");
         }
         assert!(
@@ -1073,17 +1093,36 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_that_finds_the_env_current_under_the_lock_leaves_it_alone() {
+    fn an_ensure_that_finds_the_env_current_under_the_lock_leaves_it_alone() {
         let installer = pip_installer();
         let (_tmp, env) = project();
         sync(&env, &installer).unwrap();
         let marker = env.venv.join("marker-zz");
         fs::write(&marker, "x").unwrap();
 
-        // `sync` itself, not `ensure`: it re-checks once it holds the lock.
+        // The locked half of `ensure`, without its first check: it re-checks once it holds the
+        // lock, so a process that waited for another's setup does not build again.
+        ensure_within(&env, &installer, SETUP_LOCK_TIMEOUT).unwrap();
+
+        assert!(marker.is_file(), "the waiting setup did not rebuild");
+    }
+    // An explicit sync rebuilds: the runner's own failure message sends the agent to `codescout
+    // py sync` when the interpreter will not start, and that interpreter sits under a stamp that
+    // still matches.
+    // mutation: let `sync` return early when the environment is current.
+    #[test]
+    fn sync_rebuilds_an_environment_that_is_current() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        let marker = env.venv.join("marker-zz");
+        fs::write(&marker, "x").unwrap();
+        assert!(is_current(&env));
+
         sync(&env, &installer).unwrap();
 
-        assert!(marker.is_file(), "the second sync did not rebuild");
+        assert!(!marker.exists(), "sync rebuilt the environment");
+        assert!(is_current(&env));
     }
 
     #[test]

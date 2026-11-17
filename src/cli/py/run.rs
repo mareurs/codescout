@@ -125,12 +125,9 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
             Ok(0)
         }
         Request::Script { path: script, args } => {
+            // The check needs no installer, so a current environment runs with none on PATH.
             if !env::is_current(&env) {
                 let installer: Installer = installer()?;
-                eprintln!(
-                    "codescout py: setting up the Python environment in {}",
-                    env.venv.display()
-                );
                 env::ensure(&env, &installer)?;
             }
             run_script(&env, script, args)

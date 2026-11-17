@@ -488,6 +488,30 @@ fn an_interpreter_that_cannot_start_is_a_runner_failure_naming_sync() {
     assert_eq!(stdout_of(&out), "");
 }
 
+// The failure above tells the agent to run `codescout py sync`; that must repair the environment.
+// mutation: let `sync` return early when the stamp matches.
+#[cfg(unix)]
+#[test]
+fn sync_repairs_an_interpreter_that_cannot_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let python = fx.root.join(".codescout/venv/env/bin/python");
+    std::fs::remove_file(&python).unwrap();
+    std::fs::write(&python, "not an interpreter\n").unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let broken = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_eq!(broken.status.code(), Some(70), "{}", stderr_of(&broken));
+
+    let repair = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(repair.status.code(), Some(0), "{}", stderr_of(&repair));
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "1\n");
+}
+
 // --- symbolic links in the layout (C-2) ------------------------------------------------------
 
 /// Asserts that `out` is a runner failure that names `path` and says it is a symbolic link.
