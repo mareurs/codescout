@@ -160,11 +160,30 @@ pub(crate) async fn scope<F: Future>(identity: NativeInvocation, future: F) -> F
 
 /// Apply only to this command. Background commands capture their environment
 /// before their supervisor task is spawned; the request scope is never shared.
+///
+/// The link directory goes on `PATH` before the provenance step, because a trusted formatter
+/// command has its environment rebuilt there and keeps the sanitised `PATH` it sets.
 pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::Result<()> {
     INVOCATION
         .try_with(|identity| identity.apply(command))
         .unwrap_or(Ok(()))?;
+    put_on_path(command, super::self_path::link_dir());
     super::provenance_fence_context::apply_to_shell(command)
+}
+
+/// Put `dir` first on the command's `PATH`: its own `PATH` when it sets one, else the process
+/// `PATH`. With no `dir`, the command is unchanged.
+fn put_on_path(command: &mut tokio::process::Command, dir: Option<&std::path::Path>) {
+    let Some(dir) = dir else {
+        return;
+    };
+    let own = command
+        .as_std()
+        .get_envs()
+        .find(|(key, _)| *key == std::ffi::OsStr::new("PATH"))
+        .and_then(|(_, value)| value.map(std::ffi::OsStr::to_owned));
+    let current = own.or_else(|| std::env::var_os("PATH"));
+    command.env("PATH", super::self_path::path_with(dir, current.as_deref()));
 }
 
 #[cfg(test)]
@@ -222,5 +241,85 @@ mod tests {
                 "{meta}"
             );
         }
+    }
+    /// The `PATH` the command will start with, when it carries an explicit entry for it.
+    fn command_path(command: &tokio::process::Command) -> Option<std::ffi::OsString> {
+        command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("PATH"))
+            .and_then(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+    }
+
+    fn split(path: &std::ffi::OsStr) -> Vec<std::path::PathBuf> {
+        std::env::split_paths(path).collect()
+    }
+
+    // This test goes through the real `link_dir()`, so it writes one link directory under the
+    // user's cache directory, named by a hash of the test binary's path. That write is atomic and
+    // idempotent, and no test reads or sets an environment variable, so there is no race to
+    // isolate (docs/conventions/test-env-isolation.md). The injected-directory tests below cover
+    // the rest of the logic without touching the cache.
+    #[cfg(unix)]
+    #[test]
+    fn apply_to_shell_puts_the_self_link_dir_first_on_path() {
+        let mut command = tokio::process::Command::new("unused");
+        command.env("PATH", "/own/one:/own/two");
+        apply_to_shell(&mut command).unwrap();
+        let path = command_path(&command).expect("PATH is set on the command");
+        let entries = split(&path);
+        let exe = crate::util::self_exe::self_exe().unwrap();
+        assert_eq!(
+            std::fs::canonicalize(entries[0].join("codescout")).unwrap(),
+            std::fs::canonicalize(exe).unwrap()
+        );
+        assert_eq!(
+            entries[1..],
+            [
+                std::path::PathBuf::from("/own/one"),
+                std::path::PathBuf::from("/own/two")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_link_dir_goes_before_the_commands_own_path() {
+        let mut command = tokio::process::Command::new("unused");
+        command.env("PATH", "/own/one");
+        put_on_path(&mut command, Some(std::path::Path::new("/self/bin")));
+        let path = command_path(&command).unwrap();
+        assert_eq!(
+            split(&path),
+            [
+                std::path::PathBuf::from("/self/bin"),
+                std::path::PathBuf::from("/own/one")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_without_its_own_path_gets_the_process_path_after_the_link_dir() {
+        let process_path = std::env::var_os("PATH").unwrap_or_default();
+        for remove in [false, true] {
+            let mut command = tokio::process::Command::new("unused");
+            if remove {
+                command.env_remove("PATH");
+            }
+            put_on_path(&mut command, Some(std::path::Path::new("/self/bin")));
+            let path = command_path(&command).unwrap();
+            let mut expected = vec![std::path::PathBuf::from("/self/bin")];
+            expected.extend(split(&process_path));
+            assert_eq!(split(&path), expected, "remove={remove}");
+        }
+    }
+
+    #[test]
+    fn no_link_dir_leaves_the_command_environment_alone() {
+        let mut command = tokio::process::Command::new("unused");
+        put_on_path(&mut command, None);
+        assert_eq!(command_path(&command), None);
+        command.env("PATH", "/own/one");
+        put_on_path(&mut command, None);
+        assert_eq!(command_path(&command), Some("/own/one".into()));
     }
 }
