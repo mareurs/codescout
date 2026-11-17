@@ -201,12 +201,15 @@ class _Doc:
         return call("doc", action="list_stale", **args)
 
     def find_iter(self, *, page=200, **filters):
-        """Yield every `find` item, paging with `offset` while `hints.more_in_scope` is positive.
+        """Return an iterator over every `find` item, paging with `offset` while `hints.more_in_scope` is positive.
 
+        Reads every page before yielding, so updating rows inside the loop is safe: an update moves
+        its row (by `updated_at`) or out of the filter, and a lazy walk would skip rows.
         `page` is the SQL page size, 1 to 500 (the server clamps `limit` to 500); `offset` advances
         by `page`. A page can hold fewer rows than `page` and still not be the last. A semantic
         query (`semantic`, `query`, `q`) is refused: ranked chunk results do not page by offset.
-        Raises `CodescoutError` when the next offset would pass 100000, the server's offset clamp.
+        Raises `CodescoutError` when a page has no `items` list, or when the next offset would pass
+        100000, the server's offset clamp.
         """
         if not 1 <= page <= _MAX_PAGE:
             raise ValueError(f"page must be between 1 and {_MAX_PAGE}, the server's limit clamp")
@@ -217,13 +220,22 @@ class _Doc:
                     "and do not page by offset; call doc.find once with a limit",
                     exit_code=-1,
                 )
+        items = []
         offset = 0
         while True:
             result = self.find(limit=page, offset=offset, **filters)
-            yield from result.get("items", [])
+            page_items = result.get("items") if isinstance(result, dict) else None
+            if not isinstance(page_items, list):
+                raise CodescoutError(
+                    f"doc.find returned no `items` list at offset {offset}: "
+                    f"{json.dumps(result)[:200]}",
+                    exit_code=-1,
+                    body=result if isinstance(result, dict) else None,
+                )
+            items.extend(page_items)
             more = (result.get("hints") or {}).get("more_in_scope")
             if isinstance(more, bool) or not isinstance(more, (int, float)) or more <= 0:
-                return
+                return iter(items)
             offset += page
             if offset > _MAX_OFFSET:
                 raise CodescoutError(

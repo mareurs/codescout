@@ -15,6 +15,10 @@ import pytest
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
 
+# Every stub fails (exit 98) past this many calls, so code that pages forever fails fast instead of
+# hanging. Above the 201 calls of the offset-clamp test.
+MAX_STUB_CALLS = 250
+
 STUB = """#!{python}
 import json, sys
 from pathlib import Path
@@ -25,6 +29,9 @@ config = json.loads((here / "config.json").read_text())
 seen = len(record.read_text().splitlines()) if record.exists() else 0
 with record.open("a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read()}}) + "\\n")
+if seen >= {max_calls}:
+    sys.stderr.write("stub call cap reached: the code under test called the binary {max_calls} times")
+    sys.exit(98)
 if (here / "strict").exists() and seen >= len(config):
     sys.stderr.write("stub reply queue exhausted")
     sys.exit(97)
@@ -47,7 +54,7 @@ class Stub:
     def __init__(self, directory):
         self.directory = directory
         self.binary = directory / "codescout-stub"
-        self.binary.write_text(STUB.format(python=sys.executable))
+        self.binary.write_text(STUB.format(python=sys.executable, max_calls=MAX_STUB_CALLS))
         self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
 
     def reply(self, *replies, strict=False):
@@ -199,6 +206,75 @@ def test_find_iter_refuses_a_semantic_query(module, stub, name):
         list(module.doc.find_iter(**{name: "how does paging work"}))
     assert "doc.find" in caught.value.error
     assert not (stub.directory / "record.jsonl").exists()
+
+
+# A stub with state: a table of rows that `find` pages through newest first (`updated_at`
+# descending, then `id`, as the catalog orders them) and `update` changes, stamping `updated_at`.
+STATEFUL_STUB = """#!{python}
+import json, sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+db_path = here / "db.json"
+db = json.loads(db_path.read_text())
+db["calls"] += 1
+if db["calls"] > {max_calls}:
+    sys.stderr.write("stub call cap reached")
+    sys.exit(98)
+request = json.loads(sys.stdin.read())
+if request["action"] == "find":
+    rows = [r for r in db["rows"] if all(r[k] == request[k] for k in ("kind", "status") if k in request)]
+    rows.sort(key=lambda r: (-r["updated_at"], r["id"]))
+    offset, limit = request.get("offset", 0), request["limit"]
+    page = rows[offset:offset + limit]
+    more = len(rows) - offset - len(page)
+    out = {{"count": len(page), "items": page, "hints": {{"more_in_scope": more}} if more > 0 else {{}}}}
+else:
+    db["clock"] += 1
+    for row in db["rows"]:
+        if row["id"] == request["id"]:
+            row.update(request["patch"])
+            row["updated_at"] = db["clock"]
+    out = {{"ok": True}}
+db_path.write_text(json.dumps(db))
+sys.stdout.write(json.dumps(out))
+"""
+
+
+def test_find_iter_visits_every_row_once_while_the_loop_body_moves_rows(module, tmp_path, monkeypatch):
+    # Each update takes its row out of the filter (and would move it to the front by
+    # `updated_at`), so paging by offset while the loop runs skips rows: 4 of 6 were visited.
+    binary = tmp_path / "codescout-stateful"
+    binary.write_text(STATEFUL_STUB.format(python=sys.executable, max_calls=MAX_STUB_CALLS))
+    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+    rows = [{"id": f"s{n}", "kind": "spec", "status": "draft", "updated_at": n} for n in range(1, 7)]
+    (tmp_path / "db.json").write_text(json.dumps({"rows": rows, "clock": 6, "calls": 0}))
+    monkeypatch.setenv("CODESCOUT_BIN", str(binary))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path / "project"))
+
+    seen = []
+    for row in module.doc.find_iter(page=2, kind="spec", status="draft"):
+        seen.append(row["id"])
+        module.doc.update(id=row["id"], patch={"status": "active"})
+
+    assert sorted(seen) == [f"s{n}" for n in range(1, 7)], seen
+    assert module.doc.find(kind="spec", status="draft", limit=10)["count"] == 0
+
+
+def test_find_iter_raises_when_a_page_has_no_items(module, stub):
+    stub.reply({"stdout": json.dumps({"count": 0, "hints": {}})}, strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(kind="spec"))
+    assert "items" in caught.value.error
+
+
+def test_a_stub_past_its_call_cap_fails_instead_of_answering(module, stub):
+    stub.reply({"stdout": "{}"})
+    for _ in range(MAX_STUB_CALLS):
+        module.call("doc", action="find")
+    with pytest.raises(module.CodescoutError) as caught:
+        module.call("doc", action="find")
+    assert caught.value.exit_code == 98
 
 
 
