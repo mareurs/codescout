@@ -99,6 +99,7 @@ struct Hit {
 
 /// The most first-parent steps [`extend`] looks back for the stored commit. A longer distance is
 /// walked in full: the extension earns its keep on the short step between two updates.
+// cap-class: NOT_A_CAP — past it the history is walked in full, so the stored rows are always a complete history of the commit and no partial result is ever presented as complete
 pub(super) const EXTEND_LIMIT: usize = 2_000;
 
 /// What [`walk_from`] found.

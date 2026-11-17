@@ -704,6 +704,12 @@ fn tracked_src_files_lists_production_files_and_excludes_test_only_ones() {
 /// `derived/reader.rs` is the fourth, added by Plan E4a (E4a-R13, as E1-R9 foresaw for E4): the
 /// derived reader (`open_fresh`) opens the checkout's index for `doc(get)` and `doc(find)`.
 ///
+/// `tools/testfixture.rs` is the fifth, and it is not production code: it is declared
+/// `#[cfg(test)] pub(crate) mod testfixture;` in `tools/mod.rs`, so the whole file is test code,
+/// but the scanner can only cut a test-gated item out of the file that declares it, not a file
+/// that a gated `mod` line pulls in. Its `break_derived_index` writes a non-database file at the
+/// catalog path to make the open refuse (the E4a fix wave's tests of the internal callers).
+///
 /// Blind spots: a test-only file whose name lacks `tests` (`derived/testkit.rs`, which names
 /// neither), and a path built from the literal text.
 // mutation: use `derived_catalog_in` from `build_tool_context_with` in `src/librarian/mod.rs`,
@@ -725,6 +731,8 @@ fn only_the_reader_and_the_cutover_use_the_checkouts_catalog_path() {
         "src/librarian/derived/guard.rs",
         "src/librarian/derived/reader.rs",
         "src/librarian/derived/schema.rs",
+        // A `#[cfg(test)]` fixture module (see the doc comment above), not production code.
+        "src/librarian/tools/testfixture.rs",
     ]
     .map(str::to_owned)
     .into();
