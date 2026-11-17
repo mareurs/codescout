@@ -1,16 +1,16 @@
 ---
 id: fe65babc93a25084
 kind: bug
-status: open
+status: fixed
 title: The old scanner reads a cross-repo grammar cite as a local file stem and writes a wrong edge
 owners:
 - marius
 tags:
 - cluster/unclassified
 - librarian
+closed: 2026-11-17
 opened: 2026-11-13
 severity: medium
-unverified: 'The wrong edge is shown by a test in a temp repository, not observed in the machine-global catalog. Not established: how many real ledgers cite another repository through append_entry on a params ledger (none did before Plan C1 Task 7).'
 ---
 
 # BUG: The old scanner reads a cross-repo grammar cite as a local file stem and writes a wrong edge
@@ -60,25 +60,29 @@ None. The cause is a direct reading of the pattern.
 
 ## Fix
 
-Not made. Options, in order of cost:
+Fixed by `e48a7a28c` (patch-id `206fdddd655e9baa2112dada3f151953e1ec0484`, `git patch-id --stable`). `scan_tokens` (`src/librarian/tools/link_scan/extract.rs`) claims a `cross_repo_re` match that follows `[[<repo>/` without emitting it, so neither `key:TOKEN` nor the bare token is read. It reads the bytes before the match from the document source (`follows_repo_qualifier`), because the parser splits `[[` from the text that follows it and the scan path carries no source ranges. This is option 2 of the old list.
 
-1. Plan E retires the old scanner; the derived index reads the grammar from `identity::grammar::extract`, which parses `[[repo/key:TOKEN]]` as a unit. Nothing to fix before then.
-2. Teach `cross_repo_re` to skip a match that sits inside `[[ … ]]`.
-3. Make `append_entry` refuse a cross-repo entry-grain cite until the scanner is retired.
-
-Controller recommendation: option 1, and leave the pinning test as the marker. When the scanner changes, the second test should flip to `written: 0`.
+A `repo/key:TOKEN` outside `[[ ]]` is unchanged.
 
 ## Tests added
 
-The two tests named above, added with Plan C1 Task 7.
+- `a_write_scan_of_a_cross_repository_cite_makes_no_edge_to_a_local_file_that_shares_the_stem` (`append_entry.rs`): the former known-gap test, flipped to `written: 0` and the write row alone. Red before the fix (left 1, right 0), green after.
+- `a_repo_qualified_wiki_link_yields_no_local_stem_or_bare_token` (`extract.rs`).
+
+Full `./scripts/gate.sh` on 2026-11-17: clippy, LEAN, DEFAULT and Python light lanes passed.
 
 ## Workarounds
 
 Cite a cross-repo document with `[[repo/key]]` (file grain) instead of an entry token, or run `link_scan` without `write=true`.
 
+## Fix provenance
+
+- **SHA:** `e48a7a28c` (`experiments`)
+- **patch-id:** `206fdddd655e9baa2112dada3f151953e1ec0484`
+
 ## Resume
 
-If the old scanner is still in use after Plan E's read flip, do option 2.
+Closed: fixed by `e48a7a28c`.
 
 ## References
 
