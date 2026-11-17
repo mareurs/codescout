@@ -191,8 +191,9 @@ A `params_entry` item has one of these reasons:
 - `frontmatter does not parse; the high-water mark cannot be kept`
   (`unrecoverable`): the document has a frontmatter block that does not parse.
   The tool reports each entry and writes nothing.
-- `frozen: <why>` (`unrecoverable`): code, a dot directory, or an mdBook reads the
-  document by path, so the tool does not edit it. The tool reports each entry of
+- `frozen: <why>` (`unrecoverable`): code or an mdBook reads the
+  document by path, or it lies under a directory whose name starts with `.`, so
+  the tool does not edit it. The tool reports each entry of
   it. See § Frozen files.
 - `document not in HEAD` (`unrecoverable`): `HEAD` does not hold the document. The
   tool reports each entry of it.
@@ -205,7 +206,8 @@ A field counts as held in these cases:
 - The section's `params-entry` block has the key with an equal value.
 - A prose line of the section holds the key and the value. Heading lines, the
   `**Valid:**` line, and the block are not prose lines.
-- The entry's heading holds the value of `title`.
+- The title part of the entry's heading (the text after `<TOKEN> — `) equals
+  `title`.
 - The value says nothing: `null`, an empty text, an empty list, or an empty
   object.
 
@@ -223,7 +225,8 @@ rewrite old citation forms inside a block.
 one.
 
 The fields of an entry in a frozen file stay `unrecoverable`. `trackers apply`
-drops them when it deletes the source file. After that, nothing can recover them.
+drops them when it deletes the source file. After that, the cutover cannot
+recover them; only the old catalog file still holds them.
 To keep them, remove the cause of the freeze before `export`. See § Frozen files.
 Then commit, and run `cutover plan` again.
 
