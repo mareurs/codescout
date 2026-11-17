@@ -1,7 +1,7 @@
 ---
 id: '96b2221d75b930a4'
 kind: plan
-status: draft
+status: active
 title: Python script runner (`codescout py`) implementation plan
 tags:
 - scripting

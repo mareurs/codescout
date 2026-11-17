@@ -269,7 +269,14 @@ Read in code while the plan was written. Where a line here differs from a sectio
 - **Layout.** `.codescout/venv/` is a container that ignores itself. The virtual environment is `.codescout/venv/env/`. The stamp and the setup lock are beside it.
 - **The helper module is not in `site-packages`.** It is `.codescout/venv/lib/codescout.py`, and the runner puts that directory first on `PYTHONPATH`. A package named `codescout` from an index can then never shadow it.
 - **The stamp has no Python version.** It hashes the manifest and the module text. A version check would start an interpreter on every run, against G1. A broken interpreter shows as a runner failure (exit 70) that names `codescout py sync`.
-- **`pip` path:** the venv is made with `--without-pip`, and `ensurepip` runs only before the first install. An empty manifest needs no network.
+- **`pip` path:** the venv is made with `--without-pip`; `ensurepip` runs before each pip-path install (it is idempotent and offline); an empty manifest installs nothing and needs no network.
+- **The installer is detected only when the environment is not current.** The runner (not `env.rs`) reads `CODESCOUT_PY_INSTALLER` and `PATH`; a current environment runs with no `uv` or `python3` on `PATH`. An invalid `CODESCOUT_PY_INSTALLER` value is refused (exit 70) before any work.
+- **`PyEnv::resolve` canonicalizes its start path** (it falls back to the literal path when canonicalize fails), so a relative `.` works and the venv root and the write-lock root share one spelling.
+- **The setup-lock timeout message** says that a setup is running and names `setup.lock`. It never advises deleting the file: the lock is a flock and the OS releases it.
+- **`find_iter`** continues while `hints.more_in_scope` is positive, advances `offset` by `page`, accepts `page` from 1 to 500, raises `CodescoutError` past offset 100000, and refuses `semantic`, `query` and `q` filters (the hint is not reliable on the chunk-level semantic path).
+- **The server's `find` excludes a worktree's shadowed main twins in SQL**, before `limit` and `offset` (bug 1e665fdadfd8bf4d), so `more_in_scope` is exact in a worktree session. Two related bugs are open: d4c282f43169de50 (no ordering tie-breaker) and 3da0c4251d56a2b9 (other hints still count twins).
+- **The `codescout py:` prefix** marks setup progress and failures alike. Exit code 70 is the failure signal.
+- **Script arguments never reach codescout's own flag parsing.** `--debug`, `--diagnostic` and `--project` after the script path belong to the script.
 - **`CODESCOUT_PY_INSTALLER`** (`uv` or `pip`) overrides the installer choice.
 - **The guide topic is pull-only**, named in the server instructions.
 - **`usage.db` has `tool_calls.input_json`.** The plan's last task checks that `run_command` fills it.
