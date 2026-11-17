@@ -1,10 +1,11 @@
 ---
-id: '1e19071558ab92f3'
+id: bf31b0b1d4bdd92d
 kind: bug
-status: open
+status: fixed
 title: index(status) 0/0 note explains the initial build and the force re-embed but not the incremental catch-up
 tags:
 - cluster/hint-composed-without-the-request
+closed: 2026-11-17
 opened: 2026-11-17
 owner: marius
 related:
@@ -50,11 +51,13 @@ N/A. The cause is read directly from the code.
 
 ## Fix
 
-Name the third case in the note: an incremental catch-up moves `chunk_count` only by the changed files, and no total exists. A real `total` (the number of files whose hash changed) is the better fix, but the build does not hand that count to the agent state. That is left as a follow-up.
+The note in `IndexStatus::call` (`src/tools/semantic/index.rs`) now names the third case: on an incremental catch-up (after a pull or a branch switch) `chunk_count` moves only by the changed files, and there is no total.
+
+Not done: a real `total` (the number of files whose hash changed). The build does not hand that count to the agent state, so it needs a change in the sync path. The note is the minimal fix that Albert's report named as its second option.
 
 ## Tests added
 
-Pending. The existing test `index_status_running_zero_zero_carries_liveness_note` gets an assertion on the incremental sentence.
+`tools::semantic::tests::index_status_running_zero_zero_carries_liveness_note` now asserts that the note contains `incremental` and `no total`. It failed before the text change (the note held only the initial-build and force re-embed cases) and passes after. Gate green on 2026-11-17: Python 1842 passed, fmt, clippy, lean and default lanes exit 0.
 
 ## Workarounds
 
@@ -62,7 +65,12 @@ Poll `chunk_count` and `file_count` in `index(action="status")`. If they still m
 
 ## Resume
 
-Fix in progress on 2026-11-17.
+Closed 2026-11-17. Open follow-up, if wanted: report the changed-file count as `total` at build start.
+
+## Fix provenance
+
+- **SHA:** `7440c020f` (`experiments`)
+- **patch-id:** `ac3bd64058a2`
 
 ## References
 
