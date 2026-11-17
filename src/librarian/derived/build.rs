@@ -99,6 +99,13 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 /// It is also the key of the git-history cache (`history_meta.parser_version`): a change to a
 /// rule of the history walk, or to `RENAME_THRESHOLD` or `RENAME_LIMIT` of `git::diff_trees`,
 /// leaves history walked under the old rule in place at the same commit unless it is bumped.
+///
+/// The derived reader treats it as its only check of the code that wrote an index
+/// (`reader::open_fresh` rebuilds an index whose `history_meta.parser_version` differs, and
+/// otherwise keeps it at the same commit). So bump it on any change to a value the derived index
+/// stores: the parse, the history walk, the key index's problem rules, `store_document`, the
+/// `document.owner_key` column, the entry fields. A change that alters no stored value needs no
+/// bump.
 pub const PARSER_VERSION: &str = "2";
 
 /// The chunk grain, fixed: 2048 characters (512 tokens), the old indexer's `CHUNK_CHARS`. It is

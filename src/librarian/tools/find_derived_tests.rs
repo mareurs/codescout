@@ -369,7 +369,7 @@ async fn tags_contains_and_in_mean_membership() {
 }
 
 #[tokio::test]
-async fn rel_path_contains_matches_and_a_range_op_is_refused_with_the_old_text() {
+async fn rel_path_filters_match_and_a_range_op_has_the_old_message_and_the_derived_hint() {
     let doc = md("spec", "active", "D", "");
     let (_tmp, root) = opted_in(&[
         ("docs/plans/a.md", &doc),
@@ -460,7 +460,9 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
     assert_eq!(rels(&v, &root), ["docs/plan.md"], "{v}");
     assert!(
         v["hints"].get("more_in_repo").is_none() && v["hints"].get("hidden_archived").is_none(),
-        "the old catalog has no `key`, so its counts are not taken against a key filter: {v}"
+        "`more_in_repo` is the old catalog's count, which is not taken against a `key` filter \
+         (the old catalog has no `key`); `hidden_archived` is computed from the derived set, \
+         where no matching document is archived: {v}"
     );
     let v = found(
         &ctx,

@@ -322,7 +322,7 @@ fn is_exactly_version_1(conn: &Connection) -> rusqlite::Result<bool> {
 }
 
 /// The refusal of a file below this build's schema that the rebuild does not take. `SQLITE_NOTADB`,
-/// so `cutover::open_refusal` says the file is not a new catalog and never that it is newer.
+/// so `guard::open_refusal` says the file is not a new catalog and never that it is newer.
 fn refuse_older(found: i64, path: Option<&Path>) -> rusqlite::Error {
     // The path the caller gave, not `conn.path()`: SQLite resolves symlinks in the latter.
     let name = path.map_or_else(

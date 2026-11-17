@@ -81,8 +81,10 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         // `created_at` is the RECORD for an entry document (its frontmatter `created` date at
         // 00:00:00 UTC, in milliseconds) and a CACHE value for every other document; `updated_at`
         // is a CACHE value for all (E4a-R15). A cache value comes from `doc_history.committed_at`
-        // in milliseconds, the newest row and the `added` row, `null` when there is none. Status
-        // history and authorship are not read from the cache: they live in the entry file.
+        // in milliseconds, the newest row and the `added` row, `null` when there is none; the
+        // cache `created_at` is also `null` in a shallow history, where the `added` row is the
+        // graft commit. Status history and authorship are not read from the cache: an entry
+        // document keeps them in its entry file, and an ordinary document has no entry file.
         "created_at": document.created_at_ms,
         "updated_at": document.updated_at_ms,
     });
@@ -115,11 +117,13 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
     };
     Ok(Subject::Derived(Box::new(Derived { row, head })))
 }
+
 /// `read` over the derived index of `project`'s checkout, opened and refreshed by [`open_fresh`]:
 /// both run on a blocking thread, with no catalog lock held (E4a-R20), and give back owned data.
 /// A refusal is passed on; any other error becomes a recoverable refusal that carries its
-/// outermost message only (an inner git message can name an absolute path). A panic of the thread
-/// stays a plain error: it is a bug.
+/// outermost message only (an inner git message can name an absolute path), and its full chain is
+/// logged server-side at `warn` so a cause such as `SQLITE_BUSY` or an I/O error stays
+/// diagnosable. A panic of the thread stays a plain error: it is a bug.
 pub(super) async fn read_fresh<T: Send + 'static>(
     project: &CurrentProject,
     read: impl FnOnce(Fresh) -> Result<T> + Send + 'static,
@@ -132,6 +136,7 @@ pub(super) async fn read_fresh<T: Send + 'static>(
             if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
                 e
             } else {
+                tracing::warn!("reading the derived index of this checkout failed: {e:#}");
                 LibrarianRecoverableError::new(format!(
                     "the derived index of this checkout could not be read: {e}"
                 ))

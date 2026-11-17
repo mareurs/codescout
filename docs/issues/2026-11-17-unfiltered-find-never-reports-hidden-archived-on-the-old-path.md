@@ -4,7 +4,7 @@ opened: 2026-11-17
 closed:
 severity: medium
 owner: marius
-related: []
+related: ["3da0c4251d56a2b9"]
 tags:
 - cluster/capped-result-presented-as-complete
 kind: bug

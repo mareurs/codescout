@@ -94,6 +94,11 @@ Not done here (noted by the reviewer): read `augmentation::get` and the file dir
 flows instead of going through `get`, which would remove up to three refreshes of the derived
 index (about 1.8 s after an edit) per scan.
 
+## Fix provenance
+
+- **SHA:** `b9efeaf3a` (`feat/e4a-derived-read-20261117`)
+- **patch-id:** `3fac3dcee771`
+
 ## Tests added
 - `legibility_scan::tests::a_failed_derived_read_fails_the_scan_and_keeps_the_backlog`: the render,
   `load_backlog` and the whole scan fail with the open refusal; file bytes and params unchanged.

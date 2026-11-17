@@ -9,15 +9,6 @@ mod history;
 pub mod incremental;
 pub mod old_catalog;
 pub mod query;
-// `doc(get)` and `doc(find)` call the reader; `Fresh::root` and `Fresh::refresh` have no
-// production reader yet.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "`Fresh::root` and `Fresh::refresh` have no production reader"
-    )
-)]
 pub mod reader;
 pub mod scan;
 pub mod schema;

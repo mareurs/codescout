@@ -491,10 +491,12 @@ mod tests {
         let origin = origin_with_two_commits(&origin_path);
 
         let full = built_over(&origin);
+        assert_entry_doc_row(&full, ENTRY, "2026-03-04");
         assert_eq!(row_of(&full, ENTRY).updated_at_ms, Some((T0 + 100) * 1000));
 
         // The bounded history's newest row is the clone's one commit, which is the second.
         let shallow = shallow_build_of(parent.path(), &origin_path);
+        assert_entry_doc_row(&shallow, ENTRY, "2026-03-04");
         assert_eq!(
             row_of(&shallow, ENTRY).updated_at_ms,
             Some((T0 + 100) * 1000)

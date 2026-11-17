@@ -30,7 +30,22 @@ const OPEN_PREFIX: &str = "the derived index of this checkout cannot be opened: 
 pub(crate) struct Fresh {
     pub conn: Connection,
     /// The checkout's canonical root, the text `checkout.root` holds.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by the reader's tests and the timing measurement only"
+        )
+    )]
     pub root: PathBuf,
+    /// What [`open_fresh`] did; it logs an update itself.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by the reader's tests and the timing measurement only"
+        )
+    )]
     pub refresh: Refresh,
 }
 
@@ -76,9 +91,15 @@ pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
     let refresh = if is_current(&conn, &repo, &head, &root)? {
         Refresh::Current
     } else {
-        Refresh::Updated {
-            history: refresh_at(&mut conn, &repo, &head, &root)?,
-        }
+        let started = std::time::Instant::now();
+        let history = refresh_at(&mut conn, &repo, &head, &root)?;
+        let refresh = Refresh::Updated { history };
+        tracing::info!(
+            refresh_ms = started.elapsed().as_millis() as u64,
+            ?refresh,
+            "derived index refreshed"
+        );
+        refresh
     };
     Ok(Fresh {
         conn,
@@ -735,13 +756,16 @@ mod tests {
         drop(fresh);
 
         // From a built index: a working-tree edit makes the index stale, and both readers check
-        // it while the write lock is held (a read does not wait on it in WAL), so both update.
+        // it while the write lock is held (a read does not wait on it in WAL). Usually both
+        // update, but under load one reader can commit its update before the other reads, and
+        // the second then finds the index `Current`. So: at least one updated, neither finished
+        // while the lock was held (`race`), and the index after both is the layered oracle's.
         write(&fx.root, "docs/a.md", "---\ntitle: Raced title\n---\n# A\n");
         let refreshes = race(&fx.root);
         assert!(
             refreshes
                 .iter()
-                .all(|r| matches!(r, Refresh::Updated { .. })),
+                .any(|r| matches!(r, Refresh::Updated { .. })),
             "{refreshes:?}"
         );
         let fresh = open_fresh(&fx.root).unwrap();
@@ -785,9 +809,11 @@ mod tests {
         let a = document_at(&full.conn, "docs/a.md").unwrap().unwrap();
         assert_eq!(a.created_at_ms, Some(T0 * 1000));
     }
+
     /// The timings of the four refresh paths on a real repository (E4a Task 7). By hand, in a
     /// release build: `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib
-    /// measure_refresh_timings -- --ignored --nocapture`. The clone must carry the committed
+    /// measure_refresh_timings -- --ignored --nocapture`. The clone must be a fresh scratch clone
+    /// (no `.codescout/derived.db` yet, so the first open builds) and must carry the committed
     /// ignore line `/.codescout/derived.db*`. The test writes into it (one commit and one edit of
     /// an existing `.md` file) and refuses a path that holds this crate.
     #[test]
