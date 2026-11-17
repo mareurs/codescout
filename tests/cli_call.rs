@@ -222,6 +222,12 @@ fn input_that_is_not_an_object_is_refused() {
         assert_eq!(v["ok"], false, "input {input:?}: {v}");
         assert!(v["error"].is_string(), "input {input:?}: {v}");
     }
+    // `[1]` is valid JSON, so only the object check can refuse it.
+    let v = printed(&door_raw(&fx, "[1]"));
+    assert!(
+        v["error"].as_str().unwrap().contains("JSON object"),
+        "the refusal says an object is needed: {v}"
+    );
 }
 // An MCP call fails loudly on a `workspace` pin it cannot resolve, and agents pin every call. The
 // door runs against `--project` only, so it refuses the key rather than ignore it.
@@ -314,15 +320,25 @@ fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
 // mutation: drop the `normalize_params` call from `call_tool`; `query` is then ignored and the
 // two calls give different outcomes, because only `semantic` is checked for an embedder.
 //
-// The no-embedder outcome of a `semantic` search is not asserted here (it is unverified which
-// error it names); the test pins that the two spellings give the SAME outcome, and that a failure
-// carries no rows.
+// The fixture configures no embedder, so a `semantic` search is refused with exit 1; the test pins
+// that refusal, and that `query` reaches the same one.
 #[test]
 fn query_is_an_alias_of_semantic() {
     let fx = fixture(1);
     create_spec(&fx, "docs/alias.md", "Alias");
     let by_query = door(&fx, &json!({"action": "find", "query": "x"}));
     let by_semantic = door(&fx, &json!({"action": "find", "semantic": "x"}));
+    assert_eq!(
+        by_semantic.status.code(),
+        Some(1),
+        "no embedder, so a semantic search is refused: {}",
+        printed(&by_semantic)
+    );
+    assert!(
+        printed(&by_semantic)["error"].is_string(),
+        "{}",
+        printed(&by_semantic)
+    );
     assert_eq!(
         by_query.status.code(),
         by_semantic.status.code(),
@@ -420,7 +436,6 @@ fn a_write_records_the_session_actor() {
 }
 
 // mutation: make `--schema` open the project context; the empty directory has no project.
-// mutation: make `--schema` open the project context; the empty directory has no project.
 #[test]
 fn schema_prints_the_input_schema_without_a_project() {
     let empty = tempfile::tempdir().unwrap();
@@ -453,13 +468,22 @@ fn schema_prints_the_input_schema_without_a_project() {
     );
 }
 
-/// Run `git` in `dir` with an identity that needs no global config; panics on failure.
+/// Run `git` in `dir` with an identity and no global, system or hook configuration (an empty
+/// global config file, `GIT_CONFIG_NOSYSTEM`, and a `core.hooksPath` that holds no hook), so the
+/// developer's own git setup cannot change the result; panics on failure.
 fn git(dir: &Path, args: &[&str]) {
+    let global = tempfile::NamedTempFile::new().unwrap();
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .args(["-c", "commit.gpgsign=false"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         .args(args)
         .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", global.path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();

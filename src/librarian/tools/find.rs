@@ -2356,6 +2356,57 @@ mod tests {
         );
     }
 
+    /// A worktree session's twin exclusion is AND-merged with the caller's filter, never put in
+    /// its place: the filter still decides which rows come back.
+    // mutation: make `excluding_shadowed_twins` return the twin leaf alone when a filter is given.
+    #[tokio::test]
+    async fn a_worktree_find_keeps_the_callers_filter_beside_the_twin_exclusion() {
+        use crate::librarian::ids::artifact_id_from_abs;
+        use crate::librarian::tools::worktree::resolve_write_target;
+        use crate::librarian::tools::worktree::test_support::wt_ctx;
+
+        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
+        let seed = |cat: &Catalog, path: &str, kind: &str| -> String {
+            let id = artifact_id_from_abs(std::path::Path::new(path));
+            artifact::upsert(
+                cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(path.to_string())
+                    .with_kind(kind)
+                    .with_updated_at(1_000_000)
+                    .build(),
+            )
+            .unwrap();
+            id
+        };
+        let plan = {
+            let mut c = ctx.catalog.lock();
+            let twin = seed(&c, "/repo/docs/trackers/t0.md", "spec");
+            resolve_write_target(&mut c, &ctx, &twin).unwrap();
+            seed(&c, "/repo/docs/other/s.md", "spec");
+            seed(&c, "/repo/docs/other/p.md", "plan")
+        };
+
+        let out = call(
+            &ctx,
+            json!({"scope": "repo", "filter": {"kind": {"eq": "plan"}}}),
+        )
+        .await
+        .unwrap();
+
+        let ids: Vec<&str> = out["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [plan.as_str()],
+            "only the plan matches the filter: {out}"
+        );
+    }
+
     #[tokio::test]
     async fn non_worktree_find_does_not_dedup_or_flag_despite_worktree_of_link() {
         // A worktree_of link existing in the catalog must never affect a plain

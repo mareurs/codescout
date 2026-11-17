@@ -155,6 +155,60 @@ fn arguments_reach_the_script() {
     assert_eq!(argv, serde_json::json!(["a", "b c"]));
 }
 
+// mutation: resolve the project from the working directory and ignore `--project`.
+#[test]
+fn project_names_the_environment_when_the_caller_runs_elsewhere() {
+    let fx = fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let script = fx.root.join("s.py");
+    std::fs::write(
+        &script,
+        "import os\nfrom codescout import doc\nprint(os.environ[\"CODESCOUT_PROJECT\"])\n\
+         print(doc.find(kind=\"spec\")[\"count\"])\n",
+    )
+    .unwrap();
+    let out = py(
+        &fx,
+        &[
+            "--project",
+            fx.root.to_str().unwrap(),
+            script.to_str().unwrap(),
+        ],
+    )
+    .current_dir(elsewhere.path())
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let mut lines = stdout.lines();
+    assert_eq!(
+        std::fs::canonicalize(lines.next().unwrap()).unwrap(),
+        std::fs::canonicalize(&fx.root).unwrap()
+    );
+    assert_eq!(lines.next(), Some("0"));
+    assert!(
+        fx.root.join(".codescout/venv/stamp").is_file(),
+        "the project's env was built"
+    );
+    assert!(
+        !elsewhere.path().join(".codescout").exists(),
+        "nothing was built in the caller's directory"
+    );
+}
+
+// mutation: drop the arguments after `-`.
+#[test]
+fn a_script_on_stdin_gets_its_arguments() {
+    let fx = fixture();
+    let out = output_with_stdin(
+        py(&fx, &["-", "x", "y z"]),
+        "import json, sys\nprint(json.dumps(sys.argv))\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let argv: Value = serde_json::from_str(stdout_of(&out).trim()).unwrap();
+    assert_eq!(argv, serde_json::json!(["-", "x", "y z"]));
+}
+
 // mutation: leave `CODESCOUT_BIN` or `CODESCOUT_PROJECT` unset, or the helper directory off
 // `PYTHONPATH`.
 #[test]

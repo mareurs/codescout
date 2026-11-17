@@ -11,8 +11,10 @@
 //! server's agent state, which a CLI process does not have.
 //!
 //! **Output contract.** One JSON value on stdout. Success prints the tool's result unchanged and
-//! exits 0. Failure prints `{"ok":false,"error":…}` (with `"hint"` when the error carries one) and
-//! exits 1. Tracing stays on stderr.
+//! exits 0. Failure exits 1 and prints `{"ok":false,"error":…}`; a recoverable error is rendered
+//! by the MCP server's own renderer (`RecoverableError::to_body`), so it carries its guidance
+//! (under `hint`, `warning` or `must_follow`) and every extra key, as an MCP caller sees them.
+//! Tracing stays on stderr.
 
 use std::path::PathBuf;
 

@@ -239,7 +239,9 @@ enum Commands {
     /// names the project (default: the current directory). The environment lives in
     /// `<project>/.codescout/venv/` and is set up on first use with `uv` when it is on PATH, else
     /// `python3 -m venv` and pip; `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. The packages
-    /// it holds are listed one per line in the committed `<project>/.codescout/py/requirements.txt`.
+    /// it holds are listed one per line in the committed `<project>/.codescout/py/requirements.txt`;
+    /// the installer runs in the project root, so a relative line (`./vendor/pkg`) names a path in
+    /// the project.
     ///
     /// The first run in a checkout installs what that committed manifest declares, and the file
     /// is passed to the installer as `-r`, so it can name another index (`--index-url`), an

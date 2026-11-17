@@ -1,7 +1,10 @@
-//! The `codescout` Python module that `codescout py` scripts import, embedded in the binary.
+//! `codescout py`: run a Python script in the project's own environment.
 //!
-//! `codescout.py` is standard-library Python. It has one method on `_Doc` for each action that
-//! `doc` advertises; the step-lock test below keeps the two lists equal.
+//! `run.rs` parses the command line and runs the script; `env.rs` builds and checks the
+//! per-project environment under `.codescout/venv/`; `stamp_key.rs` holds the per-user key the
+//! environment's stamp is made with. `codescout.py` is the helper module the scripts import,
+//! embedded in the binary as [`MODULE_TEXT`]: standard-library Python, with one method on `_Doc`
+//! for each action that `doc` advertises; the step-lock test below keeps the two lists equal.
 
 mod env;
 mod run;

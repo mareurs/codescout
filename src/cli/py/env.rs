@@ -218,7 +218,8 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 }
 
 /// Whether the environment exists and was built by this user's setup from the current manifest
-/// and module: the stamp matches under the per-user key, the interpreter exists, no part of the
+/// and module: the stamp matches under the per-user key, the interpreter and the helper module
+/// exist, no part of the
 /// layout is a link, and git tracks nothing in the container. Reads local files and runs one
 /// `git ls-files`: it starts no interpreter
 /// and no installer, and creates no key. A key that is missing or refused means not current.
@@ -241,6 +242,7 @@ pub(crate) fn is_current(env: &PyEnv) -> bool {
     };
     stamp.trim() == expected_stamp(&key, &manifest, MODULE_TEXT)
         && env.python().is_file()
+        && env.lib.join("codescout.py").is_file()
         && tracked_in_container(env).is_none()
 }
 
@@ -621,12 +623,15 @@ fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
 
 fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
     match installer {
-        Installer::Uv(uv) => run(Command::new(uv).arg("venv").arg(&env.venv), "`uv venv`"),
+        Installer::Uv(uv) => run(
+            installer_command(uv, env).arg("venv").arg(&env.venv),
+            "`uv venv`",
+        ),
         // `-I` on every Python the setup starts: `-m` would otherwise put the working directory
         // first on `sys.path`, where a repository's `venv.py`, `ensurepip.py` or `pip/` would
         // run in place of the real module.
         Installer::Pip(python3) => run(
-            Command::new(python3)
+            installer_command(python3, env)
                 .args(["-I", "-m", "venv", "--without-pip"])
                 .arg(&env.venv),
             "`python3 -m venv`",
@@ -646,7 +651,7 @@ fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Res
     let python = env.python();
     match installer {
         Installer::Uv(uv) => {
-            let mut cmd = Command::new(uv);
+            let mut cmd = installer_command(uv, env);
             cmd.args(["pip", "install", "--python"]).arg(&python);
             add_install_args(&mut cmd, env, &target);
             run(&mut cmd, "`uv pip install`")
@@ -655,15 +660,23 @@ fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Res
             // The environment is made without pip; ensurepip brings it from the interpreter's
             // own bundle, with no network. It is a no-op when pip is already there.
             run(
-                Command::new(&python).args(["-I", "-m", "ensurepip"]),
+                installer_command(&python, env).args(["-I", "-m", "ensurepip"]),
                 "`python -m ensurepip`",
             )?;
-            let mut cmd = Command::new(&python);
+            let mut cmd = installer_command(&python, env);
             cmd.args(["-I", "-m", "pip", "install", "--disable-pip-version-check"]);
             add_install_args(&mut cmd, env, &target);
             run(&mut cmd, "`python -m pip install`")
         }
     }
+}
+
+/// A command for an installer step, run in the project root so that a relative manifest line
+/// (`./vendor/pkg`) resolves against the project, not against the caller's directory.
+fn installer_command(program: &Path, env: &PyEnv) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(&env.root);
+    cmd
 }
 
 fn add_install_args(cmd: &mut Command, env: &PyEnv, target: &InstallTarget<'_>) {
@@ -1230,6 +1243,100 @@ mod tests {
         assert_eq!(status(&env, Some(&installer)).declared, 1);
     }
 
+    /// A wheel of one module, `csprobe_zz` (`VALUE = 41`), built by hand in `dir` with `python3`:
+    /// it installs with no network and no build backend. Returns its file name.
+    #[cfg(unix)]
+    fn build_wheel(python3: &Path, dir: &Path) -> String {
+        let name = "csprobe_zz-1.0-py3-none-any.whl";
+        let script = "import sys, zipfile\n\
+            z = zipfile.ZipFile(sys.argv[1], 'w')\n\
+            z.writestr('csprobe_zz.py', 'VALUE = 41\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: csprobe-zz\\nVersion: 1.0\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/RECORD', '')\n\
+            z.close()\n";
+        let made = Command::new(python3)
+            .args(["-I", "-c", script])
+            .arg(dir.join(name))
+            .status()
+            .unwrap();
+        assert!(made.success(), "building the test wheel");
+        name.to_string()
+    }
+
+    // The test process runs in the crate directory, not the project: a relative manifest line
+    // resolves only when the installer runs in the project root.
+    // mutation: drop `current_dir(&env.root)` from the installer commands.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_manifest_line_resolves_against_the_project_root() {
+        let installer = pip_installer();
+        let (tmp, env) = project();
+        let Installer::Pip(python3) = &installer else {
+            unreachable!()
+        };
+        let wheel = build_wheel(python3, tmp.path());
+        write_manifest(&env, &format!("./{wheel}\n"));
+
+        sync(&env, &installer).unwrap();
+
+        let imported = Command::new(env.python())
+            .args(["-c", "import csprobe_zz; assert csprobe_zz.VALUE == 41"])
+            .output()
+            .unwrap();
+        assert!(
+            imported.status.success(),
+            "{}",
+            String::from_utf8_lossy(&imported.stderr)
+        );
+    }
+
+    // mutation: drop the helper-module check from `is_current`; the run then fails with
+    // ModuleNotFoundError instead of rebuilding.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_helper_module_makes_the_env_not_current_and_ensure_restores_it() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        let module = env.lib.join("codescout.py");
+        fs::remove_file(&module).unwrap();
+
+        assert!(
+            !is_current(&env),
+            "a deleted helper module is a reason to rebuild"
+        );
+        ensure(&env, &installer).unwrap();
+
+        assert_eq!(fs::read_to_string(&module).unwrap(), MODULE_TEXT);
+        assert!(is_current(&env));
+    }
+
+    // A rebuild that fails after it removed `env/` must not leave the old stamp vouching for what
+    // is left: here the venv step fails, after the removal.
+    // mutation: drop the stamp removal from `rebuild`.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn a_rebuild_removes_the_stamp_before_it_builds() {
+        use std::os::unix::fs::PermissionsExt;
+        let installer = pip_installer();
+        let (tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        assert!(env.stamp.is_file());
+        let failing = tmp.path().join("failing-python3");
+        fs::write(&failing, "#!/bin/sh\necho venv refused >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&failing, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = sync(&env, &Installer::Pip(failing)).unwrap_err();
+
+        assert!(format!("{err:#}").contains("venv refused"), "{err:#}");
+        assert!(!env.stamp.exists(), "the old stamp is gone");
+        assert!(!is_current(&env));
+    }
+
     // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
@@ -1252,10 +1359,15 @@ mod tests {
     fn the_container_is_ignored_by_git() {
         let installer = pip_installer();
         let tmp = tempfile::tempdir().unwrap();
+        // No global, system or hook configuration of the developer's reaches this git.
+        let global = tempfile::NamedTempFile::new().unwrap();
         let git = |args: &[&str]| {
             Command::new("git")
+                .args(["-c", "core.hooksPath=/dev/null"])
                 .args(args)
                 .current_dir(tmp.path())
+                .env("GIT_CONFIG_GLOBAL", global.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .output()
                 .expect("running git")
         };
