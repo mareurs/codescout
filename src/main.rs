@@ -242,11 +242,15 @@ enum Commands {
     /// `$XDG_STATE_HOME`, else `~/.local/state` (the local data directory on macOS and Windows),
     /// and the key is the first 16 hex digits of the SHA-256 of the project root's canonical path.
     /// The caller's `HOME` and `XDG_STATE_HOME` are trusted: if they point into a checkout, the
-    /// environment is there.
+    /// environment is there. On unix a state directory that is a link is followed once; a link
+    /// below it is refused.
     /// It is set up on first use with `uv` when it is on PATH, else `python3 -m venv` and pip;
     /// `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. `codescout py clean` removes it. A
     /// `.codescout/venv/` that an older build left in the project is never used; `status` names
-    /// it, so you can delete it.
+    /// it, so you can delete it. `status --json` prints one object with the keys `venv` (the
+    /// environment's directory), `installer`, `python`, `current` and `declared`, plus
+    /// `legacy_venv` when such a directory is there and `refused` (why the environment cannot be
+    /// used, so that the next run fails) when one is refused.
     ///
     /// The packages the environment holds are listed one per line in the committed
     /// `<project>/.codescout/py/requirements.txt`. The installer runs in the environment's

@@ -186,7 +186,7 @@ pub(crate) fn is_current(env: &PyEnv) -> bool;            // file reads only
 pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> anyhow::Result<()>;   // nothing when current; else sync
 pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> anyhow::Result<()>;
 pub(crate) fn add(env: &PyEnv, installer: &Installer, packages: &[String]) -> anyhow::Result<()>;
-pub(crate) struct Status { pub venv: PathBuf, pub installer: String, pub python: Option<String>, pub current: bool, pub declared: usize }
+pub(crate) struct Status { pub venv: PathBuf, pub installer: String, pub python: Option<String>, pub current: bool, pub declared: usize, pub legacy_venv: Option<PathBuf>, pub refused: Option<String> }   // `status --json`: the last two keys only when set (a legacy `.codescout/venv/`; why a not-current environment is refused, so the next run fails)
 pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status;
 ```
 
@@ -194,7 +194,7 @@ Layout, fixed:
 
 | Path | Content |
 |---|---|
-| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); `venvs` and the container are made 0700 and must stay private, `<state>/codescout` (shared with the MCP server, which makes it with the user's umask) and `<state>` must be real directories the user owns |
+| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); `<state>` is resolved once on unix, links included (a dotfile manager may link `~/.local`), and the resolved directory must be a real directory the user owns; `codescout`, `venvs` and the container are never resolved: a link there is refused. `venvs` and the container are made 0700 and must stay private; `<state>/codescout` (shared with the MCP server, which makes it with the user's umask) must be a real directory the user owns. Each is checked before the next is made in it |
 | `<container>/env/` | the virtual environment |
 | `<container>/lib/codescout.py` | `MODULE_TEXT` |
 | `<container>/stamp` | `expected_stamp(…)` |
@@ -267,7 +267,7 @@ Running a script: `ensure`, then start `<env python> <script-or-"-"> <args…>` 
 #[test] fn a_project_root_with_a_space_works()
 #[test] fn a_runner_failure_exits_70_with_the_prefix()                      // PATH holds neither uv nor python3 → code 70, stderr starts "codescout py:" and names both
 #[test] fn a_failed_install_exits_70_and_shows_the_installers_error()       // manifest line "./no-such-dir-zz"
-#[test] fn status_json_has_exactly_the_documented_keys()                    // venv, installer, python, current, declared
+#[test] fn status_json_has_exactly_the_documented_keys()                    // venv, installer, python, current, declared (+ legacy_venv, refused when set)
 #[test] fn no_arguments_is_a_usage_error_with_exit_2()
 #[test] fn a_script_error_is_not_a_runner_failure()                         // raise ValueError → code 1, no "codescout py:" line
 ```
