@@ -293,6 +293,147 @@ struct LibrarianAdapter {
     ctx: Arc<LibToolContext>,
 }
 
+/// The `doc` parameter aliases (`query` and `q` mean `semantic`); none for any other tool.
+pub(crate) fn librarian_param_aliases(tool_name: &str) -> crate::tools::param_alias::AliasMap {
+    // `crate::librarian::tools::Tool` (the inner trait) has no `param_aliases`
+    // method of its own — normalization is a `crate::tools::Tool` (the outer,
+    // dispatch-facing trait) concern, and `LibrarianAdapter` is the one impl of
+    // that trait every librarian tool shares. So per-tool aliases are declared
+    // HERE, keyed on the tool name, rather than on the inner tool structs.
+    //
+    // `doc`'s `find` action's natural-language search parameter is `semantic`,
+    // not `query` — agents habitually reach for `query`/`q` anyway (verified
+    // live: `doc(find, kind="tracker", query="zzz-nonexistent")` returned
+    // unfiltered results with no warning, because `query` is not a schema
+    // property and silently no-ops rather than erroring). No OTHER `doc` action
+    // reads `args["query"]` for a different concept — `topic` (create/update's
+    // stored frontmatter field) and `filter`/`kind`/`status`
+    // (structured/exact-match) are distinct properties this alias does not
+    // touch — so it is safe to declare tool-wide rather than scoped to `find`.
+    match tool_name {
+        "doc" => &[("query", "semantic"), ("q", "semantic")],
+        _ => &[],
+    }
+}
+
+/// Does this call mutate anything the cross-process write guard protects?
+///
+/// **Reads are the closed set; everything else is a write.** The inverse —
+/// enumerating the writes — is what got this wrong twice. The `artifact` arm
+/// listed five mutating actions while the dispatcher routed three more
+/// (`graft`, `append_entry`, `update_entry`), all unguarded; `append_entry`
+/// exists *because* concurrent sessions race on entry-id allocation. The bug
+/// report that found those three then missed `audit_log`, whose
+/// `prune_before_ms` + `confirm=true` runs `DELETE FROM catalog_audit` and
+/// whose `export=true` appends to a committed shard. Two independent
+/// enumerations of one small set, both short.
+///
+/// The asymmetry settles the direction. An unlisted **read** is merely
+/// over-serialised — it takes a lock nobody was contending for. An unlisted
+/// **write** races, on a checkout that routinely carries five or more
+/// concurrent sessions. So a new action, and via the final arm a new
+/// librarian *tool*, is guarded on the day it is added; opting out is a
+/// deliberate edit to a read set right here.
+///
+/// **The exception is a long read, and it is not a softening of the rule.**
+/// `doctor` and `audit_log` scan the whole catalog in their common form.
+/// Guarding them unconditionally would hold the write lock for the length of
+/// a diagnostic and block every other session's writes behind it — trading
+/// this bug for an availability one. They get a read-default arm each,
+/// keyed on their own schema-documented repair opt-in and over-approximated
+/// (`doctor` on `fix` being present at all, so a dry run is guarded too).
+///
+/// docs/issues/archive/2026-09-02-is-write-omits-five-mutating-actions-so-the-write-guard-never-fires.md
+///
+/// Task 4 folded the `artifact_event` tool into `doc` (`event_create` /
+/// `event_list`); `event_list` joins the doc read-set below, `event_create`
+/// falls through the `doc` arm's default (write), same as every other
+/// mutating `doc` action. Task 6 folded the standalone `artifact_refresh`
+/// tool into `doc` as `gather` / `list_stale` — both read-only (`gather`
+/// collects context without writing; `list_stale` only lists), so both join
+/// the doc read-set below and the old `"artifact_refresh" => false` arm is
+/// gone with the tool it guarded.
+pub(crate) fn librarian_call_is_write(tool_name: &str, input: &Value) -> bool {
+    let action = input.get("action").and_then(Value::as_str);
+    match tool_name {
+        // CRUD tool. find/get/graph/state_at/event_list/gather/list_stale are
+        // the only reads; create, update, move, delete, link, graft,
+        // append_entry, update_entry, event_create and augment all mutate, as
+        // does any action added after this line.
+        //
+        // The exception is an action `doc` does not advertise, or none: the handler
+        // refuses it before any arm runs (`artifact::is_unknown_action`), so it cannot
+        // write. Calling it a write made a read-only activation answer
+        // `doc(action="read")` with "File writes are disabled" instead of naming the
+        // action, and took the write lock for nothing. The default above still holds
+        // for every ADVERTISED action, which is where a new mutating one appears.
+        // docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
+        "doc" => {
+            action.is_some_and(|a| !crate::librarian::tools::artifact::is_unknown_action(a))
+                && !matches!(
+                    action,
+                    Some(
+                        "find"
+                            | "get"
+                            | "graph"
+                            | "state_at"
+                            | "event_list"
+                            | "gather"
+                            | "list_stale"
+                    )
+                )
+        }
+        "librarian" => match action {
+            // An action `librarian` does not advertise, or none, is refused by the handler
+            // before any arm runs (`librarian::is_unknown_action`), so it cannot write.
+            // Calling it a write made a read-only activation answer
+            // `librarian(action="frobnicate")` with "File writes are disabled" instead of
+            // naming the action. The default at the bottom still holds for every ADVERTISED
+            // action, which is where a new mutating one appears.
+            // docs/issues/archive/2026-11-09-unknown-librarian-action-is-refused-as-a-read-only-write.md
+            None => false,
+            Some(a) if crate::librarian::tools::librarian::is_unknown_action(a) => false,
+            // Unconditional reads.
+            //
+            // `status` is here for a reason stronger than "it happens not to
+            // write": left to the `_ => true` default it would acquire the
+            // cross-process write lock, which a running `reindex` holds — so
+            // the call would block until the run it is asking about finished,
+            // then truthfully report that nothing is running. That is a new
+            // instrument reproducing the exact non-discrimination the bug it
+            // fixes is about. Pinned by
+            // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
+            Some("context" | "tracker_design" | "workspace_state_at" | "status") => false,
+            // Conditional arms, and the polarities are NOT uniform — do not
+            // copy one onto another. audit_doc_refs and legibility_scan write
+            // by default and opt out on an explicit flag; link_scan, doctor
+            // and audit_log read by default and opt IN.
+            Some("audit_doc_refs") => {
+                input.get("emit_tracker").and_then(Value::as_bool) != Some(false)
+            }
+            Some("legibility_scan") => input.get("write").and_then(Value::as_bool) != Some(false),
+            Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
+            // Read-default because both are long full-catalog scans — see the
+            // doc comment. A write mode added to either that does not route
+            // through these keys must update this arm; `fix` and
+            // `export`/`confirm` are the schema's own repair opt-ins.
+            Some("doctor") => input.get("fix").is_some(),
+            Some("audit_log") => {
+                input.get("export").and_then(Value::as_bool) == Some(true)
+                    || input.get("confirm").and_then(Value::as_bool) == Some(true)
+            }
+            // reindex, merge_worktree, and anything added later.
+            _ => true,
+        },
+        // Every librarian tool is wrapped by the blanket map over
+        // `lib_all_tools()` above, so this arm catches tools added later. It
+        // returns `true` for the reason the arms above default to write: an
+        // unclassified tool that mutates is the failure mode, and an
+        // unclassified tool that reads costs only serialisation.
+        _ => true,
+    }
+}
+
 #[async_trait::async_trait]
 impl crate::tools::Tool for LibrarianAdapter {
     fn name(&self) -> &str {
@@ -311,25 +452,7 @@ impl crate::tools::Tool for LibrarianAdapter {
     }
 
     fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {
-        // `crate::librarian::tools::Tool` (the inner trait) has no `param_aliases`
-        // method of its own — normalization is a `crate::tools::Tool` (the outer,
-        // dispatch-facing trait) concern, and `LibrarianAdapter` is the one impl of
-        // that trait every librarian tool shares. So per-tool aliases are declared
-        // HERE, keyed on `self.inner.name()`, rather than on the inner tool structs.
-        //
-        // `doc`'s `find` action's natural-language search parameter is `semantic`,
-        // not `query` — agents habitually reach for `query`/`q` anyway (verified
-        // live: `doc(find, kind="tracker", query="zzz-nonexistent")` returned
-        // unfiltered results with no warning, because `query` is not a schema
-        // property and silently no-ops rather than erroring). No OTHER `doc` action
-        // reads `args["query"]` for a different concept — `topic` (create/update's
-        // stored frontmatter field) and `filter`/`kind`/`status`
-        // (structured/exact-match) are distinct properties this alias does not
-        // touch — so it is safe to declare tool-wide rather than scoped to `find`.
-        match self.inner.name() {
-            "doc" => &[("query", "semantic"), ("q", "semantic")],
-            _ => &[],
-        }
+        librarian_param_aliases(self.inner.name())
     }
 
     async fn call(&self, input: Value, ctx: &crate::tools::ToolContext) -> Result<Value> {
@@ -396,124 +519,8 @@ impl crate::tools::Tool for LibrarianAdapter {
             .map_err(bridge_recoverable_error)
     }
 
-    /// Does this call mutate anything the cross-process write guard protects?
-    ///
-    /// **Reads are the closed set; everything else is a write.** The inverse —
-    /// enumerating the writes — is what got this wrong twice. The `artifact` arm
-    /// listed five mutating actions while the dispatcher routed three more
-    /// (`graft`, `append_entry`, `update_entry`), all unguarded; `append_entry`
-    /// exists *because* concurrent sessions race on entry-id allocation. The bug
-    /// report that found those three then missed `audit_log`, whose
-    /// `prune_before_ms` + `confirm=true` runs `DELETE FROM catalog_audit` and
-    /// whose `export=true` appends to a committed shard. Two independent
-    /// enumerations of one small set, both short.
-    ///
-    /// The asymmetry settles the direction. An unlisted **read** is merely
-    /// over-serialised — it takes a lock nobody was contending for. An unlisted
-    /// **write** races, on a checkout that routinely carries five or more
-    /// concurrent sessions. So a new action, and via the final arm a new
-    /// librarian *tool*, is guarded on the day it is added; opting out is a
-    /// deliberate edit to a read set right here.
-    ///
-    /// **The exception is a long read, and it is not a softening of the rule.**
-    /// `doctor` and `audit_log` scan the whole catalog in their common form.
-    /// Guarding them unconditionally would hold the write lock for the length of
-    /// a diagnostic and block every other session's writes behind it — trading
-    /// this bug for an availability one. They get a read-default arm each,
-    /// keyed on their own schema-documented repair opt-in and over-approximated
-    /// (`doctor` on `fix` being present at all, so a dry run is guarded too).
-    ///
-    /// docs/issues/archive/2026-09-02-is-write-omits-five-mutating-actions-so-the-write-guard-never-fires.md
-    ///
-    /// Task 4 folded the `artifact_event` tool into `doc` (`event_create` /
-    /// `event_list`); `event_list` joins the doc read-set below, `event_create`
-    /// falls through the `doc` arm's default (write), same as every other
-    /// mutating `doc` action. Task 6 folded the standalone `artifact_refresh`
-    /// tool into `doc` as `gather` / `list_stale` — both read-only (`gather`
-    /// collects context without writing; `list_stale` only lists), so both join
-    /// the doc read-set below and the old `"artifact_refresh" => false` arm is
-    /// gone with the tool it guarded.
     fn is_write(&self, input: &Value) -> bool {
-        let action = input.get("action").and_then(Value::as_str);
-        match self.inner.name() {
-            // CRUD tool. find/get/graph/state_at/event_list/gather/list_stale are
-            // the only reads; create, update, move, delete, link, graft,
-            // append_entry, update_entry, event_create and augment all mutate, as
-            // does any action added after this line.
-            //
-            // The exception is an action `doc` does not advertise, or none: the handler
-            // refuses it before any arm runs (`artifact::is_unknown_action`), so it cannot
-            // write. Calling it a write made a read-only activation answer
-            // `doc(action="read")` with "File writes are disabled" instead of naming the
-            // action, and took the write lock for nothing. The default above still holds
-            // for every ADVERTISED action, which is where a new mutating one appears.
-            // docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
-            "doc" => {
-                action.is_some_and(|a| !crate::librarian::tools::artifact::is_unknown_action(a))
-                    && !matches!(
-                        action,
-                        Some(
-                            "find"
-                                | "get"
-                                | "graph"
-                                | "state_at"
-                                | "event_list"
-                                | "gather"
-                                | "list_stale"
-                        )
-                    )
-            }
-            "librarian" => match action {
-                // An action `librarian` does not advertise, or none, is refused by the handler
-                // before any arm runs (`librarian::is_unknown_action`), so it cannot write.
-                // Calling it a write made a read-only activation answer
-                // `librarian(action="frobnicate")` with "File writes are disabled" instead of
-                // naming the action. The default at the bottom still holds for every ADVERTISED
-                // action, which is where a new mutating one appears.
-                // docs/issues/archive/2026-11-09-unknown-librarian-action-is-refused-as-a-read-only-write.md
-                None => false,
-                Some(a) if crate::librarian::tools::librarian::is_unknown_action(a) => false,
-                // Unconditional reads.
-                //
-                // `status` is here for a reason stronger than "it happens not to
-                // write": left to the `_ => true` default it would acquire the
-                // cross-process write lock, which a running `reindex` holds — so
-                // the call would block until the run it is asking about finished,
-                // then truthfully report that nothing is running. That is a new
-                // instrument reproducing the exact non-discrimination the bug it
-                // fixes is about. Pinned by
-                // `librarian_status_is_a_read_or_it_cannot_observe_a_running_reindex`.
-                Some("context" | "tracker_design" | "workspace_state_at" | "status") => false,
-                // Conditional arms, and the polarities are NOT uniform — do not
-                // copy one onto another. audit_doc_refs and legibility_scan write
-                // by default and opt out on an explicit flag; link_scan, doctor
-                // and audit_log read by default and opt IN.
-                Some("audit_doc_refs") => {
-                    input.get("emit_tracker").and_then(Value::as_bool) != Some(false)
-                }
-                Some("legibility_scan") => {
-                    input.get("write").and_then(Value::as_bool) != Some(false)
-                }
-                Some("link_scan") => input.get("write").and_then(Value::as_bool) == Some(true),
-                // Read-default because both are long full-catalog scans — see the
-                // doc comment. A write mode added to either that does not route
-                // through these keys must update this arm; `fix` and
-                // `export`/`confirm` are the schema's own repair opt-ins.
-                Some("doctor") => input.get("fix").is_some(),
-                Some("audit_log") => {
-                    input.get("export").and_then(Value::as_bool) == Some(true)
-                        || input.get("confirm").and_then(Value::as_bool) == Some(true)
-                }
-                // reindex, merge_worktree, and anything added later.
-                _ => true,
-            },
-            // Every librarian tool is wrapped by the blanket map over
-            // `lib_all_tools()` above, so this arm catches tools added later. It
-            // returns `true` for the reason the arms above default to write: an
-            // unclassified tool that mutates is the failure mode, and an
-            // unclassified tool that reads costs only serialisation.
-            _ => true,
-        }
+        librarian_call_is_write(self.inner.name(), input)
     }
 
     /// The call shapes whose FIRST occurrence in a session is held until the
@@ -3485,6 +3492,66 @@ mod tests {
             row.title.as_deref(),
             Some("Kept title"),
             "same for title: silence is not deletion"
+        );
+    }
+
+    /// The two free functions the door (`codescout call`) uses are the adapter's own
+    /// classification, not a copy of it: for every call shape below the free function and
+    /// `LibrarianAdapter::is_write` / `::param_aliases` agree.
+    ///
+    // mutation: make `LibrarianAdapter::is_write` return `true`, or make
+    // `librarian_call_is_write` ignore its `tool_name`.
+    #[test]
+    fn librarian_call_is_write_matches_the_adapter() {
+        let ctx = Arc::new(
+            crate::librarian::tools::TestToolContextBuilder::new(
+                crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+            )
+            .build(),
+        );
+        let adapter = |tool: &str| LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .find(|t| t.name() == tool)
+                .unwrap_or_else(|| panic!("librarian tool `{tool}` is registered")),
+            ctx: Arc::clone(&ctx),
+        };
+        let cases = [
+            ("doc", json!({"action": "find"})),
+            ("doc", json!({"action": "create"})),
+            ("doc", json!({"action": "append_entry"})),
+            ("doc", json!({"action": "event_list"})),
+            ("doc", json!({"action": "frobnicate"})),
+            ("doc", json!({})),
+            ("librarian", json!({"action": "status"})),
+            ("librarian", json!({"action": "doctor"})),
+            ("librarian", json!({"action": "doctor", "fix": true})),
+        ];
+        let mut writes = 0;
+        for (tool, input) in &cases {
+            let free = librarian_call_is_write(tool, input);
+            assert_eq!(
+                free,
+                adapter(tool).is_write(input),
+                "{tool} {input}: the free function and the adapter disagree"
+            );
+            writes += usize::from(free);
+        }
+        assert!(
+            writes > 0 && writes < cases.len(),
+            "the cases cover both reads and writes ({writes} writes of {})",
+            cases.len()
+        );
+        for tool in ["doc", "librarian"] {
+            assert_eq!(
+                librarian_param_aliases(tool),
+                adapter(tool).param_aliases(),
+                "{tool}: aliases"
+            );
+        }
+        assert_eq!(
+            librarian_param_aliases("doc"),
+            &[("query", "semantic"), ("q", "semantic")]
         );
     }
 }

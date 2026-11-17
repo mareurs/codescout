@@ -213,6 +213,17 @@ enum Commands {
     /// parses as an object with `"shown": false` (`--json`). Used by session-start hooks.
     HotView(codescout::cli::hot_view::HotViewArgs),
 
+    /// Run one MCP librarian tool's own `call` from a shell or a script. Callable tools: `doc`
+    /// (every `doc` action). The input is the MCP tool's argument object, for example
+    /// `codescout call doc '{"action":"find","kind":"spec"}'`. Give it as a JSON object, as
+    /// `@<file>` to read it from a file, or as `-` to read it from stdin. Output is one JSON
+    /// value on stdout: exit 0 and the tool's result, or exit 1 and
+    /// `{"ok":false,"error":…}` (with `"hint"` when the error carries one). A write takes the
+    /// project write lock, as the MCP server does. `--schema` prints the tool's input schema
+    /// and needs no project; `--project <dir>` names the project (default: the current
+    /// directory).
+    Call(codescout::cli::call::CallArgs),
+
     /// Scan the librarian catalog for invariant violations — path form, ADS
     /// colons, `..` segments, missing files, worktree-scoped rows, entry
     /// validity, claim liveness and more. Read-only by default; `--fix=<repair>`
@@ -591,6 +602,9 @@ async fn main() -> Result<()> {
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
+        }
+        Commands::Call(args) => {
+            codescout::cli::call::run(args).await?;
         }
         Commands::Doctor(args) => {
             codescout::cli::doctor::run(args).await?;
