@@ -230,6 +230,7 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
             body: a.body.as_deref(),
         },
         today,
+        &crate::librarian::catalog::audit::resolve_actor(),
     )
     .map_err(|problems| problems_refusal(&problems))?;
     check_key(&root, &entry.rel_path, &entry.key, KeyOwner::Entry)?;
