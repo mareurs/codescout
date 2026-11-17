@@ -205,6 +205,9 @@ def gate_fixture(tmp_path):
         CARGO_STARTED=str(tmp_path / "cargo-started"), PY_RESULT=str(tmp_path / "py-result"),
         TMPDIRS=str(tmp_path / "tmpdirs.txt"), TMPDIR=str(tmp_path / "orig-tmp"),
         CODESCOUT_GATE_TMPFS_BASE=str(tmp_path / "tmpbase"),
+        # pytest's basetemp may lie below a stray `.git` on a machine that has the hazard (bug
+        # 3c5fa35d9d2754a7); the preflight that refuses to start there is covered in tests/gate-slot.sh.
+        CODESCOUT_GATE_TMP_PREFLIGHT="off",
         PY_PID_FILE=str(tmp_path / "py-pid"),
         FORMAT_MARKER=str(tmp_path / "format-called"), SNAPSHOT_RECORD=str(tmp_path / "snapshot.json"),
         FMT_EXIT="0", FAILED_LANE="none", REAL_PYTHON=sys.executable,
