@@ -15144,7 +15144,10 @@ mod guide_hint_tests {
             .await
             .unwrap();
         let first = doc
-            .call_content(json!({"action": "event_list", "id": "nonexistent"}), &ctx)
+            .call_content(
+                json!({"action": "event_list", "id": "0123456789abcdef"}),
+                &ctx,
+            )
             .await
             .unwrap();
         // `extract_hint` only proves SOMETHING shipped — the `_guide_hint`
@@ -15164,7 +15167,10 @@ mod guide_hint_tests {
             first_guide.chars().take(400).collect::<String>()
         );
         let second = doc
-            .call_content(json!({"action": "event_list", "id": "nonexistent"}), &ctx)
+            .call_content(
+                json!({"action": "event_list", "id": "0123456789abcdef"}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(

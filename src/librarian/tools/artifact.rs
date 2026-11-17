@@ -534,15 +534,21 @@ impl Tool for Artifact {
         })
     }
 
-    async fn call(&self, ctx: &ToolContext, args: Value) -> Result<Value> {
+    async fn call(&self, ctx: &ToolContext, mut args: Value) -> Result<Value> {
         let action = args["action"]
             .as_str()
-            .ok_or_else(|| super::action_required_error(advertised_actions()))?;
+            .ok_or_else(|| super::action_required_error(advertised_actions()))?
+            .to_string();
+        let action = action.as_str();
         if is_unknown_action(action) {
             return Err(unknown_action_error(action));
         }
         // Before anything is stamped or dispatched: a refused call must leave no trace.
         refuse_dry_run(action, &args)?;
+        // A key (`conventions`, `[[conventions]]`) in `id`/`src_id`/`dst_id` becomes the document's
+        // id here, so `write_target_id`, the flatteners and every verb below read ids only. Before
+        // the audit stamp, so a refused key leaves no trace; the catalog lock is not held past it.
+        super::doc_ref::resolve_doc_refs(ctx, &mut args)?;
         // Best-effort: identity enrichment must never fail a tool call; a failed
         // stamp degrades the row to verb=NULL, which audit_log surfaces honestly.
         if let Err(e) = ctx.catalog.lock().set_audit_verb(&format!("doc.{action}")) {

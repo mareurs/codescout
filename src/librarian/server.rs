@@ -135,7 +135,7 @@ mod tests {
                 &ctx,
                 serde_json::json!({
                     "action": "get",
-                    "id": "x",
+                    "id": "0123456789abcdef",
                     "include_links": "true"   // should be bool
                 }),
             )

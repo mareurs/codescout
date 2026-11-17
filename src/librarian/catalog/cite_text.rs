@@ -175,12 +175,9 @@ pub(crate) fn grammar_form_of(
 ///
 /// Only [`Reference::File`] is resolved here; another variant is an internal error, because the
 /// caller filters them.
-// No production caller yet: the `doc` actions that take a key call it next. Drop this attribute
-// with the first caller; `expect` makes the build say so.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the key-addressed doc actions are its callers")
-)]
+///
+/// Its callers are the `doc` actions that take a key, not a cite, so a refusal here is plain
+/// (see [`neutral_refusal`]): it never starts "cite refused:".
 pub(crate) fn document_id_of(
     conn: &rusqlite::Connection,
     main_root: &Path,
@@ -193,17 +190,19 @@ pub(crate) fn document_id_of(
         ));
     };
     let repo_root = worktree_root.unwrap_or(main_root);
-    let committed = repo_name::read(repo_root).map_err(|e| unreadable(e, repo_root))?;
+    let committed =
+        repo_name::read(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
     if let Some(qualifier) = repo {
         if committed.as_ref() != Some(qualifier) {
-            return Err(refused(format!(
+            return Err(neutral_refusal(format!(
                 "`[[{qualifier}/{key}]]` names another repository; across repositories a \
                  citation is report-only, so only a key of this repository can address a \
                  document here"
             )));
         }
     }
-    let space = key_space::load(repo_root).map_err(|e| unreadable(e, repo_root))?;
+    let space =
+        key_space::load(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
 
     // path -> (plain spelling, id): the main rows, then the worktree rows over them.
     let mut view: BTreeMap<String, (bool, String)> = BTreeMap::new();
@@ -235,8 +234,8 @@ pub(crate) fn document_id_of(
     };
     for problem in check_tree(gate_name, &space, &population).problems {
         if matches!(&problem, GateProblem::DuplicateKey { key: held, .. } if held == key) {
-            return Err(refused(format!(
-                "the key `{key}` does not name one document: {}; cite the one you mean by its \
+            return Err(neutral_refusal(format!(
+                "the key `{key}` does not name one document: {}; name the one you mean by its \
                  16-hex id instead",
                 problem.render()
             )));
@@ -248,11 +247,11 @@ pub(crate) fn document_id_of(
             .get(*rel)
             .map(|(_, id)| id.clone())
             .ok_or_else(|| anyhow::anyhow!("internal: a holder of the key has no row")),
-        [] if !outside.is_empty() => Err(refused(format!(
+        [] if !outside.is_empty() => Err(neutral_refusal(format!(
             "the key `{key}` belongs to a document that lies outside the key space \
-             ({KEY_SPACE_FILE_REL}), so it has no key to cite; use its 16-hex id instead"
+             ({KEY_SPACE_FILE_REL}), so it has no key; use its 16-hex id instead"
         ))),
-        [] => Err(refused(format!(
+        [] => Err(neutral_refusal(format!(
             "no catalogued document of this repository has the key `{key}`; if the file exists, \
              run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
         ))),
@@ -270,11 +269,22 @@ fn refused(message: String) -> anyhow::Error {
 /// A refusal for a configuration file of `root` that cannot be read: the lower layer's text with
 /// the repository's path taken out.
 fn unreadable(e: anyhow::Error, root: &Path) -> anyhow::Error {
+    refused(unreadable_text(e, root))
+}
+
+/// The text of [`unreadable`], for a caller that words the refusal itself.
+fn unreadable_text(e: anyhow::Error, root: &Path) -> String {
     let root = root.display().to_string();
-    let text = format!("{e:#}")
+    format!("{e:#}")
         .replace(&format!("{root}/"), "")
-        .replace(&root, "the repository");
-    refused(text)
+        .replace(&root, "the repository")
+}
+
+/// A refusal that is not about a cite: the same recoverable, input-driven error as [`refused`],
+/// without its "cite refused:" lead. [`document_id_of`] answers the `doc` actions that take a
+/// key, where that lead reads wrongly.
+fn neutral_refusal(message: String) -> anyhow::Error {
+    LibrarianRecoverableError::new(message)
 }
 
 fn file_name_of(abs_path: &str) -> String {

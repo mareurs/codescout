@@ -619,6 +619,9 @@ pub mod schema_validate;
 pub mod tracker_design;
 
 pub mod artifact;
+// Not a registered `Tool`: `call` of `artifact` turns a key in `id`/`src_id`/`dst_id` into an id
+// before any verb runs; the CLI's `doc` command calls it too.
+pub(crate) mod doc_ref;
 pub mod librarian;
 
 // Not a registered `Tool` — an internal write-gate helper (overlay
