@@ -171,9 +171,19 @@ pub(crate) fn apply_to_shell(command: &mut tokio::process::Command) -> anyhow::R
     super::provenance_fence_context::apply_to_shell(command)
 }
 
-/// Put `dir` first on the command's `PATH`: its own `PATH` when it sets one, else the process
-/// `PATH`. With no `dir`, the command is unchanged.
+/// Put `dir` first on the command's `PATH`. A command whose `PATH` was removed or never set gets
+/// the process `PATH` (with the link directory first), when the process has one. With no `dir`,
+/// the command is unchanged.
 fn put_on_path(command: &mut tokio::process::Command, dir: Option<&std::path::Path>) {
+    put_on_path_with(command, dir, std::env::var_os("PATH"));
+}
+
+/// [`put_on_path`] with the process `PATH` passed in.
+fn put_on_path_with(
+    command: &mut tokio::process::Command,
+    dir: Option<&std::path::Path>,
+    process_path: Option<std::ffi::OsString>,
+) {
     let Some(dir) = dir else {
         return;
     };
@@ -182,8 +192,12 @@ fn put_on_path(command: &mut tokio::process::Command, dir: Option<&std::path::Pa
         .get_envs()
         .find(|(key, _)| *key == std::ffi::OsStr::new("PATH"))
         .and_then(|(_, value)| value.map(std::ffi::OsStr::to_owned));
-    let current = own.or_else(|| std::env::var_os("PATH"));
-    command.env("PATH", super::self_path::path_with(dir, current.as_deref()));
+    let Some(current) = own.or(process_path) else {
+        // No `PATH` to put the directory in front of. A `PATH` of the link directory alone would
+        // hide `sh`, which the shell spawn looks up through the child's `PATH`.
+        return;
+    };
+    command.env("PATH", super::self_path::path_with(dir, Some(&current)));
 }
 
 #[cfg(test)]
@@ -299,18 +313,50 @@ mod tests {
 
     #[test]
     fn a_command_without_its_own_path_gets_the_process_path_after_the_link_dir() {
-        let process_path = std::env::var_os("PATH").unwrap_or_default();
+        let process_path = std::env::join_paths(["/proc/one", "/proc/two"]).unwrap();
         for remove in [false, true] {
             let mut command = tokio::process::Command::new("unused");
             if remove {
                 command.env_remove("PATH");
             }
-            put_on_path(&mut command, Some(std::path::Path::new("/self/bin")));
+            put_on_path_with(
+                &mut command,
+                Some(std::path::Path::new("/self/bin")),
+                Some(process_path.clone()),
+            );
             let path = command_path(&command).unwrap();
-            let mut expected = vec![std::path::PathBuf::from("/self/bin")];
-            expected.extend(split(&process_path));
-            assert_eq!(split(&path), expected, "remove={remove}");
+            assert_eq!(
+                split(&path),
+                [
+                    std::path::PathBuf::from("/self/bin"),
+                    std::path::PathBuf::from("/proc/one"),
+                    std::path::PathBuf::from("/proc/two")
+                ],
+                "remove={remove}"
+            );
         }
+    }
+
+    /// With no `PATH` anywhere, a child's `sh` is found by the exec search's own default. A `PATH`
+    /// of just the link directory would hide `sh`, so the command keeps no `PATH` entry.
+    #[test]
+    fn no_path_anywhere_leaves_the_command_without_a_path_entry() {
+        let dir = std::path::Path::new("/self/bin");
+        let mut never_set = tokio::process::Command::new("unused");
+        put_on_path_with(&mut never_set, Some(dir), None);
+        assert!(
+            never_set
+                .as_std()
+                .get_envs()
+                .all(|(key, _)| key != std::ffi::OsStr::new("PATH")),
+            "{:?}",
+            never_set.as_std().get_envs().collect::<Vec<_>>()
+        );
+
+        let mut removed = tokio::process::Command::new("unused");
+        removed.env_remove("PATH");
+        put_on_path_with(&mut removed, Some(dir), None);
+        assert_eq!(command_path(&removed), None);
     }
 
     #[test]

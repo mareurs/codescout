@@ -16,8 +16,15 @@ use std::sync::OnceLock;
 #[cfg(unix)]
 const LINK_NAME: &str = "codescout";
 
+/// The start of the name a creator gives its link before it renames it onto `LINK_NAME`.
+#[cfg(unix)]
+const TEMP_PREFIX: &str = ".link-";
+
 /// A directory that holds one entry, `codescout`, a link to `exe`. Created on first use as
 /// `<cache_root>/codescout/self-bin/<hex of a hash of exe>/`. `None` on any failure.
+///
+/// The directory goes first on every child's `PATH`, so an existing one is used only when it
+/// passes [`directory_is_trusted`]; nothing in it is deleted when it does not.
 ///
 /// Safe for several processes to call together: the link is made under a unique temporary name
 /// and renamed onto `codescout`, which replaces any earlier entry in one step. Needs an absolute
@@ -26,7 +33,7 @@ const LINK_NAME: &str = "codescout";
 pub(crate) fn link_dir_for(exe: &Path, cache_root: &Path) -> Option<PathBuf> {
     use sha2::{Digest, Sha256};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{symlink, DirBuilderExt};
+    use std::os::unix::fs::symlink;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -40,16 +47,16 @@ pub(crate) fn link_dir_for(exe: &Path, cache_root: &Path) -> Option<PathBuf> {
         .join("self-bin")
         .join(hex::encode(&digest[..16]));
     let link = dir.join(LINK_NAME);
-    if std::fs::read_link(&link).is_ok_and(|target| target == exe) {
+    if std::fs::read_link(&link).is_ok_and(|target| target == exe) && directory_is_trusted(&dir) {
         return Some(dir);
     }
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .ok()?;
+    std::fs::create_dir_all(dir.parent()?).ok()?;
+    crate::util::private_dir::create_private_dir(&dir).ok()?;
+    if !directory_is_trusted(&dir) {
+        return None;
+    }
     let temp = dir.join(format!(
-        ".link-{}-{}",
+        "{TEMP_PREFIX}{}-{}",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -60,6 +67,43 @@ pub(crate) fn link_dir_for(exe: &Path, cache_root: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(dir)
+}
+
+/// Whether an existing link directory may be put on a child's `PATH`: a real directory, owned by
+/// the effective user, writable by no one else, that holds nothing but `codescout` and the
+/// temporary links of a creator that is running or died (`.link-<pid>-<n>`).
+#[cfg(unix)]
+fn directory_is_trusted(dir: &Path) -> bool {
+    use crate::util::private_dir::{effective_uid, verify_private_dir};
+
+    if verify_private_dir(dir, effective_uid()).is_err() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        entry.is_ok_and(|entry| {
+            let name = entry.file_name();
+            name == LINK_NAME
+                || (is_temp_link_name(&name)
+                    && entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+        })
+    })
+}
+
+/// `.link-<digits>-<digits>`: the name a creator gives its link before the rename.
+#[cfg(unix)]
+fn is_temp_link_name(name: &OsStr) -> bool {
+    let Some(rest) = name
+        .to_str()
+        .and_then(|name| name.strip_prefix(TEMP_PREFIX))
+    else {
+        return false;
+    };
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    rest.split_once('-')
+        .is_some_and(|(pid, n)| is_number(pid) && is_number(n))
 }
 
 /// Creating a link needs privileges on Windows, so there the link directory is not made and
@@ -146,18 +190,81 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_second_call_reuses_the_directory() {
+        use std::os::unix::fs::MetadataExt;
         let work = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let exe = fake_exe(work.path());
         let first = link_dir_for(&exe, cache.path()).expect("link dir");
-        let target_before = std::fs::read_link(first.join("codescout")).unwrap();
+        // The inode tells a reused link from a remade one; the link target is the same for both.
+        let inode_before = std::fs::symlink_metadata(first.join("codescout"))
+            .unwrap()
+            .ino();
         let second = link_dir_for(&exe, cache.path()).expect("link dir");
         assert_eq!(first, second);
         assert_eq!(entries(&second), vec![OsString::from("codescout")]);
         assert_eq!(
-            std::fs::read_link(second.join("codescout")).unwrap(),
-            target_before
+            std::fs::symlink_metadata(second.join("codescout"))
+                .unwrap()
+                .ino(),
+            inode_before
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_directory_with_another_entry_is_not_trusted() {
+        let work = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let exe = fake_exe(work.path());
+        let dir = link_dir_for(&exe, cache.path()).expect("link dir");
+        std::fs::write(dir.join("git"), "#!/bin/sh\n").unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), None);
+        // Also when the link is missing: a planted entry in a fresh-looking directory is refused.
+        std::fs::remove_file(dir.join("codescout")).unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_directory_writable_by_others_is_not_trusted() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let exe = fake_exe(work.path());
+        let dir = link_dir_for(&exe, cache.path()).expect("link dir");
+        for mode in [0o777, 0o770, 0o707] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(link_dir_for(&exe, cache.path()), None, "mode {mode:o}");
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), Some(dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_temporary_link_beside_the_entry_does_not_fail_the_directory() {
+        let work = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let exe = fake_exe(work.path());
+        let dir = link_dir_for(&exe, cache.path()).expect("link dir");
+        std::os::unix::fs::symlink(&exe, dir.join(".link-4242-7")).unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), Some(dir.clone()));
+        // Only the shape of a temporary link name is tolerated, not any hidden entry.
+        std::os::unix::fs::symlink(&exe, dir.join(".git")).unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_standing_where_the_directory_belongs_is_not_trusted() {
+        let work = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let exe = fake_exe(work.path());
+        let dir = link_dir_for(&exe, cache.path()).expect("link dir");
+        let real = work.path().join("real");
+        std::fs::rename(&dir, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &dir).unwrap();
+        assert_eq!(link_dir_for(&exe, cache.path()), None);
     }
 
     #[cfg(unix)]
