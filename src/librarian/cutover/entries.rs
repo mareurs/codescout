@@ -207,8 +207,7 @@ fn block_and_prose(section: &str) -> (Option<Map<String, Value>>, Vec<&str>) {
             continue;
         }
         let trimmed = line.trim_start();
-        let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
-        if ticks >= 3 && trimmed[ticks..].trim() == ENTRY_INFO {
+        if let Some(ticks) = entry_opener(line) {
             open = Some((ticks, String::new()));
         } else if !trimmed.starts_with('#') && !trimmed.starts_with("**Valid:**") {
             prose.push(line);
@@ -329,14 +328,19 @@ fn home_offset(doc: &str) -> Option<usize> {
     Some(body_start + before)
 }
 
-/// Whether `section` holds a `params-entry` opener line: a fence of three or more backticks whose
-/// info string is `params-entry`, whether or not its JSON parses. Such a section is not edited.
+/// The fence length of `line` when it opens a `params-entry` block: three or more backticks, then
+/// the info string `params-entry`. One definition for the reader of a block and for the check
+/// that a section holds one, so they cannot drift.
+fn entry_opener(line: &str) -> Option<usize> {
+    let trimmed = line.trim_start();
+    let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+    (ticks >= 3 && trimmed[ticks..].trim() == ENTRY_INFO).then_some(ticks)
+}
+
+/// Whether `section` holds a `params-entry` opener line, whether or not its JSON parses. Such a
+/// section is not edited.
 fn has_entry_opener(section: &str) -> bool {
-    section.lines().any(|line| {
-        let trimmed = line.trim_start();
-        let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
-        ticks >= 3 && trimmed[ticks..].trim() == ENTRY_INFO
-    })
+    section.lines().any(|line| entry_opener(line).is_some())
 }
 
 /// `doc` with `block` (a fenced block ending in a line end) inside the first section that defines
@@ -361,8 +365,10 @@ fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
         .find(|&i| !lines[i].trim().is_empty())
         .unwrap_or(first);
     let mut fence = crate::util::markdown_fence::FenceState::new();
+    // Fed as `headings::parse` feeds it (indent dropped), so the check and the reader agree on
+    // which lines are inside a fence.
     for line in &lines[..=last] {
-        fence.feed(line.trim_end_matches(['\n', '\r']));
+        fence.feed(line.trim_end_matches(['\n', '\r']).trim_start());
     }
     if fence.in_fence() {
         return None;
@@ -412,31 +418,31 @@ fn insert_section(doc: &str, section: &str) -> String {
     }
 }
 
-/// Give every params entry of `row` whose token `text` does not define a section, and report each
-/// entry (D-R13). Returns the new text and one item per entry, in the order of the collection; the
-/// citation items of a recovered section follow its entry's item.
+/// Give every params entry of `row` a place in the text, and report each entry (D-R13). Returns
+/// the new text and one item per entry, in the order of the collection; the citation items of a
+/// written section or block follow its entry's item.
 ///
-/// An entry whose token the text defines is `already_exported` when its fields are in the section.
-/// When it lacks some, the fields the section does not hold go into one `params-entry` block (keys
-/// sorted) inside the section, before the first heading line that follows the entry's own and
-/// else at the end of its first owned run, and the entry is `moved`; lines already there keep
-/// their bytes. The entry is `unrecoverable` when the insertion point is inside a code fence or the
-/// text would not read back with the fields in the section, and `skipped` with the fields it
-/// lacks when the section already holds a `params-entry` opener line (it is not edited).
-/// `entry_high_water_<P>` does not move for a defined entry.
-/// A field is in the section when the section's
-/// `params-entry` block holds the key with an equal value, or when one prose line of the section
-/// (outside its headings and its `**Valid:**` line) holds the key and the value; a value that says
-/// nothing is always in. The section of a recovered entry is a `params-entry` block holding the
-/// entry's JSON without `id` (keys sorted), under the heading and validity stamp of a live write.
-/// `rewrite` reads the old citation forms of the new section in the context of the whole text: the
-/// heading holds the entry's title, where no form is rewritten, so they are reported here as the
-/// plan of the commit that holds the section reports them (D-R9).
+/// An entry whose token the text does not define gets a section: a `params-entry` block holding
+/// the entry's JSON without `id` (keys sorted), under the heading and validity stamp of a live
+/// write. An entry whose token the text defines is `already_exported` when its fields are in the
+/// section. When it lacks some, the fields the section does not hold go into one `params-entry`
+/// block (keys sorted) inside the section, before the first heading line that follows the entry's
+/// own, else at the end of the section; the entry is `moved`, and lines already there keep their
+/// bytes. It is `unrecoverable` when the insertion point is inside a code fence or the text would
+/// not read back with the fields in the section, and `skipped` with the fields it lacks when the
+/// section already holds a `params-entry` opener line (it is not edited).
+///
+/// A field is in the section when the section's `params-entry` block holds the key with an equal
+/// value, or when one prose line of the section (outside its headings and its `**Valid:**` line)
+/// holds the key and the value; a value that says nothing is always in. `rewrite` reads the old
+/// citation forms of the added text in the context of the whole text: the heading of a new section
+/// holds the entry's title, where no form is rewritten, so they are reported here as the plan of
+/// the commit that holds the text reports them (D-R9).
 ///
 /// A section that would not read back as the token's section (an unclosed code fence before it
 /// swallows it) is not written: the entry is `unrecoverable`, so a rerun does not add it again.
 /// `entry_high_water_<P>` rises to the highest recovered number when the document has a
-/// frontmatter block, and never falls.
+/// frontmatter block, and never falls; a defined entry does not move it.
 pub fn recover_params_entries(
     rel_path: &str,
     text: &str,
@@ -1113,6 +1119,8 @@ mod tests {
         assert_eq!(statuses(&items), [Status::Moved]);
         assert_eq!(defined(&out), ["F-1", "F-2"]);
         // The tracker splitter puts the block (lines 2-5) and its blank line in F-1's record.
+        // The splitter cuts a record's body from its `lines` (`expected_body` slices `r.lines`), so
+        // lines 2-6 inside F-1's range are in F-1's migrated body.
         use crate::librarian::tracker_migration::records::{split_source, SourceKind};
         let split = split_source(&out, &SourceKind::File, &[]);
         let lines_of = |token: &str| {
@@ -1189,6 +1197,31 @@ mod tests {
         let (again, items) = recover("l.md", &out, &row);
         assert_eq!(again, out);
         assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+    }
+
+    #[test]
+    fn an_unclosed_indented_fence_at_the_insertion_point_writes_nothing() {
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let text = "## F-1 — p\n- step\n  ```\n  code\n";
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(out, text, "the text is not touched");
+        assert_eq!(statuses(&items), [Status::Unrecoverable]);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+        let (again, items) = recover("l.md", &out, &row);
+        assert_eq!(again, out);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+    }
+
+    #[test]
+    fn an_indented_fence_closed_at_column_zero_does_not_block_the_insertion() {
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let text = "## F-1 — p\n- step\n  ```\n  code\n```\nprose\n";
+        let (out, items) = recover("l.md", text, &row);
+        assert_eq!(
+            out,
+            "## F-1 — p\n- step\n  ```\n  code\n```\nprose\n\n```params-entry\n{\"next\":\"x\"}\n```\n"
+        );
+        assert_eq!(statuses(&items), [Status::Moved]);
     }
 
     #[test]
