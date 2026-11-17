@@ -106,7 +106,9 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 /// stores: the parse, the history walk, the key index's problem rules, `store_document`, the
 /// `document.owner_key` column, the entry fields. A change that alters no stored value needs no
 /// bump.
-pub const PARSER_VERSION: &str = "2";
+///
+/// Reserving a frontmatter key (`log`, 2026-11-17) changes what an entry stores, so it needed a bump.
+pub const PARSER_VERSION: &str = "3";
 
 /// The chunk grain, fixed: 2048 characters (512 tokens), the old indexer's `CHUNK_CHARS`. It is
 /// not read from `.codescout/project.toml`, which is not committed.

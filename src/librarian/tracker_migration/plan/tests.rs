@@ -163,6 +163,20 @@ fn keys(p: &MigrationPlan) -> Vec<&str> {
     p.writes.keys().map(String::as_str).collect()
 }
 
+#[test]
+fn a_migrated_entry_carries_no_log() {
+    let p = plan(&mapping(), TRACKER);
+    no_problems(&p);
+    for path in [F1_PATH, F2_PATH] {
+        let text = &p.writes[path];
+        assert!(!text.contains("log:"), "{text}");
+        let parsed = fm(text);
+        assert!(!parsed.extra.contains_key("log"), "{text}");
+        let meta = crate::librarian::lifecycle::entry::parse_entry(&parsed).unwrap();
+        assert!(meta.log.is_empty(), "{text}");
+    }
+}
+
 fn range_of<'a>(p: &'a MigrationPlan, token: &str) -> &'a OwnedRange {
     p.ranges
         .iter()

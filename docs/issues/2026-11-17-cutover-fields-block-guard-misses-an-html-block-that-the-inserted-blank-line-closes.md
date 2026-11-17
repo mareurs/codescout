@@ -1,13 +1,14 @@
 ---
 id: '520777c205237698'
 kind: bug
-status: open
+status: fixed
 title: Cutover fields-block guard misses an HTML block that the inserted blank line closes, so a second plan still writes
 tags:
 - cluster/guard-narrower-than-its-name
+closed: 2026-11-17
 opened: 2026-11-17
 severity: low
-unverified: Reproduced with a pulldown-cmark probe by the final re-reviewer, not through `cutover plan` and `export`; no regression test exists. No live tracker with params entries has the shape.
+unverified: 'CLEARED 2026-11-17. Was: reproduced with a pulldown-cmark probe only, no regression test. A regression test now fails before the fix and passes after it; the shape was still not run end to end through cutover plan and export (no live file has it).'
 ---
 
 ## Observed
@@ -43,3 +44,18 @@ Also refuse when CommonMark puts the last line before the block inside an HTML b
 ## Class fit
 
 The guard says it refuses an insert that would change how the file reads, but it compares only the new text with the block, so it is narrower than that statement. An HTML block that the inserted blank line closes slips through.
+
+
+## Fix provenance
+
+- **SHA:** `325a5844c` (`experiments`), landed by the merge `af59ac971` on 2026-11-17
+- **patch-id:** `3ead49c9eabc08e234e67a09f6de345c7d7d73a7`
+
+`insert_fields_block` now also returns `None` when an HTML block of the original text starts before the insertion point and runs past it (`html_block_crosses`, `src/librarian/cutover/entries.rs`). The fix reads the original text, as the "Possible fix" section proposed. It covers HTML blocks only. A list item or a block quote that the inserted blank line ends is a different shape. This bug did not claim it, and it was not probed.
+
+## Tests added
+
+- `a_block_whose_blank_line_closes_an_html_block_is_refused` (`src/librarian/cutover/entries.rs`): the input of this bug. It failed before the fix (`insert_fields_block` returned `Some`) and passes after it. It also checks that `recover` leaves the text alone and reports `REASON_FIELDS_UNREADABLE`.
+- `an_html_block_that_ends_before_the_insertion_point_does_not_block_it`: the control. An HTML block that ends at its own blank line before the insertion point still allows the write.
+
+Not run end to end through `cutover plan` and `export` on a file of this shape: no live tracker with params entries has the shape (see Extent).

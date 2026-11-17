@@ -191,6 +191,14 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let previous_status = dst.status.clone();
 
+    // A lifecycle entry's status is written by `doc(action="update")` alone, which also records
+    // it in the entry's log; refuse before anything is written.
+    if superseding && super::places_as_entry(ctx, &dst.abs_path)? {
+        return Err(super::entry_status_refusal(
+            "set the status with doc(action=\"update\") and cite the successor in the entry body",
+        ));
+    }
+
     // FILE BEFORE CATALOG, and the order is load-bearing. This project declares the file
     // the source of truth and the catalog a derived index, so a failed disk write must
     // leave the catalog untouched rather than recording a transition that never reached

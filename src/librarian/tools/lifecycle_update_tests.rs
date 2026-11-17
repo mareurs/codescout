@@ -728,3 +728,291 @@ fn a_lifecycle_file_below_no_managed_root_is_refused() {
     assert_eq!(root, roots[0]);
     assert_eq!(rel, "docs/trackers/ledgers/d/x.md");
 }
+
+/// The `log` strings of an entry document; empty when it has none.
+fn log_lines(text: &str) -> Vec<String> {
+    let fm = frontmatter::parse(text).unwrap().0.unwrap();
+    match fm.extra.get("log") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| i.as_str().expect("a log item is a string").to_string())
+            .collect(),
+        Some(other) => panic!("log is not a list: {other}"),
+        None => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_status_update_appends_one_log_item_through_the_tool() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(&ctx, &id, json!({"status": "done"})).await.unwrap();
+    let log = log_lines(&read(tmp.path(), ENTRY));
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].starts_with(&format!("{} open -> done codescout:", today())),
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_body_overwrite_and_body_edits_keep_the_log() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = log_lines(&read(tmp.path(), ENTRY));
+    assert_eq!(before.len(), 1);
+    update(
+        &ctx,
+        &id,
+        json!({"body": "## Decision\n\nWe pick Y after all, for reasons.\n"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(log_lines(&read(tmp.path(), ENTRY)), before);
+    update(
+        &ctx,
+        &id,
+        json!({"body_edits": [{"heading": "## Decision", "action": "edit",
+            "old_string": "Y", "new_string": "Z"}]}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), ENTRY);
+    assert!(text.contains("We pick Z after all"), "{text}");
+    assert_eq!(log_lines(&text), before);
+}
+
+#[tokio::test]
+async fn a_status_and_a_body_in_one_call_keep_the_new_item() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "done", "body": "## Decision\n\nDone, with a new body text.\n"}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), ENTRY);
+    let log = log_lines(&text);
+    assert_eq!(log.len(), 1, "{text}");
+    assert!(
+        log[0].starts_with(&format!("{} open -> done codescout:", today())),
+        "{log:?}"
+    );
+    assert!(text.contains("Done, with a new body text."), "{text}");
+}
+
+#[tokio::test]
+async fn log_in_extra_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let before = read(tmp.path(), ENTRY);
+    let text = refusal(
+        &ctx,
+        &id,
+        json!({"extra": {"log": ["2026-01-01 open created me"]}}),
+    )
+    .await;
+    assert!(text.contains("\"log\""), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), before);
+}
+
+#[tokio::test]
+async fn a_null_log_in_extra_cannot_wipe_an_existing_log() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = read(tmp.path(), ENTRY);
+    assert_eq!(log_lines(&before).len(), 1, "{before}");
+    let text = refusal(&ctx, &id, json!({"extra": {"log": null}})).await;
+    assert!(text.contains("\"log\""), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), before, "the log survives");
+}
+
+#[tokio::test]
+async fn a_second_same_day_reconfirmation_changes_nothing_through_the_tool() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(&ctx, &id, json!({"status": "open"})).await.unwrap();
+    let once = read(tmp.path(), ENTRY);
+    let log = log_lines(&once);
+    assert_eq!(log.len(), 1, "{once}");
+    assert!(
+        log[0].starts_with(&format!("{} open confirmed codescout:", today())),
+        "{log:?}"
+    );
+    update(&ctx, &id, json!({"status": "open"})).await.unwrap();
+    assert_eq!(
+        read(tmp.path(), ENTRY),
+        once,
+        "a second same-day reconfirmation leaves the file byte-identical"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_log_is_named_in_the_update_refusal() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let broken = entry(&format!("kind: entry\n{OPEN_FIELDS}log: not a list\n"));
+    let id = seed(&ctx, tmp.path(), ENTRY, &broken, "entry", "open");
+    let text = refusal(&ctx, &id, json!({"status": "done"})).await;
+    assert!(text.contains("`log` is not a list"), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), broken);
+}
+
+async fn event(ctx: &ToolContext, id: &str, kind: &str, payload: Value) -> anyhow::Result<Value> {
+    super::event_create::call(
+        ctx,
+        json!({"artifact_id": id, "kind": kind, "payload": payload}),
+    )
+    .await
+}
+
+const PLAIN: &str = "---\nkind: tracker\ntitle: T\nstatus: active\n---\n\n# T\n";
+const PLAIN_REL: &str = "docs/notes/plain.md";
+
+/// An entry that `doc(update)` has moved to `waiting`, so its log holds one item.
+async fn waiting_entry(ctx: &ToolContext, root: &Path) -> (String, String) {
+    let id = seed(ctx, root, ENTRY, &open_entry(), "entry", "open");
+    update(
+        ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = read(root, ENTRY);
+    assert_eq!(log_lines(&before).len(), 1, "{before}");
+    (id, before)
+}
+
+fn assert_entry_status_refusal(text: &str) {
+    assert!(text.contains("doc(action=\"update\")"), "{text}");
+    assert!(text.contains("also records it in the entry log"), "{text}");
+    assert_one_remedy(text);
+}
+
+#[tokio::test]
+async fn a_status_change_event_on_an_entry_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let (id, before) = waiting_entry(&ctx, tmp.path()).await;
+    let err = event(&ctx, &id, "status_change", json!({"to": "done"}))
+        .await
+        .unwrap_err();
+    assert_entry_status_refusal(&format!("{err:#}"));
+    let after = read(tmp.path(), ENTRY);
+    assert_eq!(after, before, "byte-identical");
+    assert_eq!(log_lines(&after), log_lines(&before));
+}
+
+#[tokio::test]
+async fn a_field_patch_event_on_an_entrys_status_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let (id, before) = waiting_entry(&ctx, tmp.path()).await;
+    let err = event(
+        &ctx,
+        &id,
+        "field_patch",
+        json!({"field": "status", "to": "done"}),
+    )
+    .await
+    .unwrap_err();
+    assert_entry_status_refusal(&format!("{err:#}"));
+    let after = read(tmp.path(), ENTRY);
+    assert_eq!(after, before, "byte-identical");
+    assert_eq!(log_lines(&after), log_lines(&before));
+}
+
+#[tokio::test]
+async fn a_note_event_on_an_entry_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    event(&ctx, &id, "note", json!({"text": "a remark"}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_status_change_event_on_a_non_entry_document_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    event(&ctx, &id, "status_change", json!({"to": "done"}))
+        .await
+        .unwrap();
+    let text = read(tmp.path(), PLAIN_REL);
+    assert!(has_line(&text, "status: done"), "{text}");
+}
+
+#[tokio::test]
+async fn a_supersedes_link_onto_an_entry_is_refused_and_the_entry_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let src = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    let dst = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let (src_before, dst_before) = (read(tmp.path(), PLAIN_REL), read(tmp.path(), ENTRY));
+    let err = super::link::call(
+        &ctx,
+        json!({"src_id": src, "dst_id": dst, "rel": "supersedes"}),
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert_entry_status_refusal(&text);
+    assert!(
+        text.contains("cite the successor in the entry body"),
+        "{text}"
+    );
+    assert_eq!(
+        read(tmp.path(), ENTRY),
+        dst_before,
+        "destination byte-identical"
+    );
+    assert_eq!(read(tmp.path(), PLAIN_REL), src_before, "source untouched");
+}
+
+#[tokio::test]
+async fn a_supersedes_link_onto_a_non_entry_document_still_works() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let src = seed(
+        &ctx,
+        tmp.path(),
+        "docs/notes/src.md",
+        PLAIN,
+        "tracker",
+        "active",
+    );
+    let dst = seed(&ctx, tmp.path(), PLAIN_REL, PLAIN, "tracker", "active");
+    super::link::call(
+        &ctx,
+        json!({"src_id": src, "dst_id": dst, "rel": "supersedes"}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), PLAIN_REL);
+    assert!(has_line(&text, "status: superseded"), "{text}");
+}

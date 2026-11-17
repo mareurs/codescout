@@ -663,6 +663,7 @@ fn plan_entry(
     let rules = RenderRules {
         refuse_past_revisit: false,
         fixed_stem,
+        created_by: None,
     };
     let rendered = render_entry(
         schema,
@@ -1404,7 +1405,11 @@ fn write_problem_text(n: &str, p: &WriteProblem) -> String {
         WriteProblem::BadYaml(_) | WriteProblem::NoFrontmatter | WriteProblem::Invalid(_) => {
             format!("{n}: the rendered entry is not a valid entry. Check columns and overrides.{n}.")
         }
-        WriteProblem::EmptyUpdate | WriteProblem::KindFixed | WriteProblem::KindNotRepairable(_) => {
+        WriteProblem::EmptyUpdate
+        | WriteProblem::KindFixed
+        | WriteProblem::KindNotRepairable(_)
+        | WriteProblem::StatusNotLoggable(_)
+        | WriteProblem::StoredStatusNotLoggable(_) => {
             format!("{n}: the entry cannot be rendered. Check entry_kind and overrides.{n}.")
         }
     }

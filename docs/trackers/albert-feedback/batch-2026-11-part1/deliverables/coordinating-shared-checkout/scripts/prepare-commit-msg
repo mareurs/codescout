@@ -1,0 +1,27 @@
+#!/bin/sh
+# prepare-commit-msg: stamp the committing agent session into the commit as a trailer.
+#
+#   Session-Id: <id>
+#
+# Id source: $CLAUDE_CODE_SESSION_ID, else $AGENT_SESSION_ID. Neither set (a human at a
+# terminal, a CI job): no trailer at all. Absence is honest; a guessed owner is not.
+# Idempotent: a message that already carries this exact trailer is left unchanged.
+# Amending another session's commit adds a second Session-Id line (both sessions touched it);
+# the pre-push guard then treats that commit as partly foreign, which is intended.
+#
+# Install: copy to "$(git rev-parse --git-path hooks)/prepare-commit-msg" and chmod +x.
+
+msg_file="$1"
+[ -n "$msg_file" ] && [ -f "$msg_file" ] || exit 0
+
+sid="${CLAUDE_CODE_SESSION_ID:-${AGENT_SESSION_ID:-}}"
+[ -n "$sid" ] || exit 0
+
+# Pin the separator: a user-level trailer.separators setting must not hide or mangle it.
+if git -c trailer.separators=: interpret-trailers --parse "$msg_file" 2>/dev/null \
+    | grep -qxF "Session-Id: $sid"; then
+  exit 0
+fi
+
+git -c trailer.separators=: interpret-trailers --in-place \
+  --if-exists addIfDifferent --trailer "Session-Id: $sid" "$msg_file" || exit 0

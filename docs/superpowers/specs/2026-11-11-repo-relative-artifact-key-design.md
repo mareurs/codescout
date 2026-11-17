@@ -1,3 +1,7 @@
+---
+id: f9d25c357574180e
+kind: spec
+---
 # Artifact identity and storage: committed files are the only store (design)
 
 **Status:** approved by the operator 2026-11-11 (v5). The operator accepted the governing principle on
@@ -132,17 +136,19 @@ Every state class has one committed home. Nothing in the catalog lacks one.
 | Ledger entries in augmentation params | yes, partly (38 entries have no markdown at all) | the markdown entries, in the format `codescout-37` defines; params cease to be a store |
 | Augmentation prompt, schema, render template | yes | a committed sidecar per document, extending what `export_augmentations` writes today |
 | `field_patch` events (11,346) | yes | none needed: git history of the file records more (the diff) |
-| `status_change`, `superseded_by` events | yes | the frontmatter field, with git history as its log |
+| `status_change`, `superseded_by` events | yes | the frontmatter field, with the entry's `log` list as its log (amended 2026-11-17: a squash merge or a PR erases git history, so an entry carries its own status history; see `docs/superpowers/specs/2026-11-17-box-pattern-design.md` § 7 and § 8) |
 | `note`, `verdict`, `intent`, `reviewed`, `external_signal` events (73) | yes | in a single-writer document, a section of that document; on a shared document (a collection index, a long ledger), an entry document of its own (`entry_kind: note` in `codescout-37`'s format) |
 | `worktree_fork` / `worktree_merge` events (111) | yes | none: the worktree overlay is removed |
 | Observations (57) | yes | as for notes |
 | Entry reservations / high-water marks | partly (frontmatter holds `entry_high_water_*`) | frontmatter, or none if `codescout-37` chooses per-entry files |
 | Write-time `cites` | yes (13 `origin='write'` rows) | grammar text inside the entry |
 | Manual links (`doc(link)`) | yes | grammar text in the source document, under a rel label |
-| Catalog audit trail | yes (shards are exported) | git history with `Session-Id` trailers; the catalog audit tables are retired |
+| Catalog audit trail | yes (shards are exported) | for a status change of a lifecycle entry, the actor in the entry's `log` item; for other writes, git history with `Session-Id` trailers; the catalog audit tables are retired (amended 2026-11-17, same reference) |
 
 The catalog keeps only derived data: the document index, the parsed entries, the edge
 graph, git-history caches, and embedding vectors keyed by content hash.
+
+**A git-history cache is a cache (amended 2026-11-17).** A squash merge keeps one commit and loses the rest, so a value derived from git history is poorer after a squash. For a lifecycle entry, `created_at` comes from the frontmatter `created`; `updated_at` stays a labelled cache value, because body edits are not logged. Nothing may show a cached author or status from git history as the record of an entry.
 
 **Single-writer rule.** A write tool may append to a section only in a document that one
 writer owns (an entry file, a session's own log). Two sessions appending at the end of the

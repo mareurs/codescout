@@ -604,6 +604,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             &original,
             &a.patch,
             chrono::Utc::now().date_naive(),
+            &crate::librarian::catalog::audit::resolve_actor(),
         )?,
         None => None,
     };

@@ -51,7 +51,7 @@ N/A.
 
 ## Fix
 
-Not started. The candidate that keeps one frame: apply the twin exclusion before `limit`/`offset` (for example an AND-merged `id nin [...]` filter), so `offset`, the page and the total are all post-dedup, and `rows.retain` is no longer needed. The alternative (counting twins before the offset) needs an ordered query and is worse.
+Written on branch `feat/script-runner-20261117`, commit `9cfcb2e7d`, not merged into `experiments` yet. Close this bug with a `## Fix provenance` section after the merge. The test `worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows` pins it. The approach taken: apply the twin exclusion before `limit`/`offset` (for example an AND-merged `id nin [...]` filter), so `offset`, the page and the total are all post-dedup, and `rows.retain` is no longer needed. The alternative (counting twins before the offset) needs an ordered query and is worse.
 
 ## Tests added
 

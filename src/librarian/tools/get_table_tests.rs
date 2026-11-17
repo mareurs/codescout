@@ -736,3 +736,36 @@ async fn a_readme_below_no_managed_root_is_refused_and_an_entry_is_not() {
     let out = get(&ctx, json!({"id": entry_id})).await.unwrap();
     assert!(out.get("table").is_none(), "{out}");
 }
+
+#[tokio::test]
+async fn log_is_not_a_row_key() {
+    let tmp = project(&[
+        (README, LEDGER),
+        (
+            "docs/trackers/ledgers/d/2026-11-02-b.md",
+            &entry(
+                "B",
+                "open",
+                "2026-11-02",
+                "log:\n  - 2026-11-02 open created codescout:x\n  - 2026-11-03 open confirmed codescout:x\n",
+            ),
+        ),
+    ]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), README, "collection");
+
+    let out = get(
+        &ctx,
+        json!({"id": id, "entry_filter": {"status": {"eq": "open"}}}),
+    )
+    .await
+    .unwrap();
+
+    let entries = out["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{out}");
+    assert_eq!(entries[0]["key"], json!("2026-11-02-b"));
+    for e in entries {
+        assert!(e.get("log").is_none(), "log is not a row key: {e}");
+    }
+    assert!(!table(&out).contains("log"), "{}", table(&out));
+}

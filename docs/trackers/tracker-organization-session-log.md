@@ -9,8 +9,8 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 7
-entry_high_water_W: 6
+entry_high_water_F: 8
+entry_high_water_W: 8
 ---
 # Session Log — Tracker Organization
 
@@ -117,6 +117,7 @@ entry_high_water_W: 6
 | F-5 | 2026-11-14 | med | stale-claim | mitigated | **The routing rule "place(rel_path) gives Role::Entry" held only for rows directly under a managed root** — a nested-worktree row skipped the lifecycle route silently; fixed for Unix, Windows parked |
 | F-6 | 2026-11-15 | med | process-gap | mitigated | **A second gate-only test missed by six green task reviews** — `result_caps` wants a `cap-class` line on `KEY_HOT_CAP`; per-task reviews run no suite (see F-4) |
 | F-7 | 2026-11-17 | med | process-gap | open | **A fix for a race that the server's write guard already prevents** — the reproduction called the tool body below the guard; three gate runs and a review did not ask what runs above `call` |
+| F-8 | 2026-11-17 | med | process-gap | mitigated | **An implementer's `edit_code` without the workspace pin wrote into the shared main checkout** — the briefs named `activate` and pinning but not that pinning covers the write tools; a `git checkout --` in a shared checkout is the unsafe repair |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
 ## Wins Index
@@ -129,6 +130,8 @@ entry_high_water_W: 6
 | W-4 | 2026-11-12 | med | an Opus plan review with the code open, before the first dispatch | a correct implementation would have failed the plan's own first check test, and a behaviour change of an existing check would have shipped unannounced | validated |
 | W-5 | 2026-11-14 | med | a whole-branch Opus review after ten task reviews, with the deferred Minors and the Review Focus in the brief | I-1 would have shipped as a silent skip of the lifecycle route for nested-worktree rows, and I-2 as a lost body edit on `extra:{}` | validated |
 | W-6 | 2026-11-15 | high | an Opus plan review with the code open before the first dispatch, and ranking fixtures whose two dates are set independently | the cap would have hidden the stale entries, three tests would have passed against a sort by `created`, and a huge `stale_after` would have panicked the hook's command | validated |
+| W-7 | 2026-11-17 | med | read the write path, its two callers and its tests before writing a plan against an approved spec | a red pre-existing test with no ruling, and duplicate log items on a same-day re-confirmation | validated |
+| W-8 | 2026-11-17 | high | a per-task Opus review that must name, for each test, the production mutation that turns it red, plus the controller checking each Important claim at the bytes | five defects (non-injective grammar, null log ignored, an unpinned production path, a test that did not pin what it claimed, two tools that bypassed the write path) would have merged behind green suites | validated |
 | W-<n> | YYYY-MM-DD | low/med/high | <pattern> | <what-would-have-happened> | open |
 
 ---
@@ -526,6 +529,45 @@ be reshaped after the plan was written.
 **Rule:** Before fixing a concurrency bug in a tool body, read where the server dispatches that tool and what it holds (`is_write` and the write guard). A test that calls the tool body directly must say which guard it bypasses.
 
 **Disposition:** The fix branch `feat/key-uniqueness-race-20261117` is not merged. The bug stays `wontfix` (peer's closure).
+
+## W-7 — A plan scout of the entry write path found two things the approved box spec did not say
+
+**Valid:** dated 2026-11-17
+
+**Pattern:** before the plan for the entry log (spec `docs/superpowers/specs/2026-11-17-box-pattern-design.md` § 7) was written, the session read `parse_entry`, `render_entry`, `new_entry`, `update_entry`, `apply_status`, both production callers (`src/librarian/tools/create_lifecycle.rs` `entry_mode`, `src/librarian/tools/lifecycle_update.rs` `entry_update`) and the existing tests in `src/librarian/lifecycle/write/tests.rs`.
+
+**Found:**
+
+1. The spec says "one item each time `status_since` is set". `apply_status` sets `status_since` on every call, including a re-confirmation on the same day. Read literally, two re-confirmations on one day by one session append two equal items, and an update that changes nothing is then no longer refused as empty. The plan adds the rule "an item equal to the last item is not appended".
+2. The test `rewriting_the_same_status_advances_status_since` compares the whole `EntryMeta` with a struct update (`EntryMeta { status_since: d1(), ..b }`). A `log` field in `EntryMeta` makes it red. The plan changes that test in the commit that adds the field, as the shared-checkout rule for a gate and the change that falsifies it requires.
+
+**Counterfactual:** an implementer subagent would have met a red pre-existing test with no instruction (one retry or an edited assertion with no ruling), and the duplicate-item behaviour would have shipped, because no test in the spec's list expresses a same-day re-confirmation.
+
+**Not established:** that `rewrite_frontmatter_normalizing` keeps a list under `extra` byte-stable on the generic body path. The plan pins it with a test; it was not run.
+
+## F-8 — An implementer's edit_code without the workspace pin wrote into the shared main checkout
+
+**Valid:** dated 2026-11-17
+
+**Observed:** during the entry-log work (plan `docs/superpowers/plans/2026-11-17-entry-log.md`, executed 2026-11-17 in `.worktrees/entry-log-20261117`) one implementer subagent issued an `edit_code` call without the `workspace` pin. The edit landed in the MAIN checkout (`src/librarian/lifecycle/entry.rs`), which other live sessions share. The implementer noticed, reverted it with `git checkout -- <file>` in the main checkout, and redid the edit in the worktree. The controller then verified that `src/librarian/lifecycle/` in the main checkout had no change.
+
+**Cost:** none this time, because no peer had an uncommitted edit in that file. A `git checkout --` on a shared checkout deletes any peer's uncommitted change to the same file without a trace.
+
+**Cause (read, not tested):** every dispatch brief said "never call `workspace(action="activate")`; pin calls with `workspace=<worktree>`". The brief did not say that this includes `edit_code`, whose edits are the writes that matter most. After the incident every brief said "pin EVERY codescout call, including `edit_code`", and told the implementer to run `git -C <main> status --short -- src/` after the first edit. No further incident in 8 later dispatches.
+
+**Rests on:** the SDD ledger of the plan (git-ignored, removed with the worktree).
+
+## W-8 — Asking each reviewer for the mutation that turns each test red found five defects that green suites hid
+
+**Valid:** dated 2026-11-17
+
+**Pattern:** every task of the entry-log plan got a fresh Opus reviewer (reconnaissance loaded; the testing skill for the tasks that were mostly tests), and each reviewer was asked to name, per test, the production mutation that turns it red. The controller verified each Important claim at the bytes before ruling.
+
+**Found (all fixed before the merge):** the item grammar was not injective (a transition to a status named `confirmed` read back as another event); a null `log:` silently got no item; the production status path (`update_entry`) had no log assertion; the test for "`log` in extra is refused" stayed green when `log` was not reserved (undeclared also refused it), so the null-wipe path had no test; and the final review found two tools (`event_create`, `link`) that wrote an entry's status outside the lifecycle path, which made the spec's premise false.
+
+**Counterfactual:** with green suites as the only signal, all five would have merged: each suite was green before the review. The mutation question is what exposed them. One suggestion of mine (remove `log` from `RESERVED` as the mutation) was itself wrong: it reddened 14 tests for the wrong reason, and the implementer found the right mutation.
+
+**Rests on:** the plan `docs/superpowers/plans/2026-11-17-entry-log.md` and the commits `9462b54e1` to `7c5ff722b` on `experiments`.
 
 ## Template for new entries
 

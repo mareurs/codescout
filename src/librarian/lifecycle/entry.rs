@@ -2,7 +2,7 @@
 //! collection schema.
 //!
 //! Pure: `parse_entry` reads an already-parsed `Frontmatter` and reports every problem it
-//! finds; `validate_entry` checks the result against a `CollectionSchema`. Only frontmatter
+//! finds (for `log`, only the first bad item); `validate_entry` checks the result against a `CollectionSchema`. Only frontmatter
 //! dates and statuses are read, never a git date. A YAML null counts as an absent key, the
 //! same rule `schema.rs` uses.
 
@@ -11,19 +11,21 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde_json::Value;
 
+use super::log::{LogItem, KEY_LOG};
 use super::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::frontmatter::Frontmatter;
 use crate::librarian::statements::{parse_validity, Validity};
 
 /// Frontmatter keys `parse_entry` reads itself; every other `extra` key is a declared-field
 /// candidate and lands in `EntryMeta::fields`.
-pub(crate) const RESERVED: [&str; 6] = [
+pub(crate) const RESERVED: [&str; 7] = [
     "entry_kind",
     "status_since",
     "created",
     "closed",
     "revisit_by",
     "valid",
+    KEY_LOG,
 ];
 
 /// An ISO `YYYY-MM-DD` date: the shape AND a real calendar day. `chrono`'s `%Y-%m-%d` alone
@@ -56,6 +58,8 @@ pub struct EntryMeta {
     pub revisit_by: Option<NaiveDate>,
     pub valid: Option<Validity>,
     pub tags: Vec<String>,
+    /// The entry's `log` items, oldest first; empty when the key is absent or null.
+    pub log: Vec<LogItem>,
     /// Every `extra` key that is not one of the reserved entry keys, declared in the schema or
     /// not. A null value is kept as `Value::Null`; `validate_entry` skips null values.
     pub fields: BTreeMap<String, Value>,
@@ -71,6 +75,8 @@ pub enum EntryError {
     BadDate { field: &'static str, value: String },
     #[error("`valid` is not a validity: {0:?}")]
     BadValidity(String),
+    #[error("{0}")]
+    BadLog(String),
 }
 
 /// The value under `key`; a YAML null counts as absent.
@@ -165,6 +171,47 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
         }
     };
 
+    let log = match present(fm, KEY_LOG) {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut parsed = Vec::with_capacity(items.len());
+            let mut ok = true;
+            for (i, item) in items.iter().enumerate() {
+                match item.as_str() {
+                    None => {
+                        errs.push(EntryError::BadLog(
+                            "`log` is not a list of text items".to_string(),
+                        ));
+                        ok = false;
+                        break;
+                    }
+                    Some(text) => match LogItem::parse(text) {
+                        Some(li) => parsed.push(li),
+                        None => {
+                            errs.push(EntryError::BadLog(format!(
+                                "`log` item {} does not read as a log item: {text}",
+                                i + 1
+                            )));
+                            ok = false;
+                            break;
+                        }
+                    },
+                }
+            }
+            if ok {
+                parsed
+            } else {
+                Vec::new()
+            }
+        }
+        Some(_) => {
+            errs.push(EntryError::BadLog(
+                "`log` is not a list of text items".to_string(),
+            ));
+            Vec::new()
+        }
+    };
+
     match (entry_kind, title, status, status_since, created) {
         (Some(entry_kind), Some(title), Some(status), Some(status_since), Some(created))
             if errs.is_empty() =>
@@ -179,6 +226,7 @@ pub fn parse_entry(fm: &Frontmatter) -> Result<EntryMeta, Vec<EntryError>> {
                 revisit_by,
                 valid,
                 tags: fm.tags.clone(),
+                log,
                 fields: fm
                     .extra
                     .iter()
@@ -505,6 +553,60 @@ mod tests {
             vec![EntryProblem::ClosedOnNonTerminal {
                 status: "waiting".into()
             }]
+        );
+    }
+
+    #[test]
+    fn an_entry_without_log_has_an_empty_log() {
+        let e = parse_entry(&fm(&format!("{BASE}status: open\n"))).unwrap();
+        assert!(e.log.is_empty());
+        let null = parse_entry(&fm(&format!("{BASE}status: open\nlog:\n"))).unwrap();
+        assert!(null.log.is_empty());
+    }
+
+    #[test]
+    fn log_items_are_parsed_in_order_and_kept_out_of_fields() {
+        let e = parse_entry(&fm(&format!(
+            "{BASE}status: open\nlog:\n- 2026-11-10 open created codescout:a\n- 2026-11-11 open -> fixed codescout:b\n"
+        )))
+        .unwrap();
+        assert_eq!(e.log.len(), 2);
+        assert_eq!(e.log[0].status_after(), "open");
+        assert_eq!(e.log[1].status_after(), "fixed");
+        assert!(!e.fields.contains_key("log"));
+        assert!(validate_entry(&schema(), &e)
+            .iter()
+            .all(|p| !matches!(p, EntryProblem::FieldUndeclared(_))));
+    }
+
+    #[test]
+    fn a_log_that_is_not_a_list_of_items_is_an_error_that_names_log() {
+        for bad in [
+            "log: text\n",
+            "log: {a: 1}\n",
+            "log:\n- 7\n",
+            "log:\n- 2026-11-10 open created codescout:a\n- not an item\n",
+        ] {
+            let errs = parse_entry(&fm(&format!("{BASE}status: open\n{bad}"))).unwrap_err();
+            assert!(
+                errs.iter()
+                    .any(|e| matches!(e, EntryError::BadLog(_)) && e.to_string().contains("log")),
+                "{bad:?}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_log_item_is_numbered_from_one() {
+        let errs = parse_entry(&fm(&format!(
+            "{BASE}status: open\nlog:\n- 2026-11-10 open created codescout:a\n- not an item\n"
+        )))
+        .unwrap_err();
+        assert_eq!(
+            errs,
+            vec![EntryError::BadLog(
+                "`log` item 2 does not read as a log item: not an item".into()
+            )]
         );
     }
 

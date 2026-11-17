@@ -116,6 +116,7 @@ pub(super) fn entry_update(
     original: &str,
     patch: &UpdatePatch,
     today: NaiveDate,
+    actor: &str,
 ) -> Result<Option<EntryUpdate>> {
     let placement = match place(rel_path) {
         Some(Ok(p)) if p.role == Role::Entry => p,
@@ -180,7 +181,7 @@ pub(super) fn entry_update(
         valid: extra.valid,
         fields: extra.fields,
     };
-    let text = update_entry(original, schema, &spec, today).map_err(|problems| {
+    let text = update_entry(original, schema, &spec, today, actor).map_err(|problems| {
         refuse(format!(
             "the entry cannot be updated: {}; fix each problem named",
             problems_text(&problems)
