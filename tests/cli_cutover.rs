@@ -194,7 +194,7 @@ fn make_old_catalog(db: &Path) {
             &AugmentationRow {
                 artifact_id: id_of("docs/ledger.md"),
                 prompt: "keep it current".to_owned(),
-                params: r#"{"entries":[{"id":"F-1"},{"id":"F-2","title":"second"}],"gather_from":"somewhere"}"#
+                params: r#"{"entries":[{"id":"F-1","next":"ship it"},{"id":"F-2","title":"second"}],"gather_from":"somewhere"}"#
                     .to_owned(),
                 last_refreshed_at: None,
                 refresh_count: 0,
@@ -381,7 +381,7 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
         "the plan and the export tell one tally"
     );
     let first = expected(&[
-        ("params_entry", [1, 1, 0, 0]),
+        ("params_entry", [2, 0, 0, 0]),
         ("params_other", [0, 0, 0, 1]),
         ("augmentation_shape", [1, 0, 0, 0]),
         ("event", [1, 0, 1, 0]),
@@ -395,6 +395,10 @@ fn the_cutover_exports_every_class_and_leaves_the_old_catalog_unchanged() {
     // The files.
     let ledger = read(&root, "docs/ledger.md");
     assert!(ledger.contains("## F-2 — "), "{ledger}");
+    assert!(
+        ledger.contains("body one\n\n```params-entry\n{\"next\":\"ship it\"}\n```\n\n## F-2 — "),
+        "F-1's missing field is written into its section: {ledger}"
+    );
     assert!(ledger.contains("expects_augmentation:"), "{ledger}");
     assert!(root.join("docs/augmentations/docs-ledger.yaml").is_file());
     let log = read(&root, "docs/log.md");
