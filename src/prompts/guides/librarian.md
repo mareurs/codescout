@@ -17,7 +17,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]` |
+| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]`; `get` and `find` output show it as `key` |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |
@@ -40,7 +40,7 @@ doc(
   body="...",          ← markdown body (optional but recommended)
   tags=[...],          ← optional
   owners=[...],        ← optional
-  topic="...",         ← optional — used by librarian(action="context") grouping
+  topic="...",         ← optional
 )
 ```
 The file at `rel_path` must not exist; `doc(action="find")` first.

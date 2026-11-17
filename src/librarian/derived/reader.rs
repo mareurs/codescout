@@ -785,4 +785,77 @@ mod tests {
         let a = document_at(&full.conn, "docs/a.md").unwrap().unwrap();
         assert_eq!(a.created_at_ms, Some(T0 * 1000));
     }
+    /// The timings of the four refresh paths on a real repository (E4a Task 7). By hand, in a
+    /// release build: `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib
+    /// measure_refresh_timings -- --ignored --nocapture`. The clone must carry the committed
+    /// ignore line `/.codescout/derived.db*`. The test writes into it (one commit and one edit of
+    /// an existing `.md` file) and refuses a path that holds this crate.
+    #[test]
+    #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
+    fn measure_refresh_timings() {
+        let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
+            println!("CODESCOUT_MEASURE_REPO is not set: nothing measured");
+            return;
+        };
+        let root = std::fs::canonicalize(&path).unwrap();
+        let this_crate = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+        if this_crate.starts_with(&root) {
+            println!("CODESCOUT_MEASURE_REPO holds this crate: refusing to write into it");
+            return;
+        }
+        let timed = |label: &str, limit: Option<Duration>| {
+            let start = std::time::Instant::now();
+            let fresh = open_fresh(&root).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(fresh.root, root, "open_fresh read another root");
+            let verdict = match limit {
+                None => "reported only".to_owned(),
+                Some(limit) if elapsed < limit => format!("under {limit:?}"),
+                Some(limit) => format!("MISSED {limit:?}"),
+            };
+            println!("{label}: {elapsed:?} {:?} ({verdict})", fresh.refresh);
+        };
+        let tracked = git(&root, &["ls-files", "--", "*.md"]);
+        let doc = tracked
+            .lines()
+            .find(|l| *l == "README.md")
+            .or_else(|| tracked.lines().next())
+            .expect("the clone tracks no .md file")
+            .to_owned();
+        let append = |line: &str| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(root.join(&doc))
+                .unwrap();
+            writeln!(f, "{line}").unwrap();
+        };
+        println!("repository: {} (edited file: {doc})", root.display());
+
+        timed("(a) first open_fresh (builds)", None);
+        timed(
+            "(b) second open_fresh (current)",
+            Some(Duration::from_millis(100)),
+        );
+        append("<!-- measured: committed edit -->");
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-am",
+                "m",
+            ],
+        );
+        timed("(c) after one new commit", Some(Duration::from_secs(2)));
+        append("<!-- measured: uncommitted edit -->");
+        timed(
+            "(d) after one working-tree edit",
+            Some(Duration::from_secs(2)),
+        );
+    }
 }
