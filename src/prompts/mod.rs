@@ -2195,7 +2195,7 @@ mod tests {
             "read `.codescout/py/requirements.txt` first",
             // A setup outlives the default `run_command` timeout.
             "give it a `timeout_secs`",
-            "a killed setup restarts from nothing",
+            "a killed setup or `add` restarts from nothing",
             "Outside `run_command`, call `codescout` by absolute path unless it is on PATH",
             "It reads every page before it yields, so a loop may update rows",
             "Pass no `workspace`",
