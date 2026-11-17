@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 /// The schema version stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 /// The path of the derived catalog under the root of a checkout. A path relative to the root,
 /// so no text built from it names an absolute path.
 pub const DERIVED_CATALOG_REL: &str = ".codescout/derived.db";
@@ -21,11 +21,18 @@ pub fn derived_catalog_in(checkout_root: &Path) -> std::path::PathBuf {
 /// Milliseconds a connection waits on a lock held by another process.
 const BUSY_TIMEOUT_MS: i64 = 5000;
 
-/// Every table of schema version 2. All rows are deterministic: no default is a clock or a random
-/// value. Every table except `checkout` (one row), `history_meta` (one row by the writer's
-/// convention, which the schema does not enforce) and `problem` (a rowid table) has a natural key
-/// naming its rows, not a generated id; `dump_all` sorts the rows of every table it dumps, so no
-/// dump depends on a rowid or an insert order.
+/// Every table of schema version 3. All rows are deterministic: no default is a clock or a random
+/// value. Every table except `checkout` (one row by the writer's convention), `history_meta` (at
+/// most one row: its `one` column is the primary key and must be 1) and `problem` (a rowid table)
+/// has a natural key naming its rows, not a generated id; `dump_all` sorts the rows of every table
+/// it dumps, so no dump depends on a rowid or an insert order.
+///
+/// `checkout.inputs_digest` is `BuildInput::inputs_digest` of the build that wrote the index: the
+/// schema version, parser version, rules, key space and repo name that the rows were built under.
+/// It is the LAST column of `checkout`: a reader selects the row by position. `problem.origin` is
+/// the `rel_path` of the document that alone decides a problem (`entry_unparsed`,
+/// `augmentation_unparseable`, `sidecar_invalid`, `sidecar_missing`) and NULL for a problem of the
+/// key index (`invalid_key`, `duplicate_key`).
 ///
 /// `skipped` is keyed on `(rel_path, reason)`: a lossy `not_utf8` path (U+FFFD is valid UTF-8) can
 /// equal a real path's `rel_path`, so `rel_path` alone is not unique.
@@ -49,11 +56,12 @@ const BUSY_TIMEOUT_MS: i64 = 5000;
 /// `parse_cache.facts_json` holds the facts the parse produces that no other column holds.
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE checkout (
-    root         TEXT NOT NULL,
-    repo_name    TEXT NOT NULL,
-    name_source  TEXT NOT NULL,
-    rules_source TEXT NOT NULL,
-    commit_sha   TEXT NOT NULL
+    root          TEXT NOT NULL,
+    repo_name     TEXT NOT NULL,
+    name_source   TEXT NOT NULL,
+    rules_source  TEXT NOT NULL,
+    commit_sha    TEXT NOT NULL,
+    inputs_digest TEXT NOT NULL
 );
 CREATE TABLE document (
     rel_path   TEXT NOT NULL PRIMARY KEY,
@@ -106,7 +114,8 @@ CREATE TABLE chunk (
 CREATE TABLE problem (
     kind      TEXT NOT NULL,
     "key"     TEXT,
-    rel_paths TEXT NOT NULL
+    rel_paths TEXT NOT NULL,
+    origin    TEXT
 );
 CREATE TABLE skipped (
     rel_path TEXT NOT NULL,
@@ -165,6 +174,7 @@ CREATE TABLE augmentation (
     history_cap      INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE history_meta (
+    one            INTEGER PRIMARY KEY CHECK (one = 1),
     commit_sha     TEXT NOT NULL,
     parser_version TEXT NOT NULL,
     shallow        INTEGER NOT NULL
@@ -185,6 +195,25 @@ CREATE TABLE worktree_layer (
     sha256   TEXT
 ) WITHOUT ROWID;
 "#;
+
+/// The tables of schema version 2, sorted (version 3 has the same tables, with more columns): a
+/// file at `user_version` 2 with exactly these is a derived file this build can drop and rebuild.
+const V2_TABLES: [&str; 14] = [
+    "augmentation",
+    "checkout",
+    "chunk",
+    "doc_history",
+    "document",
+    "edge",
+    "entry",
+    "entry_doc",
+    "event",
+    "history_meta",
+    "parse_cache",
+    "problem",
+    "skipped",
+    "worktree_layer",
+];
 
 /// The tables of schema version 1, sorted: a file at `user_version` 1 with exactly these is a
 /// derived file this build can drop and rebuild.
@@ -217,9 +246,10 @@ const DUMP_TREE_EXCLUDED_TABLES: [&str; 2] = ["history_meta", "doc_history"];
 /// Open (creating the file and its parent directories) the derived index at `path`, with WAL, a
 /// busy timeout and foreign keys on, its schema applied when the file is new, refused when the
 /// file carries a newer `user_version`, and refused when it is another program's database
-/// (`user_version` 0 with a table in it). A file at `user_version` 1 whose tables are exactly the
-/// eight of version 1 is emptied and rebuilt with the current schema (its rows are derived, and
-/// the next build fills them); any other older file is refused unchanged.
+/// (`user_version` 0 with a table in it). A file at `user_version` 1 or 2 whose tables are exactly
+/// the eight of version 1, or the fourteen of version 2, is emptied and rebuilt with the current
+/// schema (its rows are derived, and the next build fills them); any other older file is refused
+/// unchanged.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -268,9 +298,9 @@ fn refuse_if_newer(found: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Apply the schema when `user_version` is 0; rebuild a version-1 file made of exactly the v1
-/// tables; refuse a newer one and any other older one (a negative version included); leave a
-/// current one alone.
+/// Apply the schema when `user_version` is 0; rebuild a version-1 or version-2 file made of
+/// exactly that version's tables; refuse a newer one and any other older one (a negative version
+/// included); leave a current one alone.
 ///
 /// The check is repeated inside an immediate transaction, so two processes opening a new file
 /// cannot both create the tables, and a rebuild is all or nothing.
@@ -288,12 +318,18 @@ fn init_schema(conn: &Connection, path: Option<&Path>) -> rusqlite::Result<()> {
         tx.execute_batch(SCHEMA_SQL)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     } else if found != SCHEMA_VERSION {
-        // Older than this build: only a file that is exactly the v1 tables is derived data this
-        // build may drop. Anything else is refused as "not a new catalog", never as "newer".
-        if found != 1 || !is_exactly_version_1(&tx)? {
+        // Older than this build: only a file that is exactly the v1 or the v2 tables is derived
+        // data this build may drop. Anything else is refused as "not a new catalog", never as
+        // "newer".
+        let tables: &[&str] = match found {
+            1 => &V1_TABLES,
+            2 => &V2_TABLES,
+            _ => return Err(refuse_older(found, path)),
+        };
+        if !holds_exactly(&tx, tables)? {
             return Err(refuse_older(found, path));
         }
-        for table in V1_TABLES {
+        for table in tables {
             tx.execute_batch(&format!("DROP TABLE \"{table}\";"))?;
         }
         tx.execute_batch(SCHEMA_SQL)?;
@@ -302,11 +338,11 @@ fn init_schema(conn: &Connection, path: Option<&Path>) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Whether the file holds exactly the version-1 schema: every `sqlite_master` entry (SQLite's own
-/// `sqlite_` entries aside, the `_` escaped so that it is no wildcard) is one of the eight
-/// [`V1_TABLES`], each once. Version 1 made tables only, so a view, a trigger or an index is
-/// another program's object.
-fn is_exactly_version_1(conn: &Connection) -> rusqlite::Result<bool> {
+/// Whether the file holds exactly `tables` (sorted): every `sqlite_master` entry (SQLite's own
+/// `sqlite_` entries aside, the `_` escaped so that it is no wildcard) is one of them, each once.
+/// Versions 1 and 2 made tables only, so a view, a trigger or an index is another program's
+/// object.
+fn holds_exactly(conn: &Connection, tables: &[&str]) -> rusqlite::Result<bool> {
     let entries: Vec<(String, String)> = conn
         .prepare(
             "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
@@ -314,10 +350,10 @@ fn is_exactly_version_1(conn: &Connection) -> rusqlite::Result<bool> {
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(entries.len() == V1_TABLES.len()
+    Ok(entries.len() == tables.len()
         && entries
             .iter()
-            .zip(V1_TABLES)
+            .zip(tables)
             .all(|((kind, name), expected)| kind == "table" && name == expected))
 }
 
@@ -333,8 +369,8 @@ fn refuse_older(found: i64, path: Option<&Path>) -> rusqlite::Error {
         rusqlite::ffi::SQLITE_NOTADB,
         format!(
             "{name} is not a derived index this build can rebuild: it has user_version {found}, \
-             below schema {SCHEMA_VERSION}, and only a version-1 file of exactly the version-1 \
-             tables is rebuilt; refusing to change it"
+             below schema {SCHEMA_VERSION}, and only a version-1 or version-2 file of exactly \
+             that version's tables is rebuilt; refusing to change it"
         ),
     )
 }
@@ -462,24 +498,6 @@ fn render(value: rusqlite::types::ValueRef<'_>) -> String {
 mod tests {
     use super::*;
     use rusqlite::params;
-
-    /// Every table of schema version 2, sorted.
-    const V2_TABLES: [&str; 14] = [
-        "augmentation",
-        "checkout",
-        "chunk",
-        "doc_history",
-        "document",
-        "edge",
-        "entry",
-        "entry_doc",
-        "event",
-        "history_meta",
-        "parse_cache",
-        "problem",
-        "skipped",
-        "worktree_layer",
-    ];
 
     fn table_names(conn: &Connection) -> Vec<String> {
         let mut stmt = conn
@@ -650,7 +668,7 @@ mod tests {
 
     // mutation: leave a version-1 file as today (the table list stays at eight).
     #[test]
-    fn a_version_1_derived_index_is_emptied_and_gets_schema_2() {
+    fn a_version_1_derived_index_is_emptied_and_gets_the_current_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("derived.db");
         older_file(&path, 1, &V1_TABLES);
@@ -661,7 +679,7 @@ mod tests {
         }
 
         let conn = open(&path).expect("a v1 file made of the v1 tables is rebuilt");
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
         assert_eq!(table_names(&conn), V2_TABLES);
         let rows: i64 = conn
             .query_row("SELECT count(*) FROM document", [], |r| r.get(0))
@@ -669,7 +687,7 @@ mod tests {
         assert_eq!(rows, 0, "a v1 file's rows are discarded");
         assert!(
             column_names(&conn, "edge").contains(&"rel".to_owned()),
-            "the rebuilt tables are the v2 ones"
+            "the rebuilt tables are the current ones"
         );
         drop(conn);
 
@@ -904,6 +922,260 @@ CREATE TABLE parse_cache (
 ) WITHOUT ROWID;
 "#;
 
+    /// The DDL a real version-2 file was made with, as committed at 4fea971a1.
+    const V2_SCHEMA_SQL: &str = r#"
+CREATE TABLE checkout (
+    root         TEXT NOT NULL,
+    repo_name    TEXT NOT NULL,
+    name_source  TEXT NOT NULL,
+    rules_source TEXT NOT NULL,
+    commit_sha   TEXT NOT NULL
+);
+CREATE TABLE document (
+    rel_path   TEXT NOT NULL PRIMARY KEY,
+    "key"      TEXT,
+    key_error  TEXT,
+    kind       TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    title      TEXT,
+    owners     TEXT NOT NULL,
+    tags       TEXT NOT NULL,
+    topic      TEXT,
+    time_scope TEXT,
+    confidence REAL NOT NULL,
+    sha256     TEXT NOT NULL,
+    owner_key  TEXT,
+    parse_note TEXT
+) WITHOUT ROWID;
+CREATE TABLE entry (
+    rel_path     TEXT NOT NULL,
+    token        TEXT NOT NULL,
+    level        INTEGER NOT NULL,
+    heading_line INTEGER NOT NULL,
+    end_line     INTEGER NOT NULL,
+    PRIMARY KEY (rel_path, token, heading_line)
+) WITHOUT ROWID;
+CREATE TABLE edge (
+    src_rel_path TEXT NOT NULL,
+    ord          INTEGER NOT NULL,
+    line         INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    target_repo  TEXT,
+    target_key   TEXT,
+    target_token TEXT,
+    dst_key      TEXT,
+    rel          TEXT,
+    PRIMARY KEY (src_rel_path, ord)
+) WITHOUT ROWID;
+CREATE TABLE chunk (
+    chunk_id     TEXT NOT NULL PRIMARY KEY,
+    rel_path     TEXT NOT NULL,
+    chunk_ix     INTEGER NOT NULL,
+    start_line   INTEGER NOT NULL,
+    end_line     INTEGER NOT NULL,
+    entry_token  TEXT,
+    entry_part   INTEGER,
+    entry_parts  INTEGER,
+    content      TEXT NOT NULL,
+    content_hash TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE problem (
+    kind      TEXT NOT NULL,
+    "key"     TEXT,
+    rel_paths TEXT NOT NULL
+);
+CREATE TABLE skipped (
+    rel_path TEXT NOT NULL,
+    reason   TEXT NOT NULL,
+    PRIMARY KEY (rel_path, reason)
+) WITHOUT ROWID;
+CREATE TABLE parse_cache (
+    sha256         TEXT NOT NULL,
+    rel_path       TEXT NOT NULL,
+    rules_hash     TEXT NOT NULL,
+    parser_version TEXT NOT NULL,
+    parse_note     TEXT,
+    metadata_json  TEXT NOT NULL,
+    entries_json   TEXT NOT NULL,
+    citations_json TEXT NOT NULL,
+    chunks_json    TEXT NOT NULL,
+    facts_json     TEXT NOT NULL,
+    PRIMARY KEY (sha256, rel_path, rules_hash, parser_version)
+) WITHOUT ROWID;
+CREATE TABLE event (
+    rel_path       TEXT NOT NULL,
+    heading_line   INTEGER NOT NULL,
+    end_line       INTEGER NOT NULL,
+    event_id       TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    created_at_ms  INTEGER NOT NULL,
+    author         TEXT,
+    anchor_commit  TEXT,
+    head_commit    TEXT,
+    parent         TEXT,
+    resolves       TEXT,
+    source_json    TEXT,
+    mutates        TEXT NOT NULL,
+    payload_json   TEXT NOT NULL,
+    PRIMARY KEY (rel_path, heading_line)
+) WITHOUT ROWID;
+CREATE TABLE entry_doc (
+    rel_path     TEXT NOT NULL PRIMARY KEY,
+    entry_kind   TEXT NOT NULL,
+    status_since TEXT NOT NULL,
+    created      TEXT NOT NULL,
+    closed       TEXT,
+    revisit_by   TEXT,
+    valid        TEXT,
+    fields_json  TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE augmentation (
+    rel_path         TEXT NOT NULL PRIMARY KEY,
+    sidecar_rel_path TEXT,
+    schema_version   INTEGER,
+    prompt           TEXT,
+    entry_collection TEXT,
+    params_schema    TEXT,
+    render_template  TEXT,
+    append_mode      INTEGER,
+    history_cap      INTEGER
+) WITHOUT ROWID;
+CREATE TABLE history_meta (
+    commit_sha     TEXT NOT NULL,
+    parser_version TEXT NOT NULL,
+    shallow        INTEGER NOT NULL
+);
+CREATE TABLE doc_history (
+    rel_path     TEXT NOT NULL,
+    walk_pos     INTEGER NOT NULL,
+    commit_sha   TEXT NOT NULL,
+    committed_at INTEGER NOT NULL,
+    author       TEXT NOT NULL,
+    change_kind  TEXT NOT NULL,
+    status       TEXT,
+    PRIMARY KEY (rel_path, walk_pos)
+) WITHOUT ROWID;
+CREATE TABLE worktree_layer (
+    rel_path TEXT NOT NULL PRIMARY KEY,
+    state    TEXT NOT NULL,
+    sha256   TEXT
+) WITHOUT ROWID;
+"#;
+
+    // mutation: leave a version-2 file as it is (return before the drop), or refuse it.
+    #[test]
+    fn a_version_two_file_is_emptied_and_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("derived.db");
+        {
+            let raw = Connection::open(&path).unwrap();
+            let mode: String = raw
+                .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal");
+            raw.execute_batch(V2_SCHEMA_SQL).unwrap();
+            raw.execute_batch(
+                "INSERT INTO checkout VALUES ('/r', 'n', 'committed', 'committed+builtin', 'abc'); \
+                 INSERT INTO document (rel_path, \"key\", kind, status, owners, tags, confidence, \
+                 sha256) VALUES ('docs/a.md', 'k-a', 'spec', 'draft', '[]', '[]', 0.5, 'abc'); \
+                 INSERT INTO problem VALUES ('invalid_key', NULL, '[]'); \
+                 INSERT INTO history_meta VALUES ('abc', '3', 0); \
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+
+        let conn = open(&path).expect("a v2 file made of the v2 tables is rebuilt");
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 3);
+        assert_eq!(table_names(&conn), V2_TABLES);
+        for table in V2_TABLES {
+            let rows: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(rows, 0, "{table} is empty after the rebuild");
+        }
+        assert_eq!(
+            column_names(&conn, "checkout").last().map(String::as_str),
+            Some("inputs_digest"),
+            "inputs_digest is the last column of checkout"
+        );
+        assert!(column_names(&conn, "problem").contains(&"origin".to_owned()));
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let after_first = master_snapshot(&conn);
+        drop(conn);
+
+        let conn = open(&path).unwrap();
+        assert_eq!(
+            master_snapshot(&conn),
+            after_first,
+            "a second open changes nothing"
+        );
+    }
+
+    // mutation: compare only the table count of a version-2 file, or rebuild any version 2.
+    #[test]
+    fn a_version_two_file_holding_another_schema_object_is_refused_and_left_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("another table", "CREATE TABLE notes (x);"),
+            ("a view", "CREATE VIEW zz AS SELECT 1 AS x;"),
+            (
+                "an index of a v2 table",
+                "CREATE INDEX problem_k ON problem (kind);",
+            ),
+        ];
+        for (i, (what, sql)) in cases.into_iter().enumerate() {
+            let path = dir.path().join(format!("case{i}.db"));
+            {
+                let raw = Connection::open(&path).unwrap();
+                raw.execute_batch(V2_SCHEMA_SQL).unwrap();
+                raw.execute_batch(sql).unwrap();
+                raw.pragma_update(None, "user_version", 2).unwrap();
+            }
+            assert_older_file_refused(&path, what);
+            let raw = Connection::open(&path).unwrap();
+            assert_eq!(user_version(&raw), 2, "{what}");
+        }
+    }
+
+    // mutation: drop the `one = 1` check, or the primary key that holds one row.
+    #[test]
+    fn history_meta_holds_one_row() {
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO history_meta (one, commit_sha, parser_version, shallow) \
+             VALUES (1, 'a', '3', 0)",
+            [],
+        )
+        .unwrap();
+        let again = conn
+            .execute(
+                "INSERT INTO history_meta (one, commit_sha, parser_version, shallow) \
+                 VALUES (1, 'b', '3', 0)",
+                [],
+            )
+            .expect_err("a second row with one = 1 is a duplicate");
+        assert!(again.to_string().contains("UNIQUE"), "{again}");
+        let other = conn
+            .execute(
+                "INSERT INTO history_meta (one, commit_sha, parser_version, shallow) \
+                 VALUES (2, 'c', '3', 0)",
+                [],
+            )
+            .expect_err("`one` other than 1 breaks the CHECK");
+        assert!(other.to_string().contains("CHECK"), "{other}");
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM history_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
     // mutation: leave a version-1 file as it is (return before the drop).
     #[test]
     fn a_real_version_1_file_in_wal_mode_with_rows_is_rebuilt_empty_and_then_left_alone() {
@@ -929,7 +1201,7 @@ CREATE TABLE parse_cache (
         }
 
         let conn = open(&path).expect("a real v1 file is rebuilt");
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
         assert_eq!(table_names(&conn), V2_TABLES);
         for table in V2_TABLES {
             let rows: i64 = conn
@@ -949,7 +1221,7 @@ CREATE TABLE parse_cache (
         drop(conn);
 
         let conn = open(&path).unwrap();
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
         assert_eq!(
             master_snapshot(&conn),
             after_first,
@@ -1045,8 +1317,8 @@ CREATE TABLE parse_cache (
         let make = |root: &str, sha: &str| {
             let conn = open_in_memory().unwrap();
             conn.execute(
-                "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha) \
-                 VALUES (?1, 'repo-x', 'committed', 'committed+builtin', ?2)",
+                "INSERT INTO checkout (root, repo_name, name_source, rules_source, commit_sha, \
+                 inputs_digest) VALUES (?1, 'repo-x', 'committed', 'committed+builtin', ?2, 'digest-x')",
                 params![root, sha],
             )
             .unwrap();
@@ -1061,7 +1333,12 @@ CREATE TABLE parse_cache (
         );
         assert_eq!(
             one["checkout"],
-            [["T:repo-x", "T:committed", "T:committed+builtin"]]
+            [[
+                "T:repo-x",
+                "T:committed",
+                "T:committed+builtin",
+                "T:digest-x"
+            ]]
         );
     }
     #[test]

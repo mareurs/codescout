@@ -794,7 +794,8 @@ pub(super) fn write(tx: &Connection, history: &History) -> rusqlite::Result<()> 
     tx.execute("DELETE FROM doc_history", [])?;
     tx.execute("DELETE FROM history_meta", [])?;
     tx.execute(
-        "INSERT INTO history_meta (commit_sha, parser_version, shallow) VALUES (?1, ?2, ?3)",
+        "INSERT INTO history_meta (one, commit_sha, parser_version, shallow) \
+         VALUES (1, ?1, ?2, ?3)",
         params![
             history.commit_sha,
             history.parser_version,
