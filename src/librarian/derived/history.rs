@@ -142,33 +142,46 @@ pub(super) fn extend(
 /// - the stored commit is `commit` itself (that is [`reusable`]'s case), or is not on the
 ///   first-parent line of `commit` within `limit` steps (a reset, a rebase, a side branch, a
 ///   merge's second parent);
+/// - the tree of the stored commit or of `commit` holds a name that is not its own
+///   [`diff_spelling`]: one with a `\`, or one that is not UTF-8 (see [`has_unspellable_name`]);
 /// - the segment's walk is bounded by an absent object.
 ///
+/// The stored meta row and the stored rows are read in one read transaction, before any git work,
+/// so a writer in another process cannot pair one commit's rows with another's meta row; what is
+/// spliced is one history, whatever is stored afterwards.
+///
 /// The segment is walked from `commit` to the stored commit with the stored commit left undiffed,
-/// which leaves `tracked` holding each path the full walk still follows, spelled as the stored
-/// commit's tree spells it, with the name it has in `commit`. A stored row is kept, under that
-/// name and `k` positions further, when its path is one of them: the walk's work for one tracked
-/// path never depends on another, and a path leaves `tracked` where the full walk stops following
-/// it. A stored row's `rel_path` is the raw name, and a key of `tracked` is the spelling
-/// `diff_trees` returns, so the row is looked up by [`diff_spelling`].
+/// which leaves `tracked` holding each path the full walk still follows, as the stored commit's
+/// tree names it, with the name it has in `commit`. A stored row is kept, under that name and `k`
+/// positions further, when its path is one of them; the rest are dropped. That equals the full
+/// walk when no path is told apart by a spelling that two names can share: the walk's work for
+/// one tracked path then never depends on another, a path leaves `tracked` where the full walk
+/// stops following it, and every path of the stored commit's tree is tracked, or not, as it is
+/// in the stored walk. A name with a `\` or a byte that is not UTF-8 breaks that (two names of
+/// the stored tree can share a spelling and be tracked by neither, where the full walk, from a
+/// tree that deleted one of them, tracks the other), so such a tree is walked in full.
 pub(super) fn extend_within(
     conn: &Connection,
     repo: &git2::Repository,
     commit: &git2::Commit,
     limit: usize,
 ) -> anyhow::Result<Option<(History, usize)>> {
+    extend_between_reads(conn, repo, commit, limit, &|| {})
+}
+
+/// [`extend_within`] with `between_reads` run after the stored meta row is read and before the
+/// stored rows are: a test's place to let another connection replace the stored history.
+fn extend_between_reads(
+    conn: &Connection,
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    limit: usize,
+    between_reads: &dyn Fn(),
+) -> anyhow::Result<Option<(History, usize)>> {
     if repo.is_shallow() {
         return Ok(None);
     }
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT commit_sha FROM history_meta WHERE parser_version = ?1 AND shallow = 0",
-            params![PARSER_VERSION],
-            |r| r.get(0),
-        )
-        .optional()
-        .context("reading the stored history's commit")?;
-    let Some(stored) = stored.and_then(|sha| git2::Oid::from_str(&sha).ok()) else {
+    let Some((stored, stored_rows)) = read_stored(conn, between_reads)? else {
         return Ok(None);
     };
     if stored == commit.id() {
@@ -178,7 +191,7 @@ pub(super) fn extend_within(
     // Commits only, no trees: is the stored commit on the first-parent line, and how far back?
     let mut steps = 0;
     let mut current = commit.clone();
-    loop {
+    let stored_commit = loop {
         if steps == limit || current.parent_count() == 0 {
             return Ok(None);
         }
@@ -189,9 +202,18 @@ pub(super) fn extend_within(
         };
         steps += 1;
         if parent.id() == stored {
-            break;
+            break parent;
         }
         current = parent;
+    };
+
+    for tip in [commit, &stored_commit] {
+        let Some(tree) = present(tip.tree())? else {
+            return Ok(None);
+        };
+        if has_unspellable_name(repo, &tree)? {
+            return Ok(None);
+        }
     }
 
     let segment = walk_from(repo, commit, Some(stored))?;
@@ -202,33 +224,13 @@ pub(super) fn extend_within(
         mut rows, tracked, ..
     } = segment;
 
-    let mut statement = conn.prepare(
-        "SELECT rel_path, walk_pos, commit_sha, committed_at, author, change_kind, status \
-         FROM doc_history",
-    )?;
-    let mut stored_rows = statement.query([])?;
-    while let Some(r) = stored_rows.next()? {
-        let rel_path: String = r.get(0)?;
-        let Some(head) = tracked.get(&diff_spelling(&rel_path)) else {
+    for mut row in stored_rows {
+        let Some(head) = tracked.get(&row.rel_path) else {
             continue;
         };
-        let kind: String = r.get(5)?;
-        let change_kind = match kind.as_str() {
-            "added" => "added",
-            "modified" => "modified",
-            "renamed" => "renamed",
-            // A kind this build does not write: not a history to build on.
-            _ => return Ok(None),
-        };
-        rows.push(HistoryRow {
-            rel_path: head.clone(),
-            walk_pos: r.get::<_, i64>(1)? + steps as i64,
-            commit_sha: r.get(2)?,
-            committed_at: r.get(3)?,
-            author: r.get(4)?,
-            change_kind,
-            status: r.get(6)?,
-        });
+        row.rel_path = head.clone();
+        row.walk_pos += steps as i64;
+        rows.push(row);
     }
     // The order a walk gives: by position, and by path within a commit.
     rows.sort_by(|a, b| (a.walk_pos, &a.rel_path).cmp(&(b.walk_pos, &b.rel_path)));
@@ -244,13 +246,91 @@ pub(super) fn extend_within(
     )))
 }
 
-/// The walk of [`walk`] from `commit`, stopped at `stop` when it is met: that commit is not diffed,
-/// and `tracked` is what the full walk holds on arriving at it. With `None` it runs to the root,
-/// the shallow boundary or the first absent object.
-///
+/// The commit the stored history was walked from, and its rows as stored, when it is a history
+/// [`extend_within`] can build on (this parse version, not bounded). The meta row and the rows are
+/// read inside one read transaction: in WAL mode its snapshot is taken at the first read, so the
+/// rows are those of the history the meta row names, whoever writes in between. `between_reads`
+/// runs between the two reads.
+fn read_stored(
+    conn: &Connection,
+    between_reads: &dyn Fn(),
+) -> anyhow::Result<Option<(git2::Oid, Vec<HistoryRow>)>> {
+    // Dropped without a commit: a rollback of a transaction that wrote nothing.
+    let tx = conn
+        .unchecked_transaction()
+        .context("opening the read transaction of the stored history")?;
+    let sha: Option<String> = tx
+        .query_row(
+            "SELECT commit_sha FROM history_meta WHERE parser_version = ?1 AND shallow = 0",
+            params![PARSER_VERSION],
+            |r| r.get(0),
+        )
+        .optional()
+        .context("reading the stored history's commit")?;
+    between_reads();
+    let Some(oid) = sha.and_then(|sha| git2::Oid::from_str(&sha).ok()) else {
+        return Ok(None);
+    };
+    let mut statement = tx.prepare(
+        "SELECT rel_path, walk_pos, commit_sha, committed_at, author, change_kind, status \
+         FROM doc_history",
+    )?;
+    let mut rows = Vec::new();
+    let mut query = statement.query([])?;
+    while let Some(r) = query.next()? {
+        let kind: String = r.get(5)?;
+        let change_kind = match kind.as_str() {
+            "added" => "added",
+            "modified" => "modified",
+            "renamed" => "renamed",
+            // A kind this build does not write: not a history to build on.
+            _ => return Ok(None),
+        };
+        rows.push(HistoryRow {
+            rel_path: r.get(0)?,
+            walk_pos: r.get(1)?,
+            commit_sha: r.get(2)?,
+            committed_at: r.get(3)?,
+            author: r.get(4)?,
+            change_kind,
+            status: r.get(6)?,
+        });
+    }
+    Ok(Some((oid, rows)))
+}
+
+/// Whether any entry of `tree`, at any depth and of any kind, has a name that is not its own
+/// [`diff_spelling`]: a name with a `\`, or one that is not UTF-8 (the walk spells it lossily). Two
+/// names of one tree can share such a spelling, and the walk then tracks neither. An object the
+/// object database lacks counts as yes: the caller walks in full.
+fn has_unspellable_name(repo: &git2::Repository, tree: &git2::Tree) -> anyhow::Result<bool> {
+    for entry in tree.iter() {
+        let unspellable =
+            std::str::from_utf8(entry.name_bytes()).map_or(true, |n| n.contains('\\'));
+        if unspellable {
+            return Ok(true);
+        }
+        if entry.kind() == Some(git2::ObjectType::Tree) {
+            let Some(sub) = present(repo.find_tree(entry.id()))? else {
+                return Ok(true);
+            };
+            if has_unspellable_name(repo, &sub)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Walk the first-parent line of `commit`, from the commit itself (position 0) to the root, the
 /// shallow boundary or the first object a partial clone lacks, and return the rows of every
-/// regular-file `.md` document it holds.
+/// regular-file `.md` document it holds, with the paths still tracked where it stopped.
+///
+/// With `stop` set, the walk ends on meeting that commit without diffing it, and `tracked` is what
+/// the full walk holds on arriving there. Splicing rows stored for `stop` onto the segment gives
+/// the full walk's rows only when no name in the trees of `stop` and `commit` is told apart by a
+/// spelling another name can share (a `\` or a byte that is not UTF-8): the caller checks that
+/// ([`extend_within`]).
 fn walk_from(
     repo: &git2::Repository,
     commit: &git2::Commit,
@@ -1554,40 +1634,6 @@ mod tests {
         }
     }
 
-    // mutation: match the stored `rel_path` against `tracked` by its raw name: a name with a `\`
-    // (tracked by the spelling `diff_trees` returns) loses its stored rows.
-    #[test]
-    fn extending_keeps_the_stored_rows_of_a_backslash_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = git2::Repository::init(dir.path()).unwrap();
-        let (v0, v1) = (doc("draft", BODY), doc("active", BODY));
-        let ids = chain(
-            &repo,
-            &[
-                (&[("a\\b.md", FILE, v0.as_bytes())], 1_700_000_000),
-                (&[("a\\b.md", FILE, v1.as_bytes())], 1_700_000_100),
-                (
-                    &[("a\\b.md", FILE, v1.as_bytes()), ("n.md", FILE, b"# N\n")],
-                    1_700_000_200,
-                ),
-            ],
-        );
-        let tip = repo.find_commit(ids[2]).unwrap();
-        let oracle = walk(&repo, &tip).unwrap();
-        assert_eq!(
-            oracle
-                .rows
-                .iter()
-                .filter(|r| r.rel_path == "a\\b.md")
-                .count(),
-            2
-        );
-        let conn = stored(&repo, ids[1]);
-        let (extended, k) = extend(&conn, &repo, &tip).unwrap().unwrap();
-        assert_eq!(k, 1);
-        assert_eq!(plain(&extended), plain(&oracle));
-    }
-
     // mutation: accept a stored commit that is a later parent of a merge, or one the new commit
     // does not descend from.
     #[test]
@@ -1673,5 +1719,162 @@ mod tests {
         let (_, k) = extend_within(&conn, &repo, &c3, 3).unwrap().unwrap();
         assert_eq!(k, 3);
         assert_eq!(EXTEND_LIMIT, 2_000);
+    }
+
+    // mutation: drop the `has_unspellable_name` check on either tree: the extension is then made
+    // from a tree whose backslash names the walk spells another way.
+    #[test]
+    fn a_backslash_name_in_either_tree_is_not_extended() {
+        let (v0, v1) = (doc("draft", BODY), doc("active", BODY));
+        let back = ("a\\b.md", FILE, v0.as_bytes());
+        let back_v1 = ("a\\b.md", FILE, v1.as_bytes());
+        let plain_doc = ("n.md", FILE, &b"# N\n"[..]);
+        let nested = ("d\\e/f.md", FILE, &b"# F\n"[..]);
+        let two_commits = |first: Entries, second: Entries| {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            let ids = chain(&repo, &[(first, 1_700_000_000), (second, 1_700_000_100)]);
+            // The directory outlives the closure through the repository's own path.
+            (dir, repo, ids)
+        };
+        // (stored tree, new tree): the name is in both, in the stored one only, in the new one
+        // only, and in a directory name.
+        let cases: [(Entries, Entries); 4] = [
+            (&[back], &[back_v1, plain_doc]),
+            (&[back, plain_doc], &[plain_doc]),
+            (&[plain_doc], &[back, plain_doc]),
+            (&[plain_doc], &[nested, plain_doc]),
+        ];
+        for (n, (first, second)) in cases.into_iter().enumerate() {
+            let (_dir, repo, ids) = two_commits(first, second);
+            let tip = repo.find_commit(ids[1]).unwrap();
+            let conn = stored(&repo, ids[0]);
+            assert!(
+                extend(&conn, &repo, &tip).unwrap().is_none(),
+                "case {n}: walked in full"
+            );
+        }
+        // The same shape without a backslash is extended.
+        let (_dir, repo, ids) = two_commits(&[plain_doc], &[plain_doc, ("m.md", FILE, b"# M\n")]);
+        let conn = stored(&repo, ids[0]);
+        let tip = repo.find_commit(ids[1]).unwrap();
+        assert!(extend(&conn, &repo, &tip).unwrap().is_some());
+    }
+
+    // mutation: look only for a `\`, or only at the top level of the tree.
+    #[test]
+    fn has_unspellable_name_sees_backslash_and_non_utf8_names_at_any_depth() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let blob = repo.blob(b"# A\n").unwrap();
+        let tree_holding = |entries: &[(&[u8], git2::Oid, i32)]| {
+            let mut builder = repo.treebuilder(None).unwrap();
+            for &(name, id, mode) in entries {
+                builder.insert(name, id, mode).unwrap();
+            }
+            builder.write().unwrap()
+        };
+        let dir_mode = 0o040000;
+        let file = FILE as i32;
+        let clean = tree_holding(&[(b"ok.md", blob, file)]);
+        let clean_sub = tree_holding(&[(b"sub", clean, dir_mode), (b"z.md", blob, file)]);
+        let backslash = tree_holding(&[(b"a\\b.md", blob, file)]);
+        let non_utf8 = tree_holding(&[(b"a\xff.md", blob, file)]);
+        let backslash_dir = tree_holding(&[(b"d\\e", clean, dir_mode)]);
+        let deep_backslash = tree_holding(&[(
+            b"top",
+            tree_holding(&[(b"sub", backslash, dir_mode)]),
+            dir_mode,
+        )]);
+        let deep_non_utf8 = tree_holding(&[(
+            b"top",
+            tree_holding(&[(b"sub", non_utf8, dir_mode)]),
+            dir_mode,
+        )]);
+
+        let unspellable =
+            |id: git2::Oid| has_unspellable_name(&repo, &repo.find_tree(id).unwrap()).unwrap();
+        assert!(!unspellable(clean));
+        assert!(!unspellable(clean_sub));
+        assert!(unspellable(backslash), "a backslash");
+        assert!(unspellable(non_utf8), "a name that is not UTF-8");
+        assert!(unspellable(backslash_dir), "a directory with a backslash");
+        assert!(unspellable(deep_backslash), "a backslash two levels down");
+        assert!(
+            unspellable(deep_non_utf8),
+            "a non-UTF-8 name two levels down"
+        );
+    }
+
+    // mutation: splice by the stored rows alone, with no check of the trees: the stored walk
+    // tracked neither `x/y.md` nor `x\y.md`, and the full walk from the head tracks the survivor.
+    #[test]
+    fn a_spelling_collision_at_the_stored_commit_is_not_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let body = doc("draft", BODY);
+        let other = doc("draft", "Another document, with another body altogether.");
+        let ids = chain(
+            &repo,
+            &[
+                // `x/y.md` (in a directory) and the root file `x\y.md`: one spelling.
+                (
+                    &[
+                        ("x/y.md", FILE, body.as_bytes()),
+                        ("x\\y.md", FILE, other.as_bytes()),
+                    ],
+                    1_700_000_000,
+                ),
+                (&[("x/y.md", FILE, body.as_bytes())], 1_700_000_100),
+            ],
+        );
+        let head = repo.find_commit(ids[1]).unwrap();
+        // The full walk tracks the survivor back to its `added` row at the stored commit.
+        let oracle = plain(&walk(&repo, &head).unwrap());
+        assert_eq!(
+            oracle
+                .iter()
+                .map(|r| (r.0.as_str(), r.1, r.5))
+                .collect::<Vec<_>>(),
+            [("x/y.md", 1, "added")]
+        );
+        let conn = stored(&repo, ids[0]);
+        assert_eq!(total_rows(&conn), 0, "the stored walk tracked neither");
+        assert!(extend(&conn, &repo, &head).unwrap().is_none());
+    }
+
+    // mutation: read the meta row and the rows in two autocommit statements: the rows are then
+    // another commit's, shifted by this segment's length and written as the head's history.
+    #[test]
+    fn a_stored_history_replaced_mid_read_is_never_spliced() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path().join("repo")).unwrap();
+        let ids = six_commit_chain(&repo);
+        let tip = repo.find_commit(ids[5]).unwrap();
+        let at = |i: usize| repo.find_commit(ids[i]).unwrap();
+        let catalog = dir.path().join("derived.db");
+        let conn = crate::librarian::derived::schema::open(&catalog).unwrap();
+        write(&conn, &walk(&repo, &at(1)).unwrap()).unwrap();
+
+        // Between the two reads another process stores the history of c4.
+        let replaced = std::cell::Cell::new(false);
+        let replace = || {
+            let other = crate::librarian::derived::schema::open(&catalog).unwrap();
+            write(&other, &walk(&repo, &at(4)).unwrap()).unwrap();
+            replaced.set(true);
+        };
+        let (extended, k) = extend_between_reads(&conn, &repo, &tip, 2_000, &replace)
+            .unwrap()
+            .expect("the history stored when the read began is extended");
+        assert!(replaced.get(), "the other writer ran between the reads");
+        // One history: c1's, extended by the four commits above it; never c4's rows beside c1's
+        // meta row.
+        assert_eq!(k, 4);
+        assert_eq!(plain(&extended), plain(&walk(&repo, &tip).unwrap()));
+        // The writer's commit stands: the catalog now holds c4's history.
+        let meta: String = conn
+            .query_row("SELECT commit_sha FROM history_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(meta, ids[4].to_string());
     }
 }

@@ -1218,9 +1218,10 @@ mod tests {
         build_at(&mut conn, &h, 0);
         assert_eq!(history_authors(&conn), ["Test"], "build_full always walks");
 
-        // An update to the next commit extends the stored history by the new segment: the stored
-        // rows are kept (the sentinel survives), the new commit's rows are walked, and the record
-        // names that commit.
+        // An update to the next commit extends the stored history by the new segment. The planted
+        // sentinel surviving checks that the stored rows were spliced, not that the extension
+        // equals a walk (the tests of `extend` check that). The new commit's rows are walked, and
+        // the record names that commit.
         plant_sentinel(&conn);
         let report = update_at(&mut conn, &h, 0, 1);
         assert_eq!(report.history, HistoryWork::Extended { commits: 1 });
@@ -1263,6 +1264,66 @@ mod tests {
         let report = update_at(&mut conn, &h, 3, 3);
         assert_eq!(report.history, HistoryWork::Reused);
         assert_eq!(dump_all(&conn), fresh_dump(&h, 3));
+    }
+
+    // mutation: extend when the stored commit is a descendant of the new one (a reset): the
+    // positions are then counted the wrong way round.
+    #[test]
+    fn a_reset_head_walks_in_full_and_equals_walk() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A changed\n")],
+            &[("docs/a.md", "# A changed\n"), ("docs/b.md", "# B\n")],
+            &[("docs/a.md", "# A changed again\n"), ("docs/b.md", "# B\n")],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 3);
+        let report = update_at(&mut conn, &h, 3, 1);
+        assert_eq!(report.history, HistoryWork::Walked);
+        assert_eq!(history_meta_of(&conn).0, h.ids[1].to_string());
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+    }
+
+    // mutation: extend past a name with a `\`: the stored walk tracks neither `x/y.md` nor the
+    // root file `x\y.md` (one spelling), and the walk from the head that deleted one of them
+    // tracks the other, so the extension would lack that document's rows.
+    #[test]
+    fn a_spelling_collision_at_the_stored_commit_is_walked_in_full_by_an_update() {
+        let both = &[
+            ("x/y.md", "# The directory one\n"),
+            ("x\\y.md", "# The root one, with a backslash\n"),
+        ];
+        let h = history(&[both, &[("x/y.md", "# The directory one\n")]]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+        assert_eq!(count(&conn, "doc_history"), 0);
+        let report = update_at(&mut conn, &h, 0, 1);
+        assert_eq!(report.history, HistoryWork::Walked);
+        assert_eq!(
+            count(&conn, "doc_history"),
+            1,
+            "x/y.md is `added` at the stored commit"
+        );
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+    }
+
+    // mutation: extend when the new tree holds a name with a `\` that the stored tree lacks.
+    #[test]
+    fn an_update_past_a_backslash_name_walks_in_full_and_equals_build_full() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A\n"), ("docs/b\\c.md", "# B and C\n")],
+            &[
+                ("docs/a.md", "# A changed\n"),
+                ("docs/b\\c.md", "# B and C\n"),
+            ],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        build_at(&mut conn, &h, 0);
+        assert_eq!(update_at(&mut conn, &h, 0, 1).history, HistoryWork::Walked);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
+        assert_eq!(update_at(&mut conn, &h, 1, 2).history, HistoryWork::Walked);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 2));
     }
 
     // mutation: compare only the commit and the parse version (no shallow guard): a shallow
