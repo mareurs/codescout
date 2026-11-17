@@ -112,6 +112,16 @@ pub fn actor_token(actor: &str) -> String {
     }
 }
 
+/// A one-line complaint when `log` ends at a status other than `status` (the
+/// entry's status was edited by hand, or the log is stale); `None` when the log
+/// is empty or agrees.
+pub fn log_disagreement(status: &str, log: &[LogItem]) -> Option<String> {
+    let last = log.last()?;
+    let logged = last.status_after();
+    (logged != status)
+        .then(|| format!("the log ends at \"{logged}\" but the status is \"{status}\""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +315,47 @@ mod tests {
         assert_eq!(actor_token("codescout:abc"), "codescout:abc");
         assert_eq!(actor_token("codescout: a  b"), "codescout:_a_b");
         assert_eq!(actor_token(" \t"), "codescout:anonymous");
+    }
+
+    #[test]
+    fn an_empty_log_never_disagrees() {
+        assert_eq!(log_disagreement("open", &[]), None);
+    }
+
+    fn known_log() -> Vec<LogItem> {
+        vec![
+            item(LogEvent::Created {
+                status: "open".into(),
+            }),
+            item(LogEvent::Changed {
+                from: "open".into(),
+                to: "known".into(),
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_log_that_ends_at_the_status_agrees() {
+        assert_eq!(log_disagreement("known", &known_log()), None);
+    }
+
+    #[test]
+    fn a_hand_edited_status_disagrees() {
+        let line = log_disagreement("fixed", &known_log()).expect("disagrees");
+        assert!(line.contains("\"known\""), "{line}");
+        assert!(line.contains("\"fixed\""), "{line}");
+        assert_eq!(
+            line,
+            "the log ends at \"known\" but the status is \"fixed\""
+        );
+    }
+
+    #[test]
+    fn a_confirmation_counts_as_the_last_status() {
+        let mut log = known_log();
+        log.push(item(LogEvent::Confirmed {
+            status: "known".into(),
+        }));
+        assert_eq!(log_disagreement("known", &log), None);
     }
 }
