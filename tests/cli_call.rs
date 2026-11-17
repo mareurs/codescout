@@ -223,6 +223,38 @@ fn input_that_is_not_an_object_is_refused() {
         assert!(v["error"].is_string(), "input {input:?}: {v}");
     }
 }
+// An MCP call fails loudly on a `workspace` pin it cannot resolve, and agents pin every call. The
+// door runs against `--project` only, so it refuses the key rather than ignore it.
+// mutation: drop the `workspace` refusal from `call_tool`; the find then answers from `--project`.
+#[test]
+fn a_workspace_argument_is_refused_with_a_hint_naming_project() {
+    let fx = fixture(1);
+    create_spec(&fx, "docs/pinned.md", "Pinned");
+    for workspace in [
+        json!("/definitely/not/here"),
+        json!(fx.project.path().to_str().unwrap()),
+    ] {
+        let out = door(
+            &fx,
+            &json!({"action": "find", "kind": "spec", "workspace": workspace}),
+        );
+        assert_eq!(out.status.code(), Some(1), "workspace {workspace}");
+        let v = printed(&out);
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(
+            v.get("items").is_none(),
+            "a refused call returns no rows: {v}"
+        );
+        assert!(
+            v["error"].as_str().unwrap().contains("workspace"),
+            "the error names the key: {v}"
+        );
+        assert!(
+            v["hint"].as_str().is_some_and(|h| h.contains("--project")),
+            "the hint names `--project`: {v}"
+        );
+    }
+}
 
 // mutation: drop the `hint` field from `failure`.
 #[test]

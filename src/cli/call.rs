@@ -94,7 +94,8 @@ fn refuse_uncallable(tool: &str) -> Option<Outcome> {
 }
 
 /// Run `tool` with `raw_input` on `ctx`. Stops at the first failure, in this order: the tool is
-/// not callable, the input is not a JSON object, the write lock is refused, the tool errs.
+/// not callable, the input is not a JSON object, the input carries `workspace`, the write lock is
+/// refused, the tool errs.
 pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) -> Outcome {
     if let Some(refusal) = refuse_uncallable(tool) {
         return refusal;
@@ -109,6 +110,15 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
             Some(
                 "for example: codescout call doc '{\"action\":\"find\",\"kind\":\"spec\"}'".into(),
             ),
+        );
+    }
+    // The MCP server resolves a `workspace` pin and fails loudly when it cannot; the door has one
+    // project, so it refuses the key rather than answer from another project in silence.
+    if input.get("workspace").is_some() {
+        return failure(
+            "`workspace` is not an argument of `codescout call`: the door runs against one \
+             project and does not resolve a workspace pin",
+            Some("drop `workspace` and name the project with `--project <dir>`".into()),
         );
     }
     let Some(inner) = all_tools().into_iter().find(|t| t.name() == tool) else {

@@ -219,9 +219,9 @@ enum Commands {
     /// `@<file>` to read it from a file, or as `-` to read it from stdin. Output is one JSON
     /// value on stdout: exit 0 and the tool's result, or exit 1 and
     /// `{"ok":false,"error":…}` (with `"hint"` when the error carries one). A write takes the
-    /// project write lock, as the MCP server does. `--schema` prints the tool's input schema
-    /// and needs no project; `--project <dir>` names the project (default: the current
-    /// directory).
+    /// project write lock, as the MCP server does. A `workspace` key in the input is refused:
+    /// `--project <dir>` names the project (default: the current directory). `--schema` prints
+    /// the tool's input schema and needs no project.
     Call(codescout::cli::call::CallArgs),
 
     /// Run a Python script in the project's own Python environment, where `from codescout import
