@@ -76,7 +76,8 @@ pub(crate) fn load_or_create(dir: &Path) -> Result<[u8; KEY_LEN]> {
 fn check_dir(dir: &Path) -> Result<()> {
     verify_private_dir(dir, effective_uid()).map_err(|refusal| {
         anyhow::anyhow!(
-            "the stamp key {} cannot be used: its directory {} is {refusal}",
+            "the stamp key {} cannot be used, because its directory {} is not private to you: \
+             {refusal}",
             key_path(dir).display(),
             dir.display()
         )
@@ -316,6 +317,30 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("writable by group or other"), "{text}");
+    }
+
+    // m-2: the refusal is one sentence, with the directory check's own reason after a colon.
+    // mutation: join the two texts with "is" again ("... is mode 0777 is writable ...").
+    #[cfg(unix)]
+    #[test]
+    fn the_key_directory_refusal_reads_as_one_sentence() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("keys");
+        load_or_create(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+
+        let text = format!("{:#}", load(&dir).unwrap_err());
+
+        assert_eq!(
+            text,
+            format!(
+                "the stamp key {} cannot be used, because its directory {} is not private to \
+                 you: mode 0777 is writable by group or other",
+                key_path(&dir).display(),
+                dir.display()
+            )
+        );
     }
 
     #[test]
