@@ -611,9 +611,10 @@ fn diff_steps(repo: &git2::Repository, steps: &[Step], threads: usize) -> Vec<Di
 }
 
 /// The diff of `step`'s commit against its first parent, and the status of each delta that is
-/// not a delete: everything of the step that does not depend on the tracked paths. The reads and
-/// their order are the sequential walk's: the commit's tree, its parent, the parent's tree, the
-/// diff.
+/// not a delete: everything of the step that does not depend on the tracked paths. The parent
+/// commit was read in phase 1, before any tree; its outcome is checked here in the sequential
+/// walk's place, so the first failure or absence of a step is the one the sequential walk meets:
+/// the commit's tree, then the parent's outcome, then the parent's tree, then the diff.
 fn diff_step(repo: &git2::Repository, step: &Step) -> Diffed {
     let tree = match present(repo.find_tree(step.tree)) {
         Ok(Some(tree)) => tree,
@@ -1298,6 +1299,65 @@ mod tests {
         ] {
             assert_eq!(walk_with(&repo, ids[3], None, workers), sequential);
         }
+    }
+
+    /// Build [`six_commits`], corrupt the loose object `pick` names, and walk from c6 with the
+    /// sequential and a parallel setting. Both must fail with one error (`{:#}`, every context),
+    /// which is returned with the ids.
+    fn reached_error(
+        pick: fn(&git2::Repository, &[git2::Oid]) -> git2::Oid,
+    ) -> (Vec<git2::Oid>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = {
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            let ids = six_commits(&repo);
+            corrupt_loose_object(&repo, pick(&repo, &ids));
+            ids
+        };
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let tip = repo.find_commit(ids[5]).unwrap();
+        let errors: Vec<String> = [
+            SEQUENTIAL,
+            Workers {
+                threads: 4,
+                batch: 6,
+            },
+        ]
+        .into_iter()
+        .map(|workers| match walk_from_with(&repo, &tip, None, workers) {
+            Ok(segment) => panic!("{workers:?} walked: {:?}", walked(segment)),
+            Err(e) => format!("{e:#}"),
+        })
+        .collect();
+        assert_eq!(errors[0], errors[1]);
+        (ids, errors[0].clone())
+    }
+
+    // mutation: `Diffed::Failed(_)` bounds the walk instead of failing it; `ParentUnreadable` ends
+    // the walk; `status: hit.status.unwrap_or(None)`. Each turns one case below into a walk that
+    // succeeds.
+    #[test]
+    fn a_reached_unreadable_parent_tree_or_blob_returns_the_sequential_error() {
+        // c4's commit object: c5's parent read fails at position 1.
+        let (ids, error) = reached_error(|_, ids| ids[3]);
+        let context = format!("reading the first parent of {}", ids[4]);
+        assert!(error.starts_with(&context), "{error}");
+
+        // c4's tree, corrupt (not absent): c5's parent tree fails at position 1, as the sequential
+        // walk's bare `?` returns it, with no context.
+        let (_, error) = reached_error(|repo, ids| repo.find_commit(ids[3]).unwrap().tree_id());
+        assert!(
+            !error.contains("reading the") && !error.contains("diffing"),
+            "{error}"
+        );
+
+        // c5's `docs/a.md` blob: a hit at position 1, whose status cannot be read.
+        let (ids, error) = reached_error(|repo, ids| {
+            let tree = repo.find_commit(ids[4]).unwrap().tree().unwrap();
+            tree.get_path(Path::new("docs/a.md")).unwrap().id()
+        });
+        let context = format!("reading the status of docs/a.md in {}", ids[4]);
+        assert!(error.starts_with(&context), "{error}");
     }
 
     // mutation: drop `tracked.insert(from, head)` after a rename: the document's history ends at
