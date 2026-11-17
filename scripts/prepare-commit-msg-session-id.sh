@@ -92,15 +92,25 @@ session_id="$(publish_identity)" || exit 1
 # than a search for "the line above the block": the parser is the authority on where the block
 # starts, so this cannot disagree with it. A stamped message re-run by --amend has equal counts
 # and stays silent.
-raw_ids="$(grep '^Session-Id:' "$msg_file" | sed 's/^Session-Id:[[:space:]]*//' | paste -sd, -)"
-raw_n="$(grep -c '^Session-Id:' "$msg_file")"
-parsed_n="$(git interpret-trailers --parse "$msg_file" | grep -c '^Session-Id:')"
-if [ "$raw_n" -gt "$parsed_n" ]; then
-    echo "prepare-commit-msg-session-id: this message has $raw_n Session-Id line(s) ($raw_ids) but only" \
-        "$parsed_n in its final paragraph, which is the only place git reads trailers from -- the" \
-        "rest is invisible to every query. A Session-Id sits outside its final paragraph; this hook" \
-        "is stamping $session_id there. Delete the hand-written line (git commit --amend): the hook" \
-        "writes it for you." >&2
+# THE SESSION-ID STAMP AND THIS WARNING NOW LIVE IN THE VENDORED CORE
+# (scripts/session-bridge-git-hooks/prepare-commit-msg, copied from the claude-plugins repository by
+# scripts/sync-session-bridge-hooks.sh). This hook resolves the identity once, hands it to the core
+# through SESSION_BRIDGE_IDENTITY_CMD, and the core stamps the trailer and names a hand-written
+# line above the final paragraph. What stays here is codescout-only: the identity resolver
+# (publish-identity.sh, which knows Codex), the bare Co-Authored-Session-Id warning and the
+# co-author stamping from CODESCOUT_INDEX_ACK.
+#
+# DEGRADE OPEN, AND LOUDLY. A missing or failing core must not refuse the commit: this hook runs
+# for every commit of every session, and the shim that execs it already treats a missing script
+# that way. The cost is a commit with no trailer, which the pre-push guard reports as untrailered.
+_core="$_identity_dir/session-bridge-git-hooks/prepare-commit-msg"
+if [ -r "$_core" ]; then
+    export CODESCOUT_RESOLVED_SESSION_ID="$session_id"
+    SESSION_BRIDGE_IDENTITY_CMD='printf "%s\n" "$CODESCOUT_RESOLVED_SESSION_ID"' \
+        bash "$_core" "$msg_file" \
+        || echo "prepare-commit-msg-session-id: warning: the vendored core exited non-zero; the Session-Id trailer may be missing." >&2
+else
+    echo "prepare-commit-msg-session-id: warning: $_core is missing or unreadable; no Session-Id trailer was written. Run scripts/sync-session-bridge-hooks.sh --check." >&2
 fi
 
 # A BARE `Co-Authored-Session-Id:` TOKEN. The guard resolves a token with no `codex:` or
@@ -125,11 +135,8 @@ fi
 # trailer block, which `git log --format='%(trailers:key=...)'` does not read as one.
 # `--if-exists doNothing` is what makes re-runs idempotent, so --amend, rebase and
 # squash never accumulate duplicates.
-git interpret-trailers \
-    --in-place \
-    --if-exists doNothing \
-    --trailer "Session-Id: $session_id" \
-    "$msg_file"
+# (The Session-Id stamp itself is done above by the vendored core, with the same
+# `--if-exists doNothing` policy described here.)
 
 # THE OTHER AUTHORS, WRITTEN RATHER THAN PASTED.
 #
