@@ -1,9 +1,10 @@
 //! HEAD plus the working tree's changed markdown (E2-R12, E2-R13).
 //!
-//! [`update_with_working_tree`] is the one place the derived index looks at a working tree, and it
-//! looks at one thing: the markdown files `git status` reports as different from `HEAD`. Every
-//! other input is still the commit's: the repo name, the classification rules, the key space and
-//! the augmentation sidecars (a `.toml` or `.yaml` edit in the working tree changes nothing).
+//! [`update_with_working_tree`] is the one place the derived index is built from a working tree,
+//! and it looks at one thing: the markdown files `git status` reports as different from `HEAD`.
+//! Every other input is still the commit's: the repo name, the classification rules, the key
+//! space and the augmentation sidecars (a `.toml` or `.yaml` edit in the working tree changes
+//! nothing).
 //!
 //! The steps:
 //!
@@ -13,6 +14,9 @@
 //!    [`ScannedFile`] the commit scan makes, or into a removal.
 //! 3. The commit's scan, with the removals taken out and the files read put in, goes to
 //!    [`rebuild_from`] with the layer's rows, which it stores in `worktree_layer`.
+//!
+//! [`layer_matches`] runs steps 1 and 2 again and compares their rows with the stored ones: the
+//! reader's check that the stored layer is the working tree's.
 //!
 //! What a row of `worktree_layer` says: `state` is the state git gave the path (`added`,
 //! `modified`, `deleted`, `conflicted`), and `sha256` is the hash of the bytes read, NULL when
@@ -33,7 +37,7 @@ use anyhow::{bail, Context};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use super::build::{rebuild_from, BuildInput, BuildReport, Parser};
+use super::build::{key_space_from_commit, rebuild_from, BuildInput, BuildReport, Parser};
 use super::scan::{scan_commit, ScannedFile, Skip};
 use crate::librarian::identity::key_space::KeySpace;
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
@@ -288,6 +292,33 @@ fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     files
 }
+/// Whether `worktree_layer` holds exactly the rows that [`update_with_working_tree`] would store
+/// over `commit` (`HEAD`'s commit) now: the same `(rel_path, state, sha256)` rows, compared as
+/// sorted lists. The rows are made as the update makes them, by [`changed_markdown`] and
+/// [`read_layer`] with the commit's key space, so every changed file is read and hashed again; an
+/// error of either fails the check as it would fail the update.
+pub(super) fn layer_matches(
+    conn: &Connection,
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+) -> anyhow::Result<bool> {
+    let workdir = workdir_of(repo)?;
+    let space = key_space_from_commit(repo, commit)?;
+    let paths = changed_markdown(repo, commit)?;
+    let door = read_door::for_project(workdir);
+    let mut now: Vec<(String, String, Option<String>)> =
+        read_layer(&door, workdir, &space, &paths)?
+            .rows
+            .into_iter()
+            .map(|row| (row.rel_path, row.state.to_owned(), row.sha256))
+            .collect();
+    now.sort();
+    let stored: Vec<(String, String, Option<String>)> = conn
+        .prepare("SELECT rel_path, state, sha256 FROM worktree_layer ORDER BY rel_path")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(now == stored)
+}
 
 /// Rebuild the derived index from `input.commit` with the working tree's changed markdown laid
 /// over it, and record what was laid over in `worktree_layer`.
@@ -299,7 +330,8 @@ fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<ScannedFile> {
 /// and leaves the index as it was. The parse cache and the git-history cache are used as in
 /// [`update`](super::incremental::update).
 ///
-/// Nothing in production calls this yet (E2-R16: the wiring is a later epic's).
+/// Its production caller is `reader::open_fresh`, which runs it when the index is not current
+/// (E4a-R5).
 pub fn update_with_working_tree(
     conn: &mut Connection,
     input: &BuildInput,

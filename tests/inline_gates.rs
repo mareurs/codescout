@@ -693,20 +693,23 @@ fn tracked_src_files_lists_production_files_and_excludes_test_only_ones() {
     assert!(!files.iter().any(|f| f.ends_with("/hint_probe.rs")));
 }
 
-/// E1-R9: in production code only `cutover build` and `export` use the checkout's catalog path,
-/// and `derived/schema.rs` defines it. A commit that reads `.codescout/derived.db` from the server
-/// (Q4 forbids it until Plan E4) turns this red.
+/// E1-R9, E4a-R13: in production code only `cutover build` and `export`, and the derived reader,
+/// use the checkout's catalog path, and `derived/schema.rs` defines it. A commit that reads
+/// `.codescout/derived.db` from the server outside the derived reader turns this red.
 ///
 /// `derived/guard.rs` is the third user: the checkout guard (`refuse_unless_ignored`) moved there
 /// from `cutover.rs` so that the derived reader can run it too, and its refusal texts name the
 /// path. It reads no catalog.
+///
+/// `derived/reader.rs` is the fourth, added by Plan E4a (E4a-R13, as E1-R9 foresaw for E4): the
+/// derived reader (`open_fresh`) opens the checkout's index for `doc(get)` and `doc(find)`.
 ///
 /// Blind spots: a test-only file whose name lacks `tests` (`derived/testkit.rs`, which names
 /// neither), and a path built from the literal text.
 // mutation: use `derived_catalog_in` from `build_tool_context_with` in `src/librarian/mod.rs`,
 // called or passed as a value (`.map(schema::derived_catalog_in)`).
 #[test]
-fn only_the_cutover_uses_the_checkouts_catalog_path() {
+fn only_the_reader_and_the_cutover_use_the_checkouts_catalog_path() {
     let mut users = std::collections::BTreeSet::new();
     for file in tracked_src_files() {
         let src = std::fs::read_to_string(repo_root().join(&file))
@@ -720,13 +723,15 @@ fn only_the_cutover_uses_the_checkouts_catalog_path() {
     let want: std::collections::BTreeSet<String> = [
         "src/cli/cutover.rs",
         "src/librarian/derived/guard.rs",
+        "src/librarian/derived/reader.rs",
         "src/librarian/derived/schema.rs",
     ]
     .map(str::to_owned)
     .into();
     assert_eq!(
         users, want,
-        "production code that names the checkout's catalog path (E1-R9): only the cutover may"
+        "production code that names the checkout's catalog path (E1-R9, E4a-R13): only the files \
+         of this test's allowlist may"
     );
 }
 

@@ -1,0 +1,676 @@
+//! The derived reader: open a checkout's derived index, check that it is current, and refresh it
+//! when it is not.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use rusqlite::Connection;
+
+use super::build::{BuildInput, HistoryWork, PARSER_VERSION};
+use super::guard::{refuse_unless_ignored, refuse_unsafe_catalog_path};
+use super::schema::{self, derived_catalog_in};
+use super::worktree::{layer_matches, update_with_working_tree};
+use crate::librarian::tools::LibrarianRecoverableError;
+
+/// The refusal of a checkout whose `HEAD` is unborn.
+const NO_COMMIT: &str =
+    "this checkout has no commit yet, so it has no committed documents; commit once, then retry";
+/// The refusal of a path that is not the root of a working tree.
+const NOT_A_CHECKOUT_ROOT: &str =
+    "this directory is not the root of a git working tree, so it has no derived index";
+/// The refusal of a refresh during which `HEAD` moved (E4a-R20).
+const HEAD_MOVED: &str = "HEAD moved during the read; retry";
+/// What a refusal of the checkout guard is prefixed with: the guard's own texts say "build".
+const GUARD_PREFIX: &str = "the derived index of this checkout cannot be written: ";
+
+/// An open derived index that was current, or was made current, when [`open_fresh`] returned.
+pub(crate) struct Fresh {
+    pub conn: Connection,
+    /// The checkout's canonical root, the text `checkout.root` holds.
+    pub root: PathBuf,
+    pub refresh: Refresh,
+}
+
+/// What [`open_fresh`] did to the index.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refresh {
+    /// The index was current: nothing was written.
+    Current,
+    /// The index was rebuilt from `HEAD` with the working tree laid over it. `history` is what
+    /// the update reported, a diagnostic only.
+    Updated { history: HistoryWork },
+}
+
+/// Open the derived index of the checkout at `git_root`, and refresh it unless it is current
+/// (E4a-R5, E4a-R6).
+///
+/// In order: canonicalize `git_root`; open the repository there and refuse unless its working
+/// directory is `git_root`; resolve `HEAD` (an unborn one is refused); run the checkout guard,
+/// whose refusals are prefixed with "the derived index of this checkout cannot be written: ";
+/// open the index (`schema::open` creates the file, so the guard runs before every open). The
+/// index is current when `checkout` has one row, for this root and `HEAD`, `history_meta` has one
+/// row, for `HEAD` and this build's `PARSER_VERSION`, and the stored working-tree layer is the
+/// working tree's ([`layer_matches`]); the checks read one snapshot. Otherwise
+/// [`update_with_working_tree`] rebuilds it.
+///
+/// Every state-driven refusal is a [`LibrarianRecoverableError`]: not a checkout root, no commit,
+/// a guard refusal, and a `HEAD` that moved during the refresh. Synchronous, and it takes no
+/// catalog lock: a caller on the async runtime runs it on `spawn_blocking` (E4a-R20).
+pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
+    let root = std::fs::canonicalize(git_root)
+        .map_err(|_| LibrarianRecoverableError::new(NOT_A_CHECKOUT_ROOT))?;
+    let repo = open_checkout(&root)?;
+    let head = head_commit(&repo)?;
+    refuse_unsafe_catalog_path(&repo, &root)
+        .and_then(|()| refuse_unless_ignored(&repo))
+        .map_err(|e| LibrarianRecoverableError::new(format!("{GUARD_PREFIX}{e}")))?;
+    let mut conn = schema::open(&derived_catalog_in(&root))
+        .context("opening the derived index of this checkout")?;
+    let refresh = if is_current(&conn, &repo, &head, &root)? {
+        Refresh::Current
+    } else {
+        Refresh::Updated {
+            history: refresh_at(&mut conn, &repo, &head, &root)?,
+        }
+    };
+    Ok(Fresh {
+        conn,
+        root,
+        refresh,
+    })
+}
+
+/// The repository whose working directory is `root` (canonical), or the refusal of any other
+/// path: one inside a checkout but not its root, a bare repository, a directory with no
+/// repository. The repository is opened at `root` itself, never searched for upward.
+fn open_checkout(root: &Path) -> anyhow::Result<git2::Repository> {
+    let repo = match git2::Repository::open(root) {
+        Ok(repo) => repo,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => {
+            return Err(LibrarianRecoverableError::new(NOT_A_CHECKOUT_ROOT))
+        }
+        Err(e) => return Err(e).context("opening the git repository of this checkout"),
+    };
+    let is_root = repo
+        .workdir()
+        .and_then(|workdir| std::fs::canonicalize(workdir).ok())
+        .is_some_and(|workdir| workdir == root);
+    if !is_root {
+        return Err(LibrarianRecoverableError::new(NOT_A_CHECKOUT_ROOT));
+    }
+    Ok(repo)
+}
+
+/// `HEAD`'s commit, or the refusal of an unborn `HEAD`.
+fn head_commit(repo: &git2::Repository) -> anyhow::Result<git2::Commit<'_>> {
+    match repo.head() {
+        Ok(head) => head.peel_to_commit().context("resolving HEAD to a commit"),
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
+            Err(LibrarianRecoverableError::new(NO_COMMIT))
+        }
+        Err(e) => Err(e).context("reading HEAD"),
+    }
+}
+
+/// Whether the index holds `head` at `root` with this build's parse version and the working
+/// tree's layer. The rows are read in one read transaction, so the checks see one snapshot; the
+/// transaction writes nothing and is rolled back when it is dropped.
+fn is_current(
+    conn: &Connection,
+    repo: &git2::Repository,
+    head: &git2::Commit,
+    root: &Path,
+) -> anyhow::Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let head_sha = head.id().to_string();
+    let checkouts: Vec<(String, String)> = tx
+        .prepare("SELECT root, commit_sha FROM checkout")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if checkouts != [(root.to_string_lossy().into_owned(), head_sha.clone())] {
+        return Ok(false);
+    }
+    let history: Vec<(String, String)> = tx
+        .prepare("SELECT commit_sha, parser_version FROM history_meta")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if history != [(head_sha, PARSER_VERSION.to_owned())] {
+        return Ok(false);
+    }
+    layer_matches(&tx, repo, head)
+}
+
+/// Rebuild the index from `head` with the working tree laid over it; what the history work was.
+///
+/// [`update_with_working_tree`] re-reads `HEAD` and refuses a commit that is not it. When the
+/// update fails and `HEAD` is no longer `head`, the failure is the recoverable "HEAD moved during
+/// the read; retry" (E4a-R20); any other failure passes through unchanged.
+fn refresh_at<'a>(
+    conn: &mut Connection,
+    repo: &'a git2::Repository,
+    head: &'a git2::Commit<'a>,
+    root: &'a Path,
+) -> anyhow::Result<HistoryWork> {
+    let input = BuildInput::from_commit(repo, head, root)?;
+    match update_with_working_tree(conn, &input) {
+        Ok(report) => Ok(report.history),
+        Err(_) if head_moved(repo, head) => Err(LibrarianRecoverableError::new(HEAD_MOVED)),
+        Err(e) => Err(e),
+    }
+}
+
+/// True when `HEAD` no longer resolves to `head`, an unreadable `HEAD` included.
+fn head_moved(repo: &git2::Repository, head: &git2::Commit) -> bool {
+    repo.head()
+        .ok()
+        .and_then(|r| r.peel_to_commit().ok())
+        .is_none_or(|now| now.id() != head.id())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    use rusqlite::Connection;
+
+    use super::*;
+    use crate::librarian::derived::build::{build_full, BuildInput, HistoryWork, PARSER_VERSION};
+    use crate::librarian::derived::query::document_at;
+    use crate::librarian::derived::scan::open_commit;
+    use crate::librarian::derived::schema::{self, derived_catalog_in, dump_all, open_in_memory};
+    use crate::librarian::derived::testkit::{clone_repo, commit_files_at, git};
+    use crate::librarian::derived::worktree::update_with_working_tree;
+    use crate::librarian::tools::LibrarianRecoverableError;
+
+    /// The committer time of the origin's first commit; each later one is 100 s after the last.
+    const T0: i64 = 1_700_000_000;
+    const PREFIX: &str = "the derived index of this checkout cannot be written: ";
+    const IGNORE: (&str, &str) = (".gitignore", "/.codescout/derived.db*\n");
+    const A_V1: &str = "---\ntitle: First title\n---\n# A\n";
+    const A_V2: &str = "---\ntitle: Second title\n---\n# A\n";
+
+    /// Two commits: `docs/a.md` added in the first and retitled in the second.
+    fn two_commits() -> Vec<Vec<(&'static str, &'static str)>> {
+        vec![
+            vec![IGNORE, ("docs/a.md", A_V1), ("docs/b.md", "# B\n")],
+            vec![IGNORE, ("docs/a.md", A_V2), ("docs/b.md", "# B\n")],
+        ]
+    }
+
+    /// A clone (with a working tree) of an origin, both in one temp directory.
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        parent: PathBuf,
+        origin: PathBuf,
+        /// The clone's canonical root.
+        root: PathBuf,
+    }
+
+    fn sig_at(secs: i64) -> git2::Signature<'static> {
+        git2::Signature::new("Test", "test@example.invalid", &git2::Time::new(secs, 0)).unwrap()
+    }
+
+    /// An origin repository whose first-parent line is `commits` (each the whole tree), the
+    /// commit `i` at `T0 + 100 * i`, with its `HEAD` branch at the last.
+    fn origin_at(dir: &Path, commits: &[Vec<(&str, &str)>]) {
+        let repo = git2::Repository::init(dir).unwrap();
+        let mut last: Option<git2::Oid> = None;
+        for (i, files) in commits.iter().enumerate() {
+            let files: Vec<(&str, &[u8])> = files.iter().map(|&(p, t)| (p, t.as_bytes())).collect();
+            let sig = sig_at(T0 + 100 * i as i64);
+            let parents: Vec<git2::Commit> = last
+                .iter()
+                .map(|id| repo.find_commit(*id).unwrap())
+                .collect();
+            let parents: Vec<&git2::Commit> = parents.iter().collect();
+            last = Some(commit_files_at(
+                &repo, &files, &parents, "fixture", &sig, &sig,
+            ));
+        }
+        let branch = repo
+            .find_reference("HEAD")
+            .unwrap()
+            .symbolic_target()
+            .unwrap()
+            .to_owned();
+        repo.reference(&branch, last.unwrap(), true, "fixture")
+            .unwrap();
+    }
+
+    /// libgit2 reads the machine's git configuration: no line-ending conversion and no global
+    /// ignore file, so what the status and the ignore check see does not depend on the machine.
+    fn pin_config(path: &Path) {
+        git(path, &["config", "core.autocrlf", "false"]);
+        git(path, &["config", "core.excludesFile", "/dev/null"]);
+    }
+
+    fn checkout_of(commits: &[Vec<(&str, &str)>]) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = std::fs::canonicalize(dir.path()).unwrap();
+        let origin = parent.join("origin-3c1d");
+        origin_at(&origin, commits);
+        let root = clone_at(&parent, &origin, "clone-alpha");
+        Fixture {
+            _dir: dir,
+            parent,
+            origin,
+            root,
+        }
+    }
+
+    /// A full clone of `origin` at `parent/name`, its config pinned; its canonical root.
+    fn clone_at(parent: &Path, origin: &Path, name: &str) -> PathBuf {
+        let path = parent.join(name);
+        clone_repo(origin, &path);
+        pin_config(&path);
+        std::fs::canonicalize(&path).unwrap()
+    }
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn commit_all(root: &Path, message: &str) {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    fn refresh_of(root: &Path) -> Refresh {
+        open_fresh(root).unwrap().refresh
+    }
+
+    /// The commit oracle: `build_full` at `HEAD`, reading no working-tree file.
+    fn commit_dump(root: &Path) -> std::collections::BTreeMap<String, Vec<Vec<String>>> {
+        let repo = git2::Repository::open(root).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input = BuildInput::from_commit(&repo, &commit, root).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        build_full(&mut conn, &input).unwrap();
+        dump_all(&conn)
+    }
+
+    /// The layered oracle: one `update_with_working_tree` at `HEAD` into an empty index.
+    fn layered_dump(root: &Path) -> std::collections::BTreeMap<String, Vec<Vec<String>>> {
+        let repo = git2::Repository::open(root).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input = BuildInput::from_commit(&repo, &commit, root).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        update_with_working_tree(&mut conn, &input).unwrap();
+        dump_all(&conn)
+    }
+
+    /// The refusal of `open_fresh(root)`: a recoverable error, as its text.
+    fn refusal(root: &Path) -> String {
+        let err = match open_fresh(root) {
+            Ok(_) => panic!("open_fresh opened {}", root.display()),
+            Err(err) => err,
+        };
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "not a recoverable error: {err:#}"
+        );
+        err.to_string()
+    }
+
+    /// Whether anything exists at `path`, a link included.
+    fn exists(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
+    }
+
+    // mutation: report `Current` without checking, or always rebuild.
+    #[test]
+    fn a_first_open_builds_and_a_second_is_current() {
+        let fx = checkout_of(&two_commits());
+        let first = open_fresh(&fx.root).unwrap();
+        assert_eq!(
+            first.refresh,
+            Refresh::Updated {
+                history: HistoryWork::Walked
+            }
+        );
+        assert_eq!(first.root, fx.root);
+        assert_eq!(dump_all(&first.conn), commit_dump(&fx.root));
+        let a = document_at(&first.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.title.as_deref(), Some("Second title"));
+        assert_eq!(a.created_at_ms, Some(T0 * 1000));
+        assert_eq!(a.updated_at_ms, Some((T0 + 100) * 1000));
+        assert!(!a.uncommitted);
+        drop(first);
+        let second = open_fresh(&fx.root).unwrap();
+        assert_eq!(second.refresh, Refresh::Current);
+        assert_eq!(dump_all(&second.conn), commit_dump(&fx.root));
+    }
+
+    // mutation: leave the `HEAD` comparison out of the currency check.
+    #[test]
+    fn a_new_commit_is_seen_and_extends_the_history() {
+        let fx = checkout_of(&two_commits());
+        drop(open_fresh(&fx.root).unwrap());
+        write(&fx.root, "docs/b.md", "---\ntitle: New B\n---\n# B\n");
+        commit_all(&fx.root, "retitle b");
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert_eq!(
+            fresh.refresh,
+            Refresh::Updated {
+                history: HistoryWork::Extended { commits: 1 }
+            }
+        );
+        let b = document_at(&fresh.conn, "docs/b.md").unwrap().unwrap();
+        assert_eq!(b.title.as_deref(), Some("New B"));
+        assert!(!b.uncommitted);
+        assert_eq!(dump_all(&fresh.conn), commit_dump(&fx.root));
+        drop(fresh);
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+    }
+
+    // mutation: `layer_matches` returns true.
+    #[test]
+    fn a_working_tree_edit_is_seen_without_a_commit() {
+        let fx = checkout_of(&two_commits());
+        drop(open_fresh(&fx.root).unwrap());
+        write(
+            &fx.root,
+            "docs/a.md",
+            "---\ntitle: Edited title\n---\n# A\n",
+        );
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert_eq!(
+            fresh.refresh,
+            Refresh::Updated {
+                history: HistoryWork::Reused
+            }
+        );
+        let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.title.as_deref(), Some("Edited title"));
+        assert!(a.uncommitted);
+        assert_eq!(a.updated_at_ms, Some((T0 + 100) * 1000));
+        drop(fresh);
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+
+        write(&fx.root, "docs/a.md", A_V2);
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert!(matches!(fresh.refresh, Refresh::Updated { .. }));
+        let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.title.as_deref(), Some("Second title"));
+        assert!(!a.uncommitted);
+        assert_eq!(dump_all(&fresh.conn), commit_dump(&fx.root));
+        drop(fresh);
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+    }
+
+    // mutation: leave untracked files out of the layer comparison.
+    #[test]
+    fn an_untracked_markdown_file_is_a_document() {
+        let fx = checkout_of(&two_commits());
+        drop(open_fresh(&fx.root).unwrap());
+        write(&fx.root, "docs/new.md", "# New\n");
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert!(matches!(fresh.refresh, Refresh::Updated { .. }));
+        let new = document_at(&fresh.conn, "docs/new.md").unwrap().unwrap();
+        assert!(new.uncommitted);
+        assert_eq!(new.created_at_ms, None);
+        assert_eq!(new.updated_at_ms, None);
+        assert_eq!(dump_all(&fresh.conn), layered_dump(&fx.root));
+        drop(fresh);
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+    }
+
+    // mutation: leave the root comparison out of the currency check.
+    #[test]
+    fn a_copied_index_from_another_checkout_is_rebuilt() {
+        let fx = checkout_of(&two_commits());
+        drop(open_fresh(&fx.root).unwrap());
+        // The last connection closed, so SQLite has folded the WAL into the file.
+        assert!(!exists(&fx.root.join(".codescout/derived.db-wal")));
+        let beta = clone_at(&fx.parent, &fx.origin, "clone-beta");
+        std::fs::create_dir_all(beta.join(".codescout")).unwrap();
+        std::fs::copy(derived_catalog_in(&fx.root), derived_catalog_in(&beta)).unwrap();
+        let fresh = open_fresh(&beta).unwrap();
+        assert!(matches!(fresh.refresh, Refresh::Updated { .. }));
+        let root: String = fresh
+            .conn
+            .query_row("SELECT root FROM checkout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(root, beta.to_string_lossy());
+        assert_eq!(dump_all(&fresh.conn), commit_dump(&beta));
+        drop(fresh);
+        assert_eq!(refresh_of(&beta), Refresh::Current);
+    }
+
+    // mutation: leave the parser version out of the currency check.
+    #[test]
+    fn an_index_from_another_parser_version_is_rebuilt() {
+        let fx = checkout_of(&two_commits());
+        let fresh = open_fresh(&fx.root).unwrap();
+        fresh
+            .conn
+            .execute("UPDATE history_meta SET parser_version = 'older'", [])
+            .unwrap();
+        drop(fresh);
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert!(matches!(fresh.refresh, Refresh::Updated { .. }));
+        let version: String = fresh
+            .conn
+            .query_row("SELECT parser_version FROM history_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, PARSER_VERSION);
+        drop(fresh);
+        assert_eq!(refresh_of(&fx.root), Refresh::Current);
+    }
+
+    // mutation: run the guard after `schema::open`, or drop the prefix.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_or_tracked_catalog_path_is_refused_and_nothing_is_written() {
+        // A link at the catalog path, to a file outside the checkout.
+        let fx = checkout_of(&two_commits());
+        std::fs::create_dir_all(fx.root.join(".codescout")).unwrap();
+        let outside = fx.parent.join("outside.db");
+        std::fs::write(&outside, b"precious bytes").unwrap();
+        std::os::unix::fs::symlink(&outside, derived_catalog_in(&fx.root)).unwrap();
+        let message = refusal(&fx.root);
+        assert!(message.starts_with(PREFIX), "{message}");
+        assert!(message.contains("is a link"), "{message}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"precious bytes");
+        assert!(!exists(&fx.root.join(".codescout/derived.db-wal")));
+        assert!(!exists(&fx.parent.join("outside.db-wal")));
+
+        // A tracked catalog path: the committed file is left as it is.
+        let tracked = vec![vec![
+            IGNORE,
+            ("docs/a.md", A_V1),
+            (".codescout/derived.db", "committed bytes"),
+        ]];
+        let fx = checkout_of(&tracked);
+        let message = refusal(&fx.root);
+        assert!(message.starts_with(PREFIX), "{message}");
+        assert!(message.contains("tracked by git"), "{message}");
+        assert_eq!(
+            std::fs::read(derived_catalog_in(&fx.root)).unwrap(),
+            b"committed bytes"
+        );
+        assert!(!exists(&fx.root.join(".codescout/derived.db-wal")));
+    }
+
+    // mutation: skip `refuse_unless_ignored`.
+    #[test]
+    fn an_unignored_catalog_path_is_refused() {
+        let fx = checkout_of(&[vec![("docs/a.md", A_V1)]]);
+        let message = refusal(&fx.root);
+        assert!(message.starts_with(PREFIX), "{message}");
+        assert!(message.contains("does not ignore"), "{message}");
+        assert!(!exists(&derived_catalog_in(&fx.root)));
+    }
+
+    // mutation: let an unborn `HEAD` through as an anyhow error.
+    #[test]
+    fn a_checkout_with_no_commit_is_refused_with_a_remedy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        git(&root, &["init", "-q"]);
+        write(&root, ".gitignore", IGNORE.1);
+        assert_eq!(
+            refusal(&root),
+            "this checkout has no commit yet, so it has no committed documents; commit once, \
+             then retry"
+        );
+        assert!(!exists(&root.join(".codescout")));
+    }
+
+    // mutation: open with `Repository::discover`, or accept a directory below the root.
+    #[test]
+    fn a_directory_that_is_not_a_checkout_root_is_refused() {
+        let fx = checkout_of(&two_commits());
+        let message = refusal(&fx.root.join("docs"));
+        assert!(
+            message.contains("not the root of a git working tree"),
+            "{message}"
+        );
+        let plain = tempfile::tempdir().unwrap();
+        let message = refusal(plain.path());
+        assert!(
+            message.contains("not the root of a git working tree"),
+            "{message}"
+        );
+        assert!(!exists(&fx.root.join("docs/.codescout")));
+        assert!(!exists(&derived_catalog_in(&fx.root)));
+    }
+
+    // mutation: pass a raw error through when HEAD moved.
+    #[test]
+    fn a_head_that_moves_during_the_read_is_a_recoverable_retry() {
+        let fx = checkout_of(&two_commits());
+        let repo = git2::Repository::open(&fx.root).unwrap();
+        let read = repo.head().unwrap().peel_to_commit().unwrap();
+        write(&fx.root, "docs/b.md", "# B moved\n");
+        commit_all(&fx.root, "move HEAD");
+        let mut conn = schema::open(&derived_catalog_in(&fx.root)).unwrap();
+        let err = refresh_at(&mut conn, &repo, &read, &fx.root).unwrap_err();
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "not a recoverable error: {err:#}"
+        );
+        assert_eq!(err.to_string(), "HEAD moved during the read; retry");
+    }
+
+    /// Two `open_fresh` calls of `root` at once. A third connection holds the write lock
+    /// (`BEGIN IMMEDIATE`) while both threads start; it is released only once both have been
+    /// running for a while and neither has finished, so both reach the lock while it is held.
+    fn race(root: &Path) -> Vec<Refresh> {
+        let path = derived_catalog_in(root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+        let readers: Vec<_> = (0..2)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let root = root.to_path_buf();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    open_fresh(&root).map(|fresh| fresh.refresh)
+                })
+            })
+            .collect();
+        barrier.wait();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            readers.iter().all(|r| !r.is_finished()),
+            "a reader finished while another connection held the write lock"
+        );
+        holder.execute_batch("ROLLBACK").unwrap();
+        drop(holder);
+        readers
+            .into_iter()
+            .map(|r| r.join().unwrap().expect("a reader failed"))
+            .collect()
+    }
+
+    // mutation: drop the busy timeout, or open the index without the schema's immediate check.
+    #[test]
+    fn two_readers_refreshing_at_once_both_succeed() {
+        // From an absent index: both readers wait on the schema's immediate transaction, and the
+        // file is switched to WAL while the other reader is open. The second to get the lock may
+        // find the index already built by the first (`Current`); one of them built it.
+        let fx = checkout_of(&two_commits());
+        assert!(!exists(&derived_catalog_in(&fx.root)));
+        let refreshes = race(&fx.root);
+        assert!(
+            refreshes
+                .iter()
+                .any(|r| matches!(r, Refresh::Updated { .. })),
+            "{refreshes:?}"
+        );
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert_eq!(fresh.refresh, Refresh::Current);
+        assert_eq!(dump_all(&fresh.conn), layered_dump(&fx.root));
+        drop(fresh);
+
+        // From a built index: a working-tree edit makes the index stale, and both readers check
+        // it while the write lock is held (a read does not wait on it in WAL), so both update.
+        write(&fx.root, "docs/a.md", "---\ntitle: Raced title\n---\n# A\n");
+        let refreshes = race(&fx.root);
+        assert!(
+            refreshes
+                .iter()
+                .all(|r| matches!(r, Refresh::Updated { .. })),
+            "{refreshes:?}"
+        );
+        let fresh = open_fresh(&fx.root).unwrap();
+        assert_eq!(fresh.refresh, Refresh::Current);
+        assert_eq!(dump_all(&fresh.conn), layered_dump(&fx.root));
+        let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.title.as_deref(), Some("Raced title"));
+    }
+
+    // mutation: take `created_at` from the graft's `added` row.
+    #[test]
+    fn created_at_is_null_in_a_bounded_history_without_an_added_row() {
+        let fx = checkout_of(&two_commits());
+        let shallow = fx.parent.join("clone-shallow");
+        let url = format!("file://{}", fx.origin.display());
+        git(
+            &fx.parent,
+            &[
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                &url,
+                shallow.to_str().unwrap(),
+            ],
+        );
+        pin_config(&shallow);
+        let shallow = std::fs::canonicalize(&shallow).unwrap();
+        let fresh = open_fresh(&shallow).unwrap();
+        let bounded: i64 = fresh
+            .conn
+            .query_row("SELECT shallow FROM history_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bounded, 1, "the clone's history is not bounded");
+        let a = document_at(&fresh.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.created_at_ms, None);
+        assert_eq!(a.updated_at_ms, Some((T0 + 100) * 1000));
+
+        // The full clone of the same origin knows when `docs/a.md` was created.
+        let full = open_fresh(&fx.root).unwrap();
+        let a = document_at(&full.conn, "docs/a.md").unwrap().unwrap();
+        assert_eq!(a.created_at_ms, Some(T0 * 1000));
+    }
+}
