@@ -200,6 +200,19 @@ impl<'a> BuildInput<'a> {
     }
 }
 
+/// How an update got the git history it stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryWork {
+    /// A full walk of the first-parent line. A full build always does this.
+    #[default]
+    Walked,
+    /// The stored history was walked from this commit and kept as it is.
+    Reused,
+    /// The stored history was extended by the `commits` first-parent commits between the stored
+    /// commit and this one.
+    Extended { commits: usize },
+}
+
 /// What one build stored: the rows of each table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BuildReport {
@@ -213,6 +226,8 @@ pub struct BuildReport {
     /// `None` for a full build, and for an update whose diff could not be taken. Nothing stored
     /// depends on it.
     pub changes: Option<ChangeCounts>,
+    /// How the git history was obtained. Nothing stored depends on it.
+    pub history: HistoryWork,
 }
 
 /// The `.md` files a git diff between two commits reports, by kind of change. A rename counts
@@ -408,12 +423,25 @@ pub(super) fn rebuild_from(
 
     // The git history is walked here too, before the write transaction: a walk reads the object
     // database and takes as long as the repository is deep. An update at the commit, parse
-    // version and shallow state the stored history was walked from keeps it; `build_full` never
-    // reuses anything.
-    let walked = if reuse_cache && history::reusable(conn, input.repo, input.commit)? {
-        None
+    // version and shallow state the stored history was walked from keeps it; one whose stored
+    // commit is on the first-parent line behind this commit extends it by the new segment; any
+    // other update walks in full, and `build_full` never reuses anything.
+    let (walked, history_work) = if !reuse_cache {
+        (
+            Some(history::walk(input.repo, input.commit).context("walking the git history")?),
+            HistoryWork::Walked,
+        )
+    } else if history::reusable(conn, input.repo, input.commit)? {
+        (None, HistoryWork::Reused)
+    } else if let Some((extended, commits)) =
+        history::extend(conn, input.repo, input.commit).context("extending the git history")?
+    {
+        (Some(extended), HistoryWork::Extended { commits })
     } else {
-        Some(history::walk(input.repo, input.commit).context("walking the git history")?)
+        (
+            Some(history::walk(input.repo, input.commit).context("walking the git history")?),
+            HistoryWork::Walked,
+        )
     };
 
     let tx = conn.transaction()?;
@@ -442,6 +470,7 @@ pub(super) fn rebuild_from(
 
     let mut report = BuildReport {
         changes,
+        history: history_work,
         ..BuildReport::default()
     };
     for ((doc, parsed), augmentation) in documents.iter().zip(&parsed).zip(&augmentations) {

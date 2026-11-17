@@ -7,7 +7,10 @@
 //! back. The tables are not part of the derived answer about a tree (two commits of one tree have
 //! different histories), so a rebuild rewrites them with [`write`] only when [`reusable`] says
 //! the stored ones were walked from the same commit with the same parse version, and the walk was
-//! not bounded. [`settle`] makes that decision again inside the write transaction.
+//! not bounded. [`settle`] makes that decision again inside the write transaction. When the stored
+//! history was walked from an earlier commit on the first-parent line of the new one, [`extend`]
+//! walks only the segment between them and splices the stored rows on, with the rows a full walk
+//! would give.
 //!
 //! The rules the walk follows, where the data leaves a choice:
 //!
@@ -48,7 +51,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::Context;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::build::PARSER_VERSION;
 use crate::git::{diff_trees, DiffStatus};
@@ -94,10 +97,165 @@ struct Hit {
     from: Option<String>,
 }
 
+/// The most first-parent steps [`extend`] looks back for the stored commit. A longer distance is
+/// walked in full: the extension earns its keep on the short step between two updates.
+pub(super) const EXTEND_LIMIT: usize = 2_000;
+
+/// What [`walk_from`] found.
+struct Segment {
+    rows: Vec<HistoryRow>,
+    /// The tracked paths as they stand where the walk stopped: `diff_trees`'s spelling of the
+    /// path in the commit the walk was reading -> the document's path in the walked-from commit.
+    tracked: HashMap<String, String>,
+    /// Set when an object the walk needs is absent (a partial clone): the walk stopped there.
+    bounded: bool,
+}
+
 /// Walk the first-parent line of `commit`, from the commit itself (position 0) to the root, the
 /// shallow boundary or the first object a partial clone lacks, and return the history of every
 /// regular-file `.md` document it holds. `shallow` is set when the walk was bounded.
 pub(super) fn walk(repo: &git2::Repository, commit: &git2::Commit) -> anyhow::Result<History> {
+    let segment = walk_from(repo, commit, None)?;
+    Ok(History {
+        commit_sha: commit.id().to_string(),
+        parser_version: PARSER_VERSION.to_owned(),
+        shallow: repo.is_shallow() || segment.bounded,
+        rows: segment.rows,
+    })
+}
+
+/// [`extend_within`] at [`EXTEND_LIMIT`].
+pub(super) fn extend(
+    conn: &Connection,
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+) -> anyhow::Result<Option<(History, usize)>> {
+    extend_within(conn, repo, commit, EXTEND_LIMIT)
+}
+
+/// The history of `commit` made from the stored one and the new first-parent segment, with the
+/// segment's commit count; the rows are those [`walk`] would give. `None` when that is not
+/// possible, and the caller walks:
+///
+/// - nothing is stored, or what is stored was walked with another parse version or was bounded
+///   (`shallow = 1`), or the repository is shallow;
+/// - the stored commit is `commit` itself (that is [`reusable`]'s case), or is not on the
+///   first-parent line of `commit` within `limit` steps (a reset, a rebase, a side branch, a
+///   merge's second parent);
+/// - the segment's walk is bounded by an absent object.
+///
+/// The segment is walked from `commit` to the stored commit with the stored commit left undiffed,
+/// which leaves `tracked` holding each path the full walk still follows, spelled as the stored
+/// commit's tree spells it, with the name it has in `commit`. A stored row is kept, under that
+/// name and `k` positions further, when its path is one of them: the walk's work for one tracked
+/// path never depends on another, and a path leaves `tracked` where the full walk stops following
+/// it. A stored row's `rel_path` is the raw name, and a key of `tracked` is the spelling
+/// `diff_trees` returns, so the row is looked up by [`diff_spelling`].
+pub(super) fn extend_within(
+    conn: &Connection,
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    limit: usize,
+) -> anyhow::Result<Option<(History, usize)>> {
+    if repo.is_shallow() {
+        return Ok(None);
+    }
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT commit_sha FROM history_meta WHERE parser_version = ?1 AND shallow = 0",
+            params![PARSER_VERSION],
+            |r| r.get(0),
+        )
+        .optional()
+        .context("reading the stored history's commit")?;
+    let Some(stored) = stored.and_then(|sha| git2::Oid::from_str(&sha).ok()) else {
+        return Ok(None);
+    };
+    if stored == commit.id() {
+        return Ok(None);
+    }
+
+    // Commits only, no trees: is the stored commit on the first-parent line, and how far back?
+    let mut steps = 0;
+    let mut current = commit.clone();
+    loop {
+        if steps == limit || current.parent_count() == 0 {
+            return Ok(None);
+        }
+        let read = present(current.parent(0))
+            .with_context(|| format!("reading the first parent of {}", current.id()))?;
+        let Some(parent) = read else {
+            return Ok(None);
+        };
+        steps += 1;
+        if parent.id() == stored {
+            break;
+        }
+        current = parent;
+    }
+
+    let segment = walk_from(repo, commit, Some(stored))?;
+    if segment.bounded {
+        return Ok(None);
+    }
+    let Segment {
+        mut rows, tracked, ..
+    } = segment;
+
+    let mut statement = conn.prepare(
+        "SELECT rel_path, walk_pos, commit_sha, committed_at, author, change_kind, status \
+         FROM doc_history",
+    )?;
+    let mut stored_rows = statement.query([])?;
+    while let Some(r) = stored_rows.next()? {
+        let rel_path: String = r.get(0)?;
+        let Some(head) = tracked.get(&diff_spelling(&rel_path)) else {
+            continue;
+        };
+        let kind: String = r.get(5)?;
+        let change_kind = match kind.as_str() {
+            "added" => "added",
+            "modified" => "modified",
+            "renamed" => "renamed",
+            // A kind this build does not write: not a history to build on.
+            _ => return Ok(None),
+        };
+        rows.push(HistoryRow {
+            rel_path: head.clone(),
+            walk_pos: r.get::<_, i64>(1)? + steps as i64,
+            commit_sha: r.get(2)?,
+            committed_at: r.get(3)?,
+            author: r.get(4)?,
+            change_kind,
+            status: r.get(6)?,
+        });
+    }
+    // The order a walk gives: by position, and by path within a commit.
+    rows.sort_by(|a, b| (a.walk_pos, &a.rel_path).cmp(&(b.walk_pos, &b.rel_path)));
+
+    Ok(Some((
+        History {
+            commit_sha: commit.id().to_string(),
+            parser_version: PARSER_VERSION.to_owned(),
+            shallow: false,
+            rows,
+        },
+        steps,
+    )))
+}
+
+/// The walk of [`walk`] from `commit`, stopped at `stop` when it is met: that commit is not diffed,
+/// and `tracked` is what the full walk holds on arriving at it. With `None` it runs to the root,
+/// the shallow boundary or the first absent object.
+///
+/// Walk the first-parent line of `commit`, from the commit itself (position 0) to the root, the
+/// shallow boundary or the first object a partial clone lacks, and return the rows of every
+/// regular-file `.md` document it holds.
+fn walk_from(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    stop: Option<git2::Oid>,
+) -> anyhow::Result<Segment> {
     // Path as `diff_trees` spells it in the commit being read -> path in the indexed commit.
     let mut documents: BTreeSet<String> = BTreeSet::new();
     collect_documents(repo, &commit.tree()?, "", &mut documents)?;
@@ -109,6 +267,9 @@ pub(super) fn walk(repo: &git2::Repository, commit: &git2::Commit) -> anyhow::Re
     // Set when an object the walk needs is absent (a partial clone): the walk stops there.
     let mut bounded = false;
     while !tracked.is_empty() {
+        if stop == Some(current.id()) {
+            break;
+        }
         let Some(tree) = present(current.tree())? else {
             bounded = true;
             break;
@@ -213,11 +374,10 @@ pub(super) fn walk(repo: &git2::Repository, commit: &git2::Commit) -> anyhow::Re
         }
     }
 
-    Ok(History {
-        commit_sha: commit.id().to_string(),
-        parser_version: PARSER_VERSION.to_owned(),
-        shallow: repo.is_shallow() || bounded,
+    Ok(Segment {
         rows,
+        tracked,
+        bounded,
     })
 }
 /// Whether `e` says the object database lacks an object: a partial clone's absent commit, tree or
@@ -1252,5 +1412,266 @@ mod tests {
         let walked = walk(&repo, &at(1)).unwrap();
         settle(&conn, &repo, &at(1), Some(&walked)).unwrap();
         assert_eq!(total_rows(&conn), 2);
+    }
+
+    /// The rows of `history` as plain tuples in a fixed order, to compare two walks.
+    type Plain = (
+        String,
+        i64,
+        String,
+        i64,
+        String,
+        &'static str,
+        Option<String>,
+    );
+
+    fn plain(history: &History) -> Vec<Plain> {
+        let mut rows: Vec<Plain> = history
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.rel_path.clone(),
+                    r.walk_pos,
+                    r.commit_sha.clone(),
+                    r.committed_at,
+                    r.author.clone(),
+                    r.change_kind,
+                    r.status.clone(),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    /// A six-commit chain whose transitions are, in order: `a.md` modified; `a.md` renamed to
+    /// `b.md`; `c.md` added while `d.md` is deleted; `d.md` added again; `e.md` renamed onto the
+    /// freed path `a.md`.
+    fn six_commit_chain(repo: &git2::Repository) -> Vec<git2::Oid> {
+        let body2 = "Another body, long enough that git pairs its rename with the source, \
+                     sentence after sentence of it, wholly unlike the first body in the file.";
+        let body_c = "Quite unrelated words about gardens and weather, again and again, so that \
+                      the added file is never taken for the renamed one.";
+        let (a0, a1) = (doc("draft", BODY), doc("active", BODY));
+        let e0 = doc("draft", body2);
+        let e5 = doc("active", body2);
+        let c = doc("draft", body_c);
+        chain(
+            repo,
+            &[
+                (
+                    &[
+                        ("a.md", FILE, a0.as_bytes()),
+                        ("d.md", FILE, b"# Dee the first\n"),
+                        ("e.md", FILE, e0.as_bytes()),
+                    ],
+                    1_700_000_000,
+                ),
+                (
+                    &[
+                        ("a.md", FILE, a1.as_bytes()),
+                        ("d.md", FILE, b"# Dee the first\n"),
+                        ("e.md", FILE, e0.as_bytes()),
+                    ],
+                    1_700_000_100,
+                ),
+                (
+                    &[
+                        ("b.md", FILE, a1.as_bytes()),
+                        ("d.md", FILE, b"# Dee the first\n"),
+                        ("e.md", FILE, e0.as_bytes()),
+                    ],
+                    1_700_000_200,
+                ),
+                (
+                    &[
+                        ("b.md", FILE, a1.as_bytes()),
+                        ("c.md", FILE, c.as_bytes()),
+                        ("e.md", FILE, e0.as_bytes()),
+                    ],
+                    1_700_000_300,
+                ),
+                (
+                    &[
+                        ("b.md", FILE, a1.as_bytes()),
+                        ("c.md", FILE, c.as_bytes()),
+                        (
+                            "d.md",
+                            FILE,
+                            b"# Dee the second, and quite another document\n",
+                        ),
+                        ("e.md", FILE, e0.as_bytes()),
+                    ],
+                    1_700_000_400,
+                ),
+                (
+                    &[
+                        ("a.md", FILE, e5.as_bytes()),
+                        ("b.md", FILE, a1.as_bytes()),
+                        ("c.md", FILE, c.as_bytes()),
+                        (
+                            "d.md",
+                            FILE,
+                            b"# Dee the second, and quite another document\n",
+                        ),
+                    ],
+                    1_700_000_500,
+                ),
+            ],
+        )
+    }
+
+    // mutation: keep every stored row (no drop of a path the walk stopped following), forget to
+    // re-key a renamed path's rows to its name in the new tip, or leave `walk_pos` unshifted.
+    #[test]
+    fn extending_a_stored_history_equals_a_full_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let ids = six_commit_chain(&repo);
+        let tip = repo.find_commit(ids[5]).unwrap();
+        let oracle = walk(&repo, &tip).unwrap();
+        assert!(!oracle.rows.is_empty());
+        // The chain really exercises a re-keyed path: `e.md` is `a.md` in the tip.
+        assert!(oracle
+            .rows
+            .iter()
+            .any(|r| r.rel_path == "a.md" && r.walk_pos > 0));
+
+        for s in 0..5 {
+            let conn = stored(&repo, ids[s]);
+            let (extended, k) = extend_within(&conn, &repo, &tip, 2_000)
+                .unwrap()
+                .unwrap_or_else(|| panic!("stored at c{s} must extend"));
+            assert_eq!(k, 5 - s, "the segment's commit count from c{s}");
+            assert_eq!(extended.commit_sha, ids[5].to_string());
+            assert_eq!(extended.parser_version, PARSER_VERSION);
+            assert!(!extended.shallow);
+            assert_eq!(plain(&extended), plain(&oracle), "stored at c{s}");
+            // `extend` is `extend_within` at the production limit.
+            let (again, k_again) = extend(&conn, &repo, &tip).unwrap().unwrap();
+            assert_eq!((plain(&again), k_again), (plain(&extended), k));
+        }
+    }
+
+    // mutation: match the stored `rel_path` against `tracked` by its raw name: a name with a `\`
+    // (tracked by the spelling `diff_trees` returns) loses its stored rows.
+    #[test]
+    fn extending_keeps_the_stored_rows_of_a_backslash_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let (v0, v1) = (doc("draft", BODY), doc("active", BODY));
+        let ids = chain(
+            &repo,
+            &[
+                (&[("a\\b.md", FILE, v0.as_bytes())], 1_700_000_000),
+                (&[("a\\b.md", FILE, v1.as_bytes())], 1_700_000_100),
+                (
+                    &[("a\\b.md", FILE, v1.as_bytes()), ("n.md", FILE, b"# N\n")],
+                    1_700_000_200,
+                ),
+            ],
+        );
+        let tip = repo.find_commit(ids[2]).unwrap();
+        let oracle = walk(&repo, &tip).unwrap();
+        assert_eq!(
+            oracle
+                .rows
+                .iter()
+                .filter(|r| r.rel_path == "a\\b.md")
+                .count(),
+            2
+        );
+        let conn = stored(&repo, ids[1]);
+        let (extended, k) = extend(&conn, &repo, &tip).unwrap().unwrap();
+        assert_eq!(k, 1);
+        assert_eq!(plain(&extended), plain(&oracle));
+    }
+
+    // mutation: accept a stored commit that is a later parent of a merge, or one the new commit
+    // does not descend from.
+    #[test]
+    fn a_stored_commit_off_the_first_parent_line_is_not_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let who = sig("Test", 1_700_000_000);
+        let base: &[(&str, u32, &[u8])] = &[("a.md", FILE, b"# A\n")];
+        let with_b: &[(&str, u32, &[u8])] = &[("a.md", FILE, b"# A\n"), ("b.md", FILE, b"# B\n")];
+        let with_c: &[(&str, u32, &[u8])] = &[("a.md", FILE, b"# A\n"), ("c.md", FILE, b"# C\n")];
+        let all: &[(&str, u32, &[u8])] = &[
+            ("a.md", FILE, b"# A\n"),
+            ("b.md", FILE, b"# B\n"),
+            ("c.md", FILE, b"# C\n"),
+        ];
+        let root = commit_entries(&repo, base, &[], &who, &who);
+        let root_commit = repo.find_commit(root).unwrap();
+        let side = commit_entries(&repo, with_b, &[&root_commit], &who, &who);
+        let main = commit_entries(&repo, with_c, &[&root_commit], &who, &who);
+        let (side_commit, main_commit) = (
+            repo.find_commit(side).unwrap(),
+            repo.find_commit(main).unwrap(),
+        );
+        // A merge into main: the side branch is the SECOND parent.
+        let merge = commit_entries(&repo, all, &[&main_commit, &side_commit], &who, &who);
+        let merge_commit = repo.find_commit(merge).unwrap();
+
+        let conn = stored(&repo, side);
+        assert!(extend_within(&conn, &repo, &merge_commit, 2_000)
+            .unwrap()
+            .is_none());
+        // The first parent of the merge is on the line.
+        let conn = stored(&repo, main);
+        let (_, k) = extend_within(&conn, &repo, &merge_commit, 2_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(k, 1);
+
+        // A reset to an ancestor: the stored commit is a descendant of the new one.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let ids = six_commit_chain(&repo);
+        let conn = stored(&repo, ids[3]);
+        let c1 = repo.find_commit(ids[1]).unwrap();
+        assert!(extend_within(&conn, &repo, &c1, 2_000).unwrap().is_none());
+        // The stored commit itself is `reusable`'s case, not an extension.
+        let c3 = repo.find_commit(ids[3]).unwrap();
+        assert!(extend_within(&conn, &repo, &c3, 2_000).unwrap().is_none());
+        // Nothing stored.
+        let empty = open_in_memory().unwrap();
+        assert!(extend_within(&empty, &repo, &c3, 2_000).unwrap().is_none());
+    }
+
+    // mutation: drop the `shallow = 0` or the parser-version condition on the stored record.
+    #[test]
+    fn a_bounded_or_older_parser_history_is_not_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let ids = six_commit_chain(&repo);
+        let tip = repo.find_commit(ids[5]).unwrap();
+
+        let conn = stored(&repo, ids[2]);
+        assert!(extend_within(&conn, &repo, &tip, 2_000).unwrap().is_some());
+        conn.execute("UPDATE history_meta SET shallow = 1", [])
+            .unwrap();
+        assert!(extend_within(&conn, &repo, &tip, 2_000).unwrap().is_none());
+
+        let conn = stored(&repo, ids[2]);
+        conn.execute("UPDATE history_meta SET parser_version = '0'", [])
+            .unwrap();
+        assert!(extend_within(&conn, &repo, &tip, 2_000).unwrap().is_none());
+    }
+
+    // mutation: an off-by-one in the step count, or no limit.
+    #[test]
+    fn a_stored_commit_beyond_the_limit_is_not_extended() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let ids = six_commit_chain(&repo);
+        let c3 = repo.find_commit(ids[3]).unwrap();
+        let conn = stored(&repo, ids[0]);
+        assert!(extend_within(&conn, &repo, &c3, 2).unwrap().is_none());
+        let (_, k) = extend_within(&conn, &repo, &c3, 3).unwrap().unwrap();
+        assert_eq!(k, 3);
+        assert_eq!(EXTEND_LIMIT, 2_000);
     }
 }

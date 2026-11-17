@@ -654,7 +654,7 @@ mod tests {
     use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
     use crate::librarian::classify::load_rules;
     use crate::librarian::derived::build::{
-        build_full, parse_document, rules_from_commit, PARSER_VERSION,
+        build_full, parse_document, rules_from_commit, HistoryWork, PARSER_VERSION,
     };
     use crate::librarian::derived::schema::{dump_all, open, open_in_memory};
     use crate::librarian::derived::testkit::{commit_files, repo_with, FILE};
@@ -1218,12 +1218,51 @@ mod tests {
         build_at(&mut conn, &h, 0);
         assert_eq!(history_authors(&conn), ["Test"], "build_full always walks");
 
-        // An update to the next commit walks again, and records that commit.
+        // An update to the next commit extends the stored history by the new segment: the stored
+        // rows are kept (the sentinel survives), the new commit's rows are walked, and the record
+        // names that commit.
         plant_sentinel(&conn);
-        update_at(&mut conn, &h, 0, 1);
-        assert_eq!(history_authors(&conn), ["Test"], "another commit");
+        let report = update_at(&mut conn, &h, 0, 1);
+        assert_eq!(report.history, HistoryWork::Extended { commits: 1 });
+        assert_eq!(
+            history_authors(&conn),
+            ["Test", "sentinel"],
+            "another commit"
+        );
         assert_eq!(history_meta_of(&conn).0, h.ids[1].to_string());
         assert_eq!(count(&conn, "doc_history"), 2);
+    }
+
+    // mutation: report `Walked` for an extension, never extend (a full walk every update), or
+    // write the extension without the shifted positions: the dump then differs from the oracle's.
+    #[test]
+    fn an_update_to_a_descendant_extends_the_history_and_dumps_equal_to_build_full() {
+        let h = history(&[
+            &[("docs/a.md", "# A\n")],
+            &[("docs/a.md", "# A changed\n")],
+            &[("docs/a.md", "# A changed\n"), ("docs/b.md", "# B\n")],
+            &[("docs/a.md", "# A changed again\n"), ("docs/b.md", "# B\n")],
+        ]);
+        let mut conn = open_in_memory().unwrap();
+        let report = build_at(&mut conn, &h, 1);
+        assert_eq!(
+            report.history,
+            HistoryWork::Walked,
+            "build_full always walks"
+        );
+
+        let report = update_at(&mut conn, &h, 1, 3);
+        assert_eq!(report.history, HistoryWork::Extended { commits: 2 });
+        assert_eq!(dump_all(&conn), {
+            let mut fresh = open_in_memory().unwrap();
+            build_at(&mut fresh, &h, 3);
+            dump_all(&fresh)
+        });
+        assert_eq!(history_meta_of(&conn).0, h.ids[3].to_string());
+
+        let report = update_at(&mut conn, &h, 3, 3);
+        assert_eq!(report.history, HistoryWork::Reused);
+        assert_eq!(dump_all(&conn), fresh_dump(&h, 3));
     }
 
     // mutation: compare only the commit and the parse version (no shallow guard): a shallow
