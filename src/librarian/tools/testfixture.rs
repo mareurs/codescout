@@ -96,6 +96,28 @@ pub(crate) fn head_ms(root: &std::path::Path) -> i64 {
             .unwrap();
     seconds * 1000
 }
+/// Make the derived index of the checkout at `root` refuse every open, deterministically: its side
+/// files removed and the catalog path holding bytes that are not a database, so `open_fresh` refuses
+/// with "the derived index of this checkout cannot be opened: ..." (`schema::open` answers
+/// `NotADatabase`). Returns the bytes written.
+pub(crate) fn break_derived_index(root: &std::path::Path) -> Vec<u8> {
+    use crate::librarian::derived::guard::CATALOG_NAMES;
+    for name in CATALOG_NAMES {
+        match std::fs::remove_file(root.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("removing {name}: {e}"),
+        }
+    }
+    let path = crate::librarian::derived::schema::derived_catalog_in(root);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes = vec![b'x'; 4096];
+    std::fs::write(&path, &bytes).unwrap();
+    bytes
+}
+
+/// The text every call over a [`break_derived_index`]-ed checkout is refused with.
+pub(crate) const BROKEN_INDEX_REFUSAL: &str = "the derived index of this checkout cannot be opened";
 
 #[test]
 fn repo_with_worktree_gives_a_worktree_git_has_registered() {

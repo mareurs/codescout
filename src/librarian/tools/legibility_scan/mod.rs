@@ -79,7 +79,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // current scan and wrongly auto-close them as "defect gone".
     let today = now_date();
     let (id, rel) = ensure_tracker(ctx).await?;
-    let prior = load_backlog(ctx, &id).await.unwrap_or_default();
+    let prior = load_backlog(ctx, &id).await?.unwrap_or_default();
     let new_rows = reconcile(&prior, &grouped, &files, &today);
     let n_open = new_rows.iter().filter(|r| r.status == "open").count() as u32;
     let n_closed = new_rows.iter().filter(|r| r.status == "closed").count();
@@ -389,22 +389,27 @@ fn still_over_recorded_budget(tokens: usize, recorded_budget: usize) -> bool {
 
 pub(crate) const TRACKER_REL_PATH: &str = "docs/trackers/legibility-backlog.md";
 
+/// The backlog tracker's id and relative path: the `find` hit, or a tracker created now. A failed
+/// `find` fails the scan (it is never read as "no tracker": `create` would then refuse an existing
+/// file, or a scan of a missing row would start from an empty history). A hit that the old catalog
+/// has no row for is refused naming `reindex`, because the scan writes the old catalog's
+/// augmentation (E4a-R10).
 async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     let find_args = json!({
         "action": "find",
         "filter": { "rel_path": { "contains": TRACKER_REL_PATH } },
         "include_archived": true
     });
-    if let Ok(v) = crate::librarian::tools::find::call(ctx, find_args).await {
-        if let Some(first) = v
-            .get("items")
-            .and_then(|x| x.as_array())
-            .and_then(|a| a.first())
-        {
-            if let Some(id) = first.get("id").and_then(|x| x.as_str()) {
-                return Ok((id.to_string(), TRACKER_REL_PATH.to_string()));
-            }
-        }
+    let found = crate::librarian::tools::find::call(ctx, find_args).await?;
+    if let Some(id) = found
+        .get("items")
+        .and_then(|x| x.as_array())
+        .and_then(|a| a.first())
+        .and_then(|first| first.get("id"))
+        .and_then(|x| x.as_str())
+    {
+        crate::librarian::tools::refuse_without_old_row(ctx, id, TRACKER_REL_PATH)?;
+        return Ok((id.to_string(), TRACKER_REL_PATH.to_string()));
     }
     let project_root = ctx
         .current_project
@@ -441,12 +446,15 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     Ok((id, TRACKER_REL_PATH.to_string()))
 }
 
-async fn load_backlog(ctx: &ToolContext, id: &str) -> Option<BacklogParams> {
-    let v = crate::librarian::tools::get::call(ctx, json!({ "action": "get", "id": id }))
-        .await
-        .ok()?;
-    let params = v.get("augmentation").and_then(|a| a.get("params"))?;
-    serde_json::from_value::<BacklogParams>(params.clone()).ok()
+/// The backlog's params, `None` when the tracker has no augmentation or its params do not parse.
+/// A failed `get` is an error, never "no backlog": the scan would otherwise start from an empty
+/// history and the write that follows would replace it.
+async fn load_backlog(ctx: &ToolContext, id: &str) -> Result<Option<BacklogParams>> {
+    let v = crate::librarian::tools::get::call(ctx, json!({ "action": "get", "id": id })).await?;
+    let Some(params) = v.get("augmentation").and_then(|a| a.get("params")) else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<BacklogParams>(params.clone()).ok())
 }
 
 /// Heading that separates the auto-rendered managed region from the Dzo's
@@ -482,12 +490,15 @@ async fn render_managed_body(
 ) -> Result<()> {
     let managed = render_managed(params)?;
 
-    let current_body =
+    // A failed `get` fails the render, which `write_backlog` reports and leaves the body alone:
+    // an empty body here would put the default text in place of the hand-written verdicts.
+    let current =
         crate::librarian::tools::get::call(ctx, json!({ "action": "get", "id": id, "full": true }))
-            .await
-            .ok()
-            .and_then(|v| v.get("body").and_then(|b| b.as_str()).map(str::to_string))
-            .unwrap_or_default();
+            .await?;
+    let current_body = current
+        .get("body")
+        .and_then(|b| b.as_str())
+        .unwrap_or_default();
 
     let verdicts = match current_body.find(VERDICTS_HEADING) {
         Some(i) => current_body[i..].trim_end().to_string(),
@@ -1074,8 +1085,126 @@ mod tests {
         let (id, rel) = ensure_tracker(&ctx).await.unwrap();
         assert!(!id.is_empty());
         assert_eq!(rel, "docs/trackers/legibility-backlog.md");
-        let prior = load_backlog(&ctx, &id).await.unwrap_or_default();
+        let prior = load_backlog(&ctx, &id).await.unwrap().unwrap_or_default();
         assert!(prior.candidates.is_empty());
+    }
+    /// A project whose `huge` body is over budget, so a scan opens one backlog row for it.
+    fn huge_rs() -> String {
+        let mut src = String::from("fn huge() {\n");
+        for i in 0..200 {
+            src.push_str(&format!("    let v{i} = \"{}\";\n", "x".repeat(80)));
+        }
+        src.push_str("}\n");
+        src
+    }
+
+    /// The backlog's params as the old catalog stores them (raw JSON text).
+    fn stored_params(ctx: &ToolContext, id: &str) -> String {
+        crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
+            .unwrap()
+            .expect("the backlog has an augmentation")
+            .params
+    }
+
+    /// C1 (E4a fix wave): a `get` or `find` that fails on the derived path is an error of the scan,
+    /// never "no backlog yet". Before the fix `load_backlog` read the error as an empty backlog (and
+    /// the write that followed replaced the candidates' history), `render_managed_body` read it as an
+    /// empty body (and overwrote the hand-written verdicts with the default text), and
+    /// `ensure_tracker` fell through to `create`, which refused with "path exists: <absolute path>".
+    // mutation: `load_backlog` maps the `get` error to `Ok(None)`; `render_managed_body` maps it to an
+    // empty body; `ensure_tracker` reads a failed `find` as no hit.
+    #[tokio::test]
+    async fn a_failed_derived_read_fails_the_scan_and_keeps_the_backlog() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{
+            break_derived_index, derived_ctx, plain, BROKEN_INDEX_REFUSAL,
+        };
+
+        let (_tmp, root) = opted_in(&[("huge.rs", &huge_rs())]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let first = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .unwrap();
+        let id = first["tracker_id"]
+            .as_str()
+            .expect("tracker_id")
+            .to_string();
+        let tracker = root.join(TRACKER_REL_PATH);
+        let rendered = std::fs::read_to_string(&tracker).unwrap();
+        let default_verdicts = &rendered[rendered.find(VERDICTS_HEADING).unwrap()..];
+        let hand_written =
+            "## Verdicts (Dzo-owned)\n\n### huge\n\nHand-written verdict: split it.\n";
+        std::fs::write(&tracker, rendered.replace(default_verdicts, hand_written)).unwrap();
+        let bytes = std::fs::read(&tracker).unwrap();
+        let params = stored_params(&ctx, &id);
+        assert!(
+            params.contains("\"first_seen\""),
+            "precondition: the backlog holds a candidate's history: {params}"
+        );
+
+        break_derived_index(&root);
+
+        let params_value: Value = serde_json::from_str(&params).unwrap();
+        let err = render_managed_body(&ctx, &id, &params_value)
+            .await
+            .expect_err("a failed get of the body must fail the render");
+        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
+        assert_eq!(
+            std::fs::read(&tracker).unwrap(),
+            bytes,
+            "the verdicts were overwritten"
+        );
+
+        let err = load_backlog(&ctx, &id)
+            .await
+            .expect_err("a failed get must not read as an empty backlog");
+        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
+
+        let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .expect_err("the scan must fail");
+        assert!(
+            err.to_string().contains(BROKEN_INDEX_REFUSAL),
+            "the scan must fail with the find's refusal, not fall through to create: {err:#}"
+        );
+        assert_eq!(std::fs::read(&tracker).unwrap(), bytes);
+        assert_eq!(
+            stored_params(&ctx, &id),
+            params,
+            "the params were rewritten"
+        );
+    }
+
+    /// C1: a backlog that the derived index holds but the old catalog this scan writes does not (no
+    /// reindex has run since it was committed) is refused naming `reindex` (E4a-R10: these flows
+    /// write the old catalog). Before the fix the scan went on to an augment of an id with no row.
+    // mutation: drop the old-row check in `ensure_tracker`.
+    #[tokio::test]
+    async fn a_backlog_the_old_catalog_lacks_is_refused_naming_reindex() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let body =
+            "---\nkind: tracker\ntitle: Legibility Backlog\n---\n## Backlog (auto-managed)\n";
+        let (_tmp, root) = opted_in(&[(TRACKER_REL_PATH, body)]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let err = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
+            .await
+            .expect_err("the scan must be refused");
+        let refusal = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
+        assert!(refusal.message.contains("reindex"), "{}", refusal.message);
+        assert!(
+            refusal.message.contains(TRACKER_REL_PATH),
+            "{}",
+            refusal.message
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(TRACKER_REL_PATH)).unwrap(),
+            body,
+            "the committed backlog was written"
+        );
     }
 
     #[tokio::test]
@@ -1125,7 +1254,7 @@ mod tests {
             .get("tracker_id")
             .and_then(|x| x.as_str())
             .expect("tracker_id");
-        let backlog = load_backlog(&ctx, id).await.unwrap();
+        let backlog = load_backlog(&ctx, id).await.unwrap().unwrap();
         assert!(
             backlog
                 .candidates
@@ -1176,7 +1305,7 @@ mod tests {
             .await
             .unwrap();
         let id = out1["tracker_id"].as_str().unwrap().to_string();
-        let b1 = load_backlog(&ctx, &id).await.unwrap();
+        let b1 = load_backlog(&ctx, &id).await.unwrap().unwrap();
         assert!(
             b1.candidates
                 .iter()
@@ -1190,7 +1319,7 @@ mod tests {
         let _out2 = call(&ctx, json!({ "action": "legibility_scan", "write": true }))
             .await
             .unwrap();
-        let b2 = load_backlog(&ctx, &id).await.unwrap();
+        let b2 = load_backlog(&ctx, &id).await.unwrap().unwrap();
         let row = b2
             .candidates
             .iter()
@@ -1226,7 +1355,7 @@ mod tests {
             .await
             .unwrap();
         let id = out1["tracker_id"].as_str().unwrap().to_string();
-        let b1 = load_backlog(&ctx, &id).await.unwrap();
+        let b1 = load_backlog(&ctx, &id).await.unwrap().unwrap();
         assert_eq!(
             b1.candidates.iter().filter(|c| c.status == "open").count(),
             2,
@@ -1242,7 +1371,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let b2 = load_backlog(&ctx, &id).await.unwrap();
+        let b2 = load_backlog(&ctx, &id).await.unwrap().unwrap();
         assert_eq!(
             b2.candidates
                 .iter()

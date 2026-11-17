@@ -911,31 +911,33 @@ fn build_tracked_dirs(repo_root: &std::path::Path) -> std::collections::HashSet<
 async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     let tracker_rel_path = "docs/trackers/doc-ref-audit.md";
 
-    // Check if tracker already exists in catalog — search by path suffix
+    // Check if tracker already exists in catalog — search by path suffix. A failed find fails the
+    // upsert: read as "no tracker", `create` would refuse the existing file, or a missing row
+    // would start the issues' history from nothing.
     let find_args = json!({
         "action": "find",
         "filter": { "rel_path": { "contains": tracker_rel_path } },
         "include_archived": true
     });
-    if let Ok(v) = crate::librarian::tools::find::call(ctx, find_args).await {
-        if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-            if let Some(first) = items.first() {
-                if let (Some(id), Some(abs)) = (
-                    first.get("id").and_then(|x| x.as_str()),
-                    first.get("abs_path").and_then(|x| x.as_str()),
-                ) {
-                    // Derive rel_path from abs_path relative to project root
-                    let project_root = ctx
-                        .current_project
-                        .as_ref()
-                        .map(|p| p.abs_path.clone())
-                        .unwrap_or_default();
-                    let rel = std::path::Path::new(abs)
-                        .strip_prefix(&project_root)
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_else(|_| tracker_rel_path.to_string());
-                    return Ok((id.to_string(), rel));
-                }
+    let v = crate::librarian::tools::find::call(ctx, find_args).await?;
+    if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
+        if let Some(first) = items.first() {
+            if let (Some(id), Some(abs)) = (
+                first.get("id").and_then(|x| x.as_str()),
+                first.get("abs_path").and_then(|x| x.as_str()),
+            ) {
+                crate::librarian::tools::refuse_without_old_row(ctx, id, tracker_rel_path)?;
+                // Derive rel_path from abs_path relative to project root
+                let project_root = ctx
+                    .current_project
+                    .as_ref()
+                    .map(|p| p.abs_path.clone())
+                    .unwrap_or_default();
+                let rel = std::path::Path::new(abs)
+                    .strip_prefix(&project_root)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| tracker_rel_path.to_string());
+                return Ok((id.to_string(), rel));
             }
         }
     }
@@ -989,16 +991,19 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     Ok((id, tracker_rel_path.to_string()))
 }
 
-async fn load_tracker_params(ctx: &ToolContext, tracker_id: &str) -> Option<TrackerParams> {
+/// The tracker's params, `None` when it has no augmentation or its params do not parse. A failed
+/// `get` is an error, never "no params": the merge would otherwise rebuild the issues' history
+/// from nothing and the write that follows would replace it.
+async fn load_tracker_params(ctx: &ToolContext, tracker_id: &str) -> Result<Option<TrackerParams>> {
     let get_args = json!({
         "action": "get",
         "id": tracker_id,
     });
-    let v = crate::librarian::tools::get::call(ctx, get_args)
-        .await
-        .ok()?;
-    let params_value = v.get("augmentation").and_then(|a| a.get("params"))?;
-    serde_json::from_value::<TrackerParams>(params_value.clone()).ok()
+    let v = crate::librarian::tools::get::call(ctx, get_args).await?;
+    let Some(params_value) = v.get("augmentation").and_then(|a| a.get("params")) else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<TrackerParams>(params_value.clone()).ok())
 }
 
 async fn write_tracker_params(
@@ -1037,7 +1042,7 @@ async fn upsert_tracker(
     };
 
     let prior = load_tracker_params(ctx, &tracker_id)
-        .await
+        .await?
         .unwrap_or_default();
     let n_refs_found = findings.len() as u32;
     let mut new_params = merger::merge_into_tracker(findings, &prior, now, commit);
@@ -2364,7 +2369,7 @@ mod tests {
 
         let capped = call_with_index_cap(&ctx, args.clone(), 1).await.unwrap();
         let id = capped["tracker_id"].as_str().unwrap().to_string();
-        let params = load_tracker_params(&ctx, &id).await.unwrap();
+        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
         assert!(
             params.scan_meta.basename_index_truncated,
             "the persisted scan_meta must record the truncation: {params:?}"
@@ -2384,10 +2389,102 @@ mod tests {
         call_with_index_cap(&ctx, args, MAX_INDEXED_FILES_DEFAULT)
             .await
             .unwrap();
-        let params = load_tracker_params(&ctx, &id).await.unwrap();
+        let params = load_tracker_params(&ctx, &id).await.unwrap().unwrap();
         assert!(!params.scan_meta.basename_index_truncated);
         assert!(!render(&params).contains("basename index truncated"));
     }
+    /// The default tracker's params as the old catalog stores them (raw JSON text).
+    fn stored_tracker_params(ctx: &ToolContext, id: &str) -> String {
+        crate::librarian::catalog::augmentation::get(&ctx.catalog.lock(), id)
+            .unwrap()
+            .expect("the tracker has an augmentation")
+            .params
+    }
+
+    /// C1 (E4a fix wave): a `get` or `find` that fails on the derived path is not "no tracker yet".
+    /// Before the fix `load_tracker_params` read the error as empty params, and the merge that
+    /// followed rewrote the issues' history from nothing; `ensure_default_tracker` fell through to
+    /// `create`, which refused with "path exists: <absolute path>". The upsert's failure is still
+    /// only a warning of the audit (its findings are returned), so the call itself succeeds.
+    // mutation: `load_tracker_params` maps the `get` error to `Ok(None)`; `ensure_default_tracker`
+    // reads a failed `find` as no hit.
+    #[tokio::test]
+    async fn a_failed_derived_read_keeps_the_tracker_params() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{
+            break_derived_index, derived_ctx, plain, BROKEN_INDEX_REFUSAL,
+        };
+
+        let (_tmp, root) = opted_in(&[("docs/spec.md", "See `gone/missing.py`.\n")]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let args = serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]});
+        let first = call(&ctx, args).await.unwrap();
+        let id = first["tracker_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no tracker_id: {first}"))
+            .to_string();
+        let tracker = root.join("docs/trackers/doc-ref-audit.md");
+        let bytes = std::fs::read(&tracker).unwrap();
+        let params = stored_tracker_params(&ctx, &id);
+        assert!(
+            params.contains("gone/missing.py"),
+            "precondition: the tracker holds an issue's history: {params}"
+        );
+
+        break_derived_index(&root);
+
+        let err = load_tracker_params(&ctx, &id)
+            .await
+            .expect_err("a failed get must not read as empty params");
+        assert!(err.to_string().contains(BROKEN_INDEX_REFUSAL), "{err:#}");
+
+        let err = ensure_default_tracker(&ctx)
+            .await
+            .expect_err("a failed find must fail");
+        assert!(
+            err.to_string().contains(BROKEN_INDEX_REFUSAL),
+            "the find's refusal, not a fall-through to create: {err:#}"
+        );
+
+        for args in [
+            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"]}),
+            serde_json::json!({"emit_tracker": true, "paths": ["docs/**/*.md"], "tracker_id": id}),
+        ] {
+            let out = call(&ctx, args.clone()).await.unwrap();
+            assert!(out["tracker_id"].is_null(), "the upsert succeeded: {out}");
+            assert_eq!(
+                stored_tracker_params(&ctx, &id),
+                params,
+                "the params were rewritten by {args}"
+            );
+            assert_eq!(std::fs::read(&tracker).unwrap(), bytes);
+        }
+    }
+
+    /// C1: a tracker that the derived index holds but the old catalog this audit writes does not is
+    /// refused naming `reindex` (E4a-R10). Before the fix its id was returned, and the upsert went on
+    /// to an augment of an id with no row.
+    // mutation: drop the old-row check in `ensure_default_tracker`.
+    #[tokio::test]
+    async fn a_tracker_the_old_catalog_lacks_is_refused_naming_reindex() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let rel = "docs/trackers/doc-ref-audit.md";
+        let body = "---\nkind: tracker\ntitle: Doc Ref Audit\n---\nAuto-managed.\n";
+        let (_tmp, root) = opted_in(&[(rel, body)]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let err = ensure_default_tracker(&ctx)
+            .await
+            .expect_err("the tracker must be refused");
+        let refusal = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
+        assert!(refusal.message.contains("reindex"), "{}", refusal.message);
+        assert!(refusal.message.contains(rel), "{}", refusal.message);
+        assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
+    }
+
     #[tokio::test]
     async fn single_indexed_copy_on_truncated_index_does_not_give_a_false_line_oob() {
         // `a/x.py` (3 lines) is the one indexed file under a sorted walk with cap 1; `b/x.py`

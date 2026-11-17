@@ -198,6 +198,21 @@ pub(crate) fn derived_checkout(
     }
     Ok(Some(project))
 }
+/// Refuse a tracker `id`, found by `find` at `rel_path`, that the old catalog holds no row for: a
+/// document of the checkout's derived index that no reindex has recorded yet. The scans that call
+/// this (`legibility_scan`, `audit_doc_refs`) read and write the tracker's augmentation, which
+/// lives in the old catalog, so the remedy is `reindex` (E4a-R10). The catalog lock is held for
+/// the one lookup only, never across an `.await`.
+pub(crate) fn refuse_without_old_row(ctx: &ToolContext, id: &str, rel_path: &str) -> Result<()> {
+    let has_row = crate::librarian::catalog::artifact::get(&ctx.catalog.lock(), id)?.is_some();
+    if has_row {
+        return Ok(());
+    }
+    Err(LibrarianRecoverableError::new(format!(
+        "{rel_path} is a document of this checkout, but the catalog this scan writes has no row \
+         for it yet; run librarian(action=\"reindex\"), then retry"
+    )))
+}
 
 #[cfg(test)]
 pub(crate) struct TestToolContextBuilder {
