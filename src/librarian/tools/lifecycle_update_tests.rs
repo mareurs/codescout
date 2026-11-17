@@ -728,3 +728,125 @@ fn a_lifecycle_file_below_no_managed_root_is_refused() {
     assert_eq!(root, roots[0]);
     assert_eq!(rel, "docs/trackers/ledgers/d/x.md");
 }
+
+/// The `log` strings of an entry document; empty when it has none.
+fn log_lines(text: &str) -> Vec<String> {
+    let fm = frontmatter::parse(text).unwrap().0.unwrap();
+    match fm.extra.get("log") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|i| i.as_str().expect("a log item is a string").to_string())
+            .collect(),
+        Some(other) => panic!("log is not a list: {other}"),
+        None => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_status_update_appends_one_log_item_through_the_tool() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(&ctx, &id, json!({"status": "done"})).await.unwrap();
+    let log = log_lines(&read(tmp.path(), ENTRY));
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].starts_with(&format!("{} open -> done codescout:", today())),
+        "{log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_body_overwrite_and_body_edits_keep_the_log() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = log_lines(&read(tmp.path(), ENTRY));
+    assert_eq!(before.len(), 1);
+    update(
+        &ctx,
+        &id,
+        json!({"body": "## Decision\n\nWe pick Y after all, for reasons.\n"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(log_lines(&read(tmp.path(), ENTRY)), before);
+    update(
+        &ctx,
+        &id,
+        json!({"body_edits": [{"heading": "## Decision", "action": "edit",
+            "old_string": "Y", "new_string": "Z"}]}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), ENTRY);
+    assert!(text.contains("We pick Z after all"), "{text}");
+    assert_eq!(log_lines(&text), before);
+}
+
+#[tokio::test]
+async fn a_status_and_a_body_in_one_call_keep_the_new_item() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "done", "body": "## Decision\n\nDone, with a new body text.\n"}),
+    )
+    .await
+    .unwrap();
+    let text = read(tmp.path(), ENTRY);
+    assert_eq!(log_lines(&text).len(), 1, "{text}");
+    assert!(text.contains("Done, with a new body text."), "{text}");
+}
+
+#[tokio::test]
+async fn log_in_extra_is_refused_and_the_file_is_unchanged() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    let before = read(tmp.path(), ENTRY);
+    let text = refusal(
+        &ctx,
+        &id,
+        json!({"extra": {"log": ["2026-01-01 open created me"]}}),
+    )
+    .await;
+    assert!(text.contains("log"), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), before);
+}
+
+#[tokio::test]
+async fn a_second_same_day_reconfirmation_changes_nothing_through_the_tool() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(&ctx, &id, json!({"status": "open"})).await.unwrap();
+    let once = read(tmp.path(), ENTRY);
+    assert_eq!(log_lines(&once).len(), 1, "{once}");
+    update(&ctx, &id, json!({"status": "open"})).await.unwrap();
+    assert_eq!(
+        read(tmp.path(), ENTRY),
+        once,
+        "a second same-day reconfirmation leaves the file byte-identical"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_log_is_named_in_the_update_refusal() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let broken = entry(&format!("kind: entry\n{OPEN_FIELDS}log: not a list\n"));
+    let id = seed(&ctx, tmp.path(), ENTRY, &broken, "entry", "open");
+    let text = refusal(&ctx, &id, json!({"status": "done"})).await;
+    assert!(text.contains("log"), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), broken);
+}
