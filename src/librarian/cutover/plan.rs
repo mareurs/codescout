@@ -3192,6 +3192,39 @@ mod tests {
         );
     }
 
+    /// A fence CommonMark reads differently from the heading reader is refused, so the text after
+    /// the entry reads the same before and after: the plan after the commit writes nothing.
+    #[test]
+    fn a_citation_after_a_refused_block_is_left_as_it_is_and_the_commit_is_a_fixed_point() {
+        let ledger = "---\nkind: tracker\nentry_prefix: F\n---\n\n# L\n\n## F-1 \u{2014} p\n- step\n  ```\n  code\n```\nprose\n\n## F-2 \u{2014} q\n\nsee [[My_Notes]]\n";
+        let (first, second) = plan_commit_and_replan(
+            &[
+                ("docs/ledger.md", ledger.as_bytes()),
+                ("docs/my-notes.md", b"# My\n"),
+            ],
+            |cat, root| {
+                add_doc(cat, root, "led", "docs/ledger.md");
+                add_doc(cat, root, "0123456789abcdef", "docs/My_Notes.md");
+                add_augmentation(
+                    cat,
+                    "led",
+                    r#"{"entries":[{"id":"F-1","next":"x"},{"id":"F-2"}]}"#,
+                    Some("entries"),
+                );
+            },
+        );
+        let text = &first.files["docs/ledger.md"].new_text;
+        assert!(!text.contains("params-entry"), "{text}");
+        // CommonMark reads the rest of the file as the runaway fence's code: the form is no
+        // citation before the plan and none after it.
+        assert!(text.ends_with("see [[My_Notes]]\n"), "{text}");
+        assert_eq!(
+            statuses_of(&first, Class::ParamsEntry),
+            [Status::Unrecoverable, Status::AlreadyExported]
+        );
+        assert_fixed_point(&second);
+    }
+
     #[test]
     fn a_note_that_cites_a_recovered_entry_is_written_rewritten() {
         let (first, second) =

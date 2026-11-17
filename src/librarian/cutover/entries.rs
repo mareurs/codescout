@@ -2,7 +2,9 @@
 //!
 //! A params entry is an element of the augmentation's entry collection. When the document's body
 //! defines no heading for its token, [`recover_params_entries`] gives it a section; when it does,
-//! the entry is already exported, or skipped when its params fields are not in the section's text.
+//! the entry is already exported when its section holds its fields, and otherwise the fields the
+//! section lacks go into a `params-entry` block in the section (it is `skipped` only when the
+//! section already holds such a block opener).
 //! Everything else in params has no committed home: [`other_params`] names it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,8 +349,9 @@ fn has_entry_opener(section: &str) -> bool {
 /// `token`: after the last non-blank line of the section's heading line up to the first heading
 /// line that follows it, else up to its end. One blank line goes before the block and one after
 /// it (an existing blank line there counts), and every line of `doc` keeps its bytes; the
-/// inserted lines end in `\n`. `None` when `doc` defines no section for `token`, or the insertion
-/// line is inside a code fence.
+/// inserted lines end in `\n`. `None` when `doc` defines no section for `token`, the insertion
+/// line is inside a code fence, or CommonMark (the reader of the citation rewrite) does not read
+/// the block as its own fenced code block in the result.
 fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
     let section = entry_sections(doc).into_iter().find(|s| s.id == token)?;
     let lines: Vec<&str> = doc.split_inclusive('\n').collect();
@@ -379,6 +382,7 @@ fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
         out.push('\n');
     }
     out.push('\n');
+    let opener = out.len();
     out.push_str(block);
     if lines
         .get(last + 1)
@@ -387,7 +391,28 @@ fn insert_fields_block(doc: &str, token: &str, block: &str) -> Option<String> {
         out.push('\n');
     }
     out.extend(lines[last + 1..].iter().copied());
-    Some(out)
+    starts_fenced_block(&out, opener).then_some(out)
+}
+
+/// Whether CommonMark, read as the citation grammar reads a document (same body, same options),
+/// opens a fenced `params-entry` code block at byte `opener` of `text`. Where the heading reader
+/// and CommonMark disagree about a fence before the insertion point, or the point is inside an
+/// HTML block, the block would not be its own code block and would change what is code after it.
+fn starts_fenced_block(text: &str, opener: usize) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+    let base = frontmatter::parse(text).map_or(0, |(_, body)| text.len() - body.len());
+    if opener < base {
+        return false;
+    }
+    let opts = Options::ENABLE_WIKILINKS | Options::ENABLE_TABLES;
+    Parser::new_ext(&text[base..], opts)
+        .into_offset_iter()
+        .any(|(event, range)| {
+            matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if &*info == ENTRY_INFO
+            ) && range.start + base == opener
+        })
 }
 
 /// `doc` with `section` before the first `## Events` or `## Relations` heading, else at the end,
@@ -1118,9 +1143,9 @@ mod tests {
         );
         assert_eq!(statuses(&items), [Status::Moved]);
         assert_eq!(defined(&out), ["F-1", "F-2"]);
-        // The tracker splitter puts the block (lines 2-5) and its blank line in F-1's record.
-        // The splitter cuts a record's body from its `lines` (`expected_body` slices `r.lines`), so
-        // lines 2-6 inside F-1's range are in F-1's migrated body.
+        // The block is lines 3-5, with a blank line on each side (2 and 6). The splitter cuts a
+        // record's body from its `lines` (`expected_body` slices `r.lines`), so lines 2-6 inside
+        // F-1's range are in F-1's migrated body.
         use crate::librarian::tracker_migration::records::{split_source, SourceKind};
         let split = split_source(&out, &SourceKind::File, &[]);
         let lines_of = |token: &str| {
@@ -1214,14 +1239,38 @@ mod tests {
 
     #[test]
     fn an_indented_fence_closed_at_column_zero_does_not_block_the_insertion() {
+        // The heading reader sees the fence closed, CommonMark (the citation rewriter) does not: a
+        // block written here would flip what is code after it. Nothing is written.
         let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
         let text = "## F-1 — p\n- step\n  ```\n  code\n```\nprose\n";
         let (out, items) = recover("l.md", text, &row);
+        assert_eq!(out, text, "the text is not touched");
+        assert_eq!(statuses(&items), [Status::Unrecoverable]);
+        assert_eq!(items[0].reason, REASON_FIELDS_UNREADABLE);
+    }
+    #[test]
+    fn a_crlf_file_keeps_its_lines_and_the_block_ends_in_lf() {
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let text = "## F-1 \u{2014} p\r\nprose\r\n\r\n## F-2 \u{2014} q\r\n";
+        let (out, items) = recover("l.md", text, &row);
         assert_eq!(
             out,
-            "## F-1 — p\n- step\n  ```\n  code\n```\nprose\n\n```params-entry\n{\"next\":\"x\"}\n```\n"
+            "## F-1 \u{2014} p\r\nprose\r\n\n```params-entry\n{\"next\":\"x\"}\n```\n\r\n## F-2 \u{2014} q\r\n"
         );
         assert_eq!(statuses(&items), [Status::Moved]);
+        let (again, items) = recover("l.md", &out, &row);
+        assert_eq!(again, out);
+        assert_eq!(statuses(&items), [Status::AlreadyExported]);
+    }
+
+    #[test]
+    fn a_second_run_over_a_token_defined_twice_adds_nothing() {
+        let text = "## F-1 — a\none\n\n## F-1 — b\ntwo\n";
+        let row = entries_row(r#"[{"id":"F-1","next":"x"}]"#);
+        let (once, _) = recover("l.md", text, &row);
+        let (twice, items) = recover("l.md", &once, &row);
+        assert_eq!(twice, once);
+        assert_eq!(statuses(&items), [Status::AlreadyExported]);
     }
 
     #[test]
