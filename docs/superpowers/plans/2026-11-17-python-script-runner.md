@@ -17,7 +17,7 @@ topic: python script runner
 
 **Goal:** An agent in any harness with a shell runs a Python script that calls codescout `doc` actions as functions, in an environment that codescout sets up once.
 
-**Architecture:** Two new CLI subcommands and one embedded Python file. `codescout call doc <json>` runs the MCP tool's own `call` on the context the CLI already builds. `codescout py` keeps a virtual environment under `.codescout/venv/` and runs a script in it. The Python module `codescout` is a file inside the binary; it only starts `codescout call` and parses JSON.
+**Architecture:** Two new CLI subcommands and one embedded Python file. `codescout call doc <json>` runs the MCP tool's own `call` on the context the CLI already builds. `codescout py` keeps a virtual environment outside the checkout, in `<state dir>/codescout/venvs/<project key>/` (fix wave 2; it was `.codescout/venv/` until then), and runs a script in it. The Python module `codescout` is a file inside the binary; it only starts `codescout call` and parses JSON.
 
 **Tech Stack:** Rust (`clap`, `tokio`, `serde_json`), Python 3 standard library, `uv` when present and `python3 -m venv` plus `pip` otherwise.
 
@@ -194,11 +194,11 @@ Layout, fixed:
 
 | Path | Content |
 |---|---|
-| `<root>/.codescout/venv/` | the container; `sync` writes `.gitignore` with `*` into it first |
-| `<root>/.codescout/venv/env/` | the virtual environment |
-| `<root>/.codescout/venv/lib/codescout.py` | `MODULE_TEXT` |
-| `<root>/.codescout/venv/stamp` | `expected_stamp(…)` |
-| `<root>/.codescout/venv/setup.lock` | the setup lock, with its holder record beside it |
+| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); it and its two parents are made 0700 |
+| `<container>/env/` | the virtual environment |
+| `<container>/lib/codescout.py` | `MODULE_TEXT` |
+| `<container>/stamp` | `expected_stamp(…)` |
+| `<container>/setup.lock` | the setup lock (also taken by `codescout py clean`) |
 | `<root>/.codescout/py/requirements.txt` | the manifest, committed; absent means empty |
 
 Rules the signatures do not fix:
@@ -212,14 +212,14 @@ Rules the signatures do not fix:
 - [ ] **Step 1: Write the failing tests** in the test module of `env.rs`. They need `python3`. Each test builds its `Installer` with `detect_installer(<real PATH>, Some("pip"))`, so no test reads or sets a process variable. The two install-failure tests run `ensurepip`, which is offline but must exist in the machine's Python:
 
 ```rust
-#[test] fn sync_creates_the_env_the_module_the_self_ignore_and_the_stamp()
+#[test] fn sync_creates_the_env_the_module_and_the_stamp()
 #[test] fn ensure_does_nothing_when_the_stamp_matches()             // the env python's mtime is unchanged after a second ensure
 #[test] fn a_changed_manifest_makes_the_env_not_current()
 #[test] fn a_changed_module_text_makes_the_env_not_current()        // expected_stamp differs for a different module text
 #[test] fn a_failed_install_leaves_no_stamp()                       // manifest line "./no-such-dir-zz" (a local path, so it fails with no network) → Err, no stamp, the error text contains the installer's message
 #[test] fn two_syncs_at_once_leave_one_good_env()                   // two threads call sync; both Ok; is_current
 #[test] fn add_does_not_touch_the_manifest_when_the_install_fails()
-#[test] fn the_container_is_ignored_by_git()                        // git status --porcelain in a temp repo shows no line under .codescout/venv
+#[test] fn a_sync_writes_nothing_into_the_checkout()                // git status --porcelain --ignored in a temp repo is empty (was the_container_is_ignored_by_git before fix wave 2)
 #[test] fn the_root_is_the_write_lock_root()                        // start in a subdirectory → PyEnv.root == lock_root_for(...)
 #[test] fn no_python_and_no_uv_is_an_error_that_names_both()        // detect_installer(Some(empty dir), None)
 #[test] #[ignore = "needs uv on PATH; run by hand and in Task 7"] fn sync_with_uv_creates_the_env()

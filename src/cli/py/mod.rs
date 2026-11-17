@@ -1,7 +1,8 @@
 //! `codescout py`: run a Python script in the project's own environment.
 //!
 //! `run.rs` parses the command line and runs the script; `env.rs` builds and checks the
-//! per-project environment under `.codescout/venv/`; `stamp_key.rs` holds the per-user key the
+//! per-project environment, kept outside every checkout under `<state dir>/codescout/venvs/`;
+//! `stamp_key.rs` holds the per-user key the
 //! environment's stamp is made with. `codescout.py` is the helper module the scripts import,
 //! embedded in the binary as [`MODULE_TEXT`]: standard-library Python, with one method on `_Doc`
 //! for each action that `doc` advertises; the step-lock test below keeps the two lists equal.
@@ -23,7 +24,8 @@ pub struct PyArgs {
     /// The project whose environment runs the script (default: the current directory).
     #[arg(long)]
     pub project: Option<PathBuf>,
-    /// A script path, `-`, `add <package>...`, `sync` or `status [--json]`, then arguments.
+    /// A script path, `-`, `add <package>...`, `sync`, `status [--json]` or `clean`, then
+    /// arguments.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
 }

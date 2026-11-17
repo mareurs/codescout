@@ -2,7 +2,8 @@
 //! not current, and runs a script in it.
 //!
 //! Stdout belongs to the script. Nothing here writes to stdout while a script runs; the runner's
-//! own messages (setup progress, failures) go to stderr, and only `status` prints to stdout.
+//! own messages (setup progress, failures) go to stderr, and only `status` and `clean` print to
+//! stdout.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,8 @@ const USAGE: &str = "usage: codescout py [--project <dir>] <script.py> [args...]
      codescout py [--project <dir>] - [args...]    (the script is on stdin)\n       \
      codescout py [--project <dir>] add <package>...\n       \
      codescout py [--project <dir>] sync\n       \
-     codescout py [--project <dir>] status [--json]";
+     codescout py [--project <dir>] status [--json]\n       \
+     codescout py [--project <dir>] clean";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +43,8 @@ enum Request<'a> {
     Sync,
     /// Report on the environment.
     Status { json: bool },
+    /// Remove this project's environment.
+    Clean,
 }
 
 /// Reads the words after `py` (and its `--project` option). `Err` is the usage problem.
@@ -53,6 +57,8 @@ fn parse(rest: &[String]) -> Result<Request<'_>, String> {
         "add" => Ok(Request::Add(tail)),
         "sync" if tail.is_empty() => Ok(Request::Sync),
         "sync" => Err("`sync` takes no arguments".to_string()),
+        "clean" if tail.is_empty() => Ok(Request::Clean),
+        "clean" => Err("`clean` takes no arguments".to_string()),
         "status" => match tail {
             [] => Ok(Request::Status { json: false }),
             [flag] if flag == "--json" => Ok(Request::Status { json: true }),
@@ -93,7 +99,7 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         Some(dir) => dir.to_path_buf(),
         None => std::env::current_dir().context("reading the current directory")?,
     };
-    let env = PyEnv::resolve(&start);
+    let env = PyEnv::resolve(&start)?;
     let forced = forced_installer(std::env::var_os(INSTALLER_VARIABLE))?;
     let path = std::env::var_os("PATH");
     let installer = || env::detect_installer(path.as_deref(), forced.as_deref());
@@ -110,12 +116,17 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         }
         Request::Sync => {
             let installer = installer()?;
-            eprintln!(
-                "codescout py: building the environment in {}",
-                env.venv.display()
-            );
             env::sync(&env, &installer)?;
             eprintln!("codescout py: the environment is ready");
+            Ok(0)
+        }
+        Request::Clean => {
+            match env::clean(&env)? {
+                env::Cleaned::Removed(path) => println!("removed {}", path.display()),
+                env::Cleaned::Nothing(path) => {
+                    println!("nothing to remove: {} does not exist", path.display())
+                }
+            }
             Ok(0)
         }
         Request::Add(packages) => {
@@ -204,16 +215,30 @@ fn exit_code_of(status: ExitStatus) -> i32 {
     RUNNER_FAILURE_EXIT
 }
 
-/// The plain-text form of `status`.
+/// The plain-text form of `status`: a hint line when the environment is missing or stale, and a
+/// line for a legacy venv in the checkout.
 fn render_status(report: &env::Status) -> String {
-    format!(
+    let mut text = format!(
         "venv:      {}\ninstaller: {}\npython:    {}\ncurrent:   {}\ndeclared:  {}\n",
         report.venv.display(),
         report.installer,
         report.python.as_deref().unwrap_or("none"),
         if report.current { "yes" } else { "no" },
         report.declared,
-    )
+    );
+    if !report.current {
+        text.push_str(
+            "hint:      the next script run or `codescout py sync` builds it; \
+             `codescout py clean` removes it\n",
+        );
+    }
+    if let Some(legacy) = &report.legacy_venv {
+        text.push_str(&format!(
+            "legacy venv at {}: unused, delete it\n",
+            legacy.display()
+        ));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -259,6 +284,7 @@ mod tests {
             parse(&words(&["status", "--json"])),
             Ok(Request::Status { json: true })
         );
+        assert_eq!(parse(&words(&["clean"])), Ok(Request::Clean));
         let packages = words(&["add", "requests", "rich"]);
         assert_eq!(parse(&packages), Ok(Request::Add(&packages[1..])));
         let rest = words(&["./add"]);
@@ -266,6 +292,14 @@ mod tests {
             parse(&rest),
             Ok(Request::Script {
                 path: "./add",
+                args: &[]
+            })
+        );
+        let rest = words(&["./clean"]);
+        assert_eq!(
+            parse(&rest),
+            Ok(Request::Script {
+                path: "./clean",
                 args: &[]
             })
         );
@@ -277,6 +311,7 @@ mod tests {
             words(&[]),
             words(&["add"]),
             words(&["sync", "extra"]),
+            words(&["clean", "--all"]),
             words(&["status", "--yaml"]),
             words(&["status", "--json", "x"]),
             words(&["-c", "print(1)"]),
@@ -336,17 +371,30 @@ mod tests {
 
     #[test]
     fn status_prints_a_readable_block() {
-        let text = render_status(&env::Status {
-            venv: PathBuf::from("/p/.codescout/venv/env"),
+        let mut report = env::Status {
+            venv: PathBuf::from("/s/codescout/venvs/0123456789abcdef"),
             installer: "pip".to_string(),
-            python: None,
-            current: false,
+            python: Some("Python 3.12.1".to_string()),
+            current: true,
             declared: 2,
-        });
+            legacy_venv: None,
+        };
         assert_eq!(
-            text,
-            "venv:      /p/.codescout/venv/env\ninstaller: pip\npython:    none\n\
-             current:   no\ndeclared:  2\n"
+            render_status(&report),
+            "venv:      /s/codescout/venvs/0123456789abcdef\ninstaller: pip\n\
+             python:    Python 3.12.1\ncurrent:   yes\ndeclared:  2\n"
+        );
+
+        report.current = false;
+        report.python = None;
+        report.legacy_venv = Some(PathBuf::from("/p/.codescout/venv"));
+        assert_eq!(
+            render_status(&report),
+            "venv:      /s/codescout/venvs/0123456789abcdef\ninstaller: pip\npython:    none\n\
+             current:   no\ndeclared:  2\n\
+             hint:      the next script run or `codescout py sync` builds it; \
+             `codescout py clean` removes it\n\
+             legacy venv at /p/.codescout/venv: unused, delete it\n"
         );
     }
 

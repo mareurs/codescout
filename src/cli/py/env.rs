@@ -1,27 +1,35 @@
 //! The per-project Python environment behind `codescout py`.
 //!
-//! The environment lives in `<root>/.codescout/venv/`, a container that ignores itself:
+//! The environment lives outside every checkout, in a container in the per-user state directory:
+//! `<state dir>/codescout/venvs/<project key>/` ([`PyEnv::container`]). The state directory is
+//! `dirs::state_dir()` (`$XDG_STATE_HOME` when it is absolute, else `~/.local/state`), else
+//! `dirs::data_local_dir()`; the project key is [`project_key`] of the project root.
 //!
 //! | Path (under the container) | Content |
 //! |---|---|
 //! | `env/` | the virtual environment |
 //! | `lib/codescout.py` | the embedded helper module ([`MODULE_TEXT`]) |
 //! | `stamp` | [`expected_stamp`] of the manifest and the module, keyed, written last |
-//! | `setup.lock` | the lock that serialises setup, held for as long as a setup runs |
+//! | `setup.lock` | the lock that serialises setup and `clean`, held for as long as one runs |
 //!
-//! The stamp is keyed with a per-user secret kept outside every checkout ([`stamp_key`]), so a
-//! stamp that a repository commits never matches, and a committed `env/` is rebuilt, not run.
-//! No part of the layout may be a symbolic link ([`refuse_links`]), and git may track nothing in
-//! the container ([`tracked_in_container`]).
+//! `<state dir>/codescout`, `venvs` and the container are made with mode 0700 and must pass
+//! [`verify_private_dir`] on every use, so only this user can put a file in them. No part of the
+//! layout may be a symbolic link ([`refuse_links`]). The stamp is keyed with a per-user secret
+//! ([`stamp_key`]), so a stamp written anywhere but by this user's setup never matches.
 //!
-//! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty.
-//! `<root>` is the write-lock root of the project ([`lock_root_for`]), so the environment and the
-//! write lock belong to the same project. Setup does not take the write lock: a slow package
-//! install must never block ledger writes.
+//! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty. It is
+//! the one file the runner reads from the checkout, and `add` the one it writes there. A
+//! `<root>/.codescout/venv/` that an older build left in the checkout ([`PyEnv::legacy`]) is never
+//! read, run or removed; `status` reports it. `<root>` is the write-lock root of the project
+//! ([`lock_root_for`]), so the environment and the write lock belong to the same project. Setup
+//! does not take the write lock: a slow package install must never block ledger writes.
 //!
-//! Nothing here reads or sets a process environment variable: the runner reads `PATH` and
-//! `CODESCOUT_PY_INSTALLER` and passes them to [`detect_installer`]. Installer output goes to
-//! stderr; nothing here writes to stdout.
+//! Every installer step runs in the container ([`installer_command`]); uv runs with no
+//! configuration and without the uv variables that pick an interpreter ([`uv_command`]).
+//!
+//! The only process environment read here is through `dirs` (the state and cache directories):
+//! the runner reads `PATH` and `CODESCOUT_PY_INSTALLER` and passes them to [`detect_installer`].
+//! Installer output goes to stderr; nothing here writes to stdout.
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -38,6 +46,7 @@ use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
 use crate::cli::write_lock::lock_root_for;
 use crate::librarian::current_project::lookup_git_root;
+use crate::util::private_dir::{create_private_dir, effective_uid, verify_private_dir};
 
 /// How long a setup waits for another process's setup to finish.
 const SETUP_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -47,14 +56,19 @@ const SETUP_LOCK_POLL: Duration = Duration::from_millis(50);
 const ERROR_TAIL_LINES: usize = 20;
 /// Names the stamp's hash input, so a change to the stamp's format makes every old stamp stale.
 const STAMP_FORMAT: &str = "codescout-py-stamp-v2";
+/// How many hex characters of the SHA-256 of the project root name its container.
+const PROJECT_KEY_LEN: usize = 16;
 
 /// Where the environment, its helper module, its stamp and the manifest of one project live, and
 /// the directory of the key its stamp is made with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PyEnv {
-    /// The write-lock root of the project: the directory whose `.codescout/` holds everything.
+    /// The write-lock root of the project: the directory whose `.codescout/py/` holds the
+    /// manifest.
     pub root: PathBuf,
-    /// `<root>/.codescout/venv/`: ignores itself, holds the rest.
+    /// The per-user state directory (`~/.local/state`) that holds `codescout/venvs/`.
+    pub state: PathBuf,
+    /// `<state>/codescout/venvs/<project key>/`: holds the rest, outside every checkout.
     pub container: PathBuf,
     /// `<container>/env/`: the virtual environment.
     pub venv: PathBuf,
@@ -68,33 +82,58 @@ pub(crate) struct PyEnv {
     /// The directory of the per-user stamp key ([`stamp_key`]), outside every checkout;
     /// `None` when the platform has no user cache directory.
     pub key_dir: Option<PathBuf>,
+    /// `<root>/.codescout/venv/`, where an older build kept the environment. Never read, run or
+    /// removed; [`status`] reports it.
+    pub legacy: PathBuf,
 }
 
 impl PyEnv {
-    /// The environment of the project that `start` is in: the write-lock root of `start` inside
-    /// its git repository, or `start` itself when it is not inside one.
+    /// The environment of the project that `start` is in, in the user's state directory. An
+    /// error when the platform has no state directory: the environment never falls back into the
+    /// checkout.
+    pub(crate) fn resolve(start: &Path) -> Result<Self> {
+        Self::resolve_with(start, default_state_dir(), stamp_key::default_key_dir())
+    }
+
+    /// [`resolve`](Self::resolve) with the state and key directories given: the root is the
+    /// write-lock root of `start` inside its git repository, or `start` itself when it is not
+    /// inside one.
     ///
     /// `start` is canonicalized first (symlinks and `.`/`..` resolved, a relative path made
     /// absolute), because the git-root walk goes by parent directories and a relative or linked
     /// path would walk the wrong ones. A `start` that cannot be canonicalized, for example one
     /// that does not exist, is used as given.
-    pub(crate) fn resolve(start: &Path) -> Self {
+    pub(crate) fn resolve_with(
+        start: &Path,
+        state: Option<PathBuf>,
+        key_dir: Option<PathBuf>,
+    ) -> Result<Self> {
+        let state = state.context(
+            "no per-user state directory: `codescout py` keeps each project's environment in \
+             `<state dir>/codescout/venvs/` (`$XDG_STATE_HOME`, else `~/.local/state`) and never \
+             in the checkout",
+        )?;
         let start = fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
         let root = match lookup_git_root(&start) {
             Some(git_root) => lock_root_for(&start, &git_root),
             None => start,
         };
         let codescout = root.join(".codescout");
-        let container = codescout.join("venv");
-        PyEnv {
+        let container = state
+            .join("codescout")
+            .join("venvs")
+            .join(project_key(&root));
+        Ok(PyEnv {
             venv: container.join("env"),
             lib: container.join("lib"),
             stamp: container.join("stamp"),
             manifest: codescout.join("py").join("requirements.txt"),
-            key_dir: stamp_key::default_key_dir(),
+            legacy: codescout.join("venv"),
+            key_dir,
             container,
+            state,
             root,
-        }
+        })
     }
 
     /// The interpreter of the virtual environment: the one place that knows `bin/python` from
@@ -106,6 +145,30 @@ impl PyEnv {
             self.venv.join("bin").join("python")
         }
     }
+
+    /// `<state>/codescout`, `<state>/codescout/venvs` and the container, parent first: the
+    /// directories this user's setup makes private and checks on every use.
+    fn private_chain(&self) -> [PathBuf; 3] {
+        let codescout = self.state.join("codescout");
+        let venvs = codescout.join("venvs");
+        [codescout, venvs, self.container.clone()]
+    }
+}
+
+/// The per-user state directory, as `src/cli/py/stamp_key.rs` picks the cache directory:
+/// `dirs::state_dir()`, else `dirs::data_local_dir()` (macOS and Windows have no state
+/// directory); `None` when the platform has neither.
+fn default_state_dir() -> Option<PathBuf> {
+    dirs::state_dir().or_else(dirs::data_local_dir)
+}
+
+/// The name of a project's container: the first [`PROJECT_KEY_LEN`] hex characters of SHA-256
+/// over the bytes of the canonical (symlink-resolved, absolute) project root, so every spelling of
+/// one project names one container. A root that cannot be canonicalized is hashed as given.
+pub(crate) fn project_key(root: &Path) -> String {
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    hex::encode(digest)[..PROJECT_KEY_LEN].to_string()
 }
 
 /// The tool that builds the environment and installs into it.
@@ -218,13 +281,12 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 }
 
 /// Whether the environment exists and was built by this user's setup from the current manifest
-/// and module: the stamp matches under the per-user key, the interpreter and the helper module
-/// exist, no part of the
-/// layout is a link, and git tracks nothing in the container. Reads local files and runs one
-/// `git ls-files`: it starts no interpreter
-/// and no installer, and creates no key. A key that is missing or refused means not current.
+/// and module: no part of the layout is a link, the container's directories are private, the
+/// stamp matches under the per-user key, and the interpreter and the helper module exist. Reads
+/// local files only: it starts no interpreter and no installer, and creates no key. A key that is
+/// missing or refused means not current.
 pub(crate) fn is_current(env: &PyEnv) -> bool {
-    if refuse_links(env).is_err() {
+    if refuse_links(env).is_err() || verify_private_chain(env).is_err() {
         return false;
     }
     let Some(key) = env
@@ -243,7 +305,6 @@ pub(crate) fn is_current(env: &PyEnv) -> bool {
     stamp.trim() == expected_stamp(&key, &manifest, MODULE_TEXT)
         && env.python().is_file()
         && env.lib.join("codescout.py").is_file()
-        && tracked_in_container(env).is_none()
 }
 
 /// Does nothing when the environment is current; otherwise sets it up.
@@ -255,13 +316,14 @@ pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> Result<()> {
 }
 
 /// The locked half of [`ensure`]: takes the setup lock, then builds unless another process built
-/// the environment while this one waited. Says so on stderr only when it builds.
+/// the environment while this one waited. Says so on stderr only when it builds, once the key is
+/// read.
 fn ensure_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
-    prepare_container(env)?;
-    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    let _lock = lock_setup(env, lock_timeout)?;
     if is_current(env) {
         return Ok(());
     }
+    setup_key(env)?;
     announce_setup(env);
     rebuild(env, installer)
 }
@@ -283,14 +345,20 @@ pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
 
 /// [`sync`] with its own wait for the setup lock.
 fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
-    prepare_container(env)?;
-    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    let _lock = lock_setup(env, lock_timeout)?;
+    setup_key(env)?;
+    eprintln!(
+        "codescout py: building the environment in {}",
+        env.venv.display()
+    );
     rebuild(env, installer)
 }
 
 /// Installs `packages` into the environment, then records each one in the manifest (skipping a
-/// line that is already there) and rewrites the stamp. When the install fails the manifest is
-/// unchanged. Sets the environment up first when it is not current.
+/// line that is already there) and rewrites the stamp. The stamp is removed before the install,
+/// so an `add` that fails or is killed leaves the environment not current, and the next run
+/// rebuilds it from nothing. When the install fails the manifest is unchanged. Sets the
+/// environment up first when it is not current.
 pub(crate) fn add(env: &PyEnv, installer: &Installer, packages: &[String]) -> Result<()> {
     add_within(env, installer, packages, SETUP_LOCK_TIMEOUT)
 }
@@ -314,12 +382,13 @@ fn add_within(
             );
         }
     }
-    prepare_container(env)?;
-    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    let _lock = lock_setup(env, lock_timeout)?;
     if !is_current(env) {
+        setup_key(env)?;
         announce_setup(env);
         rebuild(env, installer)?;
     }
+    remove_stamp(env)?;
     let specs: Vec<&str> = packages.iter().map(|p| p.trim()).collect();
     install(env, installer, InstallTarget::Packages(&specs))?;
 
@@ -344,7 +413,7 @@ fn add_within(
 /// What `codescout py status` reports; `status --json` prints it as one JSON object.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Status {
-    /// The virtual environment's directory.
+    /// The container that holds the environment, outside every checkout.
     pub venv: PathBuf,
     /// `uv`, `pip`, or `none` when no installer was found.
     pub installer: String,
@@ -355,11 +424,14 @@ pub(crate) struct Status {
     pub current: bool,
     /// How many requirement lines the manifest declares.
     pub declared: usize,
+    /// [`PyEnv::legacy`] when something stands there; absent from the JSON when nothing does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_venv: Option<PathBuf>,
 }
 
 /// A report on the environment. Starts the environment's interpreter once, to read its version,
-/// and only when the environment is current: an interpreter this user's setup did not build (one
-/// a repository committed) is never started.
+/// and only when the environment is current: an interpreter this user's setup did not build is
+/// never started, and the legacy venv's never is.
 pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
     let current = is_current(env);
     let python = current
@@ -382,7 +454,7 @@ pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
             String::from_utf8_lossy(&text).trim().to_string()
         });
     Status {
-        venv: env.venv.clone(),
+        venv: env.container.clone(),
         installer: match installer {
             Some(Installer::Uv(_)) => "uv",
             Some(Installer::Pip(_)) => "pip",
@@ -394,7 +466,54 @@ pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
         declared: read_manifest(env)
             .map(|manifest| declared_lines(&manifest).len())
             .unwrap_or(0),
+        legacy_venv: fs::symlink_metadata(&env.legacy)
+            .is_ok()
+            .then(|| env.legacy.clone()),
     }
+}
+
+/// What [`clean`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Cleaned {
+    /// The container at this path is gone.
+    Removed(PathBuf),
+    /// There was no container at this path.
+    Nothing(PathBuf),
+}
+
+/// Removes this project's container, and nothing else: not another project's, not the legacy
+/// venv. Takes the setup lock first, so no setup is half way through. Refuses, and removes
+/// nothing, when the container or a directory above it in the state directory is a link or not a
+/// directory, or when the container does not resolve to a directory directly under
+/// `<state>/codescout/venvs/`.
+pub(crate) fn clean(env: &PyEnv) -> Result<Cleaned> {
+    clean_within(env, SETUP_LOCK_TIMEOUT)
+}
+
+/// [`clean`] with its own wait for the setup lock.
+fn clean_within(env: &PyEnv, lock_timeout: Duration) -> Result<Cleaned> {
+    for dir in env.private_chain() {
+        match fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Cleaned::Nothing(env.container.clone()));
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => bail!(
+                "{} is a symbolic link or not a directory: `codescout py clean` removes only the \
+                 real directory {} under the state directory {}, and removed nothing",
+                dir.display(),
+                env.container.display(),
+                env.state.display()
+            ),
+            Ok(_) => {}
+        }
+    }
+    check_contained(env)?;
+    let lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    fs::remove_dir_all(&env.container)
+        .with_context(|| format!("removing {}", env.container.display()))?;
+    drop(lock);
+    Ok(Cleaned::Removed(env.container.clone()))
 }
 
 // --- setup -----------------------------------------------------------------------------------
@@ -408,10 +527,21 @@ impl Drop for SetupLock {
     }
 }
 
-/// Makes the container and takes the setup lock, polling until `timeout`. The lock file holds no
-/// record of its holder, and a symbolic link in its place is not followed.
+/// Prepares the container and takes the setup lock, then checks the layout again: a link put in
+/// place while this process waited for the lock is refused before anything goes through it.
+fn lock_setup(env: &PyEnv, lock_timeout: Duration) -> Result<SetupLock> {
+    prepare_container(env)?;
+    let lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    refuse_links(env)?;
+    verify_private_chain(env)?;
+    Ok(lock)
+}
+
+/// Takes the setup lock in `container`, which must exist, polling until `timeout`. The lock file
+/// holds no record of its holder, and a symbolic link in its place is not followed. A lock file
+/// that `clean` removed while this process waited is not a lock any more: that is an error, and
+/// running the command again starts afresh.
 fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> {
-    fs::create_dir_all(container).with_context(|| format!("creating {}", container.display()))?;
     let path = container.join("setup.lock");
     let mut options = OpenOptions::new();
     options.create(true).read(true).write(true).truncate(false);
@@ -426,7 +556,17 @@ fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> 
     let start = Instant::now();
     loop {
         match FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(SetupLock(file)),
+            Ok(()) => {
+                let lock = SetupLock(file);
+                if !still_at(&lock.0, &path) {
+                    bail!(
+                        "{} was removed (by `codescout py clean`) while this command waited for \
+                         it; run the command again",
+                        path.display()
+                    );
+                }
+                return Ok(lock);
+            }
             Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
                 if start.elapsed() >= timeout {
                     bail!(
@@ -443,32 +583,50 @@ fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> 
     }
 }
 
-/// Every path under the root that a setup creates, writes, reads as the manifest, or deletes.
-fn layout_paths(env: &PyEnv) -> [PathBuf; 9] {
-    let codescout = env.root.join(".codescout");
-    [
-        codescout.clone(),
-        env.container.clone(),
-        env.venv.clone(),
-        env.lib.clone(),
-        codescout.join("py"),
-        env.manifest.clone(),
-        env.stamp.clone(),
-        env.container.join("setup.lock"),
-        env.container.join(".gitignore"),
-    ]
+/// Whether `file` is still the file at `path` (unix: the same device and inode). Elsewhere an
+/// open file cannot be removed, so it always is.
+fn still_at(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (file.metadata(), fs::symlink_metadata(path)) {
+            (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        true
+    }
 }
 
-/// Refuses when one of [`layout_paths`] exists and is a symbolic link: a link committed into the
-/// repository would send a create, a write or a delete to a place outside the project. The paths
-/// are checked parent first, so a link is reported by its own name.
+/// Every path that a setup creates, writes, reads as the manifest, or deletes: the checkout's
+/// `.codescout`, `.codescout/py` and manifest, then the container's private directories and its
+/// entries.
+fn layout_paths(env: &PyEnv) -> Vec<PathBuf> {
+    let codescout = env.root.join(".codescout");
+    let mut paths = vec![codescout.join("py"), env.manifest.clone()];
+    paths.insert(0, codescout);
+    paths.extend(env.private_chain());
+    paths.extend([
+        env.venv.clone(),
+        env.lib.clone(),
+        env.stamp.clone(),
+        env.container.join("setup.lock"),
+    ]);
+    paths
+}
+
+/// Refuses when one of [`layout_paths`] exists and is a symbolic link: a link would send a
+/// create, a write or a delete to a place outside the layout. The paths are checked parent first,
+/// so a link is reported by its own name.
 fn refuse_links(env: &PyEnv) -> Result<()> {
     for path in layout_paths(env) {
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
             bail!(
                 "{} is a symbolic link: `codescout py` does not create, write, read or delete \
-                 through a link in its own layout. Remove the link (a repository may have \
-                 committed it), then run the command again",
+                 through a link in its own layout. Remove the link, then run the command again",
                 path.display()
             );
         }
@@ -476,80 +634,53 @@ fn refuse_links(env: &PyEnv) -> Result<()> {
     Ok(())
 }
 
-/// Errs unless the container, resolved, lies under `<root>/.codescout/`. [`refuse_links`] already
-/// refuses the links that could move it; this check holds whatever else the path holds.
+/// Refuses unless `<state>/codescout`, `venvs` and the container are each a real directory that
+/// only this user can write ([`verify_private_dir`], the check the stamp key's directory passes).
+fn verify_private_chain(env: &PyEnv) -> Result<()> {
+    for dir in env.private_chain() {
+        if let Err(refusal) = verify_private_dir(&dir, effective_uid()) {
+            bail!(
+                "{} cannot hold the Python environment: {refusal}. `codescout py` keeps it in \
+                 directories only you can write (it makes them with mode 0700)",
+                dir.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Errs unless the container, resolved, is a directory directly under
+/// `<state>/codescout/venvs/`. [`refuse_links`] already refuses the links that could move it;
+/// this check holds whatever else the path holds.
 fn check_contained(env: &PyEnv) -> Result<()> {
     let container = fs::canonicalize(&env.container)
         .with_context(|| format!("resolving {}", env.container.display()))?;
-    let root =
-        fs::canonicalize(&env.root).with_context(|| format!("resolving {}", env.root.display()))?;
-    let codescout = root.join(".codescout");
-    if container == codescout || !container.starts_with(&codescout) {
+    let state = fs::canonicalize(&env.state)
+        .with_context(|| format!("resolving {}", env.state.display()))?;
+    let venvs = state.join("codescout").join("venvs");
+    if container.parent() != Some(venvs.as_path()) {
         bail!(
-            "{} resolves to {}, which is not under {}: `codescout py` keeps its environment \
-             inside the project",
+            "{} resolves to {}, which is not directly under {}: `codescout py` keeps each \
+             project's environment there",
             env.container.display(),
             container.display(),
-            codescout.display()
+            venvs.display()
         );
     }
     Ok(())
 }
 
-/// The checks and the container a setup needs before it takes the lock: no link in the layout,
-/// nothing in the container tracked by git, the container made and inside the project, its
-/// self-ignore written.
+/// The checks and the directories a setup needs before it takes the lock: no link in the layout,
+/// the state directory made, its `codescout/venvs/<key>` chain made private and checked, and the
+/// container where it belongs.
 fn prepare_container(env: &PyEnv) -> Result<()> {
     refuse_links(env)?;
-    refuse_tracked(env)?;
-    fs::create_dir_all(&env.container)
-        .with_context(|| format!("creating {}", env.container.display()))?;
-    check_contained(env)?;
-    write_self_ignore(&env.container)
-}
-
-/// The first path under the container that git tracks, when the root is in a git work tree and
-/// `git` runs; `None` otherwise (no repository, or no `git` on PATH).
-///
-/// The container ignores itself, and git treats an ignored file as expendable: a pull that
-/// brings a committed `env/bin/python` overwrites the built one and leaves this user's valid
-/// stamp in place. The stamp cannot see that; the index can. One `git ls-files` per check.
-fn tracked_in_container(env: &PyEnv) -> Option<String> {
-    let spec = env.container.strip_prefix(&env.root).ok()?;
-    let out = Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--"])
-        .arg(spec)
-        .current_dir(&env.root)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    fs::create_dir_all(&env.state).with_context(|| format!("creating {}", env.state.display()))?;
+    for dir in env.private_chain() {
+        create_private_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    out.stdout
-        .split(|byte| *byte == 0)
-        .find(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-}
-
-/// Refuses a container that holds a file git tracks, and removes the stamp first, so that once
-/// the file is out of the index the next run rebuilds rather than trusting what it left behind.
-fn refuse_tracked(env: &PyEnv) -> Result<()> {
-    let Some(path) = tracked_in_container(env) else {
-        return Ok(());
-    };
-    let _ = fs::remove_file(&env.stamp);
-    bail!(
-        "git tracks {path}, under {}: a file the repository commits there would run in place of \
-         the environment `codescout py` builds. Take the directory out of the index with `git \
-         rm -r --cached {}`, then run the command again; the environment is then rebuilt",
-        env.container.display(),
-        env.container
-            .strip_prefix(&env.root)
-            .unwrap_or(&env.container)
-            .display()
-    )
+    verify_private_chain(env)?;
+    check_contained(env)
 }
 
 /// Writes `bytes` to a new file beside `path`, then renames it onto `path`. The rename replaces
@@ -579,15 +710,6 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// A `.gitignore` of `*` inside the container, so that no repository needs a rule for it.
-fn write_self_ignore(container: &Path) -> Result<()> {
-    let path = container.join(".gitignore");
-    if fs::read(&path).is_ok_and(|bytes| bytes == b"*\n") {
-        return Ok(());
-    }
-    write_atomically(&path, b"*\n")
-}
-
 /// The setup itself; the caller holds the setup lock. Reads (or creates) the stamp key before it
 /// removes anything, and writes the stamp last.
 fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
@@ -598,11 +720,7 @@ fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("removing {}", env.venv.display())),
     }
-    match fs::remove_file(&env.stamp) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("removing {}", env.stamp.display())),
-    }
+    remove_stamp(env)?;
 
     create_venv(env, installer)?;
     if !declared_lines(&manifest).is_empty() {
@@ -611,6 +729,16 @@ fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
     fs::create_dir_all(&env.lib).with_context(|| format!("creating {}", env.lib.display()))?;
     write_atomically(&env.lib.join("codescout.py"), MODULE_TEXT.as_bytes())?;
     write_stamp(env, &manifest)
+}
+
+/// Removes the stamp, so nothing vouches for the environment until a step that finished writes it
+/// again. No stamp is not an error.
+fn remove_stamp(env: &PyEnv) -> Result<()> {
+    match fs::remove_file(&env.stamp) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("removing {}", env.stamp.display())),
+    }
 }
 
 fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
@@ -624,12 +752,14 @@ fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
 fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
     match installer {
         Installer::Uv(uv) => run(
-            installer_command(uv, env).arg("venv").arg(&env.venv),
+            uv_command(uv, env)
+                .args(["venv", "--no-config", "--no-project"])
+                .arg(&env.venv),
             "`uv venv`",
         ),
         // `-I` on every Python the setup starts: `-m` would otherwise put the working directory
-        // first on `sys.path`, where a repository's `venv.py`, `ensurepip.py` or `pip/` would
-        // run in place of the real module.
+        // first on `sys.path`, and `PYTHONPATH` before the standard library, where a planted
+        // `venv.py`, `ensurepip.py` or `pip/` would run in place of the real module.
         Installer::Pip(python3) => run(
             installer_command(python3, env)
                 .args(["-I", "-m", "venv", "--without-pip"])
@@ -651,8 +781,9 @@ fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Res
     let python = env.python();
     match installer {
         Installer::Uv(uv) => {
-            let mut cmd = installer_command(uv, env);
-            cmd.args(["pip", "install", "--python"]).arg(&python);
+            let mut cmd = uv_command(uv, env);
+            cmd.args(["pip", "install", "--no-config", "--python"])
+                .arg(&python);
             add_install_args(&mut cmd, env, &target);
             run(&mut cmd, "`uv pip install`")
         }
@@ -671,11 +802,37 @@ fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Res
     }
 }
 
-/// A command for an installer step, run in the project root so that a relative manifest line
-/// (`./vendor/pkg`) resolves against the project, not against the caller's directory.
+/// A command for an installer step, run in the container: outside every checkout, so no
+/// `.python-version`, `uv.toml` or `pyproject.toml` that a repository commits sits in its
+/// directory or a parent of it. A relative manifest line then names a path in the container and
+/// fails; the manifest itself is passed by its absolute path.
 fn installer_command(program: &Path, env: &PyEnv) -> Command {
     let mut cmd = Command::new(program);
-    cmd.current_dir(&env.root);
+    cmd.current_dir(&env.container);
+    cmd
+}
+
+/// The uv variables that pick the interpreter, the project, the configuration file or the
+/// directory uv works in. Each is removed from every uv child.
+const UV_REMOVED_VARIABLES: &[&str] = &[
+    "UV_PYTHON",
+    "UV_PROJECT",
+    "UV_PROJECT_ENVIRONMENT",
+    "UV_CONFIG_FILE",
+    "UV_PYTHON_PREFERENCE",
+    "UV_WORKING_DIRECTORY",
+    "UV_WORKING_DIR",
+];
+
+/// [`installer_command`] for uv, with `UV_NO_CONFIG=1` and none of [`UV_REMOVED_VARIABLES`], so
+/// neither the repository nor the caller's environment picks what the setup starts. The callers
+/// add `--no-config` (and `--no-project` where the subcommand takes it) as well.
+fn uv_command(uv: &Path, env: &PyEnv) -> Command {
+    let mut cmd = installer_command(uv, env);
+    for name in UV_REMOVED_VARIABLES {
+        cmd.env_remove(name);
+    }
+    cmd.env("UV_NO_CONFIG", "1");
     cmd
 }
 
@@ -775,28 +932,42 @@ mod tests {
     }
 
     /// A temporary project: a directory with a `.git` folder, so `resolve` finds a git root, and
-    /// a stamp key directory of its own outside it, so no test touches the user's cache.
+    /// a state directory and a stamp key directory of its own outside it, so no test touches the
+    /// user's state or cache.
     #[cfg(unix)]
     fn project() -> (Scratch, PyEnv) {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let state = tempfile::tempdir().unwrap();
         let keys = tempfile::tempdir().unwrap();
-        let mut env = PyEnv::resolve(tmp.path());
-        env.key_dir = Some(keys.path().join("py-stamp"));
+        let env = PyEnv::resolve_with(
+            tmp.path(),
+            Some(state.path().to_path_buf()),
+            Some(keys.path().join("py-stamp")),
+        )
+        .unwrap();
         (
             Scratch {
                 root: tmp,
+                _state: state,
                 _keys: keys,
             },
             env,
         )
     }
 
-    /// The project directory and the key directory of [`project`], removed when dropped.
+    /// The project, state and key directories of [`project`], removed when dropped.
     #[cfg(unix)]
     struct Scratch {
         root: tempfile::TempDir,
+        _state: tempfile::TempDir,
         _keys: tempfile::TempDir,
+    }
+
+    /// The environment of `start` under a state directory that is never created, for the tests
+    /// that only resolve paths.
+    fn at(start: &Path) -> PyEnv {
+        PyEnv::resolve_with(start, Some(PathBuf::from("/nonexistent-state-zz")), None).unwrap()
     }
 
     #[cfg(unix)]
@@ -842,7 +1013,7 @@ mod tests {
     // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
-    fn sync_creates_the_env_the_module_the_self_ignore_and_the_stamp() {
+    fn sync_creates_the_env_the_module_and_the_stamp() {
         let installer = pip_installer();
         let (_tmp, env) = project();
 
@@ -858,9 +1029,9 @@ mod tests {
             fs::read_to_string(env.lib.join("codescout.py")).unwrap(),
             MODULE_TEXT
         );
-        assert_eq!(
-            fs::read_to_string(env.container.join(".gitignore")).unwrap(),
-            "*\n"
+        assert!(
+            !env.container.join(".gitignore").exists(),
+            "a container outside every checkout needs no self-ignore"
         );
         assert_eq!(
             fs::read_to_string(&env.stamp).unwrap(),
@@ -1112,6 +1283,7 @@ mod tests {
     fn a_held_setup_lock_times_out_and_names_the_file_then_frees_on_drop() {
         let tmp = tempfile::tempdir().unwrap();
         let container = tmp.path().join("venv");
+        fs::create_dir_all(&container).unwrap();
         let held = acquire_setup_lock(&container, Duration::from_secs(5)).unwrap();
 
         let err = match acquire_setup_lock(&container, Duration::from_millis(150)) {
@@ -1134,6 +1306,7 @@ mod tests {
     fn sync_and_add_wait_on_the_setup_lock_and_change_nothing_while_it_is_held() {
         let installer = pip_installer();
         let (_tmp, env) = project();
+        prepare_container(&env).unwrap();
         let held = acquire_setup_lock(&env.container, Duration::from_secs(5)).unwrap();
 
         let synced = sync_within(&env, &installer, Duration::from_millis(150)).unwrap_err();
@@ -1217,7 +1390,26 @@ mod tests {
 
         assert!(format!("{err:#}").contains("no-such-dir-zz"), "{err:#}");
         assert_eq!(fs::read_to_string(&env.manifest).unwrap(), "# keep\n");
-        assert!(is_current(&env), "the stamp still matches the manifest");
+    }
+
+    // m-3: an install that fails (or is killed) half way can leave part of a package behind, so
+    // `add` removes the stamp before it installs; the next run then rebuilds from nothing.
+    // mutation: keep the stamp in place while `add` installs.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn an_add_into_a_current_environment_removes_the_stamp_before_it_installs() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        assert!(is_current(&env));
+
+        add(&env, &installer, &[OFFLINE_FAILING_LINE.to_string()]).unwrap_err();
+
+        assert!(!env.stamp.exists(), "no stamp vouches for a half-done add");
+        assert!(!is_current(&env));
+        ensure(&env, &installer).unwrap();
+        assert!(is_current(&env), "the next run rebuilds");
     }
 
     // Windows: not run, the runner is untested there by design.
@@ -1286,13 +1478,14 @@ mod tests {
         name.to_string()
     }
 
-    // The test process runs in the crate directory, not the project: a relative manifest line
-    // resolves only when the installer runs in the project root.
-    // mutation: drop `current_dir(&env.root)` from the installer commands.
+    // The installer runs in the container, outside the checkout: a relative manifest line names a
+    // path in the container, so a wheel in the project root is not installed (N-1's accepted
+    // cost), and the installer's error names the path it looked at.
+    // mutation: run the installer steps in the project root (or anywhere but the container).
     // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
-    fn a_relative_manifest_line_resolves_against_the_project_root() {
+    fn a_relative_manifest_line_resolves_against_the_container_not_the_project() {
         let installer = pip_installer();
         let (tmp, env) = project();
         let Installer::Pip(python3) = &installer else {
@@ -1301,17 +1494,50 @@ mod tests {
         let wheel = build_wheel(python3, tmp.path());
         write_manifest(&env, &format!("./{wheel}\n"));
 
-        sync(&env, &installer).unwrap();
+        let err = sync(&env, &installer).unwrap_err();
 
-        let imported = Command::new(env.python())
-            .args(["-c", "import csprobe_zz; assert csprobe_zz.VALUE == 41"])
-            .output()
-            .unwrap();
+        let container = fs::canonicalize(&env.container).unwrap();
         assert!(
-            imported.status.success(),
-            "{}",
-            String::from_utf8_lossy(&imported.stderr)
+            format!("{err:#}").contains(&container.join(&wheel).display().to_string()),
+            "{err:#}"
         );
+        assert!(!is_current(&env));
+    }
+
+    // A uv that records its working directory: every uv step runs in the container.
+    // mutation: run the installer steps in the project root.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn every_installer_step_runs_in_the_container() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, env) = project();
+        let log = tmp.path().join("cwd.log");
+        let uv = tmp.path().join("fake-uv");
+        fs::write(
+            &uv,
+            format!(
+                "#!/bin/sh\npwd -P >> '{}'\nif [ \"$1\" = venv ]; then\n  for a in \"$@\"; do \
+                 last=\"$a\"; done\n  mkdir -p \"$last/bin\" && : > \"$last/bin/python\"\nfi\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
+        write_manifest(&env, "zz-pkg\n");
+
+        sync(&env, &Installer::Uv(uv)).unwrap();
+
+        let container = fs::canonicalize(&env.container).unwrap();
+        let cwds = fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            cwds.lines().count(),
+            2,
+            "`uv venv` and `uv pip install`: {cwds}"
+        );
+        for cwd in cwds.lines() {
+            assert_eq!(Path::new(cwd), container, "{cwds}");
+        }
     }
 
     // mutation: drop the helper-module check from `is_current`; the run then fails with
@@ -1378,7 +1604,7 @@ mod tests {
     // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
-    fn the_container_is_ignored_by_git() {
+    fn a_sync_writes_nothing_into_the_checkout() {
         let installer = pip_installer();
         let tmp = tempfile::tempdir().unwrap();
         // No global, system or hook configuration of the developer's reaches this git.
@@ -1394,21 +1620,27 @@ mod tests {
                 .expect("running git")
         };
         assert!(git(&["init", "-q"]).status.success());
+        let state = tempfile::tempdir().unwrap();
         let keys = tempfile::tempdir().unwrap();
-        let mut env = PyEnv::resolve(tmp.path());
-        env.key_dir = Some(keys.path().join("py-stamp"));
+        let env = PyEnv::resolve_with(
+            tmp.path(),
+            Some(state.path().to_path_buf()),
+            Some(keys.path().join("py-stamp")),
+        )
+        .unwrap();
 
         sync(&env, &installer).unwrap();
 
-        let ignored = git(&["check-ignore", "-q", ".codescout/venv/stamp"]);
-        assert!(ignored.status.success(), "git ignores the stamp");
-        let status = git(&["status", "--porcelain", "--untracked-files=all"]);
+        assert!(is_current(&env));
+        let status = git(&[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+        ]);
         assert!(status.status.success());
         let out = String::from_utf8_lossy(&status.stdout);
-        assert!(
-            !out.contains(".codescout/venv"),
-            "nothing under the container shows in git status: {out}"
-        );
+        assert_eq!(out, "", "the setup wrote nothing into the checkout");
     }
 
     #[test]
@@ -1434,20 +1666,26 @@ mod tests {
         let link_holder = tempfile::tempdir().unwrap();
         let via = reach_through_link(link_holder.path(), &tmp_c);
 
-        let from_deep = PyEnv::resolve(&via.join("repo/packages/app/src/deep"));
+        let from_deep = at(&via.join("repo/packages/app/src/deep"));
         assert_eq!(from_deep.root, lock_root_for(&deep, &repo));
         assert_eq!(from_deep.root, app, "the nearest project.toml");
-        assert_eq!(from_deep.container, app.join(".codescout/venv"));
-        assert_eq!(from_deep.venv, app.join(".codescout/venv/env"));
-        assert_eq!(from_deep.lib, app.join(".codescout/venv/lib"));
-        assert_eq!(from_deep.stamp, app.join(".codescout/venv/stamp"));
+        let container = Path::new("/nonexistent-state-zz/codescout/venvs").join(project_key(&app));
+        assert_eq!(from_deep.container, container);
+        assert_eq!(from_deep.venv, container.join("env"));
+        assert_eq!(from_deep.lib, container.join("lib"));
+        assert_eq!(from_deep.stamp, container.join("stamp"));
         assert_eq!(
             from_deep.manifest,
             app.join(".codescout/py/requirements.txt")
         );
+        assert_eq!(from_deep.legacy, app.join(".codescout/venv"));
 
-        let from_bare = PyEnv::resolve(&via.join("repo/docs"));
+        let from_bare = at(&via.join("repo/docs"));
         assert_eq!(from_bare.root, repo, "no project.toml: the git root");
+        assert_ne!(
+            from_bare.container, from_deep.container,
+            "two projects, two containers"
+        );
     }
 
     #[test]
@@ -1463,7 +1701,7 @@ mod tests {
         let link_holder = tempfile::tempdir().unwrap();
         let via = reach_through_link(link_holder.path(), &tmp_c);
 
-        let env = PyEnv::resolve(&via);
+        let env = at(&via);
 
         assert_eq!(env.root, tmp_c);
     }
@@ -1473,9 +1711,9 @@ mod tests {
     // mutation: make `check_contained` accept any container.
     #[cfg(unix)]
     #[test]
-    fn a_container_that_resolves_outside_the_codescout_directory_is_refused() {
+    fn a_container_that_resolves_outside_the_venvs_directory_is_refused() {
         let (tmp, mut env) = project();
-        fs::create_dir_all(&env.container).unwrap();
+        prepare_container(&env).unwrap();
         check_contained(&env).expect("the real layout is contained");
         let outside = tempfile::tempdir().unwrap();
         let link = tmp.path().join("link");
@@ -1484,13 +1722,98 @@ mod tests {
 
         let err = check_contained(&env).unwrap_err();
 
-        assert!(format!("{err:#}").contains("is not under"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("is not directly under"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn no_state_directory_is_an_error_and_never_a_path_in_the_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = PyEnv::resolve_with(tmp.path(), None, None).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no per-user state directory"),
+            "{err:#}"
+        );
+    }
+
+    // mutation: hash the path as given, not the canonical root; take more or fewer characters.
+    #[test]
+    fn the_project_key_is_the_sha256_prefix_of_the_canonical_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = fs::canonicalize(tmp.path()).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let via = reach_through_link(holder.path(), &real);
+        let expected = hex::encode(Sha256::digest(real.as_os_str().as_encoded_bytes()));
+
+        assert_eq!(project_key(&real), expected[..16]);
+        assert_eq!(
+            project_key(&via),
+            expected[..16],
+            "a link names one container"
+        );
+        fs::create_dir_all(real.join("sub")).unwrap();
+        assert_eq!(project_key(&real.join("sub/..")), expected[..16]);
+        assert_ne!(project_key(&real.join("sub")), expected[..16]);
+    }
+
+    // mutation: let `clean` go on without the setup lock.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
+    #[test]
+    fn clean_waits_on_the_setup_lock_and_removes_nothing_while_it_is_held() {
+        let (_tmp, env) = project();
+        prepare_container(&env).unwrap();
+        fs::write(env.container.join("marker-zz"), "x").unwrap();
+        let held = acquire_setup_lock(&env.container, Duration::from_secs(5)).unwrap();
+
+        let err = clean_within(&env, Duration::from_millis(150)).unwrap_err();
+
+        assert!(format!("{err:#}").contains("setup.lock"), "{err:#}");
+        assert!(env.container.join("marker-zz").is_file(), "nothing removed");
+        drop(held);
+        assert_eq!(
+            clean_within(&env, Duration::from_millis(150)).unwrap(),
+            Cleaned::Removed(env.container.clone())
+        );
+        assert!(!env.container.exists());
+        assert!(
+            env.container.parent().unwrap().is_dir(),
+            "the venvs directory stays"
+        );
+    }
+
+    // A setup that waited for the lock while `clean` removed the container holds a lock on a file
+    // that is gone; a new setup would lock a new file, and two would run at once.
+    // mutation: drop the identity check after the lock is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_setup_whose_lock_file_was_removed_while_it_waited_stops() {
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join("venv");
+        fs::create_dir_all(&container).unwrap();
+        let held = acquire_setup_lock(&container, Duration::from_secs(5)).unwrap();
+
+        let err = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| acquire_setup_lock(&container, Duration::from_secs(5)));
+            std::thread::sleep(Duration::from_millis(200));
+            fs::remove_file(container.join("setup.lock")).unwrap();
+            drop(held);
+            match waiter.join().unwrap() {
+                Ok(_) => panic!("the waiter locked a file that is gone"),
+                Err(e) => e,
+            }
+        });
+
+        assert!(format!("{err:#}").contains("was removed"), "{err:#}");
     }
 
     #[test]
     fn the_setup_lock_timeout_says_a_setup_is_running_and_never_advises_removing_the_file() {
         let tmp = tempfile::tempdir().unwrap();
         let container = tmp.path().join("venv");
+        fs::create_dir_all(&container).unwrap();
         let _held = acquire_setup_lock(&container, Duration::from_secs(5)).unwrap();
 
         let err = match acquire_setup_lock(&container, Duration::from_millis(100)) {
@@ -1523,7 +1846,7 @@ mod tests {
         let link = link_tmp.path().join("link");
         std::os::unix::fs::symlink(&sub, &link).unwrap();
 
-        let env = PyEnv::resolve(&link);
+        let env = at(&link);
 
         assert_eq!(
             env.root,
@@ -1548,8 +1871,8 @@ mod tests {
         fs::create_dir_all(&deep).unwrap();
         fs::create_dir_all(repo.join("docs")).unwrap();
 
-        let plain = PyEnv::resolve(&deep);
-        let dotted = PyEnv::resolve(&repo.join("docs/../packages/app/src/./deep/../deep"));
+        let plain = at(&deep);
+        let dotted = at(&repo.join("docs/../packages/app/src/./deep/../deep"));
 
         assert_eq!(dotted, plain);
         assert_eq!(plain.root, fs::canonicalize(&app).unwrap());
@@ -1563,7 +1886,7 @@ mod tests {
             return;
         }
         let missing = tmp.path().join("no-such-dir-zz");
-        assert_eq!(PyEnv::resolve(&missing).root, missing);
+        assert_eq!(at(&missing).root, missing);
     }
 
     #[test]
@@ -1645,7 +1968,14 @@ mod tests {
             .is_some_and(|v| v.starts_with("Python 3")));
         assert!(after.current);
         assert_eq!(after.declared, 0, "comments and blanks declare nothing");
-        assert_eq!(after.venv, env.venv);
+        assert_eq!(after.venv, env.container, "`venv` names the container");
+        assert_eq!(after.legacy_venv, None);
+
+        fs::create_dir_all(env.legacy.join("env")).unwrap();
+        assert_eq!(
+            status(&env, Some(&installer)).legacy_venv,
+            Some(env.legacy.clone())
+        );
     }
 
     // Windows: not run, the runner is untested there by design.

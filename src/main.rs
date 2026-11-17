@@ -234,22 +234,29 @@ enum Commands {
     ///   codescout py add <package>...        install packages and record them in the manifest
     ///   codescout py sync                    rebuild the environment from the manifest
     ///   codescout py status [--json]         report on the environment
+    ///   codescout py clean                   remove this project's environment
     ///
-    /// A script whose file name is `add`, `sync` or `status` is run as `./add`. `--project <dir>`
-    /// names the project (default: the current directory). The environment lives in
-    /// `<project>/.codescout/venv/` and is set up on first use with `uv` when it is on PATH, else
-    /// `python3 -m venv` and pip; `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. The packages
-    /// it holds are listed one per line in the committed `<project>/.codescout/py/requirements.txt`;
-    /// the installer runs in the project root, so a relative line (`./vendor/pkg`) names a path in
-    /// the project.
+    /// A script whose file name is `add`, `sync`, `status` or `clean` is run as `./add`.
+    /// `--project <dir>` names the project (default: the current directory). The environment
+    /// lives outside the checkout, in `<state dir>/codescout/venvs/<key>/`: the state directory is
+    /// `$XDG_STATE_HOME`, else `~/.local/state` (the local data directory on macOS and Windows),
+    /// and the key is the first 16 hex digits of the SHA-256 of the project root's canonical path.
+    /// It is set up on first use with `uv` when it is on PATH, else `python3 -m venv` and pip;
+    /// `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. `codescout py clean` removes it. A
+    /// `.codescout/venv/` that an older build left in the project is never used; `status` names
+    /// it, so you can delete it.
+    ///
+    /// The packages the environment holds are listed one per line in the committed
+    /// `<project>/.codescout/py/requirements.txt`. The installer runs in the environment's
+    /// directory, and uv with no configuration, so a `.python-version`, `uv.toml` or
+    /// `pyproject.toml` in the project cannot choose the interpreter; a relative manifest line
+    /// (`./vendor/pkg`, `-e .`) therefore names a path there, not in the project, and fails.
     ///
     /// The first run in a checkout installs what that committed manifest declares, and the file
     /// is passed to the installer as `-r`, so it can name another index (`--index-url`), an
     /// editable or URL requirement, or a source package whose build runs code at install time.
     /// Read it first in a checkout you do not trust. A built environment is marked by a stamp
-    /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`), so a
-    /// stamp that a repository commits never matches; a file under `.codescout/venv/` that git
-    /// tracks is refused (exit 70), because a pull would put it in place of the built one.
+    /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
     ///
     /// A script receives four environment variables: `CODESCOUT_BIN` (the path of this binary),
     /// `CODESCOUT_PROJECT` (the project root), `PYTHONPATH` (the helper directory first, then

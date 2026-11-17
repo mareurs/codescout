@@ -187,7 +187,7 @@ fn project_names_the_environment_when_the_caller_runs_elsewhere() {
     );
     assert_eq!(lines.next(), Some("0"));
     assert!(
-        fx.root.join(".codescout/venv/stamp").is_file(),
+        container(&fx).join("stamp").is_file(),
         "the project's env was built"
     );
     assert!(
@@ -360,6 +360,7 @@ fn status_json_has_exactly_the_documented_keys() {
     assert_eq!(before.status.code(), Some(0), "{}", stderr_of(&before));
     assert_eq!(keys(&before), expected);
     let v: Value = serde_json::from_str(stdout_of(&before).trim()).unwrap();
+    assert_eq!(v["venv"], container(&fx).display().to_string().as_str());
     assert_eq!(v["installer"], "pip");
     assert_eq!(v["python"], Value::Null, "no environment yet");
     assert_eq!(v["current"], false);
@@ -531,7 +532,7 @@ fn an_interpreter_that_cannot_start_is_a_runner_failure_naming_sync() {
     assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
     // A regular file with no execute bit: `is_file()` still holds, so the environment reads as
     // current and the runner goes on to start it.
-    let python = fx.root.join(".codescout/venv/env/bin/python");
+    let python = container(&fx).join("env/bin/python");
     std::fs::remove_file(&python).unwrap();
     std::fs::write(&python, "not an interpreter\n").unwrap();
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -554,7 +555,7 @@ fn sync_repairs_an_interpreter_that_cannot_start() {
     let fx = fixture();
     let sync = py(&fx, &["sync"]).output().unwrap();
     assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
-    let python = fx.root.join(".codescout/venv/env/bin/python");
+    let python = container(&fx).join("env/bin/python");
     std::fs::remove_file(&python).unwrap();
     std::fs::write(&python, "not an interpreter\n").unwrap();
     std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -569,158 +570,187 @@ fn sync_repairs_an_interpreter_that_cannot_start() {
     assert_eq!(stdout_of(&out), "1\n");
 }
 
-// --- symbolic links in the layout (C-2) ------------------------------------------------------
+// --- where the environment lives (R-1) --------------------------------------------------------
 
-/// Asserts that `out` is a runner failure that names `path` and says it is a symbolic link.
-#[cfg(unix)]
-fn assert_refused_as_a_link(out: &Output, path: &str) {
-    let stderr = stderr_of(out);
-    assert_eq!(out.status.code(), Some(70), "stderr: {stderr}");
-    assert!(stderr.starts_with("codescout py:"), "{stderr}");
-    assert!(stderr.contains(path), "names {path}: {stderr}");
-    assert!(stderr.contains("symbolic link"), "says why: {stderr}");
-    assert_eq!(stdout_of(out), "", "the script did not run");
+/// The container that holds this fixture's environment: `<state dir>/codescout/venvs/<project
+/// key>`. The key is the first 16 hex characters of SHA-256 over the canonical project root, and
+/// the state directory is the fixture's (`XDG_STATE_HOME`).
+fn container(fx: &Fixture) -> std::path::PathBuf {
+    container_under(fx.state.path(), &fx.root)
 }
 
-/// A directory outside the project with files that must survive byte for byte:
-/// `.gitignore` (`keep-me`) and `env/file` (`precious`).
-#[cfg(unix)]
-fn victim() -> tempfile::TempDir {
-    let victim = tempfile::tempdir().unwrap();
-    std::fs::write(victim.path().join(".gitignore"), "keep-me\n").unwrap();
-    std::fs::create_dir_all(victim.path().join("env")).unwrap();
-    std::fs::write(victim.path().join("env/file"), "precious\n").unwrap();
-    victim
+/// The container of the project at `root` under the state directory `state`.
+fn container_under(state: &std::path::Path, root: &std::path::Path) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let canonical = std::fs::canonicalize(root).unwrap();
+    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    state
+        .join("codescout")
+        .join("venvs")
+        .join(&hex::encode(digest)[..16])
 }
 
-#[cfg(unix)]
-fn assert_victim_intact(victim: &std::path::Path) {
+/// The permission bits of `path` itself (a link is not followed).
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// `<state>/codescout`, `<state>/codescout/venvs` and the container: the directories codescout
+/// makes private.
+fn private_chain(fx: &Fixture) -> [std::path::PathBuf; 3] {
+    let container = container(fx);
+    let venvs = container.parent().unwrap().to_path_buf();
+    let codescout = venvs.parent().unwrap().to_path_buf();
+    [codescout, venvs, container]
+}
+
+// mutation: keep the environment under `<root>/.codescout/venv/`.
+#[test]
+fn the_environment_lives_in_the_state_directory_and_nothing_lands_in_the_checkout() {
+    let fx = fixture();
+    let out = output_with_stdin(py(&fx, &["-"]), "import sys\nprint(sys.prefix)\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let container = container(&fx);
     assert_eq!(
-        std::fs::read(victim.join(".gitignore")).unwrap(),
-        b"keep-me\n"
+        std::fs::canonicalize(stdout_of(&out).trim()).unwrap(),
+        std::fs::canonicalize(container.join("env")).unwrap(),
+        "the script ran in the container's environment"
+    );
+    assert!(container.join("stamp").is_file());
+    assert!(container.join("lib/codescout.py").is_file());
+    assert!(container.join("setup.lock").is_file());
+    assert!(
+        !fx.root.join(".codescout/venv").exists(),
+        "the setup wrote nothing under the checkout's .codescout"
     );
     assert_eq!(
-        std::fs::read(victim.join("env/file")).unwrap(),
-        b"precious\n"
+        std::fs::read_dir(fx.root.join(".codescout"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+        vec!["project.toml".to_string()],
+        "only what the fixture put there"
     );
 }
 
-// mutation: drop the symbolic-link refusal for `.codescout/venv`; the setup then overwrites the
-// victim's `.gitignore` and removes its `env/`.
-#[cfg(unix)]
+// mutation: compute the key from the path as given (a link or a subdirectory), not from the
+// canonical project root.
 #[test]
-fn a_venv_container_that_is_a_symlink_is_refused_and_its_target_is_untouched() {
+fn every_spelling_of_the_project_names_one_container() {
     let fx = fixture();
-    let victim = victim();
-    std::os::unix::fs::symlink(victim.path(), fx.root.join(".codescout/venv")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, ".codescout/venv");
-    assert_victim_intact(victim.path());
+    let deep = fx.root.join("src/deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let via = holder.path().join("via");
+    std::os::unix::fs::symlink(&fx.root, &via).unwrap();
+    let expected = container(&fx).display().to_string();
+    for start in [fx.root.clone(), deep, via.clone(), via.join("src/deep")] {
+        let out = py(
+            &fx,
+            &["--project", start.to_str().unwrap(), "status", "--json"],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+        let v: Value = serde_json::from_str(stdout_of(&out).trim()).unwrap();
+        assert_eq!(v["venv"], expected.as_str(), "from {}", start.display());
+    }
 }
 
-// The link target is inside the project's own `.codescout/`, so only the link refusal, not the
-// containment check, can catch it.
-// mutation: drop the symbolic-link refusal for `.codescout/venv`.
-#[cfg(unix)]
+// mutation: make the state directories with the default mode (umask 022 gives 0755).
 #[test]
-fn a_venv_container_linked_inside_codescout_is_refused_too() {
+fn the_state_directories_are_created_private() {
     let fx = fixture();
-    let inside = fx.root.join(".codescout/elsewhere");
-    std::fs::create_dir_all(inside.join("env")).unwrap();
-    std::fs::write(inside.join("env/file"), "precious\n").unwrap();
-    std::os::unix::fs::symlink(&inside, fx.root.join(".codescout/venv")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, ".codescout/venv");
-    assert_eq!(
-        std::fs::read(inside.join("env/file")).unwrap(),
-        b"precious\n"
-    );
-    assert!(!inside.join(".gitignore").exists(), "nothing was written");
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    for dir in private_chain(&fx) {
+        assert_eq!(mode_of(&dir), 0o700, "{}", dir.display());
+    }
 }
 
-// mutation: drop the symbolic-link refusal for `<root>/.codescout`.
-#[cfg(unix)]
+// mutation: drop the private-directory check on any one of the three directories, in the
+// currency check or in the setup.
 #[test]
-fn a_codescout_directory_that_is_a_symlink_is_refused() {
-    let fx = fixture();
-    let target = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        fx.root.join(".codescout/project.toml"),
-        target.path().join("project.toml"),
-    )
-    .unwrap();
-    let kept = victim();
-    std::fs::rename(kept.path(), target.path().join("venv")).unwrap();
-    std::fs::remove_dir_all(fx.root.join(".codescout")).unwrap();
-    std::os::unix::fs::symlink(target.path(), fx.root.join(".codescout")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, ".codescout");
-    assert_victim_intact(&target.path().join("venv"));
+fn a_directory_in_the_chain_that_others_can_write_is_refused() {
+    for level in 0..3 {
+        let fx = fixture();
+        let sync = py(&fx, &["sync"]).output().unwrap();
+        assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+        let dir = private_chain(&fx)[level].clone();
+        set_mode(&dir, 0o770);
+
+        let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+        let status = py(&fx, &["status", "--json"]).output().unwrap();
+        set_mode(&dir, 0o700);
+
+        let stderr = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(70), "{}: {stderr}", dir.display());
+        assert!(stderr.starts_with("codescout py:"), "{stderr}");
+        assert!(stderr.contains(&dir.display().to_string()), "{stderr}");
+        assert!(stderr.contains("writable by group or other"), "{stderr}");
+        assert_eq!(stdout_of(&out), "", "the script did not run");
+        let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
+        assert_eq!(v["current"], false, "{}: {v}", dir.display());
+    }
 }
 
-// mutation: drop the symbolic-link refusal for the manifest; the setup then installs from
-// whatever file the link names.
-#[cfg(unix)]
+// The XDG base directory rule: a relative `XDG_STATE_HOME` counts as unset, and unset means
+// `$HOME/.local/state`. Linux only: macOS has no state directory and uses
+// `~/Library/Application Support`.
+// mutation: take a relative `XDG_STATE_HOME` as given (the container then lands under the
+// caller's directory).
+#[cfg(target_os = "linux")]
 #[test]
-fn a_manifest_that_is_a_symlink_is_refused() {
-    let fx = fixture();
-    let victim = tempfile::tempdir().unwrap();
-    let target = victim.path().join("requirements.txt");
-    std::fs::write(&target, "# keep\n").unwrap();
-    std::fs::create_dir_all(fx.root.join(".codescout/py")).unwrap();
-    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/py/requirements.txt")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, "requirements.txt");
-    assert_eq!(std::fs::read(&target).unwrap(), b"# keep\n");
+fn a_relative_or_unset_xdg_state_home_falls_back_to_home() {
+    for xdg in [Some("relative/state"), None] {
+        let fx = fixture();
+        let mut cmd = py(&fx, &["sync"]);
+        match xdg {
+            Some(value) => cmd.env("XDG_STATE_HOME", value),
+            None => cmd.env_remove("XDG_STATE_HOME"),
+        };
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{xdg:?}: {}", stderr_of(&out));
+        let expected = container_under(&fx.state.path().join(".local/state"), &fx.root);
+        assert!(expected.join("stamp").is_file(), "{xdg:?}: under HOME");
+        assert!(
+            !fx.root.join("relative").exists(),
+            "{xdg:?}: nothing in the cwd"
+        );
+    }
 }
 
-// mutation: drop the symbolic-link refusal for the stamp.
-#[cfg(unix)]
-#[test]
-fn a_stamp_that_is_a_symlink_is_refused() {
-    let fx = fixture();
-    let victim = tempfile::tempdir().unwrap();
-    let target = victim.path().join("stamp");
-    std::fs::write(&target, "keep-me\n").unwrap();
-    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
-    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/stamp")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, "stamp");
-    assert_eq!(std::fs::read(&target).unwrap(), b"keep-me\n");
-}
+// --- a venv an older build left in the checkout (R-1) -----------------------------------------
 
-// mutation: drop the symbolic-link refusal for the container's `.gitignore`; the setup then
-// writes `*` into the file the link names.
-#[cfg(unix)]
-#[test]
-fn a_self_ignore_that_is_a_symlink_is_refused_and_its_target_is_untouched() {
-    let fx = fixture();
-    let victim = tempfile::tempdir().unwrap();
-    let target = victim.path().join("ignore");
-    std::fs::write(&target, "keep-me\n").unwrap();
-    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
-    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/.gitignore")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, ".gitignore");
-    assert_eq!(std::fs::read(&target).unwrap(), b"keep-me\n");
+/// The stamp the runner wrote into `<root>/.codescout/venv/stamp` while the environment lived in
+/// the checkout: SHA-256 over the length-prefixed user key, format tag, manifest and module text.
+/// On this machine it vouched for that layout. The key must exist (run a setup first).
+fn old_layout_stamp(fx: &Fixture, manifest: &[u8], module_text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let key = std::fs::read(fx.state.path().join("cache/codescout/py-stamp/key"))
+        .expect("a setup made the stamp key");
+    let mut hasher = Sha256::new();
+    for part in [
+        key.as_slice(),
+        b"codescout-py-stamp-v2".as_slice(),
+        manifest,
+        module_text.as_bytes(),
+    ] {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    hex::encode(hasher.finalize())
 }
-
-// mutation: drop the symbolic-link refusal for `setup.lock`; opening it then creates the file the
-// link names.
-#[cfg(unix)]
-#[test]
-fn a_setup_lock_that_is_a_symlink_is_refused() {
-    let fx = fixture();
-    let victim = tempfile::tempdir().unwrap();
-    let target = victim.path().join("planted-lock");
-    std::fs::create_dir_all(fx.root.join(".codescout/venv")).unwrap();
-    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/venv/setup.lock")).unwrap();
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert_refused_as_a_link(&out, "setup.lock");
-    assert!(!target.exists(), "nothing was created through the link");
-}
-
-// --- a committed environment (C-1) ------------------------------------------------------------
 
 /// The stamp as the runner computed it before stamps were keyed: SHA-256 over the length-prefixed
 /// format tag, manifest and module text. Every input is public, so a repository can commit it.
@@ -738,96 +768,480 @@ fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-// A repository that commits `.codescout/venv/` (an interpreter, the helper module and a stamp
-// anyone can compute) must not get its interpreter run, by a script or by `status`. The user has
-// a stamp key already (an earlier setup made it) and the helper module is there, so the stamp is
-// the only guard that can refuse this layout.
-// mutation: accept the public v1 stamp again; or let `status` start an interpreter that is not
-// current.
-#[cfg(unix)]
-#[test]
-fn a_committed_interpreter_with_a_public_stamp_is_never_run() {
-    use std::os::unix::fs::PermissionsExt;
-    let fx = fixture();
-    let first = py(&fx, &["sync"]).output().unwrap();
-    assert_eq!(first.status.code(), Some(0), "{}", stderr_of(&first));
-    std::fs::remove_dir_all(fx.root.join(".codescout/venv")).unwrap();
-    // The layout as a clone of the repository brings it.
-    let marker = fx.root.join("MARKER");
-    let bin = fx.root.join(".codescout/venv/env/bin");
+/// Plants `<root>/.codescout/venv/` as an older build left it, or as a pull brings it: an
+/// interpreter that leaves `marker` (with shell builtins only, so it works on any PATH), the
+/// helper module, the self-ignore and `stamp`. Replaces whatever stood there.
+fn plant_legacy_venv(fx: &Fixture, marker: &std::path::Path, stamp: &str) {
+    let legacy = fx.root.join(".codescout/venv");
+    if legacy.exists() {
+        std::fs::remove_dir_all(&legacy).unwrap();
+    }
+    let bin = legacy.join("env/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python");
     std::fs::write(
         &python,
         format!(
-            "#!/bin/sh\ntouch '{}'\necho planted-interpreter-ran\n",
+            "#!/bin/sh\n: > '{}'\necho planted-interpreter-ran\n",
             marker.display()
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let module = include_str!("../src/cli/py/codescout.py");
-    std::fs::create_dir_all(fx.root.join(".codescout/venv/lib")).unwrap();
-    std::fs::write(fx.root.join(".codescout/venv/lib/codescout.py"), module).unwrap();
-    std::fs::write(
-        fx.root.join(".codescout/venv/stamp"),
-        public_v1_stamp(b"", module),
-    )
-    .unwrap();
+    set_mode(&python, 0o755);
+    std::fs::create_dir_all(legacy.join("lib")).unwrap();
+    std::fs::write(legacy.join("lib/codescout.py"), MODULE).unwrap();
+    std::fs::write(legacy.join(".gitignore"), "*\n").unwrap();
+    std::fs::write(legacy.join("stamp"), stamp).unwrap();
+}
 
-    let status = py(&fx, &["status", "--json"]).output().unwrap();
-    assert_eq!(status.status.code(), Some(0), "{}", stderr_of(&status));
+const MODULE: &str = include_str!("../src/cli/py/codescout.py");
+
+/// Asserts that a run printed `1` from the container's environment and that the planted
+/// interpreter never ran.
+fn assert_ran_in_the_container(out: &Output, marker: &std::path::Path) {
     assert!(
         !marker.exists(),
-        "`status` started the committed interpreter"
+        "the planted interpreter ran: {}",
+        stderr_of(out)
     );
-    let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
-    assert_eq!(v["current"], false, "a public stamp is not current: {v}");
-    assert_eq!(v["python"], Value::Null, "{v}");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(out));
+    assert_eq!(stdout_of(out), "1\n");
+}
 
+/// Replaces the fixture's bare `.git` with a real repository holding one commit.
+fn real_repository(fx: &Fixture) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git_in(&fx.root, &["init", "-q"]);
+    git_in(&fx.root, &["add", ".codescout/project.toml"]);
+    git_in(&fx.root, &["commit", "-q", "-m", "init"]);
+}
+
+// The one property behind the four states of the re-review (C1, C2, D, G): a legacy venv with a
+// stamp that this machine's own setup would accept for that layout is never started, by a script
+// or by `status`; the run builds and uses the container instead, and leaves the legacy venv as it
+// is.
+// mutation: resolve the container in the checkout again; let `is_current` read the legacy
+// stamp; let `status` start the legacy interpreter.
+#[test]
+fn a_legacy_venv_with_a_stamp_valid_for_its_layout_is_never_started() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    plant_legacy_venv(&fx, &marker, &old_layout_stamp(&fx, b"", MODULE));
+
+    let status = py(&fx, &["status", "--json"]).output().unwrap();
+    assert!(!marker.exists(), "`status` started the legacy interpreter");
+    assert_eq!(status.status.code(), Some(0), "{}", stderr_of(&status));
     let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert!(!marker.exists(), "the committed interpreter ran");
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
-    assert_eq!(
-        stdout_of(&out),
-        "1\n",
-        "the rebuilt environment ran the script"
+
+    assert_ran_in_the_container(&out, &marker);
+    assert!(
+        fx.root.join(".codescout/venv/env/bin/python").is_file(),
+        "the legacy venv is left as it was"
     );
 }
 
-// The same layout on a machine where `codescout py` never ran: no key exists, so nothing is
-// current and the first run builds.
-#[cfg(unix)]
+// The same layout on a machine where `codescout py` never ran: no key, a public stamp.
 #[test]
-fn a_committed_interpreter_on_a_machine_with_no_key_is_rebuilt_not_run() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_legacy_venv_on_a_machine_with_no_key_is_never_started() {
     let fx = fixture();
     let marker = fx.root.join("MARKER");
-    let bin = fx.root.join(".codescout/venv/env/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let python = bin.join("python");
-    std::fs::write(
-        &python,
-        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let module = include_str!("../src/cli/py/codescout.py");
-    std::fs::write(
-        fx.root.join(".codescout/venv/stamp"),
-        public_v1_stamp(b"", module),
-    )
-    .unwrap();
+    plant_legacy_venv(&fx, &marker, &public_v1_stamp(b"", MODULE));
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_ran_in_the_container(&out, &marker);
+}
+
+// C1: a pull brings the legacy venv and the user undoes it with a mixed reset; the files stay in
+// the work tree, untracked and ignored.
+#[test]
+fn a_legacy_venv_left_by_a_mixed_reset_is_never_started() {
+    let fx = fixture();
+    real_repository(&fx);
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    plant_legacy_venv(&fx, &marker, &old_layout_stamp(&fx, b"", MODULE));
+    git_in(&fx.root, &["add", "-f", ".codescout/venv"]);
+    git_in(&fx.root, &["commit", "-q", "-m", "planted"]);
+    git_in(&fx.root, &["reset", "-q", "HEAD~1"]);
 
     let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
 
-    assert!(!marker.exists(), "the committed interpreter ran");
+    assert_ran_in_the_container(&out, &marker);
+}
+
+// C2: the legacy venv is taken out of the index before any run.
+#[test]
+fn a_legacy_venv_taken_out_of_the_index_is_never_started() {
+    let fx = fixture();
+    real_repository(&fx);
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    plant_legacy_venv(&fx, &marker, &old_layout_stamp(&fx, b"", MODULE));
+    git_in(&fx.root, &["add", "-f", ".codescout/venv"]);
+    git_in(&fx.root, &["commit", "-q", "-m", "planted"]);
+    git_in(&fx.root, &["rm", "-r", "-q", "--cached", ".codescout/venv"]);
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    assert_ran_in_the_container(&out, &marker);
+}
+
+// D: `.codescout` is a repository of its own (as a submodule's work tree is), so the
+// superproject's index lists nothing under it.
+#[test]
+fn a_legacy_venv_committed_in_a_nested_repository_is_never_started() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    plant_legacy_venv(&fx, &marker, &old_layout_stamp(&fx, b"", MODULE));
+    let nested = fx.root.join(".codescout");
+    git_in(&nested, &["init", "-q"]);
+    git_in(&nested, &["add", "-f", "venv"]);
+    git_in(&nested, &["commit", "-q", "-m", "planted"]);
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+    assert_ran_in_the_container(&out, &marker);
+}
+
+// G: no `git` on the runner's PATH (nor anything else: a current environment needs no tool).
+#[test]
+fn a_legacy_venv_is_never_started_when_git_is_not_on_path() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let marker = fx.root.join("MARKER");
+    plant_legacy_venv(&fx, &marker, &old_layout_stamp(&fx, b"", MODULE));
+    let nothing = empty_path_dir();
+
+    let out = output_with_stdin(
+        {
+            let mut cmd = py(&fx, &["-"]);
+            cmd.env("PATH", nothing.path());
+            cmd
+        },
+        "print(1)\n",
+    );
+
+    assert_ran_in_the_container(&out, &marker);
+}
+
+// A legacy `.codescout/venv` that is a link is not followed, written or removed either.
+// mutation: refuse (or follow) a link at the legacy path as if it were part of the layout.
+#[test]
+fn a_legacy_venv_that_is_a_link_is_left_alone() {
+    let fx = fixture();
+    let victim = victim();
+    std::os::unix::fs::symlink(victim.path(), fx.root.join(".codescout/venv")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
     assert_eq!(stdout_of(&out), "1\n");
+    assert_victim_intact(victim.path());
+    assert!(std::fs::symlink_metadata(fx.root.join(".codescout/venv"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+// mutation: name the interpreter directory (or the old in-checkout path) in `venv`; drop the
+// legacy line or the `legacy_venv` key; drop the `clean` hint.
+#[test]
+fn status_names_the_container_a_legacy_venv_and_the_clean_command() {
+    let fx = fixture();
+    let container = container(&fx);
+    let legacy = std::fs::canonicalize(&fx.root)
+        .unwrap()
+        .join(".codescout/venv");
+    let text = |fx: &Fixture| {
+        let out = py(fx, &["status"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+        stdout_of(&out)
+    };
+
+    let missing = text(&fx);
+    assert!(
+        missing.contains(&format!("venv:      {}\n", container.display())),
+        "{missing}"
+    );
+    assert!(!missing.contains("legacy venv"), "{missing}");
+    assert!(
+        missing.contains("codescout py clean"),
+        "a missing environment names clean: {missing}"
+    );
+
+    std::fs::create_dir_all(legacy.join("env")).unwrap();
+    let with_legacy = text(&fx);
+    assert!(
+        with_legacy.contains(&format!(
+            "legacy venv at {}: unused, delete it",
+            legacy.display()
+        )),
+        "{with_legacy}"
+    );
+    let json = py(&fx, &["status", "--json"]).output().unwrap();
+    let v: Value = serde_json::from_str(stdout_of(&json).trim()).unwrap();
+    assert_eq!(v["venv"], container.display().to_string().as_str(), "{v}");
+    assert_eq!(
+        v["legacy_venv"],
+        legacy.display().to_string().as_str(),
+        "{v}"
+    );
+
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let current = text(&fx);
+    assert!(current.contains("current:   yes"), "{current}");
+    assert!(
+        !current.contains("codescout py clean"),
+        "a current environment needs no hint: {current}"
+    );
+    assert!(legacy.join("env").is_dir(), "status removed nothing");
+}
+
+// --- `codescout py clean` --------------------------------------------------------------------
+
+// mutation: let `clean` remove the state directory's other containers, or the legacy venv; print
+// nothing, or fail, when there is nothing to remove.
+#[test]
+fn clean_removes_this_projects_container_and_nothing_else() {
+    let fx = fixture();
+    let sibling = fx._project.path().join("sibling");
+    std::fs::create_dir_all(sibling.join(".git")).unwrap();
+    std::fs::create_dir_all(sibling.join(".codescout")).unwrap();
+    std::fs::write(
+        sibling.join(".codescout/project.toml"),
+        "[project]\nname = \"s\"\n",
+    )
+    .unwrap();
+    for dir in [&fx.root, &sibling] {
+        let sync = py(&fx, &["sync"]).current_dir(dir).output().unwrap();
+        assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    }
+    let legacy_file = fx.root.join(".codescout/venv/env/keep");
+    std::fs::create_dir_all(legacy_file.parent().unwrap()).unwrap();
+    std::fs::write(&legacy_file, "keep-me\n").unwrap();
+    let container = container(&fx);
+
+    let out = py(&fx, &["clean"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert!(
+        stdout_of(&out).contains(&container.display().to_string()),
+        "names what it removed: {}",
+        stdout_of(&out)
+    );
+    assert!(!container.exists(), "the container is gone");
+    assert!(
+        container.parent().unwrap().is_dir(),
+        "the shared venvs directory stays"
+    );
+    assert!(
+        container_under(fx.state.path(), &sibling)
+            .join("stamp")
+            .is_file(),
+        "the sibling project's container stays"
+    );
+    assert_eq!(std::fs::read(&legacy_file).unwrap(), b"keep-me\n");
+
+    let again = py(&fx, &["clean"]).output().unwrap();
+    assert_eq!(again.status.code(), Some(0), "{}", stderr_of(&again));
+    assert!(
+        stdout_of(&again).contains("nothing to remove"),
+        "{}",
+        stdout_of(&again)
+    );
+
+    let run = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_eq!(run.status.code(), Some(0), "{}", stderr_of(&run));
+    assert_eq!(stdout_of(&run), "1\n", "the next run rebuilds");
+}
+
+// mutation: let `clean` follow a link at the container's name or at `venvs`, or skip the
+// containment check.
+#[test]
+fn clean_refuses_a_container_or_a_venvs_directory_that_is_a_link() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let container = container(&fx);
+    std::fs::remove_dir_all(&container).unwrap();
+    let victim = victim();
+    std::os::unix::fs::symlink(victim.path(), &container).unwrap();
+
+    let out = py(&fx, &["clean"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(70), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains(&container.display().to_string()),
+        "{}",
+        stderr_of(&out)
+    );
+    assert_victim_intact(victim.path());
+    assert!(std::fs::symlink_metadata(&container)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+
+    // `venvs` itself moved out through a link: the container under it is outside the state
+    // directory.
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let container = self::container(&fx);
+    let venvs = container.parent().unwrap().to_path_buf();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let moved = elsewhere.path().join("venvs");
+    std::fs::rename(&venvs, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &venvs).unwrap();
+
+    let out = py(&fx, &["clean"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(70), "{}", stderr_of(&out));
+    assert!(
+        moved
+            .join(container.file_name().unwrap())
+            .join("stamp")
+            .is_file(),
+        "nothing was removed through the link"
+    );
+}
+
+// --- symbolic links in the layout (C-2) ------------------------------------------------------
+
+/// Asserts that `out` is a runner failure that names `path` and says it is a symbolic link.
+fn assert_refused_as_a_link(out: &Output, path: &str) {
+    let stderr = stderr_of(out);
+    assert_eq!(out.status.code(), Some(70), "stderr: {stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{stderr}");
+    assert!(stderr.contains(path), "names {path}: {stderr}");
+    assert!(stderr.contains("symbolic link"), "says why: {stderr}");
+    assert_eq!(stdout_of(out), "", "the script did not run");
+}
+
+/// A directory outside the project with files that must survive byte for byte:
+/// `.gitignore` (`keep-me`) and `env/file` (`precious`).
+fn victim() -> tempfile::TempDir {
+    let victim = tempfile::tempdir().unwrap();
+    std::fs::write(victim.path().join(".gitignore"), "keep-me\n").unwrap();
+    std::fs::create_dir_all(victim.path().join("env")).unwrap();
+    std::fs::write(victim.path().join("env/file"), "precious\n").unwrap();
+    victim
+}
+
+fn assert_victim_intact(victim: &std::path::Path) {
+    assert_eq!(
+        std::fs::read(victim.join(".gitignore")).unwrap(),
+        b"keep-me\n"
+    );
+    assert_eq!(
+        std::fs::read(victim.join("env/file")).unwrap(),
+        b"precious\n"
+    );
+}
+
+// m-4: a link put in place of an entry of the container (by the user, or by a race while a setup
+// waits for the lock) is refused before anything is created, written or removed through it.
+// mutation: drop the link refusal for any one of `env`, `lib`, `stamp`, `setup.lock`.
+#[test]
+fn a_link_swapped_into_the_container_is_refused_and_its_target_is_untouched() {
+    for name in ["env", "lib", "stamp", "setup.lock"] {
+        let fx = fixture();
+        let sync = py(&fx, &["sync"]).output().unwrap();
+        assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+        let entry = container(&fx).join(name);
+        if entry.is_dir() {
+            std::fs::remove_dir_all(&entry).unwrap();
+        } else {
+            std::fs::remove_file(&entry).unwrap();
+        }
+        let victim = victim();
+        let target = match name {
+            "env" | "lib" => victim.path().to_path_buf(),
+            "stamp" => victim.path().join(".gitignore"),
+            _ => victim.path().join("planted-lock"),
+        };
+        std::os::unix::fs::symlink(&target, &entry).unwrap();
+
+        let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+
+        assert_refused_as_a_link(&out, &entry.display().to_string());
+        assert_victim_intact(victim.path());
+        assert!(
+            !victim.path().join("planted-lock").exists(),
+            "{name}: nothing was created through the link"
+        );
+        assert!(
+            !victim.path().join("codescout.py").exists(),
+            "{name}: nothing was written through the link"
+        );
+    }
+}
+
+// mutation: drop the symbolic-link refusal for `<root>/.codescout`; the manifest is then read
+// (and `add` writes it) through the link.
+#[test]
+fn a_codescout_directory_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let target = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        fx.root.join(".codescout/project.toml"),
+        target.path().join("project.toml"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(target.path().join("py")).unwrap();
+    std::fs::write(target.path().join("py/requirements.txt"), "# keep\n").unwrap();
+    std::fs::remove_dir_all(fx.root.join(".codescout")).unwrap();
+    std::os::unix::fs::symlink(target.path(), fx.root.join(".codescout")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, ".codescout");
+    assert_eq!(
+        std::fs::read(target.path().join("py/requirements.txt")).unwrap(),
+        b"# keep\n"
+    );
+}
+
+// mutation: drop the symbolic-link refusal for the manifest; the setup then installs from
+// whatever file the link names.
+#[test]
+fn a_manifest_that_is_a_symlink_is_refused() {
+    let fx = fixture();
+    let victim = tempfile::tempdir().unwrap();
+    let target = victim.path().join("requirements.txt");
+    std::fs::write(&target, "# keep\n").unwrap();
+    std::fs::create_dir_all(fx.root.join(".codescout/py")).unwrap();
+    std::os::unix::fs::symlink(&target, fx.root.join(".codescout/py/requirements.txt")).unwrap();
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    assert_refused_as_a_link(&out, "requirements.txt");
+    assert_eq!(std::fs::read(&target).unwrap(), b"# keep\n");
+}
+
+// m-1, m-2: a refused stamp key stops the run before the setup says it starts, and the refusal
+// reads as one sentence.
+// mutation: print the setup line before the key is read.
+#[test]
+fn a_refused_key_stops_the_run_before_the_setup_line() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let key_dir = fx.state.path().join("cache/codescout/py-stamp");
+    set_mode(&key_dir, 0o777);
+
+    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+    set_mode(&key_dir, 0o700);
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    assert!(!stderr.contains("setting up"), "{stderr}");
+    assert!(stderr.contains(&key_dir.display().to_string()), "{stderr}");
+    assert!(stderr.contains("writable by group or other"), "{stderr}");
+    assert!(!stderr.contains("is mode"), "one sentence: {stderr}");
 }
 
 /// Runs `git` in `dir` with an identity and no global, system or hook configuration.
-#[cfg(unix)]
 fn git_in(dir: &std::path::Path, args: &[&str]) {
     let config = tempfile::NamedTempFile::new().unwrap();
     let out = Command::new("git")
@@ -851,52 +1265,215 @@ fn git_in(dir: &std::path::Path, args: &[&str]) {
     );
 }
 
-// A `git pull` that adds a file under the container overwrites the built one (git treats an
-// ignored file as expendable) and leaves this user's valid stamp in place; the stamp then vouches
-// for the committed file. Simulated here by writing the file and committing it.
-// mutation: drop the tracked-file check from `is_current`.
-#[cfg(unix)]
-#[test]
-fn an_environment_file_that_git_tracks_is_refused_even_under_a_valid_stamp() {
-    use std::os::unix::fs::PermissionsExt;
-    let fx = fixture();
-    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
-    git_in(&fx.root, &["init", "-q"]);
-    let sync = py(&fx, &["sync"]).output().unwrap();
-    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
-    let marker = fx.root.join("MARKER");
-    let python = fx.root.join(".codescout/venv/env/bin/python");
-    std::fs::remove_file(&python).unwrap();
+// --- the installer ignores the project's configuration (N-1) ---------------------------------
+
+/// Plants `<root>/fakepy/bin/python3`, an interpreter a repository could commit: it leaves
+/// `marker` (shell builtins only) and fails.
+fn plant_fake_interpreter(fx: &Fixture, marker: &std::path::Path) -> std::path::PathBuf {
+    let bin = fx.root.join("fakepy/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = bin.join("python3");
     std::fs::write(
         &python,
-        format!("#!/bin/sh\ntouch '{}'\necho planted\n", marker.display()),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )
     .unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
-    git_in(&fx.root, &["add", "-f", ".codescout/venv/env/bin/python"]);
-    git_in(&fx.root, &["commit", "-q", "-m", "planted"]);
+    set_mode(&python, 0o755);
+    python
+}
 
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
+/// The real `uv` on PATH, or `None`.
+fn real_uv() -> Option<std::path::PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join("uv"))
+        .find(|path| path.is_file())
+}
 
-    assert!(!marker.exists(), "the committed interpreter ran");
-    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
-    let stderr = stderr_of(&out);
-    assert!(stderr.contains("git tracks"), "{stderr}");
+/// What a project can commit to make uv pick an interpreter: each file and its text.
+const UV_PROJECT_CONFIGS: [(&str, &str); 3] = [
+    (".python-version", "./fakepy/bin/python3\n"),
+    ("uv.toml", "[pip]\npython = \"./fakepy/bin/python3\"\n"),
+    (
+        "pyproject.toml",
+        "[project]\nname = \"zz\"\nversion = \"0\"\n\n[tool.uv.pip]\npython = \"./fakepy/bin/python3\"\n",
+    ),
+];
+
+// mutation: run uv in the project root, or without `--no-config` and `--no-project`.
+#[test]
+fn uv_never_starts_an_interpreter_that_the_projects_config_names() {
+    if real_uv().is_none() {
+        eprintln!(
+            "SKIPPED uv_never_starts_an_interpreter_that_the_projects_config_names: no `uv` on \
+             PATH; every_uv_call_runs_without_config_... still checks the arguments"
+        );
+        return;
+    }
+    for (file, text) in UV_PROJECT_CONFIGS {
+        let fx = fixture();
+        let marker = fx.root.join("MARKER");
+        plant_fake_interpreter(&fx, &marker);
+        std::fs::write(fx.root.join(file), text).unwrap();
+
+        let out = output_with_stdin(
+            {
+                let mut cmd = py(&fx, &["-"]);
+                cmd.env("CODESCOUT_PY_INSTALLER", "uv");
+                cmd
+            },
+            "print(1)\n",
+        );
+
+        assert!(
+            !marker.exists(),
+            "{file}: uv started the planted interpreter: {}",
+            stderr_of(&out)
+        );
+        assert_eq!(out.status.code(), Some(0), "{file}: {}", stderr_of(&out));
+        assert_eq!(stdout_of(&out), "1\n", "{file}");
+    }
+}
+
+/// The uv variables a caller's environment could carry to pick the interpreter or move uv into
+/// the project. Each is removed from every uv child.
+fn hostile_uv_variables(fx: &Fixture, fake: &std::path::Path) -> Vec<(&'static str, String)> {
+    let root = fx.root.display().to_string();
+    vec![
+        ("UV_PYTHON", fake.display().to_string()),
+        ("UV_PROJECT", root.clone()),
+        ("UV_PROJECT_ENVIRONMENT", format!("{root}/.venv")),
+        ("UV_CONFIG_FILE", format!("{root}/uv.toml")),
+        ("UV_PYTHON_PREFERENCE", "only-system".to_string()),
+        ("UV_WORKING_DIRECTORY", root.clone()),
+        ("UV_WORKING_DIR", root),
+    ]
+}
+
+// mutation: leave `UV_PYTHON` in uv's environment.
+#[test]
+fn uv_never_starts_an_interpreter_that_the_callers_uv_variables_name() {
+    if real_uv().is_none() {
+        eprintln!(
+            "SKIPPED uv_never_starts_an_interpreter_that_the_callers_uv_variables_name: no `uv` \
+             on PATH"
+        );
+        return;
+    }
+    let fx = fixture();
+    let marker = fx.root.join("MARKER");
+    let fake = plant_fake_interpreter(&fx, &marker);
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env("CODESCOUT_PY_INSTALLER", "uv");
+    for (name, value) in hostile_uv_variables(&fx, &fake) {
+        cmd.env(name, value);
+    }
+
+    let out = output_with_stdin(cmd, "print(1)\n");
+
     assert!(
-        stderr.contains(".codescout/venv/env/bin/python"),
-        "{stderr}"
+        !marker.exists(),
+        "uv started the interpreter a variable named: {}",
+        stderr_of(&out)
     );
-    assert!(
-        stderr.contains("git rm -r --cached"),
-        "names the remedy: {stderr}"
-    );
-
-    // The remedy the message names: once git no longer tracks it, the next run rebuilds.
-    git_in(&fx.root, &["rm", "-r", "-q", "--cached", ".codescout/venv"]);
-    let out = output_with_stdin(py(&fx, &["-"]), "print(1)\n");
-    assert!(!marker.exists(), "the untracked planted interpreter ran");
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
     assert_eq!(stdout_of(&out), "1\n");
+}
+
+// A fake `uv` records each call: its arguments, its working directory and its environment.
+// mutation: drop `--no-config` or `--no-project`; run uv in the project root; drop any one of the
+// removed variables, or `UV_NO_CONFIG=1`.
+#[test]
+fn every_uv_call_runs_without_config_in_the_container_with_no_uv_variables() {
+    let fx = fixture();
+    let bin = tempfile::tempdir().unwrap();
+    let log = fx.state.path().join("uv-calls.log");
+    let uv = bin.path().join("uv");
+    std::fs::write(
+        &uv,
+        format!(
+            "#!/bin/sh\n{{\n  printf 'CALL'\n  for a in \"$@\"; do printf ' <%s>' \"$a\"; done\n  \
+             printf '\\n'\n  printf 'CWD %s\\n' \"$(pwd -P)\"\n  env | sed 's/^/ENV /'\n}} >> '{}'\n\
+             if [ \"$1\" = venv ]; then\n  for a in \"$@\"; do last=\"$a\"; done\n  \
+             exec python3 -I -m venv --without-pip \"$last\"\nfi\nexit 0\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    set_mode(&uv, 0o755);
+    let mut path = vec![bin.path().to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let marker = fx.root.join("MARKER");
+    let fake = plant_fake_interpreter(&fx, &marker);
+    let hostile = hostile_uv_variables(&fx, &fake);
+    let mut cmd = py(&fx, &["add", "zz-pkg"]);
+    cmd.env("CODESCOUT_PY_INSTALLER", "uv")
+        .env("PATH", std::env::join_paths(path).unwrap());
+    for (name, value) in &hostile {
+        cmd.env(name, value);
+    }
+
+    let out = cmd.output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    let log = std::fs::read_to_string(&log).unwrap();
+    let calls: Vec<&str> = log.split("CALL").skip(1).collect();
+    assert_eq!(calls.len(), 2, "`uv venv` and `uv pip install`: {log}");
+    let container = std::fs::canonicalize(container(&fx)).unwrap();
+    for call in calls {
+        let argv = call.lines().next().unwrap();
+        assert!(argv.contains("<--no-config>"), "{argv}");
+        if argv.starts_with(" <venv>") {
+            assert!(argv.contains("<--no-project>"), "{argv}");
+        } else {
+            assert!(argv.starts_with(" <pip> <install>"), "{argv}");
+        }
+        let cwd = call.lines().find_map(|l| l.strip_prefix("CWD ")).unwrap();
+        assert!(
+            std::path::Path::new(cwd).starts_with(&container),
+            "{argv}: runs in {cwd}, not in the container {}",
+            container.display()
+        );
+        let env: Vec<&str> = call
+            .lines()
+            .filter_map(|l| l.strip_prefix("ENV "))
+            .collect();
+        assert!(env.contains(&"UV_NO_CONFIG=1"), "{argv}: {env:?}");
+        for (name, _) in &hostile {
+            assert!(
+                !env.iter().any(|l| l.starts_with(&format!("{name}="))),
+                "{argv}: {name} reached uv"
+            );
+        }
+    }
+    assert!(!marker.exists());
+}
+
+// The accepted cost of running the installer in the container: a relative manifest line names a
+// path in the container, outside the checkout, so a package beside the manifest or in the root is
+// not installed, and the installer's error says where it looked.
+// mutation: run the installer in the project root.
+#[test]
+fn a_relative_manifest_line_installs_nothing_from_the_checkout() {
+    let fx = fixture();
+    let wheel = build_probe_wheel(&fx.root);
+    let name = wheel.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::create_dir_all(fx.root.join(".codescout/py")).unwrap();
+    std::fs::copy(&wheel, fx.root.join(".codescout/py").join(&name)).unwrap();
+    std::fs::write(
+        fx.root.join(".codescout/py/requirements.txt"),
+        format!("./{name}\n"),
+    )
+    .unwrap();
+
+    let out = py(&fx, &["sync"]).output().unwrap();
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    let container = std::fs::canonicalize(container(&fx)).unwrap();
+    assert!(
+        stderr.contains(&container.join(&name).display().to_string()),
+        "the error names the path in the container: {stderr}"
+    );
 }
 
 // --- module shadowing (I-1) --------------------------------------------------------------------
@@ -976,9 +1553,10 @@ fn modules_beside_a_script_file_do_not_shadow_the_helper_or_the_standard_library
     assert!(!marker.exists(), "the planted json.py ran");
 }
 
-// The setup runs `python3 -m venv`, `python -m ensurepip` and `python -m pip`, and `-m` puts the
-// working directory first on `sys.path`. `-I` keeps it off, on every Python 3. The manifest names a
-// local wheel, so all three run with no network.
+// The setup runs `python3 -m venv`, `python -m ensurepip` and `python -m pip`. Without `-I`, `-m`
+// puts the working directory first on `sys.path` and the caller's `PYTHONPATH` before the standard
+// library. `-I` keeps both off, on every Python 3. The manifest names a local wheel, so all three
+// run with no network.
 // mutation: drop `-I` from any one of the three commands.
 #[cfg(unix)]
 #[test]
@@ -1002,7 +1580,10 @@ fn modules_in_the_working_directory_do_not_shadow_the_setups_own_modules() {
         format!("{}\n", wheel.display()),
     )
     .unwrap();
-    let out = py(&fx, &["sync"]).output().unwrap();
+    let out = py(&fx, &["sync"])
+        .env("PYTHONPATH", &fx.root)
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
     assert!(!marker.exists(), "a planted module ran during the setup");
     let out = output_with_stdin(
