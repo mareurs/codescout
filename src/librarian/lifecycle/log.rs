@@ -3,9 +3,10 @@
 //! Pure string logic. A line reads `<date> <event> <actor>`, where the event is
 //! `<status> created`, `<from> -> <to>` or `<status> confirmed`. [`LogItem::parse`] is the
 //! inverse of [`LogItem::render`]: it returns an item only when rendering it gives the same
-//! text back.
+//! text back. A status holds no `->` and no leading or trailing whitespace, so ` -> ` is
+//! always the change marker and `render` is injective.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 
 use super::entry::parse_date;
 
@@ -32,19 +33,22 @@ const ARROW: &str = " -> ";
 const CREATED: &str = " created";
 const CONFIRMED: &str = " confirmed";
 
-/// A status the grammar can carry: non-empty, no arrow, no trailing event word.
+/// A status the grammar can carry: non-empty, no `->` anywhere, and no leading or trailing
+/// whitespace. With those three rules a line has exactly one reading: ` -> ` marks a change,
+/// and a status never holds the arrow, so no status can pose as an event word or a separator.
 fn carryable(status: &str) -> bool {
-    !status.is_empty()
-        && !status.contains(ARROW)
-        && !status.ends_with(CREATED)
-        && !status.ends_with(CONFIRMED)
+    !status.is_empty() && !status.contains("->") && status == status.trim()
 }
 
 impl LogItem {
-    /// The one-line text form. `None` when a status is empty, holds " -> ", or ends
-    /// with " created" or " confirmed": the grammar cannot carry it.
+    /// The one-line text form. `None` when a status is empty, contains "->", or has leading
+    /// or trailing whitespace; when the actor is empty or holds whitespace; or when the
+    /// date's year is outside 0..=9999: the grammar cannot carry them.
     pub fn render(&self) -> Option<String> {
-        if self.actor.is_empty() || self.actor.contains(char::is_whitespace) {
+        if self.actor.is_empty()
+            || self.actor.contains(char::is_whitespace)
+            || !(0..=9999).contains(&self.date.year())
+        {
             return None;
         }
         let event = match &self.event {
@@ -66,19 +70,18 @@ impl LogItem {
     pub fn parse(text: &str) -> Option<LogItem> {
         let (date, rest) = text.split_once(' ')?;
         let (mid, actor) = rest.rsplit_once(' ')?;
-        let event = if let Some(status) = mid.strip_suffix(CREATED) {
-            LogEvent::Created {
-                status: status.to_string(),
-            }
-        } else if let Some(status) = mid.strip_suffix(CONFIRMED) {
-            LogEvent::Confirmed {
-                status: status.to_string(),
-            }
-        } else {
-            let (from, to) = mid.split_once(ARROW)?;
+        let event = if let Some((from, to)) = mid.split_once(ARROW) {
             LogEvent::Changed {
                 from: from.to_string(),
                 to: to.to_string(),
+            }
+        } else if let Some(status) = mid.strip_suffix(CREATED) {
+            LogEvent::Created {
+                status: status.to_string(),
+            }
+        } else {
+            LogEvent::Confirmed {
+                status: mid.strip_suffix(CONFIRMED)?.to_string(),
             }
         };
         let item = LogItem {
@@ -165,25 +168,94 @@ mod tests {
 
     #[test]
     fn a_status_the_grammar_cannot_carry_does_not_render() {
-        for status in ["", "a -> b", "x created", "x confirmed"] {
-            assert_eq!(
-                item(LogEvent::Created {
-                    status: status.into()
-                })
-                .render(),
-                None,
-                "{status:?}"
-            );
-            assert_eq!(
-                item(LogEvent::Changed {
+        for status in ["", "a -> b", "a->b", "->", " x", "x ", "x\t"] {
+            let s = || status.to_string();
+            let bad = [
+                LogEvent::Created { status: s() },
+                LogEvent::Confirmed { status: s() },
+                LogEvent::Changed {
                     from: "open".into(),
-                    to: status.into()
-                })
-                .render(),
-                None,
-                "{status:?}"
-            );
+                    to: s(),
+                },
+                LogEvent::Changed {
+                    from: s(),
+                    to: "open".into(),
+                },
+            ];
+            for event in bad {
+                assert_eq!(item(event.clone()).render(), None, "{status:?} {event:?}");
+            }
         }
+    }
+
+    #[test]
+    fn an_actor_or_a_date_the_grammar_cannot_carry_does_not_render() {
+        for actor in ["a b", ""] {
+            let it = LogItem {
+                actor: actor.into(),
+                ..item(LogEvent::Created {
+                    status: "open".into(),
+                })
+            };
+            assert_eq!(it.render(), None, "{actor:?}");
+        }
+        let it = LogItem {
+            date: NaiveDate::from_ymd_opt(10000, 1, 1).unwrap(),
+            ..item(LogEvent::Created {
+                status: "open".into(),
+            })
+        };
+        assert_eq!(it.render(), None);
+    }
+
+    #[test]
+    fn a_transition_to_a_status_named_like_an_event_word_round_trips() {
+        for (from, to) in [
+            ("open", "created"),
+            ("open", "confirmed"),
+            ("created", "confirmed"),
+        ] {
+            let it = item(LogEvent::Changed {
+                from: from.into(),
+                to: to.into(),
+            });
+            let line = it.render().unwrap();
+            assert_eq!(LogItem::parse(&line).as_ref(), Some(&it), "{line}");
+            assert_eq!(it.status_after(), to);
+        }
+    }
+
+    #[test]
+    fn render_implies_parse_over_a_status_alphabet() {
+        let alphabet = [
+            "open",
+            "created",
+            "confirmed",
+            "in review",
+            "a ->",
+            "-> b",
+            " x",
+            "x ",
+        ];
+        let mut items = Vec::new();
+        for a in alphabet {
+            items.push(item(LogEvent::Created { status: a.into() }));
+            items.push(item(LogEvent::Confirmed { status: a.into() }));
+            for b in alphabet {
+                items.push(item(LogEvent::Changed {
+                    from: a.into(),
+                    to: b.into(),
+                }));
+            }
+        }
+        let mut rendered = 0;
+        for it in items {
+            if let Some(t) = it.render() {
+                rendered += 1;
+                assert_eq!(LogItem::parse(&t).as_ref(), Some(&it), "{t:?}");
+            }
+        }
+        assert!(rendered > 0);
     }
 
     #[test]
