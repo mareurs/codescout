@@ -70,7 +70,7 @@ Failure counts, one test per process, unfixed: mine 2/300 and 2/900, original 2/
 
 ## Fix
 
-The `cfg(test)` root is `/tmp/codescout-native-provenance-test-<pid>-<process start in ns>-<ThreadId>` (`src/tools/native_provenance_fence.rs`); the start time is read once per process, so two processes never share a name and one thread keeps one root. Production code is unchanged. Mitigation outside the code: the 61588 stale directories are still in `/tmp` (the fix stops them mattering, it does not remove them).
+The `cfg(test)` root is `/tmp/codescout-native-provenance-test-<pid>-<first-use time in ns>-<ThreadId>` (`src/tools/native_provenance_fence.rs`); the first-use time (the time of the process's first `coordination_root` call, not its start) is read once per process, so two processes never share a name and one thread keeps one root. Production code is unchanged. Mitigation outside the code: the 61588 stale directories are still in `/tmp` (the fix stops them mattering, it does not remove them); they are tracked in the bug "test coordination directories in /tmp are never removed and exhaust tmpfs inodes".
 
 ## Fix provenance
 
