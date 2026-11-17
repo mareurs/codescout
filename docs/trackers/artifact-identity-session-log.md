@@ -1345,6 +1345,8 @@ The branch failed in 2 of 6 lane runs and `experiments` failed in 1 of 6, which 
 
 **Status:** open
 
+**Update 2026-11-17 (freeze cost measured):** A spike plan with the code-mention freeze switched off (research doc `9128c351f4a8bc46` § Freeze cost) shows the freeze costs 38 params entry sections, 5 manual links, 1 sidecar and 2034 citation rewrites, not 419 entries. 260 of the frozen params entries only change to `Skipped` ("entry exists; fields not in text"), which `trackers apply` drops the same way. The larger loss is independent of the freeze: the cutover never adds missing fields to an existing entry section, so 382 params entries lose fields either way (whether the text holds them in another shape is unchecked), and 121 have ids that are not tokens. Operator direction 2026-11-17: all trackers move to the new structure, so repairs of the code that names them come at the end. Note: `trackers apply` drops a source's skipped and unrecoverable facts when it deletes the source (`src/cli/trackers.rs`, `CatalogCheck`), so a repair after the migration cannot bring them back.
+
 ## F-32 — Removed four worktrees with a bare git worktree remove although RELEASE.md names scripts/worktree-remove.sh
 
 **Valid:** dated 2026-11-16

@@ -61,6 +61,33 @@ Reasons, in the tool's own words, as far as I read them:
 - "Unrecoverable" is the tool's label. I did not check any single row by hand.
 - I read the opening 175 lines, the section starts and samples of the report, not all 26,244 lines.
 
+## Freeze cost, measured 2026-11-17
+
+The operator asked whether the frozen facts are lost or already in the files. This section answers it with a second pair of runs.
+
+**Method.** A throwaway build at `76ee35810` added one env switch to `CodeRefs::frozen` (`src/librarian/cutover/code_refs.rs`). With `CS_SPIKE_NO_CODE_FREEZE` set, a file is never frozen because code names it. The dot-directory and mdBook freezes stayed on. The same binary ran `cutover plan --old-db` on the same snapshot, from the main checkout, once without the switch (base) and once with it. `HEAD` was `76ee35810` before, between and after the runs. The patch was never committed, and the worktree was removed with `scripts/worktree-remove.sh`. Reports and the patch are in `.superpowers/sdd/2026-11-16-cutover-dry-run/` (`plan-report-76ee35810-base.md`, `plan-report-76ee35810-no-code-freeze.md`, `spike-freeze-off.patch`).
+
+| Class | Base: moved / exported / skipped / unrecoverable | No code freeze | What the freeze costs |
+|---|---|---|---|
+| params entries | 0 / 0 / 122 / 419 | 38 / 0 / 382 / 121 | 38 sections |
+| params outside entries | 0 / 0 / 0 / 24 | 0 / 0 / 0 / 24 | nothing |
+| augmentation shapes | 15 / 5 / 1 / 21 | 16 / 24 / 1 / 1 | 1 sidecar written; 19 more already equal |
+| events | 0 / 0 / 7116 / 41 | 0 / 0 / 7133 / 24 | nothing (the 17 become skipped) |
+| observations | 0 / 0 / 3 / 35 | 0 / 0 / 18 / 20 | nothing (the 15 become skipped) |
+| manual links | 5 / 0 / 0 / 5 | 10 / 0 / 0 / 0 | 5 relation lines |
+| renames | 4 / 0 / 0 / 67 | 4 / 0 / 0 / 67 | nothing (renames use their own `named by code` check) |
+| citations | 2002 / 0 / 6512 / 4594 | 4036 / 0 / 6512 / 2500 | 2034 citation rewrites |
+
+**Findings.**
+
+- The freeze costs much less than 419 entries. Unfrozen, 260 of the 298 frozen-and-recoverable params entries become `Skipped` with "entry exists; fields not in text", and `trackers apply` drops a `Skipped` item the same way as an `Unrecoverable` one (`src/cli/trackers.rs`, `CatalogCheck::dropped`). Only 38 entries gain a section.
+- The cutover never adds missing fields to an entry section that already exists (`src/librarian/cutover/entries.rs:400-407`). So, with or without the freeze, 382 params entries would lose the fields the check did not find in their text. This loss does not depend on the freeze. I did not check whether those fields are in the text in another shape, such as an Index table row, which the check does not count.
+- 121 params entries stay unrecoverable as "entry id is not a token". The freeze does not cause them.
+- Events and observations gain nothing from an unfreeze: the frozen ones become "not a single-writer document" or similar `Skipped` items.
+- The real gains are 38 entry sections, 5 manual links, 1 sidecar (plus 19 shapes that are already equal), and 2034 citation rewrites. I did not check how `trackers apply` treats a citation that the cutover left in its old form.
+
+**Limits.** One pair of runs, one `HEAD`, one snapshot from 2026-11-16. The switch removes every code-mention freeze, including the real readers (`scripts/measure/judge.py:270`, `.codescout/requirements.toml:20`), so the gains above are an upper bound.
+
 ## Related
 
 Session log `abff63149e3c24e8` (F-14, F-31), E2 state doc `82be9a55b2fe0746`, the manual page `docs/manual/src/concepts/artifact-cutover.md`, open bugs `4f4b90618909a5e2` and `056847ab0ed7d3e9` (Plan D residuals).
