@@ -78,9 +78,11 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         "tags": document.tags,
         "topic": document.topic,
         "time_scope": document.time_scope,
-        // Values of the history CACHE (E4a-R15): milliseconds of `doc_history.committed_at`, the
-        // newest row and the `added` row, `null` when there is none. Status history and
-        // authorship are not read from it.
+        // `created_at` is the RECORD for an entry document (its frontmatter `created` date at
+        // 00:00:00 UTC, in milliseconds) and a CACHE value for every other document; `updated_at`
+        // is a CACHE value for all (E4a-R15). A cache value comes from `doc_history.committed_at`
+        // in milliseconds, the newest row and the `added` row, `null` when there is none. Status
+        // history and authorship are not read from the cache: they live in the entry file.
         "created_at": document.created_at_ms,
         "updated_at": document.updated_at_ms,
     });

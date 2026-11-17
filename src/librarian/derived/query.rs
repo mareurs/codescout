@@ -1,11 +1,16 @@
 //! Read-only row queries over the derived index.
 //!
-//! Nothing here writes. The times follow E4a-R15: `created_at_ms` and `updated_at_ms` are
-//! milliseconds since the epoch from `doc_history.committed_at` (seconds), `updated_at_ms` from
-//! the document's newest row (the smallest `walk_pos`) and `created_at_ms` from its `added` row.
-//! Each is `None` when there is no such row, and `created_at_ms` is `None` whenever the history is
-//! bounded (`history_meta.shallow = 1`): the `added` row at a shallow boundary is the graft commit,
-//! not a creation. A document with a row in `worktree_layer` is `uncommitted`.
+//! Nothing here writes. The times follow E4a-R15. Record: for an entry document (a row in
+//! `entry_doc`) `created_at_ms` is its frontmatter `created` date at 00:00:00 UTC in milliseconds,
+//! whatever the history says, a shallow clone included. Cache: every other `created_at_ms` and
+//! every `updated_at_ms` are milliseconds since the epoch from `doc_history.committed_at`
+//! (seconds), `updated_at_ms` from the document's newest row (the smallest `walk_pos`) and
+//! `created_at_ms` from its `added` row. A cache value is `None` when there is no such row, and the
+//! cache `created_at_ms` is `None` whenever the history is bounded (`history_meta.shallow = 1`):
+//! the `added` row at a shallow boundary is the graft commit, not a creation. Nothing reads
+//! `doc_history.author` or `doc_history.status`: authorship and status history live in the entry
+//! file, because a squash merge destroys them in git. A document with a row in `worktree_layer` is
+//! `uncommitted`.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -35,10 +40,22 @@ pub(crate) struct DocumentRow {
 
 /// The columns of a [`DocumentRow`], in field order. The `added` row is taken at the largest
 /// `walk_pos` (the oldest), so that the choice is fixed should a history hold two.
+///
+/// Both times are seconds here, and [`millis`] makes them milliseconds. `created_at` has two
+/// sources. A document with an `entry_doc` row is an entry document, and its creation is a fact its
+/// file records: the `created` date (`%Y-%m-%d`, UTC midnight), whatever the history says and in a
+/// bounded history too. The `CASE` is decided by the `entry_doc` row, not by the date's value:
+/// should `strftime` give NULL for such a row, `created_at` is NULL and does not fall through to
+/// the history, which a squash merge or a shallow clone makes wrong. Every other document takes the
+/// history rule (the `added` row, NULL in a bounded history). `updated_at` is the newest history
+/// row for every document.
 const DOCUMENT_SELECT: &str = "SELECT d.rel_path, d.\"key\", d.kind, d.status, d.title, \
      d.owners, d.tags, d.topic, d.time_scope, d.confidence, \
      EXISTS (SELECT 1 FROM worktree_layer w WHERE w.rel_path = d.rel_path), \
-     CASE WHEN EXISTS (SELECT 1 FROM history_meta WHERE shallow = 1) THEN NULL \
+     CASE WHEN EXISTS (SELECT 1 FROM entry_doc e WHERE e.rel_path = d.rel_path) \
+          THEN (SELECT CAST(strftime('%s', e.created) AS INTEGER) FROM entry_doc e \
+                WHERE e.rel_path = d.rel_path) \
+          WHEN EXISTS (SELECT 1 FROM history_meta WHERE shallow = 1) THEN NULL \
           ELSE (SELECT h.committed_at FROM doc_history h \
                 WHERE h.rel_path = d.rel_path AND h.change_kind = 'added' \
                 ORDER BY h.walk_pos DESC LIMIT 1) END, \
@@ -297,5 +314,190 @@ mod tests {
             ["contrib/c.md".to_owned(), "x/c.md".to_owned()]
         );
         assert!(skipped_with_key(&conn, "e").unwrap().is_empty());
+    }
+
+    // The tests below build a real index over a real repository: the entry date and the history
+    // times are what the build wrote, not rows a test inserted.
+
+    const T0: i64 = 1_700_000_000;
+    /// `created: 2026-03-04` at 00:00:00 UTC, in milliseconds.
+    const ENTRY_CREATED_MS: i64 = 1_772_582_400_000;
+    const ENTRY: &str = "docs/entries/e.md";
+    const PLAIN: &str = "docs/plain.md";
+
+    /// An entry document `parse_entry` accepts, `created` 2026-03-04; `rev` varies the body.
+    fn entry_text(rev: u8) -> String {
+        format!(
+            "---\nentry_kind: finding\ntitle: E\nstatus: open\nstatus_since: 2026-11-01\n\
+             created: 2026-03-04\n---\n# E {rev}\n"
+        )
+    }
+
+    fn plain_text(rev: u8) -> String {
+        format!("---\ntitle: Plain\n---\n# Plain {rev}\n")
+    }
+
+    fn sig_at(seconds: i64) -> git2::Signature<'static> {
+        git2::Signature::new("T", "t@example.invalid", &git2::Time::new(seconds, 0)).unwrap()
+    }
+
+    /// An origin with two commits, the entry document and the ordinary document in both: added at
+    /// `T0`, changed at `T0 + 100`. `HEAD` is the second.
+    fn origin_with_two_commits(dir: &std::path::Path) -> git2::Repository {
+        use crate::librarian::derived::testkit::{commit_files_at, repo_with_commit};
+
+        let first_sig = sig_at(T0);
+        let (e1, p1) = (entry_text(1), plain_text(1));
+        let origin = repo_with_commit(
+            dir,
+            &[
+                (ENTRY, 0o100644, e1.as_bytes()),
+                (PLAIN, 0o100644, p1.as_bytes()),
+            ],
+            &first_sig,
+            &first_sig,
+            "first",
+        );
+        let first = origin.head().unwrap().peel_to_commit().unwrap();
+        let second_sig = sig_at(T0 + 100);
+        let (e2, p2) = (entry_text(2), plain_text(2));
+        let second = commit_files_at(
+            &origin,
+            &[(ENTRY, e2.as_bytes()), (PLAIN, p2.as_bytes())],
+            &[&first],
+            "second",
+            &second_sig,
+            &second_sig,
+        );
+        let branch = origin
+            .find_reference("HEAD")
+            .unwrap()
+            .symbolic_target()
+            .unwrap()
+            .to_owned();
+        origin.reference(&branch, second, true, "fixture").unwrap();
+        drop(first);
+        origin
+    }
+
+    /// The full build over `repo`'s `HEAD`.
+    fn built_over(repo: &git2::Repository) -> Connection {
+        use crate::librarian::derived::build::{build_full, BuildInput};
+        use crate::librarian::derived::scan::open_commit;
+
+        let commit = open_commit(repo, "HEAD").unwrap();
+        let input =
+            BuildInput::from_commit(repo, &commit, std::path::Path::new("/fixture")).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        build_full(&mut conn, &input).unwrap();
+        conn
+    }
+
+    /// The same origin cloned with `--depth 1` and built: a bounded history.
+    fn shallow_build_of(parent: &std::path::Path, origin: &std::path::Path) -> Connection {
+        use crate::librarian::derived::testkit::git;
+
+        let clone_path = parent.join("clone");
+        let url = format!("file://{}", origin.display());
+        git(
+            parent,
+            &[
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                &url,
+                clone_path.to_str().unwrap(),
+            ],
+        );
+        let clone = git2::Repository::open(&clone_path).unwrap();
+        assert!(clone.is_shallow(), "precondition: the clone is shallow");
+        let conn = built_over(&clone);
+        let shallow: i64 = conn
+            .query_row("SELECT shallow FROM history_meta", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shallow, 1, "precondition: the history is bounded");
+        conn
+    }
+
+    fn row_of(conn: &Connection, rel: &str) -> DocumentRow {
+        document_at(conn, rel).unwrap().unwrap()
+    }
+
+    fn assert_entry_doc_row(conn: &Connection, rel: &str, created: &str) {
+        let stored: String = conn
+            .query_row(
+                "SELECT created FROM entry_doc WHERE rel_path = ?1",
+                params![rel],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, created, "precondition: the entry_doc row");
+    }
+
+    // mutation: ignore the entry date and keep the history rule; take the history value in a
+    // bounded history; give the entry date an offset or forget the factor 1000.
+    #[test]
+    fn an_entry_documents_created_at_is_its_frontmatter_date() {
+        let parent = tempfile::tempdir().unwrap();
+        let origin_path = parent.path().join("origin");
+        let origin = origin_with_two_commits(&origin_path);
+
+        // Full history: the `added` row says `T0`, and the record says 2026-03-04.
+        let full = built_over(&origin);
+        assert_entry_doc_row(&full, ENTRY, "2026-03-04");
+        assert_eq!(row_of(&full, ENTRY).created_at_ms, Some(ENTRY_CREATED_MS));
+        assert_ne!(ENTRY_CREATED_MS, T0 * 1000, "the history says another time");
+
+        // A shallow clone: the history rule gives null, the record is still there.
+        let shallow = shallow_build_of(parent.path(), &origin_path);
+        assert_entry_doc_row(&shallow, ENTRY, "2026-03-04");
+        assert_eq!(
+            row_of(&shallow, ENTRY).created_at_ms,
+            Some(ENTRY_CREATED_MS)
+        );
+    }
+
+    // mutation: apply the entry date to every document (a document with no `entry_doc` row gets
+    // NULL or the date); drop the history rule for an ordinary document.
+    #[test]
+    fn an_ordinary_documents_created_at_still_comes_from_the_added_row() {
+        let parent = tempfile::tempdir().unwrap();
+        let origin_path = parent.path().join("origin");
+        let origin = origin_with_two_commits(&origin_path);
+
+        let full = built_over(&origin);
+        let count: i64 = full
+            .query_row(
+                "SELECT COUNT(*) FROM entry_doc WHERE rel_path = ?1",
+                params![PLAIN],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0, "precondition: an ordinary document");
+        assert_eq!(row_of(&full, PLAIN).created_at_ms, Some(T0 * 1000));
+
+        // In a bounded history it stays the history rule's null.
+        let shallow = shallow_build_of(parent.path(), &origin_path);
+        assert_eq!(row_of(&shallow, PLAIN).created_at_ms, None);
+    }
+
+    // mutation: take `updated_at` from the entry date, or from the `added` row, for an entry
+    // document.
+    #[test]
+    fn updated_at_is_still_the_newest_history_row_for_an_entry_document() {
+        let parent = tempfile::tempdir().unwrap();
+        let origin_path = parent.path().join("origin");
+        let origin = origin_with_two_commits(&origin_path);
+
+        let full = built_over(&origin);
+        assert_eq!(row_of(&full, ENTRY).updated_at_ms, Some((T0 + 100) * 1000));
+
+        // The bounded history's newest row is the clone's one commit, which is the second.
+        let shallow = shallow_build_of(parent.path(), &origin_path);
+        assert_eq!(
+            row_of(&shallow, ENTRY).updated_at_ms,
+            Some((T0 + 100) * 1000)
+        );
     }
 }
