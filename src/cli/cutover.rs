@@ -36,7 +36,9 @@ use crate::librarian::derived::build::{build_full, BuildInput};
 use crate::librarian::derived::diff::{
     file_stamp, open_old_immutable, side_files_present, NoOldRowsUnderRoot, RootMap,
 };
-use crate::librarian::derived::guard::{refuse_unless_ignored, refuse_unsafe_catalog_path};
+use crate::librarian::derived::guard::{
+    open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path,
+};
 use crate::librarian::derived::old_catalog::resolve_old_catalog;
 use crate::librarian::derived::scan::open_commit;
 use crate::librarian::derived::schema::{self, derived_catalog_in, DERIVED_CATALOG_REL};
@@ -425,27 +427,6 @@ fn build_with(
     match build_run(args, cwd, librarian_db, data_dir, after_plan) {
         Ok(outcome) => outcome,
         Err(e) => did_not_run(args.json, &one_line(&e)),
-    }
-}
-
-/// Why the new catalog could not be opened, on one line that names no absolute path: the text of
-/// `schema::open` names the file as the caller spelled it.
-fn open_refusal(e: &rusqlite::Error) -> anyhow::Error {
-    use rusqlite::ErrorCode;
-    match e.sqlite_error_code() {
-        Some(ErrorCode::NotADatabase) => anyhow!(
-            "{DERIVED_CATALOG_REL} is not a new catalog: it is not a database, or it holds \
-             another database's tables. Move it away, then run this again"
-        ),
-        Some(ErrorCode::SchemaChanged) => {
-            anyhow!("{DERIVED_CATALOG_REL} was made by a newer codescout than this one")
-        }
-        Some(ErrorCode::CannotOpen) => anyhow!(
-            "{DERIVED_CATALOG_REL} cannot be created or opened: check that this checkout's \
-             .codescout directory is writable"
-        ),
-        Some(code) => anyhow!("{DERIVED_CATALOG_REL} cannot be opened: {code:?}"),
-        None => anyhow!("{DERIVED_CATALOG_REL} cannot be opened"),
     }
 }
 

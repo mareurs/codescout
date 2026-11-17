@@ -1,6 +1,7 @@
 //! The checkout guard: the refusals that run before the new catalog (`.codescout/derived.db` in a
 //! checkout) is opened for a write, and that `codescout cutover build` and the derived reader share
-//! (E1-R12). Each refusal is one line and names no absolute path.
+//! (E1-R12), and [`open_refusal`], the text of an open that failed. Each refusal is one line and
+//! names no absolute path.
 
 use std::path::Path;
 
@@ -128,6 +129,27 @@ pub(crate) fn refuse_unless_ignored(repo: &git2::Repository) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Why the new catalog could not be opened, on one line that names no absolute path: the text of
+/// `schema::open` names the file as the caller spelled it.
+pub(crate) fn open_refusal(e: &rusqlite::Error) -> anyhow::Error {
+    use rusqlite::ErrorCode;
+    match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase) => anyhow!(
+            "{DERIVED_CATALOG_REL} is not a new catalog: it is not a database, or it holds \
+             another database's tables. Move it away, then run this again"
+        ),
+        Some(ErrorCode::SchemaChanged) => {
+            anyhow!("{DERIVED_CATALOG_REL} was made by a newer codescout than this one")
+        }
+        Some(ErrorCode::CannotOpen) => anyhow!(
+            "{DERIVED_CATALOG_REL} cannot be created or opened: check that this checkout's \
+             .codescout directory is writable"
+        ),
+        Some(code) => anyhow!("{DERIVED_CATALOG_REL} cannot be opened: {code:?}"),
+        None => anyhow!("{DERIVED_CATALOG_REL} cannot be opened"),
+    }
 }
 
 #[cfg(test)]

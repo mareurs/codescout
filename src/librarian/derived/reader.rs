@@ -7,7 +7,7 @@ use anyhow::Context;
 use rusqlite::Connection;
 
 use super::build::{BuildInput, HistoryWork, PARSER_VERSION};
-use super::guard::{refuse_unless_ignored, refuse_unsafe_catalog_path};
+use super::guard::{open_refusal, refuse_unless_ignored, refuse_unsafe_catalog_path};
 use super::schema::{self, derived_catalog_in};
 use super::worktree::{layer_matches, update_with_working_tree};
 use crate::librarian::tools::LibrarianRecoverableError;
@@ -22,6 +22,9 @@ const NOT_A_CHECKOUT_ROOT: &str =
 const HEAD_MOVED: &str = "HEAD moved during the read; retry";
 /// What a refusal of the checkout guard is prefixed with: the guard's own texts say "build".
 const GUARD_PREFIX: &str = "the derived index of this checkout cannot be written: ";
+/// What a refusal of `schema::open` is prefixed with; the text after it is `guard::open_refusal`'s,
+/// which names the catalog by its relative path and never by an absolute one.
+const OPEN_PREFIX: &str = "the derived index of this checkout cannot be opened: ";
 
 /// An open derived index that was current, or was made current, when [`open_fresh`] returned.
 pub(crate) struct Fresh {
@@ -47,14 +50,17 @@ pub(crate) enum Refresh {
 /// In order: canonicalize `git_root`; open the repository there and refuse unless its working
 /// directory is `git_root`; resolve `HEAD` (an unborn one is refused); run the checkout guard,
 /// whose refusals are prefixed with "the derived index of this checkout cannot be written: ";
-/// open the index (`schema::open` creates the file, so the guard runs before every open). The
+/// open the index (`schema::open` creates the file, so the guard runs before every open), a
+/// refusal of the open prefixed with "the derived index of this checkout cannot be opened: ". The
 /// index is current when `checkout` has one row, for this root and `HEAD`, `history_meta` has one
 /// row, for `HEAD` and this build's `PARSER_VERSION`, and the stored working-tree layer is the
 /// working tree's ([`layer_matches`]); the checks read one snapshot. Otherwise
 /// [`update_with_working_tree`] rebuilds it.
 ///
-/// Every state-driven refusal is a [`LibrarianRecoverableError`]: not a checkout root, no commit,
-/// a guard refusal, and a `HEAD` that moved during the refresh. Synchronous, and it takes no
+/// Every state-driven refusal is a [`LibrarianRecoverableError`] that names no absolute path: not
+/// a checkout root, no commit, a guard refusal, a refusal of the open (a file that is not a
+/// derived index, one made by a newer schema, one that cannot be created), and a `HEAD` that
+/// moved during the refresh. Synchronous, and it takes no
 /// catalog lock: a caller on the async runtime runs it on `spawn_blocking` (E4a-R20).
 pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
     let root = std::fs::canonicalize(git_root)
@@ -64,8 +70,9 @@ pub(crate) fn open_fresh(git_root: &Path) -> anyhow::Result<Fresh> {
     refuse_unsafe_catalog_path(&repo, &root)
         .and_then(|()| refuse_unless_ignored(&repo))
         .map_err(|e| LibrarianRecoverableError::new(format!("{GUARD_PREFIX}{e}")))?;
-    let mut conn = schema::open(&derived_catalog_in(&root))
-        .context("opening the derived index of this checkout")?;
+    let mut conn = schema::open(&derived_catalog_in(&root)).map_err(|e| {
+        LibrarianRecoverableError::new(format!("{OPEN_PREFIX}{}", open_refusal(&e)))
+    })?;
     let refresh = if is_current(&conn, &repo, &head, &root)? {
         Refresh::Current
     } else {
@@ -567,6 +574,111 @@ mod tests {
             "not a recoverable error: {err:#}"
         );
         assert_eq!(err.to_string(), "HEAD moved during the read; retry");
+    }
+
+    /// The refusal of `open_fresh(root)` when the file at the catalog path is refused by
+    /// `schema::open`: recoverable, prefixed, naming the relative path and no absolute one.
+    fn open_refusal_of(fx: &Fixture) -> String {
+        let message = refusal(&fx.root);
+        assert!(message.starts_with(OPEN_PREFIX), "{message}");
+        assert!(
+            !message.contains(&*fx.parent.to_string_lossy()),
+            "the refusal names an absolute path: {message}"
+        );
+        message
+    }
+
+    const OPEN_PREFIX: &str = "the derived index of this checkout cannot be opened: ";
+
+    // mutation: pass the `schema::open` error through, or drop the prefix.
+    #[test]
+    fn a_file_that_is_not_a_database_is_refused_and_names_no_path() {
+        let fx = checkout_of(&two_commits());
+        let path = derived_catalog_in(&fx.root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes = vec![b'x'; 4096];
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            open_refusal_of(&fx),
+            format!(
+                "{OPEN_PREFIX}.codescout/derived.db is not a new catalog: it is not a database, \
+                 or it holds another database's tables. Move it away, then run this again"
+            )
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    // mutation: pass the `schema::open` error through for a foreign database.
+    #[test]
+    fn another_programs_database_is_refused_and_names_no_path() {
+        let fx = checkout_of(&two_commits());
+        let path = derived_catalog_in(&fx.root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE artifact (id TEXT);")
+            .unwrap();
+        assert_eq!(
+            open_refusal_of(&fx),
+            format!(
+                "{OPEN_PREFIX}.codescout/derived.db is not a new catalog: it is not a database, \
+                 or it holds another database's tables. Move it away, then run this again"
+            )
+        );
+    }
+
+    // mutation: pass the `schema::open` error through for a newer schema.
+    #[test]
+    fn a_catalog_from_a_newer_schema_is_refused_and_names_no_path() {
+        let fx = checkout_of(&two_commits());
+        let path = derived_catalog_in(&fx.root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", schema::SCHEMA_VERSION + 1)
+            .unwrap();
+        assert_eq!(
+            open_refusal_of(&fx),
+            format!(
+                "{OPEN_PREFIX}.codescout/derived.db was made by a newer codescout than this one"
+            )
+        );
+        let version: i64 = Connection::open(&path)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, schema::SCHEMA_VERSION + 1, "the file was changed");
+    }
+
+    // mutation: pass the `schema::open` error through when the file cannot be created.
+    #[cfg(unix)]
+    #[test]
+    fn a_catalog_that_cannot_be_created_is_refused_and_names_no_path() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let fx = checkout_of(&two_commits());
+        let dir = fx.root.join(".codescout");
+        std::fs::create_dir_all(&dir).unwrap();
+        let _restore = Restore(dir.clone());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = dir.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            // Permissions are not enforced (a root user): nothing to test here.
+            let _ = std::fs::remove_file(&probe);
+            return;
+        }
+        assert_eq!(
+            open_refusal_of(&fx),
+            format!(
+                "{OPEN_PREFIX}.codescout/derived.db cannot be created or opened: check that this \
+                 checkout's .codescout directory is writable"
+            )
+        );
     }
 
     /// Two `open_fresh` calls of `root` at once. A third connection holds the write lock
