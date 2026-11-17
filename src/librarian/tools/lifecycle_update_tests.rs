@@ -804,7 +804,12 @@ async fn a_status_and_a_body_in_one_call_keep_the_new_item() {
     .await
     .unwrap();
     let text = read(tmp.path(), ENTRY);
-    assert_eq!(log_lines(&text).len(), 1, "{text}");
+    let log = log_lines(&text);
+    assert_eq!(log.len(), 1, "{text}");
+    assert!(
+        log[0].starts_with(&format!("{} open -> done codescout:", today())),
+        "{log:?}"
+    );
     assert!(text.contains("Done, with a new body text."), "{text}");
 }
 
@@ -820,8 +825,27 @@ async fn log_in_extra_is_refused_and_the_file_is_unchanged() {
         json!({"extra": {"log": ["2026-01-01 open created me"]}}),
     )
     .await;
-    assert!(text.contains("log"), "{text}");
+    assert!(text.contains("\"log\""), "{text}");
     assert_eq!(read(tmp.path(), ENTRY), before);
+}
+
+#[tokio::test]
+async fn a_null_log_in_extra_cannot_wipe_an_existing_log() {
+    let tmp = project(&[]);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
+    update(
+        &ctx,
+        &id,
+        json!({"status": "waiting", "extra": {"revisit_by": "2099-01-01"}}),
+    )
+    .await
+    .unwrap();
+    let before = read(tmp.path(), ENTRY);
+    assert_eq!(log_lines(&before).len(), 1, "{before}");
+    let text = refusal(&ctx, &id, json!({"extra": {"log": null}})).await;
+    assert!(text.contains("\"log\""), "{text}");
+    assert_eq!(read(tmp.path(), ENTRY), before, "the log survives");
 }
 
 #[tokio::test]
@@ -831,7 +855,12 @@ async fn a_second_same_day_reconfirmation_changes_nothing_through_the_tool() {
     let id = seed(&ctx, tmp.path(), ENTRY, &open_entry(), "entry", "open");
     update(&ctx, &id, json!({"status": "open"})).await.unwrap();
     let once = read(tmp.path(), ENTRY);
-    assert_eq!(log_lines(&once).len(), 1, "{once}");
+    let log = log_lines(&once);
+    assert_eq!(log.len(), 1, "{once}");
+    assert!(
+        log[0].starts_with(&format!("{} open confirmed codescout:", today())),
+        "{log:?}"
+    );
     update(&ctx, &id, json!({"status": "open"})).await.unwrap();
     assert_eq!(
         read(tmp.path(), ENTRY),
@@ -847,6 +876,6 @@ async fn a_malformed_log_is_named_in_the_update_refusal() {
     let broken = entry(&format!("kind: entry\n{OPEN_FIELDS}log: not a list\n"));
     let id = seed(&ctx, tmp.path(), ENTRY, &broken, "entry", "open");
     let text = refusal(&ctx, &id, json!({"status": "done"})).await;
-    assert!(text.contains("log"), "{text}");
+    assert!(text.contains("`log` is not a list"), "{text}");
     assert_eq!(read(tmp.path(), ENTRY), broken);
 }
