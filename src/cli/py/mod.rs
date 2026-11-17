@@ -3,6 +3,8 @@
 //! `codescout.py` is standard-library Python. It has one method on `_Doc` for each action that
 //! `doc` advertises; the step-lock test below keeps the two lists equal.
 
+mod env;
+
 /// The text of `codescout.py`.
 // Nothing outside the step-lock test reads it until the runner writes it into the environment.
 #[cfg_attr(

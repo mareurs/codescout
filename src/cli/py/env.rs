@@ -1,0 +1,994 @@
+//! The per-project Python environment behind `codescout py`.
+//!
+//! The environment lives in `<root>/.codescout/venv/`, a container that ignores itself:
+//!
+//! | Path (under the container) | Content |
+//! |---|---|
+//! | `env/` | the virtual environment |
+//! | `lib/codescout.py` | the embedded helper module ([`MODULE_TEXT`]) |
+//! | `stamp` | [`expected_stamp`] of the manifest and the module, written last |
+//! | `setup.lock` | the lock that serialises setup, held for as long as a setup runs |
+//!
+//! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty.
+//! `<root>` is the write-lock root of the project ([`lock_root_for`]), so the environment and the
+//! write lock belong to the same project. Setup does not take the write lock: a slow package
+//! install must never block ledger writes.
+//!
+//! Nothing here reads or sets a process environment variable: the runner reads `PATH` and
+//! `CODESCOUT_PY_INSTALLER` and passes them to [`detect_installer`]. Installer output goes to
+//! stderr; nothing here writes to stdout.
+
+// Nothing outside the tests calls this module until `codescout py` is written.
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired by `codescout py`, Task 4")
+)]
+
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use fs4::fs_std::FileExt;
+use sha2::{Digest, Sha256};
+
+use super::MODULE_TEXT;
+use crate::cli::write_lock::lock_root_for;
+use crate::librarian::current_project::lookup_git_root;
+
+/// How long a setup waits for another process's setup to finish.
+const SETUP_LOCK_TIMEOUT: Duration = Duration::from_secs(300);
+/// How often a waiting setup tries the lock again.
+const SETUP_LOCK_POLL: Duration = Duration::from_millis(50);
+/// How many trailing lines of an installer's output an error carries.
+const ERROR_TAIL_LINES: usize = 20;
+/// Names the stamp's hash input, so a change to the stamp's format makes every old stamp stale.
+const STAMP_FORMAT: &str = "codescout-py-stamp-v1";
+
+/// Where the environment, its helper module, its stamp and the manifest of one project live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PyEnv {
+    /// The write-lock root of the project: the directory whose `.codescout/` holds everything.
+    pub root: PathBuf,
+    /// `<root>/.codescout/venv/`: ignores itself, holds the rest.
+    pub container: PathBuf,
+    /// `<container>/env/`: the virtual environment.
+    pub venv: PathBuf,
+    /// `<container>/lib/`: the directory that holds `codescout.py`; the runner puts it first on
+    /// `PYTHONPATH`.
+    pub lib: PathBuf,
+    /// `<container>/stamp`.
+    pub stamp: PathBuf,
+    /// `<root>/.codescout/py/requirements.txt`.
+    pub manifest: PathBuf,
+}
+
+impl PyEnv {
+    /// The environment of the project that `start` is in: the write-lock root of `start` inside
+    /// its git repository, or `start` itself when it is not inside one.
+    pub(crate) fn resolve(start: &Path) -> Self {
+        let root = match lookup_git_root(start) {
+            Some(git_root) => lock_root_for(start, &git_root),
+            None => start.to_path_buf(),
+        };
+        let codescout = root.join(".codescout");
+        let container = codescout.join("venv");
+        PyEnv {
+            venv: container.join("env"),
+            lib: container.join("lib"),
+            stamp: container.join("stamp"),
+            manifest: codescout.join("py").join("requirements.txt"),
+            container,
+            root,
+        }
+    }
+
+    /// The interpreter of the virtual environment: the one place that knows `bin/python` from
+    /// `Scripts\python.exe`.
+    pub(crate) fn python(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.venv.join("Scripts").join("python.exe")
+        } else {
+            self.venv.join("bin").join("python")
+        }
+    }
+}
+
+/// The tool that builds the environment and installs into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Installer {
+    /// `uv`, at this path.
+    Uv(PathBuf),
+    /// `python3 -m venv` and `pip`; holds the `python3` that was found.
+    Pip(PathBuf),
+}
+
+/// Picks the installer from `path` (the value of `PATH`) and `forced` (`uv` or `pip`).
+/// `forced` wins. Otherwise `uv` when it is on `path`, else `python3`, else an error that names
+/// both.
+pub(crate) fn detect_installer(path: Option<&OsStr>, forced: Option<&str>) -> Result<Installer> {
+    let uv = || find_on_path(path, UV_NAMES).map(Installer::Uv);
+    let python = || find_on_path(path, PYTHON_NAMES).map(Installer::Pip);
+    match forced {
+        Some("uv") => uv().context("the installer `uv` was asked for, but `uv` is not on PATH"),
+        Some("pip") => {
+            python().context("the installer `pip` was asked for, but `python3` is not on PATH")
+        }
+        Some(other) => bail!("unknown installer {other:?}: it is `uv` or `pip`"),
+        None => uv().or_else(python).context(
+            "no installer found: neither `uv` nor `python3` is on PATH; install one of them",
+        ),
+    }
+}
+
+const UV_NAMES: &[&str] = if cfg!(windows) { &["uv.exe"] } else { &["uv"] };
+const PYTHON_NAMES: &[&str] = if cfg!(windows) {
+    &["python3.exe", "python.exe"]
+} else {
+    &["python3"]
+};
+
+/// The first of `names` that is an executable file in a directory of `path`.
+fn find_on_path(path: Option<&OsStr>, names: &[&str]) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// The hex SHA-256 over a format tag, the manifest bytes and the module text. Each part is
+/// length-prefixed, so moving a byte from one part to the next changes the hash.
+pub(crate) fn expected_stamp(manifest: &[u8], module_text: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [STAMP_FORMAT.as_bytes(), manifest, module_text.as_bytes()] {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The manifest bytes; an absent manifest is an empty one.
+fn read_manifest(env: &PyEnv) -> Result<Vec<u8>> {
+    match fs::read(&env.manifest) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", env.manifest.display())),
+    }
+}
+
+/// The lines of a manifest that declare something: not blank, not a comment.
+fn declared_lines(manifest: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(manifest)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the environment exists and was built from the current manifest and module. Reads
+/// local files only: it starts no interpreter and no installer.
+pub(crate) fn is_current(env: &PyEnv) -> bool {
+    let Ok(stamp) = fs::read_to_string(&env.stamp) else {
+        return false;
+    };
+    let Ok(manifest) = read_manifest(env) else {
+        return false;
+    };
+    stamp.trim() == expected_stamp(&manifest, MODULE_TEXT) && env.python().is_file()
+}
+
+/// Does nothing when the environment is current; otherwise sets it up.
+pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> Result<()> {
+    if is_current(env) {
+        return Ok(());
+    }
+    sync(env, installer)
+}
+
+/// Builds the environment from scratch, unless another process just did. Holds the setup lock
+/// for the whole run. A setup that fails leaves no stamp, so the next run repeats it.
+pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
+    sync_within(env, installer, SETUP_LOCK_TIMEOUT)
+}
+
+/// [`sync`] with its own wait for the setup lock.
+fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
+    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    if is_current(env) {
+        return Ok(());
+    }
+    rebuild(env, installer)
+}
+
+/// Installs `packages` into the environment, then records each one in the manifest (skipping a
+/// line that is already there) and rewrites the stamp. When the install fails the manifest is
+/// unchanged. Sets the environment up first when it is not current.
+pub(crate) fn add(env: &PyEnv, installer: &Installer, packages: &[String]) -> Result<()> {
+    add_within(env, installer, packages, SETUP_LOCK_TIMEOUT)
+}
+
+/// [`add`] with its own wait for the setup lock.
+fn add_within(
+    env: &PyEnv,
+    installer: &Installer,
+    packages: &[String],
+    lock_timeout: Duration,
+) -> Result<()> {
+    if packages.is_empty() {
+        bail!("no package given: name at least one requirement to add");
+    }
+    for package in packages {
+        let spec = package.trim();
+        if spec.is_empty() || spec.starts_with('-') || spec.contains(['\n', '\r']) {
+            bail!(
+                "{package:?} is not a package requirement: it is one non-empty line \
+                 that does not start with `-`"
+            );
+        }
+    }
+    let _lock = acquire_setup_lock(&env.container, lock_timeout)?;
+    if !is_current(env) {
+        rebuild(env, installer)?;
+    }
+    let specs: Vec<&str> = packages.iter().map(|p| p.trim()).collect();
+    install(env, installer, InstallTarget::Packages(&specs))?;
+
+    let mut manifest = read_manifest(env)?;
+    for spec in specs {
+        if declared_lines(&manifest).iter().any(|line| line == spec) {
+            continue;
+        }
+        if !manifest.is_empty() && !manifest.ends_with(b"\n") {
+            manifest.push(b'\n');
+        }
+        manifest.extend_from_slice(spec.as_bytes());
+        manifest.push(b'\n');
+    }
+    if let Some(dir) = env.manifest.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    fs::write(&env.manifest, &manifest)
+        .with_context(|| format!("writing {}", env.manifest.display()))?;
+    write_stamp(env, &manifest)
+}
+
+/// What `codescout py status` reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Status {
+    /// The virtual environment's directory.
+    pub venv: PathBuf,
+    /// `uv`, `pip`, or `none` when no installer was found.
+    pub installer: String,
+    /// The environment interpreter's version line (`Python 3.12.1`); `None` when there is no
+    /// working environment.
+    pub python: Option<String>,
+    /// [`is_current`].
+    pub current: bool,
+    /// How many requirement lines the manifest declares.
+    pub declared: usize,
+}
+
+/// A report on the environment. Starts the environment's interpreter once, to read its version.
+pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
+    let python = Command::new(env.python())
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            // Python 3 prints its version on stdout; Python 2 printed it on stderr.
+            let text = if out.stdout.is_empty() {
+                out.stderr
+            } else {
+                out.stdout
+            };
+            String::from_utf8_lossy(&text).trim().to_string()
+        });
+    Status {
+        venv: env.venv.clone(),
+        installer: match installer {
+            Some(Installer::Uv(_)) => "uv",
+            Some(Installer::Pip(_)) => "pip",
+            None => "none",
+        }
+        .to_string(),
+        python,
+        current: is_current(env),
+        declared: read_manifest(env)
+            .map(|manifest| declared_lines(&manifest).len())
+            .unwrap_or(0),
+    }
+}
+
+// --- setup -----------------------------------------------------------------------------------
+
+/// The exclusive lock on `<container>/setup.lock`, released when dropped.
+struct SetupLock(File);
+
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
+/// Makes the container (with its self-ignore) and takes the setup lock, polling until `timeout`.
+/// The lock file holds no record of its holder.
+fn acquire_setup_lock(container: &Path, timeout: Duration) -> Result<SetupLock> {
+    fs::create_dir_all(container).with_context(|| format!("creating {}", container.display()))?;
+    write_self_ignore(container)?;
+    let path = container.join("setup.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let start = Instant::now();
+    loop {
+        match FileExt::try_lock_exclusive(&file) {
+            Ok(()) => return Ok(SetupLock(file)),
+            Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
+                if start.elapsed() >= timeout {
+                    bail!(
+                        "another `codescout py` setup has held {} for {}s; wait for it, or \
+                         remove the file if no setup is running",
+                        path.display(),
+                        timeout.as_secs()
+                    );
+                }
+                std::thread::sleep(SETUP_LOCK_POLL);
+            }
+            Err(e) => return Err(e).with_context(|| format!("locking {}", path.display())),
+        }
+    }
+}
+
+/// A `.gitignore` of `*` inside the container, so that no repository needs a rule for it.
+fn write_self_ignore(container: &Path) -> Result<()> {
+    let path = container.join(".gitignore");
+    if fs::read(&path).is_ok_and(|bytes| bytes == b"*\n") {
+        return Ok(());
+    }
+    fs::write(&path, "*\n").with_context(|| format!("writing {}", path.display()))
+}
+
+/// The setup itself; the caller holds the setup lock. Writes the stamp last.
+fn rebuild(env: &PyEnv, installer: &Installer) -> Result<()> {
+    let manifest = read_manifest(env)?;
+    match fs::remove_dir_all(&env.venv) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {}", env.venv.display())),
+    }
+    match fs::remove_file(&env.stamp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {}", env.stamp.display())),
+    }
+
+    create_venv(env, installer)?;
+    if !declared_lines(&manifest).is_empty() {
+        install(env, installer, InstallTarget::Manifest)?;
+    }
+    fs::create_dir_all(&env.lib).with_context(|| format!("creating {}", env.lib.display()))?;
+    let module = env.lib.join("codescout.py");
+    fs::write(&module, MODULE_TEXT).with_context(|| format!("writing {}", module.display()))?;
+    write_stamp(env, &manifest)
+}
+
+fn write_stamp(env: &PyEnv, manifest: &[u8]) -> Result<()> {
+    fs::write(&env.stamp, expected_stamp(manifest, MODULE_TEXT))
+        .with_context(|| format!("writing {}", env.stamp.display()))
+}
+
+fn create_venv(env: &PyEnv, installer: &Installer) -> Result<()> {
+    match installer {
+        Installer::Uv(uv) => run(Command::new(uv).arg("venv").arg(&env.venv), "`uv venv`"),
+        Installer::Pip(python3) => run(
+            Command::new(python3)
+                .args(["-m", "venv", "--without-pip"])
+                .arg(&env.venv),
+            "`python3 -m venv`",
+        ),
+    }
+}
+
+/// What an install puts into the environment.
+enum InstallTarget<'a> {
+    /// Every line of the manifest.
+    Manifest,
+    /// These requirement specs.
+    Packages(&'a [&'a str]),
+}
+
+fn install(env: &PyEnv, installer: &Installer, target: InstallTarget<'_>) -> Result<()> {
+    let python = env.python();
+    match installer {
+        Installer::Uv(uv) => {
+            let mut cmd = Command::new(uv);
+            cmd.args(["pip", "install", "--python"]).arg(&python);
+            add_install_args(&mut cmd, env, &target);
+            run(&mut cmd, "`uv pip install`")
+        }
+        Installer::Pip(_) => {
+            // The environment is made without pip; ensurepip brings it from the interpreter's
+            // own bundle, with no network. It is a no-op when pip is already there.
+            run(
+                Command::new(&python).args(["-m", "ensurepip"]),
+                "`python -m ensurepip`",
+            )?;
+            let mut cmd = Command::new(&python);
+            cmd.args(["-m", "pip", "install", "--disable-pip-version-check"]);
+            add_install_args(&mut cmd, env, &target);
+            run(&mut cmd, "`python -m pip install`")
+        }
+    }
+}
+
+fn add_install_args(cmd: &mut Command, env: &PyEnv, target: &InstallTarget<'_>) {
+    match target {
+        InstallTarget::Manifest => {
+            cmd.arg("-r").arg(&env.manifest);
+        }
+        InstallTarget::Packages(specs) => {
+            cmd.args(*specs);
+        }
+    }
+}
+
+/// Runs `cmd` to the end. Its output goes to stderr as it arrives; when it fails, the error
+/// carries the end of that output.
+fn run(cmd: &mut Command, what: &str) -> Result<()> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().with_context(|| format!("starting {what}"))?;
+    let stdout = child.stdout.take().context("no stdout pipe")?;
+    let stderr = child.stderr.take().context("no stderr pipe")?;
+    let (out_tail, err_tail) = std::thread::scope(|scope| {
+        let out = scope.spawn(|| forward_to_stderr(stdout));
+        let err = scope.spawn(|| forward_to_stderr(stderr));
+        (
+            out.join().unwrap_or_default(),
+            err.join().unwrap_or_default(),
+        )
+    });
+    let status = child
+        .wait()
+        .with_context(|| format!("waiting for {what}"))?;
+    if status.success() {
+        return Ok(());
+    }
+    let tail = if err_tail.is_empty() {
+        out_tail
+    } else {
+        err_tail
+    };
+    bail!("{what} failed ({status}):\n{}", tail.join("\n"))
+}
+
+/// Copies `reader` to this process's stderr line by line; returns its last lines.
+fn forward_to_stderr(reader: impl Read) -> Vec<String> {
+    let mut reader = BufReader::new(reader);
+    let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let _ = write!(std::io::stderr().lock(), "{line}");
+        if tail.len() == ERROR_TAIL_LINES {
+            tail.pop_front();
+        }
+        tail.push_back(line.trim_end().to_string());
+    }
+    tail.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real `PATH`, read only. Tests pass it in; none sets it.
+    fn real_path() -> Option<std::ffi::OsString> {
+        std::env::var_os("PATH")
+    }
+
+    /// A `pip`-path installer on the machine's `python3`. Fails loudly, with the reason, when the
+    /// machine cannot build an environment: these tests do not skip.
+    fn pip_installer() -> Installer {
+        let installer = detect_installer(real_path().as_deref(), Some("pip"))
+            .expect("these tests need `python3` on PATH (with the `venv` and `ensurepip` modules)");
+        let Installer::Pip(python3) = &installer else {
+            unreachable!("forced pip");
+        };
+        let probe = Command::new(python3)
+            .args(["-c", "import venv, ensurepip"])
+            .output()
+            .expect("running python3");
+        assert!(
+            probe.status.success(),
+            "these tests need python3 with the `venv` and `ensurepip` modules, and {} lacks one: {}",
+            python3.display(),
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        installer
+    }
+
+    /// A temporary project: a directory with a `.git` folder, so `resolve` finds a git root.
+    fn project() -> (tempfile::TempDir, PyEnv) {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let env = PyEnv::resolve(tmp.path());
+        (tmp, env)
+    }
+
+    fn write_manifest(env: &PyEnv, text: &str) {
+        fs::create_dir_all(env.manifest.parent().unwrap()).unwrap();
+        fs::write(&env.manifest, text).unwrap();
+    }
+
+    /// A manifest line that fails in pip with no network: a local path that does not exist.
+    const OFFLINE_FAILING_LINE: &str = "./no-such-dir-zz";
+
+    #[test]
+    fn sync_creates_the_env_the_module_the_self_ignore_and_the_stamp() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+
+        sync(&env, &installer).unwrap();
+
+        assert!(env.python().is_file(), "the env interpreter exists");
+        let run = Command::new(env.python())
+            .args(["-c", "import sys; print(sys.prefix)"])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "the env interpreter runs");
+        assert_eq!(
+            fs::read_to_string(env.lib.join("codescout.py")).unwrap(),
+            MODULE_TEXT
+        );
+        assert_eq!(
+            fs::read_to_string(env.container.join(".gitignore")).unwrap(),
+            "*\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&env.stamp).unwrap(),
+            expected_stamp(b"", MODULE_TEXT)
+        );
+        assert!(is_current(&env));
+    }
+
+    #[test]
+    fn ensure_does_nothing_when_the_stamp_matches() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        ensure(&env, &installer).unwrap();
+        // A rebuild removes `env/`, and this marker with it.
+        let marker = env.venv.join("marker-zz");
+        fs::write(&marker, "x").unwrap();
+        let stamp_before = fs::metadata(&env.stamp).unwrap().modified().unwrap();
+
+        ensure(&env, &installer).unwrap();
+
+        assert!(marker.is_file(), "a current env is left alone");
+        assert_eq!(
+            fs::metadata(&env.stamp).unwrap().modified().unwrap(),
+            stamp_before,
+            "the stamp is not rewritten"
+        );
+    }
+
+    #[test]
+    fn a_changed_manifest_makes_the_env_not_current() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        assert!(is_current(&env));
+
+        write_manifest(&env, "# nothing yet\n");
+        assert!(!is_current(&env), "the manifest bytes are in the stamp");
+
+        ensure(&env, &installer).unwrap();
+        assert!(is_current(&env), "a comment-only manifest installs nothing");
+    }
+
+    #[test]
+    fn a_changed_module_text_makes_the_env_not_current() {
+        assert_ne!(
+            expected_stamp(b"", "a = 1\n"),
+            expected_stamp(b"", "a = 2\n")
+        );
+        assert_ne!(expected_stamp(b"x\n", "m"), expected_stamp(b"y\n", "m"));
+        // Moving a byte across the boundary between the parts changes the hash.
+        assert_ne!(expected_stamp(b"ab", "c"), expected_stamp(b"a", "bc"));
+        assert_eq!(expected_stamp(b"x\n", "m"), expected_stamp(b"x\n", "m"));
+    }
+
+    #[test]
+    fn a_stale_stamp_is_not_current() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        fs::write(&env.stamp, expected_stamp(b"", "an older module")).unwrap();
+        assert!(
+            !is_current(&env),
+            "the module text in the stamp is not ours"
+        );
+    }
+
+    #[test]
+    fn a_failed_install_leaves_no_stamp() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        write_manifest(&env, &format!("{OFFLINE_FAILING_LINE}\n"));
+
+        let err = sync(&env, &installer).unwrap_err();
+
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("no-such-dir-zz"),
+            "the error carries the installer's message: {text}"
+        );
+        assert!(!env.stamp.exists(), "a failed setup leaves no stamp");
+        assert!(!is_current(&env));
+    }
+
+    #[test]
+    fn two_syncs_at_once_leave_one_good_env() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+
+        let results = std::thread::scope(|scope| {
+            let a = scope.spawn(|| sync(&env, &installer));
+            let b = scope.spawn(|| sync(&env, &installer));
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+
+        for result in results {
+            result.unwrap();
+        }
+        assert!(is_current(&env));
+        let run = Command::new(env.python())
+            .args(["-c", "pass"])
+            .status()
+            .unwrap();
+        assert!(run.success(), "the env that is left works");
+    }
+
+    #[test]
+    fn a_held_setup_lock_times_out_and_names_the_file_then_frees_on_drop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join("venv");
+        let held = acquire_setup_lock(&container, Duration::from_secs(5)).unwrap();
+
+        let err = match acquire_setup_lock(&container, Duration::from_millis(150)) {
+            Ok(_) => panic!("a second holder got the lock"),
+            Err(e) => e,
+        };
+        assert!(
+            format!("{err:#}").contains("setup.lock"),
+            "the timeout names the file: {err:#}"
+        );
+
+        drop(held);
+        acquire_setup_lock(&container, Duration::from_millis(150))
+            .expect("the lock is free once its holder is dropped");
+    }
+
+    #[test]
+    fn sync_and_add_wait_on_the_setup_lock_and_change_nothing_while_it_is_held() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        let held = acquire_setup_lock(&env.container, Duration::from_secs(5)).unwrap();
+
+        let synced = sync_within(&env, &installer, Duration::from_millis(150)).unwrap_err();
+        let added = add_within(
+            &env,
+            &installer,
+            &["somepkg".to_string()],
+            Duration::from_millis(150),
+        )
+        .unwrap_err();
+
+        for err in [synced, added] {
+            assert!(format!("{err:#}").contains("setup.lock"), "{err:#}");
+        }
+        assert!(
+            !env.venv.exists(),
+            "nothing was built while the lock was held"
+        );
+        assert!(!env.manifest.exists(), "nothing was recorded");
+        drop(held);
+    }
+
+    #[test]
+    fn a_sync_that_finds_the_env_current_under_the_lock_leaves_it_alone() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        sync(&env, &installer).unwrap();
+        let marker = env.venv.join("marker-zz");
+        fs::write(&marker, "x").unwrap();
+
+        // `sync` itself, not `ensure`: it re-checks once it holds the lock.
+        sync(&env, &installer).unwrap();
+
+        assert!(marker.is_file(), "the second sync did not rebuild");
+    }
+
+    #[test]
+    fn add_with_no_package_is_an_error() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        let err = add(&env, &installer, &[]).unwrap_err();
+        assert!(format!("{err:#}").contains("no package"), "{err:#}");
+    }
+
+    #[test]
+    fn add_does_not_touch_the_manifest_when_the_install_fails() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        write_manifest(&env, "# keep\n");
+        sync(&env, &installer).unwrap();
+
+        let err = add(&env, &installer, &[OFFLINE_FAILING_LINE.to_string()]).unwrap_err();
+
+        assert!(format!("{err:#}").contains("no-such-dir-zz"), "{err:#}");
+        assert_eq!(fs::read_to_string(&env.manifest).unwrap(), "# keep\n");
+        assert!(is_current(&env), "the stamp still matches the manifest");
+    }
+
+    #[test]
+    fn add_installs_records_each_package_once_and_keeps_the_env_current() {
+        let installer = pip_installer();
+        let (tmp, env) = project();
+        // A wheel built by hand installs with no network and no build backend.
+        let wheel = tmp.path().join("csprobe_zz-1.0-py3-none-any.whl");
+        let Installer::Pip(python3) = &installer else {
+            unreachable!()
+        };
+        let script = "import sys, zipfile\n\
+            z = zipfile.ZipFile(sys.argv[1], 'w')\n\
+            z.writestr('csprobe_zz.py', 'VALUE = 41\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: csprobe-zz\\nVersion: 1.0\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n\
+            z.writestr('csprobe_zz-1.0.dist-info/RECORD', '')\n\
+            z.close()\n";
+        let made = Command::new(python3)
+            .args(["-I", "-c", script])
+            .arg(&wheel)
+            .status()
+            .unwrap();
+        assert!(made.success(), "building the test wheel");
+        let spec = wheel.to_str().unwrap().to_string();
+        write_manifest(&env, "# declared\n");
+
+        add(&env, &installer, std::slice::from_ref(&spec)).unwrap();
+        add(&env, &installer, std::slice::from_ref(&spec)).unwrap();
+
+        let manifest = fs::read_to_string(&env.manifest).unwrap();
+        assert_eq!(manifest, format!("# declared\n{spec}\n"), "once, one line");
+        assert!(is_current(&env), "the stamp covers the new manifest");
+        let imported = Command::new(env.python())
+            .args(["-c", "import csprobe_zz; assert csprobe_zz.VALUE == 41"])
+            .output()
+            .unwrap();
+        assert!(
+            imported.status.success(),
+            "the package is importable: {}",
+            String::from_utf8_lossy(&imported.stderr)
+        );
+        assert_eq!(status(&env, Some(&installer)).declared, 1);
+    }
+
+    #[test]
+    fn add_refuses_a_spec_that_is_not_one_requirement_line() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+        for bad in ["", "  ", "--index-url=http://x", "a\nb"] {
+            let err = add(&env, &installer, &[bad.to_string()]).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("not a package requirement"),
+                "{bad:?}: {err:#}"
+            );
+        }
+        assert!(!env.container.exists(), "a refused spec starts no setup");
+    }
+
+    #[test]
+    fn the_container_is_ignored_by_git() {
+        let installer = pip_installer();
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(tmp.path())
+                .output()
+                .expect("running git")
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        let env = PyEnv::resolve(tmp.path());
+
+        sync(&env, &installer).unwrap();
+
+        let ignored = git(&["check-ignore", "-q", ".codescout/venv/stamp"]);
+        assert!(ignored.status.success(), "git ignores the stamp");
+        let status = git(&["status", "--porcelain", "--untracked-files=all"]);
+        assert!(status.status.success());
+        let out = String::from_utf8_lossy(&status.stdout);
+        assert!(
+            !out.contains(".codescout/venv"),
+            "nothing under the container shows in git status: {out}"
+        );
+    }
+
+    #[test]
+    fn the_root_is_the_write_lock_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let app = repo.join("packages/app");
+        fs::create_dir_all(app.join(".codescout")).unwrap();
+        fs::write(
+            app.join(".codescout/project.toml"),
+            "[project]\nname = \"app\"\n",
+        )
+        .unwrap();
+        let deep = app.join("src/deep");
+        fs::create_dir_all(&deep).unwrap();
+        let bare = repo.join("docs");
+        fs::create_dir_all(&bare).unwrap();
+
+        let from_deep = PyEnv::resolve(&deep);
+        assert_eq!(from_deep.root, lock_root_for(&deep, &repo));
+        assert_eq!(from_deep.root, app, "the nearest project.toml");
+        assert_eq!(from_deep.container, app.join(".codescout/venv"));
+        assert_eq!(from_deep.venv, app.join(".codescout/venv/env"));
+        assert_eq!(from_deep.lib, app.join(".codescout/venv/lib"));
+        assert_eq!(from_deep.stamp, app.join(".codescout/venv/stamp"));
+        assert_eq!(
+            from_deep.manifest,
+            app.join(".codescout/py/requirements.txt")
+        );
+
+        let from_bare = PyEnv::resolve(&bare);
+        assert_eq!(from_bare.root, repo, "no project.toml: the git root");
+    }
+
+    #[test]
+    fn a_start_outside_git_is_its_own_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        if lookup_git_root(tmp.path()).is_some() {
+            // The machine's temp directory sits inside a repository; nothing to assert here.
+            eprintln!("skipped: the temp directory is inside a git repository");
+            return;
+        }
+        let env = PyEnv::resolve(tmp.path());
+        assert_eq!(env.root, tmp.path());
+    }
+
+    #[test]
+    fn no_python_and_no_uv_is_an_error_that_names_both() {
+        let empty = tempfile::tempdir().unwrap();
+        let err = detect_installer(Some(empty.path().as_os_str()), None).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("uv") && text.contains("python3"), "{text}");
+        let err = detect_installer(None, None).unwrap_err();
+        assert!(format!("{err:#}").contains("python3"));
+    }
+
+    #[test]
+    fn a_forced_installer_that_is_missing_or_unknown_is_an_error() {
+        let empty = tempfile::tempdir().unwrap();
+        let path = Some(empty.path().as_os_str());
+        assert!(format!("{:#}", detect_installer(path, Some("uv")).unwrap_err()).contains("`uv`"));
+        assert!(
+            format!("{:#}", detect_installer(path, Some("pip")).unwrap_err()).contains("`python3`")
+        );
+        assert!(
+            format!("{:#}", detect_installer(path, Some("conda")).unwrap_err()).contains("conda")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uv_is_preferred_and_forcing_wins() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        let fake = |name: &str, mode: u32| {
+            let path = bin.path().join(name);
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        let python3 = fake("python3", 0o755);
+        let path = Some(bin.path().as_os_str());
+
+        assert_eq!(
+            detect_installer(path, None).unwrap(),
+            Installer::Pip(python3.clone()),
+            "python3 alone gives pip"
+        );
+        fake("uv", 0o644);
+        assert!(
+            matches!(detect_installer(path, None).unwrap(), Installer::Pip(_)),
+            "a uv that is not executable is not uv"
+        );
+        let uv = fake("uv", 0o755);
+        assert_eq!(detect_installer(path, None).unwrap(), Installer::Uv(uv));
+        assert_eq!(
+            detect_installer(path, Some("pip")).unwrap(),
+            Installer::Pip(python3),
+            "forcing pip beats a uv on PATH"
+        );
+    }
+
+    #[test]
+    fn status_reports_the_installer_the_state_and_the_manifest() {
+        let installer = pip_installer();
+        let (_tmp, env) = project();
+
+        let before = status(&env, None);
+        assert_eq!(before.installer, "none");
+        assert_eq!(before.python, None, "no env, no interpreter");
+        assert!(!before.current);
+        assert_eq!(before.declared, 0);
+
+        write_manifest(&env, "# a comment\n\n");
+        sync(&env, &installer).unwrap();
+        let after = status(&env, Some(&installer));
+        assert_eq!(after.installer, "pip");
+        assert!(after
+            .python
+            .as_deref()
+            .is_some_and(|v| v.starts_with("Python 3")));
+        assert!(after.current);
+        assert_eq!(after.declared, 0, "comments and blanks declare nothing");
+        assert_eq!(after.venv, env.venv);
+    }
+
+    #[test]
+    #[ignore = "needs uv on PATH; run by hand and in Task 7"]
+    fn sync_with_uv_creates_the_env() {
+        let installer = detect_installer(real_path().as_deref(), Some("uv"))
+            .expect("this test needs `uv` on PATH");
+        let (_tmp, env) = project();
+
+        sync(&env, &installer).unwrap();
+
+        assert!(env.python().is_file());
+        assert_eq!(
+            fs::read_to_string(env.lib.join("codescout.py")).unwrap(),
+            MODULE_TEXT
+        );
+        assert!(is_current(&env));
+        assert!(status(&env, Some(&installer)).python.is_some());
+    }
+}
