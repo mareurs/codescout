@@ -165,7 +165,12 @@ fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
         .env("CODESCOUT_PROJECT", &env.root)
         .env("PYTHONPATH", python_path)
         .status()
-        .with_context(|| format!("starting {}", python.display()))?;
+        .with_context(|| {
+            format!(
+                "starting {}; run `codescout py sync` to rebuild the environment",
+                python.display()
+            )
+        })?;
     Ok(exit_code_of(status))
 }
 

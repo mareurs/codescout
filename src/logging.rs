@@ -203,6 +203,20 @@ fn sync_append(path: &Path, msg: &str) {
     }
 }
 
+/// Whether the command line asks for debug logging: `--debug` or `--diagnostic` as an argument
+/// of the `start` subcommand, the only command that defines them. `args` is the whole command
+/// line, program name first.
+///
+/// Logging starts before the CLI is parsed, so this reads the raw arguments. It looks at no other
+/// subcommand's arguments: a script's arguments (`codescout py`) and a JSON argument (`codescout
+/// call`) are free-form text that can hold any word.
+pub fn debug_requested(args: &[String]) -> bool {
+    args.get(1).is_some_and(|command| command == "start")
+        && args[2..]
+            .iter()
+            .any(|arg| arg == "--debug" || arg == "--diagnostic")
+}
+
 /// The directory the log files go in: `<project>/.codescout` when `args` name an existing
 /// directory with `--project`, else `<cwd>/.codescout`.
 ///
@@ -567,6 +581,70 @@ mod tests {
             numbered(Path::new("diagnostic-abcd.log"), 3),
             PathBuf::from("diagnostic-abcd.log.3")
         );
+    }
+    /// `--debug` and `--diagnostic` belong to `start` alone. A script's arguments and a JSON
+    /// argument are free-form, so no other subcommand's arguments may turn logging on.
+    #[test]
+    fn only_the_start_subcommand_turns_debug_logging_on() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(debug_requested(&args(&["codescout", "start", "--debug"])));
+        assert!(debug_requested(&args(&[
+            "codescout",
+            "start",
+            "--diagnostic"
+        ])));
+        assert!(debug_requested(&args(&[
+            "codescout",
+            "start",
+            "--project",
+            "/p",
+            "--debug"
+        ])));
+        assert!(!debug_requested(&args(&["codescout", "start"])));
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "start",
+            "--project",
+            "/p"
+        ])));
+        // Another subcommand with the word as a plain argument.
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "py",
+            "s.py",
+            "--debug"
+        ])));
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "py",
+            "s.py",
+            "--diagnostic"
+        ])));
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "py",
+            "--project",
+            "p",
+            "-",
+            "--debug"
+        ])));
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "call",
+            "doc",
+            "--debug"
+        ])));
+        // No subcommand (clap refuses it: the server does not start) and no arguments at all.
+        assert!(!debug_requested(&args(&["codescout", "--debug"])));
+        assert!(!debug_requested(&args(&["codescout"])));
+        assert!(!debug_requested(&[]));
+        // `start` as a later word is not the subcommand.
+        assert!(!debug_requested(&args(&[
+            "codescout",
+            "py",
+            "start",
+            "--debug"
+        ])));
     }
 
     /// A server started with `--project /x` from some other directory must log under the project,

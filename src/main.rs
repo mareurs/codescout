@@ -368,12 +368,12 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Logging init happens before CLI parsing so startup errors are captured.
-    // We peek at raw args to detect --debug / --diagnostic before clap processes them.
-    // Caveat: this fires for any subcommand that receives these flags as arguments.
-    // Currently only `start` has them, so this is safe — revisit if other
-    // subcommands add conflicting flags.
-    let debug_mode = std::env::args().any(|a| a == "--debug" || a == "--diagnostic");
+    // Logging init happens before CLI parsing so startup errors are captured, so it reads the raw
+    // arguments. `--debug` and `--diagnostic` are defined by `start` alone, and only its
+    // arguments are read; another subcommand's free-form arguments (a script's, a JSON
+    // document) never turn logging on. A subcommand that gains these flags is added to
+    // `debug_requested`.
+    let debug_mode = codescout::logging::debug_requested(&std::env::args().collect::<Vec<_>>());
     let log_state = codescout::logging::init(debug_mode);
     let _log_guards = log_state.guards;
 

@@ -374,3 +374,112 @@ fn a_script_named_like_a_subcommand_runs_as_dot_slash_name() {
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
     assert_eq!(stdout_of(&out), "mine\n");
 }
+/// Asserts that `dir/.codescout` holds no debug or diagnostic log (it may not exist at all).
+fn assert_no_debug_logs(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir.join(".codescout")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("debug.log") && !name.starts_with("diagnostic-"),
+            "{} holds the log {name}",
+            dir.display()
+        );
+    }
+}
+
+// mutation: let the argument peek in `main` fire for any subcommand, as it did before.
+#[test]
+fn a_scripts_own_debug_flags_do_not_start_codescouts_logging_from_another_directory() {
+    let fx = fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let script = fx.root.join("s.py");
+    std::fs::write(
+        &script,
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    let root = fx.root.to_str().unwrap();
+    let other_dir = other.path().to_str().unwrap();
+    let out = py(
+        &fx,
+        &[
+            "--project",
+            root,
+            script.to_str().unwrap(),
+            "--debug",
+            "--diagnostic",
+            "--project",
+            other_dir,
+        ],
+    )
+    .current_dir(elsewhere.path())
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let argv: Value = serde_json::from_str(stdout_of(&out).trim()).unwrap();
+    assert_eq!(
+        argv,
+        serde_json::json!(["--debug", "--diagnostic", "--project", other_dir]),
+        "the script receives exactly its arguments"
+    );
+    assert!(
+        !elsewhere.path().join(".codescout").exists(),
+        "a script's flags made the runner create .codescout in the caller's directory"
+    );
+    assert!(
+        !other.path().join(".codescout").exists(),
+        "a script's --project moved the runner's logs"
+    );
+    assert_no_debug_logs(&fx.root);
+}
+
+// mutation: as above, with the script's `--project` the only one on the command line.
+#[test]
+fn a_scripts_own_project_flag_does_not_move_the_runners_logs() {
+    let fx = fixture();
+    let other = tempfile::tempdir().unwrap();
+    write_script(
+        &fx,
+        "s.py",
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+    );
+    let other_dir = other.path().to_str().unwrap();
+    let out = py(&fx, &["s.py", "--debug", "--project", other_dir])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let argv: Value = serde_json::from_str(stdout_of(&out).trim()).unwrap();
+    assert_eq!(argv, serde_json::json!(["--debug", "--project", other_dir]));
+    assert!(
+        !other.path().join(".codescout").exists(),
+        "a script's --project moved the runner's logs"
+    );
+    assert_no_debug_logs(&fx.root);
+}
+
+// mutation: leave the old message, which does not name `codescout py sync`.
+#[cfg(unix)]
+#[test]
+fn an_interpreter_that_cannot_start_is_a_runner_failure_naming_sync() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    // A regular file with no execute bit: `is_file()` still holds, so the environment reads as
+    // current and the runner goes on to start it.
+    let python = fx.root.join(".codescout/venv/env/bin/python");
+    std::fs::remove_file(&python).unwrap();
+    std::fs::write(&python, "not an interpreter\n").unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_script(&fx, "s.py", "print(\"never\")\n");
+    let out = py(&fx, &["s.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
+    let stderr = stderr_of(&out);
+    assert!(stderr.starts_with("codescout py:"), "{stderr}");
+    assert!(stderr.contains("codescout py sync"), "{stderr}");
+    assert!(stderr.contains("python"), "names the interpreter: {stderr}");
+    assert_eq!(stdout_of(&out), "");
+}
