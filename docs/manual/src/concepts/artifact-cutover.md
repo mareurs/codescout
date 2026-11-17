@@ -148,7 +148,7 @@ The classes are:
 
 | Class | Fact |
 |---|---|
-| `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for it. |
+| `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for an entry the text does not define, or a `params-entry` block with the fields that a defined entry's section lacks. |
 | `params_other` | A params key outside the entry collection. It has no committed home. |
 | `augmentation_shape` | The prompt and the shape of an augmentation. They go to a sidecar file. |
 | `event` | An event. It goes into the `## Events` section of a single-writer document. |
@@ -157,6 +157,42 @@ The classes are:
 | `write_cite` | A citation that a tool call wrote. It stays a catalog row. |
 | `rename` | A file whose name gives no valid key. |
 | `citation` | An old citation form in prose. `moved` rewrites it into the grammar. |
+
+A `params_entry` item has one of these reasons:
+
+- `section recovered from params` (`moved`): the text does not define the entry.
+  The tool writes a section with the entry's fields in a `params-entry` block.
+- `missing fields written to the entry's params-entry block` (`moved`): the text
+  defines the entry, and its section lacks some fields. The tool writes one
+  `params-entry` block with those fields, placed before the first heading that
+  follows the entry's heading, or at the end of the section. Lines already there
+  keep their bytes.
+- `the fields block would not read back as the entry's` (`unrecoverable`): the
+  place for the block lies inside a code fence, or the text with the block does not
+  show the fields in the entry's section. The tool writes nothing.
+- `entry exists; fields not in text: …` (`skipped`): the section already holds a
+  `params-entry` block, and the tool does not edit it. The reason lists the fields
+  that the section lacks.
+- `entry id is not a token` (`unrecoverable`): the entry has no id that the key
+  space accepts as a token.
+
+A field counts as held when the section's `params-entry` block has the key with an
+equal value, when a prose line of the section holds the key and the value, or, for
+`title`, when the entry's heading holds the title. On a prose line, a bold label
+such as `**Status:** open` holds its field whatever the case of the key, and the
+value must stand as a whole word: `open` is not held by `reopened`. The tool
+writes only the fields that no such place holds.
+
+The values in a `params-entry` block are inert. The derived catalog and
+`trackers apply` never read them, and `status` is no exception. The tool does not
+rewrite old citation forms inside a block.
+
+`## Rewrites` does not list block inserts. `## Files` shows each file that has
+one.
+
+The fields of an entry in a frozen file stay `unrecoverable`, and `trackers apply`
+drops them when it deletes the source. To keep them, repair the code that names
+the file before `export`. The cutover cannot run again after `build`.
 
 A `skipped` event has one of these reasons:
 
