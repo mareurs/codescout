@@ -88,19 +88,52 @@ pub(super) struct History {
     pub rows: Vec<HistoryRow>,
 }
 
-/// A tracked document that a commit changed: where it was in that commit and how it changed.
+/// A delta of a commit that is not a delete, with the frontmatter `status` of its path in that
+/// commit. It is a hit when its path is tracked.
 struct Hit {
     /// The path in the commit being read.
     path: String,
     kind: &'static str,
     /// The path the document had in the parent, for a rename.
     from: Option<String>,
+    /// [`status_at`] of `path` in the commit's tree, read whether or not the path is tracked: a
+    /// diff worker does not know the tracked paths. The fold returns its error only for a hit.
+    status: anyhow::Result<Option<String>>,
 }
 
 /// The most first-parent steps [`extend`] looks back for the stored commit. A longer distance is
 /// walked in full: the extension earns its keep on the short step between two updates.
 // cap-class: NOT_A_CAP — past it the history is walked in full, so the stored rows are always a complete history of the commit and no partial result is ever presented as complete
 pub(super) const EXTEND_LIMIT: usize = 2_000;
+
+/// The most threads [`walk_from`] diffs a batch on.
+// cap-class: NOT_A_CAP — a thread count; no result is bounded by it
+const WALK_THREADS_MAX: usize = 8;
+
+/// How many first-parent commits [`walk_from`] reads before it diffs them. Every commit of a batch
+/// is diffed, also those past the point where the fold stops: the batch bounds that waste.
+const WALK_BATCH: usize = 256;
+
+/// How [`walk_from_with`] spreads the tree diffs: it reads up to `batch` first-parent commits,
+/// diffs them on up to `threads` threads, and folds the results in walk order. `{ threads: 1,
+/// batch: 1 }` is the sequential walk, on the calling thread.
+#[derive(Clone, Copy, Debug)]
+struct Workers {
+    threads: usize,
+    batch: usize,
+}
+
+impl Workers {
+    /// `min(available_parallelism, WALK_THREADS_MAX)` threads (1 when the parallelism cannot be
+    /// read), [`WALK_BATCH`] commits a batch.
+    fn production() -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        Workers {
+            threads: cores.min(WALK_THREADS_MAX),
+            batch: WALK_BATCH,
+        }
+    }
+}
 
 /// What [`walk_from`] found.
 struct Segment {
@@ -332,104 +365,82 @@ fn has_unspellable_name(repo: &git2::Repository, tree: &git2::Tree) -> anyhow::R
 /// the full walk's rows only when no name in the trees of `stop` and `commit` is told apart by a
 /// spelling another name can share (a `\` or a byte that is not UTF-8): the caller checks that
 /// ([`extend_within`]).
+///
+/// [`walk_from_with`] on [`Workers::production`].
 fn walk_from(
     repo: &git2::Repository,
     commit: &git2::Commit,
     stop: Option<git2::Oid>,
+) -> anyhow::Result<Segment> {
+    walk_from_with(repo, commit, stop, Workers::production())
+}
+
+/// [`walk_from`], its tree diffs spread as `workers` says. The result does not depend on
+/// `workers`: each batch is read along the first-parent line (phase 1), its commits are diffed
+/// against their first parents with no knowledge of the tracked paths (phase 2, in parallel), and
+/// the diffs are folded in walk order by the one sequential rule (phase 3). A position the fold
+/// never reaches (the tracked paths emptied, or an earlier position bounded the walk or failed
+/// it) has no effect, whatever its diff gave, an absent object or an error included.
+fn walk_from_with(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    stop: Option<git2::Oid>,
+    workers: Workers,
 ) -> anyhow::Result<Segment> {
     // Path as `diff_trees` spells it in the commit being read -> path in the indexed commit.
     let mut documents: BTreeSet<String> = BTreeSet::new();
     collect_documents(repo, &commit.tree()?, "", &mut documents)?;
     let mut tracked = track(&documents);
 
+    let batch = workers.batch.max(1);
     let mut rows: Vec<HistoryRow> = Vec::new();
-    let mut current = commit.clone();
+    // The next commit to read; `None` once the line ends (a root, a shallow boundary, `stop`, or a
+    // parent that cannot be read).
+    let mut next = Some(commit.clone());
     let mut pos: i64 = 0;
     // Set when an object the walk needs is absent (a partial clone): the walk stops there.
     let mut bounded = false;
-    while !tracked.is_empty() {
-        if stop == Some(current.id()) {
+    'walk: while !tracked.is_empty() {
+        let steps = read_steps(&mut next, &mut pos, stop, batch);
+        if steps.is_empty() {
             break;
         }
-        let Some(tree) = present(current.tree())? else {
-            bounded = true;
-            break;
-        };
-        // libgit2 applies a shallow graft when it parses a commit, so the boundary commit has no
-        // parent here, as a root does.
-        let parent = if current.parent_count() == 0 {
-            None
-        } else {
-            let read = present(current.parent(0))
-                .with_context(|| format!("reading the first parent of {}", current.id()))?;
-            let Some(p) = read else {
-                bounded = true;
-                break;
-            };
-            Some(p)
-        };
-        let parent_tree = match &parent {
-            Some(p) => {
-                let Some(t) = present(p.tree())? else {
+        let diffed = diff_steps(repo, &steps, workers.threads);
+
+        for (step, diffed) in steps.into_iter().zip(diffed) {
+            if tracked.is_empty() {
+                break 'walk;
+            }
+            let candidates = match diffed {
+                Diffed::Absent => {
                     bounded = true;
-                    break;
+                    break 'walk;
+                }
+                Diffed::Failed(e) => return Err(e),
+                Diffed::ParentUnreadable => {
+                    let Parent::Unreadable(e) = step.parent else {
+                        anyhow::bail!(
+                            "a history walk worker reported the parent of {} unreadable, \
+                             but it was read",
+                            step.id
+                        );
+                    };
+                    return Err(e);
+                }
+                Diffed::Deltas(candidates) => candidates,
+            };
+
+            // The hits, against the tracked paths as they stood before this commit. Keyed by the
+            // indexed path: one row per document per commit, whatever the delta order.
+            let mut hits: BTreeMap<String, Hit> = BTreeMap::new();
+            for candidate in candidates {
+                let Some(head) = tracked.get(&candidate.path) else {
+                    continue;
                 };
-                Some(t)
+                hits.entry(head.clone()).or_insert(candidate);
             }
-            None => None,
-        };
-        let deltas = match diff_trees(repo, parent_tree.as_ref(), &tree, Some(PATHSPEC)) {
-            Ok(deltas) => deltas,
-            Err(e)
-                if e.downcast_ref::<git2::Error>()
-                    .is_some_and(is_absent_object) =>
-            {
-                bounded = true;
-                break;
-            }
-            Err(e) => {
-                return Err(e.context(format!("diffing {} against its first parent", current.id())))
-            }
-        };
-
-        // The hits, against the tracked paths as they stood before this commit. Keyed by the
-        // indexed path: one row per document per commit, whatever the delta order.
-        let mut hits: BTreeMap<String, Hit> = BTreeMap::new();
-        for delta in &deltas {
-            let (kind, from) = match &delta.status {
-                DiffStatus::Added => ("added", None),
-                DiffStatus::Modified => ("modified", None),
-                DiffStatus::Renamed { old_path } => ("renamed", Some(old_path.clone())),
-                // A delete says nothing about a path that is tracked: a tracked path is a file in
-                // this commit. (The old half of a file/symlink swap is a delete too.)
-                DiffStatus::Deleted => continue,
-            };
-            let Some(head) = tracked.get(&delta.path) else {
+            if hits.is_empty() {
                 continue;
-            };
-            hits.entry(head.clone()).or_insert(Hit {
-                path: delta.path.clone(),
-                kind,
-                from,
-            });
-        }
-
-        if !hits.is_empty() {
-            let commit_sha = current.id().to_string();
-            let committed_at = current.committer().when().seconds();
-            let author = String::from_utf8_lossy(current.author().name_bytes()).into_owned();
-            for (head, hit) in &hits {
-                rows.push(HistoryRow {
-                    rel_path: head.clone(),
-                    walk_pos: pos,
-                    commit_sha: commit_sha.clone(),
-                    committed_at,
-                    author: author.clone(),
-                    change_kind: hit.kind,
-                    status: status_at(repo, &tree, &hit.path).with_context(|| {
-                        format!("reading the status of {} in {commit_sha}", hit.path)
-                    })?,
-                });
             }
             // Removals first, then insertions. The two sets are disjoint (a rename's source is
             // absent from this commit's tree and a hit path is present in it), so the order of
@@ -444,14 +455,18 @@ fn walk_from(
                     tracked.insert(from.clone(), head.clone());
                 }
             }
-        }
-
-        match parent {
-            Some(p) => {
-                current = p;
-                pos += 1;
+            let commit_sha = step.id.to_string();
+            for (head, hit) in hits {
+                rows.push(HistoryRow {
+                    rel_path: head,
+                    walk_pos: step.pos,
+                    commit_sha: commit_sha.clone(),
+                    committed_at: step.committed_at,
+                    author: step.author.clone(),
+                    change_kind: hit.kind,
+                    status: hit.status?,
+                });
             }
-            None => break,
         }
     }
 
@@ -460,6 +475,198 @@ fn walk_from(
         tracked,
         bounded,
     })
+}
+
+/// A first-parent commit of the walk, as phase 1 read it: no tree of it is read yet.
+struct Step {
+    pos: i64,
+    id: git2::Oid,
+    tree: git2::Oid,
+    /// The committer's time, in seconds.
+    committed_at: i64,
+    /// The author's name (lossy UTF-8).
+    author: String,
+    parent: Parent,
+}
+
+/// The first parent of a [`Step`].
+enum Parent {
+    /// A root, or a shallow boundary (libgit2 applies the graft when it parses a commit): the
+    /// commit is diffed against the empty tree.
+    None,
+    Read {
+        tree: git2::Oid,
+    },
+    /// The object database lacks the parent commit: the walk is bounded at this step.
+    Absent,
+    /// Reading the parent failed: the walk fails at this step.
+    Unreadable(anyhow::Error),
+}
+
+/// Read up to `batch` steps along the first-parent line from `next`, numbering them from `pos`.
+/// The line ends (and `next` is left `None`) at `stop`, which is not a step, and after a step
+/// whose parent is not [`Parent::Read`].
+fn read_steps<'repo>(
+    next: &mut Option<git2::Commit<'repo>>,
+    pos: &mut i64,
+    stop: Option<git2::Oid>,
+    batch: usize,
+) -> Vec<Step> {
+    let mut steps = Vec::new();
+    while steps.len() < batch {
+        let Some(current) = next.take() else {
+            break;
+        };
+        if stop == Some(current.id()) {
+            break;
+        }
+        let (parent, following) = if current.parent_count() == 0 {
+            (Parent::None, None)
+        } else {
+            match present(current.parent(0))
+                .with_context(|| format!("reading the first parent of {}", current.id()))
+            {
+                Ok(Some(p)) => (Parent::Read { tree: p.tree_id() }, Some(p)),
+                Ok(None) => (Parent::Absent, None),
+                Err(e) => (Parent::Unreadable(e), None),
+            }
+        };
+        steps.push(Step {
+            pos: *pos,
+            id: current.id(),
+            tree: current.tree_id(),
+            committed_at: current.committer().when().seconds(),
+            author: String::from_utf8_lossy(current.author().name_bytes()).into_owned(),
+            parent,
+        });
+        *pos += 1;
+        *next = following;
+    }
+    steps
+}
+
+/// What phase 2 found for one [`Step`].
+enum Diffed {
+    /// An object the diff needs is absent: the walk is bounded here, if the fold reaches it.
+    Absent,
+    /// Reading a tree or diffing failed: the walk fails here, if the fold reaches it.
+    Failed(anyhow::Error),
+    /// The step's [`Parent::Unreadable`] error stands, the commit's own tree having been read.
+    ParentUnreadable,
+    /// Every delta that is not a delete, in `diff_trees`'s order.
+    Deltas(Vec<Hit>),
+}
+
+/// [`diff_step`] of every step, in step order. With more than one thread, each worker opens its
+/// own repository at `repo.path()` (a `git2::Repository` is not `Sync`) and takes the next
+/// undiffed step until none is left; a step no worker diffed (every worker failed to open the
+/// repository) is diffed on the calling thread, so the result never depends on the threads.
+fn diff_steps(repo: &git2::Repository, steps: &[Step], threads: usize) -> Vec<Diffed> {
+    let threads = threads.min(steps.len());
+    if threads <= 1 {
+        return steps.iter().map(|step| diff_step(repo, step)).collect();
+    }
+    let mut slots: Vec<Option<Diffed>> =
+        std::iter::repeat_with(|| None).take(steps.len()).collect();
+    let claimed = std::sync::atomic::AtomicUsize::new(0);
+    let (claimed, path) = (&claimed, repo.path());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(move || {
+                    let mut done: Vec<(usize, Diffed)> = Vec::new();
+                    let own = match git2::Repository::open(path) {
+                        Ok(own) => own,
+                        Err(e) => {
+                            tracing::debug!(
+                                "a history walk worker could not open the repository: {e}"
+                            );
+                            return done;
+                        }
+                    };
+                    loop {
+                        let i = claimed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(step) = steps.get(i) else {
+                            return done;
+                        };
+                        done.push((i, diff_step(&own, step)));
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            let done = handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            for (i, diffed) in done {
+                slots[i] = Some(diffed);
+            }
+        }
+    });
+    slots
+        .into_iter()
+        .zip(steps)
+        .map(|(slot, step)| slot.unwrap_or_else(|| diff_step(repo, step)))
+        .collect()
+}
+
+/// The diff of `step`'s commit against its first parent, and the status of each delta that is
+/// not a delete: everything of the step that does not depend on the tracked paths. The reads and
+/// their order are the sequential walk's: the commit's tree, its parent, the parent's tree, the
+/// diff.
+fn diff_step(repo: &git2::Repository, step: &Step) -> Diffed {
+    let tree = match present(repo.find_tree(step.tree)) {
+        Ok(Some(tree)) => tree,
+        Ok(None) => return Diffed::Absent,
+        Err(e) => return Diffed::Failed(e.into()),
+    };
+    let parent_tree = match &step.parent {
+        Parent::None => None,
+        Parent::Absent => return Diffed::Absent,
+        Parent::Unreadable(_) => return Diffed::ParentUnreadable,
+        Parent::Read { tree } => match present(repo.find_tree(*tree)) {
+            Ok(Some(tree)) => Some(tree),
+            Ok(None) => return Diffed::Absent,
+            Err(e) => return Diffed::Failed(e.into()),
+        },
+    };
+    let deltas = match diff_trees(repo, parent_tree.as_ref(), &tree, Some(PATHSPEC)) {
+        Ok(deltas) => deltas,
+        Err(e)
+            if e.downcast_ref::<git2::Error>()
+                .is_some_and(is_absent_object) =>
+        {
+            return Diffed::Absent
+        }
+        Err(e) => {
+            return Diffed::Failed(
+                e.context(format!("diffing {} against its first parent", step.id)),
+            )
+        }
+    };
+    let commit_sha = step.id.to_string();
+    let candidates = deltas
+        .into_iter()
+        .filter_map(|delta| {
+            let (kind, from) = match delta.status {
+                DiffStatus::Added => ("added", None),
+                DiffStatus::Modified => ("modified", None),
+                DiffStatus::Renamed { old_path } => ("renamed", Some(old_path)),
+                // A delete says nothing about a path that is tracked: a tracked path is a file in
+                // this commit. (The old half of a file/symlink swap is a delete too.)
+                DiffStatus::Deleted => return None,
+            };
+            let status = status_at(repo, &tree, &delta.path)
+                .with_context(|| format!("reading the status of {} in {commit_sha}", delta.path));
+            Some(Hit {
+                path: delta.path,
+                kind,
+                from,
+                status,
+            })
+        })
+        .collect();
+    Diffed::Deltas(candidates)
 }
 /// Whether `e` says the object database lacks an object: a partial clone's absent commit, tree or
 /// blob. libgit2 reports each such read as class `Odb`, code `NotFound`. A path that a tree lacks
@@ -723,6 +930,374 @@ mod tests {
     fn total_rows(conn: &Connection) -> i64 {
         conn.query_row("SELECT count(*) FROM doc_history", [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// A segment's rows, tracked paths and bound, in a form `assert_eq!` compares.
+    type Walked = (
+        Vec<(
+            String,
+            i64,
+            String,
+            i64,
+            String,
+            &'static str,
+            Option<String>,
+        )>,
+        BTreeMap<String, String>,
+        bool,
+    );
+
+    fn walked(segment: Segment) -> Walked {
+        let rows = segment
+            .rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.rel_path,
+                    r.walk_pos,
+                    r.commit_sha,
+                    r.committed_at,
+                    r.author,
+                    r.change_kind,
+                    r.status,
+                )
+            })
+            .collect();
+        (rows, segment.tracked.into_iter().collect(), segment.bounded)
+    }
+
+    fn walk_with(
+        repo: &git2::Repository,
+        tip: git2::Oid,
+        stop: Option<git2::Oid>,
+        workers: Workers,
+    ) -> Walked {
+        let commit = repo.find_commit(tip).unwrap();
+        walked(walk_from_with(repo, &commit, stop, workers).unwrap())
+    }
+
+    /// The snapshots of a chain of 40 commits: documents added, edited (with a changing status),
+    /// deleted, one renamed (commit 12), one deleted (15) and added again (25), and one commit
+    /// (20) that touches no `.md` file. Every commit changes `notes.txt`, so no two share a tree.
+    fn forty_snapshots() -> Vec<Vec<(String, Vec<u8>)>> {
+        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut snapshots = Vec::new();
+        for k in 0..40u32 {
+            files.insert("notes.txt".to_owned(), format!("note {k}\n").into_bytes());
+            if k == 0 {
+                for name in ["a", "b", "c"] {
+                    let body = doc("draft", &format!("{BODY} {name}"));
+                    files.insert(format!("docs/{name}.md"), body.into_bytes());
+                }
+            }
+            if k % 3 == 1 {
+                let body = doc(&format!("s{k}"), &format!("{BODY} a"));
+                files.insert("docs/a.md".to_owned(), body.into_bytes());
+            }
+            if k % 7 == 2 {
+                files.insert(format!("docs/n{k}.md"), format!("# N{k}\n").into_bytes());
+            }
+            if k % 4 == 3 {
+                files.insert(
+                    "docs/n2.md".to_owned(),
+                    format!("# N2 at {k}\n").into_bytes(),
+                );
+            }
+            match k {
+                12 => {
+                    let body = files.remove("docs/b.md").unwrap();
+                    files.insert("docs/archive/b.md".to_owned(), body);
+                }
+                15 => {
+                    files.remove("docs/c.md").unwrap();
+                }
+                25 => {
+                    let body = doc("active", &format!("{BODY} c again"));
+                    files.insert("docs/c.md".to_owned(), body.into_bytes());
+                }
+                30 => {
+                    files.remove("docs/n9.md").unwrap();
+                }
+                33 => {
+                    let body = doc("archived", &format!("{BODY} b"));
+                    files.insert("docs/archive/b.md".to_owned(), body.into_bytes());
+                }
+                _ => {}
+            }
+            snapshots.push(files.iter().map(|(p, b)| (p.clone(), b.clone())).collect());
+        }
+        snapshots
+    }
+
+    /// A chain of `snapshots`, one second apart, root first.
+    fn chain_of(repo: &git2::Repository, snapshots: &[Vec<(String, Vec<u8>)>]) -> Vec<git2::Oid> {
+        let entries: Vec<Vec<(&str, u32, &[u8])>> = snapshots
+            .iter()
+            .map(|files| {
+                files
+                    .iter()
+                    .map(|(p, b)| (p.as_str(), FILE, b.as_slice()))
+                    .collect()
+            })
+            .collect();
+        let timed: Vec<(Entries, i64)> = entries
+            .iter()
+            .enumerate()
+            .map(|(k, e)| (e.as_slice(), 1_700_000_000 + k as i64))
+            .collect();
+        chain(repo, &timed)
+    }
+
+    /// Remove the loose object file of `oid` from `repo`'s object database. Every object of these
+    /// fixtures is loose: libgit2 writes loose objects and nothing here packs.
+    fn delete_loose_object(repo: &git2::Repository, oid: git2::Oid) {
+        let hex = oid.to_string();
+        let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::remove_file(&file).unwrap_or_else(|e| panic!("removing {}: {e}", file.display()));
+    }
+
+    /// Replace the loose object file of `oid` with bytes that are not a zlib stream: a read of the
+    /// object fails with an error that is not "absent".
+    fn corrupt_loose_object(repo: &git2::Repository, oid: git2::Oid) {
+        delete_loose_object(repo, oid);
+        let hex = oid.to_string();
+        let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::write(&file, b"not a zlib stream").unwrap();
+    }
+
+    // mutation: fold the batch's results out of position order, or let a later position's diff
+    // decide a hit before an earlier one updated `tracked`: the rows differ from `{ 1, 1 }`'s.
+    #[test]
+    fn parallel_and_sequential_walks_give_equal_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let ids = chain_of(&repo, &forty_snapshots());
+        let tip = ids[39];
+        let sequential = Workers {
+            threads: 1,
+            batch: 1,
+        };
+        for stop in [None, Some(ids[9])] {
+            let expected = walk_with(&repo, tip, stop, sequential);
+            assert!(
+                expected.0.len() > 20,
+                "the fixture walks too little: {:?}",
+                expected.0
+            );
+            assert!(
+                expected.0.iter().any(|r| r.5 == "renamed"),
+                "no rename walked"
+            );
+            assert!(!expected.2, "the fixture walk is bounded");
+            for workers in [
+                Workers {
+                    threads: 4,
+                    batch: 3,
+                },
+                Workers {
+                    threads: 8,
+                    batch: 256,
+                },
+            ] {
+                assert_eq!(
+                    walk_with(&repo, tip, stop, workers),
+                    expected,
+                    "{workers:?}, stop {stop:?}"
+                );
+            }
+        }
+        // With a stop the walk ends with documents still tracked: `tracked` is compared too.
+        let stopped = walk_with(&repo, tip, Some(ids[9]), sequential);
+        assert!(!stopped.1.is_empty());
+    }
+
+    /// Six commits `c1` (the root) to `c6` (the tip), `ids[0]` to `ids[5]`: `c1` and `c2` touch only
+    /// `notes.txt`, `c3` adds every document, `c4` to `c6` edit them. Every commit has its own
+    /// `notes.txt`, so no two share a root tree. The walk reads the trees of `c6` to `c2` (`c2`'s as
+    /// the parent tree of `c3`, where the tracked paths empty) and never `c1`'s.
+    fn six_commits(repo: &git2::Repository) -> Vec<git2::Oid> {
+        let snapshots: Vec<Vec<(String, Vec<u8>)>> = (1..=6)
+            .map(|c| {
+                let mut files = vec![("notes.txt".to_owned(), format!("note {c}\n").into_bytes())];
+                if c >= 3 {
+                    files.push((
+                        "docs/a.md".to_owned(),
+                        doc(&format!("s{c}"), BODY).into_bytes(),
+                    ));
+                    files.push(("docs/b.md".to_owned(), format!("# B {c}\n").into_bytes()));
+                }
+                files
+            })
+            .collect();
+        chain_of(repo, &snapshots)
+    }
+
+    /// The sequential walk, on the calling thread.
+    const SEQUENTIAL: Workers = Workers {
+        threads: 1,
+        batch: 1,
+    };
+
+    // mutation: mark the walk bounded at any absent position of the batch, rather than at the
+    // first one the fold reaches: the walk below is bounded although it never needs that tree.
+    #[test]
+    fn an_absent_object_past_the_point_the_walk_stops_does_not_bound_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = {
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            let ids = six_commits(&repo);
+            // The tree of c1, the root: the walk stops at c3 (position 3) and never reads it.
+            let tree = repo.find_commit(ids[0]).unwrap().tree_id();
+            delete_loose_object(&repo, tree);
+            ids
+        };
+        // A fresh handle: nothing of the deleted tree in an object cache.
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let tree = repo.find_commit(ids[0]).unwrap().tree_id();
+        assert!(repo.find_tree(tree).is_err_and(|e| is_absent_object(&e)));
+
+        let sequential = walk_with(&repo, ids[5], None, SEQUENTIAL);
+        assert!(!sequential.2, "the sequential walk is bounded");
+        assert!(sequential.1.is_empty(), "{:?}", sequential.1);
+        assert_eq!(sequential.0.len(), 8, "{:?}", sequential.0);
+        // A batch of six: phase 2 also diffs c2 against c1 and c1 against nothing, both absent.
+        let parallel = walk_with(
+            &repo,
+            ids[5],
+            None,
+            Workers {
+                threads: 4,
+                batch: 6,
+            },
+        );
+        assert!(!parallel.2, "the parallel walk is bounded");
+        assert_eq!(parallel, sequential);
+    }
+
+    // mutation: skip an absent position instead of bounding the walk there, or bound it at the
+    // batch's end: `bounded` is false, or the rows differ.
+    #[test]
+    fn an_absent_object_the_walk_reaches_bounds_it_at_that_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = {
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            let ids = six_commits(&repo);
+            // The tree of c4: c5 (position 1) is diffed against it, c4 (position 2) reads it.
+            let tree = repo.find_commit(ids[3]).unwrap().tree_id();
+            delete_loose_object(&repo, tree);
+            ids
+        };
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let tree = repo.find_commit(ids[3]).unwrap().tree_id();
+        assert!(repo.find_tree(tree).is_err_and(|e| is_absent_object(&e)));
+
+        let sequential = walk_with(&repo, ids[5], None, SEQUENTIAL);
+        assert!(sequential.2, "the sequential walk is not bounded");
+        // Only c6's rows: the walk is bounded at position 1.
+        assert_eq!(sequential.0.len(), 2, "{:?}", sequential.0);
+        assert!(sequential.0.iter().all(|r| r.1 == 0), "{:?}", sequential.0);
+        let parallel = walk_with(
+            &repo,
+            ids[5],
+            None,
+            Workers {
+                threads: 4,
+                batch: 6,
+            },
+        );
+        assert!(parallel.2, "the parallel walk is not bounded");
+        assert_eq!(parallel, sequential);
+    }
+
+    // mutation: return a parent read error from phase 1 at once, rather than at the position the
+    // fold reaches: the walk below fails although it never needs c1.
+    #[test]
+    fn an_unreadable_parent_past_the_point_the_walk_stops_does_not_fail_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ids = {
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            let ids = six_commits(&repo);
+            // c1's commit object, the parent of c2: read only past c3, where the walk stops.
+            corrupt_loose_object(&repo, ids[0]);
+            ids
+        };
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let read = repo.find_commit(ids[0]);
+        assert!(
+            read.as_ref().is_err_and(|e| !is_absent_object(e)),
+            "the corrupt commit reads as {:?}",
+            read.map(|c| c.id())
+        );
+
+        let sequential = walk_with(&repo, ids[5], None, SEQUENTIAL);
+        assert!(!sequential.2);
+        let parallel = walk_with(
+            &repo,
+            ids[5],
+            None,
+            Workers {
+                threads: 4,
+                batch: 6,
+            },
+        );
+        assert_eq!(parallel, sequential);
+    }
+
+    // mutation: return a `status_at` error of any delta, rather than of a hit: the walk below fails
+    // on a document it no longer tracks.
+    #[test]
+    fn an_unreadable_blob_of_an_untracked_path_does_not_fail_the_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ids, corrupt) = {
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            // `docs/gone.md` is edited in c2 and deleted in c3: the walk from c4 does not track it at
+            // c2, so the sequential walk never reads its status there.
+            let snapshots: Vec<Vec<(String, Vec<u8>)>> = (1..=4)
+                .map(|c| {
+                    let mut files = vec![
+                        ("notes.txt".to_owned(), format!("note {c}\n").into_bytes()),
+                        (
+                            "docs/a.md".to_owned(),
+                            doc(&format!("s{c}"), BODY).into_bytes(),
+                        ),
+                    ];
+                    if c <= 2 {
+                        files.push((
+                            "docs/gone.md".to_owned(),
+                            doc(&format!("gone {c}"), "Soon deleted.").into_bytes(),
+                        ));
+                    }
+                    files
+                })
+                .collect();
+            let ids = chain_of(&repo, &snapshots);
+            let tree = repo.find_commit(ids[1]).unwrap().tree().unwrap();
+            let corrupt = tree.get_path(Path::new("docs/gone.md")).unwrap().id();
+            corrupt_loose_object(&repo, corrupt);
+            (ids, corrupt)
+        };
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let c2_tree = repo.find_commit(ids[1]).unwrap().tree().unwrap();
+        assert!(
+            status_at(&repo, &c2_tree, "docs/gone.md").is_err(),
+            "the blob {corrupt} still reads"
+        );
+
+        let sequential = walk_with(&repo, ids[3], None, SEQUENTIAL);
+        assert_eq!(sequential.0.len(), 4, "{:?}", sequential.0);
+        assert!(sequential.0.iter().all(|r| r.0 == "docs/a.md"));
+        for workers in [
+            Workers {
+                threads: 4,
+                batch: 4,
+            },
+            Workers {
+                threads: 8,
+                batch: 256,
+            },
+        ] {
+            assert_eq!(walk_with(&repo, ids[3], None, workers), sequential);
+        }
     }
 
     // mutation: drop `tracked.insert(from, head)` after a rename: the document's history ends at
