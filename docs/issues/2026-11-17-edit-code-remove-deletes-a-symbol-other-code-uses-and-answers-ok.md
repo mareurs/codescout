@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: The report builder is unit-tested; the sweep inside do_remove and its wiring need a language server and were read, not run. The sweep is textual, so it can name an unrelated symbol of the same name, and it skips names shorter than 4 characters. The fix warns; it does not refuse. The running server predates the fix.
+unverified: Checked live for the Python case only. The Rust case (a caller in the same file) was not run. The sweep is textual, so it can name an unrelated symbol of the same name, and it skips names shorter than 4 characters. The fix warns; it does not refuse.
 ---
 
 # BUG: edit_code remove deletes a symbol that other code uses and answers ok with no warning
@@ -82,6 +82,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Two tests in `src/tools/symbol/tests.rs`: `a_removal_that_leaves_a_source_mention_is_reported_incomplete` (failed against the stub, measured 2026-11-17) and the control `a_removal_whose_only_mentions_are_documentation_is_not_incomplete`. No test runs `do_remove` with a language server.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`, Python fixture `tests/fixtures/python-library` (restored with `git checkout` afterwards): `edit_code(action="remove", symbol="duty_multiplier")` answered `status: ok` with `remaining_references` naming `library/pricing/__init__.py` line 9 (`from library.pricing.duties import duty_multiplier as apply_duty`) and a `warning` and `completeness_warning` that name that file. The Rust case was not re-run.
 
 ## References
 

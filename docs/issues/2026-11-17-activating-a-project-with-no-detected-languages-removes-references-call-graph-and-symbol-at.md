@@ -44,6 +44,8 @@ Albert saw the same pair of announcements twice (with and without subagents) for
 
 1/1 on `325a43f86` with a worktree that has no `.codescout/workspace.toml` (the activation said "No .codescout/workspace.toml here (it is gitignored, so it does not travel into a worktree)"). A fixture activation on the same build, `tests/fixtures/rust-library`, answered `languages: ["rust"]` and no announcement was seen, so the trigger is the empty list and not the activation as such. Albert: 2/2 on `afac1bb72` with a fixture that answered `languages: []`.
 
+Second reproduction, 2026-11-17 on build `60382d8d6`: after `/mcp` reconnected the server from a session whose working directory is a git worktree, `workspace(action="status")` answered `languages: []`, `workspace: null`, and the harness listed `references`, `call_graph` and `symbol_at` as no longer available, with no `activate` call in between. So a server that starts in such a directory has the problem from the start.
+
 ## Environment
 
 Linux, Claude Code, server build `325a43f86`.

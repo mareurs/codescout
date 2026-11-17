@@ -12,7 +12,6 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: high
-unverified: Verified by unit tests and the gate. The running server predates the fix, so the four calls were not repeated through a rebuilt server. glob mode of tree was not changed.
 ---
 
 # BUG: tree answers "(empty directory)" for a missing path, a file, max_depth=0 and limit=0
@@ -80,6 +79,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Four tests in `src/tools/tree.rs`: `a_missing_path_is_refused_and_the_nearest_directory_is_named`, `a_file_path_is_refused_and_says_it_is_a_file`, `a_zero_max_depth_or_limit_is_refused_not_listed_as_empty` and the control `an_existing_directory_still_lists_after_the_path_checks`. The first three failed against the old code with `entries: []` (measured 2026-11-17). Gate green in the worktree before the rebase.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6` (a descendant of `7eab3a15d`), reconnected after the fix: all four calls refuse. A missing path: `path not found: … Nearest existing directory: …/src.` A file: `path is a file, not a directory`. `max_depth=0` and `limit=0`: `… must be at least 1`.
 
 ## References
 

@@ -12,7 +12,6 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: text_sweep_in_files is unit-tested. Its call in do_rename was read, not run (it needs a language server). The running server predates the fix.
 ---
 
 # BUG: edit_code rename reports textual_match_count 0 while a mention of the old name remains in an edited file
@@ -83,6 +82,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Two tests in `src/tools/symbol/tests.rs`: `the_sweep_of_named_files_finds_what_a_rename_left_in_an_edited_file` (failed against the stub, measured 2026-11-17) and the control `the_sweep_of_named_files_is_empty_when_the_old_name_is_gone`. The existing `text_sweep` tests still pass.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`, Python fixture (restored afterwards): after a comment `# duty_multiplier returns the flat rate` was added in `duties.py`, `edit_code(action="rename", symbol="duty_multiplier", new_name="duty_factor")` answered `textual_match_count: 1` with `library/pricing/duties.py` line 6 and the preview of the comment. `status` stayed `ok`, because a leftover in an edited file does not count as an under-reach.
 
 ## References
 

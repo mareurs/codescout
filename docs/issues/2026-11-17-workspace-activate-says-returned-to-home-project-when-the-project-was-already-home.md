@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: low
-unverified: The focus-switch path (activating a workspace member by id) was not changed and was not checked for the same wording. The running server predates the fix.
+unverified: The focus-switch path (activating a workspace member by id) was not changed and was not checked for the same wording.
 ---
 
 # BUG: workspace(activate) says "Returned to home project" when the project was already home
@@ -71,6 +71,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 `activate_hint_says_already_home_when_the_root_did_not_change` in `src/tools/config/tests.rs`. It failed against the old code with exactly the hint Albert reported (measured 2026-11-17). `activate_hint_shows_returned_when_back_home` still passes.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`: re-activating the active home project (a worktree) answers `Already the active home project; nothing changed. CWD: …`.
 
 ## References
 

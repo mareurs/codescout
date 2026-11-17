@@ -48,6 +48,8 @@ __init__.py:9: from library.pricing.duties import duty_factor as apply_duty
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). The sweep after a rename also scans the files the rename edited, so `textual_matches` and `textual_match_count` name a leftover mention there. Issue: `docs/issues/2026-11-17-edit-code-rename-reports-textual-match-count-0-while-a-mention-remains.md`. The sweep function is unit-tested; its call in `do_rename` was read, not run.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`, Python fixture: after the rename, `textual_match_count` is 1 and `textual_matches` names `library/pricing/duties.py` line 6 (the comment). This supersedes "read, not run" above.
+
 **Cost:** An agent that trusts `0` skips its own `grep` and leaves stale names in comments and docstrings.
 
 **Known?** Related, not the same: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed; introduced the sweep) and `docs/issues/2026-11-07-references-and-rename-textual-matches-rewrite-a-backslash-in-a-file-name.md` (open; same sweep, a path bug). The class is a zero that does not name its scope: `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.

@@ -33,6 +33,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-004, reported 
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `index(cancel)` now peeks the index lock and answers `running_elsewhere` with the holder pid when another process holds it. Issue: `docs/issues/2026-11-17-index-cancel-answers-no-active-sync-while-another-process-holds-the-build.md`. Not run with a real second process; the answer builder is unit-tested.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`: only the control (`no_active_sync` with no build running). The `running_elsewhere` answer was not observed, for lack of a second process holding the lock.
+
 **Cost:** Two extra tool calls and a manual `kill`. An agent that trusts `no_active_sync` would tell the user the build had stopped while it was still running.
 
 **Known?** No. Archived bugs `docs/issues/archive/2026-08-24-index-status-lock-contention-reads-as-failed.md` and `docs/issues/archive/2026-09-03-a-long-reindex-cannot-be-distinguished-from-a-wedged-one.md` added `running_elsewhere` and `holder_pid` to `status` and `build`; `cancel` was not covered. Not re-checked against the current build.

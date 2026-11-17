@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: low
-unverified: The cancel arm and its wiring to index_lock::peek were read, and the answer builder is unit-tested. No second process held a real index lock in a test, so running_elsewhere through index(cancel) was not run. The running server predates the fix.
+unverified: 'The running_elsewhere answer through index(action="cancel") was not observed on a live server: no second process held the index lock. The answer builder is unit-tested and the control (no_active_sync) was seen live on build 60382d8d6.'
 ---
 
 # BUG: index(action="cancel") answers no_active_sync while index(status) reports a build running_elsewhere
@@ -78,6 +78,10 @@ The same commit fixes eight other findings of Albert's batch; the patch-id cover
 ## Tests added
 
 Three tests in `src/tools/semantic/tests.rs`: `cancel_without_a_handle_reports_a_build_another_process_holds`, `cancel_without_a_handle_and_without_a_lock_still_says_no_active_sync` and `cancel_names_a_holder_whose_pid_is_unknown`. The first and third failed against the old answer (measured 2026-11-17). The gate was green in the worktree before the rebase (`./scripts/gate.sh`: python 1842, fmt, clippy, nextest 11191 and 11289).
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`: only the control. With no build running anywhere, `index(action="cancel")` answers `{"status": "no_active_sync"}`, as before. The `running_elsewhere` answer was NOT observed, because no second process held the index lock.
 
 ## References
 

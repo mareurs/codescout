@@ -37,6 +37,8 @@ All ten line endings are LF, including the lines of `one` and `three` that were 
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `write_lines` keeps the dominant line ending of the file on disk, so `replace` and `remove` keep CRLF; `insert` converts its final text when the original was CRLF. Issue: `docs/issues/2026-11-17-edit-code-replace-turns-every-crlf-line-ending-of-the-file-into-lf.md`. `write_lines` is unit-tested; the `insert` conversion is not covered by a test.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`, CRLF probe file: `replace` kept 10 CRLF of 10 lines (it was 0 before the fix) and `insert` gave 12 CRLF of 12 lines. `remove` was not run.
+
 **Cost:** A one-function edit becomes a whole-file diff. That is noisy in review and harmful on repositories that enforce CRLF; a formatter or a Windows checkout then flips it back.
 
 **Known?** No. Only the markdown path has a CRLF issue: `docs/issues/archive/2026-07-17-edit-markdown-scoped-edit-no-crlf-tolerance.md`.

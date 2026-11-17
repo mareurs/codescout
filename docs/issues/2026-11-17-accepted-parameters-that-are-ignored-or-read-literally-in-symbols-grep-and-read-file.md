@@ -14,7 +14,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: The read_file negative start_line call is NOT fixed. Verified by unit tests and the gate for the other four. The running server predates the fix. An agent that passed an unknown kind such as 'method' now gets a refusal instead of an unfiltered result; no existing test did.
+unverified: The read_file negative start_line call is NOT fixed. The other four are verified live. An agent that passed an unknown kind such as 'method' now gets a refusal instead of an unfiltered result.
 ---
 
 # BUG: parameters accepted and then ignored or read literally: symbols kind and limit, grep multi-line and invalid regex, read_file negative start_line
@@ -85,6 +85,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Four tests: `an_unknown_symbols_kind_is_refused_with_the_valid_list` and `a_zero_symbols_limit_is_refused_not_answered_as_no_match` in `src/tools/symbol/tests.rs`; `the_literal_fallback_header_says_why` and `a_pattern_holding_a_newline_is_refused_because_lines_match_one_at_a_time` in `src/tools/edit_file/tests.rs`. All four failed against the old code (measured 2026-11-17).
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`: `symbols(name="Agent", kind="bogus")` answers `unrecognized kind 'bogus'` with the eight valid kinds; `symbols(name="WriteOutcome", limit=0)` answers `limit must be at least 1`; `grep` with a newline in the pattern answers `the pattern holds a newline, and grep matches one line at a time`; `grep(pattern="(")` shows `[literal fallback] (pattern was not valid regex; searched as literal text)`. The `read_file` call was not changed.
 
 ## References
 

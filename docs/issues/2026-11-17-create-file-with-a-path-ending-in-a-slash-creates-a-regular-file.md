@@ -12,7 +12,6 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: low
-unverified: Verified by a unit test and the gate. The running server predates the fix.
 ---
 
 # BUG: create_file with a path ending in a slash creates a regular file and echoes the slash
@@ -77,6 +76,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 `a_path_ending_in_a_separator_is_refused_and_nothing_is_written` in `src/tools/create_file.rs`. It failed against the old code (measured 2026-11-17) and also asserts that nothing was created.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`: `create_file(path="tests/fixtures/python-library/trail/")` answers `path '…/trail/' has a trailing slash, which names a directory` and writes nothing.
 
 ## References
 

@@ -52,6 +52,8 @@ After case 1 the file no longer parses, so the symbol cannot be addressed by nam
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`), for the invalid name: `rename` refuses an empty name for every language and a non-identifier or Python keyword for python, rust, go, java, javascript and typescript. NOT added: the post-edit parse guard on the files a rename touched. Issue: `docs/issues/2026-11-17-edit-code-rename-writes-any-target-name-and-a-python-file-stops-parsing.md`. The validator is unit-tested; its call in `do_rename` was read, not run.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`, Python fixture: `new_name="class"` and `new_name="1x"` are refused and nothing is written. This supersedes "read, not run" above.
+
 **Cost:** A silent break across two files, found only at import or test time, plus a lookup trap afterwards.
 
 **Known?** No. Related, different symptoms: `docs/issues/archive/2026-08-08-edit-code-rename-under-reaches-and-reports-ok.md` (fixed); `docs/issues/2026-11-12-lsp-rename-answering-null-becomes-an-opaque-decode-error.md` (fixed); `docs/issues/2026-11-11-edit-code-rename-writes-a-stale-lsp-range-into-the-wrong-bytes-and-reports-ok.md` (fixed). Not re-checked against the current build.

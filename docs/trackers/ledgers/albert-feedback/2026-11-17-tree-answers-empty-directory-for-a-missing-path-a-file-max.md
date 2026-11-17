@@ -38,6 +38,8 @@ Control in the same state: `tree(path="src", depth=1)` lists 38 entries.
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `tree` refuses a missing path (naming the nearest directory), a file, `max_depth=0` and `limit=0`. Issue: `docs/issues/2026-11-17-tree-answers-empty-directory-for-a-missing-path-a-file-and-zero-limits.md`. Unit-tested; not repeated through a rebuilt server.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6` (contains `7eab3a15d`): all four calls refuse, superseding the "not repeated through a rebuilt server" note above.
+
 **Cost:** An agent that mistypes a directory name, or passes a file path, concludes the directory is empty and carries on with a false premise.
 
 **Known?** No. Albert searched `docs/issues/` (including `archive/`) and `docs/trackers/frictions/` for "empty directory"; the hits are unrelated. Related friction: `docs/trackers/frictions/path-not-found-errors-name-no-existing-neighbour.md`.

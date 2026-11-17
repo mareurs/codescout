@@ -40,6 +40,8 @@ Case A leaves `caller()` calling a function that no longer exists. Case B breaks
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`), as a warning and not a refusal. After a removal, a textual sweep adds `remaining_references` and a `warning` when a source file still names the symbol. Issue: `docs/issues/2026-11-17-edit-code-remove-deletes-a-symbol-other-code-uses-and-answers-ok.md`. The report builder is unit-tested; the wiring in `do_remove` needs a language server and was read, not run.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`, Python fixture: `remove` answered `ok` with `remaining_references` naming `library/pricing/__init__.py` line 9 and a `warning`. This supersedes "read, not run" above for the Python case; the Rust case was not run.
+
 **Cost:** The agent must remember to run `references` before every removal. The breakage shows up at the next build or import, not at the edit.
 
 **Known?** No. Related, different symptom: `docs/issues/archive/2026-08-11-edit-code-cannot-remove-nonempty-module.md`.

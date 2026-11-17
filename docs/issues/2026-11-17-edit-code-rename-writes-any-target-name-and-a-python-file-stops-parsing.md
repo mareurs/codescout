@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: high
-unverified: 'validate_rename_target is unit-tested for python, rust, javascript, typescript, java and an unchecked language. Its call in do_rename was read, not run (it needs a language server). The post-edit parse guard that the Resume of this file proposed for rename was NOT added: a name that passes the identifier check but still breaks a file is not caught. Go, Kotlin and other languages are not checked except for the empty name. The running server predates the fix.'
+unverified: 'Checked live for python class and 1x only. The post-edit parse guard that the Resume of this file proposed for rename was NOT added: a name that passes the identifier check but still breaks a file is not caught. Go, Kotlin and other languages are not checked except for the empty name.'
 ---
 
 # BUG: edit_code rename writes any target name, and a Python file stops parsing
@@ -83,6 +83,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Four tests in `src/tools/symbol/tests.rs`: `a_python_rename_target_must_be_a_non_keyword_identifier`, `a_rust_rename_target_keeps_keywords_but_refuses_non_identifiers`, `a_dollar_prefixed_name_is_valid_for_the_languages_that_allow_it` and `an_unchecked_language_refuses_only_the_empty_name`. All four failed against the stub (measured 2026-11-17).
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`, Python fixture: `new_name="class"` answers `new_name 'class' is a python keyword and cannot name a symbol` and `new_name="1x"` answers `is not a valid python identifier`, both with `Nothing was written.` The fixture stayed clean (`git status`). So the call in `do_rename` is wired. The empty name and the Rust and JavaScript cases were not run live.
 
 ## References
 

@@ -35,6 +35,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-015, reported 
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`) for four of the five calls: `symbols` refuses an unknown `kind` and `limit=0`, `grep` refuses a newline in the pattern, and the `grep` compact header says why a pattern fell back to literal text. NOT changed: `read_file` with a negative `start_line`, which is read as absent on purpose and pinned by a test. The issue file is `fixed` with that caveat in its `unverified` field. The entry stays `known` because one call is open.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`: unknown `kind`, `limit=0`, newline in a `grep` pattern and the literal-fallback header all behave as described in the Fixed paragraph.
+
 **Cost:** Each case returns something that looks like an answer. The first two can make an agent conclude that a symbol does not exist.
 
 **Known?** Same class as `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`. Archived relative: `docs/issues/archive/2026-10-24-grep-silently-drops-native-grep-parameters-so-a-case-insensitive-search-runs-case-sensitive.md`. The zero results also fall under `docs/adrs/2026-08-27-negative-results-name-their-scope.md`. These specific calls are not filed.

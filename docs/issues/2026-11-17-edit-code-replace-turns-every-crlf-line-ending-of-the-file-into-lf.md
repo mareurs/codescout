@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-17
 opened: 2026-11-17
 severity: medium
-unverified: write_lines is unit-tested. The CRLF conversion in do_insert is not covered by a test (it needs a language server). A file with mixed endings takes the dominant one, so its minority endings change. The running server predates the fix.
+unverified: remove on a CRLF file was not run live (it shares write_lines with replace). A file with mixed endings takes the dominant one, so its minority endings change.
 ---
 
 # BUG: edit_code replace turns every CRLF line ending of the file into LF
@@ -78,6 +78,10 @@ The same commit fixes eight other findings of Albert's batch.
 ## Tests added
 
 Three tests in `src/tools/symbol/tests.rs`: `write_lines_keeps_the_crlf_endings_of_a_crlf_file` and `write_lines_keeps_crlf_without_adding_a_trailing_newline` (both failed against the old writer, measured 2026-11-17) and the control `write_lines_keeps_lf_when_lf_dominates_the_file`.
+
+## Verified live
+
+2026-11-17 on server build `60382d8d6`, a 10-line CRLF Python file in the fixture (deleted afterwards): before 10 CRLF and 10 LF; after `edit_code(action="replace", symbol="two")` 10 CRLF and 10 LF (it was 0 and 10 before the fix); after `edit_code(action="insert", position="after", symbol="three")` 12 CRLF and 12 LF. So `replace` and `insert` keep CRLF. `remove` was not run live.
 
 ## References
 

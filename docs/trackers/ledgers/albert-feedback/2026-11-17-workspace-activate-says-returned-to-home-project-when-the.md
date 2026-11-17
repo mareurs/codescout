@@ -31,6 +31,8 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-102, reported 
 
 **Fixed:** 2026-11-17 at `7eab3a15d` (patch-id `f9c0fb70b38f`). `activate` says `Already the active home project; nothing changed` when the root did not change. Issue: `docs/issues/2026-11-17-workspace-activate-says-returned-to-home-project-when-the-project-was-already-home.md`.
 
+**Verified live:** 2026-11-17 on server build `60382d8d6`: re-activating the active home project answers `Already the active home project; nothing changed.`
+
 **Cost:** Small. The agent has to reason about whether some other caller moved the active project (the workspace-state guide warns about that race), and may run an extra status call.
 
 **Known?** No open issue found in a quick search.
