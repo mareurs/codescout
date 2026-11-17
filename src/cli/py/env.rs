@@ -204,6 +204,11 @@ enum ChainRule {
 /// resolves to; `codescout` and everything below it are never resolved, so a link there is
 /// refused. A part of `state` that does not exist yet is kept as given under its resolved
 /// parent, and the setup makes it a real directory. A link that points to nothing is an error.
+///
+/// Unix only: on Windows `fs::canonicalize` gives a verbatim `\\?\C:\...` path, which every
+/// message and `status` would then show, and a state directory there is `%LOCALAPPDATA%`, which
+/// a dotfile manager does not link. There `state` is used as given, and a link at it is refused.
+#[cfg(unix)]
 fn resolve_state(state: &Path) -> Result<PathBuf> {
     match fs::canonicalize(state) {
         Ok(resolved) => Ok(resolved),
@@ -225,6 +230,12 @@ fn resolve_state(state: &Path) -> Result<PathBuf> {
             Err(e).with_context(|| format!("resolving the state directory {}", state.display()))
         }
     }
+}
+
+/// [`resolve_state`] where there is no unix: `state` as given.
+#[cfg(not(unix))]
+fn resolve_state(state: &Path) -> Result<PathBuf> {
+    Ok(state.to_path_buf())
 }
 
 /// The per-user state directory, as `src/cli/py/stamp_key.rs` picks the cache directory:
@@ -721,25 +732,31 @@ fn verify_chain(env: &PyEnv) -> Result<()> {
 /// [`verify_chain`] for the user `uid`.
 fn verify_chain_as(env: &PyEnv, uid: Uid) -> Result<()> {
     for (dir, rule) in env.chain() {
-        if let Err(refusal) = verify_chain_dir(&dir, rule, uid) {
-            match rule {
-                ChainRule::Owned => bail!(
-                    "{} cannot hold the Python environment: {refusal}. `codescout py` keeps it \
-                     under the state directory and its `codescout` directory only while each is \
-                     a real directory that you own",
-                    dir.display()
-                ),
-                ChainRule::Private => bail!(
-                    "{} cannot hold the Python environment: {refusal}. `codescout py` makes \
-                     `venvs` and each project's directory in it with mode 0700, and uses one only \
-                     while it is a real directory that you own and no one else can write: \
-                     `chmod 700` it if you made it, else remove it",
-                    dir.display()
-                ),
-            }
-        }
+        check_chain_dir(&dir, rule, uid)?;
     }
     Ok(())
+}
+
+/// [`verify_chain_dir`] as an error that names `dir`, the refusal and the remedy.
+fn check_chain_dir(dir: &Path, rule: ChainRule, uid: Uid) -> Result<()> {
+    let Err(refusal) = verify_chain_dir(dir, rule, uid) else {
+        return Ok(());
+    };
+    match rule {
+        ChainRule::Owned => bail!(
+            "{} cannot hold the Python environment: {refusal}. `codescout py` keeps it under the \
+             state directory and its `codescout` directory only while each is a real directory \
+             that you own",
+            dir.display()
+        ),
+        ChainRule::Private => bail!(
+            "{} cannot hold the Python environment: {refusal}. `codescout py` makes `venvs` and \
+             each project's directory in it with mode 0700, and uses one only while it is a real \
+             directory that you own and no one else can write: `chmod 700` it if you made it, \
+             else remove it",
+            dir.display()
+        ),
+    }
 }
 
 /// Whether the one directory `dir` passes `rule` for the user `uid`.
@@ -796,16 +813,20 @@ fn check_contained(env: &PyEnv) -> Result<()> {
 }
 
 /// The checks and the directories a setup needs before it takes the lock: no link in the layout,
-/// the state directory made, `codescout`, `venvs` and the container made (each with mode 0700
-/// when this call makes it; one that exists keeps its mode), the chain checked
-/// ([`verify_chain`]), and the container where it belongs.
+/// the state directory made, then each directory of the chain checked ([`check_chain_dir`])
+/// before the next is made in it, so nothing is made in a directory that is refused.
+/// `codescout`, `venvs` and the container get mode 0700 when this call makes them; one that
+/// exists keeps its mode. Last, the container must be where it belongs.
 fn prepare_container(env: &PyEnv) -> Result<()> {
     refuse_links(env)?;
     fs::create_dir_all(&env.state).with_context(|| format!("creating {}", env.state.display()))?;
-    for (dir, _) in &env.chain()[1..] {
-        create_private_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let uid = effective_uid();
+    for (level, (dir, rule)) in env.chain().into_iter().enumerate() {
+        if level > 0 {
+            create_private_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        check_chain_dir(&dir, rule, uid)?;
     }
-    verify_chain(env)?;
     check_contained(env)
 }
 

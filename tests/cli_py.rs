@@ -857,6 +857,32 @@ fn a_codescout_or_venvs_directory_that_is_a_link_is_refused() {
     }
 }
 
+// m-new-3: a state directory that is not this user's (here `/`, owned by root) is refused before
+// anything is made in it: the checks run on each directory of the chain before its child is made.
+// mutation: make `codescout`, `venvs` and the container first and check the chain afterwards.
+#[test]
+fn a_state_directory_owned_by_another_user_is_refused_before_anything_is_made_in_it() {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: run as root, `/` is this user's own directory");
+        return;
+    }
+    let fx = fixture();
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env("XDG_STATE_HOME", "/");
+
+    let out = output_with_stdin(cmd, "print(1)\n");
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{stderr}");
+    assert!(
+        stderr.contains("owned by uid 0"),
+        "the refusal, not a failed create: {stderr}"
+    );
+    assert!(!std::path::Path::new("/codescout").exists());
+}
+
 // mutation: create the target of a dangling `<state>` link, or fall back to the link's own path.
 #[test]
 fn a_dangling_state_link_exits_70_naming_it() {
