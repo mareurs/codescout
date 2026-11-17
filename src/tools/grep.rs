@@ -210,6 +210,17 @@ impl Tool for Grep {
         // tests bypass that boundary — see the comment on `param_aliases()`.
         let pattern = super::require_str_param_or(&input, "pattern", &["query", "regex"])?;
         refuse_native_keys_that_change_the_result(&input)?;
+        // Lines are matched one at a time, so a pattern that holds a newline can never
+        // match. It used to answer a bare "0 matches". Albert's finding A-015.
+        if pattern.contains('\n') {
+            return Err(RecoverableError::with_hint(
+                "the pattern holds a newline, and grep matches one line at a time",
+                "A pattern with a newline can never match. Search for one line of the \
+                 text, or for its first and last lines in two calls. To read a range of \
+                 lines, use read_file(path, start_line, end_line).",
+            )
+            .into());
+        }
         let raw_path = strip_buffer_ref_quotes(
             input["path"]
                 .as_str()
@@ -885,7 +896,10 @@ pub(super) fn format_grep(val: &Value) -> String {
     let mut out = String::new();
 
     if val.get("mode").and_then(|m| m.as_str()) == Some("literal_fallback") {
-        out.push_str("[literal fallback] ");
+        // The JSON carries the reason; the one-line render used to drop it, so the caller saw
+        // a bare "[literal fallback]" and could not tell that its regex was invalid.
+        // Albert's finding A-015.
+        out.push_str("[literal fallback] (pattern was not valid regex; searched as literal text) ");
     }
 
     // Dispatch: file_groups[] → simple mode (new shape).

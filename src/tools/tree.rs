@@ -92,6 +92,31 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
         project_root.as_deref(),
         &security,
     )?;
+    // A path that is not a listable directory is an error, never an empty listing. The
+    // renderer prints "(empty directory)" for any empty `entries`, so a missing path, a file
+    // and a zero bound would all read as a real directory with nothing in it. Albert's
+    // finding A-005.
+    if !path.exists() {
+        let mut hint = String::from("Use tree on a parent directory to see what exists.");
+        if let Some(neighbours) = crate::fs::describe_neighbours_of_missing(&path) {
+            hint.push(' ');
+            hint.push_str(&neighbours);
+        }
+        return Err(crate::tools::RecoverableError::with_hint(
+            format!("path not found: {}", path.display()),
+            hint,
+        )
+        .into());
+    }
+    if path.is_file() {
+        return Err(crate::tools::RecoverableError::with_hint(
+            format!("path is a file, not a directory: {}", path.display()),
+            "tree lists directories. Use read_file(path) to read the file, or symbols(path) to list its symbols.",
+        )
+        .into());
+    }
+    super::refuse_zero_bound(&input, "max_depth")?;
+    super::refuse_zero_bound(&input, "limit")?;
     let recursive = parse_bool_param(&input["recursive"]);
     let include_hidden = input
         .get("include_hidden")
@@ -1027,5 +1052,82 @@ mod tests {
             text.contains("foo.rs") && text.contains("bar.rs"),
             "text must list both matched files, got: {text}"
         );
+    }
+    /// A path that does not exist is an error that names the nearest directory,
+    /// not an empty listing. Albert's finding A-005: `tree` answered
+    /// "(empty directory)" for a path nobody had created.
+    #[tokio::test]
+    async fn a_missing_path_is_refused_and_the_nearest_directory_is_named() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/lib.rs"), "").unwrap();
+        let missing = dir.path().join("src/this/does/not/exist");
+
+        let err = Tree
+            .call(json!({ "path": missing.to_str().unwrap() }), &ctx)
+            .await
+            .expect_err("a missing path must not list as an empty directory");
+
+        let said = err.to_string();
+        assert!(said.contains("path not found"), "got: {said}");
+        assert!(said.contains("Nearest existing directory"), "got: {said}");
+    }
+
+    /// A file is not a directory: say so, and name the tools that look inside a file.
+    #[tokio::test]
+    async fn a_file_path_is_refused_and_says_it_is_a_file() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("main.rs");
+        std::fs::write(&file, "fn main() {}").unwrap();
+
+        let err = Tree
+            .call(json!({ "path": file.to_str().unwrap() }), &ctx)
+            .await
+            .expect_err("a file path must not list as an empty directory");
+
+        let said = err.to_string();
+        assert!(said.contains("is a file"), "got: {said}");
+        assert!(said.contains("read_file"), "got: {said}");
+    }
+
+    /// A zero bound lists nothing by construction. Refuse it instead of printing
+    /// "(empty directory)" for a directory that holds entries.
+    #[tokio::test]
+    async fn a_zero_max_depth_or_limit_is_refused_not_listed_as_empty() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "").unwrap();
+
+        for (param, said_name) in [("max_depth", "max_depth"), ("limit", "limit")] {
+            let mut input = json!({ "path": dir.path().to_str().unwrap() });
+            input[param] = json!(0);
+            let err = Tree
+                .call(input, &ctx)
+                .await
+                .expect_err("a zero bound must be refused");
+            let said = err.to_string();
+            assert!(said.contains(said_name), "got: {said}");
+            assert!(said.contains("at least 1"), "got: {said}");
+        }
+    }
+
+    /// The control: a real directory with an entry still lists it.
+    #[tokio::test]
+    async fn an_existing_directory_still_lists_after_the_path_checks() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "").unwrap();
+
+        let result = Tree
+            .call(
+                json!({ "path": dir.path().to_str().unwrap(), "max_depth": 1, "limit": 5 }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result["entries"].as_array().unwrap().len(), 1);
     }
 }

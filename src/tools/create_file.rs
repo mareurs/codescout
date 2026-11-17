@@ -108,6 +108,18 @@ impl Tool for CreateFile {
             crate::fs::PATH_PARAM_ALIASES,
             "create_file(path=\"src/new_file.rs\", content=\"...\"). 'file_path' is also accepted; there is no implicit current file.",
         )?;
+        // A trailing separator names a directory, and this tool writes files. Without this the
+        // write created a regular file and the reply spelled its name with the slash. Albert's
+        // finding A-013.
+        if path.ends_with('/') || path.ends_with('\\') {
+            return Err(super::RecoverableError::with_hint(
+                format!("path '{path}' has a trailing slash, which names a directory"),
+                "create_file writes a file: remove the trailing slash and give a file name, \
+                 for example create_file(path=\"src/new_dir/mod.rs\", content=\"...\"). \
+                 Missing parent directories are created.",
+            )
+            .into());
+        }
         let content = super::require_str_param(&input, "content")?;
         let overwrite = super::parse_bool_param(&input["overwrite"]);
         let resolved =
@@ -406,5 +418,25 @@ mod tests {
             "the path is not occupied, an ancestor is in the way: {err:#}"
         );
         assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "I am a file");
+    }
+    /// A trailing separator names a directory. `create_file` writes files, so the path is refused
+    /// instead of creating a regular file whose name the reply spells with a slash. Albert's
+    /// finding A-013.
+    #[tokio::test]
+    async fn a_path_ending_in_a_separator_is_refused_and_nothing_is_written() {
+        let (dir, ctx) = project_ctx().await;
+        let target = format!("{}/trail/", dir.path().to_str().unwrap());
+
+        let err = CreateFile
+            .call(json!({ "path": target, "content": "x" }), &ctx)
+            .await
+            .expect_err("a path that names a directory must not create a file");
+
+        let said = err.to_string();
+        assert!(said.contains("trailing slash"), "got: {said}");
+        assert!(
+            !dir.path().join("trail").exists(),
+            "nothing may be created for a refused path"
+        );
     }
 }

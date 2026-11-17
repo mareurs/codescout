@@ -777,12 +777,7 @@ pub fn text_sweep(
     // cap-class: RESULT_CAP rename.text_sweep_file_bytes — probed
     const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
-    let escaped = regex::escape(old_name);
-    let pattern = format!(r"\b{escaped}\b");
-    let re = regex::RegexBuilder::new(&pattern)
-        .size_limit(1 << 20)
-        .dfa_size_limit(1 << 20)
-        .build()?;
+    let re = whole_word_regex(old_name)?;
 
     let mut file_matches: Vec<TextualMatch> = Vec::new();
 
@@ -815,34 +810,8 @@ pub fn text_sweep(
             }
         }
 
-        let Ok(content) = std::fs::read_to_string(path) else {
-            continue; // skip binary / non-UTF8
-        };
-
-        let mut lines = Vec::new();
-        let mut previews = Vec::new();
-
-        for (i, line) in content.lines().enumerate() {
-            if re.is_match(line) {
-                lines.push((i + 1) as u32);
-                if previews.len() < max_previews_per_file {
-                    previews.push(line.trim().to_string());
-                }
-            }
-        }
-
-        if !lines.is_empty() {
-            let rel_path = crate::util::fs::relative_display_path(path, project_root);
-            let kind = classify_file(path);
-            let occurrence_count = lines.len();
-
-            file_matches.push(TextualMatch {
-                file: rel_path,
-                lines,
-                previews,
-                occurrence_count,
-                kind,
-            });
+        if let Some(found) = scan_file_for_matches(path, &re, project_root, max_previews_per_file) {
+            file_matches.push(found);
         }
     }
 
@@ -858,17 +827,99 @@ pub fn text_sweep(
     Ok((file_matches, total_files))
 }
 
-/// Write lines back to a file, preserving a trailing newline if the original had one.
+/// The textual mentions of `old_name` left in exactly the `files` named, which a rename or a
+/// removal has already written. `text_sweep` skips the files the language server edited, so
+/// a comment or string in an edited file went unreported under a count of zero. Albert's
+/// finding A-008.
+pub fn text_sweep_in_files(
+    project_root: &Path,
+    old_name: &str,
+    files: &std::collections::HashSet<PathBuf>,
+    max_previews_per_file: usize,
+) -> anyhow::Result<Vec<TextualMatch>> {
+    let re = whole_word_regex(old_name)?;
+    let mut sorted: Vec<&PathBuf> = files.iter().collect();
+    sorted.sort();
+    Ok(sorted
+        .into_iter()
+        .filter_map(|path| scan_file_for_matches(path, &re, project_root, max_previews_per_file))
+        .collect())
+}
+
+/// `\bname\b`, escaped, with the same size limits the sweep has always used.
+fn whole_word_regex(name: &str) -> anyhow::Result<regex::Regex> {
+    let pattern = format!(r"\b{}\b", regex::escape(name));
+    Ok(regex::RegexBuilder::new(&pattern)
+        .size_limit(1 << 20)
+        .dfa_size_limit(1 << 20)
+        .build()?)
+}
+
+/// The matches of `re` in one file, or `None` when the file cannot be read as UTF-8 or holds
+/// none. The one place a sweep reads a file, so `text_sweep` and `text_sweep_in_files` agree
+/// on what a match is.
+fn scan_file_for_matches(
+    path: &Path,
+    re: &regex::Regex,
+    project_root: &Path,
+    max_previews_per_file: usize,
+) -> Option<TextualMatch> {
+    let content = std::fs::read_to_string(path).ok()?; // skip binary / non-UTF8
+    let mut lines = Vec::new();
+    let mut previews = Vec::new();
+    for (i, line) in content.lines().enumerate() {
+        if re.is_match(line) {
+            lines.push((i + 1) as u32);
+            if previews.len() < max_previews_per_file {
+                previews.push(line.trim().to_string());
+            }
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let occurrence_count = lines.len();
+    Some(TextualMatch {
+        file: crate::util::fs::relative_display_path(path, project_root),
+        lines,
+        previews,
+        occurrence_count,
+        kind: classify_file(path),
+    })
+}
+
+/// Write lines back to a file, preserving a trailing newline if the original had one and the
+/// original's line ending.
+///
+/// `str::lines` strips `\r\n` as well as `\n`, so a caller that splits a CRLF file into lines
+/// and writes them back would otherwise turn every line ending of the file into LF, including
+/// the lines it never touched. The dominant ending of the file as it stands on disk is
+/// applied instead. Albert's finding A-009.
 pub fn write_lines(
     path: &std::path::Path,
     lines: &[&str],
     had_trailing_newline: bool,
 ) -> std::io::Result<()> {
-    let mut out = lines.join("\n");
+    let eol = std::fs::read_to_string(path)
+        .map(|existing| dominant_line_ending(&existing))
+        .unwrap_or("\n");
+    let mut out = lines.join(eol);
     if had_trailing_newline && !out.is_empty() {
-        out.push('\n');
+        out.push_str(eol);
     }
     crate::util::fs::atomic_write(path, &out)
+}
+
+/// The line ending most of `text` uses: `"\r\n"` when CRLF endings outnumber bare LF endings,
+/// `"\n"` otherwise (including a text with no line ending at all).
+pub fn dominant_line_ending(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    let lf_total = text.matches('\n').count();
+    if crlf > lf_total - crlf {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 /// Find the direct parent symbol that contains `child_name_path` in its children.

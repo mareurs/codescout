@@ -1050,6 +1050,32 @@ fn already_running_elsewhere_response_names_the_holder_pid() {
     assert_eq!(v["holder_pid"], 4242);
 }
 
+/// `cancel` finds only the build this server started. When another process holds the index
+/// lock, the old answer was "no_active_sync", which reads as "nothing is running" while
+/// `status` reports `running_elsewhere`. Albert's finding A-004.
+#[test]
+fn cancel_without_a_handle_reports_a_build_another_process_holds() {
+    let v = super::index::cancel_answer_without_a_handle(Some(Some(4242)));
+    assert_eq!(v["status"], "running_elsewhere");
+    assert_eq!(v["holder_pid"], 4242);
+    let hint = v["hint"].as_str().unwrap();
+    assert!(hint.contains("4242"), "the hint must name the pid: {hint}");
+    assert!(hint.contains("cannot cancel"), "got: {hint}");
+}
+
+#[test]
+fn cancel_without_a_handle_and_without_a_lock_still_says_no_active_sync() {
+    let v = super::index::cancel_answer_without_a_handle(None);
+    assert_eq!(v["status"], "no_active_sync");
+}
+
+#[test]
+fn cancel_names_a_holder_whose_pid_is_unknown() {
+    let v = super::index::cancel_answer_without_a_handle(Some(None));
+    assert_eq!(v["status"], "running_elsewhere");
+    assert!(v["holder_pid"].is_null());
+}
+
 #[test]
 fn already_running_elsewhere_response_allows_an_unknown_holder_pid() {
     let v = already_running_elsewhere_response(None);
