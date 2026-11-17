@@ -268,10 +268,12 @@ closed:                     # set when status becomes terminal
 revisit_by:                 # required when the status class is blocked or deferred
 valid: dated 2026-11-11     # invariant | dated YYYY-MM-DD | conditional — <event>
 tags: []
+log:                        # written by the write path; one string per status event (amended 2026-11-17)
+- 2026-11-11 open created codescout:<session-id>
 # plus any typed field the collection declares under `fields:`
 ```
 
-`kind:` is set by the server (`entry`) and is not repeated by authors.
+`kind:` is set by the server (`entry`) and is not repeated by authors. `log` is a reserved key: the write path appends one item when an entry is created and each time `status_since` is set; an author never writes it, and a collection cannot declare a field named `log`. The item grammar and its parser are in `src/librarian/lifecycle/log.rs`; a status in an item has no `->` and no leading or trailing whitespace.
 
 #### Relations live in the body
 
