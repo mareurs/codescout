@@ -1762,28 +1762,97 @@ mod tests {
         );
     }
 
-    /// All four catalog names must be ignored: the catalog alone does not opt a repository in.
+    /// A repository opts in by the line committed in its root `.gitignore` at `HEAD` (E4a-R17, I-1),
+    /// not by what git ignores: a line only in the working tree, a broader committed rule that also
+    /// ignores the four names, or a near miss of the line does not opt it in. None of these cases
+    /// asks libgit2's ignore rules, so the answer does not depend on the machine's global excludes.
+    // mutation: decide by `is_path_ignored`; read the working-tree `.gitignore`; compare a line
+    // untrimmed; refuse an unborn `HEAD` instead of reading the old catalog.
     #[test]
-    fn a_repository_that_does_not_ignore_the_catalog_has_no_derived_checkout() {
+    fn a_repository_opts_in_only_by_the_line_committed_in_its_gitignore() {
         use crate::librarian::derived::guard::IGNORE_LINE;
-        use crate::librarian::derived::testkit::committed_checkout;
+        use crate::librarian::derived::testkit::{committed_checkout, git};
 
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
-        committed_checkout(&root, &[("docs/a.md", "# A\n")]);
-        let ctx = ctx_at(&root, &[], true);
-        assert!(derived_checkout(&ctx).unwrap().is_none(), "no ignore line");
+        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let opted = |root: &Path| {
+            derived_checkout(&ctx_at(root, &[], true))
+                .unwrap()
+                .is_some()
+        };
+        let commit_gitignore = |root: &Path, text: &str| {
+            std::fs::write(root.join(".gitignore"), text).unwrap();
+            git(root, &["add", ".gitignore"]);
+            git(
+                root,
+                &[
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "gitignore",
+                ],
+            );
+        };
 
-        std::fs::write(root.join(".gitignore"), "/.codescout/derived.db\n").unwrap();
-        assert!(
-            derived_checkout(&ctx).unwrap().is_none(),
-            "the side files are not ignored"
-        );
+        let root = base.join("no-line");
+        committed_checkout(&root, &[("docs/a.md", "# A\n")]);
+        assert!(!opted(&root), "no .gitignore at all");
 
         std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
         assert!(
-            derived_checkout(&ctx).unwrap().is_some(),
-            "positive control: the ignore line opts the repository in"
+            !opted(&root),
+            "the line is only in the working tree, not committed"
+        );
+
+        let root = base.join("broader-rule");
+        committed_checkout(
+            &root,
+            &[(".gitignore", "/.codescout/*\n"), ("docs/a.md", "# A\n")],
+        );
+        assert!(
+            git2::Repository::open(&root)
+                .unwrap()
+                .is_path_ignored(".codescout/derived.db-wal")
+                .unwrap(),
+            "precondition: the broader rule makes git ignore the catalog's names"
+        );
+        assert!(!opted(&root), "a broader committed rule is not the line");
+
+        let root = base.join("catalog-only");
+        committed_checkout(
+            &root,
+            &[
+                (".gitignore", "/.codescout/derived.db\n"),
+                ("docs/a.md", "# A\n"),
+            ],
+        );
+        assert!(
+            !opted(&root),
+            "a line for the catalog alone is not the line"
+        );
+
+        commit_gitignore(&root, &format!("target/\n{IGNORE_LINE}  \r\n"));
+        assert!(
+            opted(&root),
+            "positive control: the committed line, with trailing whitespace and a CRLF ending"
+        );
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        assert!(
+            opted(&root),
+            "a working-tree edit that drops the line does not opt out until it is committed"
+        );
+
+        let root = base.join("unborn");
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "--quiet"]);
+        std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
+        assert!(
+            !opted(&root),
+            "an unborn HEAD has no committed .gitignore: the old catalog answers"
         );
     }
 
