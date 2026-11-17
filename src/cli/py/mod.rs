@@ -4,14 +4,34 @@
 //! `doc` advertises; the step-lock test below keeps the two lists equal.
 
 mod env;
+mod run;
+
+use std::path::PathBuf;
+
+pub use run::RUNNER_FAILURE_EXIT;
 
 /// The text of `codescout.py`.
-// Nothing outside the step-lock test reads it until the runner writes it into the environment.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "read by the runner, which is not written yet")
-)]
 pub(crate) const MODULE_TEXT: &str = include_str!("codescout.py");
+/// The arguments of `codescout py`: the project option, then the words after it. What the words
+/// mean is decided by the first one (`run.rs`).
+#[derive(Debug, clap::Args)]
+pub struct PyArgs {
+    /// The project whose environment runs the script (default: the current directory).
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// A script path, `-`, `add <package>...`, `sync` or `status [--json]`, then arguments.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub rest: Vec<String>,
+}
+
+/// Runs the command and exits the process with its code when that is not `0`.
+pub async fn run(args: PyArgs) -> anyhow::Result<()> {
+    let code = run::execute(&args);
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

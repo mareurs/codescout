@@ -224,6 +224,33 @@ enum Commands {
     /// directory).
     Call(codescout::cli::call::CallArgs),
 
+    /// Run a Python script in the project's own Python environment, where `from codescout import
+    /// doc` calls the `doc` actions as functions (the module is embedded in this binary).
+    ///
+    /// Forms:
+    ///
+    ///   codescout py <script.py> [args...]   run a script file
+    ///   codescout py - [args...]             run the script on stdin
+    ///   codescout py add <package>...        install packages and record them in the manifest
+    ///   codescout py sync                    build the environment from the manifest
+    ///   codescout py status [--json]         report on the environment
+    ///
+    /// A script whose file name is `add`, `sync` or `status` is run as `./add`. `--project <dir>`
+    /// names the project (default: the current directory). The environment lives in
+    /// `<project>/.codescout/venv/` and is set up on first use with `uv` when it is on PATH, else
+    /// `python3 -m venv` and pip; `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. The packages
+    /// it holds are listed one per line in the committed `<project>/.codescout/py/requirements.txt`.
+    ///
+    /// A script receives three environment variables: `CODESCOUT_BIN` (the path of this binary),
+    /// `CODESCOUT_PROJECT` (the project root) and `PYTHONPATH` (the helper directory first, then
+    /// your own value). It runs in your working directory with your stdin, stdout and stderr.
+    ///
+    /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
+    /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
+    ///
+    /// This is not a sandbox: a script has your full rights.
+    Py(codescout::cli::py::PyArgs),
+
     /// Scan the librarian catalog for invariant violations — path form, ADS
     /// colons, `..` segments, missing files, worktree-scoped rows, entry
     /// validity, claim liveness and more. Read-only by default; `--fix=<repair>`
@@ -605,6 +632,9 @@ async fn main() -> Result<()> {
         }
         Commands::Call(args) => {
             codescout::cli::call::run(args).await?;
+        }
+        Commands::Py(args) => {
+            codescout::cli::py::run(args).await?;
         }
         Commands::Doctor(args) => {
             codescout::cli::doctor::run(args).await?;

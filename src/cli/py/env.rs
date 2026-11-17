@@ -18,12 +18,6 @@
 //! `CODESCOUT_PY_INSTALLER` and passes them to [`detect_installer`]. Installer output goes to
 //! stderr; nothing here writes to stdout.
 
-// Nothing outside the tests calls this module until `codescout py` is written.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by `codescout py`, Task 4")
-)]
-
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -280,8 +274,8 @@ fn add_within(
     write_stamp(env, &manifest)
 }
 
-/// What `codescout py status` reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What `codescout py status` reports; `status --json` prints it as one JSON object.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Status {
     /// The virtual environment's directory.
     pub venv: PathBuf,
