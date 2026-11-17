@@ -734,12 +734,14 @@ mod tests {
     use super::*;
 
     /// The real `PATH`, read only. Tests pass it in; none sets it.
+    #[cfg(unix)]
     fn real_path() -> Option<std::ffi::OsString> {
         std::env::var_os("PATH")
     }
 
     /// A `pip`-path installer on the machine's `python3`. Fails loudly, with the reason, when the
     /// machine cannot build an environment: these tests do not skip.
+    #[cfg(unix)]
     fn pip_installer() -> Installer {
         let installer = detect_installer(real_path().as_deref(), Some("pip"))
             .expect("these tests need `python3` on PATH (with the `venv` and `ensurepip` modules)");
@@ -761,6 +763,7 @@ mod tests {
 
     /// A temporary project: a directory with a `.git` folder, so `resolve` finds a git root, and
     /// a stamp key directory of its own outside it, so no test touches the user's cache.
+    #[cfg(unix)]
     fn project() -> (Scratch, PyEnv) {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join(".git")).unwrap();
@@ -777,11 +780,13 @@ mod tests {
     }
 
     /// The project directory and the key directory of [`project`], removed when dropped.
+    #[cfg(unix)]
     struct Scratch {
         root: tempfile::TempDir,
         _keys: tempfile::TempDir,
     }
 
+    #[cfg(unix)]
     impl Scratch {
         fn path(&self) -> &Path {
             self.root.path()
@@ -789,10 +794,12 @@ mod tests {
     }
 
     /// The stamp key of `env`, created when there is none.
+    #[cfg(unix)]
     fn key_of(env: &PyEnv) -> [u8; KEY_LEN] {
         stamp_key::load_or_create(env.key_dir.as_deref().unwrap()).unwrap()
     }
 
+    #[cfg(unix)]
     fn write_manifest(env: &PyEnv, text: &str) {
         fs::create_dir_all(env.manifest.parent().unwrap()).unwrap();
         fs::write(&env.manifest, text).unwrap();
@@ -816,8 +823,11 @@ mod tests {
     }
 
     /// A manifest line that fails in pip with no network: a local path that does not exist.
+    #[cfg(unix)]
     const OFFLINE_FAILING_LINE: &str = "./no-such-dir-zz";
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn sync_creates_the_env_the_module_the_self_ignore_and_the_stamp() {
         let installer = pip_installer();
@@ -846,6 +856,8 @@ mod tests {
         assert!(is_current(&env));
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn ensure_does_nothing_when_the_stamp_matches() {
         let installer = pip_installer();
@@ -866,6 +878,8 @@ mod tests {
         );
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn a_changed_manifest_makes_the_env_not_current() {
         let installer = pip_installer();
@@ -907,6 +921,8 @@ mod tests {
         );
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn a_stale_stamp_is_not_current() {
         let installer = pip_installer();
@@ -923,6 +939,8 @@ mod tests {
         );
     }
     // mutation: leave the key out of `expected_stamp`.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn an_env_built_with_one_key_is_not_current_under_another() {
         let installer = pip_installer();
@@ -941,6 +959,7 @@ mod tests {
     }
 
     /// The stamp as it was computed before stamps were keyed: every input public.
+    #[cfg(unix)]
     fn public_v1_stamp(manifest: &[u8], module_text: &str) -> String {
         let mut hasher = Sha256::new();
         for part in [
@@ -955,6 +974,8 @@ mod tests {
     }
 
     // mutation: accept the public v1 stamp as well as the keyed one.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn a_stamp_anyone_can_compute_is_not_current() {
         let installer = pip_installer();
@@ -968,6 +989,7 @@ mod tests {
 
     // mutation: fall back to an unkeyed stamp when the key is refused; or let `rebuild` go on
     // without a key.
+    // Windows: not run, the runner is untested there by design.
     #[cfg(unix)]
     #[test]
     fn a_refused_key_makes_the_env_not_current_and_the_setup_fail_naming_the_key() {
@@ -991,6 +1013,8 @@ mod tests {
         );
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn no_key_directory_is_not_current_and_the_setup_says_why() {
         let installer = pip_installer();
@@ -1006,6 +1030,8 @@ mod tests {
         );
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn a_failed_install_leaves_no_stamp() {
         let installer = pip_installer();
@@ -1023,6 +1049,8 @@ mod tests {
         assert!(!is_current(&env));
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn two_syncs_at_once_leave_one_good_env() {
         let installer = pip_installer();
@@ -1065,6 +1093,8 @@ mod tests {
             .expect("the lock is free once its holder is dropped");
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn sync_and_add_wait_on_the_setup_lock_and_change_nothing_while_it_is_held() {
         let installer = pip_installer();
@@ -1092,6 +1122,8 @@ mod tests {
         drop(held);
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn an_ensure_that_finds_the_env_current_under_the_lock_leaves_it_alone() {
         let installer = pip_installer();
@@ -1110,6 +1142,8 @@ mod tests {
     // py sync` when the interpreter will not start, and that interpreter sits under a stamp that
     // still matches.
     // mutation: let `sync` return early when the environment is current.
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn sync_rebuilds_an_environment_that_is_current() {
         let installer = pip_installer();
@@ -1125,6 +1159,8 @@ mod tests {
         assert!(is_current(&env));
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn add_with_no_package_is_an_error() {
         let installer = pip_installer();
@@ -1133,6 +1169,8 @@ mod tests {
         assert!(format!("{err:#}").contains("no package"), "{err:#}");
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn add_does_not_touch_the_manifest_when_the_install_fails() {
         let installer = pip_installer();
@@ -1147,6 +1185,8 @@ mod tests {
         assert!(is_current(&env), "the stamp still matches the manifest");
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn add_installs_records_each_package_once_and_keeps_the_env_current() {
         let installer = pip_installer();
@@ -1190,6 +1230,8 @@ mod tests {
         assert_eq!(status(&env, Some(&installer)).declared, 1);
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn add_refuses_a_spec_that_is_not_one_requirement_line() {
         let installer = pip_installer();
@@ -1204,6 +1246,8 @@ mod tests {
         assert!(!env.container.exists(), "a refused spec starts no setup");
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn the_container_is_ignored_by_git() {
         let installer = pip_installer();
@@ -1444,6 +1488,8 @@ mod tests {
         );
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     fn status_reports_the_installer_the_state_and_the_manifest() {
         let installer = pip_installer();
@@ -1468,6 +1514,8 @@ mod tests {
         assert_eq!(after.venv, env.venv);
     }
 
+    // Windows: not run, the runner is untested there by design.
+    #[cfg(unix)]
     #[test]
     #[ignore = "needs uv on PATH; run by hand and in Task 7"]
     fn sync_with_uv_creates_the_env() {

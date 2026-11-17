@@ -10,6 +10,9 @@
 //!
 //! Run with: `cargo test --test cli_py`
 
+// Windows: not run, the runner is untested there by design.
+#![cfg(unix)]
+
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
