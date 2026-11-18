@@ -78,7 +78,7 @@ use crate::librarian::classify::{
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::grammar::{extract, Citation, Reference};
 use crate::librarian::identity::index::{DocInput, IndexProblem, KeyIndex, Resolution};
-use crate::librarian::identity::key::{key_of, KeyError};
+use crate::librarian::identity::key::{key_of, Key, KeyError};
 use crate::librarian::identity::key_space::{KeySpace, KEY_SPACE_FILE_REL};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::librarian::indexer::first_h1;
@@ -279,8 +279,6 @@ pub enum FullReason {
     UnspellablePath,
     /// The stored base changed between the plan and the write (another refresh wrote first).
     BaseMoved,
-    /// A reread document changes what the key index is built from.
-    IndexChanged,
 }
 
 /// How a refresh got the rows it stored: every table rewritten, or the changed documents reread.
@@ -1195,7 +1193,7 @@ fn store_document(
 
 /// The `edge.kind` of a resolution; `None` for a bare token that names nothing in its own
 /// document (not a citation, so no edge). Exhaustive, so a new resolution cannot go unstored.
-fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
+pub(super) fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
     Some(match resolution {
         Resolution::File { .. } => "file",
         Resolution::Entry { .. } => "entry",
@@ -1212,7 +1210,7 @@ fn edge_kind(resolution: &Resolution) -> Option<&'static str> {
 /// The key of the document a citation resolved to: `file` and `entry` have one. For an entry
 /// cited through a folder index it is the owned document that defines the token. Exhaustive, so
 /// a new resolution has to say whether it names a document.
-fn edge_dst_key(resolution: &Resolution) -> Option<&str> {
+pub(super) fn edge_dst_key(resolution: &Resolution) -> Option<&str> {
     match resolution {
         Resolution::File { dst } | Resolution::Entry { dst, .. } => Some(dst.as_str()),
         Resolution::Local { .. }
@@ -1245,13 +1243,40 @@ fn edge_target(reference: &Reference) -> (Option<&str>, Option<&str>, Option<&st
     }
 }
 
+/// The `File` or `Entry` citation a stored edge was written from: the inverse of [`edge_target`]
+/// on those two (`target_token` NULL is `File`). A stored `target_repo` reads back as written, so
+/// a citation qualified with this repository's own name resolves as the unqualified one does. A
+/// `Bare` or `Malformed` citation is never read back: its edge does not depend on the key index.
+/// A row that does not read back (no key, a key or repo name outside the grammar) is an error:
+/// this module wrote it.
+pub(super) fn reference_of_edge(
+    target_repo: Option<&str>,
+    target_key: Option<&str>,
+    target_token: Option<&str>,
+) -> anyhow::Result<Reference> {
+    let repo = target_repo
+        .map(RepoName::parse)
+        .transpose()
+        .context("the stored target_repo of an edge")?;
+    let key = Key::parse(target_key.context("a stored edge of a cited key has no target_key")?)
+        .context("the stored target_key of an edge")?;
+    Ok(match target_token {
+        None => Reference::File { repo, key },
+        Some(token) => Reference::Entry {
+            repo,
+            key,
+            token: token.to_owned(),
+        },
+    })
+}
+
 /// `(kind, key, rel_paths, origin)` of a `problem` row, before it is stored. `origin` is the
 /// `rel_path` of the document that alone decides the problem, and `None` for a problem of the key
 /// index (which every document's path and text can change).
 type ProblemRow = (&'static str, Option<String>, Vec<String>, Option<String>);
 
 /// The `problem` row of an index problem: no origin.
-fn problem_row(problem: &IndexProblem) -> ProblemRow {
+pub(super) fn problem_row(problem: &IndexProblem) -> ProblemRow {
     match problem {
         IndexProblem::InvalidKey(KeyError::NotMarkdown(rel_path)) => {
             ("invalid_key", None, vec![rel_path.clone()], None)
@@ -1274,7 +1299,7 @@ fn problem_row(problem: &IndexProblem) -> ProblemRow {
 }
 
 /// Store one `problem` row and count it: every stored row is counted, whatever decided it.
-fn insert_problem(
+pub(super) fn insert_problem(
     conn: &Connection,
     report: &mut BuildReport,
     (kind, key, rel_paths, origin): ProblemRow,
@@ -1417,7 +1442,7 @@ fn store_augmentation(conn: &Connection, row: &AugmentationRow) -> anyhow::Resul
 }
 
 /// A compact JSON array of strings: `["a","b"]`.
-fn json_array(items: &[String]) -> String {
+pub(super) fn json_array(items: &[String]) -> String {
     serde_json::Value::from(items.to_vec()).to_string()
 }
 
@@ -1766,6 +1791,47 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    // mutation: read a NULL `target_token` as an `Entry`, or drop the stored repo: a citation does
+    // not read back as the one that was stored.
+    #[test]
+    fn a_stored_edge_target_reads_back_as_its_citation() {
+        let key = Key::parse("a-doc-2").unwrap();
+        let home = RepoName::parse("home").unwrap();
+        let citations = [
+            Reference::File {
+                repo: None,
+                key: key.clone(),
+            },
+            Reference::File {
+                repo: Some(home.clone()),
+                key: key.clone(),
+            },
+            Reference::Entry {
+                repo: None,
+                key: key.clone(),
+                token: "T-1".to_owned(),
+            },
+            Reference::Entry {
+                repo: Some(RepoName::parse("elsewhere").unwrap()),
+                key,
+                token: "FR-22".to_owned(),
+            },
+        ];
+        for citation in citations {
+            let (repo, key, token) = edge_target(&citation);
+            assert_eq!(
+                reference_of_edge(repo, key, token).unwrap(),
+                citation,
+                "{citation:?}"
+            );
+        }
+        assert!(
+            reference_of_edge(None, None, Some("T-1")).is_err(),
+            "a bare token has no key"
+        );
+        assert!(reference_of_edge(None, Some("Not A Key"), None).is_err());
     }
 
     /// An event as a committed section, rendered by the writer.

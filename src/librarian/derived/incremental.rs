@@ -1533,7 +1533,7 @@ mod tests {
         );
         assert_eq!(dump_all(&conn), fresh_dump(&h, 1));
 
-        let (_, parsed) = update_recording(&mut conn, &h, 1, 1, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 1, PARSER_VERSION);
         assert!(parsed.is_empty(), "the same rules again hit the cache");
     }
 
@@ -1648,7 +1648,7 @@ mod tests {
         let mut conn = open_in_memory().unwrap();
         build_at(&mut conn, &h, 0);
 
-        let (_, parsed) = update_recording(&mut conn, &h, 0, 0, PARSER_VERSION);
+        let (_, parsed) = rebuild_recording(&mut conn, &h, 0, PARSER_VERSION);
         assert!(parsed.is_empty(), "control: the same version hits");
 
         let (_, parsed) = update_recording(&mut conn, &h, 0, 0, "a later version");

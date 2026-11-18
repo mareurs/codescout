@@ -9,32 +9,36 @@
 //!
 //! 1. The plan ([`plan`], in its own read transaction).
 //! 2. The new state of each planned path: absent when the layer removes it, the layer's file when
-//!    the layer has one, the commit's otherwise ([`scan_paths`]); each document's parse products,
-//!    from the cache or parsed, and its sidecar, made as the full path makes them ([`prepare`]).
+//!    the layer has one, the commit's otherwise ([`scan_paths`]).
 //! 3. The stored base, repo name and every stored document's entry tokens, in one read
-//!    transaction: a base that is no longer the plan's runs the full path (`BaseMoved`). Then the
-//!    key index's input is compared for each planned path: whether it is a document in the stored
-//!    index and in the new state, and the set of entry tokens it defines in each. Any difference
-//!    runs the full path (`IndexChanged`): the rows that depend on the key index (every
-//!    document's `owner_key`, the other documents' edges, the problems with no `origin`) are not
-//!    rewritten here.
-//! 4. The history step ([`history_step`]), outside every write transaction.
-//! 5. `BEGIN IMMEDIATE`, and the stored base read again (E4b1-R8): when it is the plan's, the write
+//!    transaction: a base that is no longer the plan's runs the full path (`BaseMoved`) before
+//!    anything is parsed. Then, on the texts alone, whether the key index's input changes: whether
+//!    each planned path is a document in the stored index and in the new state, and the set of
+//!    entry tokens it defines in each.
+//! 4. Each reread document's parse products, from the cache or parsed, and its sidecar, made as
+//!    the full path makes them ([`prepare`]); then the key index of the new state, built from the
+//!    stored tokens of the unchanged documents and the new tokens of the reread ones.
+//! 5. The history step ([`history_step`]), outside every write transaction.
+//! 6. `BEGIN IMMEDIATE`, and the stored base read again (E4b1-R8): when it is the plan's, the write
 //!    goes on; when it is the target's, another refresh wrote what this one would, and nothing is
 //!    written (`Incremental { reread: 0 }`); any other base rolls back and runs the full path
 //!    (`BaseMoved`).
-//! 6. Under the lock: the planned paths' rows deleted from each table that names a document
+//! 7. Under the lock: the planned paths' rows deleted from each table that names a document
 //!    ([`DOCUMENT_TABLES`]) and their `problem` rows by `origin`; the new rows stored by
-//!    [`store_prepared`] (the full path's own writes) against the key index built from the stored
-//!    tokens of the unchanged documents and the new tokens of the reread ones; the `checkout` row's
-//!    root, commit and digest updated (the repo name and its source are part of the digest, so they
-//!    are unchanged); `worktree_layer` replaced; the planned paths' parse-cache rows synced
+//!    [`store_prepared`] (the full path's own writes) against the new key index; when step 3 found
+//!    the key index's input changed, the rows of the unchanged documents that depend on it brought
+//!    to the new index ([`reresolve`]: every `owner_key`, the edges the index decides, the problems
+//!    with no `origin`; only the rows that differ are written); the `checkout` row's root, commit
+//!    and digest updated (the repo name and its source are part of the digest, so they are
+//!    unchanged); `worktree_layer` replaced; the planned paths' parse-cache rows synced
 //!    ([`incremental::sync_cache_of_paths`]); the history settled; the report's counts taken as
 //!    the tables' totals (E4b1-R16).
 //!
-//! With the key index's input unchanged, the index is the one a full build makes, so every row
-//! that depends on it is what a full build stores, and the result dumps equal to a fresh index
-//! refreshed once to the same commit and layer (E4b1-R3).
+//! The key index is the one a full build makes over the new state, and every row that depends on
+//! it is either stored against it or re-resolved, so the result dumps equal to a fresh index
+//! refreshed once to the same commit and layer (E4b1-R3). With the key index's input unchanged,
+//! the stored rows of the unchanged documents already agree with it, and the re-resolution is
+//! skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,7 +47,8 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::build::{
-    history_step, prepare, rebuild_from, store_layer, store_prepared, BuildInput, BuildReport,
+    edge_dst_key, edge_kind, history_step, insert_problem, json_array, prepare, problem_row,
+    rebuild_from, reference_of_edge, store_layer, store_prepared, BuildInput, BuildReport,
     ChangeCounts, FullReason, Parser, RefreshWork,
 };
 use super::changes::{plan, Base, RefreshPlan};
@@ -52,6 +57,7 @@ use super::incremental;
 use super::scan::{scan_commit, scan_paths, ScannedFile};
 use super::worktree::{laid_over, Layer};
 use crate::librarian::identity::index::{defined_tokens, KeyIndex};
+use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::identity::repo_name::RepoName;
 
 /// The tables whose rows each belong to one document, and the column that names it: a
@@ -98,8 +104,8 @@ pub(super) fn refresh_between(
     };
 
     // Every read, parse and sidecar read happens before the write lock, as on the full path. The
-    // key index's input needs the texts alone, so it is checked before anything is parsed: a
-    // refresh that goes full parses each document once.
+    // key index's input is compared on the texts, before anything is parsed: a base that moved
+    // goes full with nothing parsed twice.
     let files = new_state(input, layer, &paths)?;
     let stored = match read_index_input(conn)? {
         Some(stored) if stored.base == base => stored,
@@ -114,16 +120,7 @@ pub(super) fn refresh_between(
                 .map(|text| (f.rel_path.clone(), defined_tokens(text)))
         })
         .collect();
-    if index_input_changed(&stored.tokens, &reread, &paths) {
-        return full(
-            conn,
-            input,
-            parser,
-            layer,
-            changes,
-            FullReason::IndexChanged,
-        );
-    }
+    let index_changed = index_input_changed(&stored.tokens, &reread, &paths);
     let prepared = prepare(conn, input, parser, true, files)?;
     let mut tokens = stored.tokens;
     tokens.retain(|rel_path, _| !paths.contains(rel_path));
@@ -190,6 +187,10 @@ pub(super) fn refresh_between(
             .with_context(|| format!("deleting the problem rows of {rel_path}"))?;
     }
     store_prepared(&tx, &prepared, &index, false, &mut report)?;
+    if index_changed {
+        reresolve(&tx, &index, &mut report)
+            .context("re-resolving the rows the key index decides")?;
+    }
     tx.execute(
         "UPDATE checkout SET root = ?1, commit_sha = ?2, inputs_digest = ?3",
         params![
@@ -330,6 +331,120 @@ fn index_input_changed(
     paths.iter().any(|rel_path| {
         stored.get(rel_path).map(|t| set(t)) != reread.get(rel_path).map(|t| set(t))
     })
+}
+
+/// The kinds of a stored edge whose row the key index decides: a `File` or `Entry` citation of
+/// this repository. The other kinds are decided by the document that holds the edge, so a
+/// proportional write that leaves the document unchanged leaves them as they are: `local` (a bare
+/// token resolves against its own document's tokens and key), `cross_repo` (the repo name, part of
+/// the inputs digest) and `malformed` (the text alone). A bare token its document does not define
+/// stores no edge.
+const INDEX_EDGE_KINDS: [&str; 6] = [
+    "file",
+    "entry",
+    "unknown_key",
+    "key_collision",
+    "undefined_token",
+    "ambiguous_token",
+];
+
+/// Bring every row that depends on the key index to what `index` gives it (E4b1-R9), writing only
+/// the rows that differ: each document's `owner_key`, the `kind` and `dst_key` of each edge of
+/// [`INDEX_EDGE_KINDS`] (its citation read back by [`reference_of_edge`] and resolved from its
+/// `src_rel_path`, as the full path resolves it), and the problems with no `origin` (replaced
+/// together when they differ as a multiset). It runs under the write lock after the reread
+/// documents are stored, so their rows already agree with `index` and are not written again.
+fn reresolve(tx: &Connection, index: &KeyIndex, report: &mut BuildReport) -> anyhow::Result<()> {
+    let owners: Vec<(String, Option<String>)> = tx
+        .prepare("SELECT rel_path, owner_key FROM document")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()
+        .context("reading the stored owner keys")?;
+    for (rel_path, stored) in owners {
+        let owner = key_of(&rel_path)
+            .ok()
+            .and_then(|key| index.owner(&key))
+            .map(Key::as_str);
+        if owner != stored.as_deref() {
+            tx.prepare_cached("UPDATE document SET owner_key = ?2 WHERE rel_path = ?1")?
+                .execute(params![rel_path, owner])
+                .with_context(|| format!("updating the owner key of {rel_path}"))?;
+        }
+    }
+
+    let kinds = INDEX_EDGE_KINDS
+        .iter()
+        .map(|kind| format!("'{kind}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    type StoredEdge = (
+        String,
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let edges: Vec<StoredEdge> = tx
+        .prepare(&format!(
+            "SELECT src_rel_path, ord, kind, target_repo, target_key, target_token, dst_key \
+             FROM edge WHERE kind IN ({kinds})"
+        ))?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()
+        .context("reading the stored edges the key index decides")?;
+    for (src_rel_path, ord, kind, repo, key, token, dst_key) in edges {
+        let reference = reference_of_edge(repo.as_deref(), key.as_deref(), token.as_deref())
+            .with_context(|| format!("reading back edge {ord} of {src_rel_path}"))?;
+        let resolution = index.resolve(&src_rel_path, &reference);
+        let new_kind = edge_kind(&resolution)
+            .with_context(|| format!("edge {ord} of {src_rel_path} resolves to no edge"))?;
+        let new_dst = edge_dst_key(&resolution);
+        if (new_kind, new_dst) != (kind.as_str(), dst_key.as_deref()) {
+            tx.prepare_cached(
+                "UPDATE edge SET kind = ?3, dst_key = ?4 WHERE src_rel_path = ?1 AND ord = ?2",
+            )?
+            .execute(params![src_rel_path, ord, new_kind, new_dst])
+            .with_context(|| format!("updating edge {ord} of {src_rel_path}"))?;
+        }
+    }
+
+    type ProblemCells = (String, Option<String>, String);
+    let mut stored: Vec<ProblemCells> = tx
+        .prepare("SELECT kind, \"key\", rel_paths FROM problem WHERE origin IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()
+        .context("reading the stored key index problems")?;
+    stored.sort();
+    let mut new: Vec<ProblemCells> = index
+        .problems()
+        .iter()
+        .map(|problem| {
+            let (kind, key, rel_paths, _) = problem_row(problem);
+            (kind.to_owned(), key, json_array(&rel_paths))
+        })
+        .collect();
+    new.sort();
+    if new != stored {
+        tx.execute("DELETE FROM problem WHERE origin IS NULL", [])
+            .context("deleting the stored key index problems")?;
+        for problem in index.problems() {
+            insert_problem(tx, report, problem_row(problem))
+                .context("storing a key index problem")?;
+        }
+    }
+    Ok(())
 }
 
 /// The stored base: the `checkout` row's commit and digest and the `worktree_layer` rows,
@@ -862,77 +977,348 @@ mod tests {
         assert_eq!(dump_all(&conn), fresh_dump(&f.repo, unrelated));
         assert_eq!(probed.get(), 2);
     }
+    /// `(kind, dst_key)` of the edge `ord` of the document at `src`.
+    fn edge(conn: &Connection, src: &str, ord: i64) -> (String, Option<String>) {
+        conn.query_row(
+            "SELECT kind, dst_key FROM edge WHERE src_rel_path = ?1 AND ord = ?2",
+            params![src, ord],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    }
 
-    // mutation: compare the stored documents alone, or the token lists in order, or skip the
-    // check: an added or removed document, or a changed token set, is written proportionally and
-    // the other documents' edges keep what the old index gave them.
+    fn owner_key(conn: &Connection, rel_path: &str) -> Option<String> {
+        conn.query_row(
+            "SELECT owner_key FROM document WHERE rel_path = ?1",
+            [rel_path],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn kind_and_dst(kind: &str, dst: Option<&str>) -> (String, Option<String>) {
+        (kind.to_owned(), dst.map(str::to_owned))
+    }
+
+    /// One commit of `files` on `parent`, a refresh of `conn` to it that must reread `reread`
+    /// paths proportionally, and the dump of the result against a fresh index's.
+    fn proportional_step(
+        conn: &mut Connection,
+        f: &Fixture,
+        parent: &mut git2::Oid,
+        name: &str,
+        files: &[(&str, &str)],
+        reread: usize,
+    ) {
+        let oid = f.commit(&[*parent], files);
+        *parent = oid;
+        let report = refresh_to(conn, &f.repo, oid);
+        assert_eq!(report.work, incremental(reread), "{name}");
+        assert_eq!(dump_all(conn), fresh_dump(&f.repo, oid), "{name}");
+    }
+
+    // mutation: skip the re-resolution of `owner_key`, or of the `ambiguous_token` edges, or of
+    // the problems with no origin, or keep the old origin-NULL rows beside the new ones, or build
+    // the index from the reread documents alone: an unchanged document keeps what the old index
+    // gave it.
     #[test]
-    fn an_index_input_change_runs_full_until_task_5() {
-        let a = ("docs/a.md", "# A\n\n## F-1 — one\n\n## F-2 — two\n");
-        let b = ("docs/b.md", "# B\n\nSee [[c]], [[a:F-1]] and [[a:F-3]].\n");
+    fn index_changes_reach_unchanged_documents() {
+        let a = (
+            "docs/a.md",
+            "# A\n\nSee [[c]], [[led:T-1]] and [[ledger:T-9]].\n",
+        );
+        let x = ("docs/led/x.md", "# X\n\n## T-1 — x\n");
+        let ledger = "# Ledger\n\n## T-8 — eight\n";
+        let appended = format!("{ledger}\n## T-9 — nine\n");
         let c = ("docs/c.md", "# C\n");
-        let f = fixture(&[REPO_TOML, a, b]);
-        let added = f.commit(&[f.first], &[REPO_TOML, a, b, c]);
-        let tokens = f.commit(
-            &[added],
-            &[
-                REPO_TOML,
-                ("docs/a.md", "# A\n\n## F-3 — three\n\n## F-2 — two\n"),
-                b,
-                c,
-            ],
-        );
-        let reordered = f.commit(
-            &[tokens],
-            &[
-                REPO_TOML,
-                (
-                    "docs/a.md",
-                    "# A\n\n## F-2 — two\n\nmoved\n\n## F-3 — three\n",
-                ),
-                b,
-                c,
-            ],
-        );
-        let removed = f.commit(
-            &[reordered],
-            &[
-                REPO_TOML,
-                (
-                    "docs/a.md",
-                    "# A\n\n## F-2 — two\n\nmoved\n\n## F-3 — three\n",
-                ),
-                b,
-            ],
-        );
-
+        let more = ("docs/more/c.md", "# C again\n");
+        let readme = ("docs/led/README.md", "# Led\n");
+        let y = ("docs/led/y.md", "# Y\n\n## T-1 — y\n");
+        let f = fixture(&[REPO_TOML, a, x, ("docs/ledger.md", ledger)]);
+        let mut parent = f.first;
         let mut conn = open_in_memory().unwrap();
         refresh_to(&mut conn, &f.repo, f.first);
-        for (name, oid, work) in [
+        assert_eq!(
+            edge(&conn, "docs/a.md", 0),
+            kind_and_dst("unknown_key", None)
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 1),
+            kind_and_dst("unknown_key", None)
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 2),
+            kind_and_dst("undefined_token", None)
+        );
+        assert_eq!(owner_key(&conn, "docs/led/x.md"), None);
+        let index_problems =
+            |conn: &Connection| count(conn, "SELECT count(*) FROM problem WHERE origin IS NULL");
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "a new document defines the key an unchanged one cites",
+            &[REPO_TOML, a, x, ("docs/ledger.md", ledger), c],
+            1,
+        );
+        assert_eq!(edge(&conn, "docs/a.md", 0), kind_and_dst("file", Some("c")));
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "a second document takes the key",
+            &[REPO_TOML, a, x, ("docs/ledger.md", ledger), c, more],
+            1,
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 0),
+            kind_and_dst("key_collision", None)
+        );
+        assert_eq!(index_problems(&conn), 1, "the duplicate_key row");
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "a folder index appears",
+            &[REPO_TOML, a, x, ("docs/ledger.md", ledger), c, more, readme],
+            1,
+        );
+        assert_eq!(owner_key(&conn, "docs/led/x.md").as_deref(), Some("led"));
+        assert_eq!(
+            edge(&conn, "docs/a.md", 1),
+            kind_and_dst("entry", Some("x"))
+        );
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "an entry section is appended to a cited ledger",
+            &[
+                REPO_TOML,
+                a,
+                x,
+                ("docs/ledger.md", &appended),
+                c,
+                more,
+                readme,
+            ],
+            1,
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 2),
+            kind_and_dst("entry", Some("ledger"))
+        );
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "a second owned document defines the cited token",
+            &[
+                REPO_TOML,
+                a,
+                x,
+                ("docs/ledger.md", &appended),
+                c,
+                more,
+                readme,
+                y,
+            ],
+            1,
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 1),
+            kind_and_dst("ambiguous_token", None)
+        );
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "the second definer and the second holder of the key leave",
+            &[REPO_TOML, a, x, ("docs/ledger.md", &appended), c, readme],
+            2,
+        );
+        assert_eq!(edge(&conn, "docs/a.md", 0), kind_and_dst("file", Some("c")));
+        assert_eq!(
+            edge(&conn, "docs/a.md", 1),
+            kind_and_dst("entry", Some("x"))
+        );
+        assert_eq!(index_problems(&conn), 0, "the duplicate_key row is gone");
+    }
+    // mutation: write every `owner_key` and every edge the key index decides, or replace the
+    // problems with no origin, whether or not they differ: the change count is the whole index's.
+    #[test]
+    fn an_index_change_writes_only_the_rows_it_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        // Notes 0 to 58 committed: note 58 cites the absent note 59 twice.
+        let texts: Vec<(String, String)> = (0..59)
+            .map(|i| (format!("docs/note-{i:02}.md"), note(i, "c")))
+            .collect();
+        // A document with an invalid key: the key index has a problem row to keep.
+        let mut files: Vec<(&str, &str)> = vec![REPO_TOML, ("docs/Bad Name.md", "# Bad\n")];
+        files.extend(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())));
+        committed_checkout(&root, &files);
+        let mut conn = open_in_memory().unwrap();
+        layered(&mut conn, &root);
+        assert_eq!(edge(&conn, "docs/note-58.md", 0).0, "unknown_key");
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM problem WHERE origin IS NULL"),
+            1
+        );
+
+        std::fs::write(root.join("docs/note-59.md"), note(59, "c")).unwrap();
+        let before = conn.total_changes();
+        let report = layered(&mut conn, &root);
+        let changed = conn.total_changes() - before;
+
+        assert_eq!(report.work, incremental(1));
+        assert_eq!(
+            report.history,
+            HistoryWork::Reused,
+            "no history row written"
+        );
+        assert_eq!(dump_all(&conn), fresh_layered_dump(&root));
+        assert_eq!(
+            edge(&conn, "docs/note-58.md", 0),
+            kind_and_dst("file", Some("note-59"))
+        );
+        assert_eq!(
+            edge(&conn, "docs/note-58.md", 1),
+            kind_and_dst("entry", Some("note-59"))
+        );
+        let own = count(
+            &conn,
+            "SELECT (SELECT count(*) FROM entry WHERE rel_path = 'docs/note-59.md') \
+             + (SELECT count(*) FROM edge WHERE src_rel_path = 'docs/note-59.md') \
+             + (SELECT count(*) FROM chunk WHERE rel_path = 'docs/note-59.md')",
+        );
+        // The new document's rows (its entries, edges and chunks, and its `document` row), its
+        // layer row, its cache row, the checkout row and the two edges of note 58: nothing else.
+        // The `problem` row of `docs/Bad Name.md` is not rewritten.
+        assert_eq!(
+            changed,
+            own + 1 + 1 + 1 + 1 + 2,
+            "rows changed; the new document holds {own} besides its document row"
+        );
+    }
+
+    // mutation: read the tokens with an inner join (a document that defines no entry is not in
+    // the index), or of the valid-key documents alone, or one token per document: the index made
+    // from the stored rows resolves or reports otherwise than the one made from the texts.
+    #[test]
+    fn stored_entry_rows_give_the_same_index_as_the_texts() {
+        use crate::librarian::identity::grammar::Reference;
+        use crate::librarian::identity::index::DocInput;
+        use crate::librarian::identity::key::Key;
+
+        let docs: [(&str, &str); 8] = [
             (
-                "a document added",
-                added,
-                RefreshWork::Full(FullReason::IndexChanged),
+                "docs/trackers/ledgers/readme.md",
+                "# Ledgers\n\n## L-1 — top\n",
             ),
             (
-                "a token set changed",
-                tokens,
-                RefreshWork::Full(FullReason::IndexChanged),
+                "docs/trackers/ledgers/frictions/readme.md",
+                "# Frictions\n\n## FR-1 — in the index\n",
             ),
             (
-                "the same tokens in another order",
-                reordered,
-                incremental(1),
+                "docs/trackers/ledgers/frictions/2026-11-11-fr-two.md",
+                "## FR-2 — own file\n\n## FR-2 — again\n\n## FR-4 — more\n",
             ),
-            (
-                "a document removed",
-                removed,
-                RefreshWork::Full(FullReason::IndexChanged),
-            ),
-        ] {
-            let report = refresh_to(&mut conn, &f.repo, oid);
-            assert_eq!(report.work, work, "{name}");
-            assert_eq!(dump_all(&conn), fresh_dump(&f.repo, oid), "{name}");
+            ("docs/trackers/ledgers/logs/a-log.md", "## F-1 — a\n"),
+            ("docs/trackers/ledgers/logs/b-log.md", "## F-1 — b\n"),
+            ("docs/one/dup.md", "## D-1 — one\n"),
+            ("docs/two/dup.md", "# Two, no entry\n"),
+            ("docs/Bad Name.md", "## X-1 — in a bad name\n"),
+        ];
+        let mut files = vec![REPO_TOML];
+        files.extend(docs);
+        let f = fixture(&files);
+        let mut conn = open_in_memory().unwrap();
+        refresh_to(&mut conn, &f.repo, f.first);
+
+        let stored = read_index_input(&conn).unwrap().unwrap();
+        let mut paths: Vec<&str> = docs.iter().map(|d| d.0).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            stored.tokens.keys().map(String::as_str).collect::<Vec<_>>(),
+            paths,
+            "every document, the one with no entry and the one with an invalid key included"
+        );
+        let home = RepoName::parse("home").unwrap();
+        assert_eq!(stored.repo_name, home);
+        let from_rows = KeyIndex::from_tokens(stored.repo_name, stored.tokens);
+        let from_texts = KeyIndex::build(
+            home,
+            docs.iter().map(|&(rel_path, text)| DocInput {
+                rel_path: rel_path.to_owned(),
+                text: text.to_owned(),
+            }),
+        );
+
+        let k = |s: &str| Key::parse(s).unwrap();
+        let file = |key: &str| Reference::File {
+            repo: None,
+            key: k(key),
+        };
+        let entry = |key: &str, token: &str| Reference::Entry {
+            repo: None,
+            key: k(key),
+            token: token.to_owned(),
+        };
+        let references = [
+            file("frictions"),
+            file("dup"),
+            file("nowhere"),
+            entry("frictions", "FR-1"),
+            entry("frictions", "FR-2"),
+            entry("frictions", "FR-4"),
+            entry("ledgers", "F-1"),
+            entry("ledgers", "X-1"),
+            entry("dup", "D-1"),
+            Reference::Bare {
+                token: "FR-2".into(),
+            },
+            Reference::File {
+                repo: Some(RepoName::parse("elsewhere").unwrap()),
+                key: k("frictions"),
+            },
+            Reference::Malformed {
+                raw: "[[ bad ]]".into(),
+            },
+        ];
+        let sources = [
+            "docs/x.md",
+            "docs/trackers/ledgers/frictions/2026-11-11-fr-two.md",
+        ];
+        for src in sources {
+            for reference in &references {
+                assert_eq!(
+                    from_rows.resolve(src, reference),
+                    from_texts.resolve(src, reference),
+                    "{src}: {reference:?}"
+                );
+            }
+        }
+        assert_eq!(from_rows.problems(), from_texts.problems());
+        assert!(
+            from_texts.problems().len() >= 2,
+            "precondition: an invalid key and a collision"
+        );
+        for key in ["frictions", "a-log", "dup"] {
+            assert_eq!(from_rows.owner(&k(key)), from_texts.owner(&k(key)), "{key}");
+        }
+        for token in ["X-1", "FR-2", "F-1", "D-1"] {
+            assert_eq!(
+                from_rows.definers_of(token),
+                from_texts.definers_of(token),
+                "{token}"
+            );
         }
     }
 
@@ -972,5 +1358,639 @@ mod tests {
         let mut derived = crate::librarian::derived::build::DERIVED_TABLES.to_vec();
         derived.sort();
         assert_eq!(covered, derived);
+    }
+    /// The randomized test of E4b1-R3 and its model of a checkout; Unix only, for the symlinks.
+    #[cfg(unix)]
+    mod random_edits {
+        use super::*;
+        use crate::librarian::catalog::event_text::{render_event_section, EventText};
+        use crate::librarian::derived::testkit::git;
+
+        /// A linear congruential generator (Knuth's MMIX constants): the random test's one source of
+        /// choices, so a seed replays its sequence exactly.
+        struct Lcg(u64);
+
+        impl Lcg {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                ((self.0 >> 33) % n as u64) as usize
+            }
+
+            fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+                &items[self.below(items.len())]
+            }
+        }
+
+        /// The ordinary document paths: two keys held twice (`n0`, `n2`), a folder index's folder
+        /// (`led`, `sub`, `n1`, and an invalid one), and a ledger.
+        const POOL: [&str; 11] = [
+            "docs/n0.md",
+            "docs/n1.md",
+            "docs/n2.md",
+            "docs/led/n3.md",
+            "docs/led/n4.md",
+            "docs/sub/n0.md",
+            "docs/n1/n5.md",
+            "docs/Bad Dir/n6.md",
+            "docs/ledger.md",
+            "docs/other/n1.md",
+            "docs/sub/n2.md",
+        ];
+        /// The documents that take a key another pool path holds.
+        const COLLIDING: [&str; 3] = ["docs/sub/n0.md", "docs/other/n1.md", "docs/sub/n2.md"];
+        /// Folder indexes: two usable, one whose key `n1` collides with `docs/n1.md`, one whose
+        /// folder gives no valid key, and a second index of `led` (two indexes in one folder).
+        const READMES: [&str; 5] = [
+            "docs/led/README.md",
+            "docs/sub/README.md",
+            "docs/n1/README.md",
+            "docs/Bad Dir/README.md",
+            "docs/led/readme.md",
+        ];
+        /// Documents with an invalid key (a space, a hex-shaped stem): their tokens still count.
+        const INVALID: [&str; 2] = ["docs/Bad Name.md", "docs/0123456789abcdef.md"];
+        const SIDECARS: [&str; 2] = ["docs/side/s0.yaml", "docs/side/s1.yaml"];
+        /// The kinds of step [`World::step`] takes (several numbers name one kind: a commit, a body
+        /// edit and the frontmatter edits are drawn more often).
+        const KINDS: usize = 24;
+        const CITED_KEYS: [&str; 10] = [
+            "n0", "n1", "n2", "n3", "n4", "n5", "led", "sub", "ledger", "zz",
+        ];
+
+        /// One markdown file of the random test's model, rendered by [`Doc::text`].
+        #[derive(Clone, Debug, Default, PartialEq)]
+        struct Doc {
+            body: u32,
+            tokens: Vec<u32>,
+            cites: Vec<String>,
+            events: Vec<String>,
+            events_first: bool,
+            /// 0: no entry document; 1: an entry document; 2: one whose entry frontmatter does not
+            /// parse (`entry_unparsed`).
+            entry: u8,
+            augment: Option<&'static str>,
+            /// A symlink, not a file.
+            link: bool,
+            /// The text as written, in place of the rendering (a file left with conflict markers).
+            raw: Option<String>,
+        }
+
+        impl Doc {
+            fn text(&self) -> String {
+                if let Some(raw) = &self.raw {
+                    return raw.clone();
+                }
+                let mut fm = String::new();
+                match self.entry {
+                    1 => fm.push_str(
+                        "entry_kind: finding\nstatus_since: 2026-11-01\ncreated: 2026-10-30\n",
+                    ),
+                    2 => fm.push_str("entry_kind: finding\n"),
+                    _ => {}
+                }
+                if let Some(decl) = self.augment {
+                    fm.push_str(&format!("kind: tracker\nexpects_augmentation: {decl}\n"));
+                }
+                let mut text = if fm.is_empty() {
+                    String::new()
+                } else {
+                    format!("---\ntitle: D{}\nstatus: open\n{fm}---\n", self.body)
+                };
+                text.push_str(&format!("# D{}\n\n", self.body));
+                let mut events = String::new();
+                if !self.events.is_empty() {
+                    events.push_str("## Events\n\n");
+                    for id in &self.events {
+                        events.push_str(&render_event_section(&EventText {
+                            id: id.clone(),
+                            kind: "note".to_owned(),
+                            created_at_ms: 1_794_637_800_000,
+                            author: Some("alice".to_owned()),
+                            anchor_commit: None,
+                            head_commit: None,
+                            parent: None,
+                            resolves: None,
+                            source: None,
+                            mutates: vec!["[[n0]]".to_owned()],
+                            payload: serde_json::json!({ "text": format!("event {id}") }),
+                        }));
+                    }
+                    events.push('\n');
+                }
+                if self.events_first {
+                    text.push_str(&events);
+                }
+                for t in &self.tokens {
+                    text.push_str(&format!(
+                        "## T-{t} — s{t}\n\ntext {} of T-{t}\n\n",
+                        self.body
+                    ));
+                }
+                if let Some((first, rest)) = self.cites.split_first() {
+                    text.push_str(&format!(
+                        "## Refs\n\n**Depends on:** {first}\n\nAlso {}.\n\n",
+                        rest.join(" ")
+                    ));
+                }
+                if !self.events_first {
+                    text.push_str(&events);
+                }
+                text
+            }
+        }
+
+        /// The checkout the random test edits, what its working tree holds and what its `HEAD` holds.
+        struct World {
+            root: PathBuf,
+            docs: BTreeMap<String, Doc>,
+            committed: BTreeMap<String, Doc>,
+            /// Paths left conflicted in the git index until the next commit.
+            conflicted: BTreeSet<String>,
+            next: u32,
+        }
+
+        impl World {
+            fn counter(&mut self) -> u32 {
+                self.next += 1;
+                self.next
+            }
+
+            fn cite(&mut self, rng: &mut Lcg) -> String {
+                let key = rng.pick(&CITED_KEYS);
+                let t = 1 + rng.below(4);
+                match rng.below(7) {
+                    0 | 1 => format!("[[{key}]]"),
+                    2 | 3 => format!("[[{key}:T-{t}]]"),
+                    4 => format!("[[home/{key}:T-{t}]]"),
+                    5 => format!("[[elsewhere/{key}]]"),
+                    _ => "[[Not A Key]]".to_owned(),
+                }
+            }
+
+            fn new_doc(&mut self, rng: &mut Lcg, min_tokens: usize) -> Doc {
+                let tokens = (0..min_tokens + rng.below(3))
+                    .map(|_| 1 + rng.below(4) as u32)
+                    .collect();
+                let cites = (0..1 + rng.below(3)).map(|_| self.cite(rng)).collect();
+                Doc {
+                    body: self.counter(),
+                    tokens,
+                    cites,
+                    ..Doc::default()
+                }
+            }
+
+            /// Make the working tree's `rel_path` what the model says: absent, a link, or the text.
+            fn write(&self, rel_path: &str) {
+                let path = self.root.join(rel_path);
+                if std::fs::symlink_metadata(&path).is_ok() {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                let Some(doc) = self.docs.get(rel_path) else {
+                    return;
+                };
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                if doc.link {
+                    std::os::unix::fs::symlink("n0.md", &path).unwrap();
+                } else {
+                    std::fs::write(&path, doc.text()).unwrap();
+                }
+            }
+
+            fn set(&mut self, rel_path: &str, doc: Option<Doc>) {
+                match doc {
+                    Some(doc) => self.docs.insert(rel_path.to_owned(), doc),
+                    None => self.docs.remove(rel_path),
+                };
+                self.write(rel_path);
+            }
+
+            /// The documents a step may edit: present and not conflicted (and, with `regular`, not a
+            /// link).
+            fn editable(&self, regular: bool) -> Vec<String> {
+                self.docs
+                    .iter()
+                    .filter(|(p, d)| !self.conflicted.contains(*p) && !(regular && d.link))
+                    .map(|(p, _)| p.clone())
+                    .collect()
+            }
+
+            fn absent<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
+                paths
+                    .iter()
+                    .copied()
+                    .filter(|p| !self.docs.contains_key(*p))
+                    .collect()
+            }
+
+            /// Edit one regular document of the model with `edit`, which says what it did; `None`
+            /// when there is none to edit.
+            fn edit(
+                &mut self,
+                rng: &mut Lcg,
+                edit: impl FnOnce(&mut Self, &mut Lcg, &mut Doc) -> String,
+            ) -> Option<String> {
+                let paths = self.editable(true);
+                if paths.is_empty() {
+                    return None;
+                }
+                let rel_path = rng.pick(&paths).clone();
+                let mut doc = self.docs[&rel_path].clone();
+                doc.raw = None;
+                let what = edit(self, rng, &mut doc);
+                self.set(&rel_path, Some(doc));
+                Some(format!("{what} in {rel_path}"))
+            }
+
+            fn commit(&mut self) -> String {
+                git(&self.root, &["add", "-A"]);
+                git(
+                    &self.root,
+                    &[
+                        "-c",
+                        "user.name=T",
+                        "-c",
+                        "user.email=t@example.invalid",
+                        "commit",
+                        "--quiet",
+                        "--allow-empty",
+                        "-m",
+                        "step",
+                    ],
+                );
+                self.committed = self.docs.clone();
+                self.conflicted.clear();
+                "commit".to_owned()
+            }
+
+            /// Leave the tracked `rel_path` conflicted: three stages in the git index and conflict
+            /// markers in the working tree.
+            fn conflict(&mut self, rel_path: &str) {
+                let repo = git2::Repository::open(&self.root).unwrap();
+                let mut index = repo.index().unwrap();
+                index.remove(Path::new(rel_path), 0).unwrap();
+                for (stage, side) in [(1u16, "base"), (2, "ours"), (3, "theirs")] {
+                    let id = repo.blob(format!("# {side}\n").as_bytes()).unwrap();
+                    index
+                        .add(&git2::IndexEntry {
+                            ctime: git2::IndexTime::new(0, 0),
+                            mtime: git2::IndexTime::new(0, 0),
+                            dev: 0,
+                            ino: 0,
+                            mode: 0o100_644,
+                            uid: 0,
+                            gid: 0,
+                            file_size: 0,
+                            id,
+                            flags: (stage << 12) | (rel_path.len().min(0xfff) as u16),
+                            flags_extended: 0,
+                            path: rel_path.as_bytes().to_vec(),
+                        })
+                        .unwrap();
+                }
+                index.write().unwrap();
+                let raw = "<<<<<<< ours\n# ours\n=======\n# theirs\n>>>>>>> theirs\n".to_owned();
+                self.conflicted.insert(rel_path.to_owned());
+                self.set(
+                    rel_path,
+                    Some(Doc {
+                        raw: Some(raw),
+                        ..Doc::default()
+                    }),
+                );
+            }
+
+            /// One edit of the working tree (or a commit) of kind `kind`, below [`KINDS`]; what it
+            /// did. A kind with nothing to act on commits instead.
+            fn step(&mut self, rng: &mut Lcg, kind: usize) -> String {
+                let done = match kind {
+                    0 => {
+                        let paths = self.absent(&POOL);
+                        (!paths.is_empty()).then(|| {
+                            let rel_path = *rng.pick(&paths);
+                            let doc = self.new_doc(rng, 0);
+                            self.set(rel_path, Some(doc));
+                            format!("add {rel_path}")
+                        })
+                    }
+                    1 => {
+                        let paths = self.editable(false);
+                        (!paths.is_empty()).then(|| {
+                            let rel_path = rng.pick(&paths).clone();
+                            self.set(&rel_path, None);
+                            format!("delete {rel_path}")
+                        })
+                    }
+                    2 => {
+                        let from = self.editable(false);
+                        let to = self.absent(&POOL);
+                        (!from.is_empty() && !to.is_empty()).then(|| {
+                            let from = rng.pick(&from).clone();
+                            let to = *rng.pick(&to);
+                            let doc = self.docs.get(&from).cloned();
+                            self.set(&from, None);
+                            self.set(to, doc);
+                            format!("rename {from} to {to}")
+                        })
+                    }
+                    3 | 4 => self.edit(rng, |w, rng, doc| {
+                        doc.body = w.counter();
+                        doc.cites = (0..1 + rng.below(3)).map(|_| w.cite(rng)).collect();
+                        "body edit".to_owned()
+                    }),
+                    5 => self.edit(rng, |_, rng, doc| {
+                        let t = 1 + rng.below(4) as u32;
+                        doc.tokens.push(t);
+                        format!("append T-{t}")
+                    }),
+                    6 => self.edit(rng, |_, rng, doc| {
+                        if doc.tokens.is_empty() {
+                            return "no entry to remove".to_owned();
+                        }
+                        let t = doc.tokens.remove(rng.below(doc.tokens.len()));
+                        format!("remove T-{t}")
+                    }),
+                    7 => {
+                        let rel_path = *rng.pick(&READMES);
+                        if self.conflicted.contains(rel_path) {
+                            None
+                        } else if self.docs.contains_key(rel_path) {
+                            self.set(rel_path, None);
+                            Some(format!("remove {rel_path}"))
+                        } else {
+                            let doc = self.new_doc(rng, 1);
+                            self.set(rel_path, Some(doc));
+                            Some(format!("add {rel_path}"))
+                        }
+                    }
+                    8 => {
+                        let paths = self.absent(&COLLIDING);
+                        (!paths.is_empty()).then(|| {
+                            let rel_path = *rng.pick(&paths);
+                            let doc = self.new_doc(rng, 1);
+                            self.set(rel_path, Some(doc));
+                            format!("add the colliding {rel_path}")
+                        })
+                    }
+                    9 => {
+                        let rel_path = *rng.pick(&INVALID);
+                        if self.conflicted.contains(rel_path) {
+                            None
+                        } else {
+                            let doc = self.new_doc(rng, 1);
+                            self.set(rel_path, Some(doc));
+                            Some(format!("write the invalid-key {rel_path}"))
+                        }
+                    }
+                    10 => {
+                        let paths = self.editable(false);
+                        (!paths.is_empty()).then(|| {
+                            let rel_path = rng.pick(&paths).clone();
+                            let mut doc = self.docs[&rel_path].clone();
+                            doc.link = !doc.link;
+                            let what = if doc.link { "a link" } else { "a file again" };
+                            self.set(&rel_path, Some(doc));
+                            format!("make {rel_path} {what}")
+                        })
+                    }
+                    11 => {
+                        let rel_path = *rng.pick(&SIDECARS);
+                        let path = self.root.join(rel_path);
+                        let what = match rng.below(6) {
+                            0 => {
+                                let _ = std::fs::remove_file(&path);
+                                "remove".to_owned()
+                            }
+                            1 => {
+                                std::fs::write(&path, "prompt: [unclosed\n").unwrap();
+                                "break".to_owned()
+                            }
+                            _ => {
+                                let text = format!("prompt: P{}\n", self.counter());
+                                std::fs::write(&path, text).unwrap();
+                                "edit".to_owned()
+                            }
+                        };
+                        Some(format!("{what} the sidecar {rel_path}"))
+                    }
+                    12 | 20 => self.edit(rng, |_, _, doc| {
+                        // Each declaration in turn: one that gives a row comes first.
+                        let cycle = [
+                            None,
+                            Some("true"),
+                            Some("docs/side/s0.yaml"),
+                            Some("docs/side/gone.yaml"),
+                            Some("docs/side/s1.yaml"),
+                        ];
+                        let at = cycle.iter().position(|d| *d == doc.augment).unwrap();
+                        doc.augment = cycle[(at + 1) % cycle.len()];
+                        format!("declare augmentation {:?}", doc.augment)
+                    }),
+                    13 | 21 => self.edit(rng, |w, rng, doc| match rng.below(3) {
+                        0 if !doc.events.is_empty() => {
+                            doc.events.pop();
+                            "remove an event".to_owned()
+                        }
+                        1 if !doc.events.is_empty() => {
+                            doc.events_first = !doc.events_first;
+                            doc.events.rotate_left(1);
+                            "move the events".to_owned()
+                        }
+                        _ => {
+                            doc.events.push(format!("e-{}", w.counter()));
+                            "add an event".to_owned()
+                        }
+                    }),
+                    14 | 22 => self.edit(rng, |_, _, doc| {
+                        // None, then an entry document, then one that does not parse.
+                        doc.entry = (doc.entry + 1) % 3;
+                        format!("entry document state {}", doc.entry)
+                    }),
+                    15 => {
+                        let mut paths: BTreeSet<String> = self.docs.keys().cloned().collect();
+                        paths.extend(self.committed.keys().cloned());
+                        let changed: Vec<String> = paths
+                            .into_iter()
+                            .filter(|p| {
+                                !self.conflicted.contains(p)
+                                    && self.docs.get(p) != self.committed.get(p)
+                            })
+                            .collect();
+                        (!changed.is_empty()).then(|| {
+                            let rel_path = rng.pick(&changed).clone();
+                            let doc = self.committed.get(&rel_path).cloned();
+                            self.set(&rel_path, doc);
+                            format!("revert {rel_path} in the working tree")
+                        })
+                    }
+                    16 => {
+                        let tracked: Vec<String> = self
+                            .committed
+                            .iter()
+                            .filter(|(p, d)| !d.link && !self.conflicted.contains(*p))
+                            .map(|(p, _)| p.clone())
+                            .collect();
+                        (!tracked.is_empty()).then(|| {
+                            let rel_path = rng.pick(&tracked).clone();
+                            self.conflict(&rel_path);
+                            format!("conflict {rel_path}")
+                        })
+                    }
+                    _ => Some(self.commit()),
+                };
+                done.unwrap_or_else(|| self.commit())
+            }
+        }
+
+        /// The rows of `table` in the index in `conn`.
+        fn rows_in(conn: &Connection, table: &str) -> u64 {
+            count(conn, &format!("SELECT count(*) FROM {table}"))
+        }
+
+        // mutation: any of `index_changes_reach_unchanged_documents`'s; or a reread set that misses a
+        // dependency (a sidecar, a layer path, a renamed path): some step's dump differs.
+        #[test]
+        fn random_edit_sequences_refresh_equal_to_a_fresh_index() {
+            const STEPS: usize = 40;
+            let mut kinds_seen: BTreeSet<String> = BTreeSet::new();
+            let mut problems_seen: BTreeSet<String> = BTreeSet::new();
+            for seed in [11_u64, 4_242, 987_654_321] {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+                let mut rng = Lcg(seed);
+                let mut world = World {
+                    root: root.clone(),
+                    docs: BTreeMap::new(),
+                    committed: BTreeMap::new(),
+                    conflicted: BTreeSet::new(),
+                    next: 0,
+                };
+                let mut start: Vec<(String, String)> =
+                    vec![(REPO_TOML.0.into(), REPO_TOML.1.into())];
+                // `docs/led/README.md` owns two documents that both define `T-1`, which `docs/n0.md`
+                // cites: the start holds an `ambiguous_token` edge for the steps to change.
+                for rel_path in [
+                    "docs/n0.md",
+                    "docs/n1.md",
+                    "docs/led/README.md",
+                    "docs/led/n3.md",
+                    "docs/led/n4.md",
+                    "docs/ledger.md",
+                ] {
+                    let mut doc = world.new_doc(&mut rng, 1);
+                    if rel_path.starts_with("docs/led/n") {
+                        doc.tokens.push(1);
+                    }
+                    if rel_path == "docs/n0.md" {
+                        doc.cites.push("[[led:T-1]]".to_owned());
+                    }
+                    start.push((rel_path.to_owned(), doc.text()));
+                    world.docs.insert(rel_path.to_owned(), doc);
+                }
+                for sidecar in SIDECARS {
+                    start.push((sidecar.to_owned(), "prompt: P0\n".to_owned()));
+                }
+                let files: Vec<(&str, &str)> = start
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
+                committed_checkout(&root, &files);
+                world.committed = world.docs.clone();
+
+                let mut kept = open_in_memory().unwrap();
+                layered(&mut kept, &root);
+                let mut works: BTreeMap<String, usize> = BTreeMap::new();
+                let (mut entry_docs, mut events, mut augmentations) = (false, false, false);
+                let mut order: Vec<usize> = (0..KINDS).collect();
+                for i in (1..order.len()).rev() {
+                    order.swap(i, rng.below(i + 1));
+                }
+                for step in 0..STEPS {
+                    // Every kind once, in a seeded order, then seeded draws: no kind goes unused.
+                    let kind = order.get(step).copied().unwrap_or_else(|| rng.below(KINDS));
+                    let what = world.step(&mut rng, kind);
+                    let report = layered(&mut kept, &root);
+                    let work = match report.work {
+                        RefreshWork::Incremental { .. } => "Incremental".to_owned(),
+                        RefreshWork::Full(reason) => format!("Full({reason:?})"),
+                    };
+                    *works.entry(work).or_default() += 1;
+                    let (got, want) = (dump_all(&kept), fresh_layered_dump(&root));
+                    for (table, rows) in &want {
+                        assert_eq!(
+                            got.get(table),
+                            Some(rows),
+                            "seed {seed}, step {step} ({what}): table {table}"
+                        );
+                    }
+                    assert_eq!(got, want, "seed {seed}, step {step} ({what})");
+                    if let Some(rel_path) = what.strip_prefix("conflict ") {
+                        let state: String = kept
+                            .query_row(
+                                "SELECT state FROM worktree_layer WHERE rel_path = ?1",
+                                [rel_path],
+                                |r| r.get(0),
+                            )
+                            .unwrap();
+                        assert_eq!(state, "conflicted", "seed {seed}, step {step}: the premise");
+                    }
+                    if let Some(rel_path) = what.strip_prefix("entry document state 1 in ") {
+                        let rows = kept
+                            .query_row(
+                                "SELECT count(*) FROM entry_doc WHERE rel_path = ?1",
+                                [rel_path],
+                                |r| r.get::<_, i64>(0),
+                            )
+                            .unwrap();
+                        assert_eq!(rows, 1, "seed {seed}, step {step}: the premise");
+                    }
+                    entry_docs |= rows_in(&kept, "entry_doc") > 0;
+                    events |= rows_in(&kept, "event") > 0;
+                    augmentations |= rows_in(&kept, "augmentation") > 0;
+                    for row in &got["edge"] {
+                        kinds_seen.insert(row[3].clone());
+                    }
+                    for row in &got["problem"] {
+                        problems_seen.insert(row[0].clone());
+                    }
+                }
+                eprintln!("seed {seed}: {works:?}");
+                assert!(
+                entry_docs && events && augmentations,
+                "seed {seed}: the generator must make an entry document ({entry_docs}), an event \
+                 ({events}) and an augmentation row ({augmentations}) at some step"
+            );
+                assert!(
+                    works.get("Incremental").copied().unwrap_or(0) >= STEPS / 2,
+                    "seed {seed}: most steps must exercise the proportional write: {works:?}"
+                );
+            }
+            // Every kind of edge and every problem the key index decides occurs at some step.
+            for kind in [
+                "file",
+                "entry",
+                "unknown_key",
+                "key_collision",
+                "undefined_token",
+                "ambiguous_token",
+                "local",
+                "cross_repo",
+                "malformed",
+            ] {
+                assert!(
+                    kinds_seen.contains(&format!("T:{kind}")),
+                    "edge kind {kind} never occurs: {kinds_seen:?}"
+                );
+            }
+            for kind in ["invalid_key", "duplicate_key"] {
+                assert!(
+                    problems_seen.contains(&format!("T:{kind}")),
+                    "problem {kind} never occurs: {problems_seen:?}"
+                );
+            }
+        }
     }
 }
