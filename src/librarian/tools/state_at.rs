@@ -279,17 +279,21 @@ fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
 }
 
 /// The note `status_at_as_of` carries when an entry's log decided it (E4b2-R6).
-const LOG_STATUS_NOTE: &str = "the status is the entry's log at the cutoff's UTC date: log dates \
-    are days, so every item dated that day counts, also one written after the cutoff commit";
+const LOG_STATUS_NOTE: &str = "the status is the last item of the entry's current log dated on or \
+    before the cutoff's date; log dates are UTC days, so every item of that day counts";
+/// The note `status_at_as_of` carries when an entry's log has no item that early (E4b2-R6).
+const LOG_TOO_LATE_NOTE: &str = "no item of the entry's current log is dated on or before the \
+    cutoff's date (log dates are UTC days): the status is the frontmatter status at the cutoff commit";
 /// `freshness_note` when the history is bounded (E4b2-R8).
 const BOUNDED_NOTE: &str = "history is bounded";
 /// `freshness_note` when no history row of the document is at or before the cutoff (E4b2-R8).
 const NO_ROW_NOTE: &str = "no history row at or before the cutoff";
 
 /// The state of `target` at the cutoff `spec` names, over the open derived index `fresh` and the
-/// checkout's repository (E4b2-R6 to R8): the document's blob at the cutoff commit, parsed, with
-/// `freshness_now` from the current index. `given` is the id as the caller wrote it, the name a
-/// refusal gives the document (never its path).
+/// checkout's repository (E4b2-R6 to R8): the document's blob at the cutoff commit, parsed (an
+/// entry's log from its current blob), with `freshness_now` from the current index. A failed
+/// lookup of the index is an error, never an empty answer. `given` is the id as the caller wrote
+/// it, the name a refusal gives the document (never its path).
 fn derived_state_at(
     fresh: &Fresh,
     target: &ReadTarget,
@@ -328,8 +332,16 @@ fn derived_state_at(
             ));
         }
         AtCommit::NotADocument(why) => {
+            let reason = match why {
+                at_commit::NOT_A_REGULAR_FILE => {
+                    "its path holds no regular file there (a symlink, a directory or a submodule)"
+                }
+                at_commit::NOT_UTF8 => "its file there is not UTF-8",
+                at_commit::OUTSIDE_KEY_SPACE => "its path is outside that commit's key space",
+                other => other,
+            };
             return Err(LibrarianRecoverableError::new(format!(
-                "{given} is no document at commit {short}: its path holds a file that is {why}"
+                "{given} is no document at commit {short}: {reason} ({why})"
             )));
         }
     };
@@ -345,6 +357,10 @@ fn derived_state_at(
     let history = history_at(&rows, bounded, cutoff_pos, &cutoff);
 
     let (name, name_source) = query::checkout_name(&fresh.conn)?;
+    // `keys` answers `Option` (the shared interface of `state_from_parsed`): the first error of a
+    // lookup is kept here and returned once the state is built, so a failing index is a refusal
+    // and never a key that does not resolve.
+    let key_error: std::cell::RefCell<Option<rusqlite::Error>> = std::cell::RefCell::new(None);
     let keys = |form: &str| -> Option<String> {
         let Reference::File { repo, key } = parse_target(form) else {
             return None;
@@ -358,12 +374,16 @@ fn derived_state_at(
                 _ => None,
             },
             Err(e) => {
-                tracing::warn!("state_at: the key {key} of a supersedes citation: {e}");
+                key_error.borrow_mut().get_or_insert(e);
                 None
             }
         }
     };
     let derived = state_from_parsed(&parsed, entry_log.as_deref(), &cutoff, &history, ids, &keys);
+    if let Some(e) = key_error.into_inner() {
+        return Err(anyhow::Error::new(e)
+            .context("looking up the key of a supersedes citation in the derived index failed"));
+    }
     let state = &derived.state;
 
     let freshness_now = freshness_now(fresh, rel_path, &row)?;
@@ -481,17 +501,19 @@ pub(crate) struct DerivedState {
     pub(crate) supersession_keys: Vec<String>,
     /// Why `freshness_at_as_of` is `unknown` when the history decided it.
     pub(crate) freshness_note: Option<&'static str>,
-    /// Set when an entry's log decided the status.
+    /// Set for an entry with a log: whether the log decided the status, or held no item that early.
     pub(crate) status_note: Option<&'static str>,
 }
 
 /// The state of a document at `cutoff`, from its text at the cutoff commit (E4b2-R6): `parsed`,
-/// and `entry_log`, the log of an entry document ([`at_commit::entry_log_at`]). No catalog event is
-/// replayed. `history` is [`history_at`]'s; `keys` gives the path of the document a supersedes
-/// citation's key names (`None`: unresolved), whose old id `old_ids` gives.
+/// and `entry_log`, the current log of an entry document ([`at_commit::entry_log_at`], read at
+/// `HEAD`). No catalog event is replayed. `history` is [`history_at`]'s; `keys` gives the path of
+/// the document a supersedes citation's key names (`None`: unresolved), whose old id `old_ids`
+/// gives.
 ///
 /// - The status is that of the newest `log` item dated on or before the cutoff's UTC date (a
-///   later item of one date wins), else the frontmatter status in the commit.
+///   later item of one date wins), else the frontmatter status in the cutoff commit; an entry's
+///   `status_note` says which.
 /// - `frontmatter` holds the keys `catalog::artifact::build_frontmatter_map` gives an artifact
 ///   row, from the parsed metadata, with `status` the status at the cutoff.
 /// - The latest event and the freshness inputs are the event sections created at or before
@@ -516,7 +538,14 @@ pub(crate) fn state_from_parsed(
             .max_by_key(|(i, item)| (item.date, *i))
             .map(|(_, item)| item.status_after().to_owned())
     });
-    let status_note = from_log.as_ref().map(|_| LOG_STATUS_NOTE);
+    let decided = from_log.is_some();
+    let status_note = entry_log.map(|_| {
+        if decided {
+            LOG_STATUS_NOTE
+        } else {
+            LOG_TOO_LATE_NOTE
+        }
+    });
     let status = from_log.unwrap_or_else(|| meta.status.clone());
 
     let mut frontmatter = Map::new();
@@ -1136,48 +1165,136 @@ mod derived_tests {
     // mutation: read the frontmatter status of an entry, take every log item whatever its date,
     // take only the items strictly before the cutoff's date, or note a status the log did not
     // decide.
+    // mutation: read the log from the cutoff commit's blob (a squash leaves it short), read the
+    // frontmatter status of an entry, take every log item whatever its date, take only the items
+    // strictly before the cutoff's date, or give no note when the log has no item that early.
     #[tokio::test]
     async fn state_at_of_an_entry_document_reads_the_status_from_its_log_at_the_cutoff_date() {
         let h = History::new();
-        let entry = "---\nentry_kind: finding\ntitle: E\nstatus: closed\nstatus_since: 2023-11-16\n\
-                     created: 2023-11-14\nlog:\n- 2023-11-14 open created alice\n\
-                     - 2023-11-15 open -> fixed bob\n- 2023-11-16 fixed -> closed carol\n---\n# E\n";
-        let later = "---\nentry_kind: finding\ntitle: L\nstatus: open\nstatus_since: 2023-11-20\n\
-                     created: 2023-11-20\nlog:\n- 2023-11-20 open created dave\n---\n# L\n";
-        // 2023-11-15 01:00:00 UTC.
-        let at = 1_700_010_000;
-        let v1 = h.commit(
-            at,
+        const ENTRY: &str = "docs/entries/e.md";
+        let entry = |status: &str, since: &str, log: &str| {
+            format!(
+                "---\nentry_kind: finding\ntitle: E\nstatus: {status}\nstatus_since: {since}\n\
+                 created: 2023-11-13\n{log}---\n# E\n"
+            )
+        };
+        // 2023-11-13 01:00 UTC: the entry has no log yet.
+        let v0 = h.commit(
+            1_699_837_200,
             &[
-                ("docs/entries/e.md", entry),
-                ("docs/entries/later.md", later),
+                (ENTRY, &entry("proposed", "2023-11-13", "")),
                 (NOTES, &status("active")),
             ],
         );
+        // 2023-11-15 01:00 UTC: this commit's blob holds one item; the items after it reach the
+        // file only in the squashed commit below.
+        let v1 = h.commit(
+            1_700_010_000,
+            &[(
+                ENTRY,
+                &entry(
+                    "open",
+                    "2023-11-14",
+                    "log:\n- 2023-11-14 open created alice\n",
+                ),
+            )],
+        );
+        // 2023-11-16 12:00 UTC: between the items of 11-15 and 11-17.
+        let v2 = h.commit(1_700_136_000, &[(NOTES, &status("still"))]);
+        // 2023-11-20 01:00 UTC: the squash merge, with the whole log.
+        h.commit(
+            1_700_442_000,
+            &[(
+                ENTRY,
+                &entry(
+                    "closed",
+                    "2023-11-17",
+                    "log:\n- 2023-11-14 open created alice\n- 2023-11-15 open -> fixed bob\n\
+                     - 2023-11-17 fixed -> closed carol\n",
+                ),
+            )],
+        );
         let ctx = h.ctx();
-        let read = |rel: &str| json!({"id": id_at(&h.root, rel), "commit": prefix(v1)});
+        let read =
+            |rel: &str, at: git2::Oid| json!({"id": id_at(&h.root, rel), "commit": prefix(at)});
 
-        let v = stated(&ctx, read("docs/entries/e.md")).await;
+        let at_v1 = stated(&ctx, read(ENTRY, v1)).await;
         assert_eq!(
-            v["status_at_as_of"], "fixed",
-            "the item of the cutoff's own date counts, the next day's does not: {v}"
+            at_v1["status_at_as_of"], "fixed",
+            "the current log's item of the cutoff's own date counts: {at_v1}"
         );
-        assert_eq!(v["frontmatter"]["status"], "fixed");
-        assert!(
-            v["status_note"].as_str().unwrap().contains("days"),
-            "log dates are day-granular: {v}"
-        );
+        assert_eq!(at_v1["frontmatter"]["status"], "fixed");
+        assert_eq!(at_v1["status_note"], LOG_STATUS_NOTE);
 
-        let none_yet = stated(&ctx, read("docs/entries/later.md")).await;
+        let at_v2 = stated(&ctx, read(ENTRY, v2)).await;
         assert_eq!(
-            none_yet["status_at_as_of"], "open",
-            "no item at or before the date: the frontmatter status"
+            at_v2["status_at_as_of"], "fixed",
+            "a date between two items: the earlier item's status: {at_v2}"
         );
-        assert!(none_yet.get("status_note").is_none(), "{none_yet}");
 
-        let plain_doc = stated(&ctx, read(NOTES)).await;
+        let at_v0 = stated(&ctx, read(ENTRY, v0)).await;
+        assert_eq!(
+            at_v0["status_at_as_of"], "proposed",
+            "a cutoff before every item: the frontmatter status at the cutoff commit: {at_v0}"
+        );
+        assert_eq!(at_v0["status_note"], LOG_TOO_LATE_NOTE);
+
+        let plain_doc = stated(&ctx, read(NOTES, v1)).await;
         assert_eq!(plain_doc["status_at_as_of"], "active");
         assert!(plain_doc.get("status_note").is_none(), "{plain_doc}");
+    }
+
+    // mutation: log the error of a key lookup and read the key as one that does not resolve, or
+    // keep the error and never return it.
+    #[tokio::test]
+    async fn state_at_refuses_when_the_lookup_of_a_supersedes_key_fails() {
+        let h = History::new();
+        let notes = "---\ntitle: Notes\nstatus: active\n---\n# Notes\n\n## Relations\n\n\
+                     **Supersedes:** [[plan]]\n";
+        let v1 = h.commit(
+            T0,
+            &[(NOTES, notes), ("docs/plan.md", &status("superseded"))],
+        );
+        let ctx = h.ctx();
+        let answered = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+        assert_eq!(
+            answered["supersession_keys"],
+            json!(["plan"]),
+            "precondition"
+        );
+
+        // A view in front of `document` whose key fails to evaluate for every row but the
+        // subject's: reading the subject works, looking a key up fails.
+        let fresh = crate::librarian::derived::reader::open_fresh(&h.root).unwrap();
+        fresh
+            .conn
+            .execute_batch(&format!(
+                "CREATE TEMP VIEW document AS SELECT rel_path, \
+                 CASE WHEN rel_path = '{NOTES}' THEN \"key\" ELSE json('not json') END AS \"key\", \
+                 kind, status, title, owners, tags, topic, time_scope, confidence \
+                 FROM main.document"
+            ))
+            .unwrap();
+        assert!(
+            query::documents_with_key(&fresh.conn, "plan").is_err(),
+            "precondition: the lookup fails"
+        );
+        let project = plain(&h.root);
+        let ids = super::super::doc_ref::old_ids(&ctx, &project).unwrap();
+        let target = ReadTarget {
+            rel_path: NOTES.to_owned(),
+            old_id: id_at(&h.root, NOTES),
+            hex_input: false,
+        };
+        let commit = prefix(v1);
+
+        let err = derived_state_at(&fresh, &target, &ids, "notes", CutoffSpec::Commit(&commit))
+            .unwrap_err();
+
+        let refused = super::super::get_derived::refuse_unless_recoverable(err);
+        let msg = refusal(refused);
+        assert!(msg.contains("supersedes citation"), "{msg}");
+        assert!(!msg.contains(h.root.to_str().unwrap()), "{msg}");
     }
 
     // mutation: compare the author time, walk every parent instead of the first, or take the

@@ -1790,23 +1790,21 @@ mod tests {
         // row for the document, the old resolver gives it in a derived context too.
         let row = [("id-plan", abs(&root, "docs/plan.md"))];
         let derived_with_row = ctx_at(&root, &row, true);
-        {
-            let action = "update";
-            assert!(
-                !DERIVED_READ_ACTIONS.contains(&action),
-                "{action} is listed: move its assertion here to the listed half, with its own test"
-            );
-            assert!(
-                refusal(&derived, json!({"action": action, "id": "plan"}))
-                    .contains("no catalogued document"),
-                "{action}: a key the old catalog lacks is refused by the old resolver"
-            );
-            let out = resolved(&derived_with_row, json!({"action": action, "id": "plan"})).unwrap();
-            assert_eq!(
-                out["id"], "id-plan",
-                "{action}: the old resolver resolves the key"
-            );
-        }
+        let action = "update";
+        assert!(
+            !DERIVED_READ_ACTIONS.contains(&action),
+            "{action} is listed: move its assertion here to the listed half, with its own test"
+        );
+        assert!(
+            refusal(&derived, json!({"action": action, "id": "plan"}))
+                .contains("no catalogued document"),
+            "{action}: a key the old catalog lacks is refused by the old resolver"
+        );
+        let out = resolved(&derived_with_row, json!({"action": action, "id": "plan"})).unwrap();
+        assert_eq!(
+            out["id"], "id-plan",
+            "{action}: the old resolver resolves the key"
+        );
     }
 
     /// What the exemption leaves as given resolves over the index: `with_subject` takes a key, bare

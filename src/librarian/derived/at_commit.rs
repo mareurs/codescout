@@ -282,19 +282,33 @@ fn text_at(
     read().map_err(|e| no_git_message(what, e))
 }
 
-/// The `log` of the entry document at `rel_path` in the cutoff commit, oldest first, as
-/// `lifecycle::entry::parse_entry` reads it (E4b2-R6, the entry carries its own status history).
-/// The file is selected as [`document_at`] selects it. `None` when there is no entry log there: no
-/// document (absent, or not a document, as [`document_at`] tells apart), a document that is no
+/// The `log` of the entry document at `rel_path`, oldest first, as `lifecycle::entry::parse_entry`
+/// reads it (E4b2-R6): the entry carries its own status history, because a squash merge erases the
+/// commits git would hold it in. The log is read from the document's current blob, at `HEAD`,
+/// whose items cover every past date; when `HEAD` holds no text at `rel_path` (the document was
+/// renamed or deleted, or the path holds no regular UTF-8 file there), from the blob at the cutoff
+/// commit. Each blob is selected as [`document_at`] selects it, with its own commit's key space.
+///
+/// `None` when the blob read holds no entry log: no text at either commit, a document that is no
 /// entry document or whose entry frontmatter does not parse (the build's `EntryDoc` rule), or an
 /// entry with no `log` items. A git failure is a refusal as for [`document_at`].
-pub fn entry_log_at(
+pub(crate) fn entry_log_at(
     repo: &git2::Repository,
     cutoff: &Cutoff,
     rel_path: &str,
 ) -> anyhow::Result<Option<Vec<LogItem>>> {
-    let TextAt::Text(text) = text_at(repo, cutoff, rel_path, "read the entry log")? else {
-        return Ok(None);
+    const WHAT: &str = "read the entry log";
+    let head = head_commit(repo)?;
+    let at_head = Cutoff {
+        commit: head.id(),
+        time_ms: head.time().seconds() * 1000,
+    };
+    let text = match text_at(repo, &at_head, rel_path, WHAT)? {
+        TextAt::Text(text) => text,
+        TextAt::Absent | TextAt::NotADocument(_) => match text_at(repo, cutoff, rel_path, WHAT)? {
+            TextAt::Text(text) => text,
+            TextAt::Absent | TextAt::NotADocument(_) => return Ok(None),
+        },
     };
     let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
         return Ok(None);
@@ -347,9 +361,12 @@ fn no_git_message(what: &str, err: anyhow::Error) -> anyhow::Error {
     }
 }
 
-const NOT_A_REGULAR_FILE: &str = "not a regular file";
-const NOT_UTF8: &str = "not UTF-8";
-const OUTSIDE_KEY_SPACE: &str = "outside the key space";
+/// Why a path holds no document ([`AtCommit::NotADocument`]): a symlink, a directory or a submodule.
+pub(crate) const NOT_A_REGULAR_FILE: &str = "not a regular file";
+/// Why a path holds no document: its bytes are not UTF-8.
+pub(crate) const NOT_UTF8: &str = "not UTF-8";
+/// Why a path holds no document: the commit's key space excludes it.
+pub(crate) const OUTSIDE_KEY_SPACE: &str = "outside the key space";
 
 /// Every document of the cutoff commit's tree whose path starts with `under` (a plain string
 /// prefix of the repo-relative path: a directory is written with its trailing `/`; `None` is
@@ -1167,6 +1184,58 @@ mod tests {
             document_at(&repo, &cutoff, "docs/link.md", &[]).unwrap(),
             AtCommit::NotADocument(NOT_A_REGULAR_FILE)
         );
+    }
+    // mutation: read the log from the cutoff commit's blob when HEAD holds the file (a squash
+    // leaves that blob short), or give `None` when HEAD lacks it (deleted, or moved to another
+    // path).
+    #[test]
+    fn entry_log_at_reads_the_current_log_and_the_cutoff_blob_when_head_lacks_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = "---\nentry_kind: finding\ntitle: E\nstatus: open\nstatus_since: 2026-11-01\n\
+                     created: 2026-11-01\nlog:\n- 2026-11-01 open created alice\n---\n# E\n";
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/e.md", FILE, short.as_bytes()),
+                ("docs/gone.md", FILE, short.as_bytes()),
+                ("docs/moved.md", FILE, short.as_bytes()),
+            ],
+        );
+        let c1 = head_id(&repo);
+        let c2 = commit_files_at(
+            &repo,
+            &[
+                ("docs/e.md", ENTRY_WITH_LOG.as_bytes()),
+                ("docs/elsewhere/moved.md", short.as_bytes()),
+            ],
+            &[&repo.find_commit(c1).unwrap()],
+            "squash",
+            &sig_at(T0 + 100),
+            &sig_at(T0 + 100),
+        );
+        move_head(&repo, c2);
+        let lines = |cutoff: Cutoff, rel: &str| -> Option<Vec<String>> {
+            entry_log_at(&repo, &cutoff, rel)
+                .unwrap()
+                .map(|log| log.iter().map(|i| i.render().unwrap()).collect())
+        };
+        let one = vec!["2026-11-01 open created alice".to_owned()];
+
+        assert_eq!(
+            lines(cutoff_of(c1), "docs/e.md"),
+            Some(vec![
+                "2026-11-01 open created alice".to_owned(),
+                "2026-11-02 open -> fixed bob".to_owned(),
+            ]),
+            "HEAD's log, not the cutoff blob's single item"
+        );
+        assert_eq!(lines(cutoff_of(c1), "docs/gone.md"), Some(one.clone()));
+        assert_eq!(
+            lines(cutoff_of(c1), "docs/moved.md"),
+            Some(one),
+            "a path HEAD moved away is read as absent there"
+        );
+        assert_eq!(lines(cutoff_of(c2), "docs/gone.md"), None, "absent at both");
     }
 
     // mutation: pass git's message on (it names the object database's directory), or read a
