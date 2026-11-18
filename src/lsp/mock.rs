@@ -497,6 +497,47 @@ impl LspProvider for MockLspProvider {
     async fn shutdown_all(&self) {}
 }
 
+/// A provider that answers every `get_or_start` with one client and records the root it was asked
+/// for, so a test can say which server a tool chose. [`MockLspProvider`] ignores the root.
+pub struct RootRecordingProvider {
+    client: Arc<MockLspClient>,
+    roots: std::sync::Mutex<Vec<PathBuf>>,
+}
+
+impl RootRecordingProvider {
+    pub fn new(client: MockLspClient) -> Arc<Self> {
+        Arc::new(Self {
+            client: Arc::new(client),
+            roots: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    /// The roots `get_or_start` was asked for, in call order.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.roots.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl LspProvider for RootRecordingProvider {
+    async fn get_or_start(
+        &self,
+        _language: &str,
+        workspace_root: &Path,
+        _mux_override: Option<bool>,
+    ) -> anyhow::Result<Arc<dyn LspClientOps>> {
+        self.roots
+            .lock()
+            .unwrap()
+            .push(workspace_root.to_path_buf());
+        Ok(Arc::clone(&self.client) as Arc<dyn LspClientOps>)
+    }
+
+    async fn notify_file_changed(&self, _path: &Path) {}
+
+    async fn shutdown_all(&self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1182,6 +1182,29 @@ pub fn list_git_worktrees(project_root: &Path) -> Vec<PathBuf> {
     }
     paths
 }
+/// The root of the LSP client that must serve `file`, given the linked `worktrees` of the repository
+/// at `project_root`: the deepest worktree that lies inside `project_root` and contains `file`, else
+/// `project_root`.
+///
+/// The server rooted at `project_root` is sent `files.excludeDirs` for every linked worktree below
+/// it (`lsp::init_options`), so it cannot answer for a file inside one. `file` must be absolute.
+///
+/// Pure: the caller supplies the worktree list (see [`lsp_root_for`] for the one that reads it).
+pub fn lsp_root_for_path(project_root: &Path, file: &Path, worktrees: &[PathBuf]) -> PathBuf {
+    worktrees
+        .iter()
+        .filter(|wt| {
+            wt.as_path() != project_root && wt.starts_with(project_root) && file.starts_with(wt)
+        })
+        .max_by_key(|wt| wt.components().count())
+        .cloned()
+        .unwrap_or_else(|| project_root.to_path_buf())
+}
+
+/// [`lsp_root_for_path`] with the worktrees read from the repository at `project_root`.
+pub fn lsp_root_for(project_root: &Path, file: &Path) -> PathBuf {
+    lsp_root_for_path(project_root, file, &list_git_worktrees(project_root))
+}
 
 /// True iff `root` is a *linked* git worktree (created by `git worktree add`),
 /// as opposed to a main checkout, a submodule, or a non-git directory.
@@ -4412,6 +4435,94 @@ mod tests {
         let feat = linked_worktree(repo.path(), "feat", parent.path(), "feat");
 
         assert_eq!(list_git_worktrees(repo.path()), vec![feat]);
+    }
+    fn route(project: &str, file: &str, worktrees: &[&str]) -> PathBuf {
+        let worktrees: Vec<PathBuf> = worktrees.iter().map(PathBuf::from).collect();
+        lsp_root_for_path(Path::new(project), Path::new(file), &worktrees)
+    }
+
+    /// The server rooted at the repository excludes every linked worktree below it, so a file inside one
+    /// must go to a server rooted at that worktree (docs/issues/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-...).
+    #[test]
+    fn a_file_in_a_linked_worktree_selects_that_worktree() {
+        assert_eq!(
+            route(
+                "/repo",
+                "/repo/.worktrees/feat/src/a.rs",
+                &["/repo/.worktrees/feat"]
+            ),
+            PathBuf::from("/repo/.worktrees/feat")
+        );
+    }
+
+    #[test]
+    fn a_file_outside_every_worktree_selects_the_project_root() {
+        assert_eq!(
+            route("/repo", "/repo/src/a.rs", &["/repo/.worktrees/feat"]),
+            PathBuf::from("/repo")
+        );
+    }
+
+    /// The list comes from a directory read, so its order is not a contract: the deepest match must
+    /// win whichever order the nested worktrees arrive in.
+    #[test]
+    fn the_deepest_of_nested_worktrees_wins_in_either_order() {
+        let outer = "/repo/.worktrees/a";
+        let inner = "/repo/.worktrees/a/inner";
+        for order in [[outer, inner], [inner, outer]] {
+            assert_eq!(
+                route("/repo", "/repo/.worktrees/a/inner/x.rs", &order),
+                PathBuf::from(inner),
+                "order {order:?}"
+            );
+        }
+    }
+
+    /// `.worktrees/a` is not a prefix of `.worktrees/ab` as a PATH, only as a string.
+    #[test]
+    fn a_worktree_whose_name_only_shares_a_string_prefix_does_not_match() {
+        assert_eq!(
+            route("/repo", "/repo/.worktrees/ab/x.rs", &["/repo/.worktrees/a"]),
+            PathBuf::from("/repo")
+        );
+    }
+
+    /// The server rooted at the repository never saw a worktree outside it, and a file there is not
+    /// under the repository either: it is not this routing's business.
+    #[test]
+    fn a_worktree_outside_the_project_root_is_ignored() {
+        assert_eq!(
+            route("/repo", "/other/wt/x.rs", &["/other/wt"]),
+            PathBuf::from("/repo")
+        );
+    }
+
+    #[test]
+    fn lsp_root_for_reads_the_worktrees_of_the_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        let wt = linked_worktree(repo.path(), "feat", &repo.path().join(".worktrees"), "feat");
+        assert_eq!(lsp_root_for(repo.path(), &wt.join("src/a.rs")), wt);
+        assert_eq!(
+            lsp_root_for(repo.path(), &repo.path().join("src/a.rs")),
+            repo.path()
+        );
+    }
+
+    /// Guard against over-routing: a probe-pool slot is not listed by `list_git_worktrees`, so a path
+    /// in one keeps the project root (it passes before the routing exists, and must still pass after).
+    #[test]
+    fn lsp_root_for_does_not_route_into_a_probe_pool_slot() {
+        let repo = tempfile::tempdir().unwrap();
+        let slot = linked_worktree(
+            repo.path(),
+            "mutation-slot-0",
+            &repo.path().join(".worktrees"),
+            "mutation-slot-0",
+        );
+        assert_eq!(
+            lsp_root_for(repo.path(), &slot.join("src/a.rs")),
+            repo.path()
+        );
     }
 
     /// The over-exclusion partners: the skip is the exact pool naming and nothing wider, because a

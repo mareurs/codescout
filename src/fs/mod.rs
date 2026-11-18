@@ -513,6 +513,9 @@ pub(crate) async fn get_lsp_client(
         )
     })?;
     let root = agent.require_project_root_for(workspace_override).await?;
+    // A file inside a linked worktree of the project belongs to a server rooted at that worktree:
+    // the server rooted at `root` excludes `.worktrees`, so it would answer `null` for ever.
+    let root = crate::util::path_security::lsp_root_for(&root, path);
     let mux_override = agent.lsp_mux_override(workspace_override, lang).await;
     let client = lsp.get_or_start(lang, &root, mux_override).await?;
     let language_id = crate::lsp::servers::lsp_language_id(lang);
@@ -1117,6 +1120,84 @@ mod tests {
             seen_root.lock().unwrap().clone(),
             Some(root_a.clone()),
             "get_lsp_client must pass the PINNED workspace A as the LSP root, not default B"
+        );
+    }
+    /// An `LspProvider` that records the root `get_or_start` is asked for.
+    struct RootRecorder {
+        client: std::sync::Arc<crate::lsp::MockLspClient>,
+        seen_root: std::sync::Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LspProvider for RootRecorder {
+        async fn get_or_start(
+            &self,
+            _language: &str,
+            workspace_root: &std::path::Path,
+            _mux_override: Option<bool>,
+        ) -> anyhow::Result<std::sync::Arc<dyn crate::lsp::LspClientOps>> {
+            *self.seen_root.lock().unwrap() = Some(workspace_root.to_path_buf());
+            Ok(std::sync::Arc::clone(&self.client) as std::sync::Arc<dyn crate::lsp::LspClientOps>)
+        }
+        async fn notify_file_changed(&self, _path: &std::path::Path) {}
+        async fn shutdown_all(&self) {}
+    }
+
+    /// A repository with one linked worktree `feat` below it, as `git worktree add .worktrees/feat`
+    /// leaves it: the admin entry's `gitdir` names the worktree. Returns the guard, the repository
+    /// root and the worktree root, both canonical.
+    fn repo_with_linked_worktree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(repo.join(".codescout")).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/in_main.rs"), "fn f() {}\n").unwrap();
+        let wt = repo.join(".worktrees").join("feat");
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::write(wt.join("src/in_wt.rs"), "fn g() {}\n").unwrap();
+        let entry = repo.join(".git").join("worktrees").join("feat");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("gitdir"), format!("{}/.git\n", wt.display())).unwrap();
+        (dir, repo, wt)
+    }
+
+    /// The root `get_or_start` is asked for when `get_lsp_client` serves `file` with `repo` active.
+    async fn root_asked_for(
+        repo: &std::path::Path,
+        file: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        let agent = Agent::new(Some(repo.to_path_buf())).await.unwrap();
+        let seen_root = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let lsp = RootRecorder {
+            client: std::sync::Arc::new(crate::lsp::MockLspClient::new()),
+            seen_root: seen_root.clone(),
+        };
+        get_lsp_client(&agent, &lsp, file, None)
+            .await
+            .expect("get_lsp_client should succeed");
+        let seen = seen_root.lock().unwrap().clone();
+        seen
+    }
+
+    /// docs/issues/2026-11-18-documentsymbol-is-null-for-a-file-in-a-linked-worktree-...: the server
+    /// rooted at the repository excludes `.worktrees`, so a file there got `null` for ever.
+    #[tokio::test]
+    async fn get_lsp_client_asks_for_the_worktree_root_for_a_file_in_a_linked_worktree() {
+        let (_guard, repo, wt) = repo_with_linked_worktree();
+        assert_eq!(
+            root_asked_for(&repo, &wt.join("src/in_wt.rs")).await,
+            Some(wt.clone()),
+            "a file inside a linked worktree needs a server rooted at that worktree"
+        );
+    }
+
+    /// Guard against over-routing: a file of the repository itself keeps the repository root.
+    #[tokio::test]
+    async fn get_lsp_client_asks_for_the_project_root_for_a_file_outside_every_worktree() {
+        let (_guard, repo, _wt) = repo_with_linked_worktree();
+        assert_eq!(
+            root_asked_for(&repo, &repo.join("src/in_main.rs")).await,
+            Some(repo.clone())
         );
     }
 }

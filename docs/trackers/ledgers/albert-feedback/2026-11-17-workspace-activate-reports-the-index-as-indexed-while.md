@@ -26,7 +26,7 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-101, reported 
 
 **Evidence:** None kept.
 
-**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The session-start notice said the index was 1 commit behind HEAD; the first `workspace(activate)` answered `"index": {"status": "indexed"}`; a later `workspace(status)` answered `behind`, `behind_commits: 1`. Caveat: the two calls were minutes apart and no status call was made at activate time. Filed as `docs/issues/2026-11-17-workspace-activate-reports-the-index-as-indexed-while-status-says-it-is-behind.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** reproduces. The session-start notice said the index was 1 commit behind HEAD; the first `workspace(activate)` answered `"index": {"status": "indexed"}`; a later `workspace(status)` answered `behind`, `behind_commits: 1`. Caveat: the two calls were minutes apart and no status call was made at activate time. Filed as `docs/issues/archive/2026-11-17-workspace-activate-reports-the-index-as-indexed-while-status-says-it-is-behind.md`.
 
 **Cost:** None here (status had been read first). Risk: a stale index is trusted after activation.
 

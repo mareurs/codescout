@@ -1,7 +1,7 @@
 ---
-id: '6904cd03efa55bbc'
+id: eb8939872c373109
 kind: bug
-status: open
+status: fixed
 title: 'BUG: workspace(activate) reports the index as "indexed" while workspace(status) says it is behind HEAD'
 owners:
 - marius
@@ -9,9 +9,9 @@ tags:
 - cluster/value-correct-in-a-frame-its-name-does-not-state
 - albert-feedback
 - workspace
+closed: 2026-11-18
 opened: 2026-11-17
 severity: low
-unverified: No status call was made at the same moment as the first activate. The behind-by-1 state at activate time rests on the session-start notice.
 ---
 
 # BUG: workspace(activate) reports the index as "indexed" while workspace(status) says it is behind HEAD
@@ -38,7 +38,7 @@ Linux, Claude Code, server build `325a43f86`.
 
 ## Root cause
 
-Not investigated.
+`workspace(action="activate")` built its `index` field inline from one fact, whether an index exists (`has_index`), and never read the git sync state that `workspace(action="status")` reads. So it could only answer `indexed` or `not_indexed`. The fix moves the field into `activation_index()` (`src/tools/config/activation_index.rs`), which takes the same `git_sync_status` payload as `status` and copies `status`, `behind_commits`, `last_indexed_commit` and `head_commit` from it.
 
 ## Evidence
 
@@ -55,7 +55,16 @@ Call `workspace(action="status")` after activate when the index state matters.
 
 ## Resume
 
-Reuse the status payload's index fields (`status`, `behind_commits`) in the activate response, or say "indexed (N commits behind HEAD)". Add a test that compares the two responses on an index that is behind.
+Done. Closed after live verification, 2026-11-18, on a server built from the fix: `activate` and `status` both returned `behind`, `behind_commits: 1`, `last_indexed_commit: ffd4bcec`, `head_commit: 8e4b0dac`, called back to back with no commit between.
+
+## Fix provenance
+
+- **SHA:** `c97d074f9` (`experiments`)
+- **patch-id:** `048c2a357b63`
+
+## Tests added
+
+`src/tools/config/activation_index.rs`: 5 unit tests, among them `activation_and_status_use_the_same_word_for_the_same_git_sync`, which compares the activate field with `index_envelope` from `status` for the same git sync input. Gate green on `experiments` at `8e4b0dac` (11400/11400 and 11498/11498).
 
 ## References
 

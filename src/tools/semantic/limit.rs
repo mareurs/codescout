@@ -11,10 +11,12 @@ use crate::tools::{optional_u64_param, refuse_zero_bound};
 use serde_json::Value;
 
 /// Results returned when the caller gives no `limit`.
+// cap-class: NOT_A_CAP — the result count when the caller gives no `limit`; the caller reads more by passing `limit`, up to MAX_LIMIT
 pub(super) const DEFAULT_LIMIT: usize = 10;
 
 /// The most results one call returns. A larger request runs with this value
 /// and the response says so.
+// cap-class: RESULT_CAP semantic_search.max_limit — probed
 pub(super) const MAX_LIMIT: usize = 100;
 
 /// Read `limit` from the tool input.
