@@ -6,8 +6,10 @@
 //! supervisor's SIGTERM) would otherwise end the runner and leave the child running. So on unix,
 //! while a child runs, the runner catches the three signals and sends each one that a process
 //! sent it (`kill`) on to the child, the second and later ones too, then waits for the child to
-//! end. A signal the kernel sent to the whole group (a terminal's Ctrl-C, a hangup's SIGHUP;
-//! Linux tells it by `SI_KERNEL`) already reached the child and is not sent again. The child
+//! end. A signal the kernel sent to the whole group (a terminal's Ctrl-C; Linux tells it by
+//! `SI_KERNEL`) already reached the child and is not sent again. A hangup's SIGHUP goes from the
+//! kernel to the session leader alone, so when the runner leads its session (`sh -c` and
+//! `bash -c` exec one command, as under `ssh -t`) it sends that one on. The child
 //! stays in the runner's process group, so the terminal's Ctrl-C still reaches it directly, once.
 //! A `killpg` from another process is a `kill`, so the child gets that one twice. Elsewhere than
 //! Linux every caught signal is sent on, and a terminal's Ctrl-C reaches the child twice.
@@ -136,7 +138,7 @@ impl Watch {
 mod unix {
     use std::io;
     use std::process::Child;
-    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::SeqCst};
 
     use super::Received;
 
@@ -152,15 +154,29 @@ mod unix {
     static MASK: AtomicU64 = AtomicU64::new(0);
     /// The last signal that came.
     static LAST: AtomicI32 = AtomicI32::new(0);
+    /// Whether the runner leads its session (`getsid(0) == getpid()`), read when the handlers are
+    /// installed: then a hangup's SIGHUP from the kernel reaches the runner alone.
+    static LEADER: AtomicBool = AtomicBool::new(false);
 
     /// The handler: records the signal and sends it on to the child, or leaves it pending when
     /// there is no child yet. Async-signal-safe: atomics, a read of `info` and `kill` only.
     ///
-    /// A signal the kernel sent ([`from_the_kernel`]: a terminal's Ctrl-C, or the SIGHUP of a
-    /// hangup) went to the terminal's whole foreground process group, the child included, so it
-    /// is recorded and not sent again: the child gets it once, as it did without the runner.
-    /// When there is no child yet, it may have been signalled before the child was forked, so it
-    /// is kept pending, and [`Forwarding::watch`] sends it.
+    /// Which signals the kernel sends ([`from_the_kernel`]), and to whom (Linux tty driver):
+    ///
+    /// - A terminal's Ctrl-C (SIGINT, and SIGQUIT, which is not caught here) goes to the
+    ///   terminal's foreground process group, the child included.
+    /// - When the session leader exits, the kernel sends SIGHUP to the foreground process group,
+    ///   the child included.
+    /// - A hangup sends SIGHUP to the session leader alone. When the runner leads its session
+    ///   ([`LEADER`]: `sh -c` and `bash -c` exec a single command, so `ssh -t host codescout py
+    ///   x.py` is this shape), the child gets nothing unless the runner sends it on, so such a
+    ///   SIGHUP is treated as a `kill`.
+    /// - The kernel sends no SIGTERM to a process group.
+    ///
+    /// A kernel-sent signal that reached the group is recorded and not sent again: the child gets
+    /// it once, as it did without the runner. When there is no child yet, it may have been
+    /// signalled before the child was forked, so it is kept pending, and [`Forwarding::watch`]
+    /// sends it.
     ///
     /// Otherwise (a `kill` of the runner) the handler stores [`PENDING`] before it reads
     /// [`CHILD`], and [`Forwarding::watch`] stores [`CHILD`] before it takes [`PENDING`]:
@@ -173,7 +189,8 @@ mod unix {
     ) {
         MASK.fetch_or(1 << (signal as u64 & 63), SeqCst);
         LAST.store(signal, SeqCst);
-        if from_the_kernel(info) {
+        let to_the_leader_alone = signal == libc::SIGHUP && LEADER.load(SeqCst);
+        if from_the_kernel(info) && !to_the_leader_alone {
             if CHILD.load(SeqCst) == 0 {
                 PENDING.store(signal, SeqCst);
             }
@@ -222,6 +239,8 @@ mod unix {
             PENDING.store(0, SeqCst);
             MASK.store(0, SeqCst);
             LAST.store(0, SeqCst);
+            // SAFETY: `getsid(0)` and `getpid` take no pointers and cannot fail for the caller.
+            LEADER.store(unsafe { libc::getsid(0) == libc::getpid() }, SeqCst);
             let mut previous = Vec::new();
             for signal in FORWARDED {
                 // SAFETY: both structs are plain C data, zeroed then filled; a null new action
@@ -312,6 +331,58 @@ mod unix {
                     libc::sigaction(*signal, action, std::ptr::null_mut());
                 }
             }
+        }
+    }
+
+    // W2-2 (re-review 2 m-1): a kernel-sent signal that comes before the child is registered is
+    // kept and sent once it is (the child may have been forked after the group was signalled);
+    // one that comes after is recorded and not sent (the child got it with the group).
+    // mutation: drop the pending store for a kernel-sent signal; send a kernel-sent signal on.
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        use super::*;
+        use std::os::unix::process::ExitStatusExt;
+
+        fn from_kernel() -> libc::siginfo_t {
+            // SAFETY: `siginfo_t` is plain C data; all zeroes is a valid value.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            info.si_code = libc::SI_KERNEL;
+            info
+        }
+
+        #[test]
+        fn a_kernel_signal_before_the_child_is_sent_on_and_one_after_is_not() {
+            let mut info = from_kernel();
+
+            let early = Forwarding::install();
+            forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
+            assert_eq!(PENDING.load(SeqCst), libc::SIGTERM, "kept pending");
+            let mut child = std::process::Command::new("sleep")
+                .arg("5")
+                .spawn()
+                .unwrap();
+            early.watch(child.id());
+            let received = early.wait(&mut child).unwrap();
+            drop(early);
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
+            assert!(received.contains(libc::SIGTERM));
+
+            let late = Forwarding::install();
+            let mut child = std::process::Command::new("sleep")
+                .arg("1")
+                .spawn()
+                .unwrap();
+            late.watch(child.id());
+            forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
+            assert_eq!(PENDING.load(SeqCst), 0);
+            let received = late.wait(&mut child).unwrap();
+            drop(late);
+            assert_eq!(
+                child.wait().unwrap().code(),
+                Some(0),
+                "a kernel signal after the child was registered was sent on"
+            );
+            assert!(received.contains(libc::SIGTERM));
         }
     }
 }

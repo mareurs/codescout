@@ -694,6 +694,13 @@ fn on_a_terminal(mut cmd: Command) -> (Command, std::fs::File) {
     let (master, slave) = unsafe {
         let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
         assert!(master >= 0, "posix_openpt");
+        // Not inherited: the master must close when the test drops it, which hangs the
+        // terminal up.
+        assert_eq!(
+            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC),
+            0,
+            "FD_CLOEXEC"
+        );
         assert_eq!(libc::grantpt(master), 0, "grantpt");
         assert_eq!(libc::unlockpt(master), 0, "unlockpt");
         let mut name = [0 as libc::c_char; 128];
@@ -792,6 +799,49 @@ fn a_terminal_ctrl_c_reaches_the_script_once() {
         stderr
             .lines()
             .any(|l| l == "codescout py: stopped by signal 2"),
+        "{stderr}"
+    );
+}
+// W2-1 (re-review 2 I-1): when the runner leads its session (`sh -c` and `bash -c` exec one
+// command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
+// kernel to the session leader alone. The runner must send it on, or the script runs on after the
+// terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
+// terminal is the pty; closing the master hangs that terminal up.
+// mutation: never forward a kernel-sent signal, whether or not the runner leads its session.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hangup_reaches_the_script_when_the_runner_leads_its_session() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_script(&fx, "plain.py", &sleeper(""));
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    let (mut cmd, master) = on_a_terminal(with_signals(
+        py(&fx, &["plain.py", pid_file.to_str().unwrap()]),
+        &[],
+    ));
+    let mut runner = cmd
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let script = Reap(wait_for_pid(&pid_file));
+
+    drop(master);
+    let status = wait_bounded(&mut runner);
+
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(129),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0), "the script runs on after the hangup");
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "codescout py: stopped by signal 1"),
         "{stderr}"
     );
 }

@@ -288,9 +288,11 @@ enum Commands {
     ///
     /// On unix, a SIGINT, SIGTERM or SIGHUP that a process sends to the runner (`kill`) while it
     /// waits for the script or for an installer step goes on to that process, a second one too,
-    /// and the runner waits for it to end. A terminal's Ctrl-C or hangup already reaches the
-    /// whole process group; on Linux the runner does not send it again (elsewhere it does, so
-    /// the process gets it twice). When the signal ends the process, the runner prints
+    /// and the runner waits for it to end. A terminal's Ctrl-C already reaches the whole
+    /// process group; on Linux the runner does not send it again (elsewhere it does, so the
+    /// process gets it twice). A hangup's SIGHUP reaches the session leader alone, so when the
+    /// runner leads its session (`sh -c`, `ssh -t host codescout py ...`) it sends that one on.
+    /// When the signal ends the process, the runner prints
     /// `codescout py: stopped by signal <n>` on stderr and exits 128 + n; a script that handles
     /// the signal and exits gives its own code. A setup that such a signal reaches stops when the
     /// installer step ends, however it ends: it prints that line, exits 128 + n and writes no
