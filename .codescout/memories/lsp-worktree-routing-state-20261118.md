@@ -18,8 +18,8 @@ RESUME HERE. Everything below is on `experiments`, local, nothing pushed. Re-rea
 4. F-244: a `SendMessage(to: "uds:/run/user/1000/cc-socks/<pid>.sock")` route to Claude peers is listed by `scripts/peer-sessions.sh`; never tried.
 5. After the last rebase the gate was not run again (the added commit changes one memory file). Say so if asked about the state.
 
-## Scratchpad files (session-specific, may be gone)
-`~/.cache/cc-tmp/claude-1000/-home-marius-work-claude-codescout/22ef6ed8-d5d2-4938-8111-544470afeb9a/scratchpad/`: `ra_probe.py`, `mcp_call.py` (BINARY PROJECT_DIR TOOL ARGS_JSON [CALLS] [PAUSE_S]: drives `codescout start` over stdio), `tx_times.py` (tool-call timings from a transcript). Worth moving to `scripts/` if the operator wants them kept.
+## Probes (tracked in `scripts/` since `e7dab67d0`, listed in `docs/PROBES.md`)
+`scripts/probe-ra-first-answer.py`, `scripts/probe-ra-first-query.py`, `scripts/probe-ra-rename.py` (cold rust-analyzer timings; `--help` states what each counts) and `scripts/probe-mcp-call.py` (drives `codescout start` over stdio, optional `FIRST_DELAY_S`). They need `POS_LINE` and `POS_COL`. Edited after the last live runs and not run live since (py_compile and `--help` only): run one on a quiet machine before trusting a new number. `tx_times.py` (tool-call timings from a transcript) is still only in the scratchpad of session `22ef6ed8`.
 
 ## Traps met this session
 - After `/mcp` the server loses the explicit activation; with linked worktrees a write is refused until `workspace(action="activate", path=<main>)` or `workspace=<main>` on the call.
