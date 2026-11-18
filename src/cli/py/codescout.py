@@ -281,4 +281,3 @@ class _Doc:
 
 doc = _Doc()
 box = _Box()
-box = _Box()

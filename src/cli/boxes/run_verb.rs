@@ -75,15 +75,31 @@ fn make_state_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The regular files directly in `dir` (repo-relative, under `root`), as `dir/<name>`.
-fn files_in(root: &Path, dir: &str) -> BTreeSet<String> {
-    let Ok(read) = std::fs::read_dir(root.join(dir)) else {
-        return BTreeSet::new();
-    };
-    read.flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| format!("{dir}/{}", e.file_name().to_string_lossy()))
-        .collect()
+/// The regular files at any depth below `dir` (repo-relative, under `root`), as `dir/<path>` with
+/// `/` separators: entries live in subfolders such as `archive/` too. Symbolic links are not
+/// followed. The collection was just loaded, so a folder that cannot be read is an error and not an
+/// empty set: an empty set would silently turn off the check that a created file is new.
+fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
+    fn walk(abs: &Path, rel: &str, out: &mut BTreeSet<String>) -> Result<()> {
+        let read = std::fs::read_dir(abs)
+            .with_context(|| format!("cannot read the box folder {}", abs.display()))?;
+        for entry in read {
+            let entry = entry.with_context(|| format!("cannot read {}", abs.display()))?;
+            let name = format!("{rel}/{}", entry.file_name().to_string_lossy());
+            let kind = entry
+                .file_type()
+                .with_context(|| format!("cannot stat {}", entry.path().display()))?;
+            if kind.is_file() {
+                out.insert(name);
+            } else if kind.is_dir() {
+                walk(&entry.path(), &name, out)?;
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeSet::new();
+    walk(&root.join(dir), dir, &mut out)?;
+    Ok(out)
 }
 
 /// Run `<verb>.py` of the box `key` with `args`, through `exe py`. `exe` is the `codescout` binary
@@ -121,7 +137,7 @@ pub fn run_verb(
 
     let state = root.join(STATE_DIR).join(key);
     make_state_dir(&state)?;
-    let before = files_in(root, &loaded.dir);
+    let before = files_in(root, &loaded.dir)?;
     let created = tempfile::Builder::new()
         .prefix("codescout-box-created-")
         .tempfile()
@@ -327,6 +343,70 @@ mod tests {
             "{path:?} is inside the repository"
         );
         assert!(!path.exists(), "the channel file is removed");
+    }
+
+    #[test]
+    fn before_holds_the_files_in_subfolders_too() {
+        let r = repo();
+        let old = "docs/trackers/ledgers/l/archive/old.md";
+        std::fs::create_dir_all(r.path().join("docs/trackers/ledgers/l/archive")).unwrap();
+        std::fs::write(r.path().join(old), "x").unwrap();
+        let exe = stub(r.path(), 0);
+        let run = run_verb(&exe, r.path(), "l", "file", &[]).unwrap();
+        assert!(run.before.contains(old), "{:?}", run.before);
+        // A verb can write any line into the channel; a line naming a file that already existed
+        // is in `before`, which is how the commit step tells it from a new file.
+        let forged = "docs/trackers/ledgers/l/archive/old.md";
+        let exe = r.path().join("forge.sh");
+        std::fs::write(
+            &exe,
+            format!("#!/bin/sh\necho {forged} >> \"$CODESCOUT_BOX_CREATED\"\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = run_verb(&exe, r.path(), "l", "file", &[]).unwrap();
+        assert_eq!(run.created, [forged]);
+        assert!(run.before.contains(forged));
+    }
+
+    #[test]
+    fn a_box_folder_that_cannot_be_read_is_an_error_and_not_an_empty_before() {
+        let r = repo();
+        let sub = r.path().join("docs/trackers/ledgers/l/locked");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&sub).is_ok();
+        let exe = stub(r.path(), 0);
+        let result = run_verb(&exe, r.path(), "l", "file", &[]);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return; // running as root: the permission does not stop the read
+        }
+        let err = result.unwrap_err();
+        // The collection load reads the same folders first and refuses; either way the verb does
+        // not start and `before` is never an empty guard.
+        assert!(format!("{err:#}").contains("locked"), "{err:#}");
+        assert!(
+            !r.path().join("stub.sh.record").exists(),
+            "the verb did not start"
+        );
+    }
+
+    #[test]
+    fn a_binary_that_cannot_be_spawned_is_an_error_naming_it() {
+        let r = repo();
+        let err = run_verb(
+            Path::new("/nonexistent/codescout"),
+            r.path(),
+            "l",
+            "file",
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("/nonexistent/codescout"),
+            "{err:#}"
+        );
     }
 
     #[test]

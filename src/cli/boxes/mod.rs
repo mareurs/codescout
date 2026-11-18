@@ -98,7 +98,7 @@ fn run_a_verb(
         }),
         Err(e) => match e.downcast::<run_verb::NotDone>() {
             Ok(refused) => Ok(not_done(args.json, &refused.0)),
-            Err(e) => Err(e),
+            Err(e) => Ok(not_done(args.json, &one_line(&e))),
         },
     }
 }
@@ -228,6 +228,29 @@ mod tests {
             !r.path().join(".codescout/state").exists(),
             "check.py did not start"
         );
+    }
+
+    #[test]
+    fn a_verb_that_cannot_start_is_not_done_and_not_not_shown() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"F.\"\"\"\n");
+        let args = BoxArgs {
+            key: Some("l".into()),
+            verb: Some("file".into()),
+            args: Vec::new(),
+            project: Some(r.path().to_path_buf()),
+            json: false,
+        };
+        let out = evaluate(
+            &args,
+            r.path(),
+            today(),
+            Ok(Path::new("/nonexistent/codescout")),
+        );
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("/nonexistent/codescout"), "{out:?}");
     }
 
     #[test]
