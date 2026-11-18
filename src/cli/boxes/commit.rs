@@ -37,11 +37,17 @@ struct Git<'a> {
     root: &'a Path,
     set: Vec<(OsString, OsString)>,
     unset: Vec<OsString>,
+    /// Called with the first argument before each run. `None` in production; a test uses it to
+    /// make something happen at an exact point of the sequence (a peer committing, a lock going).
+    before: Option<&'a dyn Fn(&str)>,
 }
 
 impl Git<'_> {
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
     fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
+        if let (Some(hook), Some(first)) = (self.before, args.first()) {
+            hook(first);
+        }
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(self.root).args(args);
         for (k, v) in &self.set {
@@ -79,18 +85,36 @@ fn refusal(root: &Path, dir: &str, path: &str, before: &BTreeSet<String>) -> Opt
     if !clean {
         return Some(format!("{path} is not a clean repo-relative path"));
     }
+    if path
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+    {
+        return Some(format!("{path} has a .git component"));
+    }
     if !path.starts_with(&format!("{dir}/")) {
         return Some(format!("{path} is outside the box folder {dir}"));
     }
     if before.contains(path) {
         return Some(format!("{path} existed before the verb ran"));
     }
-    match std::fs::symlink_metadata(root.join(path)) {
-        Err(_) => Some(format!("{path} does not exist")),
-        Ok(meta) if meta.file_type().is_symlink() => Some(format!("{path} is a symbolic link")),
-        Ok(meta) if !meta.is_file() => Some(format!("{path} is not a regular file")),
-        Ok(_) => None,
+    // Every component is looked at without following links: a folder that is a link would let the
+    // path leave the box, and git's own refusal of it is not something to lean on.
+    let parts: Vec<&str> = path.split('/').collect();
+    for (i, _) in parts.iter().enumerate() {
+        let prefix = parts[..=i].join("/");
+        let last = i + 1 == parts.len();
+        match std::fs::symlink_metadata(root.join(&prefix)) {
+            Err(_) => return Some(format!("{path} does not exist")),
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Some(format!("{prefix} is a symbolic link (in {path})"))
+            }
+            Ok(meta) if last && !meta.is_file() => {
+                return Some(format!("{path} is not a regular file"))
+            }
+            Ok(_) => {}
+        }
     }
+    None
 }
 
 /// The commit message: the subject, then one line per entry key (the file stem).
@@ -124,6 +148,7 @@ pub fn commit_new_entries(
         root,
         set: Vec::new(),
         unset: Vec::new(),
+        before: None,
     };
     commit_with(&git, dir, schema, key, verb, run)
 }
@@ -171,14 +196,19 @@ fn commit_with(
             return no(why, &paths);
         }
     }
-    if !git.succeeds(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)? {
+    // The commit this one is built on. Everything below reads it, never `HEAD` again: a peer's
+    // commit during this function must not be mistaken for the base.
+    let resolve = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+    let head = git.run(&resolve, None)?;
+    if !head.status.success() {
         return no(
             "HEAD does not resolve: no commit yet, or not a git repository".into(),
             &paths,
         );
     }
+    let base = String::from_utf8_lossy(&head.stdout).trim().to_string();
     for p in &paths {
-        if git.succeeds(&["cat-file", "-e", &format!("HEAD:./{p}")], None)? {
+        if git.succeeds(&["cat-file", "-e", &format!("{base}:./{p}")], None)? {
             return no(format!("{p} is already in HEAD"), &paths);
         }
     }
@@ -188,10 +218,10 @@ fn commit_with(
     let index = scratch.path().join("index");
     let step = |args: &[&str]| -> Result<Output> { git.run(args, Some(&index)) };
 
-    let read = step(&["read-tree", "HEAD"])?;
+    let read = step(&["read-tree", &base])?;
     if !read.status.success() {
         return no(
-            format!("git read-tree HEAD failed: {}", said(&read)),
+            format!("git read-tree {base} failed: {}", said(&read)),
             &paths,
         );
     }
@@ -207,27 +237,117 @@ fn commit_with(
             &paths,
         );
     }
-    let committed = step(&["commit", "-m", &message(key, verb, &paths)])?;
-    if !committed.status.success() {
-        return Ok(CommitOutcome::Failed {
-            reason: format!("git commit refused: {}", said(&committed)),
-            paths,
-        });
-    }
-
-    let head = git.run(&["rev-parse", "HEAD"], None)?;
-    let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
-    // The commit stands. The shared index gets the same entries so `git status` shows them clean;
-    // when that fails the commit is not undone, the session is told.
-    let shared = git.run(&add, None)?;
-    if !shared.status.success() {
-        eprintln!(
-            "warning: committed {sha}, but the shared index could not be updated ({}); \
-             run git update-index --add on the committed paths",
-            said(&shared)
+    let written = step(&["write-tree"])?;
+    if !written.status.success() {
+        return no(
+            format!(
+                "git write-tree in the private index failed: {}",
+                said(&written)
+            ),
+            &paths,
         );
     }
+    let tree = String::from_utf8_lossy(&written.stdout).trim().to_string();
+    let failed = |reason: String| {
+        Ok(CommitOutcome::Failed {
+            reason,
+            paths: paths.clone(),
+        })
+    };
+
+    // Cheap pre-check; it narrows the window, the check after the commit closes it.
+    let now = git.run(&resolve, None)?;
+    if String::from_utf8_lossy(&now.stdout).trim() != base {
+        return failed(format!(
+            "HEAD moved during the commit (it was {base}); nothing was committed"
+        ));
+    }
+    let msg = message(key, verb, &paths);
+    let committed = step(&["commit", "-m", &msg])?;
+    if !committed.status.success() {
+        return failed(format!("git commit refused: {}", said(&committed)));
+    }
+
+    // Find OUR commit by its tree and subject among the latest ones. `HEAD` itself may by now be a
+    // peer's later commit, and `git commit` has no way to print the full id of what it made.
+    let subject = msg.lines().next().unwrap_or_default();
+    let log = git.run(&["log", "-n", "50", "--format=%H%x09%T%x09%P%x09%s"], None)?;
+    let log = String::from_utf8_lossy(&log.stdout).into_owned();
+    let rows: Vec<(String, String, String, String)> = log
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            (f.len() == 4).then(|| {
+                let first_parent = f[2].split(' ').next().unwrap_or("");
+                (f[0].into(), f[1].into(), first_parent.into(), f[3].into())
+            })
+        })
+        .collect();
+    // By tree and subject; failing that (a hook rewrote the private index) by subject and the
+    // expected parent. Never by subject alone: a peer's later commit can carry the same one.
+    let ours = rows
+        .iter()
+        .find(|r| r.1 == tree && r.3 == subject)
+        .or_else(|| rows.iter().find(|r| r.2 == base && r.3 == subject))
+        .map(|r| (r.0.clone(), r.2.clone()));
+    let Some((sha, parent)) = ours else {
+        return failed(
+            "git commit succeeded but its commit is not among the last 50: check git log".into(),
+        );
+    };
+    if parent != base {
+        // Built on a HEAD that moved after the private index was read: the tree lacks the peer's
+        // work. Put the peer's tip back, only while HEAD is still our commit.
+        let undo = git.run(
+            &[
+                "update-ref",
+                "-m",
+                "codescout box: undo a commit built on a stale HEAD",
+                "HEAD",
+                &parent,
+                &sha,
+            ],
+            None,
+        )?;
+        let outcome = if undo.status.success() {
+            "undone".to_string()
+        } else {
+            format!("NOT undone ({}); check git log", said(&undo))
+        };
+        return failed(format!(
+            "HEAD moved during the commit (expected parent {base}, found {parent}); \
+             commit {sha} was {outcome}"
+        ));
+    }
+
+    // The commit stands. The shared index gets the same entries so `git status` shows them clean;
+    // peers hold its lock briefly and often, so a few tries. When it still fails the commit is not
+    // undone: the session is told the command that finishes the job.
+    let mut shared = git.run(&add, None)?;
+    for _ in 1..SHARED_INDEX_TRIES {
+        if shared.status.success() {
+            break;
+        }
+        std::thread::sleep(SHARED_INDEX_PAUSE);
+        shared = git.run(&add, None)?;
+    }
+    if !shared.status.success() {
+        eprintln!("{}", finish_by_hand(&sha, &said(&shared), &paths));
+    }
     Ok(CommitOutcome::Committed { sha, paths })
+}
+
+const SHARED_INDEX_TRIES: u32 = 5;
+const SHARED_INDEX_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The warning when the commit stands but the shared index could not be updated.
+fn finish_by_hand(sha: &str, why: &str, paths: &[String]) -> String {
+    format!(
+        "warning: committed {sha}, but the shared index could not be updated ({why}); until \
+         then git shows the entries as a staged deletion plus an untracked file. Run: \
+         git update-index --add -- {}",
+        paths.join(" ")
+    )
 }
 
 #[cfg(test)]
@@ -266,6 +386,7 @@ mod tests {
                     "GIT_INDEX_FILE".into(),
                     "GIT_WORK_TREE".into(),
                 ],
+                before: None,
             }
         }
 
@@ -287,12 +408,16 @@ mod tests {
         }
 
         fn commit(&self, paths: &[&str], before: &[&str]) -> CommitOutcome {
+            self.commit_by(&self.git(), paths, before).unwrap()
+        }
+
+        fn commit_by(&self, git: &Git, paths: &[&str], before: &[&str]) -> Result<CommitOutcome> {
             let run = VerbRun {
                 code: 0,
                 created: paths.iter().map(|p| p.to_string()).collect(),
                 before: before.iter().map(|p| p.to_string()).collect(),
             };
-            commit_with(&self.git(), DIR, &self.schema(), "l", "file", &run).unwrap()
+            commit_with(git, DIR, &self.schema(), "l", "file", &run)
         }
 
         /// `HEAD` and the shared index, to compare before and after.
@@ -339,6 +464,9 @@ mod tests {
         t.write("peer.txt", "peer\n");
         t.g(&["add", "peer.txt"]);
         t.write("other.txt", "two\n");
+        // Inside the box folder too: an untracked file and a modified tracked one are not ours.
+        t.write(&format!("{DIR}/peer-new.md"), "peer\n");
+        t.write(&format!("{DIR}/old.md"), "changed\n");
         let entry = new_entry(&t, "2026-11-18-first.md");
 
         let out = t.commit(&[&entry], &[]);
@@ -349,7 +477,14 @@ mod tests {
         assert_eq!(sha, t.g(&["rev-parse", "HEAD"]));
         assert_eq!(t.g(&["show", "--name-only", "--format=", "HEAD"]), entry);
         assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "peer.txt");
-        assert_eq!(t.g(&["diff", "--name-only"]), "other.txt");
+        assert_eq!(
+            t.g(&["diff", "--name-only"]),
+            format!("{DIR}/old.md\nother.txt")
+        );
+        assert_eq!(
+            t.g(&["ls-files", "--others", "--exclude-standard", "--", DIR]),
+            format!("{DIR}/peer-new.md")
+        );
         assert_eq!(t.g(&["status", "--porcelain", "--", &entry]), "");
         assert_eq!(
             t.g(&["log", "-1", "--format=%B"]),
@@ -541,6 +676,129 @@ mod tests {
         let out = t.commit(&[&entry], &[]);
         assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
         assert_eq!(t.g(&["show", "--name-only", "--format=", "HEAD"]), entry);
+    }
+    #[test]
+    fn a_peer_commit_between_the_private_index_and_the_commit_is_not_lost() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        t.write("peer.txt", "peer\n");
+        let peer = std::cell::Cell::new(false);
+        // The peer commits `peer.txt` right before our `git commit` starts, after the private index
+        // was built from the old tip: the window the commit of the private index has.
+        let inject = |first: &str| {
+            if first == "commit" && !peer.replace(true) {
+                t.g(&["add", "peer.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        let CommitOutcome::Failed { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("HEAD moved"), "{reason}");
+        assert!(reason.contains("was undone"), "{reason}");
+        assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
+        // The tip is the peer's commit with its file intact, and the entry is untracked.
+        assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer");
+        assert_eq!(
+            t.g(&["ls-tree", "--name-only", "HEAD", "peer.txt"]),
+            "peer.txt"
+        );
+        assert_eq!(
+            t.g(&["status", "--porcelain", "--", &entry]),
+            format!("?? {entry}")
+        );
+    }
+    #[test]
+    fn a_head_that_moved_before_the_commit_is_caught_by_the_precheck() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        t.write("peer.txt", "peer\n");
+        let peer = std::cell::Cell::new(false);
+        let inject = |first: &str| {
+            if first == "write-tree" && !peer.replace(true) {
+                t.g(&["add", "peer.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        let CommitOutcome::Failed { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("nothing was committed"), "{reason}");
+        assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer");
+    }
+
+    #[test]
+    fn a_git_that_cannot_start_is_an_error_and_not_a_refusal() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        let empty = tempfile::tempdir().unwrap();
+        let mut git = t.git();
+        git.set.push(("PATH".into(), empty.path().into()));
+        let err = t.commit_by(&git, &[&entry], &[]).unwrap_err();
+        assert!(format!("{err:#}").contains("cannot run git"), "{err:#}");
+    }
+
+    #[test]
+    fn the_shared_index_update_is_retried_while_a_peer_holds_the_lock() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        let lock = t.repo.path().join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        // `update-index` runs once on the private index, then on the shared one: the peer lets go
+        // of the lock before the third.
+        let seen = std::cell::Cell::new(0);
+        let inject = |first: &str| {
+            if first == "update-index" {
+                seen.set(seen.get() + 1);
+                if seen.get() == 3 {
+                    std::fs::remove_file(&lock).unwrap();
+                }
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
+        assert_eq!(seen.get(), 3, "the second try of the shared index worked");
+        assert_eq!(t.g(&["status", "--porcelain", "--", &entry]), "");
+    }
+
+    #[test]
+    fn the_warning_names_the_command_that_finishes_the_job() {
+        let text = finish_by_hand("abc", "locked", &["d/a.md".into(), "d/b.md".into()]);
+        assert!(
+            text.contains("git update-index --add -- d/a.md d/b.md"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_git_component_and_a_symlinked_folder_are_refused() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        t.write(&format!("{DIR}/.git/y.md"), "y\n");
+        t.write(&format!("{DIR}/real/x.md"), "x\n");
+        std::os::unix::fs::symlink("real", t.repo.path().join(format!("{DIR}/link"))).unwrap();
+        let before = t.state();
+        let reason = not_committed(t.commit(&[&entry, &format!("{DIR}/.git/y.md")], &[]));
+        assert!(reason.contains(".git component"), "{reason}");
+        let reason = not_committed(t.commit(&[&entry, &format!("{DIR}/.GIT/y.md")], &[]));
+        assert!(reason.contains(".git component"), "{reason}");
+        let reason = not_committed(t.commit(&[&entry, &format!("{DIR}/link/x.md")], &[]));
+        assert!(reason.contains("symbolic link"), "{reason}");
+        assert_eq!(t.state(), before);
     }
 
     #[test]

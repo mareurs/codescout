@@ -196,30 +196,51 @@ pub fn run_and_commit(
     let Some((dir, schema)) = schema else {
         return Ok(ran.code);
     };
-    match commit_new_entries(root, &dir, &schema, key, verb, &ran)? {
-        CommitOutcome::Committed { sha, paths } => {
-            eprintln!(
+    // From here the verb has run and may have created files: whatever goes wrong is reported with
+    // those paths and is never a `NOT DONE`, which would invite a second run and duplicates.
+    let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
+    Ok(conclude(result, &ran, &mut std::io::stderr()))
+}
+
+/// Say what the commit step did and give the exit code: the verb's own, or 1 when a commit was
+/// attempted and failed, or the step itself could not run.
+fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io::Write) -> i32 {
+    let mut say = |text: String| {
+        let _ = writeln!(out, "{text}");
+    };
+    match result {
+        Ok(CommitOutcome::Committed { sha, paths }) => {
+            say(format!(
                 "committed {}: {} new file(s)",
                 &sha[..sha.len().min(12)],
                 paths.len()
-            );
-            Ok(ran.code)
+            ));
+            ran.code
         }
-        CommitOutcome::NotCommitted { reason, paths } => {
+        Ok(CommitOutcome::NotCommitted { reason, paths }) => {
             if !paths.is_empty() {
-                eprintln!("not committed: {reason}");
+                say(format!("not committed: {reason}"));
                 for p in &paths {
-                    eprintln!("  {p}");
+                    say(format!("  {p}"));
                 }
             }
-            Ok(ran.code)
+            ran.code
         }
-        CommitOutcome::Failed { reason, paths } => {
-            eprintln!("not committed: {reason}");
+        Ok(CommitOutcome::Failed { reason, paths }) => {
+            say(format!("not committed: {reason}"));
             for p in &paths {
-                eprintln!("  {p} (left in the working tree)");
+                say(format!("  {p} (left in the working tree)"));
             }
-            Ok(1)
+            1
+        }
+        Err(e) => {
+            say(format!(
+                "not committed: the commit step could not run after the verb ran: {e:#}"
+            ));
+            for p in &ran.created {
+                say(format!("  {p} (left in the working tree)"));
+            }
+            1
         }
     }
 }
@@ -479,6 +500,71 @@ mod tests {
         assert!(
             format!("{err:#}").contains("cannot read the box folder"),
             "{err:#}"
+        );
+    }
+    #[test]
+    fn the_print_names_the_reason_and_every_path_when_nothing_was_committed() {
+        let ran = VerbRun {
+            code: 0,
+            created: vec!["d/a.md".into(), "d/b.md".into()],
+            before: BTreeSet::new(),
+        };
+        let mut out = Vec::new();
+        let code = conclude(
+            Ok(CommitOutcome::NotCommitted {
+                reason: "the verb created no clean file".into(),
+                paths: ran.created.clone(),
+            }),
+            &ran,
+            &mut out,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "not committed: the verb created no clean file\n  d/a.md\n  d/b.md\n"
+        );
+        // No file, no line: a verb that files nothing prints nothing.
+        let mut out = Vec::new();
+        let none = VerbRun {
+            created: vec![],
+            ..ran
+        };
+        let reason = "x".to_string();
+        conclude(
+            Ok(CommitOutcome::NotCommitted {
+                reason,
+                paths: vec![],
+            }),
+            &none,
+            &mut out,
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_refused_commit_and_a_step_that_could_not_run_exit_1_and_name_the_files() {
+        let ran = VerbRun {
+            code: 0,
+            created: vec!["d/a.md".into()],
+            before: BTreeSet::new(),
+        };
+        let mut out = Vec::new();
+        let failed = Ok(CommitOutcome::Failed {
+            reason: "git commit refused: nope".into(),
+            paths: ran.created.clone(),
+        });
+        assert_eq!(conclude(failed, &ran, &mut out), 1);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("nope") && text.contains("d/a.md"), "{text}");
+
+        // `Err` after the verb ran is no `NOT DONE`: exit 1, and the created paths are printed.
+        let mut out = Vec::new();
+        let err = Err(anyhow::anyhow!("cannot run git"));
+        assert_eq!(conclude(err, &ran, &mut out), 1);
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("cannot run git") && text.contains("d/a.md"),
+            "{text}"
         );
     }
 
