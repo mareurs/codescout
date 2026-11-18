@@ -21,6 +21,7 @@ title: 'The door records usage: Implementation Plan'
 
 - No change to the MCP tool surface. `TOOL_SURFACE_CHAR_BUDGET` stays 57_574 and the test `tool_surface_under_budget` must stay green.
 - No new table and no new column. `open_db` creates exactly two tables, and a test pins that set (`analyze_usage_clear_step_names_exactly_the_tables_open_db_creates`).
+- The door never creates `usage.db` (R9). It writes a row only into a database that is already a file.
 - stdout of `codescout call` is one JSON value. A recording problem goes to stderr through `tracing` and never changes stdout or the exit code (`src/cli/call.rs` module doc, "Output contract").
 - Tests that start `codescout` hand the environment to the child with `Command::env` and never set it on the test process (`docs/conventions/test-env-isolation.md`).
 - Every code commit subject ends with `(door usage, Task N)`. Nothing is pushed. Nothing reaches `experiments` before the operator says so.
@@ -38,6 +39,7 @@ Each ruling says what it costs if it is wrong. The executor records further ruli
 - **R6 `err_family` uses the tool name `doc`**, not `call:doc`, so a failure classifies as it does through MCP.
 - **R7 The cost limit.** The door must not get slower than 15 ms on a `get` (the measured median is 60 to 72 ms today). The 15 ms is this plan's choice.
 - **R8 The unit of a session is the root session.** `cc_session_id` holds `<session>` for a main session and `<session>/<agent>` for a subagent (verified 2026-11-18 on `usage.db`: 131 ids in the window are 52 root sessions). A door row never has a suffix: `CLAUDE_CODE_SESSION_ID` is one value per process tree (R3). Any count of sessions over door rows and MCP rows must reduce the MCP ids to the part before the `/`, or the two sides do not compare. Cost if wrong: door sessions look few next to MCP sessions.
+- **R9 The door never creates the database.** It writes a row only when `<db_root>/.codescout/usage.db` is already a file. This repository ignores `/.codescout/usage.db`, `-wal` and `-shm` in its `.gitignore`. In another project, the activation of the server writes the ignore, and the door does not. A door that created the file would leave three untracked files in a project where the server never ran. The runner spec and the box spec both list that as an anti-goal ([[tracker-organization-session-log:F-11]]). Cost if wrong: a project where the server never ran has no door rows.
 
 ## Review Focus
 
@@ -48,6 +50,7 @@ Failure modes the spec implies and no task states first. Each has its test in th
 3. Eight doors run at once on one project: eight rows, eight successes (WAL and a 5 s busy timeout). Task 2.
 4. A door call from a linked worktree: the row lands in the main checkout's `usage.db` with the worktree path in `project_root`. Task 2.
 5. A recoverable refusal and a plain error get different outcomes (`recoverable_error`, `error`), because the failed-call rate is the number the decision watches. Tasks 1 and 2.
+6. A project with no `usage.db` (the server never ran there): the door creates no file, and the call answers as before. Tasks 1 and 2.
 
 ---
 
@@ -63,16 +66,17 @@ Failure modes the spec implies and no task states first. Each has its test in th
 - Produces, for Task 2:
   - `pub(crate) fn classify_error(e: &anyhow::Error) -> (&'static str, String)` in `src/usage/mod.rs`: the outcome (`"recoverable_error"` when `e` downcasts to `crate::tools::RecoverableError`, else `"error"`) and `e.to_string()`.
   - `pub fn door_tool_name(tool: &str) -> String` in `src/usage/door.rs`: `"call:<tool>"`.
-  - `pub fn record_call(project_root: &Path, tool: &str, input: &Value, started_at: &str, latency_ms: i64, cc_session_id: Option<&str>, result: &anyhow::Result<Value>) -> anyhow::Result<()>` in `src/usage/door.rs`. `project_root` is the `abs_path` of the project. It opens the db at `worktree_main_root(project_root)` or `project_root`, writes one row, and returns the error instead of hiding it.
+  - `pub fn record_call(project_root: &Path, tool: &str, input: &Value, started_at: &str, latency_ms: i64, cc_session_id: Option<&str>, result: &anyhow::Result<Value>) -> anyhow::Result<bool>` in `src/usage/door.rs`. `project_root` is the `abs_path` of the project. The database root is `worktree_main_root(project_root)` or `project_root`. When `<db_root>/.codescout/usage.db` is not a file, it writes nothing and returns `Ok(false)` (R9). Otherwise it opens the database, writes one row and returns `Ok(true)`. A failure is returned as an `Err`, not hidden.
 
-- [ ] **Step 1: Write the failing tests in `src/usage/door.rs`.** The fixture is a tempdir with `.codescout/` created. A helper `rows(root) -> Vec<Row>` opens `usage.db` read-only and selects `tool_name, outcome, error_msg, err_family, input_json, cc_session_id, session_id, project_root, latency_ms, started_at, client_name, overflowed`. Tests:
+- [ ] **Step 1: Write the failing tests in `src/usage/door.rs`.** The fixture is a tempdir with an empty `.codescout/usage.db` file in it (`open_db` creates the tables in an empty file). A helper `rows(root) -> Vec<Row>` opens `usage.db` read-only and selects `tool_name, outcome, error_msg, err_family, input_json, cc_session_id, session_id, project_root, latency_ms, started_at, client_name, overflowed`. Tests:
   - `a_success_writes_one_call_doc_row`: result `Ok(json!({"id":"x"}))`, input `{"action":"get","id":"x"}`, session `Some("s1")`, latency 7. Assert one row; `tool_name == "call:doc"`; `outcome == "success"`; `input_json` parses to the input; `cc_session_id == "s1"`; `session_id` starts with `door-`; `project_root` equals the root as a string; `latency_ms == 7`; `client_name` is NULL; `overflowed == 0`.
   - `a_recoverable_error_is_told_from_a_plain_error`: two calls, `Err(RecoverableError::with_hint("m","h").into())` then `Err(anyhow!("boom"))`. Assert outcomes `recoverable_error` and `error`, and `error_msg` `m` and `boom`.
   - `a_librarian_recoverable_error_counts_as_recoverable`: `Err(LibrarianRecoverableError::new("m"))` passed unbridged by the caller. Assert the row says `recoverable_error`. This pins that `record_call` bridges, so it does not depend on Task 2 doing it.
   - `the_err_family_is_derived_with_the_underlying_tool_name`: a message with a known family (take one from the first rules of `normalize_err_family`, for example one starting `File writes are disabled for this project`). Assert `err_family == normalize_err_family("doc", msg)` and that it is `Some`. Limit, to write in the test's comment: if no rule depends on the tool name, replacing `"doc"` by `"call:doc"` in the code survives this test.
   - `an_empty_session_id_is_null`: `Some("")` gives a NULL `cc_session_id`; `None` also.
-  - `a_failure_to_write_is_returned`: make `.codescout/usage.db` a directory; assert `record_call` returns `Err`.
-  - `a_linked_worktree_writes_into_the_main_checkout`: build the layout the way the existing `worktree_main_root` tests do (`grep` for them in `src/util/path_security.rs`); assert the row is in the main checkout's db and `project_root` is the worktree path.
+  - `a_failure_to_write_is_returned`: write the bytes `not a sqlite file` into `.codescout/usage.db`; assert `record_call` returns `Err`.
+  - `no_database_means_no_row_and_no_file`: a tempdir with no `.codescout/usage.db`. Assert `Ok(false)`, and that neither `.codescout/usage.db` nor `.codescout/` exists afterwards.
+  - `a_linked_worktree_writes_into_the_main_checkout`: write the `.git` file of the worktree as the tests `a_regular_dot_git_pointer_is_still_read` and `a_relative_pointer_is_resolved_against_the_worktree_root` do (`src/util/path_security.rs`): `gitdir: <main>/.git/worktrees/<name>`. Put the empty `usage.db` file in the main checkout's `.codescout/`. Assert the row is in the main checkout's db and `project_root` is the worktree path.
 
   In `src/usage/db.rs` add `query_stats_keeps_door_rows_apart`: `insert_call(&conn, "doc", 100, "success", false)` and `insert_call(&conn, "call:doc", 5, "success", false)`; assert `by_tool.len() == 2`, and that the `doc` row has `p50_ms == 100`.
 
@@ -100,15 +104,16 @@ Failure modes the spec implies and no task states first. Each has its test in th
 - Consumes: `usage::door::record_call`, `usage::db::now_timestamp`, `ToolContext.current_project: Option<Arc<CurrentProject>>` with `abs_path`.
 - Produces: `call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) -> Outcome` with the same signature (its only caller is `outcome_of`, `src/cli/call.rs:194`) and the same stdout and exit codes.
 
-- [ ] **Step 1: Write the failing integration tests in `tests/cli_call.rs`.** Add a helper `usage_rows(fx) -> Vec<(String, String, Option<String>, String)>` (tool name, outcome, cc session, input json) that opens `<project>/.codescout/usage.db` read-only; use the file's `fixture` and `door`. Tests:
+- [ ] **Step 1: Write the failing integration tests in `tests/cli_call.rs`.** Add a helper `usage_rows(fx) -> Vec<(String, String, Option<String>, String)>` (tool name, outcome, cc session, input json) that opens `<project>/.codescout/usage.db` read-only, and a helper `with_usage_db(fx)` that creates an empty `.codescout/usage.db`. Every test below calls `with_usage_db` first unless it says otherwise (R9). Use the file's `fixture` and `door`. Tests:
   - `a_door_call_leaves_one_call_doc_row`: `create_spec` then a `get`. Assert two rows named `call:doc`; both `success`; the `input_json` of the second holds `"action":"get"`; the `usage.db` has no row named `doc`.
   - `a_failed_call_is_a_failed_row`: a `get` of an unknown id exits 1. Assert one row with outcome `error` and the same stdout as before the change (the test already compares it with `printed`).
   - `the_session_id_comes_from_the_environment`: run the door with `.env("CLAUDE_CODE_SESSION_ID", "sess-9")` on the `Command`; assert the row's `cc_session_id == "sess-9"`; run once without it (the `codescout` helper removes it) and assert NULL.
   - `a_call_refused_at_the_lock_is_a_failed_row`: reuse the setup of the existing lock test (`hold_the_lock`). Assert exit code 1 and one row with outcome `error`.
-  - `calls_refused_before_the_tool_leave_no_row`: `--schema`, an uncallable tool name, input `[1]`, and an input with `workspace`. Assert no row and that `usage.db` does not exist.
-  - `a_broken_usage_db_does_not_change_the_answer`: create `.codescout/usage.db` as a directory. Assert exit 0 and the same stdout as a clean run, and stderr naming `usage`.
+  - `calls_refused_before_the_tool_leave_no_row`: `--schema`, an uncallable tool name, input `[1]`, and an input with `workspace`. Assert the table has no row.
+  - `a_broken_usage_db_does_not_change_the_answer`: write the bytes `not a sqlite file` into `.codescout/usage.db`. Assert exit 0 and the same stdout as a clean run, and stderr naming `usage`.
   - `eight_doors_at_once_leave_eight_rows`: eight threads each run a `get`; assert eight exit codes 0 and eight rows.
-  - `a_door_call_from_a_linked_worktree_writes_into_the_main_checkout`: real `git init`, a commit, `git worktree add`; run the door with `--project <worktree>`. Assert the row is in the main checkout's `usage.db` and its `project_root` is the worktree. This needs a `git` binary; check how the other tests of the file get one and do the same.
+  - `a_door_call_from_a_linked_worktree_writes_into_the_main_checkout`: the main checkout and a worktree directory beside it. The worktree's `.git` is a file `gitdir: <main>/.git/worktrees/wt`, the shape the tests in `src/util/path_security.rs` use, so no `git` binary is needed. Call `with_usage_db` on the main checkout. Run the door with `--project <worktree>`. Assert the row is in the main checkout's `usage.db` and its `project_root` is the worktree. If the door does not resolve that hand-made worktree as a project, use a real `git worktree add` instead and write the reason in the ledger.
+  - `a_project_without_a_usage_db_gets_none`: do not call `with_usage_db`. Run a `create` and a failing `get`. Assert the same exit codes and stdout as before the change, and that the listing of `.codescout` has no name that starts with `usage.db`.
 
 - [ ] **Step 2: Run them and see them fail.** Run: `scripts/with-slot.sh cargo test --test cli_call`. Expected: the new tests FAIL (zero rows); the old tests PASS.
 
@@ -179,6 +184,7 @@ Failure modes the spec implies and no task states first. Each has its test in th
 ## Not checked while writing this plan
 
 - Whether any reader of `usage.db` exists outside the paths listed in Task 3 Step 5.
+- The code that writes the `.gitignore` on activation. It was read only through the doc of the pin fix in `src/agent/mod.rs`. Whether that ignore covers `-wal` and `-shm` is not checked.
 - Whether `usage.db` rows from many door processes at once stay cheap on a slow disk (Task 2 runs eight at once on a fast one).
 - The server's construction of `UsageRecorder` in `src/server.rs` (a line-range read was refused over a symbol and the body was not read). This plan does not touch it.
 - The claim of session `305b2f32` that the door finds the `doc` tool through `all_tools()` and not through the MCP registry (`src/librarian/tools/mod.rs`). It decides step 6 of the decision, not this plan.
