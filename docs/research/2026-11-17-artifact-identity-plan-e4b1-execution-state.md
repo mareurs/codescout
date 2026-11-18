@@ -13,7 +13,7 @@ topic: artifact-identity
 time_scope: dated_snapshot
 ---
 
-# Plan E4b-1 — execution state (built and reviewed on `feat/e4b1-refresh-20261117` at `ba5018df5`, not landed)
+# Plan E4b-1 — execution state (LANDED 2026-11-18 on `integration/identity-e4-e8-20261117` at `d00e57297`)
 
 Written 2026-11-18 by the controller session (SID 71d13fb6). The branch is based on `4fea971a1` (E4a, on the local branch `integration/identity-e4-e8-20261117`). It is not merged, not on `experiments` and not pushed: E4 to E8 stay off `experiments` until the cutover window (Q4). Plan: `docs/superpowers/plans/2026-11-17-artifact-identity-plan-e4b1-derived-refresh.md` (doc id `3d15ddaff72748a7`; it lives on `experiments` only, so landing merges `experiments` into the branch first, as E4a did). Spec: `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`. Next: E4b-2 (event and history readers, `doc(find)` scopes `repo|umbrella|all`), not planned yet.
 
@@ -62,7 +62,7 @@ The full text with costs is in the plan ("Rulings made while writing this plan",
 
 ## Duties for E4b-2 to E8
 
-- Landing: merge `experiments` into the branch, run the gate on that exact commit (`CODESCOUT_GATE_TMPFS_BASE=/dev/shm ./scripts/gate.sh`; it ran green on `9e8226f08`, not on the fix-wave tip), `--ff-only` onto the integration branch, remove the worktree. Never onto `experiments`, never a push.
+- LANDED 2026-11-18 at the operator's word ("land and continue"). The branch tip was `ba5018df5`. `experiments` was merged in twice: the first merge `6d82f0914` had one conflict (`src/librarian/tools/find.rs`: `worktree_pairs` is `None` on the derived path, so both the SQL twin filter and the E4a-R9 rule hold), and its gate was red on `result_caps every_cap_constant_is_classified` because a peer's `8e4b0dac3` (the `cap-class` annotations in `src/tools/semantic/limit.rs`) had not yet reached `experiments`. The second merge `d00e57297` gated green (FMT, CLIPPY, LEAN 11567, DEFAULT 11665, Python 1873). `integration/identity-e4-e8-20261117` was fast-forwarded `4fea971a1` to `d00e57297` with `git fetch . <sha>:<ref>` (a ref update that refuses a non-fast-forward). Worktree removed with `scripts/worktree-remove.sh`; branch deleted (`-D`, after `merge-base --is-ancestor` showed it contained). Not pushed. Not on `experiments`.
 - E4b-2 reads events and history through the same derived index; schema v3 is the base. Any new table must be listed where `holds_the_current_schema` and the v1/v2 migration tests look.
 - Any new code that opens `derived.db` outside `reader.rs` must pass the path in as a function value or be named in the tripwire (`tests/inline_gates.rs`); `seed.rs` receives `catalog_of` from `reader.rs`.
 - E8: a project without git is not supported. Where the derived index would be opened, the refusal text suggests `git init`.
@@ -72,7 +72,6 @@ The full text with costs is in the plan ("Rulings made while writing this plan",
 
 - Decided 2026-11-18 by the operator: every project must have git. A project without git gets a suggestion to run `git init`, not a derived index outside git (E8 duty: the activation and read paths say so; no non-git fallback).
 - Decided 2026-11-18 by the operator: a read may write `.codescout/derived.db` for now, also in a project activated read-only; revisit when E4c settles the read-only contract.
-- Whether to land the branch now (the gate must run on the merged commit first).
 - Cleaning the RAM-tier pool: the Task 8 implementer ran `with-slot.sh --slot ram-0 cargo clean -p codescout` (21 GiB) after the tier filled; the next build in that slot is cold.
 
 ## How E4b-1 ran
