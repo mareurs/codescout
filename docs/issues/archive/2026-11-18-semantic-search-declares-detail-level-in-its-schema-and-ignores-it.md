@@ -11,6 +11,7 @@ tags:
 closed: 2026-11-18
 opened: 2026-11-18
 severity: low
+unverified: 'CLEARED 2026-11-18. Was: no client-side layer (a hook or the companion plugin) was read, so the cause rested on a grep of src/tools, the source of SemanticSearch::call and two live calls. A live call on build 6ddae3902 reached the server and was refused there.'
 ---
 
 # BUG: semantic_search declares `detail_level` in its input schema and ignores it
