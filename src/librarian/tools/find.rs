@@ -428,24 +428,20 @@ fn build_hints(
     }
 
     // On the derived path a project or repo scope offers the umbrella, as one call and the number
-    // of member checkouts it opens (E4b2-R11). The count comes from `workspace.toml` and git, never
-    // from a member's index, and it is not a count of documents: it says what the call costs, so
-    // an omitted count cannot read as zero. A member that has not opted in is counted: the widened
-    // call names it. Scope `umbrella` and `all` already read the umbrella, and a project with no
-    // umbrella has nothing to widen to. No `expand` entry: `expand` lists rungs whose rows were
-    // counted, and nothing here says the umbrella holds more matches.
-    if derived.is_some()
-        && matches!(applied.scope, Scope::Project | Scope::Repo)
-        && current.and_then(|c| c.umbrella.as_deref()).is_some()
-    {
-        let members = super::scope::members_of(ws, current, Scope::Umbrella)?;
-        hints.insert(
-            "widen_to_umbrella".into(),
-            json!({
-                "members": members.checkouts.len() + members.not_opted_in.len(),
-                "call": "scope=\"umbrella\"",
-            }),
-        );
+    // of members the umbrella has (E4b2-R11). The count is the length of the `[[umbrella]]`
+    // block in `workspace.toml`: no git read and no failure path, so it costs the call nothing and
+    // a sibling repository git cannot read cannot fail it. It is not a count of documents, and it
+    // counts a member whatever store the widened call would be answered from. Scope `umbrella` and
+    // `all` already read the umbrella; a project with no umbrella, or one whose umbrella the
+    // widened call would refuse, has nothing to widen to. No `expand` entry: `expand` lists rungs
+    // whose rows were counted, and nothing here says the umbrella holds more matches.
+    if derived.is_some() && matches!(applied.scope, Scope::Project | Scope::Repo) {
+        if let Some(members) = super::scope::umbrella_member_count(ws, current) {
+            hints.insert(
+                "widen_to_umbrella".into(),
+                json!({"members": members, "call": "scope=\"umbrella\""}),
+            );
+        }
     }
 
     // On the derived path the count is the derived set's, like `more_in_scope`: the documents the

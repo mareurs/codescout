@@ -179,6 +179,18 @@ fn umbrella_of<'a>(ws: &'a WorkspaceConfig, cp: &CurrentProject) -> Result<&'a U
     Ok(umb)
 }
 
+/// How many members the umbrella of `current` has in `ws`: the entries of its `[[umbrella]]`
+/// block, whatever they hold (a member with no git repository, or one that has not opted in,
+/// counts like any other). Read from the workspace config alone: no git, no filesystem. `None`
+/// when `current` has no umbrella, `ws` does not hold it, or it has no members, the cases in which
+/// [`umbrella_of`] refuses, so a caller offers no umbrella call that would be refused.
+pub(crate) fn umbrella_member_count(
+    ws: &WorkspaceConfig,
+    current: Option<&CurrentProject>,
+) -> Option<usize> {
+    umbrella_of(ws, current?).ok().map(|umb| umb.members.len())
+}
+
 pub fn apply_scope(
     user_filter: Option<FilterNode>,
     scope: Scope,

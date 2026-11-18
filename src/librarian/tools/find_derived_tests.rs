@@ -1939,8 +1939,8 @@ const OLD_WIDENING_HINTS: [&str; 3] = [
 
 /// E4b2-R11: at scope `project` and `repo` the derived path counts nothing from the old catalog:
 /// `more_in_umbrella`, `more_in_workspace` and its hint are absent, whatever the filter, and
-/// `widen_to_umbrella` carries the number of member checkouts the widened call opens (3: neither
-/// the 2 documents of the scope, nor the 4 of the umbrella, nor the 1 checkout of the repo).
+/// `widen_to_umbrella` carries the number of members of the umbrella (3: neither the 2 documents
+/// of the scope, nor the 4 of the umbrella, nor the 1 checkout of the repo).
 /// It is absent at scope `umbrella` and `all`, which already read the umbrella, and for a project
 /// with no umbrella.
 // mutation: emit `more_in_umbrella` or `more_in_workspace` on the derived path again; emit
@@ -1971,7 +1971,7 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
         assert_eq!(
             v["hints"]["widen_to_umbrella"]["members"],
             json!(3),
-            "{args}: three member checkouts are opened by the widened call: {v}"
+            "{args}: the umbrella has three members: {v}"
         );
         let expand = v["hints"]["expand"].to_string();
         assert!(
@@ -2005,10 +2005,10 @@ async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_
 }
 
 /// E4b2-R11: `widen_to_umbrella` names the call to make, spelled as `expand` spells a scope, and
-/// making it delivers what the count promised: the documents of as many member checkouts as the
-/// hint counted.
+/// making it delivers what the count promised: in an umbrella whose members have all opted in,
+/// the documents of as many members as the hint counted.
 // mutation: name another scope (`repo`, `all`), or a call that does not parse as `scope="..."`;
-// count members the widened call does not open.
+// count something other than the umbrella's members.
 #[tokio::test]
 async fn widen_to_umbrella_names_the_call_to_make() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2030,14 +2030,15 @@ async fn widen_to_umbrella_names_the_call_to_make() {
     assert_eq!(
         repos.len() as u64,
         v["hints"]["widen_to_umbrella"]["members"].as_u64().unwrap(),
-        "the widened call opens the members the hint counted: {widened}"
+        "the widened call lists the members the hint counted: {widened}"
     );
     assert_eq!(widened["count"], 4, "{widened}");
 }
 
-/// E4b2-R11: a member that has not opted in is still a member of the umbrella: the count names
-/// it, and no member's index is opened to count (the not-opted-in one has none).
-// mutation: count only the opted-in checkouts.
+/// E4b2-R11: `widen_to_umbrella.members` is the number of members of the umbrella, as
+/// `workspace.toml` lists them: a member that has not opted in and a member with no git repository
+/// count like any other (4 here), whatever store the widened call would be answered from.
+// mutation: count only the opted-in checkouts, or only the members that have a git repository.
 #[tokio::test]
 async fn widen_to_umbrella_counts_a_member_that_has_not_opted_in() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2045,15 +2046,51 @@ async fn widen_to_umbrella_counts_a_member_that_has_not_opted_in() {
     let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
     let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
     let gamma = member_not_opted_in(&base, "gamma", "gamma");
-    let delta = member(&base, "delta", "delta", &[("docs/d.md", PLAN)]);
+    let notes = base.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
     let ctx = umbrella_ctx(
         in_umbrella(&alpha),
-        &[&alpha, &beta, &gamma, &delta],
+        &[&alpha, &beta, &gamma, &notes],
         &[],
         true,
     );
 
     let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 1, "{v}");
+    assert_eq!(v["hints"]["widen_to_umbrella"]["members"], json!(4), "{v}");
+}
+/// E4b2-R11: counting the members reads no git repository but the project's own: a sibling whose
+/// repository git cannot read (a corrupt `HEAD`) does not fail a project-scope call that never
+/// asked for the umbrella, and it is counted (4 members here).
+// mutation: count through `members_of` (it reads each member's opt-in from git, and refuses on an
+// unreadable repository).
+#[tokio::test]
+async fn widen_to_umbrella_survives_a_sibling_repository_git_cannot_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let gamma = member(&base, "gamma", "gamma", &[("docs/g.md", PLAN)]);
+    let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
+    std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &beta, &gamma, &broken],
+        &[],
+        true,
+    );
+
+    // The fixture is broken in the way that matters: the umbrella call, which reads every member's
+    // opt-in, is refused.
+    let widened = find(&ctx, json!({"scope": "umbrella"})).await;
+    assert!(
+        widened.is_err(),
+        "precondition: git cannot read the sibling's repository: {widened:?}"
+    );
+
+    let v = find(&ctx, json!({}))
+        .await
+        .unwrap_or_else(|e| panic!("a project-scope call must survive the sibling: {e:#}"));
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["hints"]["widen_to_umbrella"]["members"], json!(4), "{v}");
 }
