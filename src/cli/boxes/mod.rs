@@ -1,0 +1,355 @@
+//! `codescout box [<key> [<verb> [args…]]]` — open a box.
+//!
+//! A box is a collection of `docs/trackers/` together with the verbs in
+//! `.codescout/scripts/<key>/` and the state in `.codescout/state/<key>/`. The root box is the
+//! repository itself: its index is `.codescout/harness.md` and its verbs sit directly in
+//! `.codescout/scripts/`.
+//!
+//! Opening lists the verbs from the file names and the first docstring line; it starts no Python.
+//!
+//! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
+//! hot-view`) or a refusal (a `NOT DONE — <reason>` line).
+
+pub mod names;
+pub mod open;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use chrono::{NaiveDate, Utc};
+use clap::Args;
+use serde_json::json;
+
+use crate::cli::hot_view::{not_shown, one_line, Outcome};
+use crate::librarian::current_project::lookup_git_root;
+use crate::util::self_exe::self_exe;
+
+pub use names::{plain_name, verbs, Verb};
+pub use open::ROOT_INDEX;
+
+#[derive(Debug, Args)]
+pub struct BoxArgs {
+    /// The box key (a collection key such as `frictions`). Without one, the root box opens.
+    pub key: Option<String>,
+    /// The verb to run in the box.
+    pub verb: Option<String>,
+    /// Arguments for the verb, passed as they are (hyphen values included).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub args: Vec<String>,
+    /// Project root override (defaults to cwd). The git root at or above it is used. A relative
+    /// path is taken from the current directory.
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// Emit one JSON object on stdout instead of text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
+fn not_done(json: bool, reason: &str) -> Outcome {
+    let stdout = if json {
+        format!("{}\n", json!({"done": false, "not_done": reason}))
+    } else {
+        format!("NOT DONE — {reason}\n")
+    };
+    Outcome { code: 2, stdout }
+}
+
+fn show(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) -> Result<Outcome> {
+    let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
+    let start = std::fs::canonicalize(&start)
+        .with_context(|| format!("cannot resolve {}", start.display()))?;
+    let root = lookup_git_root(&start)
+        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
+    match (args.key.as_deref(), args.verb.as_deref()) {
+        (None, None) => open::open_root(&root, exe, today, args.json),
+        (Some(key), None) => open::open_box(&root, key, today, args.json),
+        // `key` is filled before `verb`, so a verb always comes with a key.
+        (_, Some(_)) => Ok(not_done(args.json, "running a verb is not built yet")),
+    }
+}
+
+/// Decide the outcome of `args`, resolving `--project` against `cwd` and judging staleness against
+/// `today`. `exe` is the `codescout` binary the `py status` line asks (`Err` carries why there is
+/// none). It returns no error: whatever stops it becomes a `NOT SHOWN` outcome with code 2.
+pub fn evaluate(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) -> Outcome {
+    show(args, cwd, today, exe).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+}
+
+/// Evaluate with the current directory, today's date and this binary, print, and exit with the
+/// code when it is not `0`.
+pub async fn run(args: BoxArgs) -> Result<()> {
+    use std::io::Write;
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe = self_exe();
+    let exe_ref = exe.as_deref().map_err(|e| e.to_string());
+    let out = evaluate(
+        &args,
+        &cwd,
+        Utc::now().date_naive(),
+        exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
+    );
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(out.stdout.as_bytes());
+    let _ = stdout.flush();
+    if out.code != 0 {
+        std::process::exit(out.code);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
+    }
+
+    /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests.
+    struct Repo {
+        dir: tempfile::TempDir,
+    }
+
+    impl Repo {
+        fn new() -> Repo {
+            let repo = Repo {
+                dir: tempfile::tempdir().unwrap(),
+            };
+            std::fs::create_dir(repo.path().join(".git")).unwrap();
+            repo
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn write(&self, rel: &str, text: &str) {
+            let p = self.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+
+        fn ledger(&self, key: &str) {
+            self.write(
+                &format!("docs/trackers/ledgers/{key}/readme.md"),
+                "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+            );
+        }
+
+        fn entry(&self, key: &str, name: &str) {
+            self.write(
+                &format!("docs/trackers/ledgers/{key}/{name}.md"),
+                "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+            );
+        }
+
+        fn run(&self, key: Option<&str>, json: bool) -> Outcome {
+            let args = BoxArgs {
+                key: key.map(str::to_string),
+                verb: None,
+                args: Vec::new(),
+                project: Some(self.path().to_path_buf()),
+                json,
+            };
+            evaluate(&args, self.path(), today(), Err("no binary in a unit test"))
+        }
+    }
+
+    fn parse(out: &Outcome) -> Value {
+        serde_json::from_str(&out.stdout)
+            .unwrap_or_else(|e| panic!("stdout is JSON ({e}): {out:?}"))
+    }
+
+    #[test]
+    fn opening_a_box_lists_a_verb_and_forgets_it_when_deleted() {
+        let r = Repo::new();
+        r.ledger("l");
+        let readme_before =
+            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/l/readme.md")).unwrap();
+        r.write(
+            ".codescout/scripts/l/file.py",
+            "\"\"\"File one finding.\n\nMore.\"\"\"\nimport os\n",
+        );
+        let out = r.run(Some("l"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("The readme body."), "{out:?}");
+        assert!(
+            !out.stdout.contains("entry_kinds"),
+            "no frontmatter: {out:?}"
+        );
+        assert!(out.stdout.contains("hot view: l "), "{out:?}");
+        assert!(
+            out.stdout.contains("verbs:\n- file: File one finding.\n"),
+            "{out:?}"
+        );
+
+        std::fs::remove_file(r.path().join(".codescout/scripts/l/file.py")).unwrap();
+        let out = r.run(Some("l"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("verbs: none\n"), "{out:?}");
+        assert!(!out.stdout.contains("- file:"), "{out:?}");
+        let readme_after =
+            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/l/readme.md")).unwrap();
+        assert_eq!(readme_before, readme_after, "the readme was not edited");
+    }
+
+    #[test]
+    fn a_verb_without_a_docstring_has_an_empty_description() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/bare.py", "print('x')\n");
+        let out = r.run(Some("l"), false);
+        assert!(out.stdout.contains("verbs:\n- bare:\n"), "{out:?}");
+    }
+
+    #[test]
+    fn an_unknown_box_exits_2_not_shown() {
+        let r = Repo::new();
+        r.ledger("l");
+        let out = r.run(Some("nope"), false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+        assert!(out.stdout.contains("nope"), "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+    }
+
+    #[test]
+    fn a_key_with_a_slash_exits_2_not_shown() {
+        let r = Repo::new();
+        r.ledger("l");
+        let out = r.run(Some("l/../x"), false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+    }
+
+    #[test]
+    fn a_collection_with_verbs_has_no_collection_invalid_finding() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.entry("l", "one");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        r.write(".codescout/state/l/seen.json", "{}\n");
+        let hot = crate::cli::hot_view::evaluate(
+            &crate::cli::hot_view::HotViewArgs {
+                collection: "l".into(),
+                project: Some(r.path().to_path_buf()),
+                json: false,
+            },
+            r.path(),
+            today(),
+        );
+        assert_eq!(hot.code, 0, "{hot:?}");
+        assert!(!hot.stdout.contains("problems found"), "{hot:?}");
+        let out = r.run(Some("l"), false);
+        assert!(!out.stdout.contains("problems found"), "{out:?}");
+        assert!(out.stdout.contains("- [[one]]"), "{out:?}");
+    }
+
+    #[test]
+    fn the_root_names_a_script_folder_whose_box_is_gone() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/gone/x.py", "\"\"\"X.\"\"\"\n");
+        r.write(".codescout/state/lost/s.json", "{}\n");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        let out = r.run(None, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("gone"), "{out:?}");
+        assert!(out.stdout.contains(".codescout/scripts/gone"), "{out:?}");
+        assert!(out.stdout.contains(".codescout/state/lost"), "{out:?}");
+        assert!(
+            !out.stdout.contains("box missing: .codescout/scripts/l"),
+            "a live box is not named: {out:?}"
+        );
+    }
+
+    #[test]
+    fn the_root_prints_the_index_the_state_lines_and_the_collections() {
+        let r = Repo::new();
+        r.write(".codescout/harness.md", "# Harness\nIndex text.\n");
+        r.ledger("l");
+        r.entry("l", "one");
+        r.write(".codescout/scripts/top.py", "\"\"\"Top verb.\"\"\"\n");
+        r.write(".codescout/memories/a.md", "x");
+        r.write(".codescout/memories/research/b.md", "x");
+        r.write(".codescout/memories/a.anchors.toml", "x");
+        let out = r.run(None, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let t = &out.stdout;
+        assert!(t.starts_with("# Harness\nIndex text.\n"), "{out:?}");
+        for needle in [
+            "repository: ",
+            "branch: ",
+            "head: ",
+            "dirty paths: ",
+            "codescout: ",
+            "python environment: unknown (no binary in a unit test)\n",
+            "os: ",
+            "- l (ledger): 1 hot\n",
+            "root verbs:\n- top: Top verb.\n",
+            "memory topics: 2 (list them with memory(action=\"list\"))\n",
+        ] {
+            assert!(t.contains(needle), "missing {needle:?}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_index_is_one_line() {
+        let r = Repo::new();
+        let out = r.run(None, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("The root index .codescout/harness.md is missing.\n"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("root verbs: none\n"), "{out:?}");
+    }
+
+    #[test]
+    fn json_shapes() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        let root = parse(&r.run(None, true));
+        assert_eq!(root["shown"], true, "{root}");
+        assert_eq!(root["collections"][0]["key"], "l", "{root}");
+        let key = parse(&r.run(Some("l"), true));
+        assert_eq!(key["shown"], true, "{key}");
+        assert_eq!(key["verbs"][0]["name"], "file", "{key}");
+        assert_eq!(key["verbs"][0]["description"], "File.", "{key}");
+        assert_eq!(key["hot_view"]["shown"], true, "{key}");
+        let bad = r.run(Some("nope"), true);
+        assert_eq!(bad.code, 2, "{bad:?}");
+        let bad = parse(&bad);
+        assert_eq!(bad["shown"], false, "{bad}");
+        assert!(bad["not_shown"].as_str().unwrap().contains("nope"), "{bad}");
+    }
+
+    #[test]
+    fn running_a_verb_is_not_built_yet() {
+        let r = Repo::new();
+        r.ledger("l");
+        let args = BoxArgs {
+            key: Some("l".into()),
+            verb: Some("file".into()),
+            args: vec!["--x".into()],
+            project: Some(r.path().to_path_buf()),
+            json: false,
+        };
+        let out = evaluate(&args, r.path(), today(), Err("-"));
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout, "NOT DONE — running a verb is not built yet\n");
+    }
+
+    #[test]
+    fn the_python_line_says_unknown_when_the_binary_cannot_be_spawned() {
+        let r = Repo::new();
+        let line = open::python_line(Path::new("/nonexistent/codescout"), r.path());
+        assert!(line.starts_with("python environment: unknown ("), "{line}");
+    }
+}

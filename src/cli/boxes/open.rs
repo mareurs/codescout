@@ -1,0 +1,357 @@
+//! The two views of `codescout box`: the root box and the box of one collection.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::{anyhow, Result};
+use chrono::NaiveDate;
+use serde_json::{json, Value};
+
+use super::names::{folders, plain_name, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use crate::cli::hot_view::{self, HotViewArgs, Outcome};
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
+use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
+use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+
+/// The index of the root box, repo-relative.
+pub const ROOT_INDEX: &str = ".codescout/harness.md";
+const MEMORIES_DIR: &str = ".codescout/memories";
+
+fn lifecycle_word(l: Lifecycle) -> &'static str {
+    match l {
+        Lifecycle::Ledger => "ledger",
+        Lifecycle::Stream => "stream",
+        Lifecycle::Temp => "temp",
+    }
+}
+
+fn verb_json(v: &Verb) -> Value {
+    json!({"name": v.name, "description": v.description})
+}
+
+/// `<label>:` and one `- <name>: <description>` line per verb; `<label>: none` when there are
+/// none. An empty description leaves no trailing space.
+fn verb_lines(label: &str, list: &[Verb]) -> String {
+    if list.is_empty() {
+        return format!("{label}: none\n");
+    }
+    let mut out = format!("{label}:\n");
+    for v in list {
+        if v.description.is_empty() {
+            let _ = writeln!(out, "- {}:", v.name);
+        } else {
+            let _ = writeln!(out, "- {}: {}", v.name, v.description);
+        }
+    }
+    out
+}
+
+/// The body of the readme of the collection folder `dir` (repo-relative), frontmatter removed.
+fn readme_body(root: &Path, dir: &str) -> Result<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(dir))?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| is_folder_index(n))
+        .collect();
+    names.sort();
+    let name = names
+        .first()
+        .ok_or_else(|| anyhow!("{dir} has no readme"))?;
+    let text = std::fs::read_to_string(root.join(dir).join(name))?;
+    Ok(match frontmatter::parse(&text) {
+        Ok((_, body)) => body.trim().to_string(),
+        Err(_) => text.trim().to_string(),
+    })
+}
+
+/// Open the box of the collection `key`: the readme body, the hot view as `codescout hot-view`
+/// prints it, then the verbs. An error is a `NOT SHOWN` reason.
+pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
+    plain_name(key).map_err(|e| anyhow!(e))?;
+    let loaded = load_collection(root, key)?;
+    let readme = readme_body(root, &loaded.dir)?;
+    let hot = hot_view::evaluate(
+        &HotViewArgs {
+            collection: key.to_string(),
+            project: Some(root.to_path_buf()),
+            json,
+        },
+        root,
+        today,
+    );
+    if hot.code != 0 {
+        return Ok(hot);
+    }
+    let list = verbs(root, Some(key));
+    let stdout = if json {
+        let hot: Value = serde_json::from_str(&hot.stdout)?;
+        let value = json!({
+            "shown": true,
+            "key": key,
+            "readme": readme,
+            "hot_view": hot,
+            "verbs": list.iter().map(verb_json).collect::<Vec<_>>(),
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        if !readme.is_empty() {
+            text.push_str(&readme);
+            text.push_str("\n\n");
+        }
+        text.push_str(&hot.stdout);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+        text.push_str(&verb_lines("verbs", &list));
+        text
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
+/// What `git` says in `root`, one trimmed output, or `None` when it cannot say. `git` gets the
+/// environment of this process and nothing more.
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// What `codescout py status` says, as the text after `python environment: `. Asks `exe`, which
+/// is the `codescout` binary (a unit test passes a path that is not one). The status call builds
+/// no environment.
+fn python_status(exe: &Path, root: &Path) -> std::result::Result<String, String> {
+    let out = Command::new(exe)
+        .arg("py")
+        .arg("--project")
+        .arg(root)
+        .args(["status", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    if !out.status.success() {
+        return Err(match out.status.code() {
+            Some(c) => format!("`codescout py status` exited {c}"),
+            None => "`codescout py status` was stopped by a signal".to_string(),
+        });
+    }
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("`codescout py status` gave no JSON: {e}"))?;
+    let python = v["python"].as_str().unwrap_or("no interpreter");
+    let current = if v["current"].as_bool() == Some(true) {
+        "current"
+    } else {
+        "not current"
+    };
+    let installer = v["installer"].as_str().unwrap_or("unknown");
+    Ok(format!("{python}, {current}, installer {installer}"))
+}
+
+/// The `python environment:` line for the root box. It never fails: a spawn problem reads
+/// `python environment: unknown (<reason>)`.
+pub fn python_line(exe: &Path, root: &Path) -> String {
+    match python_status(exe, root) {
+        Ok(text) => format!("python environment: {text}"),
+        Err(reason) => format!(
+            "python environment: unknown ({})",
+            reason.replace('\n', " ")
+        ),
+    }
+}
+
+/// The count of `.md` topics below `.codescout/memories/`.
+fn memory_topics(root: &Path) -> usize {
+    fn walk(dir: &Path) -> usize {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        read.flatten()
+            .map(|e| {
+                let p = e.path();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => walk(&p),
+                    Ok(t) if t.is_file() && p.extension().is_some_and(|x| x == "md") => 1,
+                    _ => 0,
+                }
+            })
+            .sum()
+    }
+    walk(&root.join(MEMORIES_DIR))
+}
+
+/// One collection of the root listing.
+struct CollectionLine {
+    key: String,
+    lifecycle: &'static str,
+    /// The count of hot entries; `None` when the collection has no hot view (archived) or could
+    /// not be loaded.
+    hot: Option<usize>,
+    /// Why it could not be loaded.
+    problem: Option<String>,
+}
+
+/// Every live collection, by key. A folder with no readme is no collection and is left out.
+fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
+    let mut keys = BTreeSet::new();
+    for lc in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
+        for name in folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())) {
+            keys.insert(name);
+        }
+    }
+    let mut out = Vec::new();
+    for key in keys {
+        match load_collection(root, &key) {
+            Ok(loaded) => out.push(CollectionLine {
+                hot: build_hot_view(&loaded, today).ok().map(|v| v.hot),
+                lifecycle: lifecycle_word(loaded.lifecycle),
+                key,
+                problem: None,
+            }),
+            Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => {}
+            Err(e) => out.push(CollectionLine {
+                lifecycle: "unknown",
+                hot: None,
+                problem: Some(hot_view::one_line(&anyhow!(e))),
+                key,
+            }),
+        }
+    }
+    out
+}
+
+/// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
+/// as repo-relative paths, scripts first.
+fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
+    [SCRIPTS_DIR, STATE_DIR]
+        .iter()
+        .flat_map(|base| {
+            folders(root, base)
+                .into_iter()
+                .filter(|n| !live.contains(n.as_str()))
+                .map(move |n| format!("{base}/{n}"))
+        })
+        .collect()
+}
+
+/// Open the root box: the index, the state of the checkout, the collections, the root verbs, the
+/// memory topics and the folders whose box is gone. `exe` is the `codescout` binary asked for the
+/// Python environment (`Err` carries why there is none).
+pub fn open_root(
+    root: &Path,
+    exe: std::result::Result<&Path, &str>,
+    today: NaiveDate,
+    json: bool,
+) -> Result<Outcome> {
+    let index = std::fs::read_to_string(root.join(ROOT_INDEX)).ok();
+    let repository = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or("unknown".into());
+    let head = git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or("unknown".into());
+    let dirty = git(root, &["status", "--porcelain"]).map(|s| s.lines().count());
+    let python = match exe {
+        Ok(exe) => python_line(exe, root),
+        Err(reason) => format!("python environment: unknown ({reason})"),
+    };
+    let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+    let version = env!("CARGO_PKG_VERSION");
+    let cols = collections(root, today);
+    let live: BTreeSet<&str> = cols.iter().map(|c| c.key.as_str()).collect();
+    let root_verbs = verbs(root, None);
+    let topics = memory_topics(root);
+    let missing = missing_boxes(root, &live);
+
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "index": index,
+            "repository": repository,
+            "branch": branch,
+            "head": head,
+            "dirty_paths": dirty,
+            "version": version,
+            "python_environment": python.strip_prefix("python environment: ").unwrap_or(&python),
+            "os": os,
+            "collections": cols.iter().map(|c| json!({
+                "key": c.key,
+                "lifecycle": c.lifecycle,
+                "hot": c.hot,
+                "problem": c.problem,
+            })).collect::<Vec<_>>(),
+            "root_verbs": root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
+            "memory_topics": topics,
+            "missing_boxes": missing,
+        });
+        format!("{value}\n")
+    } else {
+        let mut t = String::new();
+        match &index {
+            Some(body) => {
+                t.push_str(body.trim_end());
+                t.push_str("\n\n");
+            }
+            None => {
+                let _ = writeln!(t, "The root index {ROOT_INDEX} is missing.\n");
+            }
+        }
+        let _ = writeln!(t, "repository: {repository}");
+        let _ = writeln!(t, "branch: {branch}");
+        let _ = writeln!(t, "head: {head}");
+        match dirty {
+            Some(n) => {
+                let _ = writeln!(t, "dirty paths: {n}");
+            }
+            None => t.push_str("dirty paths: unknown\n"),
+        }
+        let _ = writeln!(t, "codescout: {version}");
+        let _ = writeln!(t, "{python}");
+        let _ = writeln!(t, "os: {os}");
+        if cols.is_empty() {
+            t.push_str("collections: none\n");
+        } else {
+            t.push_str("collections:\n");
+            for c in &cols {
+                match (&c.problem, c.hot) {
+                    (Some(p), _) => {
+                        let _ = writeln!(t, "- {} (cannot be loaded): {p}", c.key);
+                    }
+                    (None, Some(h)) => {
+                        let _ = writeln!(t, "- {} ({}): {h} hot", c.key, c.lifecycle);
+                    }
+                    (None, None) => {
+                        let _ = writeln!(t, "- {} ({}): archived", c.key, c.lifecycle);
+                    }
+                }
+            }
+        }
+        t.push_str(&verb_lines("root verbs", &root_verbs));
+        let _ = writeln!(
+            t,
+            "memory topics: {topics} (list them with memory(action=\"list\"))"
+        );
+        for m in &missing {
+            let _ = writeln!(
+                t,
+                "box missing: {m} (no collection with that key has a readme)"
+            );
+        }
+        t
+    };
+    Ok(Outcome { code: 0, stdout })
+}
