@@ -5,9 +5,13 @@
 //! the working tree is never read, so a repository with no working tree (a bare clone) answers
 //! too. The file selection is [`scan_commit`]'s and nothing here writes a second one.
 
-use super::build::{key_space_from_commit, parse_document, ParsedDocument};
+use super::build::{
+    is_entry_frontmatter, key_space_from_commit, parse_document, rules_from_commit, ParsedDocument,
+};
 use super::scan::{entry_at, scan_commit, EntryAt};
 use crate::librarian::classify::CompiledRule;
+use crate::librarian::lifecycle::entry::parse_entry;
+use crate::librarian::lifecycle::log::LogItem;
 use crate::librarian::tools::LibrarianRecoverableError;
 
 /// The commit a past state is read at, and its time.
@@ -168,25 +172,43 @@ fn cutoff_by_prefix(
 }
 
 fn cutoff_by_time(head: git2::Commit, ms: i64) -> anyhow::Result<Cutoff> {
+    let found = first_parent_find(head, |commit, _| {
+        let time_ms = commit.time().seconds() * 1000;
+        (time_ms <= ms).then_some(Cutoff {
+            commit: commit.id(),
+            time_ms,
+        })
+    })?;
+    found.map_err(|oldest_ms| {
+        LibrarianRecoverableError::new(format!(
+            "no commit in the first-parent history of HEAD is at or before that time; the \
+             oldest is at {oldest_ms} ms since the epoch"
+        ))
+    })
+}
+
+/// Walk the first-parent line from `head` (position 0), giving `found` each commit and its
+/// position, until it gives a value: `Ok(value)`. When the line ends first (a root commit, or a
+/// shallow boundary, where libgit2 reports no parent), `Err` with the last commit's committer time
+/// in milliseconds. A parent git cannot read is a refusal.
+fn first_parent_find<T>(
+    head: git2::Commit<'_>,
+    mut found: impl FnMut(&git2::Commit<'_>, i64) -> Option<T>,
+) -> anyhow::Result<Result<T, i64>> {
     let mut current = head;
+    let mut pos = 0_i64;
     loop {
-        let time_ms = current.time().seconds() * 1000;
-        if time_ms <= ms {
-            return Ok(Cutoff {
-                commit: current.id(),
-                time_ms,
-            });
+        if let Some(value) = found(&current, pos) {
+            return Ok(Ok(value));
         }
         // The first parent is the chain a merge sits on; a shallow boundary has no parent here.
         if current.parent_count() == 0 {
-            return Err(LibrarianRecoverableError::new(format!(
-                "no commit in the first-parent history of HEAD is at or before that time; the \
-                 oldest is at {time_ms} ms since the epoch"
-            )));
+            return Ok(Err(current.time().seconds() * 1000));
         }
         current = current
             .parent(0)
             .map_err(|e| git_refusal("walk the history of HEAD", &e))?;
+        pos += 1;
     }
 }
 
@@ -215,25 +237,102 @@ pub fn document_at(
     rel_path: &str,
     rules: &[CompiledRule],
 ) -> anyhow::Result<AtCommit> {
+    Ok(
+        match text_at(repo, cutoff, rel_path, "read the document")? {
+            TextAt::Absent => AtCommit::Absent,
+            TextAt::NotADocument(why) => AtCommit::NotADocument(why),
+            TextAt::Text(text) => {
+                AtCommit::Document(Box::new(parse_document(rel_path, &text, rules)))
+            }
+        },
+    )
+}
+
+/// What [`text_at`] finds at a path: the text of a document, or why there is none.
+enum TextAt {
+    Text(String),
+    Absent,
+    NotADocument(&'static str),
+}
+
+/// The text `rel_path` holds at the cutoff commit, selected as [`document_at`] documents. A git
+/// failure is a refusal that says the read failed to `what`, with git2's class and code only.
+fn text_at(
+    repo: &git2::Repository,
+    cutoff: &Cutoff,
+    rel_path: &str,
+    what: &str,
+) -> anyhow::Result<TextAt> {
     if !rel_path.ends_with(".md") || rel_path.split('/').any(str::is_empty) {
-        return Ok(AtCommit::Absent);
+        return Ok(TextAt::Absent);
     }
-    let read = || -> anyhow::Result<AtCommit> {
+    let read = || -> anyhow::Result<TextAt> {
         let commit = cutoff_commit(repo, cutoff)?;
         let space = key_space_from_commit(repo, &commit)?;
         Ok(match entry_at(repo, &commit, rel_path)? {
-            EntryAt::Absent => AtCommit::Absent,
-            EntryAt::NotBlob => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
+            EntryAt::Absent => TextAt::Absent,
+            EntryAt::NotBlob => TextAt::NotADocument(NOT_A_REGULAR_FILE),
             // The scan checks the key space before it looks at the entry's mode or bytes.
-            _ if space.is_outside(rel_path) => AtCommit::NotADocument(OUTSIDE_KEY_SPACE),
-            EntryAt::Symlink => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
-            EntryAt::NotUtf8 => AtCommit::NotADocument(NOT_UTF8),
-            EntryAt::Text(text) => {
-                AtCommit::Document(Box::new(parse_document(rel_path, &text, rules)))
-            }
+            _ if space.is_outside(rel_path) => TextAt::NotADocument(OUTSIDE_KEY_SPACE),
+            EntryAt::Symlink => TextAt::NotADocument(NOT_A_REGULAR_FILE),
+            EntryAt::NotUtf8 => TextAt::NotADocument(NOT_UTF8),
+            EntryAt::Text(text) => TextAt::Text(text),
         })
     };
-    read().map_err(|e| no_git_message("read the document", e))
+    read().map_err(|e| no_git_message(what, e))
+}
+
+/// The `log` of the entry document at `rel_path` in the cutoff commit, oldest first, as
+/// `lifecycle::entry::parse_entry` reads it (E4b2-R6, the entry carries its own status history).
+/// The file is selected as [`document_at`] selects it. `None` when there is no entry log there: no
+/// document (absent, or not a document, as [`document_at`] tells apart), a document that is no
+/// entry document or whose entry frontmatter does not parse (the build's `EntryDoc` rule), or an
+/// entry with no `log` items. A git failure is a refusal as for [`document_at`].
+pub fn entry_log_at(
+    repo: &git2::Repository,
+    cutoff: &Cutoff,
+    rel_path: &str,
+) -> anyhow::Result<Option<Vec<LogItem>>> {
+    let TextAt::Text(text) = text_at(repo, cutoff, rel_path, "read the entry log")? else {
+        return Ok(None);
+    };
+    let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
+        return Ok(None);
+    };
+    if !is_entry_frontmatter(&fm) {
+        return Ok(None);
+    }
+    Ok(parse_entry(&fm)
+        .ok()
+        .map(|meta| meta.log)
+        .filter(|log| !log.is_empty()))
+}
+
+/// The rules of the cutoff commit, as the build reads them ([`rules_from_commit`]), with git's own
+/// text taken out of a failure.
+pub fn rules_at(repo: &git2::Repository, cutoff: &Cutoff) -> anyhow::Result<Vec<CompiledRule>> {
+    let read = || -> anyhow::Result<Vec<CompiledRule>> {
+        let commit = cutoff_commit(repo, cutoff)?;
+        rules_from_commit(repo, &commit)
+    };
+    read().map_err(|e| no_git_message("read the rules of the cutoff commit", e))
+}
+
+/// The repository of the checkout at `root`, or a refusal with git2's class and code only.
+pub fn open_checkout(root: &std::path::Path) -> anyhow::Result<git2::Repository> {
+    git2::Repository::open(root).map_err(|e| git_refusal("open this checkout's repository", &e))
+}
+
+/// How many first-parent steps the cutoff commit is from `HEAD` (0 is `HEAD`): its `walk_pos` in
+/// the history the derived index walks from `HEAD` (`history::walk`). `None` when the commit is
+/// not on that line (a commit of a merged side branch), the walk having reached the root or the
+/// shallow boundary.
+pub fn cutoff_position(repo: &git2::Repository, cutoff: &Cutoff) -> anyhow::Result<Option<i64>> {
+    let head = head_commit(repo)?;
+    Ok(first_parent_find(head, |commit, pos| {
+        (commit.id() == cutoff.commit).then_some(pos)
+    })?
+    .ok())
 }
 
 /// `err` with git's own text taken out: when a git2 error is anywhere in its chain, a recoverable
@@ -1008,5 +1107,144 @@ mod tests {
         let bare = git2::Repository::open(&bare_path).unwrap();
         assert!(bare.is_bare(), "precondition: a bare repository");
         assert_eq!(read(&bare), expected);
+    }
+    /// An entry document with a two-item log, as `parse_entry` reads it.
+    const ENTRY_WITH_LOG: &str = "---\nentry_kind: finding\ntitle: E\nstatus: fixed\n\
+        status_since: 2026-11-02\ncreated: 2026-11-01\nlog:\n- 2026-11-01 open created alice\n\
+        - 2026-11-02 open -> fixed bob\n---\n# E\n";
+
+    // mutation: read the log of a document that is no entry document, give an empty log as
+    // `Some`, read the target of a symlink, refuse an absent path, or lose or reorder an item.
+    #[test]
+    fn entry_log_at_reads_the_log_of_an_entry_document_and_of_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let no_log = "---\nentry_kind: finding\ntitle: E\nstatus: open\nstatus_since: 2026-11-01\n\
+                      created: 2026-11-01\n---\n# E\n";
+        let unparsed = "---\nentry_kind: finding\ntitle: E\nstatus: open\nlog:\n\
+                        - 2026-11-01 open created alice\n---\n# E\n";
+        let not_an_entry =
+            "---\ntitle: P\nstatus: active\nlog:\n- 2026-11-01 open created alice\n---\n# P\n";
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/e.md", FILE, ENTRY_WITH_LOG.as_bytes()),
+                ("docs/no-log.md", FILE, no_log.as_bytes()),
+                ("docs/unparsed.md", FILE, unparsed.as_bytes()),
+                ("docs/plain.md", FILE, not_an_entry.as_bytes()),
+                ("docs/link.md", LINK, b"e.md"),
+                ("docs/e.txt", FILE, ENTRY_WITH_LOG.as_bytes()),
+            ],
+        );
+        let cutoff = cutoff_of(head_id(&repo));
+
+        let log = entry_log_at(&repo, &cutoff, "docs/e.md")
+            .unwrap()
+            .expect("the entry's log");
+        let lines: Vec<String> = log.iter().map(|i| i.render().unwrap()).collect();
+        assert_eq!(
+            lines,
+            [
+                "2026-11-01 open created alice",
+                "2026-11-02 open -> fixed bob"
+            ]
+        );
+        for none in [
+            "docs/no-log.md",
+            "docs/unparsed.md",
+            "docs/plain.md",
+            "docs/link.md",
+            "docs/e.txt",
+            "docs/absent.md",
+        ] {
+            assert_eq!(
+                entry_log_at(&repo, &cutoff, none).unwrap(),
+                None,
+                "{none} has no entry log"
+            );
+        }
+        // The selection is `document_at`'s: the symlink is no document there either.
+        assert_eq!(
+            document_at(&repo, &cutoff, "docs/link.md", &[]).unwrap(),
+            AtCommit::NotADocument(NOT_A_REGULAR_FILE)
+        );
+    }
+
+    // mutation: pass git's message on (it names the object database's directory), or read a
+    // blob that is gone as no log.
+    #[test]
+    fn entry_log_at_refuses_a_missing_blob_with_git_class_and_code_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[("docs/e.md", FILE, ENTRY_WITH_LOG.as_bytes())],
+        );
+        let head = head_id(&repo);
+        let blob = repo
+            .find_commit(head)
+            .unwrap()
+            .tree()
+            .unwrap()
+            .get_path(std::path::Path::new("docs/e.md"))
+            .unwrap()
+            .id();
+        crate::librarian::derived::testkit::delete_loose_object(&repo, blob);
+        let repo = git2::Repository::open(dir.path()).unwrap();
+
+        let msg = refusal(entry_log_at(&repo, &cutoff_of(head), "docs/e.md").unwrap_err());
+        assert!(msg.contains("git cannot read the entry log"), "{msg}");
+        assert!(msg.contains("git2 error class"), "{msg}");
+        assert!(!msg.contains(dir.path().to_str().unwrap()), "{msg}");
+    }
+
+    // mutation: count from the root, start at 1, follow the second parent of a merge, or give a
+    // side-branch commit a position; or disagree with the `walk_pos` the history walk stores.
+    #[test]
+    fn cutoff_position_is_the_first_parent_step_count_the_history_walk_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c1, c2, c3]) = straight_history(dir.path());
+        let side = commit_files_at(
+            &repo,
+            &[("a.md", b"# Side\n")],
+            &[&repo.find_commit(c2).unwrap()],
+            "side",
+            &sig_at(T0 + 250),
+            &sig_at(T0 + 250),
+        );
+        let merge = commit_files_at(
+            &repo,
+            &[("a.md", b"# Merge\n")],
+            &[
+                &repo.find_commit(c3).unwrap(),
+                &repo.find_commit(side).unwrap(),
+            ],
+            "merge",
+            &sig_at(T0 + 300),
+            &sig_at(T0 + 300),
+        );
+        move_head(&repo, merge);
+        let position = |oid| cutoff_position(&repo, &cutoff_of(oid)).unwrap();
+
+        assert_eq!(
+            [position(merge), position(c3), position(c2), position(c1)],
+            [Some(0), Some(1), Some(2), Some(3)]
+        );
+        assert_eq!(position(side), None, "a side-branch commit is off the line");
+
+        // The history the index stores for `a.md` gives the same positions.
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input =
+            BuildInput::from_commit(&repo, &commit, std::path::Path::new("/fixture")).unwrap();
+        let mut conn = crate::librarian::derived::schema::open_in_memory().unwrap();
+        build_full(&mut conn, &input).unwrap();
+        let stored: Vec<(i64, String)> = query::history_of(&conn, "a.md")
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.walk_pos, r.commit_sha))
+            .collect();
+        let expected: Vec<(i64, String)> = [merge, c3, c2, c1]
+            .iter()
+            .map(|oid| (position(*oid).unwrap(), oid.to_string()))
+            .collect();
+        assert_eq!(stored, expected);
     }
 }

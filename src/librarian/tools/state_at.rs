@@ -3,8 +3,17 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::ToolContext;
+use super::derived_read::{with_subject, Read};
+use super::doc_ref::{OldIds, ReadTarget};
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::{artifact, events};
+use crate::librarian::derived::at_commit::{self, AtCommit, Cutoff, CutoffSpec};
+use crate::librarian::derived::build::{ParsedDocument, NAME_COMMITTED};
+use crate::librarian::derived::query::{self, HistoryRow};
+use crate::librarian::derived::reader::Fresh;
+use crate::librarian::freshness::{self, Freshness, FreshnessInputs};
+use crate::librarian::identity::grammar::{parse_target, Reference};
+use crate::librarian::lifecycle::log::LogItem;
 
 /// Intermediate result of replaying events for a single artifact up to a cutoff.
 /// Returned by [`replay_state_at`] and consumed by both `artifact_state_at`
@@ -176,13 +185,34 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         _ => {}
     }
 
+    // E4b2-R3: over the checkout's derived index the state is read from the document's blob at the
+    // cutoff commit (E4b2-R6 to R8); otherwise the old catalog's events are replayed, by the id as
+    // given or as `with_subject` resolved it.
+    let (given, commit, timestamp) = (a.artifact_id.clone(), a.commit.clone(), a.timestamp);
+    let read = with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
+        let spec = match (commit.as_deref(), timestamp) {
+            (Some(prefix), _) => CutoffSpec::Commit(prefix),
+            (None, Some(ms)) => CutoffSpec::TimestampMs(ms),
+            (None, None) => anyhow::bail!("state_at reached the derived read with no cutoff"),
+        };
+        derived_state_at(fresh, target, ids, &given, spec)
+    })
+    .await?;
+    match read {
+        Read::Derived { value, .. } => Ok(value),
+        Read::OldCatalog(id) => old_state_at(ctx, &a, &id),
+    }
+}
+
+/// The state of the old catalog's artifact `id` at the cutoff `a` names: its events replayed
+/// ([`replay_state_at`]).
+fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
     let cutoff_ts = resolve_cutoff_ts(ctx, a.commit.as_deref(), a.timestamp)?;
 
     let (state, freshness_now, refusal) = {
         use rusqlite::{params, OptionalExtension};
         let cat = ctx.catalog.lock();
-        let art = artifact::get(&cat, &a.artifact_id)?
-            .ok_or_else(|| anyhow!("artifact not found: {}", a.artifact_id))?;
+        let art = artifact::get(&cat, id)?.ok_or_else(|| anyhow!("artifact not found: {}", id))?;
         let state = replay_state_at(&cat, &art, cutoff_ts)?;
 
         let latest_any: Option<String> = cat
@@ -247,6 +277,343 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
     Ok(out)
 }
+
+/// The note `status_at_as_of` carries when an entry's log decided it (E4b2-R6).
+const LOG_STATUS_NOTE: &str = "the status is the entry's log at the cutoff's UTC date: log dates \
+    are days, so every item dated that day counts, also one written after the cutoff commit";
+/// `freshness_note` when the history is bounded (E4b2-R8).
+const BOUNDED_NOTE: &str = "history is bounded";
+/// `freshness_note` when no history row of the document is at or before the cutoff (E4b2-R8).
+const NO_ROW_NOTE: &str = "no history row at or before the cutoff";
+
+/// The state of `target` at the cutoff `spec` names, over the open derived index `fresh` and the
+/// checkout's repository (E4b2-R6 to R8): the document's blob at the cutoff commit, parsed, with
+/// `freshness_now` from the current index. `given` is the id as the caller wrote it, the name a
+/// refusal gives the document (never its path).
+fn derived_state_at(
+    fresh: &Fresh,
+    target: &ReadTarget,
+    ids: &OldIds,
+    given: &str,
+    spec: CutoffSpec<'_>,
+) -> Result<Value> {
+    let repo = at_commit::open_checkout(&fresh.root)?;
+    let cutoff = at_commit::resolve_cutoff(&repo, spec)?;
+    let rel_path = target.rel_path.as_str();
+    let short = &cutoff.commit.to_string()[..7];
+    let row = query::document_at(&fresh.conn, rel_path)?
+        .ok_or_else(|| anyhow!("the derived index of this checkout lost a document it resolved"))?;
+
+    let rules = at_commit::rules_at(&repo, &cutoff)?;
+    let parsed = match at_commit::document_at(&repo, &cutoff, rel_path, &rules)? {
+        AtCommit::Document(parsed) => parsed,
+        AtCommit::Absent if row.uncommitted && !committed_at_head(&repo, rel_path, &rules)? => {
+            return Err(LibrarianRecoverableError::with_hint(
+                format!(
+                    "{given} is not committed at commit {short}: the document exists only in the \
+                     working tree"
+                ),
+                "commit the document, then pass that commit or a later one; doc(action=\"get\") \
+                 reads the working tree's version now",
+            ));
+        }
+        AtCommit::Absent => {
+            return Err(LibrarianRecoverableError::with_hint(
+                format!(
+                    "{given} has no file at its path in commit {short}: the document may have \
+                     been renamed, or added after that commit (a rename is not followed)"
+                ),
+                "pass a later commit or timestamp, or find the document's earlier key with \
+                 doc(action=\"find\")",
+            ));
+        }
+        AtCommit::NotADocument(why) => {
+            return Err(LibrarianRecoverableError::new(format!(
+                "{given} is no document at commit {short}: its path holds a file that is {why}"
+            )));
+        }
+    };
+    let entry_log = at_commit::entry_log_at(&repo, &cutoff, rel_path)?;
+
+    let bounded = query::history_is_bounded(&fresh.conn)?;
+    let rows = query::history_of(&fresh.conn, rel_path)?;
+    let cutoff_pos = if bounded {
+        None
+    } else {
+        at_commit::cutoff_position(&repo, &cutoff)?
+    };
+    let history = history_at(&rows, bounded, cutoff_pos, &cutoff);
+
+    let (name, name_source) = query::checkout_name(&fresh.conn)?;
+    let keys = |form: &str| -> Option<String> {
+        let Reference::File { repo, key } = parse_target(form) else {
+            return None;
+        };
+        if repo.is_some_and(|q| name_source != NAME_COMMITTED || q.as_str() != name) {
+            return None;
+        }
+        match query::documents_with_key(&fresh.conn, key.as_str()) {
+            Ok(paths) => match paths.as_slice() {
+                [rel_path] => Some(rel_path.clone()),
+                _ => None,
+            },
+            Err(e) => {
+                tracing::warn!("state_at: the key {key} of a supersedes citation: {e}");
+                None
+            }
+        }
+    };
+    let derived = state_from_parsed(&parsed, entry_log.as_deref(), &cutoff, &history, ids, &keys);
+    let state = &derived.state;
+
+    let freshness_now = freshness_now(fresh, rel_path, &row)?;
+    let mut out = json!({
+        "as_of": cutoff.time_ms,
+        "as_of_commit": cutoff.commit.to_string(),
+        "key": row.key,
+        "status_at_as_of": state.status,
+        "frontmatter": Value::Object(state.frontmatter.clone()),
+        "freshness_at_as_of": state.freshness_at_as_of,
+        "freshness_now": freshness_now,
+        "freshness_changed": state.freshness_at_as_of != freshness_now,
+        "latest_event_at_as_of": state.latest_event_summary,
+        "supersession_chain": state.supersession_chain,
+        "supersession_keys": derived.supersession_keys,
+    });
+    if let Some(note) = derived.freshness_note {
+        out["freshness_note"] = json!(note);
+    }
+    if let Some(note) = derived.status_note {
+        out["status_note"] = json!(note);
+    }
+    Ok(out)
+}
+
+/// Whether `HEAD`'s tree holds a document at `rel_path`: a document absent at the cutoff that
+/// `HEAD` lacks too exists in the working tree only.
+fn committed_at_head(
+    repo: &git2::Repository,
+    rel_path: &str,
+    rules: &[crate::librarian::classify::CompiledRule],
+) -> Result<bool> {
+    // `i64::MAX` names the newest first-parent commit: `HEAD` itself.
+    let head = at_commit::resolve_cutoff(repo, CutoffSpec::TimestampMs(i64::MAX))?;
+    Ok(!matches!(
+        at_commit::document_at(repo, &head, rel_path, rules)?,
+        AtCommit::Absent
+    ))
+}
+
+/// The document's freshness now, as `get` computes it on the derived path (E4b2-R5): the file's
+/// mtime and the current index's event sections, and `Superseded` when its status now is
+/// `superseded`.
+fn freshness_now(fresh: &Fresh, rel_path: &str, row: &query::DocumentRow) -> Result<Freshness> {
+    if row.status == "superseded" {
+        return Ok(Freshness::Superseded);
+    }
+    let latest = query::events_of(&fresh.conn, rel_path, None, None, None, 1)?;
+    let reviewed = query::events_of(
+        &fresh.conn,
+        rel_path,
+        Some(&["reviewed".to_owned()]),
+        None,
+        None,
+        1,
+    )?;
+    let file_mtime = std::fs::metadata(fresh.root.join(rel_path))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    Ok(freshness::compute(FreshnessInputs {
+        latest_event_kind: latest.first().map(|e| e.kind.as_str()),
+        latest_reviewed_at: reviewed.first().map(|e| e.created_at_ms),
+        file_updated_at: file_mtime,
+        topo_distance_from_head: None,
+        freshness_horizon: freshness::FRESHNESS_HORIZON_DEFAULT,
+    }))
+}
+
+/// What the history cache says about a document at a cutoff (E4b2-R8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryAt {
+    /// The newest row at or before the cutoff: its committer time, in milliseconds.
+    Row { file_updated_at_ms: i64 },
+    /// The history is bounded (`history_meta.shallow = 1`): no row is read.
+    Bounded,
+    /// No row of the document is at or before the cutoff.
+    NoRow,
+}
+
+/// The history row a past freshness reads (E4b2-R8). `rows` are the document's `doc_history`
+/// rows, whose `walk_pos` counts first-parent steps from `HEAD` (0; larger is older).
+/// `cutoff_pos` is the cutoff commit's position on that line ([`at_commit::cutoff_position`]):
+/// with one, the rows at or before the cutoff are those with `walk_pos >= cutoff_pos`; with none (a
+/// side-branch commit) those with `committed_at_s * 1000 <= cutoff.time_ms`. The newest of them,
+/// the smallest `walk_pos`, gives `file_updated_at`. A bounded history reads no row.
+pub(crate) fn history_at(
+    rows: &[HistoryRow],
+    bounded: bool,
+    cutoff_pos: Option<i64>,
+    cutoff: &Cutoff,
+) -> HistoryAt {
+    if bounded {
+        return HistoryAt::Bounded;
+    }
+    let at_or_before = |r: &&HistoryRow| match cutoff_pos {
+        Some(pos) => r.walk_pos >= pos,
+        None => r.committed_at_s.saturating_mul(1000) <= cutoff.time_ms,
+    };
+    match rows.iter().filter(at_or_before).min_by_key(|r| r.walk_pos) {
+        Some(r) => HistoryAt::Row {
+            file_updated_at_ms: r.committed_at_s.saturating_mul(1000),
+        },
+        None => HistoryAt::NoRow,
+    }
+}
+
+/// A past state read from a document's text ([`state_from_parsed`]): the shape the old replay
+/// gives, and what only the text can say.
+pub(crate) struct DerivedState {
+    pub(crate) state: ReplayedState,
+    /// The keys of the document's `supersedes` citations, as written (`key` or `repo/key`), in
+    /// citation order, each once; a key the index does not resolve is here and not in the chain.
+    pub(crate) supersession_keys: Vec<String>,
+    /// Why `freshness_at_as_of` is `unknown` when the history decided it.
+    pub(crate) freshness_note: Option<&'static str>,
+    /// Set when an entry's log decided the status.
+    pub(crate) status_note: Option<&'static str>,
+}
+
+/// The state of a document at `cutoff`, from its text at the cutoff commit (E4b2-R6): `parsed`,
+/// and `entry_log`, the log of an entry document ([`at_commit::entry_log_at`]). No catalog event is
+/// replayed. `history` is [`history_at`]'s; `keys` gives the path of the document a supersedes
+/// citation's key names (`None`: unresolved), whose old id `old_ids` gives.
+///
+/// - The status is that of the newest `log` item dated on or before the cutoff's UTC date (a
+///   later item of one date wins), else the frontmatter status in the commit.
+/// - `frontmatter` holds the keys `catalog::artifact::build_frontmatter_map` gives an artifact
+///   row, from the parsed metadata, with `status` the status at the cutoff.
+/// - The latest event and the freshness inputs are the event sections created at or before
+///   `cutoff.time_ms`; the newest is the latest by `created_at_ms`, then lower in the file.
+/// - Freshness is `superseded` when the status at the cutoff is; else `unknown` with a note when
+///   the history gives no row; else `freshness::compute` with that row's time.
+pub(crate) fn state_from_parsed(
+    parsed: &ParsedDocument,
+    entry_log: Option<&[LogItem]>,
+    cutoff: &Cutoff,
+    history: &HistoryAt,
+    old_ids: &OldIds,
+    keys: &dyn Fn(&str) -> Option<String>,
+) -> DerivedState {
+    let meta = &parsed.metadata;
+    let cutoff_date =
+        chrono::DateTime::from_timestamp_millis(cutoff.time_ms).map(|t| t.date_naive());
+    let from_log = entry_log.zip(cutoff_date).and_then(|(log, date)| {
+        log.iter()
+            .enumerate()
+            .filter(|(_, item)| item.date <= date)
+            .max_by_key(|(i, item)| (item.date, *i))
+            .map(|(_, item)| item.status_after().to_owned())
+    });
+    let status_note = from_log.as_ref().map(|_| LOG_STATUS_NOTE);
+    let status = from_log.unwrap_or_else(|| meta.status.clone());
+
+    let mut frontmatter = Map::new();
+    frontmatter.insert("status".into(), Value::String(status.clone()));
+    if let Some(t) = &meta.title {
+        frontmatter.insert("title".into(), Value::String(t.clone()));
+    }
+    frontmatter.insert("kind".into(), Value::String(meta.kind.clone()));
+    frontmatter.insert("tags".into(), json!(meta.tags));
+    frontmatter.insert("owners".into(), json!(meta.owners));
+    if let Some(t) = &meta.topic {
+        frontmatter.insert("topic".into(), Value::String(t.clone()));
+    }
+    if let Some(t) = &meta.time_scope {
+        frontmatter.insert("time_scope".into(), Value::String(t.clone()));
+    }
+
+    let events: Vec<_> = parsed
+        .events
+        .iter()
+        .filter(|e| e.created_at_ms <= cutoff.time_ms)
+        .collect();
+    let latest = events
+        .iter()
+        .max_by_key(|e| (e.created_at_ms, e.heading_line))
+        .copied();
+    let latest_reviewed_at = events
+        .iter()
+        .filter(|e| e.kind == "reviewed")
+        .map(|e| e.created_at_ms)
+        .max();
+    let latest_event_summary = latest.map(|e| {
+        json!({
+            "id": e.event_id,
+            "kind": e.kind,
+            "created_at": e.created_at_ms,
+            "head_commit": e.head_commit,
+        })
+    });
+
+    let (freshness_at_as_of, freshness_note) = if status == "superseded" {
+        (Freshness::Superseded, None)
+    } else {
+        match history {
+            HistoryAt::Bounded => (Freshness::Unknown, Some(BOUNDED_NOTE)),
+            HistoryAt::NoRow => (Freshness::Unknown, Some(NO_ROW_NOTE)),
+            HistoryAt::Row { file_updated_at_ms } => (
+                freshness::compute(FreshnessInputs {
+                    latest_event_kind: latest.map(|e| e.kind.as_str()),
+                    latest_reviewed_at,
+                    file_updated_at: *file_updated_at_ms,
+                    topo_distance_from_head: None,
+                    freshness_horizon: freshness::FRESHNESS_HORIZON_DEFAULT,
+                }),
+                None,
+            ),
+        }
+    };
+
+    let mut supersession_keys: Vec<String> = Vec::new();
+    for citation in &parsed.citations {
+        let Reference::File { repo, key } = &citation.reference else {
+            continue;
+        };
+        if parsed.relation_rels.get(&citation.line).map(String::as_str) != Some(SUPERSEDES) {
+            continue;
+        }
+        let form = match repo {
+            Some(repo) => format!("{}/{}", repo.as_str(), key.as_str()),
+            None => key.as_str().to_owned(),
+        };
+        if !supersession_keys.contains(&form) {
+            supersession_keys.push(form);
+        }
+    }
+    let supersession_chain = supersession_keys
+        .iter()
+        .filter_map(|form| keys(form))
+        .map(|rel_path| old_ids.id_for(&rel_path))
+        .collect();
+
+    DerivedState {
+        state: ReplayedState {
+            status: Value::String(status),
+            frontmatter,
+            freshness_at_as_of,
+            latest_event_summary,
+            supersession_chain,
+        },
+        supersession_keys,
+        freshness_note,
+        status_note,
+    }
+}
+
+/// The canonical rel of a `**Supersedes:**` relation paragraph (`lifecycle::relations`).
+const SUPERSEDES: &str = "supersedes";
 
 #[cfg(test)]
 mod tests {
@@ -465,5 +832,881 @@ mod tests {
             result["status_at_as_of"], "done",
             "at commit abc (authored_at=15) status should be done, not archived"
         );
+    }
+}
+
+/// `doc(state_at)` over the checkout's derived index (E4b-2 Task 6): the state is the document's
+/// blob at the cutoff commit, parsed; the old catalog's events are not replayed.
+///
+/// Every test writes its own history into a temp project that is its own opted-in git
+/// repository, so a derived read never touches the developer's checkout.
+#[cfg(test)]
+mod derived_tests {
+    use super::*;
+    use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+    use crate::librarian::catalog::events::TestEventRowBuilder;
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::derived::build::parse_document;
+    use crate::librarian::derived::guard::IGNORE_LINE;
+    use crate::librarian::derived::testkit::git;
+    use crate::librarian::tools::artifact::Artifact;
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    use crate::librarian::tools::{TestToolContextBuilder, Tool};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// A committer time of the fixtures, in seconds: 2023-11-14 22:13:20 UTC.
+    const T0: i64 = 1_700_000_000;
+    const NOTES: &str = "docs/notes.md";
+
+    fn sig_at(seconds: i64) -> git2::Signature<'static> {
+        git2::Signature::new("T", "t@example.invalid", &git2::Time::new(seconds, 0)).unwrap()
+    }
+
+    /// What one path of a fixture commit holds.
+    enum Blob<'a> {
+        Text(&'a str),
+        Bytes(&'a [u8]),
+        /// A symlink to this target.
+        Link(&'a str),
+    }
+
+    /// An opted-in checkout whose history a test writes commit by commit, through the index, so
+    /// the working tree and the index stay at what was last committed.
+    struct History {
+        tmp: TempDir,
+        root: PathBuf,
+        repo: git2::Repository,
+    }
+
+    impl History {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+            std::fs::create_dir_all(&root).unwrap();
+            git(&root, &["init", "--quiet"]);
+            git(&root, &["config", "core.autocrlf", "false"]);
+            git(&root, &["config", "core.excludesFile", "/dev/null"]);
+            std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
+            let repo = git2::Repository::open(&root).unwrap();
+            History { tmp, root, repo }
+        }
+
+        /// Commit `files` (text) on top of `HEAD`, committed and authored at `at_s`; `HEAD` moves.
+        fn commit(&self, at_s: i64, files: &[(&str, &str)]) -> git2::Oid {
+            let blobs: Vec<(&str, Blob)> = files.iter().map(|(p, t)| (*p, Blob::Text(t))).collect();
+            let parents: Vec<git2::Oid> = self.head().into_iter().collect();
+            self.commit_on(at_s, at_s, &blobs, &parents, true)
+        }
+
+        fn head(&self) -> Option<git2::Oid> {
+            self.repo.head().ok().and_then(|h| h.target())
+        }
+
+        /// Write `files` to the working tree and the index (the `.gitignore` that opts in too) and
+        /// commit them on `parents`, committed at `at_s` and authored at `authored_s`. `HEAD`'s
+        /// branch moves to the commit when `move_head` is set.
+        fn commit_on(
+            &self,
+            at_s: i64,
+            authored_s: i64,
+            files: &[(&str, Blob)],
+            parents: &[git2::Oid],
+            move_head: bool,
+        ) -> git2::Oid {
+            let mut index = self.repo.index().unwrap();
+            for (rel, blob) in files {
+                let path = self.root.join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                if std::fs::symlink_metadata(&path).is_ok() {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                match blob {
+                    Blob::Text(text) => std::fs::write(&path, text).unwrap(),
+                    Blob::Bytes(bytes) => std::fs::write(&path, bytes).unwrap(),
+                    Blob::Link(target) => std::os::unix::fs::symlink(target, &path).unwrap(),
+                }
+                index.add_path(Path::new(rel)).unwrap();
+            }
+            index.add_path(Path::new(".gitignore")).unwrap();
+            index.write().unwrap();
+            let tree = self.repo.find_tree(index.write_tree().unwrap()).unwrap();
+            let parents: Vec<git2::Commit> = parents
+                .iter()
+                .map(|p| self.repo.find_commit(*p).unwrap())
+                .collect();
+            let parents: Vec<&git2::Commit> = parents.iter().collect();
+            let oid = self
+                .repo
+                .commit(
+                    None,
+                    &sig_at(authored_s),
+                    &sig_at(at_s),
+                    "fixture",
+                    &tree,
+                    &parents,
+                )
+                .unwrap();
+            if move_head {
+                let branch = self
+                    .repo
+                    .find_reference("HEAD")
+                    .unwrap()
+                    .symbolic_target()
+                    .unwrap()
+                    .to_owned();
+                self.repo.reference(&branch, oid, true, "fixture").unwrap();
+            }
+            oid
+        }
+
+        /// A context that reads this checkout's derived index, its old catalog holding no row.
+        fn ctx(&self) -> ToolContext {
+            derived_ctx(plain(&self.root), &[])
+        }
+    }
+
+    /// A document with the frontmatter lines `fm` and the event sections `events`.
+    fn text(fm: &str, events: &[EventText]) -> String {
+        let mut out = format!("---\n{fm}---\n# Doc\n");
+        if !events.is_empty() {
+            out.push_str("\n## Events\n\n");
+            for e in events {
+                out.push_str(&render_event_section(e));
+            }
+        }
+        out
+    }
+
+    fn status(status: &str) -> String {
+        text(&format!("title: Notes\nstatus: {status}\n"), &[])
+    }
+
+    fn event(id: &str, kind: &str, created_at_ms: i64) -> EventText {
+        EventText {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            created_at_ms,
+            author: None,
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: Vec::new(),
+            payload: json!({"text": id}),
+        }
+    }
+
+    fn prefix(oid: git2::Oid) -> String {
+        oid.to_string()[..10].to_owned()
+    }
+
+    /// `doc(state_at)` through the real dispatch (`resolve_doc_refs` runs first).
+    async fn state(ctx: &ToolContext, mut args: Value) -> anyhow::Result<Value> {
+        args["action"] = json!("state_at");
+        Artifact.call(ctx, args).await
+    }
+
+    async fn stated(ctx: &ToolContext, args: Value) -> Value {
+        state(ctx, args.clone())
+            .await
+            .unwrap_or_else(|e| panic!("state_at {args}: {e:#}"))
+    }
+
+    /// The message of a recoverable refusal, with its hint.
+    fn refusal(err: anyhow::Error) -> String {
+        let r = err
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("a recoverable refusal, got: {err:#}"));
+        format!("{} | {}", r.message, r.hint.as_deref().unwrap_or(""))
+    }
+
+    // mutation: read the file at HEAD (or the working tree) instead of at the cutoff commit, take
+    // `frontmatter` from the old catalog's row, leave a key out of it, or give `as_of` the
+    // author time.
+    #[tokio::test]
+    async fn state_at_by_commit_shows_the_status_the_file_had_in_that_commit() {
+        let h = History::new();
+        let first = "title: Notes one\nstatus: draft\ntags: [b, a]\nowners: [alice]\ntopic: t1\n";
+        let first_text = text(first, &[]);
+        let v1 = h.commit(T0, &[(NOTES, &first_text)]);
+        let v2 = h.commit(
+            T0 + 100,
+            &[(NOTES, &text("title: Notes two\nstatus: active\n", &[]))],
+        );
+        let ctx = h.ctx();
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+
+        assert_eq!(v["status_at_as_of"], "draft", "{v}");
+        assert_eq!(v["as_of"], T0 * 1000);
+        assert_eq!(v["as_of_commit"], v1.to_string());
+        let kind = parse_document(NOTES, &first_text, &[]).metadata.kind;
+        assert_eq!(
+            v["frontmatter"],
+            json!({
+                "status": "draft",
+                "title": "Notes one",
+                "kind": kind,
+                "tags": ["a", "b"],
+                "owners": ["alice"],
+                "topic": "t1",
+            })
+        );
+        for key in [
+            "freshness_at_as_of",
+            "freshness_now",
+            "freshness_changed",
+            "latest_event_at_as_of",
+            "supersession_chain",
+        ] {
+            assert!(v.get(key).is_some(), "the old key {key}: {v}");
+        }
+
+        let now = stated(&ctx, json!({"id": "notes", "commit": prefix(v2)})).await;
+        assert_eq!(now["status_at_as_of"], "active");
+        assert_eq!(now["frontmatter"]["title"], "Notes two");
+        assert!(now["frontmatter"].get("topic").is_none(), "{now}");
+
+        let by_hex = stated(
+            &ctx,
+            json!({"id": id_at(&h.root, NOTES), "commit": prefix(v1)}),
+        )
+        .await;
+        assert_eq!(by_hex, v, "a key and the hex id read one document");
+    }
+
+    // mutation: replay the old catalog's `field_patch` or `status_change` events over the text.
+    #[tokio::test]
+    async fn state_at_does_not_replay_a_field_patch_event() {
+        let h = History::new();
+        let v1 = h.commit(
+            T0,
+            &[(NOTES, &text("title: From the file\nstatus: active\n", &[]))],
+        );
+        let id = id_at(&h.root, NOTES);
+        let row = TestArtifactRowBuilder::new(&id)
+            .with_abs_path(h.root.join(NOTES))
+            .build();
+        let ctx = derived_ctx(plain(&h.root), std::slice::from_ref(&row));
+        {
+            let cat = ctx.catalog.lock();
+            for (n, kind, payload) in [
+                (
+                    "p1",
+                    "field_patch",
+                    json!({"field": "title", "to": "Patched"}),
+                ),
+                (
+                    "p2",
+                    "status_change",
+                    json!({"from": "active", "to": "archived"}),
+                ),
+            ] {
+                crate::librarian::catalog::events::insert(
+                    &cat,
+                    &TestEventRowBuilder::new(&id, kind)
+                        .with_id(n)
+                        .with_payload(payload.to_string())
+                        .with_created_at(1)
+                        .build(),
+                )
+                .unwrap();
+            }
+            // Precondition: the old replay applies them.
+            let replayed = replay_state_at(&cat, &row, T0 * 1000).unwrap();
+            assert_eq!(replayed.frontmatter["title"], "Patched");
+            assert_eq!(replayed.status, "archived");
+        }
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+
+        assert_eq!(v["frontmatter"]["title"], "From the file", "{v}");
+        assert_eq!(v["status_at_as_of"], "active");
+        assert_eq!(v["frontmatter"]["status"], "active");
+        assert!(
+            v["latest_event_at_as_of"].is_null(),
+            "no catalog event: {v}"
+        );
+    }
+
+    // mutation: read the frontmatter status of an entry, take every log item whatever its date,
+    // take only the items strictly before the cutoff's date, or note a status the log did not
+    // decide.
+    #[tokio::test]
+    async fn state_at_of_an_entry_document_reads_the_status_from_its_log_at_the_cutoff_date() {
+        let h = History::new();
+        let entry = "---\nentry_kind: finding\ntitle: E\nstatus: closed\nstatus_since: 2023-11-16\n\
+                     created: 2023-11-14\nlog:\n- 2023-11-14 open created alice\n\
+                     - 2023-11-15 open -> fixed bob\n- 2023-11-16 fixed -> closed carol\n---\n# E\n";
+        let later = "---\nentry_kind: finding\ntitle: L\nstatus: open\nstatus_since: 2023-11-20\n\
+                     created: 2023-11-20\nlog:\n- 2023-11-20 open created dave\n---\n# L\n";
+        // 2023-11-15 01:00:00 UTC.
+        let at = 1_700_010_000;
+        let v1 = h.commit(
+            at,
+            &[
+                ("docs/entries/e.md", entry),
+                ("docs/entries/later.md", later),
+                (NOTES, &status("active")),
+            ],
+        );
+        let ctx = h.ctx();
+        let read = |rel: &str| json!({"id": id_at(&h.root, rel), "commit": prefix(v1)});
+
+        let v = stated(&ctx, read("docs/entries/e.md")).await;
+        assert_eq!(
+            v["status_at_as_of"], "fixed",
+            "the item of the cutoff's own date counts, the next day's does not: {v}"
+        );
+        assert_eq!(v["frontmatter"]["status"], "fixed");
+        assert!(
+            v["status_note"].as_str().unwrap().contains("days"),
+            "log dates are day-granular: {v}"
+        );
+
+        let none_yet = stated(&ctx, read("docs/entries/later.md")).await;
+        assert_eq!(
+            none_yet["status_at_as_of"], "open",
+            "no item at or before the date: the frontmatter status"
+        );
+        assert!(none_yet.get("status_note").is_none(), "{none_yet}");
+
+        let plain_doc = stated(&ctx, read(NOTES)).await;
+        assert_eq!(plain_doc["status_at_as_of"], "active");
+        assert!(plain_doc.get("status_note").is_none(), "{plain_doc}");
+    }
+
+    // mutation: compare the author time, walk every parent instead of the first, or take the
+    // newest commit after the timestamp.
+    #[tokio::test]
+    async fn state_at_by_timestamp_uses_the_newest_first_parent_commit() {
+        let h = History::new();
+        let v1 = h.commit(T0, &[(NOTES, &status("draft"))]);
+        // Rebased: authored long before it was committed.
+        let v2 = h.commit_on(
+            T0 + 100,
+            T0 - 1000,
+            &[(NOTES, Blob::Text(&status("active")))],
+            &[v1],
+            true,
+        );
+        let v3 = h.commit(T0 + 200, &[(NOTES, &status("done"))]);
+        let side = h.commit_on(
+            T0 + 250,
+            T0 + 250,
+            &[(NOTES, Blob::Text(&status("side")))],
+            &[v3],
+            false,
+        );
+        h.commit_on(
+            T0 + 300,
+            T0 + 300,
+            &[(NOTES, Blob::Text(&status("merged")))],
+            &[v3, side],
+            true,
+        );
+        let ctx = h.ctx();
+        let at = |s: i64| json!({"id": "notes", "timestamp": s * 1000});
+
+        let v = stated(&ctx, at(T0 + 260)).await;
+        assert_eq!(v["status_at_as_of"], "done", "not the side branch: {v}");
+        assert_eq!(v["as_of"], (T0 + 200) * 1000);
+        assert_eq!(v["as_of_commit"], v3.to_string());
+
+        let v = stated(&ctx, at(T0 + 50)).await;
+        assert_eq!(
+            v["status_at_as_of"], "draft",
+            "the committer time decides, not the author time: {v}"
+        );
+        assert_eq!(
+            stated(&ctx, json!({"id": "notes", "commit": prefix(v2)})).await["as_of"],
+            (T0 + 100) * 1000
+        );
+
+        let err = state(&ctx, at(T0 - 1)).await.unwrap_err();
+        assert!(
+            refusal(err).contains(&format!("{}", T0 * 1000)),
+            "names the oldest commit's time"
+        );
+    }
+
+    // mutation: refuse every document with a working-tree layer, call an uncommitted document
+    // renamed, or name the path in the text.
+    #[tokio::test]
+    async fn state_at_names_a_missing_path_as_possibly_renamed_and_an_uncommitted_one_as_not_committed(
+    ) {
+        let h = History::new();
+        let v1 = h.commit(T0, &[("docs/other.md", &status("active"))]);
+        let v2 = h.commit(T0 + 100, &[(NOTES, &status("active"))]);
+        std::fs::write(h.root.join("docs/fresh.md"), status("draft")).unwrap();
+        let ctx = h.ctx();
+        let root = h.root.to_str().unwrap().to_owned();
+
+        let missing = refusal(
+            state(&ctx, json!({"id": "notes", "commit": prefix(v1)}))
+                .await
+                .unwrap_err(),
+        );
+        assert!(missing.contains("notes"), "{missing}");
+        assert!(missing.contains("renamed"), "{missing}");
+        assert!(missing.contains(&v1.to_string()[..7]), "{missing}");
+        assert!(
+            !missing.contains(&root) && !missing.contains(NOTES),
+            "{missing}"
+        );
+
+        let uncommitted = refusal(
+            state(&ctx, json!({"id": "fresh", "commit": prefix(v2)}))
+                .await
+                .unwrap_err(),
+        );
+        assert!(uncommitted.contains("not committed"), "{uncommitted}");
+        assert!(uncommitted.contains("fresh"), "{uncommitted}");
+        assert!(!uncommitted.contains("renamed"), "{uncommitted}");
+        assert!(!uncommitted.contains(&root), "{uncommitted}");
+
+        // A committed document with working-tree edits is read at a commit that holds it, and at
+        // one that does not it may have been renamed: it is committed, at HEAD.
+        std::fs::write(h.root.join(NOTES), status("edited")).unwrap();
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v2)})).await;
+        assert_eq!(v["status_at_as_of"], "active", "{v}");
+        let edited = refusal(
+            state(&ctx, json!({"id": "notes", "commit": prefix(v1)}))
+                .await
+                .unwrap_err(),
+        );
+        assert!(
+            edited.contains("renamed") && !edited.contains("not committed"),
+            "{edited}"
+        );
+    }
+
+    // mutation: read the target of a symlink, decode bytes lossily, or name the path.
+    #[tokio::test]
+    async fn state_at_refuses_a_symlink_blob_and_non_utf8() {
+        let h = History::new();
+        let v1 = h.commit_on(
+            T0,
+            T0,
+            &[
+                ("docs/link.md", Blob::Link("notes.md")),
+                ("docs/bad.md", Blob::Bytes(&[0xff, 0xfe])),
+                (NOTES, Blob::Text(&status("active"))),
+            ],
+            &[],
+            true,
+        );
+        h.commit(
+            T0 + 100,
+            &[
+                ("docs/link.md", &status("a")),
+                ("docs/bad.md", &status("b")),
+            ],
+        );
+        let ctx = h.ctx();
+        let root = h.root.to_str().unwrap().to_owned();
+
+        for (id, why) in [("link", "not a regular file"), ("bad", "not UTF-8")] {
+            let msg = refusal(
+                state(&ctx, json!({"id": id, "commit": prefix(v1)}))
+                    .await
+                    .unwrap_err(),
+            );
+            assert!(msg.contains(why) && msg.contains(id), "{id}: {msg}");
+            assert!(!msg.contains(&root), "{msg}");
+        }
+    }
+
+    // mutation: read a row of a bounded history, leave the note out, or show it on a full one;
+    // let a bounded history outrank a superseded status.
+    #[tokio::test]
+    async fn state_at_freshness_is_unknown_with_a_note_on_a_bounded_history() {
+        let h = History::new();
+        h.commit(T0, &[(NOTES, &status("draft"))]);
+        let reviewed = [event("r1", "reviewed", (T0 + 100) * 1000)];
+        let v2 = h.commit(
+            T0 + 100,
+            &[
+                (NOTES, &text("title: Notes\nstatus: active\n", &reviewed)),
+                ("docs/old.md", &status("superseded")),
+            ],
+        );
+        let args = json!({"id": "notes", "commit": prefix(v2)});
+
+        let full = stated(&h.ctx(), args.clone()).await;
+        assert_eq!(full["freshness_at_as_of"], "fresh", "{full}");
+        assert!(full.get("freshness_note").is_none(), "{full}");
+
+        let clone = h.tmp.path().canonicalize().unwrap().join("clone");
+        let url = format!("file://{}", h.root.display());
+        git(
+            h.tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                &url,
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&clone, &["config", "core.autocrlf", "false"]);
+        git(&clone, &["config", "core.excludesFile", "/dev/null"]);
+        assert!(git2::Repository::open(&clone).unwrap().is_shallow());
+        let ctx = derived_ctx(plain(&clone), &[]);
+
+        let bounded = stated(&ctx, args).await;
+        assert_eq!(bounded["freshness_at_as_of"], "unknown", "{bounded}");
+        assert_eq!(bounded["freshness_note"], "history is bounded");
+        assert_eq!(bounded["status_at_as_of"], "active");
+
+        let old = stated(&ctx, json!({"id": "old", "commit": prefix(v2)})).await;
+        assert_eq!(old["freshness_at_as_of"], "superseded", "{old}");
+        assert!(old.get("freshness_note").is_none(), "{old}");
+    }
+
+    fn row(walk_pos: i64, committed_at_s: i64) -> HistoryRow {
+        HistoryRow {
+            walk_pos,
+            commit_sha: format!("c{walk_pos}"),
+            committed_at_s,
+        }
+    }
+
+    fn cut(time_ms: i64) -> Cutoff {
+        Cutoff {
+            commit: git2::Oid::zero(),
+            time_ms,
+        }
+    }
+
+    // mutation: take the row with the largest `walk_pos`, compare `walk_pos` the other way or
+    // strictly, forget the factor 1000 (in the comparison or in the value), or read a bounded
+    // history.
+    #[tokio::test]
+    async fn state_at_freshness_uses_the_walk_position_row_and_seconds_times_1000() {
+        let rows = [row(5, 50), row(0, 300), row(2, 100)];
+        let row_at = |ms| HistoryAt::Row {
+            file_updated_at_ms: ms,
+        };
+        let at = |pos, ms| history_at(&rows, false, pos, &cut(ms));
+        assert_eq!(at(Some(1), 0), row_at(100_000));
+        assert_eq!(at(Some(2), 0), row_at(100_000), "the cutoff's own row");
+        assert_eq!(at(Some(3), 0), row_at(50_000));
+        assert_eq!(at(Some(0), 0), row_at(300_000));
+        assert_eq!(at(Some(6), i64::MAX), HistoryAt::NoRow);
+        assert_eq!(at(None, 150_000), row_at(100_000), "the time rule");
+        assert_eq!(at(None, 50_000), row_at(50_000), "at the time counts");
+        assert_eq!(at(None, 49_999), HistoryAt::NoRow);
+        assert_eq!(
+            history_at(&rows, true, Some(0), &cut(i64::MAX)),
+            HistoryAt::Bounded
+        );
+
+        // Over a real index: the cutoff commit does not touch either document.
+        let h = History::new();
+        let notes = [event("r", "reviewed", T0 * 1000 + 500)];
+        let early = [event("r", "reviewed", T0 * 1000 - 1)];
+        h.commit(
+            T0,
+            &[
+                (NOTES, &text("title: Notes\nstatus: active\n", &notes)),
+                (
+                    "docs/early.md",
+                    &text("title: Early\nstatus: active\n", &early),
+                ),
+            ],
+        );
+        let v2 = h.commit(T0 + 100, &[("docs/other.md", &status("active"))]);
+        h.commit(
+            T0 + 200,
+            &[(NOTES, &text("title: Notes later\nstatus: active\n", &notes))],
+        );
+        let ctx = h.ctx();
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v2)})).await;
+        assert_eq!(
+            v["freshness_at_as_of"], "fresh",
+            "the row at T0, not the newer one: {v}"
+        );
+        let v = stated(&ctx, json!({"id": "early", "commit": prefix(v2)})).await;
+        assert_eq!(
+            v["freshness_at_as_of"], "stale",
+            "T0 s is T0 * 1000 ms, after the review: {v}"
+        );
+    }
+
+    // mutation: choose the row by committer time when the cutoff is on the first-parent line.
+    #[tokio::test]
+    async fn state_at_freshness_with_out_of_order_committer_times_follows_the_walk() {
+        let h = History::new();
+        let events = [
+            event("r2", "reviewed", (T0 + 40) * 1000),
+            event("r", "reviewed", (T0 + 200) * 1000),
+        ];
+        let v0 = h.commit(
+            T0 + 300,
+            &[(NOTES, &text("title: A\nstatus: active\n", &events))],
+        );
+        // Each child below is committed before its parent.
+        h.commit(
+            T0 + 100,
+            &[(NOTES, &text("title: B\nstatus: active\n", &events))],
+        );
+        let v2 = h.commit(T0 + 50, &[("docs/other.md", &status("one"))]);
+        h.commit(T0 + 400, &[("docs/other.md", &status("two"))]);
+        let ctx = h.ctx();
+
+        let at_v0 = stated(&ctx, json!({"id": "notes", "commit": prefix(v0)})).await;
+        assert_eq!(
+            at_v0["freshness_at_as_of"], "stale",
+            "the row of v0 (T0 + 300), not the newer row of an earlier time: {at_v0}"
+        );
+        let at_v2 = stated(&ctx, json!({"id": "notes", "commit": prefix(v2)})).await;
+        assert_eq!(
+            at_v2["freshness_at_as_of"], "stale",
+            "the row before v2 in the walk, though its time is after v2's: {at_v2}"
+        );
+        assert!(at_v2.get("freshness_note").is_none(), "{at_v2}");
+    }
+    // mutation: give a side-branch commit a position on the line, read no row by time, forget the
+    // factor 1000, or note the missing row as a bounded history.
+    #[tokio::test]
+    async fn state_at_freshness_at_a_side_branch_commit_reads_the_row_by_committer_time() {
+        let h = History::new();
+        let reviewed = [event("r", "reviewed", (T0 + 550) * 1000)];
+        let v0 = h.commit(
+            T0 + 500,
+            &[(NOTES, &text("title: Notes\nstatus: active\n", &reviewed))],
+        );
+        let side = |at: i64, name: &str| {
+            h.commit_on(
+                at,
+                at,
+                &[("docs/other.md", Blob::Text(&status(name)))],
+                &[v0],
+                false,
+            )
+        };
+        // Committed before `v0`, whose row is then the only one and after it.
+        let early = side(T0 + 50, "early");
+        let late = side(T0 + 600, "late");
+        let m1 = h.commit_on(
+            T0 + 700,
+            T0 + 700,
+            &[("docs/other.md", Blob::Text(&status("m1")))],
+            &[v0, early],
+            true,
+        );
+        h.commit_on(
+            T0 + 800,
+            T0 + 800,
+            &[("docs/other.md", Blob::Text(&status("m2")))],
+            &[m1, late],
+            true,
+        );
+        let ctx = h.ctx();
+
+        let at_early = stated(&ctx, json!({"id": "notes", "commit": prefix(early)})).await;
+        assert_eq!(at_early["freshness_at_as_of"], "unknown", "{at_early}");
+        assert_eq!(
+            at_early["freshness_note"], "no history row at or before the cutoff",
+            "{at_early}"
+        );
+
+        let at_late = stated(&ctx, json!({"id": "notes", "commit": prefix(late)})).await;
+        assert_eq!(
+            at_late["freshness_at_as_of"], "fresh",
+            "v0's row by its time, then the review after it: {at_late}"
+        );
+        assert!(at_late.get("freshness_note").is_none(), "{at_late}");
+    }
+
+    // mutation: compute the freshness first (a review makes it `fresh`), or read the status now
+    // for the past one; or leave `freshness_now` to the events when the status now is superseded.
+    #[tokio::test]
+    async fn state_at_freshness_is_superseded_when_the_status_at_the_cutoff_is_superseded() {
+        let h = History::new();
+        let reviewed = [event("r", "reviewed", T0 * 1000)];
+        let v1 = h.commit(
+            T0,
+            &[(
+                NOTES,
+                &text("title: Notes\nstatus: superseded\n", &reviewed),
+            )],
+        );
+        let v2 = h.commit(
+            T0 + 100,
+            &[
+                (NOTES, &text("title: Notes\nstatus: active\n", &reviewed)),
+                ("docs/old.md", &status("superseded")),
+            ],
+        );
+        let ctx = h.ctx();
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+        assert_eq!(v["freshness_at_as_of"], "superseded", "{v}");
+        assert_ne!(v["freshness_now"], "superseded", "{v}");
+        assert_eq!(v["freshness_changed"], true);
+
+        let old = stated(&ctx, json!({"id": "old", "commit": prefix(v2)})).await;
+        assert_eq!(old["freshness_now"], "superseded", "{old}");
+        assert_eq!(old["freshness_changed"], false);
+    }
+
+    // mutation: take events strictly before the cutoff, or every event, or break a tie of one
+    // millisecond by the earlier section.
+    #[tokio::test]
+    async fn state_at_latest_event_summary_ignores_events_after_the_cutoff() {
+        let h = History::new();
+        let mut tie = event("e2b", "note", T0 * 1000);
+        tie.head_commit = Some("h2b".to_owned());
+        let events = [
+            event("e1", "note", T0 * 1000 - 10),
+            event("e2", "reviewed", T0 * 1000),
+            tie,
+            event("e3", "note", T0 * 1000 + 1),
+        ];
+        let v1 = h.commit(
+            T0,
+            &[(NOTES, &text("title: Notes\nstatus: active\n", &events))],
+        );
+        let ctx = h.ctx();
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+
+        assert_eq!(
+            v["latest_event_at_as_of"],
+            json!({"id": "e2b", "kind": "note", "created_at": T0 * 1000, "head_commit": "h2b"}),
+            "{v}"
+        );
+        assert_eq!(
+            v["freshness_at_as_of"], "fresh",
+            "the review at the cutoff counts: {v}"
+        );
+    }
+
+    // mutation: read another rel (`depends_on`) or every citation, give keys in place of old ids,
+    // drop a key that does not resolve, or keep a duplicate.
+    #[tokio::test]
+    async fn state_at_supersession_chain_is_old_ids_and_keys_come_with_it() {
+        let h = History::new();
+        let notes = "---\ntitle: Notes\nstatus: active\n---\n# Notes\n\n## Relations\n\n\
+                     **Supersedes:** [[plan]] [[ghost]] [[plan]] [[elsewhere/plan]]\n\n\
+                     **Depends on:** [[other]]\n\nProse cites [[other]].\n";
+        let v1 = h.commit(
+            T0,
+            &[
+                (NOTES, notes),
+                ("docs/plan.md", &status("superseded")),
+                ("docs/other.md", &status("active")),
+            ],
+        );
+        let ctx = h.ctx();
+        {
+            let cat = ctx.catalog.lock();
+            let count: i64 = cat
+                .conn
+                .query_row("SELECT COUNT(*) FROM artifact", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                count, 0,
+                "precondition: the old catalog lacks every document"
+            );
+        }
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+
+        assert_eq!(
+            v["supersession_chain"],
+            json!([id_at(&h.root, "docs/plan.md")]),
+            "{v}"
+        );
+        assert_eq!(
+            v["supersession_keys"],
+            json!(["plan", "ghost", "elsewhere/plan"]),
+            "{v}"
+        );
+    }
+
+    // mutation: resolve the subject before the cutoff check, or change the refusal's text.
+    #[tokio::test]
+    async fn state_at_with_both_or_neither_cutoff_is_refused_as_today() {
+        let h = History::new();
+        h.commit(T0, &[(NOTES, &status("active"))]);
+        let derived = h.ctx();
+        let old = crate::librarian::tools::event_create::tests::mk_ctx(h.root.clone());
+
+        for id in ["notes", "ghost"] {
+            for args in [
+                json!({"id": id, "commit": "abcd", "timestamp": 1}),
+                json!({"id": id}),
+            ] {
+                let err = state(&derived, args.clone()).await.unwrap_err();
+                let text = format!("{err:#}");
+                assert!(
+                    text.contains("supply exactly one of `commit` or `timestamp`"),
+                    "{args}: {text}"
+                );
+                let mut direct = args.clone();
+                let fields = direct.as_object_mut().unwrap();
+                let given = fields.remove("id").unwrap();
+                fields.insert("artifact_id".to_owned(), given);
+                let old_text = format!("{:#}", call(&old, direct).await.unwrap_err());
+                assert_eq!(text, old_text, "{args}: the refusal of today");
+            }
+        }
+    }
+
+    /// A context in `root` that does NOT read the derived index, its old catalog holding an
+    /// artifact row at `abs` with `id` and a `status_change` event at 10 ms.
+    fn old_ctx(root: &Path, id: &str, abs: PathBuf) -> ToolContext {
+        let cat = Catalog::open_in_memory().unwrap();
+        crate::librarian::catalog::artifact::upsert(
+            &cat,
+            &TestArtifactRowBuilder::new(id).with_abs_path(abs).build(),
+        )
+        .unwrap();
+        crate::librarian::catalog::events::insert(
+            &cat,
+            &TestEventRowBuilder::new(id, "status_change")
+                .with_id("old-event")
+                .with_payload(r#"{"from":"active","to":"done"}"#)
+                .with_created_at(10)
+                .build(),
+        )
+        .unwrap();
+        TestToolContextBuilder::new(cat)
+            .with_current_project(Arc::new(plain(root)))
+            .build()
+    }
+
+    // mutation: read the file at a commit whenever the repository has one, whatever the context.
+    #[tokio::test]
+    async fn state_at_with_no_derived_checkout_is_unchanged() {
+        let h = History::new();
+        h.commit(T0, &[(NOTES, &status("active"))]);
+        let id = id_at(&h.root, NOTES);
+        let ctx = old_ctx(&h.root, &id, h.root.join(NOTES));
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_none(),
+            "precondition: the context does not read the derived index"
+        );
+
+        let v = stated(&ctx, json!({"id": id, "timestamp": 20})).await;
+
+        assert_eq!(v["status_at_as_of"], "done", "the old replay: {v}");
+        assert_eq!(v["as_of"], 20);
+        assert_eq!(
+            v["latest_event_at_as_of"]["id"], "old-event",
+            "the old catalog's event: {v}"
+        );
+        assert!(v.get("as_of_commit").is_none(), "{v}");
     }
 }

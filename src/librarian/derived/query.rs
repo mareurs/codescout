@@ -254,7 +254,8 @@ pub fn edges_from(conn: &Connection, rel_path: &str) -> rusqlite::Result<(Vec<Ed
 /// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryRow {
-    /// 0 is the newest commit that changed the document.
+    /// How many first-parent steps from the indexed commit (`HEAD`, 0) the commit is: a larger
+    /// position is an older commit. A document's newest row is at 0 only when `HEAD` changed it.
     pub walk_pos: i64,
     pub commit_sha: String,
     /// Seconds since the epoch, as `doc_history.committed_at` stores it.

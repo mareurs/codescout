@@ -31,13 +31,6 @@ const OPEN_PREFIX: &str = "the derived index of this checkout cannot be opened: 
 pub(crate) struct Fresh {
     pub conn: Connection,
     /// The checkout's canonical root, the text `checkout.root` holds.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by the reader's tests and the timing measurement only"
-        )
-    )]
     pub root: PathBuf,
     /// What [`open_fresh`] did; it logs an update itself.
     #[cfg_attr(

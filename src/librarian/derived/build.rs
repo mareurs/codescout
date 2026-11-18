@@ -816,16 +816,22 @@ pub enum EntryDoc {
     Parsed(EntryDocRow),
 }
 
+/// Whether a frontmatter makes its document an entry document: a non-null `entry_kind`. One rule
+/// for the build's [`EntryDoc`] and for `at_commit::entry_log_at`.
+pub(super) fn is_entry_frontmatter(fm: &Frontmatter) -> bool {
+    !matches!(
+        fm.extra.get("entry_kind"),
+        None | Some(serde_json::Value::Null)
+    )
+}
+
 /// The [`EntryDoc`] of a document's frontmatter (`None`: no frontmatter, or one that did not
 /// parse). A ledger has no `entry_kind`, so it is no entry document whatever its `status`.
 fn entry_doc_of(fm: Option<&Frontmatter>) -> EntryDoc {
     let Some(fm) = fm else {
         return EntryDoc::NotAnEntry;
     };
-    if matches!(
-        fm.extra.get("entry_kind"),
-        None | Some(serde_json::Value::Null)
-    ) {
+    if !is_entry_frontmatter(fm) {
         return EntryDoc::NotAnEntry;
     }
     let Ok(meta) = parse_entry(fm) else {
