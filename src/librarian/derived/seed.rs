@@ -187,7 +187,8 @@ fn main_working_tree(repo: &git2::Repository) -> anyhow::Result<Option<MainTree>
 /// folds the copy's WAL into the file on close. Then it is synced and hard-linked to
 /// `target`: the link fails when `target` exists, so a seed never replaces an index. The
 /// temporary name is removed on every path, its side files with it. When that removal fails after
-/// the link, the target's new name is removed too and the seed fails, so the index is never left
+/// the link (a name another process already removed counts as removed), the target's new name is
+/// removed too and the seed fails, so the index is never left
 /// with two links.
 fn copy_and_link(
     source: &Path,
@@ -249,17 +250,23 @@ fn copy_and_link(
     }
     // A temporary name that stays would leave the index with two links for good, and the guard
     // refuses such an index on every later open: take the new name back and build without a seed.
-    if let Err(e) = unlink_temporary(&temporary.path) {
-        let unlinked = std::fs::remove_file(target);
-        bail!(
-            "the temporary copy's name cannot be removed after the link ({}), so the linked index \
-             was {}",
-            e.kind(),
-            match unlinked {
-                Ok(()) => "removed again".to_owned(),
-                Err(e) => format!("left with two links ({})", e.kind()),
-            }
-        );
+    // A name already gone was removed by another process (a sweep that judged this process dead
+    // from another PID namespace): that was the goal, and the index has one link.
+    match unlink_temporary(&temporary.path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            let unlinked = std::fs::remove_file(target);
+            bail!(
+                "the temporary copy's name cannot be removed after the link ({}), so the linked \
+                 index was {}",
+                e.kind(),
+                match unlinked {
+                    Ok(()) => "removed again".to_owned(),
+                    Err(e) => format!("left with two links ({})", e.kind()),
+                }
+            );
+        }
     }
     drop(temporary);
     // The new name and the removed one are directory entries: sync them where that is possible.
@@ -270,11 +277,16 @@ fn copy_and_link(
 }
 
 /// Remove the temporary name after the link. A test makes it fail (`tests::FAIL_UNLINK`): no
-/// unprivileged change to the file system lets the link succeed and this removal fail.
+/// unprivileged change to the file system lets the link succeed and this removal fail. Another
+/// test has the name removed first (`tests::RACE_UNLINK`), as a sweep in another process would.
 fn unlink_temporary(path: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     if tests::FAIL_UNLINK.with(std::cell::Cell::get) {
         return Err(std::io::Error::other("an injected failure"));
+    }
+    #[cfg(test)]
+    if tests::RACE_UNLINK.with(std::cell::Cell::get) {
+        std::fs::remove_file(path)?;
     }
     std::fs::remove_file(path)
 }
@@ -305,6 +317,12 @@ fn temporary_pid(name: &str, index_name: &str) -> Option<u32> {
 /// ([`temporary_pid`]) and whose process is dead is removed. A process is alive while `/proc`
 /// names it; where there is no `/proc`, nothing is swept. This process's own pid is never swept. A
 /// removal that fails is logged and the seed goes on.
+///
+/// Liveness is judged in this process's PID namespace: a seeder alive in another one (a container
+/// sharing the worktree) may look dead and lose its temporary, which [`copy_and_link`] then counts
+/// as removed (a `NotFound` there is not a failure), so its seed still stands. That `.codescout` is
+/// not a link out of the checkout is the caller's check: `open_fresh` runs
+/// `refuse_unsafe_catalog_path` before it seeds.
 fn sweep_dead_temporaries(target: &Path) {
     let proc = Path::new("/proc");
     if !proc.join("self").exists() {
@@ -411,6 +429,9 @@ mod tests {
     thread_local! {
         /// Set by a test to make [`unlink_temporary`] fail on this thread.
         pub(super) static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Set by a test to have the temporary name removed by "another process" just before
+        /// [`unlink_temporary`] removes it, on this thread.
+        pub(super) static RACE_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     type Dump = BTreeMap<String, Vec<Vec<String>>>;
@@ -611,7 +632,8 @@ mod tests {
     }
 
     // mutation: drop the check that git ignores the temporary name: the seed writes, in the
-    // worktree, a file that git does not ignore.
+    // worktree, a file that git does not ignore. Or sweep before that check: the leaked file of a
+    // dead process goes although nothing is seeded.
     #[test]
     fn no_seed_when_git_does_not_ignore_the_temporary_name() {
         let tmp = tempfile::tempdir().unwrap();
@@ -623,6 +645,16 @@ mod tests {
         committed_checkout(&main, &files);
         drop(open_fresh(&main).unwrap());
         let wt = add_worktree(&main, "explicit", "HEAD");
+        // The sweep runs after the ignore check: a dead process's temporary stays.
+        #[cfg(target_os = "linux")]
+        let leaked = {
+            proc_names_the_dead_pid_dead();
+            let name = format!("derived.db.seed-{DEAD_PID}-7");
+            leak(&wt, &name);
+            vec![name]
+        };
+        #[cfg(not(target_os = "linux"))]
+        let leaked: Vec<String> = Vec::new();
 
         assert_eq!(
             seed(&wt),
@@ -630,7 +662,7 @@ mod tests {
                 "git does not ignore the seed's temporary name in this worktree"
             )
         );
-        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(seed_temporaries(&wt), leaked);
         assert!(!exists(&derived_catalog_in(&wt)));
         assert_eq!(
             opens_equal(&wt),
@@ -640,7 +672,7 @@ mod tests {
             },
             "the open builds as without a seed"
         );
-        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(seed_temporaries(&wt), leaked);
         assert_eq!(opens_equal(&wt), Refresh::Current);
     }
     /// A pid above every `pid_max`: no process holds it.
@@ -688,15 +720,20 @@ mod tests {
         );
     }
 
-    // mutation: sweep a live process's temporary (skip the liveness check, or the own-pid check):
-    // a concurrent seeder's copy is removed under it.
+    // mutation: skip the liveness check (`/proc/<pid>`): a live process's temporary (the parent's
+    // here) is removed under it. Two checks are belts no test here can fail without, equivalent
+    // mutants on Linux: the own-pid check (this process is always in `/proc`) and the `/proc/self`
+    // gate (on a machine with `/proc`). The own-pid case still pins that this process's own files
+    // stay.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_seed_keeps_the_temporaries_of_a_live_process() {
         proc_names_the_dead_pid_dead();
+        // The parent of this process is alive and, unlike process 1, visible under `hidepid`.
+        let parent = std::os::unix::process::parent_id();
         assert!(
-            Path::new("/proc/1").exists(),
-            "precondition: process 1 is alive"
+            Path::new(&format!("/proc/{parent}")).exists(),
+            "precondition: the parent process {parent} is alive"
         );
         let (_tmp, main, wt, _) = linked_worktree(&FILES);
         drop(open_fresh_with(&main, false).unwrap());
@@ -705,9 +742,9 @@ mod tests {
             &wt,
             &format!("derived.db.seed-{}-17-wal", std::process::id()),
         );
-        let init = leak(&wt, "derived.db.seed-1-17-shm");
+        let parents = leak(&wt, &format!("derived.db.seed-{parent}-17-shm"));
         assert_eq!(seed(&wt), Seeded::Seeded);
-        assert!(exists(&own) && exists(&own_wal) && exists(&init));
+        assert!(exists(&own) && exists(&own_wal) && exists(&parents));
     }
 
     // mutation: sweep a name that only starts like a temporary, or another index's, or follow a
@@ -969,6 +1006,32 @@ mod tests {
         drop(fresh);
         assert!(seed_temporaries(&wt).is_empty());
         assert_eq!(opens_equal(&wt), Refresh::Current);
+    }
+    // mutation: treat a temporary name that another process removed first as a failed removal: the
+    // seed then removes a valid index that has one link.
+    #[test]
+    fn a_temporary_name_another_process_removed_first_leaves_the_seed() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        RACE_UNLINK.with(|f| f.set(true));
+        let seeded = seed(&wt);
+        RACE_UNLINK.with(|f| f.set(false));
+        assert_eq!(seeded, Seeded::Seeded);
+        let target = derived_catalog_in(&wt);
+        assert!(exists(&target));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&target).unwrap().nlink(), 1);
+        }
+        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 0 },
+            }
+        );
     }
 
     // mutation: check only `derived.db`, not its side files, before seeding.
