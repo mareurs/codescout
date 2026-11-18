@@ -22,7 +22,8 @@ use crate::fs::{
 use crate::symbol::edit::{
     anchor_indent, apply_text_edits, clamp_range_to_parent, collect_all_name_paths,
     editing_end_line, editing_end_line_strict, editing_start_line, find_ast_name_path,
-    find_parent_symbol, skip_lead_region, text_sweep, write_lines, CorruptionVerdict, LeadClass,
+    find_parent_symbol, skip_lead_region, text_sweep_in_tree, write_lines, CorruptionVerdict,
+    LeadClass,
 };
 use crate::symbol::query::{
     count_symbols_by_name_path, fetch_validated_symbol, find_unique_symbol_by_name_path,
@@ -1054,11 +1055,14 @@ impl EditCode {
                     0,
                 )
             } else {
-                let sweep_root = root.clone();
+                let display_root = root.clone();
+                // The walk covers the tree that holds the edited file: for a file in a linked
+                // worktree that is the worktree, which `.worktrees` hides from a walk of the project.
+                let sweep_root = crate::util::path_security::lsp_root_for(&root, &full_path);
                 let sweep_name = old_name_str.to_string();
                 let sweep_files = lsp_files.clone();
                 let sweep_result = tokio::task::spawn_blocking(move || {
-                    text_sweep(&sweep_root, &sweep_name, &sweep_files, 20, 2)
+                    text_sweep_in_tree(&display_root, &sweep_root, &sweep_name, &sweep_files, 20, 2)
                 })
                 .await;
                 match sweep_result {
@@ -1405,7 +1409,7 @@ impl EditCode {
             .invalidate_call_edges_for(ctx.workspace_override.as_deref(), &full_path)
             .await;
         ctx.agent
-            .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
+            .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path.clone())
             .await;
         let line_count = end - start;
         let removed_range = format!("{}-{}", start + 1, end);
@@ -1439,14 +1443,17 @@ impl EditCode {
         // textual: it can name a same-named symbol that is unrelated, which is why it warns
         // and does not refuse. Albert's finding A-006.
         if sym.name.len() >= 4 {
-            if let Ok(sweep_root) = ctx
+            if let Ok(project_root) = ctx
                 .agent
                 .require_project_root_for(ctx.workspace_override.as_deref())
                 .await
             {
+                let sweep_root =
+                    crate::util::path_security::lsp_root_for(&project_root, &full_path);
                 let sweep_name = sym.name.clone();
                 let swept = tokio::task::spawn_blocking(move || {
-                    text_sweep(
+                    text_sweep_in_tree(
+                        &project_root,
                         &sweep_root,
                         &sweep_name,
                         &std::collections::HashSet::new(),

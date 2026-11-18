@@ -12,6 +12,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 mod limit_wiring;
+mod score_format;
 
 fn sr(file: &str, score: f32) -> crate::embed::schema::SearchResult {
     crate::embed::schema::SearchResult {
@@ -760,7 +761,8 @@ fn format_index_status_skipped_outranks_a_vector_hole() {
 #[test]
 fn search_result_item_content_is_last_field() {
     // Regression: content must be last — it is the bulk payload.
-    // Score is excluded from output; ranking is communicated by result order.
+    // The item formatter emits no score; `score::stamp_scores` adds one, before `content`,
+    // when the score measures relevance.
     let item =
         format_search_result_item("src/foo.rs", 10, 20, "project", "fn hello() {}".to_string());
     let keys: Vec<&str> = item

@@ -909,6 +909,14 @@ impl Tool for SemanticSearch {
                 };
 
                 let mut out = search_response(&hits, limit);
+                super::score::stamp_scores(
+                    &mut out,
+                    &hits,
+                    crate::retrieval::client::RetrievalClient::dense_only(
+                        &client.config,
+                        client.lite,
+                    ),
+                );
                 if let Some(note) = &limit_note {
                     out["limit_note"] = serde_json::json!(note);
                 }
@@ -937,6 +945,11 @@ impl Tool for SemanticSearch {
             limit,
         )
         .await;
+        super::score::stamp_scores(
+            &mut out,
+            &hits,
+            crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+        );
         if hits.is_empty() && library_id.is_none() {
             // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
             let collection = client.config.collection("code_chunks");
@@ -1271,6 +1284,8 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("index_degraded_note", "Warning"),
         ("main_never_indexed_note", "Note"),
         ("drift_note", "Note"),
+        ("limit_note", "Note"),
+        ("score_note", "Note"),
         ("truncated_hint", "Note"),
     ] {
         if let Some(text) = val[field].as_str() {
@@ -1321,6 +1336,11 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
                 format!("{}...", &first_line[..end])
             } else {
                 first_line.to_string()
+            };
+
+            let preview = match r["score"].as_f64() {
+                Some(score) => format!("{score:.2}  {preview}"),
+                None => preview,
             };
 
             (location, preview)

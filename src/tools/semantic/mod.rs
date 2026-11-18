@@ -2,6 +2,7 @@
 
 mod index;
 mod limit;
+mod score;
 mod semantic_search;
 
 pub use index::{Index, IndexProject, IndexStatus};

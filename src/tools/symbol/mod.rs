@@ -22,6 +22,12 @@ mod kotlin_lsp_tests;
 mod route_path_tests;
 
 #[cfg(test)]
+mod sweep_root_tests;
+
+#[cfg(test)]
+mod worktree_routing_tests;
+
+#[cfg(test)]
 mod references_settle_tests;
 
 pub use call_graph::CallGraph;

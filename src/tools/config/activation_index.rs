@@ -4,7 +4,7 @@
 //! the semantic index. They must name one state with one word. Before this
 //! module the activation response said `indexed` for every index that exists,
 //! including one behind HEAD, while `status` said `behind`
-//! (`docs/issues/2026-11-17-workspace-activate-reports-the-index-as-indexed-while-status-says-it-is-behind.md`).
+//! (`docs/issues/archive/2026-11-17-workspace-activate-reports-the-index-as-indexed-while-status-says-it-is-behind.md`).
 
 use serde_json::{json, Value};
 

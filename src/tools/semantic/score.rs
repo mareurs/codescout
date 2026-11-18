@@ -1,0 +1,180 @@
+//! The relevance score of a `semantic_search` result.
+//!
+//! A result carries `score` only when the number says how relevant the chunk is.
+//! The score of a hit has one of three meanings, set by how the stack ranked it:
+//!
+//! - **Cross-encoder** (`Hit::rerank_score`): present when the reranker ran.
+//! - **Similarity** (`Hit::score` on a dense-only stack): cosine, or `1 / (1 + distance)` on
+//!   SQLite. It is a function of the chunk and the query alone.
+//! - **Rank fusion** (`Hit::score` on the hybrid stack, which is the default): the RRF score
+//!   depends on rank position only, so it is `1 / (1 + rank)` for an index of three chunks
+//!   and for one of half a million. It cannot tell a match from filler, so it is not shown.
+//!
+//! When no result carries a score, the response says why in `score_note`.
+//! Finding A-014 (`docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
+
+use crate::retrieval::search::Hit;
+use serde_json::{json, Value};
+
+/// Why a response has no `score` on its results.
+pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler. Set CODESCOUT_RERANK=1 to rank with a cross-encoder, which gives each result a relevance score at the cost of extra latency per query.";
+
+/// Add `score` to each item of `out["results"]` when the hits carry a relevance score, else
+/// add `score_note`. `hits` must be the hits `out` was built from, in the same order.
+pub(super) fn stamp_scores(out: &mut Value, hits: &[Hit], dense_only: bool) {
+    if hits.is_empty() {
+        return;
+    }
+    // One scale per page: a page that mixes cross-encoder and similarity scores would put two
+    // meanings in one column, so a page where only some hits were reranked shows none.
+    let values: Option<Vec<f32>> = if hits.iter().all(|h| h.rerank_score.is_some()) {
+        Some(hits.iter().filter_map(|h| h.rerank_score).collect())
+    } else if dense_only {
+        Some(hits.iter().map(|h| h.score).collect())
+    } else {
+        None
+    };
+    let Some(values) = values else {
+        out["score_note"] = json!(NO_SCORE_NOTE);
+        return;
+    };
+    let Some(items) = out["results"].as_array_mut() else {
+        return;
+    };
+    for (item, value) in items.iter_mut().zip(values) {
+        let Some(map) = item.as_object_mut() else {
+            continue;
+        };
+        // `content` is the bulk payload and stays the last field.
+        let content = map.remove("content");
+        map.insert(
+            "score".into(),
+            json!((f64::from(value) * 10_000.0).round() / 10_000.0),
+        );
+        if let Some(content) = content {
+            map.insert("content".into(), content);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::semantic::semantic_search::format_search_result_item;
+
+    fn hit(score: f32, rerank: Option<f32>) -> Hit {
+        Hit {
+            chunk_id: "c".to_string(),
+            file_path: "src/a.rs".to_string(),
+            start_line: 1,
+            end_line: 2,
+            content: "fn a() {}".to_string(),
+            score,
+            rerank_score: rerank,
+        }
+    }
+
+    fn response(hits: &[Hit]) -> Value {
+        let items: Vec<Value> = hits
+            .iter()
+            .map(|h| {
+                format_search_result_item(
+                    &h.file_path,
+                    h.start_line as usize,
+                    h.end_line as usize,
+                    "project",
+                    h.content.clone(),
+                )
+            })
+            .collect();
+        json!({ "results": items, "total": hits.len() })
+    }
+
+    fn scores(out: &Value) -> Vec<Option<f64>> {
+        out["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["score"].as_f64())
+            .collect()
+    }
+
+    #[test]
+    fn a_dense_only_stack_scores_each_result_with_its_similarity() {
+        let hits = [hit(0.9231, None), hit(0.5, None)];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, true);
+        assert_eq!(scores(&out), vec![Some(0.9231), Some(0.5)]);
+        assert!(
+            out.get("score_note").is_none(),
+            "scored results need no note"
+        );
+    }
+
+    #[test]
+    fn the_score_sits_before_content_so_content_stays_the_last_field() {
+        let hits = [hit(0.75, None)];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, true);
+        let keys: Vec<&str> = out["results"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        assert_eq!(keys.last(), Some(&"content"), "key order: {keys:?}");
+        assert!(keys.contains(&"score"), "key order: {keys:?}");
+    }
+
+    #[test]
+    fn a_score_is_rounded_to_four_decimals() {
+        let hits = [hit(0.123_456_79, None)];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, true);
+        assert_eq!(scores(&out), vec![Some(0.1235)]);
+    }
+
+    #[test]
+    fn the_hybrid_stack_shows_no_score_and_says_why() {
+        let hits = [hit(0.5, None), hit(0.333, None)];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, false);
+        assert_eq!(scores(&out), vec![None, None]);
+        let note = out["score_note"].as_str().expect("score_note");
+        assert!(note.contains("CODESCOUT_RERANK"), "note: {note}");
+    }
+
+    #[test]
+    fn a_reranked_hybrid_stack_shows_the_cross_encoder_score() {
+        let hits = [hit(0.5, Some(0.91)), hit(0.333, Some(0.12))];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, false);
+        assert_eq!(scores(&out), vec![Some(0.91), Some(0.12)]);
+        assert!(out.get("score_note").is_none());
+    }
+
+    #[test]
+    fn the_cross_encoder_score_wins_over_the_similarity_on_a_dense_only_stack() {
+        let hits = [hit(0.4, Some(0.88))];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, true);
+        assert_eq!(scores(&out), vec![Some(0.88)]);
+    }
+
+    #[test]
+    fn a_page_where_only_some_hits_were_reranked_shows_no_score() {
+        // Two scales in one page would make the numbers compare across meanings.
+        let hits = [hit(0.5, Some(0.9)), hit(0.333, None)];
+        let mut out = response(&hits);
+        stamp_scores(&mut out, &hits, false);
+        assert_eq!(scores(&out), vec![None, None]);
+        assert!(out.get("score_note").is_some());
+    }
+
+    #[test]
+    fn an_empty_page_gets_neither_a_score_nor_a_note() {
+        let mut out = response(&[]);
+        stamp_scores(&mut out, &[], false);
+        assert!(out.get("score_note").is_none());
+    }
+}
