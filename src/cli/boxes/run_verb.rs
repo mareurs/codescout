@@ -194,6 +194,18 @@ pub fn run_and_commit(
     verb: &str,
     args: &[String],
 ) -> Result<i32> {
+    run_and_commit_to(exe, root, key, verb, args, &mut std::io::stderr())
+}
+
+/// [`run_and_commit`] printing what the commit step did to `out`.
+pub(super) fn run_and_commit_to(
+    exe: &Path,
+    root: &Path,
+    key: &str,
+    verb: &str,
+    args: &[String],
+    out: &mut dyn std::io::Write,
+) -> Result<i32> {
     // Read before the verb runs: a verb cannot switch its own commit on. A box that cannot be
     // loaded is `run_verb`'s refusal to word.
     let schema = load_collection(root, key).ok().and_then(|loaded| {
@@ -206,7 +218,7 @@ pub fn run_and_commit(
     });
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
-        say_failed_verb(&ran, &mut std::io::stderr());
+        say_failed_verb(&ran, out);
         return Ok(ran.code);
     }
     let Some((dir, schema)) = schema else {
@@ -215,7 +227,7 @@ pub fn run_and_commit(
     // From here the verb has run and may have created files: whatever goes wrong is reported with
     // those paths and is never a `NOT DONE`, which would invite a second run and duplicates.
     let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
-    Ok(conclude(result, &ran, &mut std::io::stderr()))
+    Ok(conclude(result, &ran, out))
 }
 
 /// A verb that exited non-zero is never committed. When it created files first, say so: they stay
@@ -231,7 +243,8 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
 }
 
 /// Say what the commit step did and give the exit code: the verb's own, or 1 when a commit was
-/// attempted and failed, or the step itself could not run.
+/// attempted and failed, or when the commit stands but a later step failed, or when the step
+/// could not run.
 fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io::Write) -> i32 {
     let mut say = |text: String| {
         let _ = writeln!(out, "{text}");
@@ -258,7 +271,11 @@ fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io:
             say(format!(
                 "commit step failed after the commit succeeded: {reason}"
             ));
-            say("the commit holds:".to_string());
+            if paths.is_empty() {
+                say("the commit holds none of the files the verb created".to_string());
+            } else {
+                say("the commit holds:".to_string());
+            }
             for p in &paths {
                 say(format!("  {p}"));
             }
@@ -593,7 +610,10 @@ mod tests {
         });
         assert_eq!(conclude(failed, &ran, &mut out), 1);
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("nope") && text.contains("d/a.md"), "{text}");
+        assert_eq!(
+            text,
+            "not committed: git commit refused: nope\n  d/a.md (left in the working tree)\n"
+        );
 
         // A commit that stands is never "not committed", and its files are not "left" anywhere.
         let mut out = Vec::new();
@@ -607,11 +627,25 @@ mod tests {
             text.contains("commit step failed after the commit succeeded: git commit succeeded"),
             "{text}"
         );
+        assert!(text.contains("\nthe commit holds:\n  d/a.md\n"), "{text}");
         assert!(text.contains("d/a.md"), "{text}");
         assert!(!text.contains("not committed"), "{text}");
         assert!(!text.contains("left in the working tree"), "{text}");
         // The other variant keeps its wording.
         assert!(!text.contains("(left"), "{text}");
+
+        // A stand whose commit holds none of the files lists none and does not say it holds them.
+        let mut out = Vec::new();
+        let gone = Ok(CommitOutcome::CommitStands {
+            reason: "r".into(),
+            paths: vec![],
+        });
+        assert_eq!(conclude(gone, &ran, &mut out), 1);
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(
+            text,
+            "commit step failed after the commit succeeded: r\nthe commit holds none of the files the verb created\n"
+        );
 
         // `Err` after the verb ran is no `NOT DONE`: exit 1, and the created paths are printed.
         let mut out = Vec::new();
@@ -650,6 +684,23 @@ mod tests {
         let mut out = Vec::new();
         say_failed_verb(&none, &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_failing_verb_that_created_files_prints_through_run_and_commit() {
+        // The stub exits 3 after reporting two created paths: the print reaches the writer given
+        // to `run_and_commit_to`, and the verb's code passes through.
+        let r = repo();
+        let exe = stub(r.path(), 3);
+        let mut out = Vec::new();
+        let code = run_and_commit_to(&exe, r.path(), "l", "file", &[], &mut out).unwrap();
+        assert_eq!(code, 3);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("not committed: the verb exited 3"), "{text}");
+        assert!(
+            text.contains("  docs/trackers/ledgers/l/new-a.md (left in the working tree)"),
+            "{text}"
+        );
     }
 
     #[test]

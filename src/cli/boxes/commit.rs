@@ -21,8 +21,9 @@ use crate::librarian::lifecycle::schema::CollectionSchema;
 /// What the commit step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitOutcome {
-    /// The new entries are in `HEAD` (commit `sha`) and clean in the shared index; the working tree
-    /// is as the verb left it.
+    /// The new entries are in `HEAD` (commit `sha`). The shared index holds them too, or, when the
+    /// retry ran out, a warning on stderr names the command that does it. The working tree is as
+    /// the verb left it.
     Committed { sha: String, paths: Vec<String> },
     /// A condition failed, so nothing was committed and nothing changed: `HEAD`, the shared index
     /// and the working tree are as before. `paths` are the files the verb reported, deduplicated,
@@ -269,12 +270,13 @@ fn commit_with(
     };
     // Our commit exists in the history: the shared index is brought in line for the paths `HEAD`
     // holds before the outcome is returned, so a peer's next plain `git commit` cannot record the
-    // entries as deleted.
+    // entries as deleted. A path a peer's commit removed from `HEAD` is neither staged nor listed.
     let stands = |reason: String| {
-        sync_shared_index(git, &paths, None, true);
+        let held = held_in_head(git, &paths);
+        sync_shared_index(git, &held, None);
         Ok(CommitOutcome::CommitStands {
             reason,
-            paths: paths.clone(),
+            paths: held,
         })
     };
 
@@ -343,22 +345,7 @@ fn commit_with(
                  commit {sha} was undone"
             ));
         }
-        let outcome = {
-            let peer = match git.run(&["diff", "--name-only", &base, &parent], None) {
-                Ok(out) => String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .map(str::to_string)
-                    .collect::<Vec<_>>(),
-                Err(_) => Vec::new(),
-            };
-            let listed = peer.join(" ");
-            format!(
-                "NOT undone ({}); commit {sha} reverts the changes of commit {parent} on the \
-                 tip. The paths of that commit: {listed}. Repair: git checkout {parent} -- \
-                 {listed}, then commit",
-                said(&undo)
-            )
-        };
+        let outcome = not_undone(git, &base, &parent, &sha, &said(&undo));
         return stands(format!(
             "HEAD moved during the commit (expected parent {base}, found {parent}); \
              commit {sha} was {outcome}"
@@ -367,31 +354,21 @@ fn commit_with(
 
     // The commit stands. The shared index gets the same entries so `git status` shows them clean.
     // When it fails the warning is printed and the commit is not undone.
-    sync_shared_index(git, &paths, Some(&sha), false);
+    sync_shared_index(git, &paths, Some(&sha));
     Ok(CommitOutcome::Committed { sha, paths })
 }
 
 /// `update-index --add` of `paths` in the shared index, so `git status` shows them clean. Peers hold
-/// its lock briefly and often, so a few tries. With `check_head` only the paths `HEAD` holds are
-/// added (a path that is not in `HEAD` must not be added: that would stage a file nobody committed).
+/// its lock briefly and often, so a few tries. The caller passes only paths `HEAD` holds: adding a
+/// path that is not in `HEAD` would stage a file nobody committed.
 /// When it still fails the commit is not undone: the command that finishes the job is printed.
 /// Returns whether the shared index is in line.
-fn sync_shared_index(git: &Git, paths: &[String], sha: Option<&str>, check_head: bool) -> bool {
-    let held: Vec<&String> = paths
-        .iter()
-        .filter(|p| {
-            // A `git` that cannot answer keeps the path: the printed command is then the repair.
-            !check_head
-                || git
-                    .succeeds(&["cat-file", "-e", &format!("HEAD:./{p}")], None)
-                    .unwrap_or(true)
-        })
-        .collect();
-    if held.is_empty() {
+fn sync_shared_index(git: &Git, paths: &[String], sha: Option<&str>) -> bool {
+    if paths.is_empty() {
         return true;
     }
     let mut add = vec!["update-index", "--add", "--"];
-    add.extend(held.iter().map(|p| p.as_str()));
+    add.extend(paths.iter().map(String::as_str));
     let mut why = String::new();
     for attempt in 0..SHARED_INDEX_TRIES {
         if attempt > 0 {
@@ -406,12 +383,89 @@ fn sync_shared_index(git: &Git, paths: &[String], sha: Option<&str>, check_head:
             }
         }
     }
-    let held: Vec<String> = held.into_iter().cloned().collect();
     eprintln!(
         "{}",
-        finish_by_hand(sha.unwrap_or("(see git log)"), &why, &held)
+        finish_by_hand(sha.unwrap_or("(see git log)"), &why, paths)
     );
     false
+}
+
+/// The paths `HEAD` holds. A `git` that cannot answer keeps the path: the printed command is then
+/// the repair.
+fn held_in_head(git: &Git, paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|p| {
+            git.succeeds(&["cat-file", "-e", &format!("HEAD:./{p}")], None)
+                .unwrap_or(true)
+        })
+        .cloned()
+        .collect()
+}
+
+/// `p` as one word of a POSIX shell command line.
+fn quote_path(p: &str) -> String {
+    format!("'{}'", p.replace('\'', "'\\''"))
+}
+
+/// The text for a commit of ours that stands on top of a peer's commit (`parent`) because the undo
+/// found a later peer commit on the tip, so nothing was rewound. Names the peer commits whose
+/// changes ours reverts and the commands that put those changes back.
+fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> String {
+    let range = format!("{base}..{parent}");
+    let peers = match git.run(&["log", "--format=%h", &range], None) {
+        Ok(out) if out.status.success() => {
+            let listed = String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!listed.is_empty()).then_some(listed)
+        }
+        _ => None,
+    }
+    .unwrap_or_else(|| parent[..parent.len().min(12)].to_string());
+    let listed: Vec<String> =
+        match git.run(&["diff", "--name-only", "--relative", base, parent], None) {
+            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            _ => Vec::new(),
+        };
+    // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
+    let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
+        git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
+            .unwrap_or(true)
+    });
+    let quoted = |ps: &[String]| {
+        ps.iter()
+            .map(|p| quote_path(p))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut text =
+        format!("NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. ");
+    if present.is_empty() && deleted.is_empty() {
+        text.push_str(&format!(
+            "the paths of that commit could not be listed: run git diff --name-only {base} {parent}"
+        ));
+        return text;
+    }
+    text.push_str("Repair: ");
+    if !present.is_empty() {
+        text.push_str(&format!(
+            "git restore --source {parent} --staged --worktree -- {}, then commit",
+            quoted(&present)
+        ));
+    }
+    if !deleted.is_empty() {
+        let lead = if present.is_empty() { "" } else { "; and " };
+        text.push_str(&format!(
+            "{lead}git rm -- {} (the peer deleted them)",
+            quoted(&deleted)
+        ));
+    }
+    text
 }
 
 const SHARED_INDEX_TRIES: u32 = 5;
@@ -924,20 +978,109 @@ mod tests {
             ..t.git()
         };
         let count = { t.g(&["rev-list", "--count", "HEAD"]) };
+        let base = t.g(&["rev-parse", "HEAD"]);
         let out = t.commit_by(&git, &[&entry], &[]).unwrap();
         let CommitOutcome::CommitStands { reason, .. } = out else {
             panic!("{out:?}");
         };
         assert!(reason.contains("NOT undone"), "{reason}");
-        // The message says what to do: which commit reverts which, the peer's paths, the repair.
-        assert!(reason.contains("reverts the changes of commit"), "{reason}");
-        assert!(reason.contains("peer.txt"), "{reason}");
-        assert!(reason.contains("git checkout "), "{reason}");
+        // The message says what to do: the peer commits that are reverted, and the repair that
+        // restores the peer's paths from the first of them.
+        let parent = t.g(&["rev-parse", "HEAD~2"]);
+        let short = t.g(&["log", "--format=%h", &format!("{base}..{parent}")]);
+        assert_eq!(short.lines().count(), 1, "{short}");
+        assert!(
+            reason.contains(&format!("reverts the changes of {short} on the tip")),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&format!(
+                "git restore --source {parent} --staged --worktree -- 'peer.txt'"
+            )),
+            "{reason}"
+        );
+        assert!(!reason.contains("git checkout"), "{reason}");
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer two");
         // base + peer + ours + peer two.
         assert_eq!(
             t.g(&["rev-list", "--count", "HEAD"]),
             (count.parse::<u32>().unwrap() + 3).to_string()
+        );
+    }
+
+    #[test]
+    fn a_stand_whose_path_is_gone_from_head_lists_it_nowhere() {
+        let t = repo(true);
+        hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
+        let entry = new_entry(&t, "n.md");
+        let peer = std::cell::Cell::new(false);
+        // After our commit, before the lookup: a peer commit deletes the entry from the tip. Our
+        // commit still stands (its parent is the base), but `HEAD` no longer holds the entry.
+        let inject = |first: &str| {
+            if first == "log" && !peer.replace(true) {
+                t.g(&["add", &entry]);
+                t.g(&["rm", "-q", "--cached", &entry]);
+                t.g(&["commit", "-q", "-m", "peer deletes the entry"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        let CommitOutcome::CommitStands { reason, paths } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("cannot be identified"), "{reason}");
+        assert!(paths.is_empty(), "{paths:?}");
+        // No path was staged for a file that no commit holds, and the file is still on disk.
+        assert_eq!(t.g(&["ls-files", "--", &entry]), "");
+        assert!(t.repo.path().join(&entry).is_file());
+    }
+
+    #[test]
+    fn the_repair_text_quotes_paths_and_says_what_to_do_about_a_deleted_one() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        let odd = "my peer's file.txt";
+        let gone = format!("{DIR}/old.md");
+        t.write(odd, "peer\n");
+        t.write("peer2.txt", "peer2\n");
+        let state = std::cell::Cell::new(0);
+        let inject = |first: &str| {
+            // One peer commit adds the odd name and deletes a tracked file, right before ours.
+            if first == "commit" && state.get() == 0 {
+                state.set(1);
+                t.g(&["add", odd]);
+                t.g(&["rm", "-q", &gone]);
+                t.g(&["commit", "-q", "-m", "peer"]);
+            }
+            // Then a second peer commit lands on top of ours, so the undo is refused.
+            if first == "log" && state.get() == 1 {
+                state.set(2);
+                t.g(&["add", "peer2.txt"]);
+                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        let CommitOutcome::CommitStands { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("NOT undone"), "{reason}");
+        let parent = t.g(&["rev-parse", "HEAD~2"]);
+        assert!(
+            reason.contains(&format!(
+                "git restore --source {parent} --staged --worktree -- 'my peer'\\''s file.txt', then commit"
+            )),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&format!("; and git rm -- '{gone}' (the peer deleted them)")),
+            "{reason}"
         );
     }
 

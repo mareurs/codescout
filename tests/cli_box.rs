@@ -407,6 +407,25 @@ fn the_log_holds_through_the_door() {
 }
 
 #[test]
+fn box_help_states_the_safety_rules() {
+    let fx = fixture();
+    let out = boxed(&fx, &["--help"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The help wraps at the width clap picks, so compare the words, not the line breaks.
+    let help = text(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for sentence in [
+        "A verb runs with your full rights.",
+        "A permission rule that allows every `codescout box` call allows every script in the repository.",
+        "git config codescout.boxCommit false",
+    ] {
+        assert!(help.contains(sentence), "missing {sentence:?} in: {help}");
+    }
+}
+
+#[test]
 fn a_missing_verb_is_not_done_through_the_binary() {
     let fx = fixture();
     box_with_verb(&fx, "real", "print(1)\n");
