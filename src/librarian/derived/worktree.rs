@@ -238,9 +238,11 @@ pub(crate) fn read_layer(
 /// One `Added` or `Modified` path: skip it, drop it (it vanished), or read it.
 ///
 /// A refusal by the door (a directory at a tracked `x.md` path, a file that resolves outside the
-/// repository or is on the read deny-list, a file swapped while it was opened) is a skip
-/// (`read_refused`) that costs only this file (E4b1-R11). Any other I/O error, a permission
-/// failure or a file too large to hold included, still fails the read.
+/// repository or is on the read deny-list, a file swapped while it was opened) is read again once,
+/// at once: an editor's atomic save that swapped the file during the first read is then read whole.
+/// A second refusal is a skip (`read_refused`) that costs only this file (E4b1-R11); a refusal that
+/// holds (a directory, a link out, the deny-list) is simply refused twice. Any other I/O error, a
+/// permission failure or a file too large to hold included, still fails the read.
 fn read_present(
     door: &ReadDoor,
     workdir: &Path,
@@ -248,6 +250,20 @@ fn read_present(
     rel_path: &str,
     state: LayerState,
     layer: &mut Layer,
+) -> anyhow::Result<()> {
+    read_present_with(workdir, space, rel_path, state, layer, &mut |path| {
+        door.bytes(path)
+    })
+}
+
+/// [`read_present`] with the door's read given, so that a test can refuse the first attempt.
+fn read_present_with(
+    workdir: &Path,
+    space: &KeySpace,
+    rel_path: &str,
+    state: LayerState,
+    layer: &mut Layer,
+    read: &mut dyn FnMut(&Path) -> Result<Vec<u8>, ReadError>,
 ) -> anyhow::Result<()> {
     // Checked before anything is touched, as the commit scan does: an excluded path is never read.
     if space.is_outside(rel_path) {
@@ -267,7 +283,11 @@ fn read_present(
         }
         Err(e) => bail!("checking {rel_path} in the working tree: {e}"),
     }
-    let bytes = match door.bytes(&path) {
+    let read = match read(&path) {
+        Err(ReadError::Refused(_)) => read(&path),
+        first => first,
+    };
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             layer.gone(rel_path);
@@ -920,6 +940,63 @@ mod tests {
             .unwrap();
         assert_eq!(cached, 0);
     }
+
+    // mutation: no second read after a refusal: a file an atomic save swapped during the first read
+    // is skipped for this refresh. Or a retry on an I/O error, or more than one retry.
+    #[test]
+    fn a_refused_read_is_tried_once_more_and_then_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "# A\n").unwrap();
+        let space = KeySpace::empty();
+        // The read refused `refusals` times and then served from disk (or failing with `io`): the
+        // layer, or the error, and the number of reads.
+        let read = |refusals: usize, io: bool| {
+            let mut layer = Layer::default();
+            let mut calls = 0;
+            let result = read_present_with(
+                &root,
+                &space,
+                "docs/a.md",
+                LayerState::Modified,
+                &mut layer,
+                &mut |path| {
+                    calls += 1;
+                    if calls <= refusals {
+                        Err(ReadError::Refused(anyhow::anyhow!("it changed")))
+                    } else if io {
+                        Err(ReadError::Io(std::io::Error::from(
+                            std::io::ErrorKind::PermissionDenied,
+                        )))
+                    } else {
+                        Ok(std::fs::read(path).unwrap())
+                    }
+                },
+            );
+            (result.map(|()| layer), calls)
+        };
+
+        let (layer, calls) = read(1, false);
+        let layer = layer.unwrap();
+        assert_eq!(calls, 2, "refused once, then read again");
+        assert_eq!(layer.upserts[0].text, Ok("# A\n".to_owned()));
+        assert!(layer.rows[0].sha256.is_some());
+
+        let (layer, calls) = read(2, false);
+        let layer = layer.unwrap();
+        assert_eq!(calls, 2, "refused twice: no third read");
+        assert_eq!(layer.upserts[0].text, Err(Skip::ReadRefused));
+        assert_eq!(layer.rows[0].sha256, None);
+
+        let (_, calls) = read(0, false);
+        assert_eq!(calls, 1, "a read the door admits is read once");
+
+        let (result, calls) = read(0, true);
+        assert!(result.is_err(), "an I/O error still fails the read");
+        assert_eq!(calls, 1, "an I/O error is not read again");
+    }
+
     // A directory at a tracked `x.md` path is `Modified` in the status and no regular file, so the
     // read door refuses it (E4b1-R11): one skip, and the rest of the working tree is read.
     // mutations: fail the read on a refusal (the refresh then errors, and so does every later

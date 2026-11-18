@@ -7,7 +7,9 @@
 //! never read-write, whose close checkpoints that checkout's WAL and deletes it). The copy is
 //! taken in one read transaction by the online backup API, into a fresh temporary file beside the
 //! target that is then hard-linked to the target, so a seed never replaces an index that another
-//! opener created meanwhile. The caller passes the catalog path of a checkout (`catalog_of`), so
+//! opener created meanwhile. Before the copy, the temporaries a killed seeder left beside the
+//! target (each the size of the index) are removed when their process is dead
+//! ([`sweep_dead_temporaries`]). The caller passes the catalog path of a checkout (`catalog_of`), so
 //! this file names no catalog path of its own (the tripwire
 //! `only_the_reader_and_the_cutover_use_the_checkouts_catalog_path`).
 
@@ -50,7 +52,8 @@ pub(super) enum Seeded {
 /// when `repo` is a linked worktree, none of the index's names ([`CATALOG_NAMES`]) exists under
 /// `root`, the main working tree holds a regular-file index at this build's
 /// [`SCHEMA_VERSION`] that passes that checkout's own guard, and git ignores the temporary copy's
-/// name in this worktree. Synchronous; it takes no lock.
+/// name in this worktree. Before it copies, it removes the temporaries a dead process left
+/// ([`sweep_dead_temporaries`]). Synchronous; it takes no lock.
 pub(super) fn seed_from_main(
     repo: &git2::Repository,
     root: &Path,
@@ -130,6 +133,7 @@ pub(super) fn seed_from_main_with(
         }
         Err(_) => return Seeded::Failed("the index path is not under the worktree".to_owned()),
     }
+    sweep_dead_temporaries(&target);
     match copy_and_link(&source, &target, temporary, between_copy_and_link) {
         Ok(seeded) => seeded,
         Err(e) => Seeded::Failed(format!("{e:#}")),
@@ -273,6 +277,74 @@ fn unlink_temporary(path: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::other("an injected failure"));
     }
     std::fs::remove_file(path)
+}
+
+/// The suffixes of the side files SQLite may leave beside a seed's temporary copy.
+const SIDE_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
+
+/// The process id in `name` when `name` is exactly a seed temporary of the index file named
+/// `index_name` ([`temporary_path`]: `<index_name>.seed-<pid>-<nanos>`, both ASCII digits), or one
+/// of its side files (one of [`SIDE_SUFFIXES`] after it). Any other name is `None`.
+fn temporary_pid(name: &str, index_name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(index_name)?.strip_prefix(".seed-")?;
+    let rest = SIDE_SUFFIXES
+        .iter()
+        .find_map(|suffix| rest.strip_suffix(suffix))
+        .unwrap_or(rest);
+    let (pid, nanos) = rest.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(nanos) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Remove the seed temporaries of `target` that a killed seeder left beside it, each the size of
+/// the whole index. Only the entries of `target`'s own directory are looked at, with no recursion;
+/// only a regular file (never a link or a directory) whose name is exactly a temporary's
+/// ([`temporary_pid`]) and whose process is dead is removed. A process is alive while `/proc`
+/// names it; where there is no `/proc`, nothing is swept. This process's own pid is never swept. A
+/// removal that fails is logged and the seed goes on.
+fn sweep_dead_temporaries(target: &Path) {
+    let proc = Path::new("/proc");
+    if !proc.join("self").exists() {
+        return;
+    }
+    let (Some(dir), Some(index_name)) = (
+        target.parent(),
+        target.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let own = std::process::id();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|n| temporary_pid(n, index_name)) else {
+            continue;
+        };
+        if pid == own || proc.join(pid.to_string()).exists() {
+            continue;
+        }
+        let path = dir.join(&name);
+        if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => removed += 1,
+            Err(e) => tracing::info!(
+                name = %name.to_string_lossy(),
+                error = %e.kind(),
+                "a seed temporary a dead process left cannot be removed"
+            ),
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, "removed the seed temporaries a dead process left");
+    }
 }
 
 /// The name of a seed's temporary copy beside `target`: `<target>.seed-<pid>-<nanos>`.
@@ -570,6 +642,140 @@ mod tests {
         );
         assert!(seed_temporaries(&wt).is_empty());
         assert_eq!(opens_equal(&wt), Refresh::Current);
+    }
+    /// A pid above every `pid_max`: no process holds it.
+    #[cfg(target_os = "linux")]
+    const DEAD_PID: u32 = u32::MAX;
+
+    /// The precondition of the sweep tests: `/proc` names live processes, and [`DEAD_PID`] is not
+    /// one of them.
+    #[cfg(target_os = "linux")]
+    fn proc_names_the_dead_pid_dead() {
+        assert!(Path::new("/proc/self").exists(), "precondition: /proc");
+        assert!(
+            !Path::new(&format!("/proc/{DEAD_PID}")).exists(),
+            "precondition: no process {DEAD_PID}"
+        );
+    }
+
+    /// `name` in `root/.codescout`, written with a few bytes.
+    #[cfg(target_os = "linux")]
+    fn leak(root: &Path, name: &str) -> PathBuf {
+        let path = root.join(".codescout").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "leaked").unwrap();
+        path
+    }
+
+    // mutation: no sweep: the temporary copy and the `-wal` a killed seeder left stay at full size.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_seed_removes_the_temporaries_a_dead_process_left() {
+        proc_names_the_dead_pid_dead();
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh_with(&main, false).unwrap());
+        let copy = leak(&wt, &format!("derived.db.seed-{DEAD_PID}-17"));
+        let wal = leak(&wt, &format!("derived.db.seed-{DEAD_PID}-17-wal"));
+        assert_eq!(seed(&wt), Seeded::Seeded);
+        assert!(!exists(&copy) && !exists(&wal));
+        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 0 },
+            }
+        );
+    }
+
+    // mutation: sweep a live process's temporary (skip the liveness check, or the own-pid check):
+    // a concurrent seeder's copy is removed under it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_seed_keeps_the_temporaries_of_a_live_process() {
+        proc_names_the_dead_pid_dead();
+        assert!(
+            Path::new("/proc/1").exists(),
+            "precondition: process 1 is alive"
+        );
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh_with(&main, false).unwrap());
+        let own = leak(&wt, &format!("derived.db.seed-{}-17", std::process::id()));
+        let own_wal = leak(
+            &wt,
+            &format!("derived.db.seed-{}-17-wal", std::process::id()),
+        );
+        let init = leak(&wt, "derived.db.seed-1-17-shm");
+        assert_eq!(seed(&wt), Seeded::Seeded);
+        assert!(exists(&own) && exists(&own_wal) && exists(&init));
+    }
+
+    // mutation: sweep a name that only starts like a temporary, or another index's, or follow a
+    // link (`metadata` in place of `symlink_metadata`): a file that is not ours is removed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_seed_leaves_alone_what_is_not_exactly_a_dead_temporary() {
+        proc_names_the_dead_pid_dead();
+        let (tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh_with(&main, false).unwrap());
+        let kept: Vec<PathBuf> = [
+            "derived.db.seed-abc".to_owned(),
+            format!("derived.db.seed-{DEAD_PID}"),
+            format!("derived.db.seed-{DEAD_PID}-2-other"),
+            format!("derived.db.seed-{DEAD_PID}-2-wal-wal"),
+            format!("derived.db.seed--{DEAD_PID}-2"),
+            format!("derived.db.seed-{DEAD_PID}-"),
+            format!("other.db.seed-{DEAD_PID}-2"),
+            format!("derived.dbx.seed-{DEAD_PID}-2"),
+        ]
+        .iter()
+        .map(|name| leak(&wt, name))
+        .collect();
+        let dir = wt
+            .join(".codescout")
+            .join(format!("derived.db.seed-{DEAD_PID}-3"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("inside"), "x").unwrap();
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, "not the seed's").unwrap();
+        let link = wt
+            .join(".codescout")
+            .join(format!("derived.db.seed-{DEAD_PID}-4"));
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+
+        assert_eq!(seed(&wt), Seeded::Seeded);
+        for path in &kept {
+            assert!(exists(path), "{} was removed", path.display());
+        }
+        assert!(dir.join("inside").exists(), "the directory was touched");
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()),
+            "the link was removed"
+        );
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "not the seed's");
+    }
+
+    // mutation: sweep before the cheap checks: a checkout that does not seed loses its files.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_sweep_when_the_checkout_does_not_seed() {
+        proc_names_the_dead_pid_dead();
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh_with(&main, false).unwrap());
+        let in_main = leak(&main, &format!("derived.db.seed-{DEAD_PID}-5"));
+        assert_eq!(seed(&main), Seeded::NotLinked);
+        assert!(
+            exists(&in_main),
+            "the main checkout is not seeded, so not swept"
+        );
+
+        drop(open_fresh(&wt).unwrap());
+        let in_wt = leak(&wt, &format!("derived.db.seed-{DEAD_PID}-6"));
+        assert_eq!(seed(&wt), Seeded::TargetExists);
+        assert!(
+            exists(&in_wt),
+            "a worktree with an index is not seeded, so not swept"
+        );
     }
 
     // mutation: open the source read-write or with `schema::open`; seed the main checkout itself;
