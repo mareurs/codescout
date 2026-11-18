@@ -1,7 +1,7 @@
 ---
-status: open
+status: mitigated
 opened: 2026-11-17
-closed:
+closed: 2026-11-18
 severity: medium
 owner: marius
 related: []
@@ -65,19 +65,26 @@ The `df -i` output above and the day-by-day counts (`find ... -printf '%TY-%Tm-%
 
 ## Fix
 
-Not implemented here. Recommended: in the `cfg(test)` block, on the first call per process (inside the same `OnceLock` initialiser that reads the first-use time), sweep `/tmp/codescout-native-provenance-test-*` entries owned by the effective uid whose modification time is older than 24 hours, ignoring every error. An exit-time removal is weaker for the reasons above. The sweep must not remove a directory a live process holds a lock on; the 24-hour age bound is what keeps it away from a live test run.
+`scripts/gate.sh` sweeps the leaked roots once per gate run: `find /tmp -maxdepth 1 -type d -name 'codescout-native-provenance-test-*' -user <uid> -mmin +1440 -exec rm -rf`. `CODESCOUT_GATE_TEST_ROOTS_BASE` moves the base and `off` switches it off. The sweep is not in the test process: nextest starts one process per test (about 11700 a run), and a read of `/tmp` at 87295 entries costs about 0.26 s, so a per-process sweep would add about 50 minutes of CPU to a run (arithmetic on a measurement, not a run). `-type d` leaves a link or a file alone, and an age bound of one day keeps the sweep away from a test run another session has now.
+
+The leak itself is not closed: every test process still makes one root, and a run outside the gate (`cargo test`, `scripts/with-slot.sh`) leaves it until the next gate sweeps it. That is why the status is `mitigated`. A cleanup on 2026-11-18 removed 71465 directories older than a day: used inodes in `/tmp` fell from 504484 (13%) to 199363 (5%), and 15983 younger ones stayed.
 
 ## Tests added
 
-N/A: the bug is open and has no fix yet. A test for the sweep would plant an old directory and a fresh one with an injected clock or an injected root, and assert that only the old one is removed.
+`tests/test_python_runner.py`: `test_a_stale_test_coordination_root_left_by_a_test_process_is_swept` (an old root goes; a young root, an unrelated directory, an old link whose target keeps its file, and an old plain file with the name stay) and `test_the_sweep_of_test_coordination_roots_can_be_switched_off`. The first was red before the change. Mutations killed: dropping `-type d` (the link is removed) and an age bound of 0 (the young root is removed). The `-user` clause has no test: a test would need a second user.
 
 ## Workarounds
 
-Remove `/tmp/codescout-native-provenance-test-*` when no test is running, or reboot (tmpfs).
+Remove `/tmp/codescout-native-provenance-test-*` older than a day when no test is running, or reboot (tmpfs); the gate now does the first.
 
 ## Resume
 
-Implement the sweep in `src/tools/native_provenance_fence.rs` as described under Fix; take the sweep's root and age as parameters (test-env-isolation: no process-global state in the test). Run `cargo test --lib native_provenance_fence` and the gate.
+To close the leak, not only bound it, a test process would have to own and remove its root, which nextest's kill on timeout and the absence of a drop for statics prevent; or the root would have to move under a directory the gate removes (`TMPDIR`), which bug 014d191263c78130 shows can leave directories in a checkout when `TMPDIR` is inside a workspace. Neither is planned.
+
+## Fix provenance
+
+- **SHA:** `ec6b6e889` (`experiments`)
+- **patch-id:** `c5227b02b0db`
 
 ## References
 
