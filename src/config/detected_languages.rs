@@ -10,7 +10,7 @@
 //! When the merged config has no `languages` key, the list is detected from the files under the
 //! root, with the bounded scan that sub-project discovery already runs on every activation.
 //! A key that is present is never touched: `languages = []` is a way to switch the LSP tools off.
-//! Finding A-011 (`docs/issues/2026-11-17-activating-a-project-with-no-detected-languages-removes-references-call-graph-and-symbol-at.md`).
+//! Finding A-011 (`docs/issues/archive/2026-11-17-activating-a-project-with-no-detected-languages-removes-references-call-graph-and-symbol-at.md`).
 
 use std::path::Path;
 

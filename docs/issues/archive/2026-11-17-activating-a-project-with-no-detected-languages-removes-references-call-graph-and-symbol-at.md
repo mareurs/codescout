@@ -1,7 +1,7 @@
 ---
-id: eebaaeb408a3cbfc
+id: 40a8ed2b60f03110
 kind: bug
-status: open
+status: fixed
 title: 'BUG: activating a project whose languages come back empty removes references, call_graph and symbol_at for the whole session'
 owners:
 - marius
@@ -9,9 +9,9 @@ tags:
 - cluster/value-correct-in-a-frame-its-name-does-not-state
 - albert-feedback
 - workspace
+closed: 2026-11-18
 opened: 2026-11-17
 severity: medium
-unverified: The withdrawal of the tools was seen as harness announcements, not by reading the server's tool list. Whether the server or the harness removes them was not determined.
 ---
 
 # BUG: activating a project whose languages come back empty removes references, call_graph and symbol_at for the whole session
@@ -52,7 +52,9 @@ Linux, Claude Code, server build `325a43f86`.
 
 ## Root cause
 
-Not investigated. Whether the server withdraws the three tools from its tool list when the active project has no languages, or the harness reacts to another change, was not determined. Only the three LSP-backed tools vanish.
+The server withdraws the tools, not the harness. `References`, `CallGraph` and `SymbolAt` declare `Availability::RequiresLsp`, and `CodeScoutServer::current_capabilities` (`src/server.rs`) sets `has_lsp` to "some language in `config.project.languages` has an LSP server config". `list_tools` hides the three tools when it is false. An empty list, or no active project, makes it false.
+
+`config.project.languages` came only from `.codescout/project.toml`, which onboarding writes and git ignores, so it does not travel into a linked worktree. `ProjectConfig::load_with_global_base` loaded a project without that file, or with a file that had no `languages` key, with an empty list. The activation response still listed the languages of the same project under `workspace`, because discovery detects them from the files (`scan_languages_by_dominance`). Two frames, one value, and the tool list followed the empty one.
 
 ## Evidence
 
@@ -66,11 +68,26 @@ None.
 
 ## Workarounds
 
-Activate the home project again; the tools return. In a worktree session, use `grep` and `symbols` in place of `references`.
+None needed once the server runs a build with the fix. Before it: activate the home project again, and use `grep` and `symbols` in a worktree session.
 
 ## Resume
 
-Derive `languages` from the workspace members, or from the manifest, when detection finds none. Keep the tool list independent of the active project; if a tool must vanish, name it in the activation response. Add a test that activates a project with no detected languages and compares the tool list before and after.
+Done. `src/config/detected_languages.rs`: when the merged config has no `languages` key, `fill_absent_languages` fills it from the same bounded scan (depth 6, 1000 files) that discovery runs on every activation. A key that is present is never touched, so `languages = []` still switches the LSP tools off. The call sits in `ProjectConfig::load_with_global_base`, so every load path gets it (`Agent::new`, activation, members, `reload_config_from_disk`).
+
+Verified live on a server built from `26a96f121` (2026-11-18): `workspace(activate)` on `.worktrees/albert-languages-20261118`, which has no `project.toml`, answered `languages: [markdown, python, rust, bash, typescript]` where the first reproduction answered `[]`. In that session `symbols` and `references` both answered on a file of the worktree.
+
+Not verified: the harness announcement itself. No "no longer available" announcement was seen after the fix, which is an absence, not a reading of the server's tool list. Whether `symbols` returning `null` inside linked worktrees (seen earlier the same day) had this cause was not separated from the work another session does on LSP routing for worktrees (memory `lsp-worktree-routing-state-20261118`).
+
+Not done: a test that activates a project and compares the advertised tool list before and after. A project with no source files still advertises no LSP tools, which is the `RequiresLsp` rule working as written.
+
+## Fix provenance
+
+- **SHA:** `26a96f121` (`experiments`)
+- **patch-id:** `daa21c33c3a6`
+
+## Tests added
+
+`src/config/detected_languages.rs`: 6 tests through `ProjectConfig::load_with_global_base` with an empty global layer. Without a `project.toml`, and with one that has no `languages` key, the languages of the files are detected (RED before the fix). An explicit empty list stays empty, declared languages are kept and not merged with detection, a directory without sources has none, and a detected language has an LSP config.
 
 ## References
 
