@@ -4,13 +4,11 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::derived_read::{with_subject, Read};
+use super::derived_read::{old_id_of_form, with_subject, Read};
 use super::doc_ref::OldIds;
 use super::ToolContext;
 use crate::librarian::catalog::{event_edges, events};
-use crate::librarian::derived::build::NAME_COMMITTED;
 use crate::librarian::derived::query;
-use crate::librarian::identity::grammar::{parse_target, Reference};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Args {
@@ -124,30 +122,6 @@ fn derived_page(
         }));
     }
     Ok(page(out, truncated))
-}
-
-/// What a `mutates` form of a section shows as the artifact it changed: the old id of the document
-/// that `[[key]]` (or `[[repo/key]]` of this checkout's committed name) names when the index holds
-/// exactly one with that key, else the form's own text (a document the index lacks or shares the
-/// key of, another repository, an entry `[[key:TOKEN]]`).
-fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Result<String> {
-    let inner = form
-        .strip_prefix("[[")
-        .and_then(|rest| rest.strip_suffix("]]"))
-        .unwrap_or(form);
-    let Reference::File { repo, key } = parse_target(inner) else {
-        return Ok(form.to_owned());
-    };
-    if let Some(qualifier) = repo {
-        let (name, source) = query::checkout_name(conn)?;
-        if source != NAME_COMMITTED || name != qualifier.as_str() {
-            return Ok(form.to_owned());
-        }
-    }
-    match query::documents_with_key(conn, key.as_str())?.as_slice() {
-        [rel_path] => Ok(ids.id_for(rel_path)),
-        _ => Ok(form.to_owned()),
-    }
 }
 
 /// The page of the old catalog's events of the artifact `id`.

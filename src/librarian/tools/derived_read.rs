@@ -2,16 +2,20 @@
 //!
 //! The actions listed in `DERIVED_READ_ACTIONS` take a document `id` that is a 16-hex id or a key, and
 //! `resolve_doc_refs` leaves it as given when the call reads the checkout's derived index
-//! (E4a-R14). [`with_subject`] is where `event_list`, `graph` and `state_at` resolve it: one door that
+//! (E4a-R14). [`with_subject`] is where those actions resolve it: one door that
 //! opens the index once, resolves the id over it ([`resolve_for_read`], E4b2-R3), and runs the
 //! tool's read over the open index with the subject and the old ids.
 
 use anyhow::Result;
+use rusqlite::Connection;
 
 use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution, ReadTarget};
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
 use super::{derived_checkout, ToolContext};
+use crate::librarian::derived::build::NAME_COMMITTED;
+use crate::librarian::derived::query;
 use crate::librarian::derived::reader::Fresh;
+use crate::librarian::identity::grammar::{parse_target, Reference};
 
 /// What [`with_subject`] gives back.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,6 +61,31 @@ pub(super) async fn with_subject<T: Send + 'static>(
     .await
     .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
     .map_err(refuse_unless_recoverable)
+}
+
+/// What a `mutates` form of an event section shows as the artifact it changed (`event_list`'s
+/// `mutates_artifacts`, `graph`'s `mutates` edge): the old id of the document that `[[key]]` (or
+/// `[[repo/key]]` of this checkout's committed name) names when the index holds exactly one with
+/// that key, else the form's own text (a document the index lacks or shares the key of, another
+/// repository, an entry `[[key:TOKEN]]`).
+pub(super) fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Result<String> {
+    let inner = form
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(form);
+    let Reference::File { repo, key } = parse_target(inner) else {
+        return Ok(form.to_owned());
+    };
+    if let Some(qualifier) = repo {
+        let (name, source) = query::checkout_name(conn)?;
+        if source != NAME_COMMITTED || name != qualifier.as_str() {
+            return Ok(form.to_owned());
+        }
+    }
+    match query::documents_with_key(conn, key.as_str())?.as_slice() {
+        [rel_path] => Ok(ids.id_for(rel_path)),
+        _ => Ok(form.to_owned()),
+    }
 }
 
 #[cfg(test)]
