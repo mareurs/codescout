@@ -357,6 +357,31 @@ tokio::task_local! {
     pub(crate) static PEER_SERVE_DISPATCH: bool;
 }
 
+/// How many linked worktrees a read notice names before it counts the rest.
+///
+/// The notice repeats on every unpinned call (and `run_command` carries it in two
+/// channels), so an unbounded list costs a checkout with many worktrees kilobytes per
+/// result.
+const NOTICE_WORKTREE_CAP: usize = 3;
+
+/// The worktree list a read notice embeds between its brackets: paths sorted as
+/// strings, at most [`NOTICE_WORKTREE_CAP`] of them, then the count of the rest.
+/// `list_git_worktrees` yields `read_dir` order, so the sort keeps the shown paths
+/// stable from call to call.
+pub(super) fn worktree_list_for_notice(worktrees: &[std::path::PathBuf]) -> String {
+    let mut paths: Vec<String> = worktrees.iter().map(|p| p.display().to_string()).collect();
+    paths.sort();
+    let hidden = paths.len().saturating_sub(NOTICE_WORKTREE_CAP);
+    paths.truncate(NOTICE_WORKTREE_CAP);
+    let mut out = paths.join(", ");
+    if hidden > 0 {
+        out.push_str(&format!(
+            " and {hidden} more; `git worktree list` names all"
+        ));
+    }
+    out
+}
+
 /// Notice that reads are resolving against a tree the caller never chose.
 ///
 /// `guard_worktree_write` refuses WRITES on exactly these two facts. Reads had
@@ -441,7 +466,7 @@ pub(super) async fn worktree_read_notice(
     if worktrees.is_empty() {
         return None;
     }
-    let list: Vec<String> = worktrees.iter().map(|p| p.display().to_string()).collect();
+    let list = worktree_list_for_notice(&worktrees);
 
     // Bug 184258b6a22ecfb5: the two remedies below (`workspace(action='activate', ...)`
     // and a per-call `workspace=` pin) are both unavailable to a peer-serve client —
@@ -462,7 +487,7 @@ pub(super) async fn worktree_read_notice(
              cannot be repinned from here -- the root named above is the tree every \
              call on this connection resolves against.",
             root.display(),
-            list.join(", "),
+            list,
         ));
     }
 
@@ -482,7 +507,7 @@ pub(super) async fn worktree_read_notice(
          workspace=\"<abs path>\" on a single call to pin the tree you mean. To work \
          in a linked worktree instead, activate the one you mean from the list above.",
         root.display(),
-        list.join(", "),
+        list,
         super::guards::activate_main_repo_call(root),
     ))
 }
