@@ -1,3 +1,4 @@
+mod detected_languages;
 pub mod embedding_env;
 pub mod global;
 pub mod project;
