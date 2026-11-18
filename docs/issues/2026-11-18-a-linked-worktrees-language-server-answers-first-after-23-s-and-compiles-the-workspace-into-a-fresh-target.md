@@ -108,6 +108,15 @@ N/A. Options, none tried:
 
 Done 2026-11-18, commit `27af4712c`: `rust` is on `PREWARM_LANGUAGES`, so activation, a project-id switch and server start pre-warm rust-analyzer for the activated root. This moves the first-call wait off the first call. It does not remove the load, and it does not cover a linked-worktree server that the main project reaches only by a call (activating the worktree itself does warm it). Gate: green except one failure caused by a peer's uncommitted archive move, see the memory `lsp-worktree-routing-state-20261118`. Not measured live: the first `references` after a Rust activation with this binary.
 
+
+Live check of `27af4712c` (2026-11-18 16:54 to 17:00; binary `target/release/codescout` built 16:53:58; `mcp_call.py` starts `codescout start` in a fresh worktree, then asks `references` on `lsp_root_for`):
+
+- The pre-warm starts the server before any call. In a fresh worktree with no `project.toml` (the file is gitignored), `lsp_events` holds `rust | new_session | 14:58:05` one second after launch, and the Rust mux process was 5 s old at the first sample, 44 s before the first call.
+- First `references` on a quiet machine, paired: no delay 25.1 s (load 17 at start); first call 45 s after start 9.9 s (load 25 at start), with `first_response_ms` 9746 recorded for it. The second call took 0.2 to 0.3 s in both. So the pre-warm removed about 15 s of the first-call wait.
+- About 10 s remain on the first `references` even when the server ran for 44 s. That is the first query itself, not the start or the workspace load. Not investigated: whether rust-analyzer's cache priming, or a first query sent by the pre-warm, would take it off the first call.
+- One pair only. The two earlier runs (28.7 s with no delay, 24.3 s with a 45 s delay) ran at load 62 and do not separate the arms.
+- Main-checkout check: after `/mcp`, `lsp_events` shows rust, kotlin and java started in the same 4 s at server start. The `references` that followed took 251 ms, but a Rust mux of this workspace was already running for another session, so it proves nothing about the benefit.
+
 ## Tests added
 
 N/A.
