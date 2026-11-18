@@ -10,6 +10,7 @@
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line).
 
+pub mod check;
 pub mod commit;
 mod names;
 pub mod open;
@@ -80,13 +81,16 @@ fn run_a_verb(
     verb: &str,
     exe: Result<&Path, &str>,
 ) -> Result<Outcome> {
-    // `check` is run by `codescout box <key> check`, never as an ordinary verb. Task 6 replaces
-    // this refusal with that command.
+    // `check` is the box's own command, never an ordinary verb: it reports first, and never commits.
     if verb == "check" {
-        return Ok(not_done(
+        return check::check_box(
+            exe,
+            root,
+            key,
             args.json,
-            "check is reserved: it is run by codescout box <key> check",
-        ));
+            &args.args,
+            &mut std::io::stdout(),
+        );
     }
     let exe = match exe {
         Ok(exe) => exe,
@@ -207,28 +211,32 @@ mod tests {
     }
 
     #[test]
-    fn check_is_reserved() {
+    fn check_is_dispatched_to_the_check_command_and_a_missing_box_is_not_shown() {
         let r = Repo::new();
         r.ledger("l");
-        r.write(".codescout/scripts/l/check.py", "raise SystemExit(9)\n");
-        let args = BoxArgs {
-            key: Some("l".into()),
+        let args = |key: &str| BoxArgs {
+            key: Some(key.into()),
             verb: Some("check".into()),
             args: Vec::new(),
             project: Some(r.path().to_path_buf()),
-            json: false,
+            json: true,
         };
-        // A binary is given, so only the reservation can stop the run.
-        let out = evaluate(&args, r.path(), today(), Ok(Path::new("/bin/false")));
+        // No `check.py`, so no binary is needed: the report is the whole result.
+        let out = evaluate(
+            &args("l"),
+            r.path(),
+            today(),
+            Err("no binary in a unit test"),
+        );
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true);
+        assert_eq!(v["box_check"]["ran"], false);
+        assert!(!r.path().join(".codescout/state").exists(), "nothing ran");
+
+        let out = evaluate(&args("nope"), r.path(), today(), Err("none"));
         assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(
-            out.stdout,
-            "NOT DONE — check is reserved: it is run by codescout box <key> check\n"
-        );
-        assert!(
-            !r.path().join(".codescout/state").exists(),
-            "check.py did not start"
-        );
+        assert_eq!(parse(&out)["shown"], false, "{out:?}");
     }
 
     #[test]

@@ -1,0 +1,287 @@
+//! `codescout box <key> check`: what is wrong in the box's collection folder, then the box's own
+//! `check.py`.
+//!
+//! The report comes first and the box's script second: its output follows the findings on the
+//! same stdout and stderr. A check never commits, so it goes through [`run_verb`], not
+//! `run_and_commit`.
+//!
+//! Exit codes: `0` nothing found and `check.py` (if any) exited `0`; `1` findings exist; the
+//! `check.py` code when it is not `0`; `2` not shown (no such box) or not done (`check.py` could
+//! not start).
+
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::{anyhow, Result};
+use serde_json::json;
+
+use super::names::{plain_name, verbs};
+use super::run_verb::{run_verb, NotDone};
+use super::{not_done, Outcome};
+use crate::cli::hot_view::one_line;
+use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::log::log_disagreement;
+
+/// What the check found in the collection folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Findings {
+    /// The first line of the report: the box and what the check covers.
+    pub scope: String,
+    /// Tree problems: a file the lifecycle tree could not place, parse or validate.
+    pub problems: Vec<String>,
+    /// `<entry path>: <complaint>` for each live entry whose log ends at another status.
+    pub log_disagreements: Vec<String>,
+}
+
+impl Findings {
+    pub fn is_empty(&self) -> bool {
+        self.problems.is_empty() && self.log_disagreements.is_empty()
+    }
+}
+
+/// The findings for the live collection `key`.
+pub fn findings(root: &Path, key: &str) -> Result<Findings> {
+    plain_name(key).map_err(|e| anyhow!(e))?;
+    let loaded = load_collection(root, key)?;
+    let problems = loaded
+        .tree
+        .problems
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let log_disagreements = loaded
+        .tree
+        .collections
+        .iter()
+        .filter(|c| c.dir == loaded.dir)
+        .flat_map(|c| &c.entries)
+        .filter(|e| !e.archived)
+        .filter_map(|e| {
+            log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
+        })
+        .collect();
+    Ok(Findings {
+        scope: format!(
+            "check: {key} ({}). Scope: this collection folder only; a cited target in another folder is not checked.",
+            loaded.dir
+        ),
+        problems,
+        log_disagreements,
+    })
+}
+
+/// The report as text: the scope line, then each finding, or that there is none.
+fn render_text(f: &Findings) -> String {
+    let mut text = format!("{}\n", f.scope);
+    if f.is_empty() {
+        text.push_str("no findings.\n");
+        return text;
+    }
+    for (label, list) in [
+        ("problems", &f.problems),
+        ("log disagreements", &f.log_disagreements),
+    ] {
+        if !list.is_empty() {
+            text.push_str(&format!("{label} ({}):\n", list.len()));
+            for item in list {
+                text.push_str(&format!("- {item}\n"));
+            }
+        }
+    }
+    text
+}
+
+/// Check the box `key`: print the findings to `out`, run its `check.py` if it has one, and decide
+/// the exit code. `exe` is the `codescout` binary `check.py` runs through. In text mode the whole
+/// report went to `out` and the outcome carries no text; in JSON mode `out` gets nothing and the
+/// outcome carries the one object, printed after `check.py` has run (its code is in it).
+///
+/// An error is a `NOT SHOWN` reason: no such box, or a key that is not a plain name.
+pub fn check_box(
+    exe: std::result::Result<&Path, &str>,
+    root: &Path,
+    key: &str,
+    json: bool,
+    args: &[String],
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    let f = findings(root, key)?;
+    let has_script = verbs(root, Some(key)).iter().any(|v| v.name == "check");
+    let exe = match (has_script, exe) {
+        (true, Err(why)) => {
+            return Ok(not_done(json, &format!("no codescout binary: {why}")));
+        }
+        (true, Ok(exe)) => Some(exe),
+        (false, _) => None,
+    };
+    if !json {
+        let _ = out.write_all(render_text(&f).as_bytes());
+        let _ = out.flush();
+    }
+    let script_code = match exe {
+        None => None,
+        Some(exe) => match run_verb(exe, root, key, "check", args) {
+            Ok(run) => Some(run.code),
+            Err(e) => {
+                return Ok(match e.downcast::<NotDone>() {
+                    Ok(refused) => not_done(json, &refused.0),
+                    Err(e) => not_done(json, &one_line(&e)),
+                })
+            }
+        },
+    };
+    let code = match script_code {
+        Some(c) if c != 0 => c,
+        _ if !f.is_empty() => 1,
+        _ => 0,
+    };
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({
+                "shown": true,
+                "scope": f.scope,
+                "problems": f.problems,
+                "log_disagreements": f.log_disagreements,
+                "box_check": {"code": script_code, "ran": script_code.is_some()},
+            })
+        )
+    } else {
+        String::new()
+    };
+    Ok(Outcome { code, stdout })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    const README: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    struct Repo(tempfile::TempDir);
+
+    impl Repo {
+        fn new() -> Repo {
+            let repo = Repo(tempfile::tempdir().unwrap());
+            let init = std::process::Command::new("git")
+                .arg("init")
+                .arg("-q")
+                .arg(repo.0.path())
+                .status()
+                .unwrap();
+            assert!(init.success());
+            repo.write("docs/trackers/ledgers/l/readme.md", README);
+            repo
+        }
+
+        fn write(&self, rel: &str, text: &str) {
+            let p = self.0.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+
+        /// An entry with `status` and a `log` whose items are `log` (each `<event> `).
+        fn entry(&self, name: &str, status: &str, log: &[&str]) {
+            let mut front = format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n"
+            );
+            if !log.is_empty() {
+                front.push_str("log:\n");
+                for item in log {
+                    front.push_str(&format!("- {item}\n"));
+                }
+            }
+            front.push_str("---\n");
+            self.write(&format!("docs/trackers/ledgers/l/{name}.md"), &front);
+        }
+
+        /// Run the check with no `check.py` and no binary; the report as text, and the outcome.
+        fn check(&self, json: bool) -> (String, Outcome) {
+            let mut out = Vec::new();
+            let o = check_box(Err("none"), self.0.path(), "l", json, &[], &mut out).unwrap();
+            (String::from_utf8(out).unwrap(), o)
+        }
+    }
+
+    #[test]
+    fn a_clean_box_checks_clean() {
+        let r = Repo::new();
+        r.entry("a", "open", &["2026-11-10 open created codescout:a"]);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+        assert_eq!(o.stdout, "");
+    }
+
+    #[test]
+    fn a_hand_edited_status_is_reported() {
+        let r = Repo::new();
+        r.entry("a", "fixed", &["2026-11-10 open created codescout:a"]);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- docs/trackers/ledgers/l/a.md: the log ends at \"open\" but the status is \"fixed\"\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_broken_entry_is_reported() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/bad.md", "---\ntitle: x\n---\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(text.contains("problems (1):\n- "), "{text}");
+        assert!(text.contains("bad.md"), "{text}");
+    }
+
+    #[test]
+    fn the_scope_line_comes_first() {
+        let r = Repo::new();
+        r.entry("a", "fixed", &["2026-11-10 open created codescout:a"]);
+        let (text, _) = r.check(false);
+        assert_eq!(
+            text.lines().next().unwrap(),
+            "check: l (docs/trackers/ledgers/l). Scope: this collection folder only; a cited target in another folder is not checked."
+        );
+    }
+
+    #[test]
+    fn json_has_the_shape_and_no_script_means_ran_false() {
+        let r = Repo::new();
+        r.entry("a", "fixed", &["2026-11-10 open created codescout:a"]);
+        let (text, o) = r.check(true);
+        assert_eq!(text, "", "JSON mode writes nothing to the stream");
+        assert_eq!(o.code, 1);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["shown"], true);
+        assert!(v["scope"].as_str().unwrap().starts_with("check: l ("));
+        assert_eq!(v["problems"], json!([]));
+        assert_eq!(v["log_disagreements"].as_array().unwrap().len(), 1);
+        assert_eq!(v["box_check"], json!({"code": null, "ran": false}));
+    }
+
+    #[test]
+    fn a_check_py_that_cannot_run_without_a_binary_is_not_done() {
+        let r = Repo::new();
+        r.write(".codescout/scripts/l/check.py", "print(1)\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 2);
+        assert_eq!(text, "", "nothing printed before the refusal");
+        assert!(o.stdout.starts_with("NOT DONE — "), "{o:?}");
+    }
+
+    #[test]
+    fn an_unknown_box_or_a_key_with_a_slash_is_an_error() {
+        let r = Repo::new();
+        let mut out = Vec::new();
+        for key in ["nope", "l/../x"] {
+            let e = check_box(Err("none"), r.0.path(), key, false, &[], &mut out).unwrap_err();
+            assert!(!format!("{e}").is_empty());
+        }
+        assert!(out.is_empty());
+    }
+}

@@ -423,23 +423,78 @@ fn a_missing_verb_is_not_done_through_the_binary() {
         "no Python ran"
     );
 }
-
 #[test]
-fn check_is_reserved_and_never_runs_check_py() {
+fn check_py_runs_after_the_findings() {
     let fx = fixture();
-    box_with_verb(&fx, "check", "print('RAN check.py')\n");
+    box_with_verb(
+        &fx,
+        "check",
+        "import sys\nprint('RAN check.py')\nprint('ERR check.py', file=sys.stderr)\n",
+    );
+    // A hand-edited status: the log ends at open, the status says fixed.
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
     let out = boxed(&fx, &["l", "check"]);
     let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    // check.py exits 0 with findings present: the findings decide.
     assert_eq!(
-        stdout,
-        "NOT DONE — check is reserved: it is run by codescout box <key> check\n"
+        out.status.code(),
+        Some(1),
+        "{stdout}\n{}",
+        text(&out.stderr)
     );
-    assert!(!stdout.contains("RAN"));
+    let scope = stdout.find("check: l (").expect(&stdout);
+    let finding = stdout.find("the log ends at").expect(&stdout);
+    let ran = stdout.find("RAN check.py").expect(&stdout);
+    assert_eq!(scope, 0, "{stdout}");
+    assert!(finding < ran, "findings first, then check.py: {stdout}");
+    assert!(text(&out.stderr).contains("ERR check.py"));
+}
+
+#[test]
+fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
+    let fx = fixture();
+    box_with_verb(&fx, "check", "raise SystemExit(3)\n");
+    let out = boxed(&fx, &["l", "check"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("no findings."));
+
+    std::fs::write(
+        fx.root.join(".codescout/scripts/l/check.py"),
+        "print('fine')\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let stdout = text(&out.stdout);
+    let object = stdout.lines().last().unwrap();
+    let v: serde_json::Value = serde_json::from_str(object).unwrap();
+    assert_eq!(v["box_check"], serde_json::json!({"code": 0, "ran": true}));
+}
+
+#[test]
+fn a_box_without_check_py_reports_ran_false_and_an_unknown_box_is_not_shown() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["box_check"],
+        serde_json::json!({"code": null, "ran": false})
+    );
     assert!(
         !fx.state.path().join("codescout/venvs").exists(),
         "no Python ran"
     );
+    for key in ["nope", "l/../x"] {
+        let out = boxed(&fx, &[key, "check"]);
+        assert_eq!(out.status.code(), Some(2), "{key}");
+        assert!(text(&out.stdout).starts_with("NOT SHOWN — "), "{key}");
+    }
 }
 
 #[test]
