@@ -115,6 +115,196 @@ pub(crate) fn checkout_name(conn: &Connection) -> rusqlite::Result<(String, Stri
     })
 }
 
+/// One event section of a document, as the build stored it (E2-R7: a row per section, so two
+/// sections with one `event_id` are two rows).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventRecord {
+    pub rel_path: String,
+    /// The line of the section's heading: with `rel_path` the row's identity.
+    pub heading_line: u32,
+    pub event_id: String,
+    pub kind: String,
+    pub created_at_ms: i64,
+    pub author: Option<String>,
+    pub anchor_commit: Option<String>,
+    pub head_commit: Option<String>,
+    pub parent: Option<String>,
+    pub resolves: Option<String>,
+    /// The event's source as the section's comment wrote it: `kind`, `uri` and maybe `payload`.
+    pub source: Option<serde_json::Value>,
+    pub mutates: Vec<String>,
+    pub payload: serde_json::Value,
+}
+
+/// The columns of an [`EventRecord`], in field order.
+const EVENT_SELECT: &str = "SELECT rel_path, heading_line, event_id, kind, created_at_ms, author, \
+     anchor_commit, head_commit, parent, resolves, source_json, mutates, payload_json FROM event";
+
+/// The events of the document at `rel_path`, newest first (`created_at_ms` descending, then the
+/// section lower in the file first), at most `limit` of them.
+///
+/// `kinds` keeps the events of those kinds; `None` and an empty list both keep every kind. `since_ms`
+/// and `until_ms` keep the events created at or after, and at or before, that time (both
+/// inclusive). The bounds and the kinds are applied before `limit` cuts the set. A JSON column that
+/// does not parse (`source_json`, `mutates`, `payload_json`) is an error, not a null.
+pub fn events_of(
+    conn: &Connection,
+    rel_path: &str,
+    kinds: Option<&[String]>,
+    since_ms: Option<i64>,
+    until_ms: Option<i64>,
+    limit: usize,
+) -> rusqlite::Result<Vec<EventRecord>> {
+    let kinds = kinds.unwrap_or(&[]);
+    let kind_filter = if kinds.is_empty() {
+        String::new()
+    } else {
+        // Parameters 5 onwards, one per kind: no kind is ever spliced into the text.
+        let marks = (0..kinds.len())
+            .map(|i| format!("?{}", i + 5))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(" AND kind IN ({marks})")
+    };
+    let sql = format!(
+        "{EVENT_SELECT} WHERE rel_path = ?1 AND (?2 IS NULL OR created_at_ms >= ?2) \
+         AND (?3 IS NULL OR created_at_ms <= ?3){kind_filter} \
+         ORDER BY created_at_ms DESC, heading_line DESC LIMIT ?4"
+    );
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut bound: Vec<&dyn rusqlite::ToSql> = vec![&rel_path, &since_ms, &until_ms, &limit];
+    bound.extend(kinds.iter().map(|k| k as &dyn rusqlite::ToSql));
+    conn.prepare_cached(&sql)?
+        .query_map(bound.as_slice(), event_row)?
+        .collect()
+}
+
+/// The `event_id` of the newest event of the document at `rel_path` whose `resolves` is
+/// `event_id`, or `None` when this document holds none. A verdict in another document that
+/// resolves the same id is not looked at.
+pub fn event_resolved_by(
+    conn: &Connection,
+    rel_path: &str,
+    event_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.prepare_cached(
+        "SELECT event_id FROM event WHERE rel_path = ?1 AND resolves = ?2 \
+         ORDER BY created_at_ms DESC, heading_line DESC LIMIT 1",
+    )?
+    .query_row(params![rel_path, event_id], |r| r.get(0))
+    .optional()
+}
+
+/// One resolved citation of a document: the edge to the document its key names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeRecord {
+    pub src_rel_path: String,
+    /// The path of the document whose key is `dst_key`.
+    pub dst_rel_path: String,
+    pub dst_key: String,
+    /// The canonical relation label, or `cites` for a citation outside a relation paragraph.
+    pub rel: String,
+    /// `file` or `entry`.
+    pub kind: String,
+}
+
+/// The `edge.kind`s that name a citation the index could not resolve. `local` (a token of the
+/// document's own entries) and `cross_repo` (a document of another repository) are neither
+/// resolved nor unresolved.
+const UNRESOLVED_KINDS: [&str; 5] = [
+    "unknown_key",
+    "key_collision",
+    "undefined_token",
+    "ambiguous_token",
+    "malformed",
+];
+
+/// The resolved edges out of the document at `rel_path` (`dst_key` set, kind `file` or `entry`) in
+/// citation order, and the number of its citations that did not resolve (kinds `unknown_key`,
+/// `key_collision`, `undefined_token`, `ambiguous_token` and `malformed`).
+pub fn edges_from(conn: &Connection, rel_path: &str) -> rusqlite::Result<(Vec<EdgeRecord>, usize)> {
+    // A resolved edge's `dst_key` is the key of exactly one document (a shared key resolves to
+    // `key_collision`, not to `file`), so the inner join drops no resolved edge.
+    let edges = conn
+        .prepare_cached(
+            "SELECT e.src_rel_path, d.rel_path, e.dst_key, COALESCE(e.rel, 'cites'), e.kind \
+             FROM edge e JOIN document d ON d.\"key\" = e.dst_key \
+             WHERE e.src_rel_path = ?1 AND e.dst_key IS NOT NULL AND e.kind IN ('file', 'entry') \
+             ORDER BY e.ord",
+        )?
+        .query_map(params![rel_path], |r| {
+            Ok(EdgeRecord {
+                src_rel_path: r.get(0)?,
+                dst_rel_path: r.get(1)?,
+                dst_key: r.get(2)?,
+                rel: r.get(3)?,
+                kind: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let unresolved: i64 = conn
+        .prepare_cached(&format!(
+            "SELECT count(*) FROM edge WHERE src_rel_path = ?1 AND kind IN ({})",
+            UNRESOLVED_KINDS.map(|k| format!("'{k}'")).join(", ")
+        ))?
+        .query_row(params![rel_path], |r| r.get(0))?;
+    Ok((edges, usize::try_from(unresolved).unwrap_or(0)))
+}
+
+/// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryRow {
+    /// 0 is the newest commit that changed the document.
+    pub walk_pos: i64,
+    pub commit_sha: String,
+    /// Seconds since the epoch, as `doc_history.committed_at` stores it.
+    pub committed_at_s: i64,
+}
+
+/// The history rows of the document at `rel_path`, ascending by `walk_pos` (newest commit first).
+pub fn history_of(conn: &Connection, rel_path: &str) -> rusqlite::Result<Vec<HistoryRow>> {
+    conn.prepare_cached(
+        "SELECT walk_pos, commit_sha, committed_at FROM doc_history WHERE rel_path = ?1 \
+         ORDER BY walk_pos ASC",
+    )?
+    .query_map(params![rel_path], |r| {
+        Ok(HistoryRow {
+            walk_pos: r.get(0)?,
+            commit_sha: r.get(1)?,
+            committed_at_s: r.get(2)?,
+        })
+    })?
+    .collect()
+}
+
+/// Whether the history is bounded (`history_meta.shallow = 1`): a shallow clone, or a partial one
+/// whose walk stopped at an object it lacks. An index with no `history_meta` row is not bounded.
+pub fn history_is_bounded(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM history_meta WHERE shallow = 1)")?
+        .query_row([], |r| r.get(0))
+}
+
+fn event_row(r: &Row) -> rusqlite::Result<EventRecord> {
+    Ok(EventRecord {
+        rel_path: r.get(0)?,
+        heading_line: r.get(1)?,
+        event_id: r.get(2)?,
+        kind: r.get(3)?,
+        created_at_ms: r.get(4)?,
+        author: r.get(5)?,
+        anchor_commit: r.get(6)?,
+        head_commit: r.get(7)?,
+        parent: r.get(8)?,
+        resolves: r.get(9)?,
+        source: r
+            .get::<_, Option<String>>(10)?
+            .map(|text| json_of(&text, 10))
+            .transpose()?,
+        mutates: json_list(r, 11)?,
+        payload: json_of(&r.get::<_, String>(12)?, 12)?,
+    })
+}
+
 fn document_row(r: &Row) -> rusqlite::Result<DocumentRow> {
     Ok(DocumentRow {
         rel_path: r.get(0)?,
@@ -139,10 +329,15 @@ fn millis(seconds: i64) -> i64 {
     seconds.saturating_mul(1000)
 }
 
-/// The JSON array of strings in column `i` (`owners`, `tags`).
+/// The JSON array of strings in column `i` (`owners`, `tags`, `mutates`).
 fn json_list(r: &Row, i: usize) -> rusqlite::Result<Vec<String>> {
-    let text: String = r.get(i)?;
-    serde_json::from_str(&text).map_err(|e| {
+    json_of(&r.get::<_, String>(i)?, i)
+}
+
+/// `text`, the content of column `i`, parsed as JSON into a `T`: a text that does not parse is an
+/// error that names the column, never a null.
+fn json_of<T: serde::de::DeserializeOwned>(text: &str, i: usize) -> rusqlite::Result<T> {
+    serde_json::from_str(text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
     })
 }
@@ -501,5 +696,428 @@ mod tests {
             row_of(&shallow, ENTRY).updated_at_ms,
             Some((T0 + 100) * 1000)
         );
+    }
+
+    // The tests below read events, edges and history that the build wrote from committed files.
+
+    use crate::librarian::catalog::event_text::{render_event_section, EventSource, EventText};
+    use crate::librarian::derived::testkit::{build_files, Built};
+
+    /// Event times: a base and a step of one minute, so that a bound lands on a known event.
+    const E0: i64 = 1_794_637_800_000;
+    const STEP: i64 = 60_000;
+
+    fn event(id: &str, kind: &str, at: i64) -> EventText {
+        EventText {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            created_at_ms: E0 + at * STEP,
+            author: Some("alice".to_owned()),
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: Vec::new(),
+            payload: serde_json::json!({"text": id}),
+        }
+    }
+
+    /// A document whose event sections are `events`, in that order, under one `## Events` heading.
+    /// The first section's heading is on line 8.
+    fn with_events(events: &[EventText]) -> String {
+        let mut text = String::from("---\ntitle: Notes\n---\n# Notes\n\n## Events\n\n");
+        for e in events {
+            text.push_str(&render_event_section(e));
+        }
+        text
+    }
+
+    fn ids(events: &[EventRecord]) -> Vec<&str> {
+        events.iter().map(|e| e.event_id.as_str()).collect()
+    }
+
+    /// `docs/n.md` with four events: `a` at 0, `b` and `c` both at 1 (`c` is below `b`), `d` at 2.
+    fn four_events() -> Built {
+        let text = with_events(&[
+            event("a", "note", 0),
+            event("b", "note", 1),
+            event("c", "verdict", 1),
+            event("d", "note", 2),
+        ]);
+        build_files(&[("docs/n.md", &text)])
+    }
+
+    // mutation: order by `created_at_ms` ascending, or by the event id, or leave out the heading
+    // line tie-break; make a bound exclusive; apply `limit` before the bounds.
+    #[test]
+    fn events_of_returns_newest_first_and_honours_every_bound() {
+        let built = four_events();
+        let conn = &built.conn;
+        let all = events_of(conn, "docs/n.md", None, None, None, 100).unwrap();
+        // `b` and `c` share a millisecond: the section lower in the file comes first.
+        assert_eq!(ids(&all), ["d", "c", "b", "a"]);
+        assert!(all[1].heading_line > all[2].heading_line);
+
+        let since = events_of(conn, "docs/n.md", None, Some(E0 + STEP), None, 100).unwrap();
+        assert_eq!(ids(&since), ["d", "c", "b"], "since is inclusive");
+        let until = events_of(conn, "docs/n.md", None, None, Some(E0 + STEP), 100).unwrap();
+        assert_eq!(ids(&until), ["c", "b", "a"], "until is inclusive");
+        let both = events_of(
+            conn,
+            "docs/n.md",
+            None,
+            Some(E0 + STEP),
+            Some(E0 + STEP),
+            100,
+        );
+        assert_eq!(ids(&both.unwrap()), ["c", "b"]);
+        let crossed = events_of(conn, "docs/n.md", None, Some(E0 + 2 * STEP), Some(E0), 100);
+        assert!(crossed.unwrap().is_empty(), "a crossed window is empty");
+
+        // The limit cuts the filtered set, newest first.
+        let page = events_of(conn, "docs/n.md", None, Some(E0 + STEP), None, 2).unwrap();
+        assert_eq!(ids(&page), ["d", "c"]);
+        let zero = events_of(conn, "docs/n.md", None, None, None, 0).unwrap();
+        assert!(zero.is_empty());
+        // Another document's events are not these.
+        let other = events_of(conn, "docs/other.md", None, None, None, 100).unwrap();
+        assert!(other.is_empty());
+    }
+
+    // mutation: key the rows on the event id, or collapse equal ids.
+    #[test]
+    fn events_of_keeps_two_sections_with_one_id_as_two_rows() {
+        let mut first = event("same", "note", 0);
+        first.payload = serde_json::json!({"text": "one"});
+        let mut second = event("same", "note", 1);
+        second.payload = serde_json::json!({"text": "two"});
+        let text = with_events(&[first, second]);
+        let built = build_files(&[("docs/n.md", &text)]);
+
+        let rows = events_of(&built.conn, "docs/n.md", None, None, None, 100).unwrap();
+
+        assert_eq!(ids(&rows), ["same", "same"]);
+        assert_ne!(rows[0].heading_line, rows[1].heading_line);
+        assert_eq!(rows[0].payload["text"], "two");
+        assert_eq!(rows[1].payload["text"], "one");
+    }
+
+    // mutation: ignore the kinds filter, or negate it.
+    #[test]
+    fn events_of_with_a_kinds_filter_that_matches_none_is_empty() {
+        let built = four_events();
+        let conn = &built.conn;
+
+        let kinds = ["decision".to_owned()];
+        let none = events_of(conn, "docs/n.md", Some(&kinds), None, None, 100);
+        assert!(none.unwrap().is_empty());
+
+        let kinds = ["verdict".to_owned()];
+        let one = events_of(conn, "docs/n.md", Some(&kinds), None, None, 100);
+        assert_eq!(ids(&one.unwrap()), ["c"]);
+        let kinds = ["verdict".to_owned(), "note".to_owned()];
+        let two = events_of(conn, "docs/n.md", Some(&kinds), None, None, 100);
+        assert_eq!(ids(&two.unwrap()), ["d", "c", "b", "a"]);
+    }
+
+    // mutation: read an empty list as `IN ()`, which matches no row.
+    #[test]
+    fn events_of_with_an_empty_kinds_list_is_no_filter() {
+        let built = four_events();
+        let conn = &built.conn;
+
+        let unfiltered = events_of(conn, "docs/n.md", None, None, None, 100).unwrap();
+        let empty = events_of(conn, "docs/n.md", Some(&[]), None, None, 100).unwrap();
+
+        assert_eq!(empty.len(), 4);
+        assert_eq!(empty, unfiltered);
+    }
+
+    // mutation: read a column from the wrong index, or leave a JSON column as text.
+    #[test]
+    fn events_of_decodes_every_column() {
+        let mut e = event("n-1", "note", 0);
+        e.anchor_commit = Some("a1".to_owned());
+        e.head_commit = Some("h2".to_owned());
+        e.parent = Some("p3".to_owned());
+        e.resolves = Some("r4".to_owned());
+        e.mutates = vec!["[[b]]".to_owned(), "[[c]]".to_owned()];
+        e.source = Some(EventSource {
+            kind: "url".to_owned(),
+            uri: "https://example.invalid/x".to_owned(),
+            payload: Some(serde_json::json!({"k": 1})),
+        });
+        let mut bare = event("n-2", "note", 1);
+        bare.author = None;
+        let text = with_events(&[e, bare]);
+        let built = build_files(&[("docs/n.md", &text)]);
+
+        let rows = events_of(&built.conn, "docs/n.md", None, None, None, 100).unwrap();
+
+        let (bare, full) = (&rows[0], &rows[1]);
+        assert_eq!(full.rel_path, "docs/n.md");
+        assert_eq!(full.heading_line, 8);
+        assert_eq!(full.kind, "note");
+        assert_eq!(full.created_at_ms, E0);
+        assert_eq!(full.author.as_deref(), Some("alice"));
+        assert_eq!(full.anchor_commit.as_deref(), Some("a1"));
+        assert_eq!(full.head_commit.as_deref(), Some("h2"));
+        assert_eq!(full.parent.as_deref(), Some("p3"));
+        assert_eq!(full.resolves.as_deref(), Some("r4"));
+        assert_eq!(full.mutates, ["[[b]]", "[[c]]"]);
+        assert_eq!(full.payload, serde_json::json!({"text": "n-1"}));
+        assert_eq!(
+            full.source,
+            Some(serde_json::json!({
+                "kind": "url", "uri": "https://example.invalid/x", "payload": {"k": 1}
+            }))
+        );
+        assert_eq!(bare.author, None);
+        assert_eq!(bare.source, None);
+        assert!(bare.mutates.is_empty());
+    }
+
+    fn insert_event(conn: &Connection, source: Option<&str>, mutates: &str, payload: &str) {
+        conn.execute(
+            "INSERT INTO event (rel_path, heading_line, end_line, event_id, kind, created_at_ms, \
+             author, anchor_commit, head_commit, parent, resolves, source_json, mutates, \
+             payload_json) VALUES ('docs/n.md', 1, 2, 'x', 'note', 1, NULL, NULL, NULL, NULL, \
+             NULL, ?1, ?2, ?3)",
+            params![source, mutates, payload],
+        )
+        .unwrap();
+    }
+
+    // mutation: turn a column that does not parse into `Null` or an empty list.
+    #[test]
+    fn events_of_refuses_a_json_column_that_does_not_parse() {
+        for (source, mutates, payload) in [
+            (None, "[]", "{not json"),
+            (Some("{not json"), "[]", "{}"),
+            (None, "not a list", "{}"),
+            (None, "[1, 2]", "{}"),
+        ] {
+            let conn = open_in_memory().unwrap();
+            insert_event(&conn, source, mutates, payload);
+            let err = events_of(&conn, "docs/n.md", None, None, None, 10).unwrap_err();
+            assert!(
+                matches!(err, rusqlite::Error::FromSqlConversionFailure(..)),
+                "{source:?} {mutates:?} {payload:?}: {err:?}"
+            );
+        }
+        let conn = open_in_memory().unwrap();
+        insert_event(&conn, Some(r#"{"kind":"k"}"#), "[]", "{}");
+        assert_eq!(
+            events_of(&conn, "docs/n.md", None, None, None, 10).unwrap()[0].source,
+            Some(serde_json::json!({"kind": "k"}))
+        );
+    }
+
+    fn resolving(id: &str, resolves: &str, at: i64) -> EventText {
+        let mut e = event(id, "verdict", at);
+        e.resolves = Some(resolves.to_owned());
+        e
+    }
+
+    // mutation: drop the `rel_path` condition, so that a verdict of another document answers.
+    #[test]
+    fn event_resolved_by_finds_the_verdict_in_the_same_document_only() {
+        let here = with_events(&[event("i-1", "intent", 0), resolving("v-here", "i-1", 1)]);
+        // The other document's verdict is the newer one: it must not answer for `docs/n.md`.
+        let there = with_events(&[resolving("v-there", "i-1", 5)]);
+        let bare = with_events(&[event("i-1", "intent", 0)]);
+        let built = build_files(&[
+            ("docs/n.md", &here),
+            ("docs/other.md", &there),
+            ("docs/bare.md", &bare),
+        ]);
+        let conn = &built.conn;
+
+        let at = |rel: &str, id: &str| event_resolved_by(conn, rel, id).unwrap();
+
+        assert_eq!(at("docs/n.md", "i-1").as_deref(), Some("v-here"));
+        assert_eq!(at("docs/other.md", "i-1").as_deref(), Some("v-there"));
+        assert_eq!(at("docs/bare.md", "i-1"), None, "nothing resolves it here");
+        assert_eq!(at("docs/n.md", "no-such-event"), None);
+    }
+
+    // mutation: take the oldest verdict, or order by the heading line.
+    #[test]
+    fn event_resolved_by_with_two_verdicts_takes_the_newest() {
+        // The newer verdict sits higher in the file, so a heading-line order picks the older.
+        let text = with_events(&[
+            resolving("v-new", "i-1", 4),
+            resolving("v-old", "i-1", 2),
+            event("i-1", "intent", 0),
+        ]);
+        let built = build_files(&[("docs/n.md", &text)]);
+
+        let got = event_resolved_by(&built.conn, "docs/n.md", "i-1").unwrap();
+
+        assert_eq!(got.as_deref(), Some("v-new"));
+    }
+
+    /// The citations of the fixtures below. `docs/a.md` carries one of each edge kind.
+    const CITING: &str = "# A\n\n## L-1 — local definition\n\n\
+         **Depends on:** [[target]]\n\n\
+         See [[target]] and [[target:F-1]].\n\
+         Back to L-1 here.\nUnknown [[nokey]].\n\
+         Colliding [[same]].\nCross [[other-repo/target]].\n\
+         Malformed [[Bad Key!]].\nUndefined [[target:Z-9]].\n\
+         Ambiguous [[logs:F-1]].\n";
+
+    fn citing() -> Built {
+        build_files(&[
+            ("docs/a.md", CITING),
+            ("docs/target.md", "# Target\n\n## F-1 — the entry\n"),
+            ("docs/dup/same.md", "# one\n"),
+            ("docs/other/same.md", "# two\n"),
+            ("logs/readme.md", "# Logs\n"),
+            ("logs/x-log.md", "## F-1 — x\n"),
+            ("logs/y-log.md", "## F-1 — y\n"),
+        ])
+    }
+
+    // mutation: give a NULL `rel` an empty string, or the kind; show a stored `rel` as `cites`.
+    #[test]
+    fn edges_from_gives_cites_for_a_null_rel() {
+        let built = citing();
+
+        let (edges, _) = edges_from(&built.conn, "docs/a.md").unwrap();
+
+        let rels: Vec<(&str, &str)> = edges
+            .iter()
+            .map(|e| (e.kind.as_str(), e.rel.as_str()))
+            .collect();
+        // In `ord` order: the relation citation, the file citation, the entry citation.
+        assert_eq!(
+            rels,
+            [
+                ("file", "depends_on"),
+                ("file", "cites"),
+                ("entry", "cites")
+            ]
+        );
+    }
+
+    // mutation: count `local` or `cross_repo` as unresolved; leave a kind out of the count; count
+    // a resolved edge.
+    #[test]
+    fn edges_from_counts_malformed_and_unknown_key_as_unresolved_but_not_local_or_cross_repo() {
+        let built = citing();
+        let kinds: Vec<String> = built
+            .conn
+            .prepare("SELECT kind FROM edge WHERE src_rel_path = 'docs/a.md' ORDER BY ord")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // The precondition: the fixture holds all nine kinds of the build, `local` and
+        // `cross_repo` among them.
+        for kind in [
+            "file",
+            "entry",
+            "local",
+            "unknown_key",
+            "key_collision",
+            "undefined_token",
+            "ambiguous_token",
+            "cross_repo",
+            "malformed",
+        ] {
+            assert!(kinds.iter().any(|k| k == kind), "no {kind} edge: {kinds:?}");
+        }
+
+        let (edges, unresolved) = edges_from(&built.conn, "docs/a.md").unwrap();
+
+        // unknown_key, key_collision, undefined_token, ambiguous_token, malformed.
+        assert_eq!(unresolved, 5);
+        assert_eq!(edges.len(), 3);
+        // A document with no citation has neither.
+        let (none, zero) = edges_from(&built.conn, "docs/target.md").unwrap();
+        assert!(none.is_empty());
+        assert_eq!(zero, 0);
+    }
+
+    // mutation: join on `target_key`, or return the key in place of the path.
+    #[test]
+    fn edges_from_joins_dst_key_to_the_documents_path() {
+        let built = build_files(&[
+            ("docs/a.md", "# A\n\nSee [[guide]] and [[target:F-1]].\n"),
+            ("docs/guide/README.md", "# Guide\n"),
+            ("notes/target.md", "# Target\n\n## F-1 — entry\n"),
+        ]);
+
+        let (edges, unresolved) = edges_from(&built.conn, "docs/a.md").unwrap();
+
+        assert_eq!(unresolved, 0);
+        assert_eq!(
+            edges,
+            [
+                EdgeRecord {
+                    src_rel_path: "docs/a.md".to_owned(),
+                    dst_rel_path: "docs/guide/README.md".to_owned(),
+                    dst_key: "guide".to_owned(),
+                    rel: "cites".to_owned(),
+                    kind: "file".to_owned(),
+                },
+                EdgeRecord {
+                    src_rel_path: "docs/a.md".to_owned(),
+                    dst_rel_path: "notes/target.md".to_owned(),
+                    dst_key: "target".to_owned(),
+                    rel: "cites".to_owned(),
+                    kind: "entry".to_owned(),
+                },
+            ]
+        );
+    }
+
+    // mutation: order by commit time ascending, or by the sha; read the time as milliseconds.
+    #[test]
+    fn history_of_is_ascending_and_in_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = origin_with_two_commits(dir.path());
+        let second = origin.head().unwrap().peel_to_commit().unwrap();
+        let first = second.parent(0).unwrap();
+        let conn = built_over(&origin);
+
+        let rows = history_of(&conn, ENTRY).unwrap();
+
+        assert_eq!(
+            rows,
+            [
+                HistoryRow {
+                    walk_pos: 0,
+                    commit_sha: second.id().to_string(),
+                    committed_at_s: T0 + 100,
+                },
+                HistoryRow {
+                    walk_pos: 1,
+                    commit_sha: first.id().to_string(),
+                    committed_at_s: T0,
+                },
+            ]
+        );
+        assert!(history_of(&conn, "docs/none.md").unwrap().is_empty());
+    }
+
+    // mutation: read `shallow` as true when the row is absent, or ignore the row.
+    #[test]
+    fn history_is_bounded_reads_the_meta_row() {
+        let conn = open_in_memory().unwrap();
+        assert!(!history_is_bounded(&conn).unwrap(), "no row is not bounded");
+        meta(&conn, 0);
+        assert!(!history_is_bounded(&conn).unwrap());
+        conn.execute("UPDATE history_meta SET shallow = 1", [])
+            .unwrap();
+        assert!(history_is_bounded(&conn).unwrap());
+
+        let parent = tempfile::tempdir().unwrap();
+        let origin_path = parent.path().join("origin");
+        let origin = origin_with_two_commits(&origin_path);
+        assert!(!history_is_bounded(&built_over(&origin)).unwrap());
+        assert!(history_is_bounded(&shallow_build_of(parent.path(), &origin_path)).unwrap());
     }
 }
