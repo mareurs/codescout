@@ -11,6 +11,7 @@ use crate::tools::{Tool, ToolContext};
 use serde_json::json;
 use tempfile::tempdir;
 
+mod detail_level;
 mod limit_wiring;
 mod offset_wiring;
 mod score_format;
@@ -237,20 +238,6 @@ async fn tools_error_without_project() {
         .is_err());
     assert!(IndexProject.call(json!({}), &ctx).await.is_err());
     assert!(IndexStatus.call(json!({}), &ctx).await.is_err());
-}
-
-#[tokio::test]
-async fn semantic_search_schema_has_detail_level() {
-    let schema = SemanticSearch.input_schema();
-    let props = schema["properties"].as_object().unwrap();
-    assert!(
-        props.contains_key("detail_level"),
-        "should accept detail_level parameter"
-    );
-    assert!(
-        props.contains_key("offset"),
-        "should accept offset parameter"
-    );
 }
 
 #[test]

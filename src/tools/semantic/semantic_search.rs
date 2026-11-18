@@ -636,7 +636,6 @@ impl Tool for SemanticSearch {
             "properties": {
                 "query": { "type": "string", "description": "Natural language or code snippet to search for" },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
-                "detail_level": { "type": "string", "description": "'full' for complete chunks (default: compact)" },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "scope": {
                     "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
@@ -654,8 +653,6 @@ impl Tool for SemanticSearch {
         })
     }
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        use crate::tools::output::OutputGuard;
-
         let query = crate::tools::require_str_param(&input, "query")?;
         if query.trim().is_empty() {
             return Err(crate::tools::RecoverableError::with_hint(
@@ -664,9 +661,9 @@ impl Tool for SemanticSearch {
                 )
                 .into());
         }
+        super::detail_level::refuse_detail_level(&input)?;
         let (limit, limit_note) = super::limit::resolve_limit(&input)?;
         let offset = super::offset::resolve_offset(&input, limit)?;
-        let _guard = OutputGuard::from_input(&input);
 
         // Phase 7 (narrow): stack is the only retrieval backend for code search.
         // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
