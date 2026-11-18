@@ -6,6 +6,7 @@ pub mod at_commit;
 pub mod build;
 mod changes;
 pub mod diff;
+pub mod fanout;
 pub mod guard;
 mod history;
 pub mod incremental;

@@ -12,6 +12,68 @@ use super::schema::DERIVED_CATALOG_REL;
 /// The line that makes git ignore the new catalog and the three side files SQLite keeps beside it.
 pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
 
+/// Whether the repository at `git_root` has opted in to the derived read (E4a-R4, E4a-R17,
+/// E4b2-R9): the root `.gitignore` committed at `HEAD` has a line equal to [`IGNORE_LINE`] once
+/// its trailing whitespace is trimmed. `false` for a repository that has not committed the line,
+/// one with an unborn `HEAD`, no `.gitignore` blob at `HEAD`, or one that is not UTF-8, and for a
+/// `git_root` with no repository at it (git2's `NotFound`; the repository is opened at `git_root`
+/// itself, never searched for upward).
+///
+/// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
+/// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
+/// could disagree on which store answers.
+///
+/// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
+/// for any other reason is a recoverable refusal: a fixed text with git2's class and code, never
+/// git2's message (in a linked worktree the repository opens through the main checkout's `.git`,
+/// so the message can name a path outside the git root).
+pub(crate) fn opted_in(git_root: &Path) -> Result<bool> {
+    use crate::librarian::tools::LibrarianRecoverableError;
+
+    let refusal = |what: &str, e: &git2::Error| {
+        LibrarianRecoverableError::new(format!(
+            "git cannot {what} of this checkout (git2 error class {:?}, code {:?}), so it is not \
+             known whether its documents are read from the derived index; repair the repository, \
+             then retry",
+            e.class(),
+            e.code()
+        ))
+    };
+    let repo = match git2::Repository::open(git_root) {
+        Ok(repo) => repo,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(false),
+        Err(e) => return Err(refusal("open the repository", &e)),
+    };
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(e)
+            if matches!(
+                e.code(),
+                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(e) => return Err(refusal("read HEAD", &e)),
+    };
+    let tree = head
+        .peel_to_tree()
+        .map_err(|e| refusal("read the tree of HEAD", &e))?;
+    let Some(entry) = tree.get_name(".gitignore") else {
+        return Ok(false);
+    };
+    if entry.kind() != Some(git2::ObjectType::Blob) {
+        return Ok(false);
+    }
+    let blob = repo
+        .find_blob(entry.id())
+        .map_err(|e| refusal("read the committed .gitignore", &e))?;
+    let Ok(text) = std::str::from_utf8(blob.content()) else {
+        return Ok(false);
+    };
+    Ok(text.lines().any(|line| line.trim_end() == IGNORE_LINE))
+}
+
 /// The new catalog and its three side files, relative to the git root. SQLite opens a side file by
 /// name, so a link or a tracked file at any of them is as unsafe as one at the catalog.
 pub(crate) const CATALOG_NAMES: [&str; 4] = [

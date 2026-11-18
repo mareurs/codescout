@@ -161,70 +161,23 @@ pub enum DerivedSource {
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
 /// for any other reason is a recoverable refusal that names no absolute path, never a switch to
-/// the old catalog. Takes no catalog lock.
+/// the old catalog. Takes no catalog lock. The opt-in itself is [`opted_in`], which the members of
+/// a wider scope share (E4b2-R9).
 ///
 /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
+/// [`opted_in`]: crate::librarian::derived::guard::opted_in
 pub(crate) fn derived_checkout(
     ctx: &ToolContext,
 ) -> Result<Option<&crate::librarian::current_project::CurrentProject>> {
-    use crate::librarian::derived::guard::IGNORE_LINE;
-
     if ctx.derived != DerivedSource::Checkout {
         return Ok(None);
     }
     let Some(project) = ctx.current_project.as_deref() else {
         return Ok(None);
     };
-    // A fixed text and git2's class and code, never git2's message: in a linked worktree the
-    // repository opens through the main checkout's `.git`, so its message can name a path outside
-    // the git root.
-    let refusal = |what: &str, e: &git2::Error| {
-        LibrarianRecoverableError::new(format!(
-            "git cannot {what} of this checkout (git2 error class {:?}, code {:?}), so it is not \
-             known whether its documents are read from the derived index; repair the repository, \
-             then retry",
-            e.class(),
-            e.code()
-        ))
-    };
-    let repo = match git2::Repository::open(&project.git_root) {
-        Ok(repo) => repo,
-        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
-        Err(e) => return Err(refusal("open the repository", &e)),
-    };
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(e)
-            if matches!(
-                e.code(),
-                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
-            ) =>
-        {
-            return Ok(None)
-        }
-        Err(e) => return Err(refusal("read HEAD", &e)),
-    };
-    let tree = head
-        .peel_to_tree()
-        .map_err(|e| refusal("read the tree of HEAD", &e))?;
-    let Some(entry) = tree.get_name(".gitignore") else {
-        return Ok(None);
-    };
-    if entry.kind() != Some(git2::ObjectType::Blob) {
-        return Ok(None);
-    }
-    let blob = repo
-        .find_blob(entry.id())
-        .map_err(|e| refusal("read the committed .gitignore", &e))?;
-    let Ok(text) = std::str::from_utf8(blob.content()) else {
-        return Ok(None);
-    };
-    if text.lines().any(|line| line.trim_end() == IGNORE_LINE) {
-        Ok(Some(project))
-    } else {
-        Ok(None)
-    }
+    Ok(crate::librarian::derived::guard::opted_in(&project.git_root)?.then_some(project))
 }
+
 /// Refuse a tracker `id`, found by `find` at `rel_path`, that the old catalog holds no row for: a
 /// document of the checkout's derived index that no reindex has recorded yet. The scans that call
 /// this (`legibility_scan`, `audit_doc_refs`) read and write the tracker's augmentation, which

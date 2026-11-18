@@ -21,6 +21,39 @@ pub fn derived_catalog_in(checkout_root: &Path) -> std::path::PathBuf {
 /// Milliseconds a connection waits on a lock held by another process.
 pub(super) const BUSY_TIMEOUT_MS: i64 = 5000;
 
+#[cfg(test)]
+thread_local! {
+    /// A test's busy timeout for the connections opened on this thread ([`with_busy_timeout`]).
+    static BUSY_TIMEOUT_OVERRIDE_MS: std::cell::Cell<Option<i64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The busy timeout a new connection gets: [`BUSY_TIMEOUT_MS`], or in a test the timeout
+/// [`with_busy_timeout`] set on this thread.
+fn busy_timeout_ms() -> i64 {
+    #[cfg(test)]
+    if let Some(ms) = BUSY_TIMEOUT_OVERRIDE_MS.with(std::cell::Cell::get) {
+        return ms;
+    }
+    BUSY_TIMEOUT_MS
+}
+
+/// Run `f` with `ms` as the busy timeout of every connection [`open`] makes on this thread, and
+/// restore the previous one afterwards, also on a panic: a test of a lock held past the timeout
+/// need not wait the 5 s of production. Thread-local, so tests that run in parallel are not
+/// touched; `f` must open the connection on the calling thread.
+#[cfg(test)]
+pub(crate) fn with_busy_timeout<T>(ms: i64, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<i64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUSY_TIMEOUT_OVERRIDE_MS.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(BUSY_TIMEOUT_OVERRIDE_MS.with(|c| c.replace(Some(ms))));
+    f()
+}
+
 /// Every table of schema version 3. All rows are deterministic: no default is a clock or a random
 /// value. Every table except `checkout` (one row by the writer's convention), `history_meta` (at
 /// most one row: its `one` column is the primary key and must be 1) and `problem` (a rowid table)
@@ -272,7 +305,7 @@ fn failure(code: i32, message: String) -> rusqlite::Error {
 /// refused is left byte-for-byte as it was found. `path` is the path the caller gave (`None` for
 /// an in-memory database, which has no journal mode to set).
 fn configure_and_init(conn: Connection, path: Option<&Path>) -> rusqlite::Result<Connection> {
-    conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
+    conn.pragma_update(None, "busy_timeout", busy_timeout_ms())?;
     conn.pragma_update(None, "foreign_keys", true)?;
     init_schema(&conn, path)?;
     if path.is_some() {

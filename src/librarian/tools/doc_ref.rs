@@ -31,7 +31,7 @@ use crate::librarian::ids::artifact_id_from_abs;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The actions that read the checkout's derived index when the call does (E4a-R14, E4b2-R3): their
 /// `id` is left as given by [`resolve_doc_refs`] and resolved over the index by the action (`get`
@@ -387,6 +387,23 @@ pub(crate) struct OldIds {
 }
 
 impl OldIds {
+    /// The old ids of the documents of the checkout at `root`, read without a worktree map: each is
+    /// `artifact_id_from_abs(<root>/<rel_path>)`. For a member checkout of a wider scope
+    /// (E4b2-R9), whose rows the session's own worktree map does not describe.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
+        )
+    )]
+    pub(crate) fn for_root(root: &Path) -> OldIds {
+        OldIds {
+            root: root.to_path_buf(),
+            worktree: BTreeMap::new(),
+        }
+    }
+
     /// The old id of the document at `rel_path`: the worktree's row where the old catalog holds
     /// one, else the id of `<root>/<rel_path>`, whatever row the old catalog holds there.
     pub(crate) fn id_for(&self, rel_path: &str) -> String {
@@ -1865,6 +1882,19 @@ mod tests {
             Some(repo),
             "positive control: the same repository with the derived read"
         );
+    }
+
+    /// A member checkout's old ids are the ids of its own paths: no worktree map is read.
+    // mutation: join the rel path to another root; read a worktree map.
+    #[test]
+    fn old_ids_for_a_root_are_the_ids_of_its_paths() {
+        let root = Path::new("/srv/member");
+        let ids = OldIds::for_root(root);
+        assert_eq!(
+            ids.id_for("docs/plan.md"),
+            artifact_id_from_abs(&root.join("docs/plan.md"))
+        );
+        assert_ne!(ids.id_for("docs/plan.md"), ids.id_for("docs/other.md"));
     }
 
     /// A repository opts in by the line committed in its root `.gitignore` at `HEAD` (E4a-R17, I-1),

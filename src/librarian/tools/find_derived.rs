@@ -188,14 +188,10 @@ pub(super) async fn derived_page(
 /// `"<dir>/"` for a project that is the subdirectory `<dir>` of its git root, `None` for a project
 /// that is its git root.
 fn subdirectory_prefix(project: &CurrentProject) -> Result<Option<String>> {
-    let Ok(rel) = project.abs_path.strip_prefix(&project.git_root) else {
+    let Some(prefix) = super::scope::rel_prefix(&project.git_root, &project.abs_path) else {
         anyhow::bail!("internal: the current project is not inside its git root");
     };
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    Ok((!parts.is_empty()).then(|| format!("{}/", parts.join("/"))))
+    Ok((!prefix.is_empty()).then_some(prefix))
 }
 
 /// The JSON a document is matched as (E4a-R19): the fields of `compile`'s field list and `key`.
