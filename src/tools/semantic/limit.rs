@@ -5,7 +5,7 @@
 //! hybrid_query`, and SQLite answers `limit=1000` with a k-NN error. And
 //! `limit=1000` on Qdrant succeeds and returns a 784 KB buffer. This module
 //! states the range once, in the tool layer (Albert's finding A-014,
-//! `docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
+//! `docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
 
 use crate::tools::{optional_u64_param, refuse_zero_bound};
 use serde_json::Value;

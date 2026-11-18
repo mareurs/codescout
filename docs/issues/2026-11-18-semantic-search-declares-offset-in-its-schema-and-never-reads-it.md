@@ -79,5 +79,5 @@ Decide read-versus-remove, then add a test that every property in `input_schema`
 
 ## References
 
-- Sibling finding about `limit`: `docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md` (Albert A-014).
+- Sibling finding about `limit`: `docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md` (Albert A-014).
 - Class: `docs/trackers/issue-clusters/IC-15-accepted-parameter-silently-dropped.md`.

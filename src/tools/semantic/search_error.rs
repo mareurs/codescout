@@ -5,7 +5,7 @@
 //! the cause (`status: InvalidArgument, message: ...`). `Display` on the error prints only the
 //! outer context, so a caller reads `stack search failed: hybrid_query` and learns nothing about
 //! why. The message carries the whole chain.
-//! Finding A-014 (`docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
+//! Finding A-014 (`docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
 
 /// `stack search failed: <outer context>: <cause>: ...` for an error from the retrieval stack.
 pub(super) fn stack_search_failed(e: &anyhow::Error) -> String {
