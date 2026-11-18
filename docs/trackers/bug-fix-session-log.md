@@ -10,8 +10,8 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 240
-entry_high_water_W: 159
+entry_high_water_F: 241
+entry_high_water_W: 160
 ---
 
 # Session Log — Bug-Fix Work Stream
@@ -90,6 +90,7 @@ entry_high_water_W: 159
 | F-209 | 2026-11-01 | low | claim-vs-state | mitigated | **"Leaving these two directories costs nothing" was said before the directory counts were read** — I counted symlinks, the watcher counts directories; one remaining directory holds 1,808. |
 | F-208 | 2026-11-01 | low | plan-drift | fixed-verified | **A bug record's guessed cause for a remedy that did not clear a refusal pointed at a row state, and the cause was the lookup running again** — `581b05bbe41134f3`: the remedy's reset then add makes the row `retained`, and a named add clears a `retained` row and runs the file-level write lookup again on an unchanged record; fixed in `300cb29ea`. |
 |----|------|---------:|----------|--------|-------|
+| F-241 | 2026-11-18 | med | plan-drift | promoted-to-bug-tracker | **A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`** — two live calls returned identical results |
 | F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug 20927ccfe293c34e. |
 | F-238 | 2026-11-12 | med | process | open | **A confirmation run executed my mutant binary because a scratch build shared the slot with the real tree** — 16 tests failed in all 20 iterations; the baked-in manifest path and the test count gave it away; with-slot evicts by checkout, not by --manifest-path. |
 | F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug 20927ccfe293c34e. |
@@ -316,6 +317,7 @@ entry_high_water_W: 159
 | W-156 | 2026-11-02 | med | **A local wine profile with the lane's own tools (bash, git, a full CPython) found the cause of four Windows failures that a bare prefix had hidden.** `normalize` returned `src\held.rs`, git prints `src/held.rs`. Recipe: `scripts/wine-env.sh`, `scripts/wine-env.manifest`. | Observed: no attributed cause across three CI runs of about 25 minutes each; read in about ten tool calls once python3 existed in wine. Inverse: a hand-made short `TMP` gave 255 false failures, so the limits are part of the entry. | validated |
 | W-157 | 2026-11-04 | med | **A pre-plan scout of tests that `include_str!` a script found one asserting on the file's TEXT.** Moving `CS_WRITE_TOOLS` out of `file-provenance.py` would red `provenance_probes_reference_only_real_tool_names`. | Inferred: a misleading "instrument is blind" red at gate time after implementation. Observed: the test's `surfaces` list names `scripts/file-provenance.py` only. | validated |
 |----|------|-------:|---------|----------------|--------|
+| W-160 | 2026-11-18 | med | grep the guard a helper would duplicate, and the other users of an import, before the first edit | a second zero-refusal with its own wording; an unused import failing the clippy lane of the gate | validated |
 | W-158 | 2026-11-08 | med | **Send input-shaping fixes to a stronger-model reviewer who runs the new test red against the reverted change.** The first-segment fix for the oversized memory anchor query was rejected for a heading-only query. | `6a89e8366` would have merged and `cross_embed_memory` would have searched with a heading-only query for such memories; the number of such memories was not measured. | validated |
 | W-159 | 2026-11-11 | med | **A pre-edit scout found that `TargetRenamed` carries a name path (`Agent/new`), which the planned `renamed_name_path(name_path, new_name)` hint would have prefixed twice.** Bug `c9abdc5134bebce1`. | Inferred, not run: a hint giving `Agent/Agent/new` as the second call's `symbol=` for every nested target; 17 of 46 measured refusals target a `tests/...` symbol. | validated |
 | W-153 | 2026-10-31 | med | **A scout of the gate pool's test runner found that only CI runs `tests/gate-slot.sh`, through a hit the default grep hid.** Re-running a negative search with `include_hidden=true` before planning on it. | Inferred: a plan that trusted gate-green for the pool tests and read real `/sys/block/zram*` in CI. Observed: 23 files without `.github/workflows/ci.yml`, 27 with it. | validated |
@@ -18478,6 +18480,50 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 
 **Status:** fixed-verified — the corrected window was checked against the clock and against the listed jobs of one row; the first table was never recorded.
+
+## F-241 — A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`
+
+**Valid:** dated 2026-11-18
+
+**Observed:** 2026-11-18, Albert batch, A-014 (`semantic_search` limit has no clamp or refusal).
+
+**When:** Before wiring a clamp note into `SemanticSearch::call`, I read the tool's `input_schema` and `call` to decide what the note should tell the caller to do.
+
+**Expected:** The memory `albert-feedback-state` called A-014 small: clamp `limit`, reject `limit=0`, add a score. Its Resume line for the issue said "Clamp `limit` to a stated maximum and say so". A natural note for a lowered limit is "page with `offset` for more".
+
+**Got:** `offset` is declared in the input schema ("Pagination offset") and `call` never reads it; `grep offset` finds only the schema line. Two live calls with the same query, `limit=3`, `offset=0` and `offset=3`, returned the same three results. So the natural note would have sent callers to a parameter that does nothing. Two other facts changed the plan the other way: `refuse_zero_bound` already exists (A-005 and A-015), and `Hit` already carries `score` and `rerank_score`, so the score is cheaper than the issue implies.
+
+**Probable cause:** The schema was written for a paginated tool and the Qdrant path was never given a page offset; nothing checks that every declared parameter is read.
+
+**Workaround:** The limit note says "narrow the query" and does not mention `offset`. The `offset` defect is a separate bug, to file under `docs/issues/`.
+
+**Severity:** med
+
+**Status:** promoted-to-bug-tracker
+
+**Fix idea / Pointer:** `docs/issues/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md` (id `485fe210d76928e6`, committed in `66d8d43f6`; class `accepted-parameter-silently-dropped`). A test that every property in `input_schema` is read by `call` would catch the class.
+
+---
+
+## W-160 — Grep for the guard a helper would duplicate, and for the other users of an import, before the first edit
+
+**Valid:** dated 2026-11-18
+
+**Observed:** 2026-11-18, Albert batch, A-014 and A-101, before wiring `limit` into `SemanticSearch::call`.
+
+**Pattern:** Before writing a helper, grep the repository for the guard the helper would duplicate, and before replacing a call, grep for the other users of what it imports. Two reads, both done before the first edit of `call`.
+
+**Counterfactual:** Without the first grep I would have written a second zero-refusal with its own wording next to `refuse_zero_bound` (already used by `tree` and `symbols` since A-005 and A-015), and the `limit=0` message would have differed between three tools. Without the second grep, replacing the one use of `optional_u64_param` in `semantic_search.rs` (line 667) would have left the import on line 4 unused, and `cargo clippy ... -D warnings` in `gate.sh` would have failed the gate on a warning that no test shows.
+
+**Confirming data points:** (1) `grep refuse_zero_bound` found `params.rs:232`, `symbols.rs:244` and `tree.rs:118-119`; the new `resolve_limit` calls it. (2) `grep optional_u64_param` in `semantic_search.rs` returned exactly two lines, the import and line 667, so the import is removed in the same edit. (3) For A-101, reading `index_envelope` showed the hint text for a `behind` index, which the new `activation_index` reuses word for word.
+
+**Impact:** med
+
+**Promote-when:** The same grep-before-helper step prevents a duplicated guard or an unused import in two more fixes; then it belongs in the bug-fix section of `docs/conventions/`.
+
+**Status:** validated
+
+---
 
 ## Template for new entries
 

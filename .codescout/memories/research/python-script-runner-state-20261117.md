@@ -1,49 +1,28 @@
-# Python script runner (`codescout py`): execution state (written 2026-11-17, read this first after a compaction)
+# Python script runner (`codescout py`): execution state (rewritten 2026-11-18, read this first after a compaction)
 
-Written by the controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (account `.claude`). The operator chose subagent-driven execution on 2026-11-17. Nothing is pushed. Nothing is merged into `experiments`.
+Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (account `.claude`). Nothing is pushed. Nothing is merged into `experiments`: the operator decides the merge.
 
-## What this is
-Agents run Python scripts that call codescout `doc` actions as functions, through the CLI, so the feature works in any harness with a shell (Codex too, no code mode). Three parts:
-- `codescout call doc '<json>'` runs the MCP `doc` tool's own `call` (src/cli/call.rs).
-- `codescout py` keeps a venv under `.codescout/venv/` (lazy, once, committed manifest `.codescout/py/requirements.txt`) and runs a script in it (src/cli/py/{mod,env,run}.rs, helper module src/cli/py/codescout.py embedded in the binary).
-- `run_command` children get `codescout` on PATH (Task 5), plus a pull-only `get_guide("scripting")` (Task 6).
-Project 2 (removing `doc` actions from the MCP surface) is NOT started; it waits for a usage measurement.
+## What it is
+`codescout call doc '<json>'` (generic door over `Artifact::call`), `codescout py` (runner, env, helper module `from codescout import doc`), `codescout` on PATH in `run_command` children (link directory), pull-only guide `get_guide("scripting")`. Project 2 (removing `doc` actions from the MCP surface) is NOT started; it waits for a usage measurement.
 
-## Where everything is
-- Spec (approved): `docs/superpowers/specs/2026-11-17-python-script-runner-design.md`, id `b2b59212e0646e0b`. § Amendments from plan reconnaissance is the current design where it differs from older sections.
-- Plan: `docs/superpowers/plans/2026-11-17-python-script-runner.md`, id `96b2221d75b930a4`, status `active`, seven tasks.
-- Worktree: `/home/marius/work/claude/codescout/.worktrees/script-runner-20261117`, branch `feat/script-runner-20261117`, created from `experiments` at `93416e385`.
-- SDD ledger (git-ignored scratch, the recovery map): `<worktree>/.superpowers/sdd/2026-11-17-python-script-runner/progress.md`. Briefs, reports and review packages are in the same directory. Trust the ledger and `git log` over memory.
-- Skill: `superpowers:subagent-driven-development` (its `references/resuming.md` says how to resume from a ledger).
+## Where
+- Worktree `/home/marius/work/claude/codescout/.worktrees/script-runner-20261117`, branch `feat/script-runner-20261117`. HEAD at this writing `f5f6dc19b` (code `46e3ad739`; `experiments` `a700b8da9` merged in at `efcedf96f`).
+- Spec `docs/superpowers/specs/2026-11-17-python-script-runner-design.md` (id `b2b59212e0646e0b`): the last section "Amendments from the build and its reviews (2026-11-18)" is the current design. Plan `docs/superpowers/plans/2026-11-17-python-script-runner.md`.
+- Ledger (git-ignored): `<worktree>/.superpowers/sdd/2026-11-17-python-script-runner/progress.md`, plus `final-review-findings.md`, `fix-wave-{1,2,3}-*.md`, `fix-wave-*-rereview.md`. Trust the ledger and `git log`.
 
-## Task status (commits in the worktree)
-- Task 1 door `codescout call`: complete. `f7ed18296`, fix `6ab792bbc` (shared `RecoverableError::to_body`).
-- Task 2 helper module: complete. `42974bdd0`, fix `65c2d0c16` (`find_iter` pages on `more_in_scope`), fix `9cfcb2e7d` (server `find.rs`: twin exclusion before limit/offset).
-- Task 3 environment `env.rs`: complete. `aa3226b44`, fixes `c815571c7`, `ce41f091d`.
-- Task 4 runner `codescout py`: implemented `8c30406ef`; review found 2 Important (spawn-failure message must name `codescout py sync`; `main.rs:371-378` debug-flag peek reads a script's `--debug`). **Fix round 1 of 5 is IN FLIGHT**: implementer agent `a46fa98adfeb636d9` (sonnet), FIX_BASE `8c30406ef969d678711f138b23446817d1f22667`. Its report arrives as a message plus a task notification.
-- Tasks 5, 6, 7: not started.
+## State
+Tasks 1-6 complete and reviewed. Final review + 5 fix waves + 3 scoped re-reviews done (waves 2-5 were operator-approved design changes or controller rulings: venv moved to `~/.local/state/codescout/venvs/<16 hex of SHA-256 of the canonical root>/`, uv `--no-config`/cwd outside the repo, `py clean`, umask 002, `-P` instead of `PYTHONSAFEPATH`). Gate `./scripts/gate.sh --check` green at the code HEAD. Task 7: gate, ignored uv test, live script (doc.create + doc.get, exit 0), real `git commit` from a py child (Session-Id trailer, hold check OK) and `usage.db` check (`input_json` filled 144/144) are DONE; spec and bug `a90527442fa36089` updated. NOT done: the `run_command` PATH link live check (a build in a worktree does not replace `~/.cargo/bin/codescout`, which points at the MAIN checkout's `target/release`), and the announcement (`session-bridge:announcing-changes`), which waits for the merge and a rebuild in the main checkout.
 
-## What to do next, in order
-1. When agent `a46fa98adfeb636d9` reports: check the "Fix round 1" section of `task-4-report.md` has covering tests, command and output (RED then GREEN). Run `bash <skill>/scripts/review-package <plan> 8c30406ef969d678711f138b23446817d1f22667 HEAD` from the worktree; dispatch the scoped re-review (re-review-prompt.md; model opus; brief it to load `codescout-companion:reconnaissance`, never to call `workspace(activate)`, to pin `workspace=<worktree>`). Ledger line `Task 4: fix round 1/5 ...` then `Task 4: complete (commits ce41f09..<head>, ...)`.
-2. Task 5 (`src/tools/self_path.rs`, PATH link directory in `invocation_context::apply_to_shell`, `classify_slow_command` gets `codescout py `): consumes `crate::util::self_exe::self_exe()` (created in Task 4). The existing test `native_formatter_sanitizes_the_actual_shell_environment` must pass UNCHANGED; if it needs an edit, stop and report.
-3. Task 6 (`src/prompts/guides/scripting.md`, pull-only topic, one line in the server instructions, enum value; budget red = trim, never raise). The guide must say: exit code 70 marks a runner failure (the `codescout py:` prefix is also used for progress lines); a one-off script goes on stdin, a kept script under `.codescout/scripts/`; the helper returns the tool's JSON unchanged; `find_iter` refuses semantic filters; a script has the user's full rights.
-4. Task 7: a subagent does steps 1-2 only (gate, ignored uv test). Steps 3-6 are the controller's with the operator: `./scripts/rb.sh`, the operator types `/mcp`, a live script through `run_command` in a scratch git repo under the session scratchpad, check `usage.db` `tool_calls.input_json` for `codescout py`, update the bug file `a90527442fa36089` (the door stamps the audit verb, the `doc <verb>` CLI commands still do not) and announce (`session-bridge:announcing-changes`).
-5. Final whole-branch review (read `references/final-review.md`; most capable model), triaging the deferred Minor findings in the ledger (list: "FOR THE FINAL REVIEW" lines). Then `superpowers:finishing-a-development-branch`: the operator decides the merge into `experiments` (never push; never merge without the operator's word).
+## Next
+1. `superpowers:finishing-a-development-branch`: the operator decides the merge into `experiments` (fast-forward is possible; never push). After the merge: rebuild in the main checkout (`./scripts/rb.sh`), `/mcp`, check `command -v codescout` inside a `run_command`, announce, close bugs `1e665fdadfd8bf4d` and `d4c282f43169de50` with Fix provenance, delete the plan workspace.
+2. Open operator decisions: the stale registration pins of `tools/setup-ab-eval/live_control.py` (commit `c38ad68eb`: re-freeze or revert); accepted-by-ruling items listed in the ledger.
 
-## Rulings in force (full text in the ledger)
-R-1 setup lock = `fs4` flock on `<container>/setup.lock`, 300 s, no holder record. R-2 `PyArgs`/`run` in `py/mod.rs`, logic in `py/run.rs`. R-3 `self_exe()` in `src/util/self_exe.rs`. R-4 alias test asserts equal outcomes for `query` and `semantic`. R-5 `rekey_prefix` docstring uses `**{"from": ...}`. R-6 Task 7 steps 3-6 are the controller's. Later: `find_iter` rule = continue iff `hints.more_in_scope` > 0, `offset += page`, page 1..500, error past offset 100000, refuse semantic/query/q; `ensurepip` before every pip install is ACCEPTED (spec amended); the `codescout py:` prefix stays on progress lines; the server `find` root-cause fix was accepted although it is outside Task 2's files.
+## Final-report items
+No signal handling in `codescout py` (installer can outlive a killed runner); `-r`/`-c` manifest lines read files beside the manifest (documented; the stamp does not cover them); caller `HOME`/`XDG_STATE_HOME` trusted; a user who can write above `venvs` can swap it after the check (accepted); Python 3.10 and older run without `-P`; Windows built and unit-tested under Wine, no live run; three old Windows-only clippy errors (`event_create.rs`, `lsp/client.rs`, `derived/worktree.rs`); `/tmp` test-dir inode leak bug (open); static-slice headroom about 1 char; `buddy/data/gates.md:33` in claude-plugins copies the old Law 6 text; minors m-new-1, m-new-2, m-a; `get_guide` description omits `scripting`; bug `3da0c4251d56a2b9`; project 2 waits for the measurement; `codescout box` (peer spec `2026-11-17-box-pattern-design.md`) builds on this after the merge.
 
-## Bugs filed (all on `experiments`, none fixed there yet)
-- `a90527442fa36089` CLI `doc` verbs skip the audit-verb stamp (low; the door stamps it; update in Task 7).
-- `1e665fdadfd8bf4d` `more_in_scope` undercounts by the twins before the offset in a worktree session (medium). FIXED on the branch at `9cfcb2e7d`; close it with Fix provenance after the merge.
-- `d4c282f43169de50` `find` orders by `updated_at` alone, so offset paging can repeat or skip rows with equal timestamps (medium, unverified). Candidate fix: `ORDER BY updated_at DESC, id` in `src/librarian/catalog/find.rs:28`. It affects `find_iter` correctness: raise it with the operator at the end.
-- `3da0c4251d56a2b9` other `find` hints still count twins in a worktree session (low, unverified).
-
-## Process lessons from this run
-- Implementer subagents called `workspace(action="activate")` on the worktree and moved the server's default project. After every subagent, check that `run_command` with a worktree-relative `cwd` still works (it fails when the default moved); if it moved and nothing runs, `workspace(activate, path="/home/marius/work/claude/codescout")`. Every brief says: never activate; pin with `workspace=<abs path>`.
-- Implementers on `sonnet`; task reviewers and fix re-reviews on `opus` (the operator's standing rule), each told to load `codescout-companion:reconnaissance` and to write no tracker entry. Every review round found a real defect; the first rulings of mine were wrong once (the `more_in_scope` premise): verify a reviewer's claim at the bytes before ruling.
-- Commits in the MAIN checkout (spec, plan, bug files, this memory) follow `docs/conventions/shared-checkout-commit-sequence.md`: `git add <paths>`, `git diff --cached --name-only`, `git diff --quiet -- <paths>`, `git commit -m ... -- <paths>` with `Session-Id: 305b2f32-c048-42f9-a16d-0fdd4ef56073`; other sessions' staged paths are in the index, so always commit by pathspec.
-- Commits in the worktree are made by the implementers, by path, with the same trailer.
-
-## Items for the operator in the final report
-Signal handling in `codescout py` (Ctrl-C, SIGTERM to the runner only; the `run_command` process-group kill covers the agent path); Windows is untested (canonical `\\?\` paths into `python -m venv`/`uv`/`pip` unverified); bug `d4c282f43169de50`; project 2 waits for the `usage.db` measurement; the Task 7 live check needs `/mcp`; the 7+ deferred Minors per task in the ledger.
+## Lessons
+- Subagents must never `workspace(activate)`; pin `workspace=<abs>`; `run_command` cwd = `.worktrees/script-runner-20261117`.
+- A `/mcp` kills the server's background jobs; run long gates detached (`setsid nohup ... > log`).
+- A green gate compiled but did not RUN Windows tests: run `scripts/build-windows.sh test --lib -- cli::py::` (Wine) for anything touching paths or `join_paths`.
+- The live check found what 5 review rounds did not (PYTHONSAFEPATH inherited by git hooks): run the real shape, not only the tests.
+- Merging `experiments` into a branch can push the tool-surface budget over (the enum value `"scripting"` costs 12 chars): re-run the gate after every merge.

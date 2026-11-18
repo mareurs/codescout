@@ -11,6 +11,8 @@ use crate::tools::{Tool, ToolContext};
 use serde_json::json;
 use tempfile::tempdir;
 
+mod limit_wiring;
+
 fn sr(file: &str, score: f32) -> crate::embed::schema::SearchResult {
     crate::embed::schema::SearchResult {
         id: 0,

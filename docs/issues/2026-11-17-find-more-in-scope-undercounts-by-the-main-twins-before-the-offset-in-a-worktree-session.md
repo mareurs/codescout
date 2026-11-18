@@ -1,14 +1,14 @@
 ---
 id: '1e665fdadfd8bf4d'
 kind: bug
-status: open
+status: fixed
 title: '`find`''s `more_in_scope` undercounts by the main twins before the offset in a worktree session, so paging stops early'
 tags:
 - cluster/capped-result-presented-as-complete
+closed: 2026-11-18
 opened: 2026-11-17
 owner: marius
 severity: medium
-unverified: Derived from code and a model of the formula; no real worktree catalog was paged, so the early stop is inferred, not observed.
 ---
 
 # BUG: `find`'s `more_in_scope` undercounts by the main twins before the offset in a worktree session, so paging stops early
@@ -51,11 +51,16 @@ N/A.
 
 ## Fix
 
-Written on branch `feat/script-runner-20261117`, commit `9cfcb2e7d`, not merged into `experiments` yet. Close this bug with a `## Fix provenance` section after the merge. The test `worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows` pins it. The approach taken: apply the twin exclusion before `limit`/`offset` (for example an AND-merged `id nin [...]` filter), so `offset`, the page and the total are all post-dedup, and `rows.retain` is no longer needed. The alternative (counting twins before the offset) needs an ordered query and is worse.
+Merged into `experiments` on 2026-11-18 (fast-forward to `f5f6dc19b`). The twin exclusion now happens in SQL before `limit` and `offset`: `excluding_shadowed_twins` AND-merges `id nin [<main ids this worktree session shadows>]` into the filter, so `offset`, the page and the total are all post-dedup and `rows.retain` is gone (`src/librarian/tools/find.rs`).
 
 ## Tests added
 
-None. The bug is open.
+`worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows` (`src/librarian/tools/find.rs`): twins sort before the real rows, paging with `offset` returns the union of the real rows, none lost. It failed on the old code. The Defect-2 regression and `more_in_scope_signals_capped_page` stay green and unedited. Gate green on every lane at `46e3ad739`.
+
+## Fix provenance
+
+- **SHA:** `9cfcb2e7d` (`experiments`)
+- **patch-id:** `07978bc6c164`
 
 ## Workarounds
 
