@@ -637,7 +637,7 @@ impl Tool for SemanticSearch {
                 "query": { "type": "string", "description": "Natural language or code snippet to search for" },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "detail_level": { "type": "string", "description": "'full' for complete chunks (default: compact)" },
-                "offset": { "type": "integer", "description": "Number of top results to skip, for the next page; offset + limit must be at most 500" },
+                "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "scope": {
                     "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
                     // Nested combinator, not root-level — see the identical comment in
