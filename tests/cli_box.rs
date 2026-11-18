@@ -136,3 +136,242 @@ fn a_collection_box_opens_through_the_binary() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("NOT SHOWN — "));
     assert!(!fx.state.path().join("codescout/venvs").exists());
 }
+
+// ---- running a verb ---------------------------------------------------------------------------
+
+const LEDGER: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The ledger `l` with the verb `name`, in a real git repository with everything committed.
+fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    let scripts = fx.root.join(".codescout/scripts/l");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// `codescout box <args>` with `input` on stdin.
+fn boxed_stdin(fx: &Fixture, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("box")
+        .args(args)
+        .current_dir(&fx.root)
+        .env("CODESCOUT_PY_INSTALLER", "pip")
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
+        .env("HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn text(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).into_owned()
+}
+
+#[test]
+fn the_verb_exit_code_passes_through() {
+    let fx = fixture();
+    box_with_verb(&fx, "boom", "raise SystemExit(7)\n");
+    let out = boxed(&fx, &["l", "boom"]);
+    assert_eq!(out.status.code(), Some(7), "{}", text(&out.stderr));
+}
+
+#[test]
+fn arguments_and_stdin_reach_the_verb() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "echo",
+        "import sys\nprint(sys.argv[1:])\nprint(sys.stdin.read())\n",
+    );
+    let out = boxed_stdin(
+        &fx,
+        &["l", "echo", "--flag", "two words", "-x"],
+        "from stdin",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "['--flag', 'two words', '-x']\nfrom stdin\n"
+    );
+}
+
+#[test]
+fn the_verb_sees_its_box() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "who",
+        "import os\nfrom codescout import box\n\
+         print(box.key(), box.dir(), box.state_dir() == os.environ['CODESCOUT_BOX_STATE'])\n\
+         print(os.environ['CODESCOUT_BOX_STATE'])\n\
+         print(os.path.isfile(os.path.join(box.state_dir(), '.gitignore')))\n\
+         print(os.path.isabs(os.environ['CODESCOUT_BOX_CREATED']))\n",
+    );
+    let out = boxed(&fx, &["l", "who"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "l docs/trackers/ledgers/l True", "{stdout}");
+    assert!(
+        lines[1].ends_with("/proj/.codescout/state/l") && lines[1].starts_with('/'),
+        "{stdout}"
+    );
+    assert_eq!(lines[2], "True");
+    assert_eq!(lines[3], "True");
+}
+
+#[test]
+fn state_written_by_a_verb_leaves_git_status_clean() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "mark",
+        "import os\nfrom codescout import box\n\
+         open(os.path.join(box.state_dir(), 'cursor'), 'w').write('5')\n",
+    );
+    let out = boxed(&fx, &["l", "mark"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(fx.root.join(".codescout/state/l/cursor").is_file());
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn doc_create_records_the_created_file() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "mk",
+        "import os\nimport codescout\n\
+         r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='First')\n\
+         print(open(os.environ['CODESCOUT_BOX_CREATED']).read(), end='')\n",
+    );
+    let out = boxed(&fx, &["l", "mk"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let line = stdout.trim_end();
+    assert_eq!(stdout.lines().count(), 1, "one path: {stdout}");
+    assert!(
+        line.starts_with("docs/trackers/ledgers/l/") && line.ends_with("-first.md"),
+        "repo-relative path: {stdout}"
+    );
+    assert!(fx.root.join(line).is_file(), "{line} was created");
+}
+
+#[test]
+fn the_log_holds_through_the_door() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "life",
+        "import codescout\n\
+         r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='Life')\n\
+         codescout.doc.update(id=r['id'], patch={'status': 'waiting', 'extra': {'revisit_by': '2099-01-01'}})\n\
+         codescout.doc.update(id=r['id'], patch={'status': 'open'})\n\
+         print(r['abs_path'])\n",
+    );
+    let out = boxed(&fx, &["l", "life"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let entry = std::fs::read_to_string(stdout.trim()).unwrap();
+    let front = entry.split("\n---").next().unwrap();
+    let log: Vec<&str> = front
+        .lines()
+        .skip_while(|l| !l.starts_with("log:"))
+        .skip(1)
+        .take_while(|l| l.starts_with(' ') || l.starts_with('-'))
+        .collect();
+    assert_eq!(log.len(), 3, "three log items: {entry}");
+    assert!(log[0].contains("created"), "{entry}");
+    assert_eq!(
+        log.iter().filter(|l| l.contains(" -> ")).count(),
+        2,
+        "{entry}"
+    );
+}
+
+#[test]
+fn a_missing_verb_is_not_done_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    let out = boxed(&fx, &["l", "nope"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("nope") && stdout.contains("real"),
+        "{stdout}"
+    );
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+
+#[test]
+fn check_is_reserved_and_never_runs_check_py() {
+    let fx = fixture();
+    box_with_verb(&fx, "check", "print('RAN check.py')\n");
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert_eq!(
+        stdout,
+        "NOT DONE — check is reserved: it is run by codescout box <key> check\n"
+    );
+    assert!(!stdout.contains("RAN"));
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+
+#[test]
+fn names_that_are_not_plain_are_not_done_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    for args in [["l", "../real"], ["../l", "real"], ["l", "a:b"]] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
+        assert!(stdout.contains("is not a plain name"), "{args:?}: {stdout}");
+    }
+}

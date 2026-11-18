@@ -12,7 +12,7 @@
 
 pub mod names;
 pub mod open;
-
+pub mod run_verb;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -65,7 +65,41 @@ fn show(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) 
         (None, None) => open::open_root(&root, exe, today, args.json),
         (Some(key), None) => open::open_box(&root, key, today, args.json),
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (_, Some(_)) => Ok(not_done(args.json, "running a verb is not built yet")),
+        (Some(key), Some(verb)) => run_a_verb(args, &root, key, verb, exe),
+        (None, Some(_)) => Ok(not_done(args.json, "a verb needs a box key")),
+    }
+}
+
+/// Run the verb `verb` of the box `key`. The verb's own output goes straight to the terminal, so
+/// the outcome carries its exit code and no text; a refusal is a `NOT DONE` outcome.
+fn run_a_verb(
+    args: &BoxArgs,
+    root: &Path,
+    key: &str,
+    verb: &str,
+    exe: Result<&Path, &str>,
+) -> Result<Outcome> {
+    // `check` is run by `codescout box <key> check`, never as an ordinary verb. Task 6 replaces
+    // this refusal with that command.
+    if verb == "check" {
+        return Ok(not_done(
+            args.json,
+            "check is reserved: it is run by codescout box <key> check",
+        ));
+    }
+    let exe = match exe {
+        Ok(exe) => exe,
+        Err(why) => return Ok(not_done(args.json, &format!("no codescout binary: {why}"))),
+    };
+    match run_verb::run_verb(exe, root, key, verb, &args.args) {
+        Ok(ran) => Ok(Outcome {
+            code: ran.code,
+            stdout: String::new(),
+        }),
+        Err(e) => match e.downcast::<run_verb::NotDone>() {
+            Ok(refused) => Ok(not_done(args.json, &refused.0)),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -169,6 +203,31 @@ mod tests {
     fn parse(out: &Outcome) -> Value {
         serde_json::from_str(&out.stdout)
             .unwrap_or_else(|e| panic!("stdout is JSON ({e}): {out:?}"))
+    }
+
+    #[test]
+    fn check_is_reserved() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/check.py", "raise SystemExit(9)\n");
+        let args = BoxArgs {
+            key: Some("l".into()),
+            verb: Some("check".into()),
+            args: Vec::new(),
+            project: Some(r.path().to_path_buf()),
+            json: false,
+        };
+        // A binary is given, so only the reservation can stop the run.
+        let out = evaluate(&args, r.path(), today(), Ok(Path::new("/bin/false")));
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — check is reserved: it is run by codescout box <key> check\n"
+        );
+        assert!(
+            !r.path().join(".codescout/state").exists(),
+            "check.py did not start"
+        );
     }
 
     #[test]
@@ -370,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn running_a_verb_is_not_built_yet() {
+    fn running_a_verb_without_a_binary_is_not_done() {
         let r = Repo::new();
         r.ledger("l");
         let args = BoxArgs {
@@ -382,7 +441,7 @@ mod tests {
         };
         let out = evaluate(&args, r.path(), today(), Err("-"));
         assert_eq!(out.code, 2, "{out:?}");
-        assert_eq!(out.stdout, "NOT DONE — running a verb is not built yet\n");
+        assert_eq!(out.stdout, "NOT DONE — no codescout binary: -\n");
     }
 
     #[test]
