@@ -36,7 +36,10 @@
 
 - Settled by peers on 2026-11-17 (answers by socket): no other session builds any part of this plan, and no operator decision changes it (`codescout-47`, `codescout-ff`, the lifecycle session `31731474`).
 - `parse_schema` reads only its named keys, so a hand-written `commit:` is ignored today; `collection_readme` refuses any key outside `SCHEMA_KEYS` (verified in `src/librarian/lifecycle/schema.rs` and `collection.rs`).
-- The runner keeps its environment outside the checkout (`<state dir>/codescout/venvs/<hash>/`, `src/cli/py/mod.rs` on the runner branch). It sets `CODESCOUT_BIN` and `CODESCOUT_PROJECT` for the script (`run_script`, `src/cli/py/run.rs` on the runner branch).
+- The runner is merged into `experiments` (`f5f6dc19b`) and re-scouted on that tree. It keeps its environment outside the checkout (`<state dir>/codescout/venvs/<hash>/`, `src/cli/py/mod.rs`). It sets `CODESCOUT_BIN`, `CODESCOUT_PROJECT` and `PYTHONPATH` (the helper directory first) for the script (`run_script`, `src/cli/py/run.rs`). `--project <dir>` goes before the script path. Exit 70 is a runner failure and exit 2 a usage problem; a script's own exit code passes through.
+- Ruling P-6 (scout, 2026-11-18): the runner starts the script's interpreter with `-P` (Python 3.11 and later) and never sets `PYTHONSAFEPATH`, because every child would inherit it and the repository hooks (`python3 scripts/publish-identity.py`) would fail to import their sibling modules. `codescout box` must not export `PYTHONSAFEPATH`, a changed `PYTHONPATH` or any other interpreter variable to a verb or to `git`. Task 5 starts `git` with `GIT_INDEX_FILE` and nothing else added.
+- Ruling P-7 (scout, 2026-11-18): a test that spawns `codescout py` takes the runner's own offline recipe (`tests/cli_py.rs`): `CODESCOUT_PY_INSTALLER=pip`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to scratch directories, all through `Command::env`, never on the test process. No test installs a package from the network.
+- Ruling P-8 (scout, 2026-11-18): the helper module has `call(tool, **args)` and a `_Doc` class with one method per `doc` action, each `def <action>(self, **args)`. A step-lock test (`src/cli/py/mod.rs`) keeps that list equal to `doc`'s advertised actions. Task 4 changes only `_Doc.create`, and adds no other `def <name>(self, **args):` method to `_Doc`.
 - Ruling P-1: the module is `src/cli/boxes/`, because `box` is a Rust keyword; the subcommand is still named `box`.
 - Ruling P-2: the switch is stored as `CollectionSchema.commit_new_entries: bool`. The only accepted readme value is the string `new-entries`; absent means `false`. A one-variant enum would add a type and decide nothing.
 - Ruling P-3: the machine-local veto is the git config value `codescout.boxCommit`. The value `false` forbids every verb commit in that checkout. It lives in `.git/config`, so it is never committed.
@@ -94,7 +97,7 @@
 
 ## Part B — starts after the runner is merged into `experiments`
 
-Before Task 3, the controller re-scouts, on the merged tree: `src/cli/py/{mod,run}.rs` (the `codescout py` argument shape and exit codes), `src/cli/py/codescout.py` (`call`, `_Doc.create`), `src/util/self_exe.rs` (`self_exe()`), and how the runner's own tests run a script offline. Any difference from this plan is a ruling in the ledger before dispatch.
+Before Task 3, the controller re-scouts, on the merged tree: `src/cli/py/{mod,run}.rs` (the `codescout py` argument shape and exit codes), `src/cli/py/codescout.py` (`call`, `_Doc.create`), `src/util/self_exe.rs` (`self_exe()`), and how the runner's own tests run a script offline. Any difference from this plan is a ruling in the ledger before dispatch. Done 2026-11-18 on `f5f6dc19b`: the differences are rulings P-6 to P-8 above.
 
 ### Task 3: `codescout box` opens a box
 
