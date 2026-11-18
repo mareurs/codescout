@@ -622,6 +622,8 @@ pub async fn resolve_range_via_document_symbols(
         .agent
         .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
         .await;
+    // A symbol inside a linked worktree needs a server rooted at that worktree.
+    let root = crate::util::path_security::lsp_root_for(&root, &sym.file);
     let client = ctx.lsp.get_or_start(lang, &root, mux_override).await.ok()?;
     let doc_symbols = client.document_symbols(&sym.file, language_id).await.ok()?;
     find_matching_symbol(&doc_symbols, &sym.name, sym.start_line)
