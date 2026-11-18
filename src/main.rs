@@ -278,9 +278,14 @@ enum Commands {
     /// The manifest is code you run. The first run in a checkout installs what it declares, and
     /// the file is passed to the installer as `-r`, so it can name another index
     /// (`--index-url`), an editable or URL requirement, or a source package whose build runs code
-    /// at install time. Its `-r <file>` and `-c <file>` lines read those files from beside the
-    /// manifest, in the repository: an `-r` file adds requirements, a `-c` file constrains their
-    /// versions. Read the manifest and each file it names first in a checkout you do not trust.
+    /// at install time. It cannot include files: a line with an `-r`/`--requirement` or
+    /// `-c`/`--constraint` option, in any spelling pip or uv reads, is refused with exit 70 before
+    /// anything is installed, because the stamp covers the manifest's own bytes only. Its lines
+    /// are judged as each installer decodes them. A manifest that declares an encoding other than
+    /// UTF-8, ASCII or Latin-1 is refused too, and so is one that is neither UTF-8 nor valid in
+    /// the encoding it declares (pip would fall back to the locale's encoding). Put the
+    /// lines an included file holds in the manifest itself. Read the manifest first in a
+    /// checkout you do not trust.
     /// A built environment is marked by a stamp
     /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
     ///
@@ -296,6 +301,20 @@ enum Commands {
     ///
     /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
     /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
+    ///
+    /// On unix, a SIGINT, SIGTERM or SIGHUP that a process sends to the runner (`kill`) while it
+    /// waits for the script or for an installer step goes on to that process, a second one too,
+    /// and the runner waits for it to end. A terminal's Ctrl-C already reaches the whole
+    /// process group; on Linux the runner does not send it again (elsewhere it does, so the
+    /// process gets it twice). A hangup's SIGHUP reaches the session leader alone, so when the
+    /// runner leads its session (`sh -c`, `ssh -t host codescout py ...`) it sends that one on.
+    /// When the signal ends the process, the runner prints
+    /// `codescout py: stopped by signal <n>` on stderr and exits 128 + n; a script that handles
+    /// the signal and exits gives its own code. A setup that such a signal reaches stops when the
+    /// installer step ends, however it ends: it prints that line, exits 128 + n and writes no
+    /// stamp, so the next run builds the environment again. The runner never sends SIGKILL: a
+    /// process that ignores the signal runs on, and the runner waits. A signal the runner was
+    /// started ignoring (`nohup`) stays ignored.
     ///
     /// This is not a sandbox: a script has your full rights.
     Py(codescout::cli::py::PyArgs),

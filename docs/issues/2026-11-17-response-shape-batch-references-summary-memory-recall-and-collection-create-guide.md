@@ -11,7 +11,7 @@ tags:
 - ergonomics
 opened: 2026-11-17
 severity: low
-unverified: Items 2, 6 and 8 of Albert's list were not re-run on build 325a43f86. Item 5 changed and is not filed here.
+unverified: Items 2, 3 and 4 are open and were last reproduced on build 325a43f86. Items 2, 6 and 8 of Albert's list were not re-run, and item 5 changed and is not filed here.
 ---
 
 # BUG: four response-shape defects re-checked from Albert's batch of eight (references summary, memory recall, memory read of a missing topic, collection create guide)
@@ -63,7 +63,9 @@ Read `shown` and `total` in the buffered JSON for item 1. Judge a recall hit by 
 
 ## Resume
 
-Item 1: `(7 of 49)` per file group and `showing 200 of 389` in the first line. Item 2: a snippet around the match, one timestamp format, a relevance floor. Item 3: the five nearest names. Item 4: skip the flat-tracker guide for a lifecycle collection.
+Item 1 is done: `references` says `showing N of T` under its count line and labels a cut group `(7 of 49)`, fixed in `02a1cdd48` and `5f81a5cd1`, verified live on build `87ac8a9e5`. Record: `docs/issues/archive/2026-11-18-references-declares-offset-and-detail-level-ignores-both-and-its-overflow-hint-promises-pagination.md` (id `835b8672bdf8e0c3`). That work also made `offset` real on `references` and refused `detail_level` there.
+
+Still open: item 2 (a snippet around the match, one timestamp format and a relevance floor for `memory(action="recall")`), item 3 (the five nearest names for `memory(action="read")` of a missing topic) and item 4 (skip the flat-tracker guide for a lifecycle collection).
 
 ## References
 

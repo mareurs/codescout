@@ -2,6 +2,7 @@
 //!
 //! `run.rs` parses the command line and runs the script; `env.rs` builds and checks the
 //! per-project environment, kept outside every checkout under `<state dir>/codescout/venvs/`;
+//! `signals.rs` sends the signals that reach the runner on to the child it waits for;
 //! `stamp_key.rs` holds the per-user key the
 //! environment's stamp is made with. `codescout.py` is the helper module the scripts import,
 //! embedded in the binary as [`MODULE_TEXT`]: standard-library Python, with one method on `_Doc`
@@ -9,6 +10,7 @@
 
 mod env;
 mod run;
+mod signals;
 mod stamp_key;
 
 use std::path::PathBuf;

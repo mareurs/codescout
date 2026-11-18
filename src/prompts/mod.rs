@@ -2185,6 +2185,8 @@ mod tests {
             "A one-off script goes on stdin; a script worth keeping is committed in the repository.",
             "Exit code 70 marks a runner failure",
             "bad command line",
+            // A run that a signal stopped exits 128 + signal (M-8).
+            "or 128+n when signal n stopped the run",
             "`semantic`",
             "`doc.find` once with a `limit`",
             "Every method except `find_iter` returns the tool's JSON unchanged",
@@ -2193,8 +2195,8 @@ mod tests {
             // The first run installs what the committed manifest declares.
             "installs the packages its committed manifest declares",
             "read `.codescout/py/requirements.txt` first",
-            // `-r` and `-c` lines read files beside the manifest, in the repository.
-            "the files beside it that its `-r`/`-c` lines read",
+            // A manifest cannot include files: `-r` and `-c` lines are refused.
+            "A manifest cannot include files: an `-r` or `-c` line is refused (exit 70).",
             // A setup outlives the default `run_command` timeout.
             "give it a `timeout_secs`",
             "a killed setup or `add` restarts from nothing",
