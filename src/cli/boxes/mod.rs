@@ -8,7 +8,8 @@
 //! Opening lists the verbs from the file names and the first docstring line; it starts no Python.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
-//! hot-view`) or a refusal (a `NOT DONE — <reason>` line).
+//! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
+//! `check` adds `1` (findings) and passes through a non-zero `check.py` code.
 
 pub mod check;
 pub mod commit;
@@ -33,7 +34,8 @@ pub use open::ROOT_INDEX;
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box.
+    /// The verb to run in the box; `check` is the box's own check, not a verb: it reports the
+    /// collection's findings, then runs `check.py` if the box has one.
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

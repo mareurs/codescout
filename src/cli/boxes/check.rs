@@ -7,16 +7,19 @@
 //!
 //! Exit codes: `0` nothing found and `check.py` (if any) exited `0`; `1` findings exist; the
 //! `check.py` code when it is not `0`; `2` not shown (no such box) or not done (`check.py` could
-//! not start).
-
-use std::io::Write;
-use std::path::Path;
+//! not start). A `check.py` that exits 1 or 2 cannot be told apart from "findings" or from a
+//! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
+//! log disagrees with its status is reported. With `--json`, the script's stdout goes to stderr so
+//! stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
 use serde_json::json;
+use std::io::Write;
+use std::path::Path;
+use std::process::Stdio;
 
 use super::names::{plain_name, verbs};
-use super::run_verb::{run_verb, NotDone};
+use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::librarian::lifecycle::collection::load_collection;
@@ -55,7 +58,6 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         .iter()
         .filter(|c| c.dir == loaded.dir)
         .flat_map(|c| &c.entries)
-        .filter(|e| !e.archived)
         .filter_map(|e| {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
@@ -120,15 +122,23 @@ pub fn check_box(
     }
     let script_code = match exe {
         None => None,
-        Some(exe) => match run_verb(exe, root, key, "check", args) {
-            Ok(run) => Some(run.code),
-            Err(e) => {
-                return Ok(match e.downcast::<NotDone>() {
-                    Ok(refused) => not_done(json, &refused.0),
-                    Err(e) => not_done(json, &one_line(&e)),
-                })
+        Some(exe) => {
+            // In JSON mode our stdout is one document: the script's text goes to stderr.
+            let stdout = if json {
+                Stdio::from(std::io::stderr())
+            } else {
+                Stdio::inherit()
+            };
+            match run_verb_with(exe, root, key, "check", args, stdout) {
+                Ok(run) => Some(run.code),
+                Err(e) => {
+                    return Ok(match e.downcast::<NotDone>() {
+                        Ok(refused) => not_done(json, &refused.0),
+                        Err(e) => not_done(json, &one_line(&e)),
+                    })
+                }
             }
-        },
+        }
     };
     let code = match script_code {
         Some(c) if c != 0 => c,
@@ -236,6 +246,21 @@ mod tests {
         assert_eq!(o.code, 1, "{text}");
         assert!(text.contains("problems (1):\n- "), "{text}");
         assert!(text.contains("bad.md"), "{text}");
+    }
+
+    #[test]
+    fn an_archived_entry_whose_log_disagrees_is_reported() {
+        let r = Repo::new();
+        r.write(
+            "docs/trackers/ledgers/l/archive/2026-10-01-b.md",
+            "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-10-02\ncreated: 2026-10-01\nclosed: 2026-10-02\nlog:\n- 2026-10-01 open created codescout:a\n---\n",
+        );
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("l/archive/2026-10-01-b.md: the log ends at \"open\""),
+            "{text}"
+        );
     }
 
     #[test]

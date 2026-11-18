@@ -468,11 +468,27 @@ fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
     )
     .unwrap();
     let out = boxed(&fx, &["--json", "l", "check"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
-    let stdout = text(&out.stdout);
-    let object = stdout.lines().last().unwrap();
-    let v: serde_json::Value = serde_json::from_str(object).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The whole stdout is one document; the script's text went to stderr.
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
     assert_eq!(v["box_check"], serde_json::json!({"code": 0, "ran": true}));
+    assert!(text(&out.stderr).contains("fine"), "{}", text(&out.stderr));
+    assert!(!text(&out.stdout).contains("fine"));
+}
+
+#[test]
+fn findings_with_a_failing_check_py_exit_with_the_script_code() {
+    let fx = fixture();
+    box_with_verb(&fx, "check", "raise SystemExit(3)\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("the log ends at"), "{stdout}");
+    assert_eq!(out.status.code(), Some(3), "{stdout}");
 }
 
 #[test]

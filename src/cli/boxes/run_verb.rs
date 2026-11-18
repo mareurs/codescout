@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
@@ -117,6 +117,20 @@ pub fn run_verb(
     verb: &str,
     args: &[String],
 ) -> Result<VerbRun> {
+    run_verb_with(exe, root, key, verb, args, Stdio::inherit())
+}
+
+/// [`run_verb`] with the verb's stdout sent to `stdout`: a caller whose own stdout is one JSON
+/// document passes the stderr of this process, so the verb's text does not break it. Stderr and
+/// stdin are always inherited.
+pub fn run_verb_with(
+    exe: &Path,
+    root: &Path,
+    key: &str,
+    verb: &str,
+    args: &[String],
+    stdout: Stdio,
+) -> Result<VerbRun> {
     let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
     plain_name(key).map_err(refuse)?;
     plain_name(verb).map_err(refuse)?;
@@ -154,6 +168,7 @@ pub fn run_verb(
         .env("CODESCOUT_BOX_DIR", &loaded.dir)
         .env("CODESCOUT_BOX_STATE", &state)
         .env("CODESCOUT_BOX_CREATED", created.path())
+        .stdout(stdout)
         .status()
         .with_context(|| format!("cannot run {}", exe.display()))?;
 
