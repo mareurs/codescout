@@ -10,7 +10,7 @@ entry_prefix:
 - F
 - W
 entry_high_water_F: 39
-entry_high_water_W: 16
+entry_high_water_W: 17
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
 
@@ -160,6 +160,7 @@ entry_high_water_W: 16
 | W-14 | 2026-11-16 | high | land a branch on a shared checkout by building the merge in a scratch worktree, gating that commit, then `--ff-only` | a merge commit that carries another session's six staged files | validated |
 | W-15 | 2026-11-17 | high | Opus plan review run beside the first independent tasks | a torn read of a stored history that a peer could make persistent; a CLI flip against the plan's own rule; eight SQL-versus-evaluator filter differences; a shallow-clone `created_at` that is false; every git project losing `get` and `find` | validated |
 | W-16 | 2026-11-17 | high | phase-time the real corpus before planning a performance change | a seeding-only plan that leaves a worktree created behind its seed at 18 s and the 16 s walk in every first read | validated |
+| W-17 | 2026-11-18 | high | a reviewer asks for the test of a documented guarantee | a non-derived v3 file seeded as a derived index; a stale skip reason kept as Current | validated |
 
 ---
 
@@ -1497,6 +1498,16 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 **Counterfactual:** The E4a state doc's E4b gate read "seed a new worktree's derived.db from the main checkout's ... and make a refresh proportional". A plan built on that text alone ships seeding as the worktree fix, but the measured case (g), a worktree created at `HEAD~1` and seeded, still costs 18.1 s, because a seed's history at a descendant commit is not reusable. It also leaves the 16 s walk inside every first read. The measurement added Task 1 (parallel walk) and shaped Tasks 4 and 5 (rewrite the changed documents' rows; re-resolve only the index-dependent rows), with thresholds fixed from the data (E4b1-R12).
 
 **Rule:** Before planning a performance change, time the phases on the real corpus and count the rows; plan from the dominant phase, not from the gate's wording.
+
+## W-17 — a reviewer who asks for the missing test of a documented belt finds the belt does not exist
+
+**Observed:** E4b-1 Task 6 (seeding). The implementer's doc said `schema::open` on the copied index "refuses a v3 file that is not a derived index". The Opus task review listed it as an untested claim (M-7) and asked for a test. Writing that test went RED: a non-derived file at schema version 3 was seeded, because `init_schema` returns early at the current version without reading the tables. The fix compares the copy's schema objects with a fresh schema (`schema::holds_the_current_schema`). In Task 7 the same review style found a second hole by asking whether two skip reasons could share one layer row: `read_refused` and `symlink` both wrote `(path, modified, NULL)`, so `is_current` kept a stale reason and the index differed from a rebuild; a fresh-index oracle test across every file shape went RED and `stored_skips_match` closed it.
+
+**Counterfactual:** both defects were invisible to the green suite and to the implementers' own tests (the claims were true on the cases the tests tried). Without the reviewer's demand that every documented guarantee has a test with a rebuild oracle, a seed of a foreign v3 file and a stale skip reason would have merged.
+
+**Rule:** for a seam that claims equality with a rebuild, ask for the oracle test over every shape of the input, and treat a doc sentence with no test as a claim to run, not a fact.
+
+**Valid:** dated 2026-11-18
 
 ## Template for new entries
 
