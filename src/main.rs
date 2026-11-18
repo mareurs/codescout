@@ -268,13 +268,15 @@ enum Commands {
     /// A built environment is marked by a stamp
     /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
     ///
-    /// A script receives four environment variables: `CODESCOUT_BIN` (the path of this binary),
-    /// `CODESCOUT_PROJECT` (the project root), `PYTHONPATH` (the helper directory first, then
-    /// your own value) and `PYTHONSAFEPATH=1`. With it, Python 3.11 and later keep the working
-    /// directory and the script's own directory off `sys.path`, so a `codescout.py` or `json.py`
-    /// there cannot shadow the helper or the standard library; Python 3.10 and older ignore it,
-    /// and there such a file does shadow them. It runs in your working directory with your
-    /// stdin, stdout and stderr.
+    /// A script receives three environment variables, which the processes it starts inherit:
+    /// `CODESCOUT_BIN` (the path of this binary), `CODESCOUT_PROJECT` (the project root) and
+    /// `PYTHONPATH` (the helper directory first, then your own value). On Python 3.11 and later
+    /// the interpreter runs with `-P`, which keeps the working directory and the script's own
+    /// directory off `sys.path`, so a `codescout.py` or `json.py` there cannot shadow the helper
+    /// or the standard library; `-P` is an option, not a variable, so a Python the script starts
+    /// (a git hook, say) keeps its own directory on `sys.path`. Python 3.10 and older have no
+    /// `-P`: the script runs without it, and there such a file does shadow them. It runs in your
+    /// working directory with your stdin, stdout and stderr.
     ///
     /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
     /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
