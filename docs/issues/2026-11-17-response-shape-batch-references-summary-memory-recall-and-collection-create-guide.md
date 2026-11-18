@@ -1,0 +1,70 @@
+---
+id: '3e1b59ade3b0686f'
+kind: bug
+status: open
+title: 'BUG: four response-shape defects re-checked from Albert''s batch of eight (references summary, memory recall, memory read of a missing topic, collection create guide)'
+owners:
+- marius
+tags:
+- cluster/unclassified
+- albert-feedback
+- ergonomics
+opened: 2026-11-17
+severity: low
+unverified: Items 2, 6 and 8 of Albert's list were not re-run on build 325a43f86. Item 5 changed and is not filed here.
+---
+
+# BUG: four response-shape defects re-checked from Albert's batch of eight (references summary, memory recall, memory read of a missing topic, collection create guide)
+
+## Summary
+
+Albert's finding A-017 lists eight small response-shape items. Four still reproduce on build `325a43f86`; one changed; three were not re-run. This file holds the four that reproduce. Reported by Albert (batch `albert-feedback-2026-11-part2`).
+
+## Class fit
+
+Item 1 reports a count of the shown subset where the decision needs the total, and item 3 returns a list far wider than the "did you mean" answer needs. Both are results whose scale does not match what the caller needs, which is close to the class "capped result presented as complete". Items 2 and 4 do not fit any class, so the file is held at `cluster/unclassified`, and a split into one file per item is possible.
+
+## Symptom (Effect)
+
+Build `325a43f86`, 2026-11-17:
+
+1. `references(symbol="LibrarianRecoverableError", path="src/librarian/tools/mod.rs")` answers `389 references in 46 files` and every file group is labelled `(7)`. The summary does not say how many are shown against the total.
+2. `memory(action="recall", query="outside-root write approval")` returns five hits scored `0.32` to `0.28`, the first unrelated, with truncated `content` (`…`). Scores are flat, so they carry little signal.
+3. `memory(action="read", topic="no-such-topic-zz")` now names a nearest topic (`did you mean: zz-probe-shared?`) but still returns all 75 topic names in `available_topics`.
+4. `doc(action="create", collection="albert-feedback", …)` re-injects the flat-tracker guide (`kind: tracker`, `status: active`, `entry_prefix`), which does not apply to a lifecycle collection. Seen on the first create of this session.
+
+Not reproduced: `doc(action="get", id="abcd")` now says that no document has the key `abcd` and names the 16-hex id (the wording changed).
+
+Not re-run: `workspace(status)` size (Albert item 2), `edit_file` ack replay naming the handle (item 6), the scratchpad `Write` block by the companion hook (item 8).
+
+## Reproduction
+
+Items 1 to 4 each 1/1 on `325a43f86`. Albert: each 1/1 on `afac1bb72`.
+
+## Environment
+
+Linux, Claude Code, server build `325a43f86` (8 commits behind HEAD `331d23d45`).
+
+## Root cause
+
+Not investigated.
+
+## Evidence
+
+- The calls above, 2026-11-17. Albert's item 7 also has a stream entry of 2026-11-16 in `docs/trackers/streams/experiments-field-test/`.
+
+## Hypotheses tried
+
+None.
+
+## Workarounds
+
+Read `shown` and `total` in the buffered JSON for item 1. Judge a recall hit by reading it.
+
+## Resume
+
+Item 1: `(7 of 49)` per file group and `showing 200 of 389` in the first line. Item 2: a snippet around the match, one timestamp format, a relevance floor. Item 3: the five nearest names. Item 4: skip the flat-tracker guide for a lifecycle collection.
+
+## References
+
+- Ledger entry `2026-11-17-response-shape-and-size-eight-small-ergonomics-items-summary` in `docs/trackers/ledgers/albert-feedback/`.

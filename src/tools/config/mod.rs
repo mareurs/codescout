@@ -9,6 +9,8 @@ use crate::util::fs::to_forward_slash;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+mod activation_index;
+
 pub struct Workspace;
 
 #[async_trait::async_trait]
@@ -355,7 +357,14 @@ impl Tool for ActivateProject {
         let scenario = if !had_home {
             HintScenario::FirstActivation
         } else if ctx.agent.is_home().await {
-            HintScenario::ReturnToHome
+            // `switched` was read before `Agent::activate` moved the default root. When the
+            // root did not change, nothing was returned to: the server was already here.
+            // Albert's finding A-102.
+            if switched {
+                HintScenario::ReturnToHome
+            } else {
+                HintScenario::AlreadyHome
+            }
         } else {
             HintScenario::SwitchAway
         };
@@ -758,6 +767,8 @@ enum HintScenario {
     FirstActivation,
     /// Returning to the home project after visiting another
     ReturnToHome,
+    /// Re-activating the project that was already the active home project
+    AlreadyHome,
     /// Switching to a non-home project
     SwitchAway,
 }
@@ -1099,11 +1110,10 @@ async fn build_activation_response(
         }
     }
 
-    let index = if has_index {
-        json!({"status": "indexed"})
-    } else {
-        json!({"status": "not_indexed", "hint": "Run index(action='build') to enable semantic_search."})
-    };
+    let index = activation_index::activation_index(
+        has_index,
+        crate::retrieval::index_state::git_sync_status(&project_root_path),
+    );
 
     let workspace = ctx.agent.workspace_summary().await;
     timer.lap("workspace_summary");
@@ -1129,6 +1139,10 @@ async fn build_activation_response(
         ),
         HintScenario::ReturnToHome => format!(
             "Returned to home project. CWD: {}. Run workspace(action='status') to check memory staleness.",
+            project_root_str
+        ),
+        HintScenario::AlreadyHome => format!(
+            "Already the active home project; nothing changed. CWD: {}. Run workspace(action='status') to check memory staleness.",
             project_root_str
         ),
         HintScenario::SwitchAway if read_only => {

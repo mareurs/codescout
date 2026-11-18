@@ -17,7 +17,7 @@ topic: python script runner
 
 **Goal:** An agent in any harness with a shell runs a Python script that calls codescout `doc` actions as functions, in an environment that codescout sets up once.
 
-**Architecture:** Two new CLI subcommands and one embedded Python file. `codescout call doc <json>` runs the MCP tool's own `call` on the context the CLI already builds. `codescout py` keeps a virtual environment under `.codescout/venv/` and runs a script in it. The Python module `codescout` is a file inside the binary; it only starts `codescout call` and parses JSON.
+**Architecture:** Two new CLI subcommands and one embedded Python file. `codescout call doc <json>` runs the MCP tool's own `call` on the context the CLI already builds. `codescout py` keeps a virtual environment outside the checkout, in `<state dir>/codescout/venvs/<project key>/` (fix wave 2; it was `.codescout/venv/` until then), and runs a script in it. The Python module `codescout` is a file inside the binary; it only starts `codescout call` and parses JSON.
 
 **Tech Stack:** Rust (`clap`, `tokio`, `serde_json`), Python 3 standard library, `uv` when present and `python3 -m venv` plus `pip` otherwise.
 
@@ -186,7 +186,7 @@ pub(crate) fn is_current(env: &PyEnv) -> bool;            // file reads only
 pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> anyhow::Result<()>;   // nothing when current; else sync
 pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> anyhow::Result<()>;
 pub(crate) fn add(env: &PyEnv, installer: &Installer, packages: &[String]) -> anyhow::Result<()>;
-pub(crate) struct Status { pub venv: PathBuf, pub installer: String, pub python: Option<String>, pub current: bool, pub declared: usize }
+pub(crate) struct Status { pub venv: PathBuf, pub installer: String, pub python: Option<String>, pub current: bool, pub declared: usize, pub legacy_venv: Option<PathBuf>, pub refused: Option<String> }   // `status --json`: the last two keys only when set (a legacy `.codescout/venv/`; why a not-current environment is refused, so the next run fails)
 pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status;
 ```
 
@@ -194,11 +194,11 @@ Layout, fixed:
 
 | Path | Content |
 |---|---|
-| `<root>/.codescout/venv/` | the container; `sync` writes `.gitignore` with `*` into it first |
-| `<root>/.codescout/venv/env/` | the virtual environment |
-| `<root>/.codescout/venv/lib/codescout.py` | `MODULE_TEXT` |
-| `<root>/.codescout/venv/stamp` | `expected_stamp(…)` |
-| `<root>/.codescout/venv/setup.lock` | the setup lock, with its holder record beside it |
+| `<state>/codescout/venvs/<key>/` | the container, outside every checkout (`<state>` is `$XDG_STATE_HOME`, else `~/.local/state`; `<key>` is the first 16 hex characters of SHA-256 over the canonical root); `<state>` is resolved once on unix, links included (a dotfile manager may link `~/.local`), and the resolved directory must be a real directory the user owns; `codescout`, `venvs` and the container are never resolved: a link there is refused. `venvs` and the container are made 0700 and must stay private; `<state>/codescout` (shared with the MCP server, which makes it with the user's umask) must be a real directory the user owns. Each is checked before the next is made in it |
+| `<container>/env/` | the virtual environment |
+| `<container>/lib/codescout.py` | `MODULE_TEXT` |
+| `<container>/stamp` | `expected_stamp(…)` |
+| `<container>/setup.lock` | the setup lock (also taken by `codescout py clean`) |
 | `<root>/.codescout/py/requirements.txt` | the manifest, committed; absent means empty |
 
 Rules the signatures do not fix:
@@ -212,14 +212,14 @@ Rules the signatures do not fix:
 - [ ] **Step 1: Write the failing tests** in the test module of `env.rs`. They need `python3`. Each test builds its `Installer` with `detect_installer(<real PATH>, Some("pip"))`, so no test reads or sets a process variable. The two install-failure tests run `ensurepip`, which is offline but must exist in the machine's Python:
 
 ```rust
-#[test] fn sync_creates_the_env_the_module_the_self_ignore_and_the_stamp()
+#[test] fn sync_creates_the_env_the_module_and_the_stamp()
 #[test] fn ensure_does_nothing_when_the_stamp_matches()             // the env python's mtime is unchanged after a second ensure
 #[test] fn a_changed_manifest_makes_the_env_not_current()
 #[test] fn a_changed_module_text_makes_the_env_not_current()        // expected_stamp differs for a different module text
 #[test] fn a_failed_install_leaves_no_stamp()                       // manifest line "./no-such-dir-zz" (a local path, so it fails with no network) → Err, no stamp, the error text contains the installer's message
 #[test] fn two_syncs_at_once_leave_one_good_env()                   // two threads call sync; both Ok; is_current
 #[test] fn add_does_not_touch_the_manifest_when_the_install_fails()
-#[test] fn the_container_is_ignored_by_git()                        // git status --porcelain in a temp repo shows no line under .codescout/venv
+#[test] fn a_sync_writes_nothing_into_the_checkout()                // git status --porcelain --ignored in a temp repo is empty (was the_container_is_ignored_by_git before fix wave 2)
 #[test] fn the_root_is_the_write_lock_root()                        // start in a subdirectory → PyEnv.root == lock_root_for(...)
 #[test] fn no_python_and_no_uv_is_an_error_that_names_both()        // detect_installer(Some(empty dir), None)
 #[test] #[ignore = "needs uv on PATH; run by hand and in Task 7"] fn sync_with_uv_creates_the_env()
@@ -267,7 +267,7 @@ Running a script: `ensure`, then start `<env python> <script-or-"-"> <args…>` 
 #[test] fn a_project_root_with_a_space_works()
 #[test] fn a_runner_failure_exits_70_with_the_prefix()                      // PATH holds neither uv nor python3 → code 70, stderr starts "codescout py:" and names both
 #[test] fn a_failed_install_exits_70_and_shows_the_installers_error()       // manifest line "./no-such-dir-zz"
-#[test] fn status_json_has_exactly_the_documented_keys()                    // venv, installer, python, current, declared
+#[test] fn status_json_has_exactly_the_documented_keys()                    // venv, installer, python, current, declared (+ legacy_venv, refused when set)
 #[test] fn no_arguments_is_a_usage_error_with_exit_2()
 #[test] fn a_script_error_is_not_a_runner_failure()                         // raise ValueError → code 1, no "codescout py:" line
 ```

@@ -3085,16 +3085,7 @@ enum ErrorRender {
 /// `anyhow` context chain at ERROR.
 fn select_error_render(e: &anyhow::Error) -> ErrorRender {
     if let Some(rec) = e.downcast_ref::<crate::tools::RecoverableError>() {
-        let mut body = serde_json::json!({ "ok": false, "error": rec.message });
-        if let Some(g) = &rec.guidance {
-            body[g.field_name()] = serde_json::json!(g.text());
-        }
-        if let Some(obj) = body.as_object_mut() {
-            for (k, v) in rec.extra.iter() {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
-        ErrorRender::Body(body)
+        ErrorRender::Body(rec.to_body())
     } else if e.to_string().contains("code -32800") || e.to_string().contains("code -32801") {
         // Transient LSP errors:
         // - -32800 RequestCancelled: server cancelled (workspace lock, cold indexing).

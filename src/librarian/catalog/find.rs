@@ -25,7 +25,8 @@ pub fn find(cat: &Catalog, opts: &FindOpts, cutoff_ms: i64) -> Result<Vec<Artifa
         sql.push(')');
         params.extend(frag.params);
     }
-    sql.push_str(" ORDER BY updated_at DESC LIMIT ? OFFSET ?");
+    // `id` breaks ties, so rows with one `updated_at` page in a fixed order.
+    sql.push_str(" ORDER BY updated_at DESC, id LIMIT ? OFFSET ?");
     params.push(rusqlite::types::Value::Integer(opts.limit as i64));
     params.push(rusqlite::types::Value::Integer(opts.offset as i64));
 
@@ -549,6 +550,43 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "a");
     }
+
+    // Rows with one `updated_at` (a bulk write in one millisecond) must page in one fixed order, or
+    // an offset walk can show a row twice and another never. Inserted out of id order, so the
+    // insertion order is not the answer.
+    // mutation: drop the `, id` tie-breaker from the ORDER BY.
+    #[test]
+    fn rows_with_equal_updated_at_page_in_id_order() {
+        let cat = Catalog::open_in_memory().unwrap();
+        for id in ["c", "a", "d", "b"] {
+            let row = TestArtifactRowBuilder::new(id)
+                .with_abs_path(format!("/test/{id}.md"))
+                .with_kind("spec")
+                .with_status("active")
+                .with_updated_at(5)
+                .with_file_sha256("x")
+                .build();
+            artifact::upsert(&cat, &row).unwrap();
+        }
+        let page = |offset| {
+            find(
+                &cat,
+                &FindOpts {
+                    filter: None,
+                    limit: 1,
+                    offset,
+                },
+                0,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+        };
+        let walked: Vec<String> = (0..4).flat_map(page).collect();
+        assert_eq!(walked, ["a", "b", "c", "d"]);
+    }
+
     #[tokio::test]
     async fn semantic_find_orders_by_knn_and_hydrates() {
         use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;

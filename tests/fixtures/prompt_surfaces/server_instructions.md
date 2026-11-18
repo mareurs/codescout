@@ -1,5 +1,5 @@
-codescout MCP — semantic code intelligence.
-Subagents inherit these rules. Pass them along.
+codescout MCP — code intelligence.
+Subagents inherit these rules. Pass them on.
 
 ## Iron Laws (never X, do Y)
 
@@ -12,7 +12,7 @@ Subagents inherit these rules. Pass them along.
    cat/sed/awk on source: blocked, use read_file.
 4. `read_file` on markdown → heading-addressed (force=true raw).
 5. `edit_file` on markdown → heading+action (managed → doc).
-6. Subagents see only what you brief them with. Name the guides they
+6. Subagents see only your brief. Name the guides they
    must fetch themselves, prior results, paths, symbols — at every
    spawn. Re-discovery is your dispatch defect, not theirs.
 ## Search/Edit decision quickref
@@ -26,11 +26,12 @@ Subagents inherit these rules. Pass them along.
 
 ## Deeper guidance
 
-Call get_guide(topic) FIRST before deeper work:
+Call get_guide(topic) FIRST for deeper work:
 - "librarian" — artifacts, filters, trackers
-- "tracker-conventions" — entry fields (`**Valid:**`, `**Rests on:**`), status, archive
+- "tracker-conventions" — fields (`**Valid:**`, `**Rests on:**`), status, archive
 - "progressive-disclosure" — output budgets, @ref buffers, .err
 - "error-handling" — RecoverableError vs anyhow::bail
 - "workspace-state" — activate, home/foreign, pinning, reset
 - "iron-laws-detail" — gate text + exceptions
 - "symbol-navigation" — per-language nav tips
+- "scripting" — bulk doc calls: codescout py

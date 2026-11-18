@@ -21,6 +21,7 @@ pub mod grep;
 pub(crate) mod invocation_context;
 pub(crate) mod native_provenance_fence;
 pub(crate) mod provenance_fence_context;
+pub(crate) mod self_path;
 
 pub mod job_record;
 pub mod library;

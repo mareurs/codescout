@@ -213,6 +213,77 @@ enum Commands {
     /// parses as an object with `"shown": false` (`--json`). Used by session-start hooks.
     HotView(codescout::cli::hot_view::HotViewArgs),
 
+    /// Run one MCP librarian tool's own `call` from a shell or a script. Callable tools: `doc`
+    /// (every `doc` action). The input is the MCP tool's argument object, for example
+    /// `codescout call doc '{"action":"find","kind":"spec"}'`. Give it as a JSON object, as
+    /// `@<file>` to read it from a file, or as `-` to read it from stdin. Output is one JSON
+    /// value on stdout: exit 0 and the tool's result, or exit 1 and
+    /// `{"ok":false,"error":…}` (with `"hint"` when the error carries one). A write takes the
+    /// project write lock, as the MCP server does. A `workspace` key in the input is refused:
+    /// `--project <dir>` names the project (default: the current directory). `--schema` prints
+    /// the tool's input schema and needs no project.
+    Call(codescout::cli::call::CallArgs),
+
+    /// Run a Python script in the project's own Python environment, where `from codescout import
+    /// doc` calls the `doc` actions as functions (the module is embedded in this binary).
+    ///
+    /// Forms:
+    ///
+    ///   codescout py <script.py> [args...]   run a script file
+    ///   codescout py - [args...]             run the script on stdin
+    ///   codescout py add <package>...        install packages and record them in the manifest
+    ///   codescout py sync                    rebuild the environment from the manifest
+    ///   codescout py status [--json]         report on the environment
+    ///   codescout py clean                   remove this project's environment
+    ///
+    /// A script whose file name is `add`, `sync`, `status` or `clean` is run as `./add`.
+    /// `--project <dir>` names the project (default: the current directory). The environment
+    /// lives outside the checkout, in `<state dir>/codescout/venvs/<key>/`: the state directory is
+    /// `$XDG_STATE_HOME`, else `~/.local/state` (the local data directory on macOS and Windows),
+    /// and the key is the first 16 hex digits of the SHA-256 of the project root's canonical path.
+    /// The caller's `HOME` and `XDG_STATE_HOME` are trusted: if they point into a checkout, the
+    /// environment is there. On unix a state directory that is a link is followed once; a link
+    /// below it is refused.
+    /// It is set up on first use with `uv` when it is on PATH, else `python3 -m venv` and pip;
+    /// `CODESCOUT_PY_INSTALLER=uv|pip` forces the choice. `codescout py clean` removes it. A
+    /// `.codescout/venv/` that an older build left in the project is never used; `status` names
+    /// it, so you can delete it. `status --json` prints one object with the keys `venv` (the
+    /// environment's directory), `installer`, `python`, `current` and `declared`, plus
+    /// `legacy_venv` when such a directory is there and `refused` (why the environment cannot be
+    /// used, so that the next run fails) when one is refused.
+    ///
+    /// The packages the environment holds are listed one per line in the committed
+    /// `<project>/.codescout/py/requirements.txt`. The installer runs in the environment's
+    /// directory, and uv with no configuration, so a `.python-version`, `uv.toml` or
+    /// `pyproject.toml` in the project cannot choose the interpreter. A relative local path in the
+    /// manifest (`./vendor/pkg`, `-e .`) therefore resolves in the environment's directory, not
+    /// in the project, and fails.
+    ///
+    /// The manifest is code you run. The first run in a checkout installs what it declares, and
+    /// the file is passed to the installer as `-r`, so it can name another index
+    /// (`--index-url`), an editable or URL requirement, or a source package whose build runs code
+    /// at install time. Its `-r <file>` and `-c <file>` lines read those files from beside the
+    /// manifest, in the repository: an `-r` file adds requirements, a `-c` file constrains their
+    /// versions. Read the manifest and each file it names first in a checkout you do not trust.
+    /// A built environment is marked by a stamp
+    /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
+    ///
+    /// A script receives three environment variables, which the processes it starts inherit:
+    /// `CODESCOUT_BIN` (the path of this binary), `CODESCOUT_PROJECT` (the project root) and
+    /// `PYTHONPATH` (the helper directory first, then your own value). On Python 3.11 and later
+    /// the interpreter runs with `-P`, which keeps the working directory and the script's own
+    /// directory off `sys.path`, so a `codescout.py` or `json.py` there cannot shadow the helper
+    /// or the standard library; `-P` is an option, not a variable, so a Python the script starts
+    /// (a git hook, say) keeps its own directory on `sys.path`. Python 3.10 and older have no
+    /// `-P`: the script runs without it, and there such a file does shadow them. It runs in your
+    /// working directory with your stdin, stdout and stderr.
+    ///
+    /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
+    /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
+    ///
+    /// This is not a sandbox: a script has your full rights.
+    Py(codescout::cli::py::PyArgs),
+
     /// Scan the librarian catalog for invariant violations — path form, ADS
     /// colons, `..` segments, missing files, worktree-scoped rows, entry
     /// validity, claim liveness and more. Read-only by default; `--fix=<repair>`
@@ -330,12 +401,12 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Logging init happens before CLI parsing so startup errors are captured.
-    // We peek at raw args to detect --debug / --diagnostic before clap processes them.
-    // Caveat: this fires for any subcommand that receives these flags as arguments.
-    // Currently only `start` has them, so this is safe — revisit if other
-    // subcommands add conflicting flags.
-    let debug_mode = std::env::args().any(|a| a == "--debug" || a == "--diagnostic");
+    // Logging init happens before CLI parsing so startup errors are captured, so it reads the raw
+    // arguments. `--debug` and `--diagnostic` are defined by `start` alone, and only its
+    // arguments are read; another subcommand's free-form arguments (a script's, a JSON
+    // document) never turn logging on. A subcommand that gains these flags is added to
+    // `debug_requested`.
+    let debug_mode = codescout::logging::debug_requested(&std::env::args().collect::<Vec<_>>());
     let log_state = codescout::logging::init(debug_mode);
     let _log_guards = log_state.guards;
 
@@ -591,6 +662,12 @@ async fn main() -> Result<()> {
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
+        }
+        Commands::Call(args) => {
+            codescout::cli::call::run(args).await?;
+        }
+        Commands::Py(args) => {
+            codescout::cli::py::run(args).await?;
         }
         Commands::Doctor(args) => {
             codescout::cli::doctor::run(args).await?;

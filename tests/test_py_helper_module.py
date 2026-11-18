@@ -1,0 +1,342 @@
+"""Tests for the `codescout` helper module that `codescout py` scripts import.
+
+The module is loaded by path. The binary is a stub script written into `tmp_path`: it records its
+argv and stdin to a file beside it and answers with the stdout, stderr and exit code that the test
+queued in a config file beside it. No test touches a real codescout binary or the real
+environment: the two variables the module reads are set through `monkeypatch`.
+"""
+import importlib.util
+import json
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+
+# Every stub fails (exit 98) past this many calls, so code that pages forever fails fast instead of
+# hanging. Above the 201 calls of the offset-clamp test.
+MAX_STUB_CALLS = 250
+
+STUB = """#!{python}
+import json, sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+record = here / "record.jsonl"
+config = json.loads((here / "config.json").read_text())
+seen = len(record.read_text().splitlines()) if record.exists() else 0
+with record.open("a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read()}}) + "\\n")
+if seen >= {max_calls}:
+    sys.stderr.write("stub call cap reached: the code under test called the binary {max_calls} times")
+    sys.exit(98)
+if (here / "strict").exists() and seen >= len(config):
+    sys.stderr.write("stub reply queue exhausted")
+    sys.exit(97)
+reply = config[min(seen, len(config) - 1)]
+sys.stdout.write(reply.get("stdout", ""))
+sys.stderr.write(reply.get("stderr", ""))
+sys.exit(reply.get("exit", 0))
+"""
+
+
+@pytest.fixture
+def module():
+    spec = importlib.util.spec_from_file_location("codescout_under_test", MODULE_PATH)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+class Stub:
+    def __init__(self, directory):
+        self.directory = directory
+        self.binary = directory / "codescout-stub"
+        self.binary.write_text(STUB.format(python=sys.executable, max_calls=MAX_STUB_CALLS))
+        self.binary.chmod(self.binary.stat().st_mode | stat.S_IXUSR)
+
+    def reply(self, *replies, strict=False):
+        """Queue the replies. A strict stub exits 97 for any call beyond the queue."""
+        (self.directory / "config.json").write_text(json.dumps(list(replies)))
+        marker = self.directory / "strict"
+        if strict:
+            marker.write_text("")
+        elif marker.exists():
+            marker.unlink()
+
+    def calls(self):
+        text = (self.directory / "record.jsonl").read_text()
+        return [json.loads(line) for line in text.splitlines()]
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    made = Stub(directory)
+    monkeypatch.setenv("CODESCOUT_BIN", str(made.binary))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path / "project"))
+    made.project = str(tmp_path / "project")
+    return made
+
+
+def test_call_sends_action_and_args_on_stdin(module, stub):
+    stub.reply({"stdout": json.dumps({"ok": True})})
+    module.doc.append_entry(id="a", title="t")
+    (call,) = stub.calls()
+    assert call["argv"][:3] == ["call", "doc", "-"]
+    assert json.loads(call["stdin"]) == {"action": "append_entry", "id": "a", "title": "t"}
+
+
+def test_call_passes_the_project(module, stub):
+    stub.reply({"stdout": "{}"})
+    module.call("doc", action="find")
+    (call,) = stub.calls()
+    argv = call["argv"]
+    assert argv[argv.index("--project") + 1] == stub.project
+
+
+def test_success_returns_the_json_unchanged(module, stub):
+    body = {"count": 0, "items": [], "hints": {}}
+    stub.reply({"stdout": json.dumps(body)})
+    assert module.doc.find(kind="spec") == body
+
+
+def test_failure_raises_with_error_and_hint(module, stub):
+    stub.reply({"stdout": json.dumps({"ok": False, "error": "e", "hint": "h"}), "exit": 1})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.doc.get(id="x")
+    assert caught.value.exit_code == 1
+    assert caught.value.error == "e"
+    assert caught.value.hint == "h"
+
+
+def test_failure_without_json_keeps_stderr(module, stub):
+    stub.reply({"stderr": "boom", "exit": 2})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.doc.get(id="x")
+    assert caught.value.exit_code == 2
+    assert "boom" in caught.value.error
+    assert caught.value.stderr == "boom"
+
+
+
+
+def _page(ids, **hints):
+    return {"stdout": json.dumps({"count": len(ids), "items": [{"id": i} for i in ids], "hints": hints})}
+
+
+def test_find_iter_goes_on_past_a_short_page_while_the_server_reports_more(module, stub):
+    # A page shortened by the server (a worktree session drops main twins after the SQL page)
+    # is not the last page: `more_in_scope` says rows remain.
+    stub.reply(
+        _page(["a", "b"], more_in_scope=4),
+        _page(["c", "d", "e"], more_in_scope=1),
+        _page(["f"]),
+        strict=True,
+    )
+    got = list(module.doc.find_iter(page=3, kind="spec"))
+    assert [item["id"] for item in got] == ["a", "b", "c", "d", "e", "f"]
+    sent = [json.loads(call["stdin"]) for call in stub.calls()]
+    assert len(sent) == 3
+    assert all(s["action"] == "find" and s["limit"] == 3 and s["kind"] == "spec" for s in sent)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"items": [{"id": "a"}, {"id": "b"}], "hints": {}},
+        {"items": [{"id": "a"}, {"id": "b"}], "hints": {"more_in_scope": 0}},
+        {"items": [{"id": "a"}, {"id": "b"}]},
+    ],
+    ids=["empty-hints", "zero", "no-hints-key"],
+)
+def test_find_iter_stops_on_a_full_page_when_nothing_is_left(module, stub, body):
+    stub.reply({"stdout": json.dumps(body)}, strict=True)
+    got = list(module.doc.find_iter(page=2))
+    assert [item["id"] for item in got] == ["a", "b"]
+    assert len(stub.calls()) == 1
+
+
+def test_find_iter_advances_the_offset_by_the_page_not_by_the_rows_received(module, stub):
+    stub.reply(
+        _page(["a"], more_in_scope=5),
+        _page([], more_in_scope=3),
+        _page(["b"]),
+        strict=True,
+    )
+    got = list(module.doc.find_iter(page=2))
+    assert [item["id"] for item in got] == ["a", "b"]
+    sent = [json.loads(call["stdin"]) for call in stub.calls()]
+    assert [s["offset"] for s in sent] == [0, 2, 4]
+
+
+@pytest.mark.parametrize("page", [0, -1, 501, 1000])
+def test_find_iter_refuses_a_page_outside_one_to_the_servers_limit_of_500(module, stub, page):
+    stub.reply(_page([]), strict=True)
+    with pytest.raises(ValueError, match="500"):
+        list(module.doc.find_iter(page=page))
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+def test_find_iter_accepts_the_servers_largest_page(module, stub):
+    stub.reply(_page(["a"]), strict=True)
+    assert [item["id"] for item in module.doc.find_iter(page=500)] == ["a"]
+    assert json.loads(stub.calls()[0]["stdin"])["limit"] == 500
+
+
+def test_find_iter_raises_instead_of_rereading_the_page_the_server_clamps_offset_to(module, stub):
+    # The server clamps `offset` to 100000; a request past it would return the page at 100000
+    # again. 201 pages cover offsets 0 through 100000, and the 202nd call must not be made.
+    stub.reply(*[_page([], more_in_scope=1) for _ in range(201)], strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(page=500))
+    assert "100000" in caught.value.error
+    sent = [json.loads(call["stdin"]) for call in stub.calls()]
+    assert len(sent) == 201
+    assert sent[-1]["offset"] == 100000
+
+
+@pytest.mark.parametrize("name", ["semantic", "query", "q"])
+def test_find_iter_refuses_a_semantic_query(module, stub, name):
+    stub.reply(_page([]), strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(**{name: "how does paging work"}))
+    assert "doc.find" in caught.value.error
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+# A stub with state: a table of rows that `find` pages through newest first (`updated_at`
+# descending, then `id`, as the catalog orders them) and `update` changes, stamping `updated_at`.
+STATEFUL_STUB = """#!{python}
+import json, sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+db_path = here / "db.json"
+db = json.loads(db_path.read_text())
+db["calls"] += 1
+if db["calls"] > {max_calls}:
+    sys.stderr.write("stub call cap reached")
+    sys.exit(98)
+request = json.loads(sys.stdin.read())
+if request["action"] == "find":
+    rows = [r for r in db["rows"] if all(r[k] == request[k] for k in ("kind", "status") if k in request)]
+    rows.sort(key=lambda r: (-r["updated_at"], r["id"]))
+    offset, limit = request.get("offset", 0), request["limit"]
+    page = rows[offset:offset + limit]
+    more = len(rows) - offset - len(page)
+    out = {{"count": len(page), "items": page, "hints": {{"more_in_scope": more}} if more > 0 else {{}}}}
+else:
+    db["clock"] += 1
+    for row in db["rows"]:
+        if row["id"] == request["id"]:
+            row.update(request["patch"])
+            row["updated_at"] = db["clock"]
+    out = {{"ok": True}}
+db_path.write_text(json.dumps(db))
+sys.stdout.write(json.dumps(out))
+"""
+
+
+def test_find_iter_visits_every_row_once_while_the_loop_body_moves_rows(module, tmp_path, monkeypatch):
+    # Each update takes its row out of the filter (and would move it to the front by
+    # `updated_at`), so paging by offset while the loop runs skips rows: 4 of 6 were visited.
+    binary = tmp_path / "codescout-stateful"
+    binary.write_text(STATEFUL_STUB.format(python=sys.executable, max_calls=MAX_STUB_CALLS))
+    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+    rows = [{"id": f"s{n}", "kind": "spec", "status": "draft", "updated_at": n} for n in range(1, 7)]
+    (tmp_path / "db.json").write_text(json.dumps({"rows": rows, "clock": 6, "calls": 0}))
+    monkeypatch.setenv("CODESCOUT_BIN", str(binary))
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path / "project"))
+
+    seen = []
+    for row in module.doc.find_iter(page=2, kind="spec", status="draft"):
+        seen.append(row["id"])
+        module.doc.update(id=row["id"], patch={"status": "active"})
+
+    assert sorted(seen) == [f"s{n}" for n in range(1, 7)], seen
+    assert module.doc.find(kind="spec", status="draft", limit=10)["count"] == 0
+
+
+def test_find_iter_raises_when_a_page_has_no_items(module, stub):
+    stub.reply({"stdout": json.dumps({"count": 0, "hints": {}})}, strict=True)
+    with pytest.raises(module.CodescoutError) as caught:
+        list(module.doc.find_iter(kind="spec"))
+    assert "items" in caught.value.error
+
+
+def test_a_stub_past_its_call_cap_fails_instead_of_answering(module, stub):
+    stub.reply({"stdout": "{}"})
+    for _ in range(MAX_STUB_CALLS):
+        module.call("doc", action="find")
+    with pytest.raises(module.CodescoutError) as caught:
+        module.call("doc", action="find")
+    assert caught.value.exit_code == 98
+
+
+
+def test_hot_view_returns_the_not_shown_object(module, stub):
+    stub.reply({"stdout": json.dumps({"shown": False, "not_shown": "r"}), "exit": 2})
+    assert module.hot_view("T") == {"shown": False, "not_shown": "r"}
+    (call,) = stub.calls()
+    argv = call["argv"]
+    assert argv[:3] == ["hot-view", "T", "--json"]
+    assert argv[argv.index("--project") + 1] == stub.project
+
+
+def test_hot_view_returns_the_view_on_exit_zero(module, stub):
+    stub.reply({"stdout": json.dumps({"shown": True, "hot": []})})
+    assert module.hot_view("T") == {"shown": True, "hot": []}
+
+
+def test_hot_view_raises_when_exit_two_carries_no_json(module, stub):
+    stub.reply({"stderr": "usage", "exit": 2})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.hot_view("T")
+    assert caught.value.exit_code == 2
+
+
+def test_run_returns_parsed_json_or_the_text(module, stub):
+    stub.reply({"stdout": '{"a": 1}'}, {"stdout": "plain text\n"})
+    assert module.run("version", "--json") == {"a": 1}
+    assert module.run("version") == "plain text\n"
+    assert stub.calls()[0]["argv"] == ["version", "--json"]
+
+
+def test_run_raises_on_a_failing_exit(module, stub):
+    stub.reply({"stderr": "nope", "exit": 3})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.run("bogus")
+    assert caught.value.exit_code == 3
+
+
+def test_missing_environment_names_codescout_py(module, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_BIN", raising=False)
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        module.doc.find()
+    assert "codescout py" in str(caught.value)
+    with pytest.raises(module.CodescoutError) as caught:
+        module.run("version")
+    assert "codescout py" in str(caught.value)
+
+
+def test_missing_project_alone_names_codescout_py(module, stub, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_PROJECT", raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        module.doc.find()
+    assert "codescout py" in str(caught.value)
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+def test_every_doc_method_is_named_after_its_action(module, stub):
+    stub.reply({"stdout": "{}"})
+    names = [n for n in vars(type(module.doc)) if not n.startswith("_") and n != "find_iter"]
+    assert names
+    for name in names:
+        getattr(module.doc, name)()
+    sent = [json.loads(call["stdin"])["action"] for call in stub.calls()]
+    assert sent == names

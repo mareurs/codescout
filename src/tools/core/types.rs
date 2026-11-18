@@ -1142,6 +1142,25 @@ impl RecoverableError {
             _ => None,
         }
     }
+
+    /// The JSON body a caller sees for this error: `{"ok": false, "error": <message>}`, the
+    /// guidance under its variant's field name (`hint`, `warning` or `must_follow`), and every
+    /// `extra` key spliced in at the top level (an `extra` key overwrites a same-named field).
+    ///
+    /// The one renderer of a recoverable error: the MCP server (`select_error_render`) and the
+    /// `codescout call` door both use it, so the two cannot show a caller different fields.
+    pub fn to_body(&self) -> serde_json::Value {
+        let mut body = serde_json::json!({ "ok": false, "error": self.message });
+        if let Some(g) = &self.guidance {
+            body[g.field_name()] = serde_json::json!(g.text());
+        }
+        if let Some(obj) = body.as_object_mut() {
+            for (k, v) in self.extra.iter() {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        body
+    }
 }
 
 /// Display renders `message`, followed by `" — {field}: {text}"` when

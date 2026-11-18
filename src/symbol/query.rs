@@ -11,6 +11,19 @@ use crate::util::fs::display_path;
 
 use crate::tools::ToolContext;
 
+/// The `kind` values `symbols` accepts. `matches_kind_filter` treats any other string as "no
+/// filter", so a caller must be refused before that fallback is reached.
+pub const KIND_FILTERS: [&str; 8] = [
+    "function",
+    "class",
+    "struct",
+    "interface",
+    "type",
+    "enum",
+    "module",
+    "constant",
+];
+
 /// Returns true if the symbol's kind matches the given filter string.
 /// Unknown filter values return true (no filtering).
 pub fn matches_kind_filter(kind: &crate::lsp::SymbolKind, filter: &str) -> bool {

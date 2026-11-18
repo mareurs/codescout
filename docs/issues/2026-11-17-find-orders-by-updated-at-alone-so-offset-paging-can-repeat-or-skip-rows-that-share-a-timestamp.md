@@ -1,14 +1,14 @@
 ---
 id: d4c282f43169de50
 kind: bug
-status: open
+status: fixed
 title: '`find` orders by `updated_at` alone, so offset paging can repeat or skip rows that share a timestamp'
 tags:
 - cluster/truncated-window-ordered-by-the-wrong-key
+closed: 2026-11-18
 opened: 2026-11-17
 owner: marius
 severity: medium
-unverified: Read from code only. No paging run was made, and it is not known whether this SQLite build orders ties differently under different LIMIT/OFFSET values.
 ---
 
 # BUG: `find`'s ordering has no tie-breaker, so offset paging can repeat or skip rows that share an `updated_at`
@@ -47,11 +47,16 @@ N/A.
 
 ## Fix
 
-Not started. Candidate: `ORDER BY updated_at DESC, id`. `id` is the primary key, so the order becomes total. Check the query plan and that no index depends on the current order.
+Merged into `experiments` on 2026-11-18 (fast-forward to `f5f6dc19b`). The query is `ORDER BY updated_at DESC, id LIMIT ? OFFSET ?` (`src/librarian/catalog/find.rs:29`), so the order is total.
 
 ## Tests added
 
-None. The bug is open.
+`rows_with_equal_updated_at_page_in_id_order` (`src/librarian/catalog/find.rs`): four rows with one `updated_at`, inserted out of id order, page in id order. The mutation that drops the `, id` tie-breaker turns it red. Gate green on every lane at `46e3ad739`.
+
+## Fix provenance
+
+- **SHA:** `459d009b9` (`experiments`)
+- **patch-id:** `62e9c715b5b9`
 
 ## Workarounds
 

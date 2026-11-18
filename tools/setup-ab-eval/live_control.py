@@ -57,7 +57,7 @@ MARKERS = {
     # A heading of the legible plugin's output style, `legible:Explanatory STE`.
     "output_style": "Writing Style: about 80% of ASD-STE100",
     # codescout's server instructions.
-    "codescout_instructions": "codescout MCP — semantic code intelligence",
+    "codescout_instructions": "codescout MCP — code intelligence",
     "iron_laws": "Iron Laws",
     # The companion's SessionStart hook context.
     "session_start_context": "PROJECT BOOTSTRAP",

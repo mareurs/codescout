@@ -438,6 +438,7 @@ pub const GUIDE_TOPICS: &[&str] = &[
     "symbol-navigation",
     "untrusted-content",
     "project-activation-bootstrap",
+    "scripting",
 ];
 
 /// Guide topics reachable **only** by an explicit `get_guide(topic)` call, each with the
@@ -483,6 +484,11 @@ pub const PULL_ONLY_GUIDE_TOPICS: &[(&str, &str)] = &[
         "Named in the `get_guide` description and the activation bootstrap's topic list. A \
          read-time trigger would add 5.3 KB to a session's first file read, and the p50 \
          emission-byte ceiling leaves no room for it.",
+    ),
+    (
+        "scripting",
+        "no tool call is a reliable sign that a script would be better; the server \
+         instructions point to it",
     ),
 ];
 
@@ -876,6 +882,7 @@ pub fn topic_body(topic: &str) -> Option<&'static str> {
         "project-activation-bootstrap" => {
             Some(include_str!("guides/project-activation-bootstrap.md"))
         }
+        "scripting" => Some(include_str!("guides/scripting.md")),
         _ => None,
     }
 }
@@ -2151,6 +2158,67 @@ mod tests {
             assert!(!body.is_empty(), "topic '{topic}' has an empty body");
         }
     }
+    /// The `scripting` guide is the only teaching surface for `codescout py`. It is pull-only,
+    /// so its text is all an agent gets: pin each commitment a script author needs, and the
+    /// 2,000-byte size the guide is held to.
+    #[test]
+    fn scripting_guide_carries_its_required_content_within_its_size_cap() {
+        let body = crate::prompts::topic_body("scripting").expect("scripting has a body");
+        assert!(
+            body.len() <= 2000,
+            "the scripting guide is {} bytes; the cap is 2000 — shorten wording, \
+             never a required item",
+            body.len()
+        );
+        assert!(body.is_ascii(), "the scripting guide is plain ASCII");
+        for required in [
+            "three or more dependent",
+            "codescout py -",
+            "codescout py add",
+            "from codescout import doc",
+            // The example's own line, not the prose bullet: the `doc_tool_refs` exemption is
+            // keyed on exactly this text.
+            "doc.find_iter(kind=\"bug\", status=\"open\")",
+            "CodescoutError",
+            "help(doc)",
+            "codescout call doc --schema",
+            "A one-off script goes on stdin; a script worth keeping is committed in the repository.",
+            "Exit code 70 marks a runner failure",
+            "bad command line",
+            "`semantic`",
+            "`doc.find` once with a `limit`",
+            "Every method except `find_iter` returns the tool's JSON unchanged",
+            "`find_iter` yields the items",
+            "A script runs with your full rights",
+            // The first run installs what the committed manifest declares.
+            "installs the packages its committed manifest declares",
+            "read `.codescout/py/requirements.txt` first",
+            // `-r` and `-c` lines read files beside the manifest, in the repository.
+            "the files beside it that its `-r`/`-c` lines read",
+            // A setup outlives the default `run_command` timeout.
+            "give it a `timeout_secs`",
+            "a killed setup or `add` restarts from nothing",
+            "Outside `run_command`, call `codescout` by absolute path unless it is on PATH",
+            "It reads every page before it yields, so a loop may update rows",
+            "Pass no `workspace`",
+        ] {
+            assert!(
+                body.contains(required),
+                "the scripting guide must contain `{required}`"
+            );
+        }
+        // `help(codescout)` lists the module's names, not the `doc` methods.
+        assert!(
+            !body.contains("help(codescout)"),
+            "the scripting guide must point at `help(doc)`, not `help(codescout)`"
+        );
+        // A kept script has no single home: the guide must not name one.
+        assert!(
+            !body.contains(".codescout/scripts"),
+            "the scripting guide must not name `.codescout/scripts`"
+        );
+    }
+
     #[test]
     fn subagent_opening_body_is_a_pointer_and_keeps_always_verify() {
         // The `SubagentStart` hook already hands every stamped subagent the Phase 0/1/2

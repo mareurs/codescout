@@ -1,6 +1,7 @@
 //! Semantic search and indexing tools.
 
 mod index;
+mod limit;
 mod semantic_search;
 
 pub use index::{Index, IndexProject, IndexStatus};

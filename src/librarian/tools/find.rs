@@ -539,6 +539,29 @@ fn build_hints(
     Ok(Value::Object(hints))
 }
 
+/// `filter` AND-merged with `id nin <main ids this worktree session shadows>`, so the SQL page
+/// never holds a main twin and its `limit`/`offset` count only the rows a caller can see. With no
+/// pairs (a plain session, or a worktree with no shadow yet) the filter is returned unchanged.
+fn excluding_shadowed_twins(
+    filter: Option<FilterNode>,
+    pairs: &[(String, String)],
+) -> Option<FilterNode> {
+    if pairs.is_empty() {
+        return filter;
+    }
+    let twins: Vec<&str> = pairs.iter().map(|(main_id, _)| main_id.as_str()).collect();
+    let leaf = FilterNode::Leaf(
+        json!({"id": {"nin": twins}})
+            .as_object()
+            .cloned()
+            .expect("a JSON object literal"),
+    );
+    Some(match filter {
+        Some(f) => FilterNode::And { and: vec![f, leaf] },
+        None => leaf,
+    })
+}
+
 /// How many of `deduped_main_ids` are themselves counted by `count_for_scope`
 /// under (`base`, `scope`). Used to correct `more_in_scope`: `find`'s overlay
 /// dedup drops these ids from `items` before returning, but the raw scope
@@ -1073,6 +1096,25 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None => (None, None, 0usize, 0usize),
         };
 
+        // The (main id, shadow id) pairs of THIS worktree session; `None` outside one, so a plain
+        // session builds no exclusion and its query is unchanged. The non-semantic page below
+        // leaves the twins out in SQL, so `limit`, `offset` and the count `build_hints` reports
+        // against are all in one frame (bug 1e665fdadfd8bf4d). `None` on the derived path too
+        // (E4a-R9): there a worktree is its own checkout, whose index holds its own documents
+        // only, so there is no main twin to drop.
+        let worktree_pairs: Option<Vec<(String, String)>> = match current
+            .filter(|c| c.main_root.is_some())
+            .filter(|_| derived_total.is_none())
+        {
+            Some(cp) => {
+                let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
+                Some(crate::librarian::tools::worktree::shadow_main_pairs(
+                    &cat, &wt,
+                )?)
+            }
+            None => None,
+        };
+
         let rows: Vec<PageItem> = if no_augmentations_anywhere {
             // The "match nothing" filter the engine refuses to compile, applied here
             // instead. Everything downstream — scope, hints, catalog — still runs.
@@ -1085,7 +1127,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 None => find(
                     &cat,
                     &FindOpts {
-                        filter: scoped_filter,
+                        filter: excluding_shadowed_twins(
+                            scoped_filter,
+                            worktree_pairs.as_deref().unwrap_or_default(),
+                        ),
                         limit,
                         offset,
                     },
@@ -1119,14 +1164,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let mut rows = rows;
         let mut overlay_ids: std::collections::HashSet<String> = Default::default();
         let mut deduped_main_ids: Vec<String> = Vec::new();
-        if let Some(cp) = current
-            .filter(|c| c.main_root.is_some())
-            .filter(|_| derived_total.is_none())
-        {
-            let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
-            let pairs = crate::librarian::tools::worktree::shadow_main_pairs(&cat, &wt)?;
+        if let Some(pairs) = worktree_pairs {
             let shadowed: std::collections::HashSet<&str> =
                 pairs.iter().map(|(main_id, _)| main_id.as_str()).collect();
+            // A no-op on the non-semantic path, whose SQL page already excludes the twins; the
+            // semantic page is ranked chunks and still needs it.
             rows.retain(|it| !shadowed.contains(it.row.id.as_str()));
             overlay_ids = pairs
                 .iter()
@@ -2329,6 +2371,141 @@ mod tests {
             out["hints"].get("more_in_scope_hint").is_none(),
             "spurious more_in_scope_hint after dedup: {:?}",
             out["hints"]
+        );
+    }
+
+    /// A worktree session pages `find` with `offset`. The main twins its shadows replace sort
+    /// BEFORE the real rows (`ORDER BY updated_at DESC`), so the SQL page and offset must already
+    /// be in the post-dedup frame: otherwise a page comes back short, `more_in_scope` is lowered
+    /// by every twin before the offset, and a caller that stops on its absence drops rows.
+    /// Bug 1e665fdadfd8bf4d.
+    #[tokio::test]
+    async fn worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows() {
+        use crate::librarian::ids::artifact_id_from_abs;
+        use crate::librarian::tools::worktree::resolve_write_target;
+        use crate::librarian::tools::worktree::test_support::wt_ctx;
+
+        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
+        let seed = |cat: &Catalog, path: String, updated_at: i64| -> String {
+            let id = artifact_id_from_abs(std::path::Path::new(&path));
+            artifact::upsert(
+                cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(path)
+                    .with_updated_at(updated_at)
+                    .build(),
+            )
+            .unwrap();
+            id
+        };
+        let mut expected: std::collections::BTreeSet<String> = Default::default();
+        {
+            let mut c = ctx.catalog.lock();
+            // Four main twins, newer than anything else, then forked into shadows (updated_at =
+            // now, which sorts after the twins and before the real rows).
+            for n in 0..4 {
+                let twin = seed(
+                    &c,
+                    format!("/repo/docs/trackers/t{n}.md"),
+                    4_000_000_000_000 + n,
+                );
+                expected.insert(resolve_write_target(&mut c, &ctx, &twin).unwrap());
+            }
+            for n in 0..8 {
+                expected.insert(seed(&c, format!("/repo/docs/other/r{n}.md"), 1_000_000 + n));
+            }
+        }
+        assert_eq!(expected.len(), 12, "4 shadows + 8 real rows are visible");
+
+        let limit = 5usize;
+        let mut seen: Vec<String> = Vec::new();
+        let mut offset = 0usize;
+        for _ in 0..6 {
+            let out = call(
+                &ctx,
+                json!({"scope": "repo", "limit": limit, "offset": offset}),
+            )
+            .await
+            .unwrap();
+            let page: Vec<String> = out["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["id"].as_str().unwrap().to_string())
+                .collect();
+            let remaining = expected.len() - seen.len() - page.len();
+            assert!(
+                !page.is_empty() || remaining == 0,
+                "an empty page at offset {offset} while {remaining} rows remain"
+            );
+            seen.extend(page);
+            assert_eq!(
+                out["hints"]["more_in_scope"].as_u64().unwrap_or(0) as usize,
+                remaining,
+                "more_in_scope at offset {offset}: {:?}",
+                out["hints"]
+            );
+            if remaining == 0 {
+                break;
+            }
+            offset += limit;
+        }
+        let unique: std::collections::BTreeSet<String> = seen.iter().cloned().collect();
+        assert_eq!(seen.len(), unique.len(), "a row came back twice: {seen:?}");
+        assert_eq!(
+            unique, expected,
+            "paging must return the visible rows exactly"
+        );
+    }
+
+    /// A worktree session's twin exclusion is AND-merged with the caller's filter, never put in
+    /// its place: the filter still decides which rows come back.
+    // mutation: make `excluding_shadowed_twins` return the twin leaf alone when a filter is given.
+    #[tokio::test]
+    async fn a_worktree_find_keeps_the_callers_filter_beside_the_twin_exclusion() {
+        use crate::librarian::ids::artifact_id_from_abs;
+        use crate::librarian::tools::worktree::resolve_write_target;
+        use crate::librarian::tools::worktree::test_support::wt_ctx;
+
+        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
+        let seed = |cat: &Catalog, path: &str, kind: &str| -> String {
+            let id = artifact_id_from_abs(std::path::Path::new(path));
+            artifact::upsert(
+                cat,
+                &TestArtifactRowBuilder::new(&id)
+                    .with_abs_path(path.to_string())
+                    .with_kind(kind)
+                    .with_updated_at(1_000_000)
+                    .build(),
+            )
+            .unwrap();
+            id
+        };
+        let plan = {
+            let mut c = ctx.catalog.lock();
+            let twin = seed(&c, "/repo/docs/trackers/t0.md", "spec");
+            resolve_write_target(&mut c, &ctx, &twin).unwrap();
+            seed(&c, "/repo/docs/other/s.md", "spec");
+            seed(&c, "/repo/docs/other/p.md", "plan")
+        };
+
+        let out = call(
+            &ctx,
+            json!({"scope": "repo", "filter": {"kind": {"eq": "plan"}}}),
+        )
+        .await
+        .unwrap();
+
+        let ids: Vec<&str> = out["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [plan.as_str()],
+            "only the plan matches the filter: {out}"
         );
     }
 

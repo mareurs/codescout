@@ -812,6 +812,8 @@ pub(crate) mod testfixture;
 /// Entry mode of `create` (see `create_lifecycle`).
 #[cfg(test)]
 mod create_lifecycle_tests;
+#[cfg(test)]
+mod readme_extra_key_tests;
 
 /// `update` on a lifecycle entry (see `lifecycle_update`).
 #[cfg(test)]

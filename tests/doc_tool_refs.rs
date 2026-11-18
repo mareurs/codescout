@@ -939,6 +939,14 @@ const ANCHOR_FALSE_POSITIVES: &[AnchorFalsePositive] = &[
         tool: "sorted",
         snippet: "`sorted(x, key=f)` counts",
     },
+    // `doc.find_iter(kind="bug", ...)` in the scripting guide's worked example: a method of the
+    // Python helper behind `codescout py`, not a tool. The `doc` tool's one `find` action is
+    // `doc.find`; `find_iter` pages that action client-side.
+    AnchorFalsePositive {
+        file: "src/prompts/guides/scripting.md",
+        tool: "find_iter",
+        snippet: "doc.find_iter(kind=\"bug\", status=\"open\")",
+    },
 ];
 
 /// Findings for [`a_documented_call_names_a_live_tool`], deduplicated by `(file, line, tool)` —

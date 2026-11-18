@@ -9,8 +9,8 @@ topic: artifact identity refactor
 entry_prefix:
 - F
 - W
-entry_high_water_F: 36
-entry_high_water_W: 14
+entry_high_water_F: 39
+entry_high_water_W: 17
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
 
@@ -136,6 +136,9 @@ entry_high_water_W: 14
 | F-34 | 2026-11-17 | high | plan-drift | fixed-verified | **The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has** — the E3 plan resolves over the old catalog with the `grammar_form_of` collision rule; landed on `experiments` as `63ec66c60`, gate green, tripwire test unchanged |
 | F-35 | 2026-11-17 | high | plan-drift | fixed-verified | **Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents** — the plan now resolves over the session's view: main rows overlaid by worktree rows; landed as `63ec66c60` with the worktree tests; E7 deletes the overlay rule |
 | F-36 | 2026-11-17 | low | landing-friction | fixed-verified | **Landing E3 took three gates because `experiments` moved twice, and the first gate had one unrelated flaky red** — the post-gate ancestor check caught both moves; bug `a08b8d70c5867f5d` for the flaky test |
+| F-37 | 2026-11-17 | high | cross-task-seam | fixed-verified | **Seven task reviews missed that internal callers of `get` and `find` swallow errors, which the derived read made reachable (params history wiped, verdict prose overwritten); the whole-branch review found it** — fixed in the E4a fix wave; the opt-in rule also changed to the committed `.gitignore` line |
+| F-38 | 2026-11-17 | low | plan-ordering | fixed-verified | **The plan put the `get` skip in `resolve_doc_refs` one task before `get` resolved its own id, and I ruled "nothing triggers it yet" from memory; at that commit `doc(get, id=<key>)` over MCP was refused** — the skip moved into Task 5; Task 4 leaves `resolve_doc_refs` as E3 left it, pinned by a test |
+| F-39 | 2026-11-17 | med | plan-estimate | mitigated | **The plan estimated the first build at 15 s and a refresh after an edit at about 1 s; measured on the finished branch: 18.8 s and 1.8 s (9 percent under the plan's own 2 s limit), growing with the repository and inside the 60 s tool timeout** — E4b gates: seed new worktrees' indexes, refresh proportional to the changed paths |
 
 ## Wins Index
 
@@ -155,6 +158,9 @@ entry_high_water_W: 14
 | W-12 | 2026-11-14 | high | independent review of a plan: read each fill and eviction rule against the path that reaches it | a cache that starts empty and evicts stable content at 90 days while every test passes; a guard rustfmt breaks | validated |
 | W-13 | 2026-11-14 | high | independent review of a plan: test the riskiest claim with a scratch experiment and each rule against the real file list | an immutable open that reads stale data without the side-file refusal; renames of `include_str!` targets and harness-named files | validated |
 | W-14 | 2026-11-16 | high | land a branch on a shared checkout by building the merge in a scratch worktree, gating that commit, then `--ff-only` | a merge commit that carries another session's six staged files | validated |
+| W-15 | 2026-11-17 | high | Opus plan review run beside the first independent tasks | a torn read of a stored history that a peer could make persistent; a CLI flip against the plan's own rule; eight SQL-versus-evaluator filter differences; a shallow-clone `created_at` that is false; every git project losing `get` and `find` | validated |
+| W-16 | 2026-11-17 | high | phase-time the real corpus before planning a performance change | a seeding-only plan that leaves a worktree created behind its seed at 18 s and the 16 s walk in every first read | validated |
+| W-17 | 2026-11-18 | high | a reviewer asks for the test of a documented guarantee | a non-derived v3 file seeded as a derived index; a stale skip reason kept as Current | validated |
 
 ---
 
@@ -1438,6 +1444,70 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 **What to change:** none needed in the route. When a peer lands a large branch during a landing, expect to merge again and re-gate.
 
 **Status:** fixed-verified
+
+## F-37 — Seven task reviews missed that internal callers of get and find swallow errors, which the derived read made reachable; the whole-branch review found it
+
+**Valid:** dated 2026-11-17
+
+**Observed:** Plan E4a made `doc(get)` and `doc(find)` read the derived index in every production context. Seven tasks, each with a spec-and-quality review and fix rounds, found no problem with the callers of `get::call` and `find::call` inside the server. The whole-branch review found it: `legibility_scan` (`load_backlog`, `render_managed_body`, `ensure_tracker`) and `audit_doc_refs` (`load_tracker_params`, `ensure_default_tracker`) treat any error from `get` or `find` as "absent". On the old catalog those calls almost never failed. The derived path adds new error sources (HEAD moved during the read, SQLITE_BUSY after 5 s, the guard, a door refusal of one working-tree file, the 60 s tool timeout on an 18 s first build). One such error made `reconcile` start from empty params (the backlog's history is catalog-only) and made `render_managed_body` fall back to `DEFAULT_VERDICTS` and overwrite the hand-written `## Verdicts` prose. The same review found that the opt-in rule ("git ignores the four catalog names") flipped any repository that ignores `/.codescout/*`, with no cutover.
+
+**Why the task reviews could not see it:** each task review judged one diff against its brief; the callers sit in files no task touched, and no test built a `Checkout` context for them (`mk_smoke_ctx` uses the builder default, `Absent`).
+
+**Fix:** callers propagate errors (`Result<Option<_>>`, `.await?`), the `ensure_*` functions refuse on a hit with no old row, opt-in is the line committed in the root `.gitignore` at HEAD; a test per flow with a non-database file at `.codescout/derived.db` proves params and bytes stay unchanged.
+
+**Lesson:** when a plan changes where a core tool reads from, the plan must list every in-crate caller of that tool (grep `get::call`, `find::call`) in its scout, not only the tool's own tests. Added to the E4b plan's scout checklist.
+
+## F-38 — The plan put the get skip in resolve_doc_refs one task before get resolved its own id, and I ruled nothing triggers it yet from memory
+
+**Valid:** dated 2026-11-17
+
+**Observed:** In the Task 4 plan the skip in `resolve_doc_refs` (leave `get`'s `id` as given when the derived read is active) was placed one task before `get` resolved its own `id`. I ruled, from memory, that nothing triggers it yet. The Task 4 implementer disproved that: every production MCP context is `Checkout`, this repository ignores the catalog, so at that commit `doc(get, id=<key>)` over MCP reached `get::call` unresolved and was refused. The task reviewer rated it Important: a commit that cannot be bisected stays in the integration branch, and the normal dogfood loop (`rb.sh`, `/mcp`) from the worktree exposes it. I had first ruled it a transient state of the branch; that ruling was withdrawn.
+
+**Fix:** the skip and its test moved into Task 5, the commit where `get` resolves its own `id`; Task 4 leaves `resolve_doc_refs` exactly as E3 left it, pinned by a test.
+
+**Lesson:** a rule of the form "A skips X once B does Y" lands in the commit that does Y. Before ruling that a change "cannot trigger yet", run the check (here: read where the production context's source is set), not recall it.
+
+## F-39 — The plan estimated the first build at 15 s and a refresh after an edit at about 1 s; the finished branch measures 18.8 s and 1.8 s
+
+**Valid:** dated 2026-11-17
+
+**Observed:** The E4a plan estimated the first build of the derived index at 15 s and the refresh after an edit at "about 1 s" (both from the E2 measurements: 15.0 s for the history walk; 925.7 ms for the layer rebuild). Task 7 measured the finished branch in a release build on a 64-core machine, on a fresh clone of this repository (2863 `.md` files): first build 18.3 and 18.8 s; a second open 32 ms; after one commit 1.83 s; after one uncommitted edit 1.81 s. The last two are within 9 percent of the plan's own 2 s limit, and they cost the same, because `rebuild_from` rescans, reparses (cached by sha) and rewrites every derived table on every refresh. The whole-branch review added that the first build is single-threaded and runs inside the server's 60 s `tool_timeout_secs` (`doc` is not exempt), and that every new worktree builds its own index.
+
+**Status:** mitigated for E4a (the thresholds are met, the refresh is logged at info level); open for E4b: seed a new worktree's `derived.db` from the main checkout's, and make a refresh proportional to the changed paths before any other repository is flipped.
+
+**Lesson:** an estimate built from the cost of one phase (the walk, the layer rebuild) understates the cost of the path that runs both on every call; measure the finished path in the plan's own task list, as Task 7 did, before the plan's design (refresh on every read) is carried to the next epic.
+
+## W-15 — An Opus plan review run beside the first independent tasks found 9 Important plan defects before any code depended on them
+
+**Valid:** dated 2026-11-17
+
+**Pattern:** One Opus plan review of the E4a plan, run beside the first two (independent) tasks instead of before them. The reviewer read the plan against the code and the spec, with the instruction to verify every claim about an existing symbol and to look for a counter-example to Task 1's splice rule.
+
+**Found (9 Important, 12 Minor), all before any code depended on them:** Task 2 would turn the E1-R9 tripwire red (the moved guard's texts name the constant); Task 1's splice dropped rows of backslash names; Task 1 read the stored history in two separate snapshots across a long git walk (a peer's commit could pair one commit's rows with another's meta, and the wrong result would be persisted and reused); Task 4 would also flip the CLI and the goal hook, against the plan's own rule; a hex id copied from a derived `find` could not be read by `get` for two populations; `more_in_scope` would count a different population than the page; the filter table of eight differences between the SQL and the in-memory evaluator (prefix case, `rel_path` forms, NULL semantics, empty tags, null times, mixed types); `created_at` was false in a shallow clone; and every git project without the ignore line would have lost `get` and `find`.
+
+**Counterfactual:** without it, Task 1 would have shipped a history cache that can persist wrong rows (found only by a later reviewer, after Tasks 3 to 6 built on it), the CLI flip would have changed the goal hook's `find`-then-`get` round trip in E4a, and the filter differences would have shown up as agents getting different `find` answers on the derived path than before, with no test to say which differences were intended.
+
+**Cost:** one Opus review (about 300k tokens), run in parallel with Task 1's first implementation, so no wall-clock was added; the plan text was amended in one commit and Task 1 got one fix round.
+
+## W-16 — Phase timings on the real corpus before planning the refresh redesigned E4b-1
+
+**Valid:** dated 2026-11-17
+
+**Observed:** Before writing the E4b-1 plan, the controller added phase timers to `rebuild_from` in a detached scratch worktree (never committed) and ran E4a's `measure_refresh_timings` in release on a `/dev/shm` clone, extended with seeded and unseeded linked worktrees. The steady refresh (1.8 to 2.0 s) was 60 to 65 % the delete and reinsert of 48,461 chunk rows (40.5 MB), not the parse; only 61 of 4,952 edges depend on the key index; every cold case (first build, unseeded worktree, worktree behind its seed) was 85 % the single-threaded history walk (16.3 s over 8237 first-parent commits).
+
+**Counterfactual:** The E4a state doc's E4b gate read "seed a new worktree's derived.db from the main checkout's ... and make a refresh proportional". A plan built on that text alone ships seeding as the worktree fix, but the measured case (g), a worktree created at `HEAD~1` and seeded, still costs 18.1 s, because a seed's history at a descendant commit is not reusable. It also leaves the 16 s walk inside every first read. The measurement added Task 1 (parallel walk) and shaped Tasks 4 and 5 (rewrite the changed documents' rows; re-resolve only the index-dependent rows), with thresholds fixed from the data (E4b1-R12).
+
+**Rule:** Before planning a performance change, time the phases on the real corpus and count the rows; plan from the dominant phase, not from the gate's wording.
+
+## W-17 — a reviewer who asks for the missing test of a documented belt finds the belt does not exist
+
+**Observed:** E4b-1 Task 6 (seeding). The implementer's doc said `schema::open` on the copied index "refuses a v3 file that is not a derived index". The Opus task review listed it as an untested claim (M-7) and asked for a test. Writing that test went RED: a non-derived file at schema version 3 was seeded, because `init_schema` returns early at the current version without reading the tables. The fix compares the copy's schema objects with a fresh schema (`schema::holds_the_current_schema`). In Task 7 the same review style found a second hole by asking whether two skip reasons could share one layer row: `read_refused` and `symlink` both wrote `(path, modified, NULL)`, so `is_current` kept a stale reason and the index differed from a rebuild; a fresh-index oracle test across every file shape went RED and `stored_skips_match` closed it.
+
+**Counterfactual:** both defects were invisible to the green suite and to the implementers' own tests (the claims were true on the cases the tests tried). Without the reviewer's demand that every documented guarantee has a test with a rebuild oracle, a seed of a foreign v3 file and a stale skip reason would have merged.
+
+**Rule:** for a seam that claims equality with a rebuild, ask for the oracle test over every shape of the input, and treat a doc sentence with no test as a claim to run, not a fact.
+
+**Valid:** dated 2026-11-18
 
 ## Template for new entries
 

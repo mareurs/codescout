@@ -48,6 +48,7 @@
 |----------|------|
 | First activation (home project) | `"CWD: …. Run workspace(action: status) for health checks…"` |
 | Returning to home | `"Returned to home project. CWD: …. Run workspace(action: status)…"` |
+| Re-activating the active home project | `"Already the active home project; nothing changed. CWD: …. Run workspace(action: status)…"` |
 | Switching away (RO) | `"Browsing {name} (read-only). CWD: … — remember to workspace(action: activate, path: ...)"` |
 | Switching away (RW) | `"Switched project (read-write). CWD: … — remember to workspace(action: activate, path: ...)"` |
 

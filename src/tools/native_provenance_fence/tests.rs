@@ -13,6 +13,34 @@ fn acquire_after_release(root: &std::path::Path) -> Fence {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_test_coordination_root_is_not_a_directory_an_earlier_process_left_under_the_same_pid() {
+    use std::os::unix::fs::DirBuilderExt;
+    // Process ids wrap, and nothing removes these directories, so a process can meet one that a
+    // dead process with its pid left behind, marker included. That must not be its domain.
+    let stale = std::path::Path::new("/tmp").join(format!(
+        "codescout-native-provenance-test-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&stale);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&stale)
+        .unwrap();
+    let stale = stale.canonicalize().unwrap();
+    mark_unverified_shell(&stale).unwrap();
+
+    let root = coordination_root().unwrap();
+    let again = coordination_root().unwrap();
+    let _ = std::fs::remove_dir_all(&stale);
+
+    assert_ne!(root, stale);
+    assert_eq!(root, again, "one thread keeps one domain");
+    assert!(!has_unverified_shell(&root).unwrap());
+}
+
 #[test]
 fn one_canonical_checkout_has_one_nonreentrant_fence() {
     let dir = tempfile::tempdir().unwrap();

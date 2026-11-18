@@ -248,6 +248,38 @@ async fn native_formatter_sanitizes_the_actual_shell_environment() {
         Ok(vec![])
     }).await.unwrap();
 }
+#[tokio::test]
+async fn native_formatter_keeps_its_sanitized_path_without_the_codescout_link_dir() {
+    let dir = checkout();
+    let client = ClientIdentity {
+        name: "codex-mcp-client".to_owned(),
+        version: None,
+    };
+    let domain = crate::tools::native_provenance_fence::coordination_root().unwrap();
+    let generation = quiescent_generation(&domain).await;
+    let metadata = json!({
+        "sessionId":"root","threadId":"thread","codex/toolCallId":"formatter-path",
+        "codex/nativeExecutionProvenance":{
+            "checkpoint":{"identity":{"root":"root","thread":"thread"},"call_id":"formatter-path"},
+            "fence_capability":true,"coordination_root":domain,
+            "coordination_generation":generation,"fence":{"root":dir.path(),"generation":0}
+        }
+    });
+    let process_path = std::env::var("PATH").unwrap();
+    quiescent_formatter_call(dir.path(), &metadata, &client, || async {
+        // `sh`, not an interpreter shim: a shim may edit `PATH` itself before it reports it.
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "printf %s \"$PATH\""]);
+        command.env("PATH", "/untrusted/bin");
+        crate::tools::invocation_context::apply_to_shell(&mut command)?;
+        let output = command.output().await?;
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), process_path);
+        Ok(vec![])
+    })
+    .await
+    .unwrap();
+}
 
 #[test]
 fn formatter_capability_rejects_background_interactive_and_string_booleans() {

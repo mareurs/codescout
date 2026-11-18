@@ -96,7 +96,7 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
 
 /// The actions `doc` advertises, read once from its own schema enum.
 /// See [`super::schema_actions`] for why the enum is the source.
-fn advertised_actions() -> &'static [String] {
+pub(crate) fn advertised_actions() -> &'static [String] {
     static ACTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     ACTIONS.get_or_init(|| super::schema_actions(&Artifact.input_schema()))
 }

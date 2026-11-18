@@ -1,0 +1,542 @@
+//! `codescout call doc '<json>'`: the generic door onto the MCP `doc` tool (`src/cli/call.rs`).
+//!
+//! Each test spawns the real `codescout` binary against a throwaway project with its state
+//! (catalog, workspace file, guide ledger) redirected into a scratch directory, the way
+//! `tests/cli_write_lock.rs` does. The environment is handed to the child through `Command::env`,
+//! never set on the test process (`docs/conventions/test-env-isolation.md`).
+//!
+//! Run with: `cargo test --test cli_call`
+
+use fs4::fs_std::FileExt;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+/// A project the CLI resolves (`.git/` marks the repository root) and a scratch state directory
+/// that holds everything the child would otherwise write under the developer's home.
+struct Fixture {
+    project: tempfile::TempDir,
+    state: tempfile::TempDir,
+}
+
+/// `write_lock_timeout_secs` is the budget the child waits for the lock before it refuses.
+fn fixture(write_lock_timeout_secs: u64) -> Fixture {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".git")).unwrap();
+    std::fs::create_dir_all(project.path().join(".codescout")).unwrap();
+    std::fs::write(
+        project.path().join(".codescout/project.toml"),
+        format!("[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = {write_lock_timeout_secs}\n"),
+    )
+    .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("workspace.toml"), "").unwrap();
+    std::fs::write(state.path().join("no-startup.env"), "").unwrap();
+    Fixture { project, state }
+}
+
+/// The `codescout` binary with its state redirected into the fixture and no embedder configured
+/// (the whole embedding env family is stripped, and the startup dotenv is pointed at a file that
+/// does not exist, so the machine's own settings cannot satisfy or defeat an assertion).
+fn codescout(fx: &Fixture, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.args(args)
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        // An unreachable Qdrant, so the Qdrant-down path runs on every machine
+        // (`tests/cli_doc.rs`: its probe prints to stdout when a server answers).
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(Stdio::null());
+    for name in codescout::config::embedding_env::all_names() {
+        cmd.env_remove(name);
+    }
+    cmd
+}
+
+/// `codescout call doc <input> --project <fixture project>`.
+fn door(fx: &Fixture, input: &Value) -> Output {
+    door_raw(fx, &input.to_string())
+}
+
+fn door_raw(fx: &Fixture, input: &str) -> Output {
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    codescout(fx, &["call", "doc", input, "--project", &dir])
+        .output()
+        .unwrap()
+}
+
+/// The one JSON value the door printed on stdout.
+fn printed(out: &Output) -> Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not one JSON value ({e}): {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+/// Create a spec through the door and return its id.
+fn create_spec(fx: &Fixture, rel_path: &str, title: &str) -> String {
+    let out = door(
+        fx,
+        &json!({"action": "create", "kind": "spec", "title": title,
+                "rel_path": rel_path, "body": "door body"}),
+    );
+    assert_eq!(out.status.code(), Some(0), "create: {}", printed(&out));
+    printed(&out)["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("create printed no id: {}", printed(&out)))
+        .to_owned()
+}
+
+/// Take the project's OS-level flock from this process, then write a holder record naming
+/// `holder`, in the order `write_guard::acquire` uses. Dropping the returned file releases it.
+fn hold_the_lock(project: &Path, holder: &str) -> std::fs::File {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(project.join(".codescout/write.lock"))
+        .unwrap();
+    lock.try_lock_exclusive()
+        .expect("the test process takes the lock uncontested");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::write(
+        project.join(".codescout/write.lock.holder"),
+        format!("{now_ms}\t{holder}"),
+    )
+    .unwrap();
+    lock
+}
+
+// mutation: make `call_tool` print `{"items":[]}` for every call.
+#[test]
+fn a_read_action_prints_the_tools_json_and_exits_0() {
+    let fx = fixture(1);
+    create_spec(&fx, "docs/one.md", "Door One");
+    let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
+    assert_eq!(out.status.code(), Some(0));
+    let v = printed(&out);
+    assert_eq!(v["count"], 1, "one spec was created: {v}");
+    assert_eq!(v["items"][0]["title"], "Door One", "{v}");
+}
+
+// mutation: call `get` with the input unchanged but drop the `id` before the call.
+#[test]
+fn create_then_get_round_trips_through_the_door() {
+    let fx = fixture(1);
+    let id = create_spec(&fx, "docs/round.md", "Round Trip Title");
+    assert!(
+        fx.project.path().join("docs/round.md").is_file(),
+        "create wrote the file"
+    );
+    let out = door(&fx, &json!({"action": "get", "id": id}));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        printed(&out).to_string().contains("Round Trip Title"),
+        "get returns the title: {}",
+        printed(&out)
+    );
+}
+
+// mutation: refuse the `append_entry` action in `call_tool`, or lose the lock path so the ledger
+// is written without the id allocation.
+#[test]
+fn append_entry_through_the_door_allocates_an_id() {
+    let fx = fixture(5);
+    let anchor = "## Template for new entries";
+    let created = door(
+        &fx,
+        &json!({"action": "create", "kind": "tracker", "title": "Ledger",
+                "rel_path": "docs/trackers/ledger.md",
+                "extra": {"entry_prefix": "F"},
+                "body": format!("# Ledger\n\n{anchor}\n\nboilerplate\n")}),
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
+    let ledger = printed(&created)["id"].as_str().unwrap().to_owned();
+
+    let out = door(
+        &fx,
+        &json!({"action": "append_entry", "id": ledger, "id_prefix": "F",
+                "title": "first finding", "body": "found it",
+                "anchor_heading": anchor}),
+    );
+    let v = printed(&out);
+    assert_eq!(out.status.code(), Some(0), "append_entry: {v}");
+    let id = v["id"].as_str().unwrap_or_else(|| panic!("no id in {v}"));
+    let shape = id.strip_prefix("F-").unwrap_or("");
+    assert!(
+        !shape.is_empty() && shape.bytes().all(|b| b.is_ascii_digit()),
+        "an id of the shape F-<n>, got {id:?}: {v}"
+    );
+    let text = std::fs::read_to_string(fx.project.path().join("docs/trackers/ledger.md")).unwrap();
+    assert!(
+        text.contains(&format!("## {id} — first finding")),
+        "the section was written into the ledger:\n{text}"
+    );
+}
+
+// mutation: delete the `CALLABLE_TOOLS` check from `call_tool` and `refuse_uncallable`.
+#[test]
+fn an_unknown_tool_is_refused_with_the_allow_list() {
+    let fx = fixture(1);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    for tool in ["librarian", "nonesuch"] {
+        let out = codescout(&fx, &["call", tool, "{}", "--project", &dir])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{tool}");
+        let v = printed(&out);
+        assert_eq!(v["ok"], false, "{tool}: {v}");
+        let error = v["error"].as_str().unwrap();
+        assert!(
+            error.contains(tool) && error.contains("doc"),
+            "the refusal names the tool and the allow-list: {error}"
+        );
+    }
+}
+
+// mutation: drop the `is_object` check in `call_tool`; `[1]` then reaches the tool.
+#[test]
+fn input_that_is_not_an_object_is_refused() {
+    let fx = fixture(1);
+    for input in ["[1]", "{", ""] {
+        let out = door_raw(&fx, input);
+        assert_eq!(out.status.code(), Some(1), "input {input:?}");
+        let v = printed(&out);
+        assert_eq!(v["ok"], false, "input {input:?}: {v}");
+        assert!(v["error"].is_string(), "input {input:?}: {v}");
+    }
+    // `[1]` is valid JSON, so only the object check can refuse it.
+    let v = printed(&door_raw(&fx, "[1]"));
+    assert!(
+        v["error"].as_str().unwrap().contains("JSON object"),
+        "the refusal says an object is needed: {v}"
+    );
+}
+// An MCP call fails loudly on a `workspace` pin it cannot resolve, and agents pin every call. The
+// door runs against `--project` only, so it refuses the key rather than ignore it.
+// mutation: drop the `workspace` refusal from `call_tool`; the find then answers from `--project`.
+#[test]
+fn a_workspace_argument_is_refused_with_a_hint_naming_project() {
+    let fx = fixture(1);
+    create_spec(&fx, "docs/pinned.md", "Pinned");
+    for workspace in [
+        json!("/definitely/not/here"),
+        json!(fx.project.path().to_str().unwrap()),
+    ] {
+        let out = door(
+            &fx,
+            &json!({"action": "find", "kind": "spec", "workspace": workspace}),
+        );
+        assert_eq!(out.status.code(), Some(1), "workspace {workspace}");
+        let v = printed(&out);
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(
+            v.get("items").is_none(),
+            "a refused call returns no rows: {v}"
+        );
+        assert!(
+            v["error"].as_str().unwrap().contains("workspace"),
+            "the error names the key: {v}"
+        );
+        assert!(
+            v["hint"].as_str().is_some_and(|h| h.contains("--project")),
+            "the hint names `--project`: {v}"
+        );
+    }
+}
+
+// mutation: drop the `hint` field from `failure`.
+#[test]
+fn a_recoverable_error_carries_its_hint() {
+    let fx = fixture(1);
+    let id = create_spec(&fx, "docs/hint.md", "Hint");
+    let out = door(&fx, &json!({"action": "update", "id": id, "dry_run": true}));
+    assert_eq!(out.status.code(), Some(1));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("dry_run"),
+        "the error names the refused key: {v}"
+    );
+    assert!(v["hint"].is_string(), "a recoverable error has a hint: {v}");
+}
+
+// A body edit whose `old_string` is not in the named section fails with a host `RecoverableError`
+// that carries `scoped_miss_tier` as an `extra`. The door renders it with the server's own
+// renderer (`RecoverableError::to_body`), so a script sees the key an MCP caller sees.
+// mutation: render a recoverable error as `{ok, error, hint}` only, dropping `extra`.
+#[test]
+fn a_scoped_miss_carries_scoped_miss_tier_like_the_mcp_body() {
+    let fx = fixture(1);
+    let created = door(
+        &fx,
+        &json!({"action": "create", "kind": "spec", "title": "Edits",
+                "rel_path": "docs/edits.md",
+                "body": "# Edits\n\n## Section A\n\nthe real text\n"}),
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
+    let id = printed(&created)["id"].as_str().unwrap().to_owned();
+
+    let out = door(
+        &fx,
+        &json!({"action": "update", "id": id, "patch": {"body_edits": [
+            {"heading": "## Section A", "action": "edit",
+             "old_string": "zzzz not in the section zzzz", "new_string": "x"}]}}),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("not found in section"),
+        "{v}"
+    );
+    assert!(
+        v["scoped_miss_tier"].is_string(),
+        "the extra key is spliced at the top level: {v}"
+    );
+    assert!(v["hint"].is_string(), "and the hint is kept: {v}");
+}
+
+// mutation: drop the `normalize_params` call from `call_tool`; `query` is then ignored and the
+// two calls give different outcomes, because only `semantic` is checked for an embedder.
+//
+// The fixture configures no embedder, so a `semantic` search is refused with exit 1; the test pins
+// that refusal, and that `query` reaches the same one.
+#[test]
+fn query_is_an_alias_of_semantic() {
+    let fx = fixture(1);
+    create_spec(&fx, "docs/alias.md", "Alias");
+    let by_query = door(&fx, &json!({"action": "find", "query": "x"}));
+    let by_semantic = door(&fx, &json!({"action": "find", "semantic": "x"}));
+    assert_eq!(
+        by_semantic.status.code(),
+        Some(1),
+        "no embedder, so a semantic search is refused: {}",
+        printed(&by_semantic)
+    );
+    assert!(
+        printed(&by_semantic)["error"].is_string(),
+        "{}",
+        printed(&by_semantic)
+    );
+    assert_eq!(
+        by_query.status.code(),
+        by_semantic.status.code(),
+        "query: {} / semantic: {}",
+        printed(&by_query),
+        printed(&by_semantic)
+    );
+    let (q, s) = (printed(&by_query), printed(&by_semantic));
+    assert_eq!(q["ok"], s["ok"], "query: {q} / semantic: {s}");
+    if by_query.status.code() == Some(0) {
+        assert_eq!(q["count"], s["count"], "query: {q} / semantic: {s}");
+    } else {
+        for v in [&q, &s] {
+            assert!(
+                v.get("items").is_none(),
+                "a refused search returns no rows: {v}"
+            );
+        }
+    }
+}
+
+// mutation: take the lock for a read too (`librarian_call_is_write` returning `true`), or skip
+// the `take` for a write.
+#[test]
+fn a_write_waits_for_the_lock_and_names_the_holder() {
+    let fx = fixture(1);
+    let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");
+    let out = door(
+        &fx,
+        &json!({"action": "create", "kind": "spec", "title": "T",
+                "rel_path": "docs/t.md", "body": "b"}),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("codescout:sid-beta append_entry"),
+        "the refusal names the holder: {v}"
+    );
+    assert!(
+        !fx.project.path().join("docs/t.md").exists(),
+        "a refused create writes nothing"
+    );
+    drop(lock);
+}
+
+// mutation: make `librarian_call_is_write` return `true` for `find`.
+#[test]
+fn a_read_does_not_take_the_lock() {
+    let fx = fixture(1);
+    let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");
+    let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    drop(lock);
+}
+
+/// The newest `catalog_audit` row of table `artifact`: `(verb, actor)`.
+fn newest_artifact_audit(fx: &Fixture) -> (Option<String>, String) {
+    let conn = rusqlite::Connection::open(fx.state.path().join("catalog.db")).unwrap();
+    conn.query_row(
+        "SELECT verb, actor FROM catalog_audit WHERE tbl = 'artifact' ORDER BY seq DESC LIMIT 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .expect("the write left an audit row")
+}
+
+// mutation: call `create::call` directly instead of the tool's own `call`; the stamp is lost.
+#[test]
+fn a_write_records_the_doc_action_audit_verb() {
+    let fx = fixture(1);
+    create_spec(&fx, "docs/audit.md", "Audit");
+    let (verb, _) = newest_artifact_audit(&fx);
+    assert_eq!(verb.as_deref(), Some("doc.create"));
+}
+
+// mutation: run the door without the session env, or stamp `anonymous`.
+#[test]
+fn a_write_records_the_session_actor() {
+    let fx = fixture(1);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let input = json!({"action": "create", "kind": "spec", "title": "Actor",
+                       "rel_path": "docs/actor.md", "body": "b"})
+    .to_string();
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+        .env("CODESCOUT_SESSION_ID", "sid-door")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let (_, actor) = newest_artifact_audit(&fx);
+    assert_eq!(actor, "codescout:sid-door");
+}
+
+// mutation: make `--schema` open the project context; the empty directory has no project.
+#[test]
+fn schema_prints_the_input_schema_without_a_project() {
+    let empty = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("no-startup.env"), "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .args(["call", "doc", "--schema"])
+        .current_dir(empty.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LIBRARIAN_WORKSPACE", state.path().join("workspace.toml"))
+        .env("LIBRARIAN_DB", state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", state.path().join("no-startup.env"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = printed(&out);
+    assert!(
+        v["properties"]["action"].is_object(),
+        "the schema describes `action`: {v}"
+    );
+    assert!(
+        !state.path().join("catalog.db").exists(),
+        "--schema opened no catalog"
+    );
+}
+
+/// Run `git` in `dir` with an identity and no global, system or hook configuration (an empty
+/// global config file, `GIT_CONFIG_NOSYSTEM`, and a `core.hooksPath` that holds no hook), so the
+/// developer's own git setup cannot change the result; panics on failure.
+fn git(dir: &Path, args: &[&str]) {
+    let global = tempfile::NamedTempFile::new().unwrap();
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", global.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// The door cannot run `guard_worktree_write` (it needs the server's agent state). This pins what
+// it does instead: a write aimed at a linked worktree lands in that worktree.
+// mutation: resolve the project to the main checkout in `open_ctx`'s caller.
+#[test]
+fn a_write_from_a_linked_worktree_lands_in_that_worktree() {
+    let fx = fixture(5);
+    let main = fx.project.path();
+    std::fs::remove_dir_all(main.join(".git")).unwrap();
+    git(main, &["init", "-q", "-b", "main"]);
+    std::fs::write(main.join(".gitignore"), ".codescout/\n").unwrap();
+    git(main, &["add", ".gitignore"]);
+    git(main, &["commit", "-q", "-m", "init"]);
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("linked");
+    git(
+        main,
+        &["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()],
+    );
+    std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+    std::fs::write(
+        wt.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n",
+    )
+    .unwrap();
+
+    let input = json!({"action": "create", "kind": "spec", "title": "In Worktree",
+                       "rel_path": "docs/wt.md", "body": "b"})
+    .to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", wt.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let v = printed(&out);
+    assert!(
+        wt.join("docs/wt.md").is_file(),
+        "the file is under the worktree: {v}"
+    );
+    assert!(
+        !main.join("docs/wt.md").exists(),
+        "and not under the main checkout: {v}"
+    );
+}

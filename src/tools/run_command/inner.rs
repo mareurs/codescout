@@ -552,6 +552,7 @@ pub(crate) fn classify_slow_command(cmd: &str) -> Option<&'static str> {
     if lower.contains("uv run python")
         || lower.contains("python -m ")
         || lower.contains("python scripts/")
+        || lower.contains("codescout py ")
     {
         return Some("python script");
     }

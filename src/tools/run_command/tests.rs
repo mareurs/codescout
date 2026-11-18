@@ -10113,6 +10113,10 @@ fn classify_slow_command_tags_etl() {
         classify_slow_command("python -m tests.eval._rescore"),
         Some("python script")
     );
+    assert_eq!(
+        classify_slow_command("codescout py run report.py"),
+        Some("python script")
+    );
 }
 
 #[test]

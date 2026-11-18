@@ -28,6 +28,21 @@ Source: `albert-feedback-2026-11-part1.zip`, sha256 `fc319c5c985d9d02e6564f0f1a3
 | `test-log.md` | His scenario table for the tool surface (build, connect, workspace, symbols, read_file, grep, ...). Only the `build` and `connect` rows have results; the `connect` row is A-003 | Read before reusing the deliverables |
 | `deliverables/coordinating-shared-checkout/` | A portable skill: `SKILL.md`, `reference.md`, `TESTS.md`, and `scripts/` (`prepare-commit-msg`, `pre-push`, `notices.py`) | Not adopted. The git hooks that session-bridge ships (`session-bridge/git-hooks/` in claude-plugins) were written separately from codescout's own scripts and do not contain these scripts. |
 
+### batch-2026-11-part2 (reported 2026-11-16 and 2026-11-17)
+
+Source: `albert-feedback-2026-11-part2.zip`, sha256 `cd6b908a2a132ae12e3c0c643d85959ffe85e141cff6debd8fdc43986f6e593a`. Extracted on 2026-11-17 into its own empty directory. His folder inside the zip was named `albert-feedback-2026-11`; it is kept here as `batch-2026-11-part2/`. The zip has no `environment.md`. Build under test: `afac1bb72`, as in part 1.
+
+| Path | What it is | Where it was handled |
+|---|---|---|
+| `index.md` | His index of the whole feedback so far (A-004 to A-017 and A-101 to A-105), plus "Worked well" and "Not codescout's fault" lists | Superseded by the ledger. The "Worked well" bullets are not filed as separate `win` entries. |
+| `test-log.md` | His scenario table (build, connect, workspace, symbols, read_file, grep, tree, edit_code, create_file, call_graph, references, semantic_search, doc, memory, index, run_command, subagent flow) | Ledger entry `2026-11-17-deep-smoke-test-report-2026-11-17-method-test-log-leads-not` |
+| `deliverables/smoke-test-report-2026-11-17.md` | His deep smoke test report: method, findings table, leads not filed, subagent flow, privacy scan | The same ledger entry |
+| `findings/A-004` to `A-017` | His originals of the 14 findings of the 2026-11-17 smoke test | One ledger entry each. A-015 and A-016 are `known`. |
+| `findings/A-101` to `A-105` | His originals of the 5 findings of 2026-11-16 | One ledger entry each. A-105 is `fixed` (claude-plugins `d32c1f6`, companion 1.22.3). |
+| `findings/A-002-incremental-index-build-gives-no-remaining-work.md` | A shorter copy of the part 1 finding A-002 (it lacks the "Measured outcome" paragraph of the part 1 copy) | Already filed from part 1 (fixed at `7440c020f`). Not filed again. |
+
+Entries filed from this batch: 19 findings plus 1 note, in `docs/trackers/ledgers/albert-feedback/`. Status at filing: 16 `open`, 2 `known` (A-015, A-016), 1 `fixed` (A-105), and the note. Albert's wording of each entry is kept; where this repository was checked, the entry says so. Two entries carry a re-check on the current build (A-005 and the `limit=0` case of A-015: both still reproduce). A-012 carries a doubt: the outside directory may have been inside the default write allowlist. After the fixes of the same day, the ledger holds the current status: nine findings are `fixed` at `7eab3a15d` (A-004, A-005, A-006, A-007, A-008, A-009, A-013, A-102, and four of the five calls of A-015), and A-011 was reproduced twice more. The state to resume from is the codescout memory `albert-feedback-state`.
+
 ## Adding a batch
 
 1. Extract the zip into a new empty directory outside the repository. Do not run anything in it.

@@ -401,6 +401,36 @@ fn recoverable_error_with_hint_still_produces_hint_variant() {
     assert_eq!(e.hint(), Some("check path"));
 }
 
+/// `to_body` is the one renderer the MCP server and `codescout call` share: the guidance goes
+/// under its variant's field name, and `extra` keys land at the top level.
+// mutation: write every guidance under "hint", or skip the `extra` splice.
+#[test]
+fn to_body_names_the_guidance_field_by_variant_and_splices_extra() {
+    use serde_json::json;
+    assert_eq!(
+        RecoverableError::with_hint("m", "t").to_body(),
+        json!({"ok": false, "error": "m", "hint": "t"})
+    );
+    assert_eq!(
+        RecoverableError::with_warning("m", "t").to_body(),
+        json!({"ok": false, "error": "m", "warning": "t"})
+    );
+    assert_eq!(
+        RecoverableError::with_must_follow("m", "t").to_body(),
+        json!({"ok": false, "error": "m", "must_follow": "t"})
+    );
+    assert_eq!(
+        RecoverableError::new("m").to_body(),
+        json!({"ok": false, "error": "m"})
+    );
+    assert_eq!(
+        RecoverableError::with_hint("m", "t")
+            .with_extra("k", json!(1))
+            .to_body(),
+        json!({"ok": false, "error": "m", "hint": "t", "k": 1})
+    );
+}
+
 /// BUG-052: `Display` (i.e. `to_string()`) must surface the attached
 /// guidance text, not just `self.message`. Test authors and log readers
 /// previously had to downcast and call `hint()`/match `guidance` to see
