@@ -67,7 +67,9 @@ Item 1 is done: `references` says `showing N of T` under its count line and labe
 
 Item 2 is partly done in `303e34718` (verified live on the build that holds it): `memory(action="recall")` shows a snippet of at most 160 characters that skips markdown headings and prefers the line that shares words with the query, and it writes `created_at` as RFC 3339 UTC whatever form the store holds (epoch seconds, plain date or RFC 3339). Still open for item 2: a relevance floor. The first hit of the original query is still unrelated at similarity `0.32`, and no measured calibration of dense scores exists, so a threshold would be a guess.
 
-Still open: item 3 (the five nearest names for `memory(action="read")` of a missing topic) and item 4 (skip the flat-tracker guide for a lifecycle collection).
+Item 3 is done in `a926c0218`, verified live on the build that holds it (82 topics): `memory(action="read")` of a missing topic returns up to five `did_you_mean` names and `available_count`; it returns the full `available_topics` list only when the store has 10 topics or fewer. The limit of 10 is the constant `LIST_IN_FULL_UP_TO` in `topic_not_found_error`.
+
+Still open: the relevance floor of item 2 and item 4 (skip the flat-tracker guide for a lifecycle collection).
 
 ## References
 
