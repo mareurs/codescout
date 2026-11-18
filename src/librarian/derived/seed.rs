@@ -38,7 +38,8 @@ pub(super) enum Seeded {
     TargetExists,
     /// There is no main working tree (a bare repository's worktree) or no index in it.
     NoSource,
-    /// The main checkout's index cannot serve as a seed, and why.
+    /// The seed cannot be taken, and why: the main checkout's index cannot serve as a seed, or git
+    /// does not ignore the temporary copy's name in this worktree.
     SourceUnusable(&'static str),
     /// The copy failed; the text is the cause. The temporary file is removed.
     Failed(String),
@@ -47,8 +48,9 @@ pub(super) enum Seeded {
 /// Seed the index of the linked worktree at `root` (canonical; `repo` is its repository) from the
 /// main working tree's index; `catalog_of` gives the index path of a checkout root. Seeds only
 /// when `repo` is a linked worktree, none of the index's names ([`CATALOG_NAMES`]) exists under
-/// `root`, and the main working tree holds a regular-file index at this build's
-/// [`SCHEMA_VERSION`] that passes that checkout's own guard. Synchronous; it takes no lock.
+/// `root`, the main working tree holds a regular-file index at this build's
+/// [`SCHEMA_VERSION`] that passes that checkout's own guard, and git ignores the temporary copy's
+/// name in this worktree. Synchronous; it takes no lock.
 pub(super) fn seed_from_main(
     repo: &git2::Repository,
     root: &Path,
@@ -106,7 +108,29 @@ pub(super) fn seed_from_main_with(
         return Seeded::SourceUnusable("the main checkout's index fails its checkout guard");
     }
     let target = catalog_of(root);
-    match copy_and_link(&source, &target, between_copy_and_link) {
+    // The copy is written beside the index under its own name, which git must ignore as it ignores
+    // the index (the guard checks only the index's four names): a `git add -A` while the copy exists
+    // would otherwise stage it.
+    let temporary = temporary_path(&target);
+    match temporary
+        .strip_prefix(root)
+        .map(|rel| repo.is_path_ignored(rel))
+    {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => {
+            return Seeded::SourceUnusable(
+                "git does not ignore the seed's temporary name in this worktree",
+            )
+        }
+        Ok(Err(e)) => {
+            return Seeded::Failed(format!(
+                "git cannot tell whether the seed's temporary name is ignored: {}",
+                e.message()
+            ))
+        }
+        Err(_) => return Seeded::Failed("the index path is not under the worktree".to_owned()),
+    }
+    match copy_and_link(&source, &target, temporary, between_copy_and_link) {
         Ok(seeded) => seeded,
         Err(e) => Seeded::Failed(format!("{e:#}")),
     }
@@ -147,7 +171,7 @@ fn main_working_tree(repo: &git2::Repository) -> anyhow::Result<Option<MainTree>
     Ok(Some(MainTree { repo: main, root }))
 }
 
-/// Copy `source` to a fresh temporary file beside `target`, then link it at `target`.
+/// Copy `source` to `temporary`, a fresh file beside `target`, then link it at `target`.
 ///
 /// The source is opened read-only, its `user_version` checked, and copied page by page by one
 /// `sqlite3_backup_step(-1)`, which reads it in one read transaction: a transaction another
@@ -164,6 +188,7 @@ fn main_working_tree(repo: &git2::Repository) -> anyhow::Result<Option<MainTree>
 fn copy_and_link(
     source: &Path,
     target: &Path,
+    temporary: PathBuf,
     between_copy_and_link: &dyn Fn(),
 ) -> anyhow::Result<Seeded> {
     let src = Connection::open_with_flags(
@@ -184,7 +209,7 @@ fn copy_and_link(
         .parent()
         .context("the index path has no parent directory")?;
     std::fs::create_dir_all(dir).context("creating the worktree's .codescout directory")?;
-    let temporary = Temporary::create(target)?;
+    let temporary = Temporary::create(temporary)?;
     {
         let mut dst = Connection::open_with_flags(
             &temporary.path,
@@ -250,8 +275,19 @@ fn unlink_temporary(path: &Path) -> std::io::Result<()> {
     std::fs::remove_file(path)
 }
 
-/// A temporary copy `<target>.seed-<pid>-<nanos>`, created new (never an existing file), and
-/// removed with its SQLite side files when dropped. `file` is the handle the create returned: its
+/// The name of a seed's temporary copy beside `target`: `<target>.seed-<pid>-<nanos>`.
+fn temporary_path(target: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let mut name = target.as_os_str().to_owned();
+    name.push(format!(".seed-{}-{nanos}", std::process::id()));
+    PathBuf::from(name)
+}
+
+/// A temporary copy at a [`temporary_path`], created new (never an existing file), and removed
+/// with its SQLite side files when dropped. `file` is the handle the create returned: its
 /// `sync_all` syncs whatever SQLite wrote to the same file.
 struct Temporary {
     path: PathBuf,
@@ -259,17 +295,7 @@ struct Temporary {
 }
 
 impl Temporary {
-    fn create(target: &Path) -> anyhow::Result<Self> {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        let mut name = target
-            .file_name()
-            .context("the index path has no file name")?
-            .to_owned();
-        name.push(format!(".seed-{}-{nanos}", std::process::id()));
-        let path = target.with_file_name(name);
+    fn create(path: PathBuf) -> anyhow::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -302,7 +328,7 @@ mod tests {
     use crate::librarian::derived::reader::{open_fresh, open_fresh_with, Refresh};
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::{derived_catalog_in, dump_all, open_in_memory};
-    use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
+    use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
     use crate::librarian::derived::worktree::update_with_working_tree;
 
     const FILES: [(&str, &str); 2] = [
@@ -466,6 +492,83 @@ mod tests {
             ),
             "{refresh:?}"
         );
+        assert_eq!(opens_equal(&wt), Refresh::Current);
+    }
+    // mutation: seed only from a main index with no working-tree layer, or keep the seed's layer
+    // rows in the worktree: its index holds the main checkout's uncommitted edits.
+    #[test]
+    fn a_seed_from_a_main_checkout_with_uncommitted_edits_refreshes_equal() {
+        let (_tmp, main) = opted_in(&FILES);
+        std::fs::write(
+            main.join("docs/a.md"),
+            "---\ntitle: Uncommitted title\n---\n# A\n\nSee [b](b.md).\n",
+        )
+        .unwrap();
+        std::fs::write(main.join("docs/c.md"), "# C\n\nSee [a](a.md).\n").unwrap();
+        assert_eq!(
+            opens_equal(&main),
+            Refresh::Updated {
+                history: HistoryWork::Walked,
+                work: RefreshWork::Full(FullReason::NoCheckout),
+            }
+        );
+        let layer_rows = |root: &Path| -> i64 {
+            Connection::open_with_flags(derived_catalog_in(root), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap()
+                .query_row("SELECT count(*) FROM worktree_layer", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(
+            layer_rows(&main),
+            2,
+            "precondition: the main checkout's index holds a working-tree layer"
+        );
+
+        let wt = add_worktree(&main, "clean", "HEAD");
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 2 },
+            },
+            "the seed is refreshed, and the main checkout's two layer paths are read again"
+        );
+        assert_eq!(layer_rows(&wt), 0);
+        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(opens_equal(&wt), Refresh::Current);
+    }
+
+    // mutation: drop the check that git ignores the temporary name: the seed writes, in the
+    // worktree, a file that git does not ignore.
+    #[test]
+    fn no_seed_when_git_does_not_ignore_the_temporary_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        // The index's four names, each on its own line: no glob covers the temporary name.
+        let ignore: String = CATALOG_NAMES.iter().map(|n| format!("/{n}\n")).collect();
+        let mut files = vec![(".gitignore", ignore.as_str())];
+        files.extend_from_slice(&FILES);
+        committed_checkout(&main, &files);
+        drop(open_fresh(&main).unwrap());
+        let wt = add_worktree(&main, "explicit", "HEAD");
+
+        assert_eq!(
+            seed(&wt),
+            Seeded::SourceUnusable(
+                "git does not ignore the seed's temporary name in this worktree"
+            )
+        );
+        assert!(seed_temporaries(&wt).is_empty());
+        assert!(!exists(&derived_catalog_in(&wt)));
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Walked,
+                work: RefreshWork::Full(FullReason::NoCheckout),
+            },
+            "the open builds as without a seed"
+        );
+        assert!(seed_temporaries(&wt).is_empty());
         assert_eq!(opens_equal(&wt), Refresh::Current);
     }
 

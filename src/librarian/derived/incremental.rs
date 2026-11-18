@@ -13,8 +13,10 @@
 //!   logic.
 //! - A row that does not read back is a miss, never an error.
 //! - Resolution is not cached. A full rewrite builds the key index over the whole tree and
-//!   resolves every document's citations against it; a proportional one runs only when the key
-//!   index's input is unchanged.
+//!   resolves every document's citations against it; a proportional one builds the same key
+//!   index, stores the reread documents against it and, when a reread document changes what the
+//!   key index is built from, re-resolves the rows of the unchanged documents that it decides
+//!   (`refresh::reresolve`).
 //! - After each build or refresh the cache holds exactly the index's documents (`sync_cache` on
 //!   a full rewrite, `sync_cache_of_paths` on a proportional one).
 //!
@@ -638,10 +640,12 @@ fn write_cache_rows(tx: &Connection, parsed: &[Parsed]) -> anyhow::Result<()> {
 /// the change from the stored commit can reach, and only those are read again, parsed (unless
 /// their `(sha256, rel_path, rules_hash, PARSER_VERSION)` is in the parse cache) and rewritten.
 /// The whole commit is scanned and every table rewritten instead when the plan finds no stored
-/// commit to diff from, other inputs, an unreadable stored commit or a path it cannot spell, or
-/// when a reread document changes what the key index is built from (a document added, removed or
-/// skipped, a changed set of entry tokens): a document that did not change can still change what
-/// its citations point at. The rows are written in one transaction.
+/// commit to diff from, other inputs, an unreadable stored commit or a path it cannot spell. When
+/// a reread document changes what the key index is built from (a document added, removed or
+/// skipped, a changed set of entry tokens), the refresh stays proportional: a document that did
+/// not change can still change what its citations point at, so the rows the key index decides
+/// (every `owner_key`, the edges it resolves, the problems with no `origin`) are re-resolved and
+/// only those that differ are written. The rows are written in one transaction.
 ///
 /// `from_commit` is used for [`ChangeCounts`] alone, taken from a git diff of the two commits.
 /// Nothing the update stores depends on it, so it need not be an ancestor, nor even the commit

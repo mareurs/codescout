@@ -1204,6 +1204,38 @@ mod tests {
         );
         assert_eq!(index_problems(&conn), 0, "the duplicate_key row is gone");
     }
+    // mutation: compare only the kind of a re-resolved edge, not its `dst_key`: an `entry` edge
+    // whose definer moves to another key keeps the old key.
+    #[test]
+    fn an_entry_edge_follows_its_definer_to_another_key() {
+        let a = ("docs/a.md", "# A\n\nSee [[led:T-1]].\n");
+        let readme = ("docs/led/README.md", "# Led\n");
+        let definer = "# X\n\n## T-1 — x\n";
+        let f = fixture(&[REPO_TOML, a, readme, ("docs/led/x.md", definer)]);
+        let mut parent = f.first;
+        let mut conn = open_in_memory().unwrap();
+        refresh_to(&mut conn, &f.repo, f.first);
+        assert_eq!(
+            edge(&conn, "docs/a.md", 0),
+            kind_and_dst("entry", Some("x")),
+            "the premise"
+        );
+
+        proportional_step(
+            &mut conn,
+            &f,
+            &mut parent,
+            "the definer of the cited token is renamed",
+            &[REPO_TOML, a, readme, ("docs/led/z.md", definer)],
+            2,
+        );
+        assert_eq!(
+            edge(&conn, "docs/a.md", 0),
+            kind_and_dst("entry", Some("z")),
+            "the kind stays `entry`, the stored key follows the definer"
+        );
+    }
+
     // mutation: write every `owner_key` and every edge the key index decides, or replace the
     // problems with no origin, whether or not they differ: the change count is the whole index's.
     #[test]
@@ -1419,6 +1451,7 @@ mod tests {
         use super::*;
         use crate::librarian::catalog::event_text::{render_event_section, EventText};
         use crate::librarian::derived::testkit::git;
+        use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 
         /// A linear congruential generator (Knuth's MMIX constants): the random test's one source of
         /// choices, so a seed replays its sequence exactly.
@@ -1467,9 +1500,24 @@ mod tests {
         /// Documents with an invalid key (a space, a hex-shaped stem): their tokens still count.
         const INVALID: [&str; 2] = ["docs/Bad Name.md", "docs/0123456789abcdef.md"];
         const SIDECARS: [&str; 2] = ["docs/side/s0.yaml", "docs/side/s1.yaml"];
+        /// A document whose name holds `\`: while a change touches it, every refresh plans full
+        /// (`UnspellablePath`, E4b1-R7).
+        const UNSPELLABLE: &str = "docs/back\\slash.md";
+        /// The committed key-space files the toggle cycles through: none, one that takes the
+        /// `led` folder (its folder index and its two definers of `T-1`) out of the documents, and
+        /// one that takes the colliding `sub` documents and the `n1` folder out.
+        const SPACES: [Option<&str>; 3] = [
+            None,
+            Some("exclude = [\"docs/led\"]\n"),
+            Some("exclude = [\"docs/sub\", \"docs/n1\"]\n"),
+        ];
+        /// The step kind that toggles the key space and commits: the inputs digest changes.
+        const KIND_SPACE: usize = 24;
+        /// The step kind that adds or removes [`UNSPELLABLE`].
+        const KIND_UNSPELLABLE: usize = 25;
         /// The kinds of step [`World::step`] takes (several numbers name one kind: a commit, a body
         /// edit and the frontmatter edits are drawn more often).
-        const KINDS: usize = 24;
+        const KINDS: usize = 26;
         const CITED_KEYS: [&str; 10] = [
             "n0", "n1", "n2", "n3", "n4", "n5", "led", "sub", "ledger", "zz",
         ];
@@ -1564,6 +1612,11 @@ mod tests {
             /// Paths left conflicted in the git index until the next commit.
             conflicted: BTreeSet<String>,
             next: u32,
+            /// The index in [`SPACES`] of the key-space file the working tree holds.
+            space: usize,
+            /// Whether the working tree holds [`UNSPELLABLE`] (kept out of `docs`, so that no other
+            /// step touches it).
+            unspellable: bool,
         }
 
         impl World {
@@ -1893,6 +1946,35 @@ mod tests {
                             format!("conflict {rel_path}")
                         })
                     }
+                    KIND_SPACE => {
+                        self.space = (self.space + 1) % SPACES.len();
+                        let path = self.root.join(KEY_SPACE_FILE_REL);
+                        match SPACES[self.space] {
+                            Some(text) => std::fs::write(&path, text).unwrap(),
+                            None => std::fs::remove_file(&path).unwrap(),
+                        }
+                        self.commit();
+                        Some(format!("key space {} and commit", self.space))
+                    }
+                    KIND_UNSPELLABLE => {
+                        let path = self.root.join(UNSPELLABLE);
+                        let what = if self.unspellable {
+                            std::fs::remove_file(&path).unwrap();
+                            "remove"
+                        } else {
+                            let doc = self.new_doc(rng, 1);
+                            std::fs::write(&path, doc.text()).unwrap();
+                            "add"
+                        };
+                        self.unspellable = !self.unspellable;
+                        // Left in the working tree (a layer path) or committed (a path of the diff).
+                        let committed = rng.below(2) == 0;
+                        if committed {
+                            self.commit();
+                        }
+                        let how = if committed { " and commit" } else { "" };
+                        Some(format!("{what} the unspellable {UNSPELLABLE}{how}"))
+                    }
                     _ => Some(self.commit()),
                 };
                 done.unwrap_or_else(|| self.commit())
@@ -1921,6 +2003,8 @@ mod tests {
                     committed: BTreeMap::new(),
                     conflicted: BTreeSet::new(),
                     next: 0,
+                    space: 0,
+                    unspellable: false,
                 };
                 let mut start: Vec<(String, String)> =
                     vec![(REPO_TOML.0.into(), REPO_TOML.1.into())];
@@ -1957,6 +2041,7 @@ mod tests {
                 let mut kept = open_in_memory().unwrap();
                 layered(&mut kept, &root);
                 let mut works: BTreeMap<String, usize> = BTreeMap::new();
+                let mut forced_seen: BTreeMap<String, usize> = BTreeMap::new();
                 let (mut entry_docs, mut events, mut augmentations) = (false, false, false);
                 let mut order: Vec<usize> = (0..KINDS).collect();
                 for i in (1..order.len()).rev() {
@@ -1972,6 +2057,22 @@ mod tests {
                         RefreshWork::Full(reason) => format!("Full({reason:?})"),
                     };
                     *works.entry(work).or_default() += 1;
+                    // The steps that force the full path see their reason; the dump below holds
+                    // after a full step as after a proportional one, and the next proportional
+                    // step builds on what the full one wrote.
+                    let forced = match kind {
+                        KIND_SPACE => Some(FullReason::InputsChanged),
+                        KIND_UNSPELLABLE => Some(FullReason::UnspellablePath),
+                        _ => None,
+                    };
+                    if let Some(reason) = forced {
+                        assert_eq!(
+                            report.work,
+                            RefreshWork::Full(reason),
+                            "seed {seed}, step {step} ({what}): the forced reason"
+                        );
+                        *forced_seen.entry(format!("{reason:?}")).or_default() += 1;
+                    }
                     let (got, want) = (dump_all(&kept), fresh_layered_dump(&root));
                     for (table, rows) in &want {
                         assert_eq!(
@@ -1981,6 +2082,27 @@ mod tests {
                         );
                     }
                     assert_eq!(got, want, "seed {seed}, step {step} ({what})");
+                    if what.starts_with("key space 1 ") {
+                        // The excluded folder's files are skipped, not documents.
+                        assert_eq!(
+                            count(
+                                &kept,
+                                "SELECT count(*) FROM document WHERE rel_path LIKE 'docs/led/%'"
+                            ),
+                            0,
+                            "seed {seed}, step {step}: the premise"
+                        );
+                        let led_files = world.docs.keys().any(|p| p.starts_with("docs/led/"));
+                        let outside = count(
+                            &kept,
+                            "SELECT count(*) FROM skipped WHERE reason = 'outside_key_space'",
+                        );
+                        assert_eq!(
+                            outside > 0,
+                            led_files,
+                            "seed {seed}, step {step}: the premise"
+                        );
+                    }
                     if let Some(rel_path) = what.strip_prefix("conflict ") {
                         let state: String = kept
                             .query_row(
@@ -2013,10 +2135,16 @@ mod tests {
                 }
                 eprintln!("seed {seed}: {works:?}");
                 assert!(
-                entry_docs && events && augmentations,
-                "seed {seed}: the generator must make an entry document ({entry_docs}), an event \
-                 ({events}) and an augmentation row ({augmentations}) at some step"
-            );
+                    entry_docs && events && augmentations,
+                    "seed {seed}: the generator must make an entry document ({entry_docs}), an \
+                     event ({events}) and an augmentation row ({augmentations}) at some step"
+                );
+                for reason in ["InputsChanged", "UnspellablePath"] {
+                    assert!(
+                        forced_seen.get(reason).copied().unwrap_or(0) > 0,
+                        "seed {seed}: no step forced Full({reason}): {forced_seen:?}"
+                    );
+                }
                 assert!(
                     works.get("Incremental").copied().unwrap_or(0) >= STEPS / 2,
                     "seed {seed}: most steps must exercise the proportional write: {works:?}"
