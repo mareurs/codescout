@@ -1,0 +1,158 @@
+"""Tests for the `add` verb of the `residuals` box.
+
+The verb is loaded by path, with a fake `codescout` module in `sys.modules`: no test runs a real
+binary or touches the real stream. The fake `find_iter` hides archived rows unless the caller asks
+for them, as the real `doc(find)` does, so a verb that asked for them would fail here.
+"""
+import importlib.util
+import io
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+VERB_PATH = (
+    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "residuals" / "add.py"
+)
+BOX_DIR = "docs/trackers/streams/residuals"
+REFUSAL = "NOT DONE — "
+
+
+class FakeCodescout(types.ModuleType):
+    """A stand-in for the helper module: records every call and answers from queued rows."""
+
+    class CodescoutError(Exception):
+        pass
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.finds = []
+        self.creates = []
+        self.rows = []
+        self.create_result = {"key": "2026-11-18-a-residual", "id": "x", "abs_path": "/x"}
+        self.create_error = None
+        fake = self
+
+        class Doc:
+            def find_iter(self, *, page=200, **filters):
+                fake.finds.append(filters)
+                rows = fake.rows
+                if not filters.get("include_archived"):
+                    rows = [r for r in rows if r.get("status") != "archived"]
+                return iter(rows)
+
+            def create(self, **args):
+                if fake.create_error:
+                    raise fake.create_error
+                fake.creates.append(args)
+                return fake.create_result
+
+        class Box:
+            def key(self):
+                return "residuals"
+
+            def dir(self):
+                return BOX_DIR
+
+        self.doc = Doc()
+        self.box = Box()
+
+
+@pytest.fixture
+def world(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location("residuals_add_under_test", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.verb = module
+    return fake
+
+
+def run(world, monkeypatch, capsys, payload):
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+    code = world.verb.main()
+    return code, capsys.readouterr().out
+
+
+GOOD = {
+    "entry_kind": "residual",
+    "title": "The macOS path of the signal forwarding was never compiled",
+    "body": "No darwin target here.",
+}
+
+
+def test_it_files_one_entry_through_the_door_and_prints_its_key(world, monkeypatch, capsys):
+    payload = GOOD | {"fields": {"direction": "code-mode", "source": "docs/x.md"}}
+    code, out = run(world, monkeypatch, capsys, payload)
+    assert (code, out) == (0, "2026-11-18-a-residual\n")
+    assert world.creates == [
+        {
+            "collection": "residuals",
+            "kind": "residual",
+            "title": GOOD["title"],
+            "extra": {"direction": "code-mode", "source": "docs/x.md"},
+            "body": "No darwin target here.",
+        }
+    ]
+
+
+def test_a_status_goes_through_and_none_is_not_invented(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, GOOD | {"status": "blocked"})
+    assert world.creates[0]["status"] == "blocked"
+    world.creates.clear()
+    run(world, monkeypatch, capsys, GOOD)
+    assert "status" not in world.creates[0]
+
+
+def test_a_live_entry_with_the_same_title_is_refused(world, monkeypatch, capsys):
+    world.rows = [{"title": "THE macOS path of the signal forwarding, was never compiled!", "abs_path": "/x/a.md"}]
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 2 and out.startswith(REFUSAL + "a live entry already has this title")
+    assert world.creates == []
+    assert world.finds == [{"filter": {"rel_path": {"contains": BOX_DIR + "/"}}}]
+
+
+def test_the_readme_of_the_stream_is_not_a_duplicate(world, monkeypatch, capsys):
+    world.rows = [{"title": GOOD["title"], "abs_path": f"/x/{BOX_DIR}/readme.md"}]
+    code, _ = run(world, monkeypatch, capsys, GOOD)
+    assert code == 0 and len(world.creates) == 1
+
+
+def test_an_archived_entry_with_the_same_title_does_not_block_a_new_one(world, monkeypatch, capsys):
+    world.rows = [{"title": GOOD["title"], "abs_path": "/x/a.md", "status": "archived"}]
+    code, _ = run(world, monkeypatch, capsys, GOOD)
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        "[1]",
+        {"title": "t", "body": "b"},
+        {"entry_kind": "residual", "title": " ", "body": "b"},
+        {"entry_kind": "residual", "title": "t", "body": 3},
+        {"entry_kind": "residual", "title": "t", "body": "b", "fields": []},
+        {"entry_kind": "residual", "title": "t", "body": "b", "status": 5},
+    ],
+)
+def test_input_that_breaks_the_contract_is_refused_and_nothing_is_filed(world, monkeypatch, capsys, payload):
+    code, out = run(world, monkeypatch, capsys, payload)
+    assert code == 2 and out.startswith(REFUSAL)
+    assert world.creates == []
+
+
+def test_a_failure_of_the_door_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
+    world.create_error = FakeCodescout.CodescoutError("the collection is unknown")
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 2 and out.startswith(REFUSAL + "codescout failed: ")
+
+
+def test_an_answer_without_a_key_is_a_refusal(world, monkeypatch, capsys):
+    world.create_result = {"id": "x"}
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 2 and out.startswith(REFUSAL + "the entry was created but the answer names no key")

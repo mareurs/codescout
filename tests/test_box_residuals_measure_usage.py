@@ -1,0 +1,214 @@
+"""Tests for the `measure-usage` verb of the `residuals` box.
+
+The verb is loaded by path, with a fake `codescout` module in `sys.modules`. The usage database is
+a small SQLite file built here with the columns the verb reads, so no test touches the real one.
+"""
+import datetime
+import importlib.util
+import sqlite3
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+VERB_PATH = (
+    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "residuals" / "measure-usage.py"
+)
+NOW = datetime.datetime(2026, 11, 18, 12, 0, tzinfo=datetime.timezone.utc)
+REFUSAL = "NOT DONE — "
+
+
+class FakeCodescout(types.ModuleType):
+    class CodescoutError(Exception):
+        pass
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.creates = []
+        self.create_result = {"key": "2026-11-18-usage", "id": "x"}
+        fake = self
+
+        class Doc:
+            def create(self, **args):
+                fake.creates.append(args)
+                return fake.create_result
+
+        class Box:
+            def key(self):
+                return "residuals"
+
+        self.doc = Doc()
+        self.box = Box()
+
+
+@pytest.fixture
+def world(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location("residuals_measure_usage_under_test", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.verb = module
+    return fake
+
+
+def stamp(days_ago):
+    return (NOW - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def make_db(path, rows):
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "create table tool_calls (id integer primary key autoincrement, tool_name text not null, "
+        "called_at text not null, input_json text, cc_session_id text)"
+    )
+    conn.executemany(
+        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id) values (?, ?, ?, ?)", rows
+    )
+    conn.commit()
+    conn.close()
+    return path
+
+
+def doc_row(action, session, days_ago=1):
+    return ("doc", stamp(days_ago), '{"action": "%s"}' % action, session)
+
+
+def command_row(command, session, days_ago=1):
+    return ("run_command", stamp(days_ago), '{"command": "%s"}' % command, session)
+
+
+ROWS = [
+    doc_row("update", "s1"),
+    doc_row("update", "s1"),
+    doc_row("get", "s2"),
+    ("doc", stamp(1), None, "s2"),
+    ("doc", stamp(1), '{"action":', "s3"),  # cut off: not valid JSON
+    command_row("codescout py x.py", "s1"),
+    command_row("cd x && codescout py -", "s2"),
+    command_row("codescout call doc {}", "s1"),
+    command_row("codescout box residuals add", "s3"),
+    command_row("codescout py a && codescout box b", "s3"),
+    command_row("ls", "s1"),
+    ("run_command", stamp(1), '{"command": "codescout py', "s2"),  # cut off: not valid JSON
+    ("read_file", stamp(1), '{"path": "a"}', "s1"),
+    # Outside a 14-day window: none of these may be counted.
+    doc_row("update", "s9", days_ago=30),
+    command_row("codescout py old.py", "s9", days_ago=30),
+]
+
+
+def measure(world, tmp_path, rows=ROWS, days=14):
+    db = make_db(tmp_path / "usage.db", rows)
+    conn = sqlite3.connect(db)
+    try:
+        return world.verb.measure(conn, stamp(days))
+    finally:
+        conn.close()
+
+
+def test_it_counts_doc_actions_and_puts_unreadable_input_under_no_action(world, tmp_path):
+    result = measure(world, tmp_path)
+    assert result["doc_actions"] == {"update": 2, "(no action)": 2, "get": 1}
+    assert result["doc_sessions"] == 3
+
+
+def test_it_counts_the_runs_that_hold_each_phrase_and_the_overlap_is_not_summed(world, tmp_path):
+    result = measure(world, tmp_path)
+    assert result["runs"] == {
+        "codescout py": {"runs": 3, "sessions": 3},
+        "codescout call doc": {"runs": 1, "sessions": 1},
+        "codescout box": {"runs": 2, "sessions": 1},
+    }
+    assert result["run_command"] == 7
+
+
+def test_a_row_older_than_the_window_is_not_counted(world, tmp_path):
+    result = measure(world, tmp_path)
+    assert result["rows"] == 13
+    assert result["first_row_in_database"] == stamp(30)
+    (tmp_path / "wide").mkdir()
+    wide = measure(world, tmp_path / "wide", days=60)
+    assert wide["doc_actions"]["update"] == 3 and wide["runs"]["codescout py"]["runs"] == 4
+
+
+def test_a_dry_run_prints_the_entry_and_files_nothing(world, tmp_path, capsys):
+    db = make_db(tmp_path / "usage.db", ROWS)
+    world.verb.run(["--db", str(db), "--dry-run"], now=NOW)
+    out = capsys.readouterr().out
+    assert out.startswith("Usage: doc actions through MCP and codescout py runs, 14 days to 2026-11-18 12:00Z")
+    assert "- update: 2" in out and "`codescout py`: 3 runs from 3 sessions" in out
+    assert world.creates == []
+
+
+def test_it_files_one_finished_measurement_with_its_direction_and_source(world, tmp_path, capsys):
+    db = make_db(tmp_path / "usage.db", ROWS)
+    world.verb.run(["--db", str(db), "--days", "7"], now=NOW)
+    assert capsys.readouterr().out == "2026-11-18-usage\n"
+    (args,) = world.creates
+    assert args["collection"] == "residuals" and args["kind"] == "measurement"
+    assert args["status"] == "done"
+    assert args["extra"] == {
+        "direction": "memory-and-surface",
+        "source": "docs/superpowers/specs/2026-11-17-python-script-runner-design.md",
+    }
+    assert args["title"].startswith("Usage: doc actions through MCP and codescout py runs, 7 days to ")
+    assert "**What the instrument cannot see:**" in args["body"]
+    assert "lower bound" in args["body"]
+    assert str(db) in args["body"]  # a database named by --db is named as given
+
+
+def test_the_default_database_is_named_relative_to_the_checkout(world, tmp_path, monkeypatch):
+    (tmp_path / ".codescout").mkdir()
+    make_db(tmp_path / ".codescout" / "usage.db", ROWS)
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    world.verb.run([], now=NOW)
+    (args,) = world.creates
+    assert "`.codescout/usage.db`" in args["body"]
+    assert str(tmp_path) not in args["body"]
+
+
+def test_the_connection_the_verb_opens_refuses_a_write(world, tmp_path):
+    import argparse
+
+    db = make_db(tmp_path / "usage.db", ROWS)
+    conn, _ = world.verb.open_db(argparse.Namespace(db=str(db)))
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("delete from tool_calls")
+    finally:
+        conn.close()
+
+
+def test_the_database_is_opened_read_only_and_is_left_as_it_was(world, tmp_path):
+    db = make_db(tmp_path / "usage.db", ROWS)
+    before = db.read_bytes()
+    world.verb.run(["--db", str(db)], now=NOW)
+    assert db.read_bytes() == before
+
+
+@pytest.mark.parametrize("argv", [["--days", "0"], ["--db", "/nonexistent/usage.db"]])
+def test_a_bad_window_or_a_missing_database_is_a_refusal_and_files_nothing(world, argv, capsys):
+    assert world.verb.main(argv) == 2
+    assert capsys.readouterr().out.startswith(REFUSAL)
+    assert world.creates == []
+
+
+def test_a_file_that_is_not_a_usage_database_is_a_refusal(world, tmp_path, capsys):
+    bad = tmp_path / "usage.db"
+    bad.write_text("this is not sqlite")
+    assert world.verb.main(["--db", str(bad)]) == 2
+    assert capsys.readouterr().out.startswith(REFUSAL + "the usage database could not be read")
+    assert world.creates == []
+
+
+def test_a_failure_of_the_door_is_a_refusal_not_a_traceback(world, tmp_path, capsys):
+    db = make_db(tmp_path / "usage.db", ROWS)
+
+    def boom(**_):
+        raise FakeCodescout.CodescoutError("the collection is unknown")
+
+    world.doc.create = boom
+    assert world.verb.main(["--db", str(db)]) == 2
+    assert capsys.readouterr().out.startswith(REFUSAL + "codescout failed: ")
