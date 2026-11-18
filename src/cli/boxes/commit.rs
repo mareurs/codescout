@@ -503,6 +503,7 @@ fn finish_by_hand(sha: &str, why: &str, paths: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::librarian::lifecycle::collection::load_collection;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     const DIR: &str = "docs/trackers/ledgers/l";
@@ -742,6 +743,7 @@ mod tests {
         assert_eq!(t.state(), before);
     }
 
+    #[cfg(unix)] // a symbolic link needs the unix `symlink` call
     #[test]
     fn a_symbolic_link_is_refused_and_so_is_a_missing_file() {
         let t = repo(true);
@@ -802,6 +804,7 @@ mod tests {
             .starts_with("docs(trackers): l: file filed 2 entries\n\na\nb\n\nCodescout-Box-Run: "),);
     }
 
+    #[cfg(unix)] // the hook is made executable with a unix mode
     #[test]
     fn a_failing_hook_leaves_the_files_and_the_index() {
         let t = repo(true);
@@ -838,6 +841,7 @@ mod tests {
         assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
         assert_eq!(t.g(&["show", "--name-only", "--format=", "HEAD"]), entry);
     }
+
     #[test]
     fn a_peer_commit_between_the_private_index_and_the_commit_is_not_lost() {
         let t = repo(true);
@@ -879,6 +883,7 @@ mod tests {
         let path = t.repo.path().join(".git/hooks").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        #[cfg(unix)] // `from_mode` exists only on unix
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
@@ -1132,6 +1137,7 @@ mod tests {
         assert!(!reason.contains("\\303"), "{reason}");
     }
 
+    #[cfg(unix)] // the git wrapper is made executable with a unix mode
     #[test]
     fn a_git_that_stops_working_after_the_commit_does_not_read_as_not_committed() {
         let t = repo(true);
@@ -1343,6 +1349,7 @@ mod tests {
         assert!(reason.contains("changed no path"), "{reason}");
     }
 
+    #[cfg(unix)] // a symbolic link needs the unix `symlink` call
     #[test]
     fn a_git_component_and_a_symlinked_folder_are_refused() {
         let t = repo(true);

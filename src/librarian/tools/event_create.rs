@@ -1350,6 +1350,7 @@ pub(crate) mod tests {
     async fn an_unreadable_target_skips_with_its_own_reason_and_keeps_the_row() {
         let (tmp, ctx, path) = twin_fixture(FLAGGED);
         std::fs::remove_file(&path).unwrap();
+        #[cfg_attr(not(unix), allow(unused_mut))] // the unix block below is the only `push`
         let mut cases = vec!["a directory at the path", "no file at the path"];
         #[cfg(unix)]
         {

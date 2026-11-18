@@ -4280,6 +4280,7 @@ struct Point {
     }
     /// Ask until the call answers without an error. Used for `connect`, where the first tries can
     /// fail while the mux finishes its handshake.
+    #[cfg(unix)] // its only callers use `LspClient::connect`, which exists on unix only
     async fn retrying_on_error<T, F, Fut>(mut ask: F) -> T
     where
         F: FnMut() -> Fut,
