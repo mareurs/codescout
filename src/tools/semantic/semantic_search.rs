@@ -1,7 +1,7 @@
 //! SemanticSearch tool — vector + BM25 hybrid search.
 
 use super::super::format::overflow_head;
-use super::super::{optional_u64_param, parse_bool_param, Tool, ToolContext};
+use super::super::{parse_bool_param, Tool, ToolContext};
 use serde_json::{json, Value};
 
 /// Map a `RetrievalClient::from_env` error into what `SemanticSearch::call`
@@ -664,7 +664,7 @@ impl Tool for SemanticSearch {
                 )
                 .into());
         }
-        let limit = optional_u64_param(&input, "limit").unwrap_or(10) as usize;
+        let (limit, limit_note) = super::limit::resolve_limit(&input)?;
         let _guard = OutputGuard::from_input(&input);
 
         // Phase 7 (narrow): stack is the only retrieval backend for code search.
@@ -836,6 +836,9 @@ impl Tool for SemanticSearch {
                 {
                     let mut out = search_response(&[], limit);
                     out["hint"] = serde_json::json!(hint);
+                    if let Some(note) = &limit_note {
+                        out["limit_note"] = serde_json::json!(note);
+                    }
                     return Ok(out);
                 }
 
@@ -906,6 +909,9 @@ impl Tool for SemanticSearch {
                 };
 
                 let mut out = search_response(&hits, limit);
+                if let Some(note) = &limit_note {
+                    out["limit_note"] = serde_json::json!(note);
+                }
                 apply_worktree_plan_notes(&mut out, &plan);
                 if let Some(note) = index_skip_note(root.as_deref()) {
                     out["index_degraded_note"] = serde_json::json!(note);
@@ -980,6 +986,9 @@ impl Tool for SemanticSearch {
         // that never reports an incomplete index.
         if let Some(note) = index_skip_note(root.as_deref()) {
             out["index_degraded_note"] = serde_json::json!(note);
+        }
+        if let Some(note) = &limit_note {
+            out["limit_note"] = serde_json::json!(note);
         }
         Ok(out)
     }
