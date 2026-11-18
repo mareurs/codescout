@@ -1,0 +1,40 @@
+---
+kind: entry
+status: open
+title: Project 2 goes in steps, and the door records usage first
+created: 2026-11-18
+entry_kind: decision
+log:
+- '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+source: operator, 2026-11-18, session 65d9443f
+status_since: 2026-11-18
+when: now
+---
+
+**Decision (operator, 2026-11-18):** the `doc` tool leaves the MCP surface in steps, not at once. The operator accepted the staged way and left the order to the session ("in pasi, cum zici").
+
+**Answers:** [[2026-11-18-how-much-tool-surface-headroom-must-project-2-free-and-which]]. Answer A is the first removal. The later steps follow the direction [[2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes]].
+
+**The order.**
+
+1. **The door records usage.** It changes no tool surface. It comes first because the rule of the question measures the failed calls of an action after it leaves, and that measure needs rows for the door path ([[2026-11-18-a-doc-call-through-the-door-leaves-no-row-in-usage-db]]).
+2. **Answer A:** the nine actions with at most 3 calls in 14 days leave the MCP list: graft, state_at, rekey_prefix, gather, link, graph, list_stale, event_list and augment. They free 2351 characters (measured at `43b818729`). One revert undoes it. Each action stays reachable through `codescout call doc`, and `get_guide("scripting")` names the path.
+3. **Identity plan E4c,** so that both paths read one store. It belongs to the identity session, not to this line.
+4. **A short form for the four common actions:** `get`, `find`, `update` and `create`.
+5. **The measurement without the builder sessions:** [[2026-11-18-measure-the-project-2-baseline-without-the-builder-sessions]].
+6. **The next removal,** chosen from the numbers of step 5.
+
+Step 1 gives no new room, and steps 3 to 5 do not depend on step 2, so step 2 may move earlier if the operator wants the room sooner. The cost of that move: the removal of step 2 cannot be checked by a number until step 1 is done.
+
+**What step 1 touches (read 2026-11-18):**
+
+- `call_tool` in `src/cli/call.rs` runs `inner.call(ctx, input)` and returns a JSON value. It builds no `UsageRecorder`.
+- `UsageRecorder` is built in `src/server.rs`. Its method `record_content` wraps a future that returns `Result<Vec<Content>>`. The door gets a JSON value, so the door needs an adapter, or a second method that takes a JSON value.
+- `UsageRecorder::new` takes an agent, a debug flag, a session id, the Claude Code session id, an agent id and a tool-use id. `with_client` sets a client name. Where the door gets each value is not decided.
+- A row of the door must be told from a row of the MCP server. The column `client_name` exists. Whether it takes any text is not checked.
+
+**Not read:** the construction of the recorder in `src/server.rs` (the line-range read was refused over a symbol; the body was not read), the type `Agent`, and the choice of the project whose `usage.db` receives the row.
+
+**Not started.** No code is written. Step 1 is a change in the Rust code of a shared checkout. It needs a plan and a worktree.
+
+**Revisit when:** step 1 shows that the door cannot record without a change that touches the tool call path of the MCP server, or the measurement of step 5 shows that agents that did not build the runner do not use it.
