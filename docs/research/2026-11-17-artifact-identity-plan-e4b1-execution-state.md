@@ -64,11 +64,13 @@ The full text with costs is in the plan ("Rulings made while writing this plan",
 - Landing: merge `experiments` into the branch, run the gate on that exact commit (`CODESCOUT_GATE_TMPFS_BASE=/dev/shm ./scripts/gate.sh`; it ran green on `9e8226f08`, not on the fix-wave tip), `--ff-only` onto the integration branch, remove the worktree. Never onto `experiments`, never a push.
 - E4b-2 reads events and history through the same derived index; schema v3 is the base. Any new table must be listed where `holds_the_current_schema` and the v1/v2 migration tests look.
 - Any new code that opens `derived.db` outside `reader.rs` must pass the path in as a function value or be named in the tripwire (`tests/inline_gates.rs`); `seed.rs` receives `catalog_of` from `reader.rs`.
+- E8: a project without git is not supported. Where the derived index would be opened, the refusal text suggests `git init`.
 - Fix `worktree.rs` `read_present`'s `ReadError::Io` bail (bug file above).
 
 ## Open for the operator
 
-- A non-git project at E8, and a read that writes `.codescout/derived.db` in a project activated read-only (both open since E4a).
+- Decided 2026-11-18 by the operator: every project must have git. A project without git gets a suggestion to run `git init`, not a derived index outside git (E8 duty: the activation and read paths say so; no non-git fallback).
+- A read that writes `.codescout/derived.db` in a project activated read-only (open since E4a).
 - Whether to land the branch now (the gate must run on the merged commit first).
 - Cleaning the RAM-tier pool: the Task 8 implementer ran `with-slot.sh --slot ram-0 cargo clean -p codescout` (21 GiB) after the tier filled; the next build in that slot is cold.
 
