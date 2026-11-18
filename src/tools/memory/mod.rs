@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use super::{parse_bool_param, OutputForm, RecoverableError, Tool, ToolContext};
 use serde_json::{json, Value};
 
+mod recall_view;
+
 /// Render a `memory(action="read")` result.
 ///
 /// Normally the memory text verbatim. When the topic resolved from the project's
@@ -1460,16 +1462,7 @@ impl Tool for Memory {
                         let content = if guard.should_include_body() {
                             h.memory.content.clone()
                         } else {
-                            let first_line = h.memory.content.lines().next().unwrap_or("").trim();
-                            if first_line.chars().count() > 50 {
-                                let mut end = 47.min(first_line.len());
-                                while !first_line.is_char_boundary(end) {
-                                    end -= 1;
-                                }
-                                format!("{}...", &first_line[..end])
-                            } else {
-                                first_line.to_string()
-                            }
+                            recall_view::snippet(&h.memory.content, query)
                         };
                         json!({
                             "id": h.id.to_string(),
@@ -1477,7 +1470,7 @@ impl Tool for Memory {
                             "title": h.memory.title,
                             "content": content,
                             "similarity": h.score.map(|s| format!("{s:.2}")).unwrap_or_default(),
-                            "created_at": h.memory.created_at,
+                            "created_at": recall_view::display_time(&h.memory.created_at),
                         })
                     })
                     .collect();
