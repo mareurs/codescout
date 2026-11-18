@@ -34,9 +34,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The actions that read the checkout's derived index when the call does (E4a-R14, E4b2-R3): their
-/// `id` is left as given by [`resolve_doc_refs`] and resolved over the index by the action
-/// (`get` in `get_derived::subject`, the others through `derived_read::with_subject`).
-const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
+/// `id` is left as given by [`resolve_doc_refs`] and resolved over the index by the action (`get`
+/// in `get_derived::subject`, the others through `derived_read::with_subject`).
+///
+/// An action joins this list in the commit that makes its tool call `with_subject`, not before: an
+/// action listed whose tool does not yet read the derived index would receive an unresolved key
+/// and answer an empty success (`event_list`, `graph`) or an error (`state_at`) for a document the
+/// old catalog holds.
+const DERIVED_READ_ACTIONS: [&str; 1] = ["get"];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -1739,16 +1744,15 @@ mod tests {
             "id-conv"
         );
     }
-    /// E4b2-R3: every derived-read action (`DERIVED_READ_ACTIONS`) takes its `id` as given when the
-    /// call reads the derived index, and resolves it over the index through `with_subject`: a key of
-    /// a document the old catalog has no row for resolves there. The same calls with no derived
-    /// checkout are refused by the old resolver, and an action that is not a derived read
-    /// (`update`) is refused in either context, so the exemption names exactly the four.
-    #[tokio::test]
-    async fn a_key_of_a_document_the_old_catalog_lacks_is_answered_on_the_derived_path_for_event_list_graph_and_state_at(
-    ) {
-        use crate::librarian::tools::derived_read::{with_subject, Read};
 
+    /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
+    /// the derived index, where the old resolver refuses a key of a document it has no row for. An
+    /// action that is not in the list is resolved by the old resolver in a derived context too: that
+    /// holds for `update`, and for `event_list`, `graph` and `state_at` until the commit that makes
+    /// each call `with_subject` adds it to the list (the pin below then fails, and its author moves
+    /// the action's assertion to the listed half).
+    #[test]
+    fn only_the_listed_actions_keep_their_id_as_given_in_a_derived_context() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let derived = ctx_at(&root, &[], true);
         let old = ctx_at(&root, &[], false);
@@ -1758,10 +1762,6 @@ mod tests {
             "precondition: one context reads the derived index, the other does not"
         );
 
-        assert_eq!(
-            DERIVED_READ_ACTIONS,
-            ["get", "event_list", "graph", "state_at"]
-        );
         for action in DERIVED_READ_ACTIONS {
             for text in ["plan", " [[plan]]"] {
                 let out = resolved(&derived, json!({"action": action, "id": text})).unwrap();
@@ -1777,13 +1777,38 @@ mod tests {
             let out = resolved(&derived, json!({"action": action})).unwrap();
             assert!(out.get("id").is_none(), "{action}");
         }
-        assert!(
-            refusal(&derived, json!({"action": "update", "id": "plan"}))
-                .contains("no catalogued document"),
-            "update is not a derived read: its key still resolves in the old catalog"
-        );
 
-        // What the exemption lets through resolves over the index.
+        // Not yet in the list: the tool does not read the index, so it must still get an id. With a
+        // row for the document, the old resolver gives it in a derived context too.
+        let row = [("id-plan", abs(&root, "docs/plan.md"))];
+        let derived_with_row = ctx_at(&root, &row, true);
+        for action in ["update", "event_list", "graph", "state_at"] {
+            assert!(
+                !DERIVED_READ_ACTIONS.contains(&action),
+                "{action} is listed: move its assertion here to the listed half, with its own test"
+            );
+            assert!(
+                refusal(&derived, json!({"action": action, "id": "plan"}))
+                    .contains("no catalogued document"),
+                "{action}: a key the old catalog lacks is refused by the old resolver"
+            );
+            let out = resolved(&derived_with_row, json!({"action": action, "id": "plan"})).unwrap();
+            assert_eq!(
+                out["id"], "id-plan",
+                "{action}: the old resolver resolves the key"
+            );
+        }
+    }
+
+    /// What the exemption leaves as given resolves over the index: `with_subject` takes a key, bare
+    /// or in the grammar, of a document the old catalog has no row for (action-independent: the
+    /// tool that calls it is not part of the call).
+    #[tokio::test]
+    async fn with_subject_resolves_a_key_the_old_catalog_lacks() {
+        use crate::librarian::tools::derived_read::{with_subject, Read};
+
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let derived = ctx_at(&root, &[], true);
         for text in ["plan", "[[plan]]"] {
             let got = with_subject(&derived, text, |_, _, _| Ok(()))
                 .await
