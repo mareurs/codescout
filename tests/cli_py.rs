@@ -453,6 +453,321 @@ fn a_package_an_included_file_names_installs_once_its_line_is_in_the_manifest() 
     assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
     assert_eq!(stdout_of(&ran), "41\n");
 }
+// --- signals sent to the runner (M-8) --------------------------------------------------------
+
+/// A process a test started, killed when the guard drops if it still runs: a script or an
+/// installer the runner failed to stop must not outlive the test.
+struct Reap(i32);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if alive(self.0) {
+            // SAFETY: `kill` takes plain integers; the pid is one this test started.
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Whether a process with this pid exists (a zombie counts).
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 checks for the process and sends nothing.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn send(pid: u32, signal: i32) {
+    // SAFETY: `kill` takes plain integers; the pid is the runner this test started.
+    assert_eq!(
+        unsafe { libc::kill(pid as i32, signal) },
+        0,
+        "kill {signal}"
+    );
+}
+
+/// `cmd` with SIGINT, SIGTERM and SIGHUP at their defaults in the child, then each of `ignored`
+/// ignored: a test runner can inherit SIGINT ignored (a shell starts a background job so) or
+/// SIGHUP ignored (`nohup`), and the runner leaves a signal it was started ignoring ignored.
+fn with_signals(mut cmd: Command, ignored: &'static [i32]) -> Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `signal` is async-signal-safe and changes only the child's own dispositions.
+    unsafe {
+        cmd.pre_exec(move || {
+            for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            for signal in ignored {
+                libc::signal(*signal, libc::SIG_IGN);
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
+/// The pid that the process under test writes to `path`, waited for up to 30 s (a first setup
+/// runs before the script).
+fn wait_for_pid(path: &std::path::Path) -> i32 {
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(pid) = text.trim().parse() {
+                return pid;
+            }
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "no pid in {}",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Waits for `path` to exist, up to 10 s.
+fn wait_for_file(path: &std::path::Path) {
+    let start = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{} did not appear",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The exit of `child`, waited for up to 10 s; `None` when it still runs (it is then killed).
+fn wait_bounded(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(10) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// A script that writes its pid to the file `argv[1]` names, then sleeps; `PRELUDE` runs first.
+fn sleeper(prelude: &str) -> String {
+    format!(
+        "import os, signal, sys, time\n{prelude}\n\
+         with open(sys.argv[1] + '.tmp', 'w') as f:\n    f.write(str(os.getpid()))\n\
+         os.replace(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(30)\n"
+    )
+}
+
+/// The runner on `script` in a built environment, started with `ignored` signals ignored, its
+/// stderr in a file. Returns the runner, the script's pid and the stderr file.
+fn start_sleeper(
+    fx: &Fixture,
+    script: &str,
+    ignored: &'static [i32],
+) -> (std::process::Child, Reap, std::path::PathBuf) {
+    let sync = py(fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_script(fx, "sleeper.py", script);
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    let runner = with_signals(py(fx, &["sleeper.py", pid_file.to_str().unwrap()]), ignored)
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let script = Reap(wait_for_pid(&pid_file));
+    (runner, script, stderr)
+}
+
+// M-8: SIGINT, SIGTERM or SIGHUP sent to the runner alone reaches the script, and the runner
+// exits as the script did, `128 + signal`, saying so on stderr. Before, the runner died and the
+// script ran on.
+// mutation: drop the forwarding; exit 0 (or 70) instead of `128 + signal`; drop the stderr line.
+#[test]
+fn a_signal_sent_to_the_runner_alone_stops_the_script_and_the_runner_exits_128_plus_it() {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let fx = fixture();
+        let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(""), &[]);
+
+        send(runner.id(), signal);
+        let status = wait_bounded(&mut runner);
+
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(128 + signal),
+            "signal {signal}: {status:?}: {stderr}"
+        );
+        assert!(!alive(script.0), "signal {signal}: the script still runs");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line == format!("codescout py: stopped by signal {signal}")),
+            "signal {signal}: {stderr}"
+        );
+    }
+}
+
+// A script that handles the signal decides how it ends: the runner waits for it and exits with
+// its code, and says nothing about a signal.
+// mutation: end the runner on the first signal instead of waiting for the script.
+#[test]
+fn a_script_that_handles_sigterm_and_exits_3_gives_the_runner_exit_3() {
+    let fx = fixture();
+    let prelude =
+        "def stop(*_):\n    time.sleep(0.3)\n    sys.exit(3)\nsignal.signal(signal.SIGTERM, stop)";
+    let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(prelude), &[]);
+
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(3),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+    assert!(!stderr.contains("stopped by signal"), "{stderr}");
+}
+
+// A second signal while the runner waits is forwarded again, and the runner is still there to
+// forward it.
+// mutation: forward the first signal only; let the second end the runner (a handler that resets).
+#[test]
+fn a_second_signal_is_forwarded_again_and_does_not_end_the_runner_first() {
+    let fx = fixture();
+    let first = fx.state.path().join("first-signal");
+    let prelude = format!(
+        "def stop(*_):\n    if not os.path.exists({first:?}):\n        open({first:?}, 'w').close()\n        return\n    signal.signal(signal.SIGTERM, signal.SIG_DFL)\n    os.kill(os.getpid(), signal.SIGTERM)\nsignal.signal(signal.SIGTERM, stop)",
+        first = first.display().to_string()
+    );
+    let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(&prelude), &[]);
+
+    send(runner.id(), libc::SIGTERM);
+    wait_for_file(&first);
+    assert!(runner.try_wait().unwrap().is_none(), "the runner waits on");
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(143),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+}
+
+// `nohup codescout py ...`: a signal the runner was started ignoring stays ignored, for the
+// runner and for the script, as a shell leaves it.
+// mutation: forward every one of the three signals whatever its disposition at start.
+#[test]
+fn a_signal_the_runner_was_started_ignoring_stays_ignored() {
+    let fx = fixture();
+    let (mut runner, script, _stderr) = start_sleeper(&fx, &sleeper(""), &[libc::SIGHUP]);
+
+    send(runner.id(), libc::SIGHUP);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let after_hup = runner.try_wait().unwrap();
+    let script_after_hup = alive(script.0);
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    assert_eq!(after_hup, None, "SIGHUP ended the runner");
+    assert!(script_after_hup, "SIGHUP reached the script");
+    assert_eq!(status.and_then(|s| s.code()), Some(143), "{status:?}");
+    assert!(!alive(script.0));
+}
+
+/// A fake `uv` that writes its pid to `pid_file` and sleeps: an installer step that runs long.
+fn sleeping_uv(pid_file: &std::path::Path) -> tempfile::TempDir {
+    let bin = tempfile::tempdir().unwrap();
+    let uv = bin.path().join("uv");
+    std::fs::write(
+        &uv,
+        format!(
+            "#!/bin/sh\necho $$ > '{pid}.tmp' && mv '{pid}.tmp' '{pid}'\nexec sleep 30\n",
+            pid = pid_file.display()
+        ),
+    )
+    .unwrap();
+    set_mode(&uv, 0o755);
+    bin
+}
+
+// M-8: an installer child is stopped with the runner. The setup leaves no stamp, its lock is
+// released, and the next run builds the environment. Checked for `sync`, a first run, and `add`.
+// mutation: drop the forwarding (the installer outlives the runner); keep going with the setup
+// after a stopped step; exit 70 instead of `128 + signal`.
+#[test]
+fn an_installer_stopped_by_a_signal_to_the_runner_leaves_no_stamp_and_no_process() {
+    for what in ["sync", "first run", "add"] {
+        let fx = fixture();
+        if what == "add" {
+            let sync = py(&fx, &["sync"]).output().unwrap();
+            assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+            assert!(container(&fx).join("stamp").is_file());
+        }
+        let pid_file = fx.state.path().join("uv.pid");
+        let bin = sleeping_uv(&pid_file);
+        let mut path = vec![bin.path().to_path_buf()];
+        path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let args: &[&str] = match what {
+            "sync" => &["sync"],
+            "first run" => &["-"],
+            _ => &["add", "zz-pkg"],
+        };
+        let stderr = fx.state.path().join("runner.stderr");
+        let mut cmd = with_signals(py(&fx, args), &[]);
+        cmd.env("CODESCOUT_PY_INSTALLER", "uv")
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(&stderr).unwrap());
+        let mut runner = cmd.spawn().unwrap();
+        let installer = Reap(wait_for_pid(&pid_file));
+
+        send(runner.id(), libc::SIGTERM);
+        let status = wait_bounded(&mut runner);
+
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(143),
+            "{what}: {status:?}: {stderr}"
+        );
+        assert!(!alive(installer.0), "{what}: the installer still runs");
+        assert!(
+            stderr.contains("codescout py: stopped by signal 15"),
+            "{what}: {stderr}"
+        );
+        assert!(
+            !container(&fx).join("stamp").exists(),
+            "{what}: a stopped setup leaves no stamp"
+        );
+        let mut stdout = String::new();
+        std::io::Read::read_to_string(&mut runner.stdout.take().unwrap(), &mut stdout).unwrap();
+        assert_eq!(stdout, "", "{what}: no script ran");
+        if what == "add" {
+            let manifest = fx.root.join(".codescout/py/requirements.txt");
+            assert!(
+                !std::fs::read_to_string(manifest)
+                    .unwrap_or_default()
+                    .contains("zz-pkg"),
+                "{what}: the manifest is unchanged"
+            );
+        }
+        let next = output_with_stdin(py(&fx, &["-"]), "print(\"ran\")\n");
+        assert_eq!(next.status.code(), Some(0), "{what}: {}", stderr_of(&next));
+        assert_eq!(
+            stdout_of(&next),
+            "ran\n",
+            "{what}: the next run builds and runs"
+        );
+    }
+}
 
 // mutation: drop one key, add one, or print the report as text under `--json`.
 #[test]

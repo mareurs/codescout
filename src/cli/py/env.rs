@@ -48,6 +48,7 @@ use anyhow::{bail, Context, Result};
 use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 
+use super::signals::{self, Watch};
 use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
 use crate::cli::write_lock::lock_root_for;
@@ -1299,12 +1300,17 @@ fn add_install_args(cmd: &mut Command, env: &PyEnv, target: &InstallTarget<'_>) 
 }
 
 /// Runs `cmd` to the end. Its output goes to stderr as it arrives; when it fails, the error
-/// carries the end of that output.
+/// carries the end of that output. A signal that reaches the runner meanwhile goes on to the
+/// step ([`signals`]), and the step's end is then a
+/// [`StoppedBySignal`](signals::StoppedBySignal) whatever its result, so
+/// the setup goes no further and writes no stamp.
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let watch = Watch::start();
     let mut child = cmd.spawn().with_context(|| format!("starting {what}"))?;
+    watch.child(&child);
     let stdout = child.stdout.take().context("no stdout pipe")?;
     let stderr = child.stderr.take().context("no stderr pipe")?;
     let (out_tail, err_tail) = std::thread::scope(|scope| {
@@ -1315,9 +1321,12 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
             err.join().unwrap_or_default(),
         )
     });
-    let status = child
-        .wait()
+    let (status, received) = watch
+        .wait(&mut child)
         .with_context(|| format!("waiting for {what}"))?;
+    if let Some(stopped) = signals::step_stopped(status, received) {
+        return Err(stopped.into());
+    }
     if status.success() {
         return Ok(());
     }

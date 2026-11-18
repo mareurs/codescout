@@ -284,6 +284,16 @@ enum Commands {
     /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
     /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
     ///
+    /// On unix, a SIGINT, SIGTERM or SIGHUP that reaches the runner while it waits for the
+    /// script or for an installer step goes on to that process, a second one too, and the runner
+    /// waits for it to end. When the signal ends it, the runner prints
+    /// `codescout py: stopped by signal <n>` on stderr and exits 128 + n; a script that handles
+    /// the signal and exits gives its own code. A setup that such a signal reaches stops when the
+    /// installer step ends, however it ends: it prints that line, exits 128 + n and writes no
+    /// stamp, so the next run builds the environment again. The runner never sends SIGKILL: a
+    /// process that ignores the signal runs on, and the runner waits. A signal the runner was
+    /// started ignoring (`nohup`) stays ignored.
+    ///
     /// This is not a sandbox: a script has your full rights.
     Py(codescout::cli::py::PyArgs),
 

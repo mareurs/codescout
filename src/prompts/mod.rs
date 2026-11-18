@@ -2185,6 +2185,8 @@ mod tests {
             "A one-off script goes on stdin; a script worth keeping is committed in the repository.",
             "Exit code 70 marks a runner failure",
             "bad command line",
+            // A run that a signal stopped exits 128 + signal (M-8).
+            "or 128+n when signal n stopped the run",
             "`semantic`",
             "`doc.find` once with a `limit`",
             "Every method except `find_iter` returns the tool's JSON unchanged",
