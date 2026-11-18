@@ -207,8 +207,8 @@ impl Head {
                     outside.insert(scanned.rel_path);
                 }
                 // A blob with no text or a symlink has no text to plan against, but its path
-                // is taken.
-                Err(Skip::NotUtf8 | Skip::Symlink) => {
+                // is taken. (`ReadRefused` is a working-tree read's skip; a commit scan has none.)
+                Err(Skip::NotUtf8 | Skip::Symlink | Skip::ReadRefused) => {
                     outside.insert(scanned.rel_path);
                 }
             }

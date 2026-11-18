@@ -283,8 +283,9 @@ fn inventory_at(
             Ok(text) => Some(text),
             // The key space decides what is catalogued, not what can name a source. A file
             // that cannot be read (a symlink, not UTF-8) is skipped, as it is inside the space.
+            // `ReadRefused` is made by a working-tree read only, never by this commit scan.
             Err(Skip::OutsideKeySpace) => blob_text(repo, commit, &file.rel_path).ok().flatten(),
-            Err(Skip::NotUtf8 | Skip::Symlink) => None,
+            Err(Skip::NotUtf8 | Skip::Symlink | Skip::ReadRefused) => None,
         };
         if let Some(text) = text {
             other_markdown.insert(file.rel_path, text);

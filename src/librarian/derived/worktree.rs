@@ -22,7 +22,8 @@
 //!
 //! What a row of `worktree_layer` says: `state` is the state git gave the path (`added`,
 //! `modified`, `deleted`, `conflicted`), and `sha256` is the hash of the bytes read, NULL when
-//! nothing was read (a deleted file, a conflicted one, a link, a file outside the key space).
+//! nothing was read (a deleted file, a conflicted one, a link, a file outside the key space, a
+//! file the read door refused).
 //! History is a function of the commit (E2-R13): `doc_history` rows are kept for a document the
 //! layer deletes, and a document the layer adds has none.
 //!
@@ -109,7 +110,8 @@ impl Layer {
         });
     }
 
-    /// The file is on disk and was not read (a link, a path outside the key space): it replaces
+    /// The file is on disk and was not read (a link, a path outside the key space, a file the read
+    /// door refused): it replaces
     /// the commit's file of that path with a skip, and its row carries no hash.
     fn skip(&mut self, rel_path: &str, state: LayerState, reason: Skip) {
         self.upserts.push(ScannedFile {
@@ -199,12 +201,14 @@ pub(crate) fn changed_markdown(
 /// - A link: a skip (`symlink`), unread, whatever it points at.
 /// - Otherwise the bytes come through the read door: their SHA-256, and their text, or a
 ///   `not_utf8` skip when they are not UTF-8. A file that is gone by now (`NotFound`) is a
-///   deletion; any other failure, a refusal by the door included, fails the whole read.
+///   deletion; a refusal by the door is a skip (`read_refused`), unread, with no hash in its row
+///   (E4b1-R11); any other failure fails the whole read.
 /// - The link check and the read are two steps. A file swapped for a link between them is read
 ///   through the link as text when the link resolves inside the repository (the door judges the
 ///   opened file's real location, so a link that leaves the repository is still refused).
 /// - A directory at a tracked `x.md` path is `Modified` in the status and is no regular file, so
-///   the door refuses it and the whole update fails.
+///   the door refuses it and it is a `read_refused` skip: the commit's text of that path is not
+///   indexed while the refusal lasts, and the rest of the layer is read.
 ///
 /// An error names the path relative to the repository and never the location the door judged.
 pub(crate) fn read_layer(
@@ -231,6 +235,11 @@ pub(crate) fn read_layer(
 }
 
 /// One `Added` or `Modified` path: skip it, drop it (it vanished), or read it.
+///
+/// A refusal by the door (a directory at a tracked `x.md` path, a file that resolves outside the
+/// repository or is on the read deny-list, a file swapped while it was opened) is a skip
+/// (`read_refused`) that costs only this file (E4b1-R11). Any other I/O error, a permission
+/// failure or a file too large to hold included, still fails the read.
 fn read_present(
     door: &ReadDoor,
     workdir: &Path,
@@ -264,11 +273,13 @@ fn read_present(
             return Ok(());
         }
         Err(ReadError::Io(e)) => bail!("reading {rel_path} in the working tree: {e}"),
-        // The door's own message names the location it judged: not repeated here.
-        Err(ReadError::Refused(_)) => bail!(
-            "the read door refused {rel_path} in the working tree (it is not a regular file \
-             inside the repository, or it is on the read deny-list)"
-        ),
+        // A refusal is a property of this one file (E4b1-R11): it is skipped, and its committed
+        // text goes unindexed with it. The door's own message names the location it judged and
+        // is dropped, so no absolute path reaches the index.
+        Err(ReadError::Refused(_)) => {
+            layer.skip(rel_path, state, Skip::ReadRefused);
+            return Ok(());
+        }
     };
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     layer.upserts.push(ScannedFile {
@@ -332,8 +343,8 @@ pub(super) fn layer_matches(
 /// `input.commit` must be `HEAD`'s commit: the status says how the working tree differs from
 /// `HEAD`, so it says nothing about another commit. The repo name, the rules, the key space and
 /// the augmentation sidecars stay the commit's. The text is read through
-/// [`read_door::for_project`] on the working directory; a refusal or an I/O error fails the update
-/// and leaves the index as it was. The parse cache and the git-history cache are used as in
+/// [`read_door::for_project`] on the working directory; an I/O error fails the update (a refusal
+/// of one file by the door is that file's skip, `read_refused`) and leaves the index as it was. The parse cache and the git-history cache are used as in
 /// [`update`](super::incremental::update).
 ///
 /// Its production caller is `reader::open_fresh`, which runs it when the index is not current
@@ -866,14 +877,77 @@ mod tests {
             .unwrap();
         assert_eq!(cached, 0);
     }
+    // A directory at a tracked `x.md` path is `Modified` in the status and no regular file, so the
+    // read door refuses it (E4b1-R11): one skip, and the rest of the working tree is read.
+    // mutations: fail the read on a refusal (the refresh then errors, and so does every later
+    // one); drop the skip's upsert (the commit's `docs/b.md` stays a document); store a hash for
+    // the refused path.
+    #[test]
+    fn a_refused_working_tree_file_is_skipped_and_the_rest_is_read() {
+        use crate::librarian::derived::reader::{open_fresh, Refresh};
+        const A_EDITED: &str = "---\ntitle: Edited title\n---\n# A\n";
+        let mut files = corpus();
+        // `open_fresh` refuses a checkout that does not ignore its own catalog.
+        files.push((".gitignore", "/.codescout/derived.db*\n"));
+        let c = clone_of(&files);
+        let root = std::fs::canonicalize(&c.path).unwrap();
+        std::fs::remove_file(root.join("docs/b.md")).unwrap();
+        std::fs::create_dir(root.join("docs/b.md")).unwrap();
+        write(&root, "docs/a.md", A_EDITED.as_bytes());
+
+        // The fixture: the status reports the directory as a modified tracked file.
+        let repo = git2::Repository::open(&root).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let paths: Vec<(String, &str)> = changed_markdown(&repo, &commit)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.rel_path, p.state.as_str()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("docs/a.md".to_owned(), "modified"),
+                ("docs/b.md".to_owned(), "modified"),
+            ]
+        );
+
+        let first = open_fresh(&root).expect("a refused file must not fail the refresh");
+        assert!(matches!(first.refresh, Refresh::Updated { .. }));
+        assert_eq!(
+            skipped(&first.conn),
+            [
+                ("contrib/c.md".to_owned(), "outside_key_space".to_owned()),
+                ("docs/b.md".to_owned(), "read_refused".to_owned()),
+            ]
+        );
+        assert_eq!(
+            layer_rows(&first.conn),
+            [
+                row("docs/a.md", "modified", Some(&sha_hex(A_EDITED.as_bytes()))),
+                row("docs/b.md", "modified", None),
+            ]
+        );
+        assert_eq!(
+            document_column(&first.conn, "docs/a.md", "title"),
+            "Edited title"
+        );
+        // The committed text of the refused path is not indexed either.
+        assert!(!documents(&first.conn).contains(&"docs/b.md".to_owned()));
+        drop(first);
+
+        // The refused path is part of the layer the next call compares with: nothing to redo.
+        let second = open_fresh(&root).unwrap();
+        assert_eq!(second.refresh, Refresh::Current);
+    }
+
     // A tracked directory replaced on disk by a link to a directory outside the clone: libgit2
     // stats the tracked path through the link and reports it modified, the path's own last
     // component is no link, and the read door refuses the file (it resolves outside the root).
-    // mutations: read a refused path as gone instead of failing; read the bytes past the door
-    // (`std::fs::read`).
+    // mutations: read a refused path as gone (the skip row is missing); read the bytes past the
+    // door (`std::fs::read`: the marker is stored).
     #[cfg(unix)]
     #[test]
-    fn a_door_refusal_fails_the_update_names_no_absolute_path_and_changes_nothing() {
+    fn a_door_refusal_is_a_skip_that_reads_and_stores_nothing_of_the_outside() {
         const MARKER: &str = "OUTSIDE-3c9";
         let c = clone_of(&corpus());
         let mut conn = open_in_memory().unwrap();
@@ -900,24 +974,37 @@ mod tests {
             .collect();
         assert_eq!(paths, [("docs/trackers/bug-log.md".to_owned(), "modified")]);
 
-        let message = format!(
-            "{:#}",
-            update(&mut conn, &c.path).expect_err("a door refusal fails the update")
+        update(&mut conn, &c.path).expect("a door refusal is a skip, not a failure");
+        assert!(skipped(&conn).contains(&(
+            "docs/trackers/bug-log.md".to_owned(),
+            "read_refused".to_owned()
+        )));
+        assert_eq!(
+            layer_rows(&conn),
+            [row("docs/trackers/bug-log.md", "modified", None)]
         );
+        // The refused file is no document, and neither the file outside nor its location is
+        // in any stored value, the parse cache (which `dump_all` leaves out) included.
+        assert!(!documents(&conn).contains(&"docs/trackers/bug-log.md".to_owned()));
+        let outside_path = outside.to_string_lossy().into_owned();
+        let all = dump_all(&conn);
         assert!(
-            message.contains("refused docs/trackers/bug-log.md"),
-            "{message}"
+            !all.values()
+                .flatten()
+                .flatten()
+                .any(|v| v.contains(MARKER) || v.contains(&outside_path)),
+            "the outside file or its location reached a stored value"
         );
-        let absolute: Vec<&str> = message
-            .split_whitespace()
-            .filter(|word| {
-                word.trim_start_matches(['(', '`', '\'', '"'])
-                    .starts_with('/')
-            })
-            .collect();
-        assert!(absolute.is_empty(), "an absolute path: {message}");
-        assert!(!message.contains(MARKER), "{message}");
-        assert_eq!(dump_all(&conn), before, "a failed update changes nothing");
+        assert_ne!(all, before, "the skip is stored");
+        let cached: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM parse_cache WHERE metadata_json || entries_json || \
+                 citations_json || chunks_json || facts_json LIKE '%' || ?1 || '%'",
+                [MARKER],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cached, 0);
     }
 
     // mutation: strip `\r` before hashing, the two hashes then match.

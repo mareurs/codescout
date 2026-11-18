@@ -19,6 +19,10 @@ pub enum Skip {
     Symlink,
     /// The key space excludes the path.
     OutsideKeySpace,
+    /// The working-tree file is on disk but the read door refused it (a directory at a tracked
+    /// `x.md` path, a file outside the repository, a deny-listed one). Only a working-tree read
+    /// makes it; a commit scan never does (E4b1-R11).
+    ReadRefused,
 }
 
 impl Skip {
@@ -28,6 +32,7 @@ impl Skip {
             Skip::NotUtf8 => "not_utf8",
             Skip::Symlink => "symlink",
             Skip::OutsideKeySpace => "outside_key_space",
+            Skip::ReadRefused => "read_refused",
         }
     }
 }
