@@ -11,7 +11,7 @@ source: session 2026-11-18
 status_since: 2026-11-18
 ---
 
-**Observed 2026-11-18:** `experiments` moved between my gate and my fast-forward in four of the five integrations of the day (the residuals wave, the inode sweep, the Windows fix, and one more merge during each of two of them). Each move needed `git merge experiments` into the branch and a decision about the gate.
+**Observed 2026-11-18:** `experiments` moved between my gate and my fast-forward in three of the four integrations of this stretch (the residuals wave, the inode sweep, the Windows fix); the residuals box found it unmoved. Each of the three needed two merges of `experiments` into the branch, and a decision about the gate each time.
 
 **Rule we used:** re-run the gate when the delta touches code. When `git diff --stat <gated commit> HEAD -- src scripts tests crates Cargo.toml Cargo.lock` is empty, the delta is docs and memory only and the gated result still holds; then `git merge-base --is-ancestor experiments <branch>` and `git merge --ff-only` straight away, so the race is not lost again.
 
