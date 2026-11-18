@@ -2728,7 +2728,7 @@ fn a_usage_error_keeps_its_exit_code_when_stderr_is_gone() {
 }
 
 // mutation: say that a sync starts, or that it is ready, with `eprintln!` (env.rs `sync_within`,
-// run.rs `perform`). Either one alone aborts the run, because the two lines come one after the other.
+// run.rs `perform`). Either one alone aborts the run: each line writes to the closed stderr.
 #[test]
 fn a_sync_completes_when_stderr_is_gone() {
     let fx = fixture();
@@ -2777,6 +2777,27 @@ fn status_exits_zero_when_stdout_is_gone() {
         let out = py(&fx, args).stdout(gone()).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr_of(&out));
     }
+}
+// mutation: drop every write error on stdout (`let _ =`), not only a reader that went away. A full
+// disk is not a reader that left: `status > file` must not report an empty file as a success.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_status_that_cannot_be_written_fails_with_70_and_says_so() {
+    let fx = fixture();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = py(&fx, &["status", "--json"])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("writing to stdout"),
+        "{}",
+        stderr_of(&out)
+    );
 }
 
 // mutation: print what `clean` removed, or that there was nothing, with `println!` (run.rs

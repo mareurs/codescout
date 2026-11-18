@@ -2,7 +2,7 @@
 //!
 //! `run.rs` parses the command line and runs the script; `env.rs` builds and checks the
 //! per-project environment, kept outside every checkout under `<state dir>/codescout/venvs/`;
-//! `out.rs` writes the runner's own lines and drops one that its stream cannot take;
+//! `out.rs` writes the runner's own lines and says what a stream that cannot take them costs;
 //! `signals.rs` sends the signals that reach the runner on to the child it waits for;
 //! `stamp_key.rs` holds the per-user key the
 //! environment's stamp is made with. `codescout.py` is the helper module the scripts import,

@@ -12,7 +12,7 @@ use std::process::{Command, ExitStatus};
 use anyhow::{anyhow, bail, Context, Result};
 
 use super::env::{self, Installer, PyEnv};
-use super::out::{eprintln_or_lose, print_or_lose, println_or_lose};
+use super::out::{eprintln_or_lose, stdout_line, stdout_text};
 use super::signals::{self, StoppedBySignal, Watch};
 use super::PyArgs;
 use crate::util::self_exe::self_exe;
@@ -119,9 +119,10 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         Request::Status { json } => {
             let report = env::status(&env, installer().ok().as_ref());
             if json {
-                println_or_lose(format_args!("{}", serde_json::to_string(&report)?));
+                stdout_line(format_args!("{}", serde_json::to_string(&report)?))
+                    .context("writing to stdout")?;
             } else {
-                print_or_lose(&render_status(&report));
+                stdout_text(&render_status(&report)).context("writing to stdout")?;
             }
             Ok(0)
         }
@@ -134,12 +135,14 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         Request::Clean => {
             match env::clean(&env)? {
                 env::Cleaned::Removed(path) => {
-                    println_or_lose(format_args!("removed {}", path.display()))
+                    stdout_line(format_args!("removed {}", path.display()))
+                        .context("writing to stdout")?
                 }
-                env::Cleaned::Nothing(path) => println_or_lose(format_args!(
+                env::Cleaned::Nothing(path) => stdout_line(format_args!(
                     "nothing to remove: {} does not exist",
                     path.display()
-                )),
+                ))
+                .context("writing to stdout")?,
             }
             Ok(0)
         }
