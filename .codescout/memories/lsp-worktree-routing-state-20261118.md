@@ -20,7 +20,7 @@ RESUME HERE. Everything below is on `experiments`, local, nothing pushed. Re-rea
 5. After the last rebase the gate was not run again (the added commit changes one memory file). Say so if asked about the state.
 
 ## Probes (tracked in `scripts/` since `e7dab67d0`, listed in `docs/PROBES.md`)
-`scripts/probe-ra-first-answer.py`, `scripts/probe-ra-first-query.py`, `scripts/probe-ra-rename.py` (cold rust-analyzer timings; `--help` states what each counts) and `scripts/probe-mcp-call.py` (drives `codescout start` over stdio, optional `FIRST_DELAY_S`). They need `POS_LINE` and `POS_COL`. Edited after the last live runs and not run live since (py_compile and `--help` only): run one on a quiet machine before trusting a new number. `tx_times.py` (tool-call timings from a transcript) is still only in the scratchpad of session `22ef6ed8`.
+`scripts/probe-ra-first-answer.py`, `scripts/probe-ra-first-query.py`, `scripts/probe-ra-rename.py` (cold rust-analyzer timings; `--help` states what each counts) and `scripts/probe-mcp-call.py` (drives `codescout start` over stdio, optional `FIRST_DELAY_S`). They need `POS_LINE` and `POS_COL`. Edited after the last live runs and not run live since (py_compile and `--help` only): run one on a quiet machine before trusting a new number. `scripts/probe-tool-call-times.py` (tool-call timings from a session transcript; it was `tx_times.py` in a scratchpad; checked once on a `sleep 50` call: 50.9 s; parallel calls not checked) is tracked and has a row in `docs/PROBES.md`.
 
 ## Traps met this session
 - After `/mcp` the server loses the explicit activation; with linked worktrees a write is refused until `workspace(action="activate", path=<main>)` or `workspace=<main>` on the call.
