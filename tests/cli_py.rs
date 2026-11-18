@@ -845,6 +845,77 @@ fn a_hangup_reaches_the_script_when_the_runner_leads_its_session() {
         "{stderr}"
     );
 }
+/// `cmd` (the runner) run as a child of `sh`, in the shell's process group: the shell, not the
+/// runner, leads the session that `on_a_terminal` makes.
+#[cfg(target_os = "linux")]
+fn under_a_shell(cmd: &Command) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "\"$0\" \"$@\"; :"])
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    if let Some(dir) = cmd.get_current_dir() {
+        shell.current_dir(dir);
+    }
+    for (name, value) in cmd.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    shell
+}
+
+// W2-1, the other half: when the session leader exits, the kernel sends SIGHUP to the
+// terminal's foreground process group, the runner and its script both. A runner that does not
+// lead its session must not send the script a second one.
+// mutation: send a kernel-sent SIGHUP on whether or not the runner leads its session.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_hangup_the_kernel_sends_the_group_reaches_the_script_once() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let count_file = fx.state.path().join("count");
+    // Each delivery writes one byte to the wakeup fd, even when Python runs its handler once for
+    // two deliveries.
+    let counting = format!(
+        "wake_r, wake_w = os.pipe()\nos.set_blocking(wake_w, False)\nsignal.set_wakeup_fd(wake_w)\n\
+         signal.signal(signal.SIGHUP, lambda *_: None)\n\
+         import threading\ndef report():\n    seen = os.read(wake_r, 64)\n    time.sleep(0.4)\n    \
+         os.set_blocking(wake_r, False)\n    try:\n        seen += os.read(wake_r, 64)\n    \
+         except BlockingIOError:\n        pass\n    \
+         open({count:?}, 'w').write(str(seen.count(bytes([signal.SIGHUP]))))\n    os._exit(0)\n\
+         threading.Thread(target=report, daemon=True).start()",
+        count = count_file.display().to_string()
+    );
+    write_script(&fx, "counting.py", &sleeper(&counting));
+    let pid_file = fx.state.path().join("script.pid");
+    let mut counts = Vec::new();
+    for _ in 0..6 {
+        let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(&count_file);
+        let runner = py(&fx, &["counting.py", pid_file.to_str().unwrap()]);
+        let (mut cmd, _master) = on_a_terminal(with_signals(under_a_shell(&runner), &[]));
+        let mut leader = cmd
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
+
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        wait_for_file(&count_file);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        counts.push(std::fs::read_to_string(&count_file).unwrap());
+        drop(script);
+    }
+    assert!(
+        counts.iter().all(|c| c == "1"),
+        "SIGHUPs the script saw: {counts:?}"
+    );
+}
 
 /// A fake `uv` that writes its pid to `pid_file` and sleeps: an installer step that runs long.
 fn sleeping_uv(pid_file: &std::path::Path) -> tempfile::TempDir {
