@@ -363,6 +363,45 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The major and minor version of the environment's interpreter, read from `<venv>/pyvenv.cfg`
+/// (`version = 3.12.1` from `python -m venv`, `version_info = 3.12.1` from uv). Reads one file
+/// and starts nothing. An error, with the remedy, when the file is missing or names no version.
+pub(crate) fn python_version(env: &PyEnv) -> Result<(u32, u32)> {
+    let cfg = env.venv.join("pyvenv.cfg");
+    let text = fs::read_to_string(&cfg).with_context(|| {
+        format!(
+            "reading {}, which names the environment's Python version; run `codescout py sync` \
+             to rebuild the environment",
+            cfg.display()
+        )
+    })?;
+    parse_venv_version(&text).with_context(|| {
+        format!(
+            "{} names no Python version (no `version` or `version_info` line); run \
+             `codescout py sync` to rebuild the environment",
+            cfg.display()
+        )
+    })
+}
+
+/// The `major.minor` of the first `version` or `version_info` line of a `pyvenv.cfg`.
+fn parse_venv_version(text: &str) -> Option<(u32, u32)> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if !matches!(key.trim(), "version" | "version_info") {
+            return None;
+        }
+        let mut parts = value.trim().split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor: String = parts
+            .next()?
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        Some((major, minor.parse().ok()?))
+    })
+}
+
 /// Whether the environment exists and was built by this user's setup from the current manifest
 /// and module: no part of the layout is a link, the container's directories are private, the
 /// stamp matches under the per-user key, and the interpreter and the helper module exist. Reads
@@ -1956,6 +1995,22 @@ mod tests {
         });
 
         assert!(format!("{err:#}").contains("was removed"), "{err:#}");
+    }
+
+    // m-5: the runner decides `-P` from the version the environment's `pyvenv.cfg` names.
+    // mutation: read only `version` (uv writes `version_info`); take the patch number as minor.
+    #[test]
+    fn the_python_version_is_read_from_either_installers_pyvenv_cfg() {
+        let venv = "home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.14.10\n";
+        let uv = "home = /usr/bin\nimplementation = CPython\nuv = 0.9.18\nversion_info = 3.10.2\n";
+        assert_eq!(parse_venv_version(venv), Some((3, 14)));
+        assert_eq!(parse_venv_version(uv), Some((3, 10)));
+        assert_eq!(
+            parse_venv_version("version_info = 3.13.0rc1\n"),
+            Some((3, 13))
+        );
+        assert_eq!(parse_venv_version("home = /usr/bin\n"), None);
+        assert_eq!(parse_venv_version("version = three\n"), None);
     }
 
     // A state directory that does not exist yet, under a linked parent (`~/.local` linked by a

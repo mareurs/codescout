@@ -1765,7 +1765,7 @@ fn a_relative_manifest_line_installs_nothing_from_the_checkout() {
 // --- module shadowing (I-1) --------------------------------------------------------------------
 
 /// Whether the machine's `python3` (the one the forced `pip` installer builds from) is 3.11 or
-/// later, the first version that reads `PYTHONSAFEPATH`.
+/// later, the first version that knows `-P`.
 #[cfg(unix)]
 fn python_reads_safe_path() -> bool {
     let out = Command::new("python3")
@@ -1796,14 +1796,14 @@ fn plant_shadows(dir: &std::path::Path, marker: &std::path::Path) {
 const SHADOW_PROBE: &str = "from codescout import doc\nimport json\n\
     print(type(doc).__name__, json.dumps([1]))\n";
 
-// mutation: drop `PYTHONSAFEPATH` from the script's environment.
+// mutation: drop `-P` from the command that starts the script.
 #[cfg(unix)]
 #[test]
 fn modules_in_the_working_directory_do_not_shadow_the_helper_or_the_standard_library() {
     if !python_reads_safe_path() {
         eprintln!(
             "SKIPPED modules_in_the_working_directory_do_not_shadow_...: python3 is older than \
-             3.11 and ignores PYTHONSAFEPATH; the runner does not protect it (see `--help`)"
+             3.11 and has no `-P`; the runner does not protect it (see `--help`)"
         );
         return;
     }
@@ -1823,7 +1823,7 @@ fn modules_beside_a_script_file_do_not_shadow_the_helper_or_the_standard_library
     if !python_reads_safe_path() {
         eprintln!(
             "SKIPPED modules_beside_a_script_file_do_not_shadow_...: python3 is older than 3.11 \
-             and ignores PYTHONSAFEPATH; the runner does not protect it (see `--help`)"
+             and has no `-P`; the runner does not protect it (see `--help`)"
         );
         return;
     }
@@ -1837,6 +1837,121 @@ fn modules_beside_a_script_file_do_not_shadow_the_helper_or_the_standard_library
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
     assert_eq!(stdout_of(&out), "_Doc [1]\n");
     assert!(!marker.exists(), "the planted json.py ran");
+}
+
+// m-5: the script's own interpreter runs with `-P`, a command-line option that its children do
+// not inherit; nothing puts `PYTHONSAFEPATH` in the script's environment.
+// mutation: set `PYTHONSAFEPATH=1` in the script's environment again.
+#[cfg(unix)]
+#[test]
+fn a_python_the_script_starts_does_not_inherit_a_safe_path_setting() {
+    let fx = fixture();
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env_remove("PYTHONSAFEPATH");
+    let out = output_with_stdin(
+        cmd,
+        "import subprocess\n\
+         subprocess.run(['python3', '-c', \
+         'import os; print(os.environ.get(\"PYTHONSAFEPATH\"))'], check=True)\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "None\n");
+}
+
+/// A `hooks/check.py` that imports its sibling `hooks/helper.py`, the shape of this repository's
+/// git hooks (`python3 scripts/<x>.py`, which rely on the script's directory being first on
+/// `sys.path`).
+#[cfg(unix)]
+fn plant_hook_shape(dir: &std::path::Path) -> std::path::PathBuf {
+    let hooks = dir.join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("helper.py"), "VALUE = 'sibling imported'\n").unwrap();
+    std::fs::write(
+        hooks.join("check.py"),
+        "from helper import VALUE\nprint(VALUE)\n",
+    )
+    .unwrap();
+    hooks.join("check.py")
+}
+
+// m-5: a Python the script starts on a file keeps that file's directory first on `sys.path`.
+// mutation: set `PYTHONSAFEPATH=1` in the script's environment again.
+#[cfg(unix)]
+#[test]
+fn a_python_the_script_starts_on_a_file_imports_that_files_sibling() {
+    let fx = fixture();
+    let check = plant_hook_shape(&fx.root);
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env_remove("PYTHONSAFEPATH");
+    let out = output_with_stdin(
+        cmd,
+        &format!(
+            "import subprocess\nsubprocess.run(['python3', {:?}], check=True)\n",
+            check.display().to_string()
+        ),
+    );
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "sibling imported\n");
+}
+
+// The live shape: a script that runs `git commit` in a repository whose pre-commit hook runs
+// `python3 hooks/check.py`, which imports its sibling. The hook fails, and so the commit, when the
+// hook's Python inherits a safe-path setting.
+// mutation: set `PYTHONSAFEPATH=1` in the script's environment again.
+#[cfg(unix)]
+#[test]
+fn a_script_can_commit_in_a_repository_whose_hook_imports_a_sibling_module() {
+    let fx = fixture();
+    let repo = tempfile::tempdir().unwrap();
+    git_in(repo.path(), &["init", "-q"]);
+    let check = plant_hook_shape(repo.path());
+    let hook = repo.path().join(".git/hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nexec python3 {:?}\n",
+            check.display().to_string()
+        ),
+    )
+    .unwrap();
+    set_mode(&hook, 0o755);
+    let config = tempfile::NamedTempFile::new().unwrap();
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env_remove("PYTHONSAFEPATH")
+        .env("GIT_CONFIG_GLOBAL", config.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let script = format!(
+        "import subprocess\n\
+         subprocess.run(['git', '-C', {repo:?}, '-c', 'user.name=t', '-c', \
+         'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', \
+         '--allow-empty', '-m', 'from a script'], check=True)\n\
+         print('committed')\n",
+        repo = repo.path().display().to_string()
+    );
+
+    let out = output_with_stdin(cmd, &script);
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "committed\n");
+    // git sends a hook's stdout to its own stderr.
+    assert!(
+        stderr_of(&out).contains("sibling imported"),
+        "the hook ran: {}",
+        stderr_of(&out)
+    );
+}
+
+// A `PYTHONSAFEPATH` the caller set is the caller's: it reaches the script as it was.
+// mutation: remove or overwrite the caller's `PYTHONSAFEPATH`.
+#[cfg(unix)]
+#[test]
+fn a_safe_path_setting_of_the_caller_reaches_the_script_unchanged() {
+    let fx = fixture();
+    let mut cmd = py(&fx, &["-"]);
+    cmd.env("PYTHONSAFEPATH", "caller-value");
+    let out = output_with_stdin(cmd, "import os\nprint(os.environ.get('PYTHONSAFEPATH'))\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "caller-value\n");
 }
 
 // The setup runs `python3 -m venv`, `python -m ensurepip` and `python -m pip`. Without `-I`, `-m`

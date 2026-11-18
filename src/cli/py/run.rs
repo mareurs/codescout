@@ -162,19 +162,24 @@ fn forced_installer(value: Option<OsString>) -> Result<Option<String>> {
 
 /// Starts the environment's interpreter on `script` (`-` reads the script from stdin) with the
 /// caller's stdin, stdout, stderr and working directory. Returns the script's exit code.
+///
+/// On Python 3.11 and later the interpreter gets `-P`, so it leaves the working directory (stdin)
+/// or the script's own directory off `sys.path`, and a `codescout.py` or `json.py` there shadows
+/// nothing. `-P` is a command-line option: the processes the script starts do not inherit it, so
+/// a `python3 scripts/hook.py` that a `git commit` runs still imports its sibling modules. The
+/// environment variable `PYTHONSAFEPATH` would be inherited, and the runner never sets it; a
+/// value the caller set passes through unchanged.
 fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
     let exe = self_exe().context("locating the codescout binary for the script")?;
     let python_path = python_path(&env.lib, std::env::var_os("PYTHONPATH"))?;
     let python = env.python();
     let status = Command::new(&python)
+        .args(safe_path_flag(env::python_version(env)?))
         .arg(script)
         .args(args)
         .env("CODESCOUT_BIN", exe)
         .env("CODESCOUT_PROJECT", &env.root)
         .env("PYTHONPATH", python_path)
-        // Python 3.11 and later then leave the working directory (stdin) or the script's own
-        // directory off `sys.path`, so a `codescout.py` or `json.py` there shadows nothing.
-        .env("PYTHONSAFEPATH", "1")
         .status()
         .with_context(|| {
             format!(
@@ -183,6 +188,15 @@ fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
             )
         })?;
     Ok(exit_code_of(status))
+}
+
+/// The first Python that knows `-P`. An older one would refuse the option, so it runs without it
+/// and a module beside the script shadows the helper there, as `--help` says.
+const SAFE_PATH_FLOOR: (u32, u32) = (3, 11);
+
+/// `-P` for an interpreter of `version` that knows it; nothing for an older one.
+fn safe_path_flag(version: (u32, u32)) -> Option<&'static str> {
+    (version >= SAFE_PATH_FLOOR).then_some("-P")
 }
 
 /// `PYTHONPATH` for the script: the helper directory, then the caller's own value.
@@ -374,6 +388,17 @@ mod tests {
         let lib = PathBuf::from(format!("a{bad}b"));
         let err = python_path(&lib, None).unwrap_err().to_string();
         assert!(err.contains("PYTHONPATH"), "{err}");
+    }
+
+    // m-5: `-P` from 3.11 on; an older interpreter runs without it (it would refuse the option).
+    // mutation: pass `-P` to every version; move the floor.
+    #[test]
+    fn only_python_3_11_and_later_get_the_safe_path_option() {
+        assert_eq!(safe_path_flag((3, 10)), None);
+        assert_eq!(safe_path_flag((3, 11)), Some("-P"));
+        assert_eq!(safe_path_flag((3, 14)), Some("-P"));
+        assert_eq!(safe_path_flag((4, 0)), Some("-P"));
+        assert_eq!(safe_path_flag((2, 7)), None);
     }
 
     #[test]
