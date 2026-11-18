@@ -1,0 +1,782 @@
+//! Seeding (E4b1-R10): a new linked worktree copies the main checkout's derived index before its
+//! first refresh, so that the refresh costs what differs between the two checkouts (a root
+//! rewrite, a tree diff, a history extension) and not a cold build.
+//!
+//! The main checkout's index belongs to another checkout, and maybe to a live server: it is
+//! opened read-only only (never with `schema::open`, which would empty an older-schema index, and
+//! never read-write, whose close checkpoints that checkout's WAL and deletes it). The copy is
+//! taken in one read transaction by the online backup API, into a fresh temporary file beside the
+//! target that is then hard-linked to the target, so a seed never replaces an index that another
+//! opener created meanwhile. The caller passes the catalog path of a checkout (`catalog_of`), so
+//! this file names no catalog path of its own (the tripwire
+//! `only_the_reader_and_the_cutover_use_the_checkouts_catalog_path`).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{bail, Context};
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, OpenFlags};
+
+use super::guard::{refuse_unsafe_catalog_path, CATALOG_NAMES};
+use super::schema::{self, BUSY_TIMEOUT_MS, SCHEMA_VERSION};
+
+/// What [`seed_from_main`] did. Every outcome but `Seeded` leaves the target as it was, and the
+/// refresh then builds as without a seed.
+#[derive(Debug, PartialEq, Eq)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names are the plan's (E4b1-R10): `Seeded::Seeded` reads as the outcome"
+)]
+pub(super) enum Seeded {
+    /// The main checkout's index was copied to this worktree's index path.
+    Seeded,
+    /// This repository is not a linked worktree: it is a main checkout, or a clone.
+    NotLinked,
+    /// This worktree already has an index or one of its side files (a stale `-wal` or `-shm`
+    /// beside a deleted index would be replayed onto a seed).
+    TargetExists,
+    /// There is no main working tree (a bare repository's worktree) or no index in it.
+    NoSource,
+    /// The main checkout's index cannot serve as a seed, and why.
+    SourceUnusable(&'static str),
+    /// The copy failed; the text is the cause. The temporary file is removed.
+    Failed(String),
+}
+
+/// Seed the index of the linked worktree at `root` (canonical; `repo` is its repository) from the
+/// main working tree's index; `catalog_of` gives the index path of a checkout root. Seeds only
+/// when `repo` is a linked worktree, none of the index's names ([`CATALOG_NAMES`]) exists under
+/// `root`, and the main working tree holds a regular-file index at this build's
+/// [`SCHEMA_VERSION`] that passes that checkout's own guard. Synchronous; it takes no lock.
+pub(super) fn seed_from_main(
+    repo: &git2::Repository,
+    root: &Path,
+    catalog_of: fn(&Path) -> PathBuf,
+) -> Seeded {
+    seed_from_main_with(repo, root, catalog_of, &|| {})
+}
+
+/// [`seed_from_main`] with a test seam: `between_copy_and_link` runs once the temporary copy is
+/// complete and synced, before it is linked at the target (E4b1-R17).
+pub(super) fn seed_from_main_with(
+    repo: &git2::Repository,
+    root: &Path,
+    catalog_of: fn(&Path) -> PathBuf,
+    between_copy_and_link: &dyn Fn(),
+) -> Seeded {
+    if !repo.is_worktree() {
+        return Seeded::NotLinked;
+    }
+    for name in CATALOG_NAMES {
+        match std::fs::symlink_metadata(root.join(name)) {
+            Ok(_) => return Seeded::TargetExists,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Seeded::Failed(format!("{name} cannot be inspected: {}", e.kind())),
+        }
+    }
+    let main = match main_working_tree(repo) {
+        Ok(Some(main)) => main,
+        Ok(None) => return Seeded::NoSource,
+        Err(e) => return Seeded::Failed(format!("{e:#}")),
+    };
+    if main.root == root {
+        return Seeded::NotLinked;
+    }
+    let source = catalog_of(&main.root);
+    match std::fs::symlink_metadata(&source) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Seeded::SourceUnusable("the main checkout's index is a link")
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Seeded::SourceUnusable("the main checkout's index is not a regular file")
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Seeded::NoSource,
+        Err(e) => {
+            return Seeded::Failed(format!(
+                "the main checkout's index cannot be inspected: {}",
+                e.kind()
+            ))
+        }
+    }
+    // The main checkout's own guard: SQLite opens the side files by name (the `-shm` read-write
+    // even from a read-only connection), so a link at one of them is refused here as there.
+    if refuse_unsafe_catalog_path(&main.repo, &main.root).is_err() {
+        return Seeded::SourceUnusable("the main checkout's index fails its checkout guard");
+    }
+    let target = catalog_of(root);
+    match copy_and_link(&source, &target, between_copy_and_link) {
+        Ok(seeded) => seeded,
+        Err(e) => Seeded::Failed(format!("{e:#}")),
+    }
+}
+
+/// The main working tree of a linked worktree: its repository and its canonical root.
+struct MainTree {
+    repo: git2::Repository,
+    root: PathBuf,
+}
+
+/// The main working tree of the worktree `repo`: the repository at `repo`'s common directory,
+/// when that has a working tree and the same canonical common directory. `None` when there is
+/// none (a bare repository has no working tree).
+fn main_working_tree(repo: &git2::Repository) -> anyhow::Result<Option<MainTree>> {
+    let common = repo.commondir();
+    let main = match git2::Repository::open(common) {
+        Ok(main) => main,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(e) => return Err(e).context("opening the main checkout's repository"),
+    };
+    let Some(workdir) = main.workdir() else {
+        return Ok(None);
+    };
+    let same_common = match (
+        std::fs::canonicalize(main.commondir()),
+        std::fs::canonicalize(common),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same_common {
+        return Ok(None);
+    }
+    let Ok(root) = std::fs::canonicalize(workdir) else {
+        return Ok(None);
+    };
+    Ok(Some(MainTree { repo: main, root }))
+}
+
+/// Copy `source` to a fresh temporary file beside `target`, then link it at `target`.
+///
+/// The source is opened read-only, its `user_version` checked, and copied page by page by one
+/// `sqlite3_backup_step(-1)`, which reads it in one read transaction: a transaction another
+/// connection has open and not committed is not in the copy, even where its pages already spilled
+/// into the WAL. The copy is opened once with `schema::open` (which refuses anything that is not
+/// a derived index and folds the copy's WAL into the file on close), synced, and hard-linked to
+/// `target`: the link fails when `target` exists, so a seed never replaces an index. The
+/// temporary name is removed on every path, its side files with it.
+fn copy_and_link(
+    source: &Path,
+    target: &Path,
+    between_copy_and_link: &dyn Fn(),
+) -> anyhow::Result<Seeded> {
+    let src = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .context("opening the main checkout's index read-only")?;
+    src.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS as u64))?;
+    let version: i64 = src
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .context("reading the main checkout's index version")?;
+    if version != SCHEMA_VERSION {
+        return Ok(Seeded::SourceUnusable(
+            "the main checkout's index is at another schema version",
+        ));
+    }
+    let dir = target
+        .parent()
+        .context("the index path has no parent directory")?;
+    std::fs::create_dir_all(dir).context("creating the worktree's .codescout directory")?;
+    let temporary = Temporary::create(target)?;
+    {
+        let mut dst = Connection::open_with_flags(
+            &temporary.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .context("opening the temporary copy")?;
+        let backup = Backup::new(&src, &mut dst).context("starting the copy")?;
+        match backup
+            .step(-1)
+            .context("copying the main checkout's index")?
+        {
+            StepResult::Done => {}
+            other => bail!("the copy did not finish in one step: {other:?}"),
+        }
+    }
+    drop(src);
+    drop(schema::open(&temporary.path).context("the copy is not a derived index")?);
+    temporary
+        .file
+        .sync_all()
+        .context("syncing the temporary copy")?;
+    between_copy_and_link();
+    match std::fs::hard_link(&temporary.path, target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(Seeded::TargetExists),
+        Err(e) => return Err(e).context("linking the copy at the index path"),
+    }
+    drop(temporary);
+    // The new name and the removed one are directory entries: sync them where that is possible.
+    if let Ok(dir) = std::fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    Ok(Seeded::Seeded)
+}
+
+/// A temporary copy `<target>.seed-<pid>-<nanos>`, created new (never an existing file), and
+/// removed with its SQLite side files when dropped. `file` is the handle the create returned: its
+/// `sync_all` syncs whatever SQLite wrote to the same file.
+struct Temporary {
+    path: PathBuf,
+    file: std::fs::File,
+}
+
+impl Temporary {
+    fn create(target: &Path) -> anyhow::Result<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let mut name = target
+            .file_name()
+            .context("the index path has no file name")?
+            .to_owned();
+        name.push(format!(".seed-{}-{nanos}", std::process::id()));
+        let path = target.with_file_name(name);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .context("creating the temporary copy")?;
+        Ok(Self { path, file })
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let mut name = self.path.as_os_str().to_owned();
+            name.push(suffix);
+            let _ = std::fs::remove_file(PathBuf::from(name));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use rusqlite::{Connection, OpenFlags};
+
+    use super::*;
+    use crate::librarian::derived::build::{BuildInput, HistoryWork, RefreshWork};
+    use crate::librarian::derived::reader::{open_fresh, open_fresh_with, Refresh};
+    use crate::librarian::derived::scan::open_commit;
+    use crate::librarian::derived::schema::{derived_catalog_in, dump_all, open_in_memory};
+    use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
+    use crate::librarian::derived::worktree::update_with_working_tree;
+
+    const FILES: [(&str, &str); 2] = [
+        ("docs/a.md", "---\ntitle: First title\n---\n# A\n"),
+        ("docs/b.md", "# B\n\nSee [a](a.md).\n"),
+    ];
+
+    type Dump = BTreeMap<String, Vec<Vec<String>>>;
+
+    /// The oracle: one `update_with_working_tree` at `HEAD` of `root` into an empty index.
+    fn fresh_dump(root: &Path) -> Dump {
+        let repo = git2::Repository::open(root).unwrap();
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input = BuildInput::from_commit(&repo, &commit, root).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        update_with_working_tree(&mut conn, &input).unwrap();
+        dump_all(&conn)
+    }
+
+    fn seed(root: &Path) -> Seeded {
+        let repo = git2::Repository::open(root).unwrap();
+        seed_from_main(&repo, root, derived_catalog_in)
+    }
+
+    /// `open_fresh` of `root` succeeds and leaves an index dump-equal to a fresh one; what it did.
+    fn opens_equal(root: &Path) -> Refresh {
+        let fresh = open_fresh(root).unwrap();
+        assert_eq!(dump_all(&fresh.conn), fresh_dump(root));
+        fresh.refresh
+    }
+
+    /// The names in `root/.codescout` that a seed's temporary file would have.
+    fn seed_temporaries(root: &Path) -> Vec<String> {
+        match std::fs::read_dir(root.join(".codescout")) {
+            Ok(dir) => dir
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("derived.db.seed-"))
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    fn side(path: &Path, suffix: &str) -> PathBuf {
+        let mut s = path.as_os_str().to_owned();
+        s.push(suffix);
+        PathBuf::from(s)
+    }
+
+    fn exists(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
+    }
+
+    /// A second linked worktree of `main` at `<main>/.worktrees/<name>` on a new branch from `at`.
+    fn add_worktree(main: &Path, name: &str, at: &str) -> PathBuf {
+        let wt = main.join(".worktrees").join(name);
+        git(
+            main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                name,
+                wt.to_str().unwrap(),
+                at,
+            ],
+        );
+        std::fs::canonicalize(&wt).unwrap()
+    }
+
+    fn commit_all(root: &Path, message: &str) {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    // mutation: never seed from `open_fresh`, or seed and then rebuild in full.
+    #[test]
+    fn a_new_linked_worktree_is_seeded_and_refreshes_proportionally() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        assert_eq!(
+            opens_equal(&main),
+            Refresh::Updated {
+                history: HistoryWork::Walked,
+                work: RefreshWork::Full(crate::librarian::derived::build::FullReason::NoCheckout),
+            }
+        );
+        // Through `open_fresh`: the first open of the worktree refreshes a seed.
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 0 },
+            }
+        );
+        assert_eq!(opens_equal(&wt), Refresh::Current);
+        assert!(seed_temporaries(&wt).is_empty());
+
+        // Directly: a second worktree at `HEAD` is seeded, and its first open refreshes the seed.
+        let second = add_worktree(&main, "second", "HEAD");
+        assert_eq!(seed(&second), Seeded::Seeded);
+        assert!(seed_temporaries(&second).is_empty());
+        let fresh = open_fresh(&second).unwrap();
+        assert_eq!(
+            fresh.refresh,
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 0 },
+            }
+        );
+        assert_eq!(dump_all(&fresh.conn), fresh_dump(&second));
+        let root: String = fresh
+            .conn
+            .query_row("SELECT root FROM checkout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(root, second.to_string_lossy());
+    }
+
+    // mutation: seed only a worktree at the main checkout's commit, or skip the tree diff.
+    #[test]
+    fn a_worktree_behind_the_seed_refreshes_equal() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        std::fs::write(
+            main.join("docs/a.md"),
+            "---\ntitle: Second title\n---\n# A\n",
+        )
+        .unwrap();
+        std::fs::write(main.join("docs/c.md"), "# C\n\nSee [b](b.md).\n").unwrap();
+        commit_all(&main, "second");
+        drop(open_fresh_with(&main, false).unwrap());
+        assert_eq!(
+            git(&wt, &["rev-parse", "HEAD"]),
+            git(&main, &["rev-parse", "HEAD~1"]),
+            "precondition: the worktree is one commit behind the main checkout"
+        );
+        assert_eq!(seed(&wt), Seeded::Seeded);
+        let refresh = opens_equal(&wt);
+        assert!(
+            matches!(
+                refresh,
+                Refresh::Updated {
+                    work: RefreshWork::Incremental { .. },
+                    ..
+                }
+            ),
+            "{refresh:?}"
+        );
+        assert_eq!(opens_equal(&wt), Refresh::Current);
+    }
+
+    // mutation: open the source read-write or with `schema::open`; seed the main checkout itself;
+    // follow a link at the source; seed over an existing index.
+    #[test]
+    fn no_seed_when_the_source_cannot_serve() {
+        // The main checkout itself.
+        let (_tmp, main, _wt, _) = linked_worktree(&FILES);
+        assert_eq!(seed(&main), Seeded::NotLinked);
+        assert!(!exists(&derived_catalog_in(&main)));
+        opens_equal(&main);
+
+        // No index in the main checkout: nothing is created there either.
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        assert_eq!(seed(&wt), Seeded::NoSource);
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            assert!(
+                !exists(&side(&derived_catalog_in(&main), suffix)),
+                "{suffix}"
+            );
+        }
+        assert!(!exists(&derived_catalog_in(&wt)));
+        opens_equal(&wt);
+
+        // A source at an older schema version, with committed frames in its `-wal`: refused, and
+        // neither file changes (a read-write close would checkpoint the WAL and delete it).
+        let (tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        let src = derived_catalog_in(&main);
+        let wal = side(&src, "-wal");
+        let stash = tmp.path().join("stash");
+        std::fs::create_dir(&stash).unwrap();
+        {
+            let writer = Connection::open(&src).unwrap();
+            writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            writer.pragma_update(None, "user_version", 2).unwrap();
+            std::fs::copy(&src, stash.join("db")).unwrap();
+            std::fs::copy(&wal, stash.join("wal")).unwrap();
+        }
+        std::fs::copy(stash.join("db"), &src).unwrap();
+        std::fs::copy(stash.join("wal"), &wal).unwrap();
+        let _ = std::fs::remove_file(side(&src, "-shm"));
+        let before = (std::fs::read(&src).unwrap(), std::fs::read(&wal).unwrap());
+        assert!(!before.1.is_empty(), "precondition: the WAL holds frames");
+        assert_eq!(
+            seed(&wt),
+            Seeded::SourceUnusable("the main checkout's index is at another schema version")
+        );
+        assert_eq!(
+            (std::fs::read(&src).unwrap(), std::fs::read(&wal).unwrap()),
+            before,
+            "the source changed"
+        );
+        let version: i64 = Connection::open_with_flags(&src, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 2, "precondition: the source reads as version 2");
+        assert!(!exists(&derived_catalog_in(&wt)));
+        assert!(seed_temporaries(&wt).is_empty());
+        opens_equal(&wt);
+
+        // A source that is a link to a real index.
+        #[cfg(unix)]
+        {
+            let (tmp, main, wt, _) = linked_worktree(&FILES);
+            drop(open_fresh(&main).unwrap());
+            let src = derived_catalog_in(&main);
+            let real = tmp.path().join("real.db");
+            std::fs::rename(&src, &real).unwrap();
+            std::os::unix::fs::symlink(&real, &src).unwrap();
+            assert_eq!(
+                seed(&wt),
+                Seeded::SourceUnusable("the main checkout's index is a link")
+            );
+            assert!(!exists(&derived_catalog_in(&wt)));
+            opens_equal(&wt);
+        }
+
+        // A link at a side file of the source: SQLite would open the `-shm` through it, read-write
+        // even from a read-only connection, so the main checkout's own guard refuses it.
+        #[cfg(unix)]
+        {
+            let (tmp, main, wt, _) = linked_worktree(&FILES);
+            drop(open_fresh(&main).unwrap());
+            let shm = side(&derived_catalog_in(&main), "-shm");
+            let _ = std::fs::remove_file(&shm);
+            let elsewhere = tmp.path().join("elsewhere-shm");
+            std::fs::write(&elsewhere, b"").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &shm).unwrap();
+            assert_eq!(
+                seed(&wt),
+                Seeded::SourceUnusable("the main checkout's index fails its checkout guard")
+            );
+            assert_eq!(std::fs::read(&elsewhere).unwrap(), b"");
+            assert!(!exists(&derived_catalog_in(&wt)));
+            opens_equal(&wt);
+        }
+
+        // An existing index in the worktree.
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        drop(open_fresh_with(&wt, false).unwrap());
+        let target = derived_catalog_in(&wt);
+        let before = std::fs::read(&target).unwrap();
+        assert_eq!(seed(&wt), Seeded::TargetExists);
+        assert_eq!(std::fs::read(&target).unwrap(), before);
+        assert_eq!(opens_equal(&wt), Refresh::Current);
+
+        // A worktree of a bare repository: there is no main working tree.
+        let (tmp, origin) = opted_in(&FILES);
+        let parent = std::fs::canonicalize(tmp.path()).unwrap();
+        let bare = parent.join("bare.git");
+        git(
+            &parent,
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                origin.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        );
+        git(&bare, &["config", "core.autocrlf", "false"]);
+        git(&bare, &["config", "core.excludesFile", "/dev/null"]);
+        let wt = parent.join("bare-wt");
+        git(
+            &bare,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feat",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        drop(open_fresh(&origin).unwrap());
+        assert_eq!(seed(&wt), Seeded::NoSource);
+        assert!(!exists(&derived_catalog_in(&wt)));
+        opens_equal(&wt);
+    }
+
+    // mutation: check only `derived.db`, not its side files, before seeding.
+    #[test]
+    fn no_seed_over_a_stale_wal() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        let target = derived_catalog_in(&wt);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(side(&target, "-wal"), b"stale wal").unwrap();
+        std::fs::write(side(&target, "-shm"), b"stale shm").unwrap();
+        assert_eq!(seed(&wt), Seeded::TargetExists);
+        assert!(!exists(&target));
+        assert_eq!(std::fs::read(side(&target, "-wal")).unwrap(), b"stale wal");
+        assert_eq!(std::fs::read(side(&target, "-shm")).unwrap(), b"stale shm");
+        assert!(seed_temporaries(&wt).is_empty());
+        opens_equal(&wt);
+    }
+
+    // mutation: rename the copy onto the target instead of linking it.
+    #[test]
+    fn seeding_never_replaces_an_index_that_appeared_meanwhile() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        let target = derived_catalog_in(&wt);
+        let repo = git2::Repository::open(&wt).unwrap();
+        let appear = || std::fs::write(&target, b"another opener's index").unwrap();
+        assert_eq!(
+            seed_from_main_with(&repo, &wt, derived_catalog_in, &appear),
+            Seeded::TargetExists
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"another opener's index");
+        assert!(seed_temporaries(&wt).is_empty());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!exists(&side(&target, suffix)), "{suffix}");
+        }
+    }
+
+    // mutation: copy the source's file instead of reading it through SQLite.
+    #[test]
+    fn a_seed_taken_during_an_open_write_transaction_is_consistent() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        let src = derived_catalog_in(&main);
+        let writer = Connection::open(&src).unwrap();
+        // A committed change that stays in the WAL (no checkpoint until the writer closes): the
+        // copy must hold it. `root` is outside the dump, and the refresh rewrites it.
+        writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        writer
+            .execute("UPDATE checkout SET root = '/committed/in/the/wal'", [])
+            .unwrap();
+        let committed = dump_all(&writer);
+        // A one-page cache spills the uncommitted pages into the WAL before the commit.
+        writer.pragma_update(None, "cache_size", 1).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        writer.execute("DELETE FROM document", []).unwrap();
+        let filler = "u".repeat(4000);
+        for _ in 0..200 {
+            writer
+                .execute(
+                    "INSERT INTO problem (kind, rel_paths) VALUES ('uncommitted', ?1)",
+                    [&filler],
+                )
+                .unwrap();
+        }
+        let wal_len = std::fs::metadata(side(&src, "-wal")).unwrap().len();
+        assert!(
+            wal_len > 200 * 4000,
+            "precondition: the uncommitted transaction spilled into the WAL ({wal_len} bytes)"
+        );
+        assert_eq!(seed(&wt), Seeded::Seeded);
+        writer.execute_batch("ROLLBACK").unwrap();
+        drop(writer);
+        {
+            let copy = Connection::open_with_flags(
+                derived_catalog_in(&wt),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            assert_eq!(dump_all(&copy), committed);
+            let root: String = copy
+                .query_row("SELECT root FROM checkout", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(root, "/committed/in/the/wal");
+        }
+        assert_eq!(
+            opens_equal(&wt),
+            Refresh::Updated {
+                history: HistoryWork::Reused,
+                work: RefreshWork::Incremental { reread: 0 },
+            }
+        );
+    }
+
+    /// The copy of the seed on a real repository (Task 6 step 1): `VACUUM INTO` from a read-only
+    /// connection against the online backup API. By hand, in a release build:
+    /// `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib measure_seed_copy --
+    /// --ignored --nocapture`. The clone must carry the committed ignore line
+    /// `/.codescout/derived.db*`; the test builds its index when it has none, adds a linked
+    /// worktree beside the clone (`<clone>/../seed-measure-wt-<nanos>`) to time the seed and the
+    /// refresh after it, and refuses a path that holds this crate.
+    #[test]
+    #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
+    fn measure_seed_copy() {
+        let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
+            println!("CODESCOUT_MEASURE_REPO is not set: nothing measured");
+            return;
+        };
+        let root = std::fs::canonicalize(&path).unwrap();
+        let this_crate = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+        if this_crate.starts_with(&root) {
+            println!("CODESCOUT_MEASURE_REPO holds this crate: refusing to write into it");
+            return;
+        }
+        let start = Instant::now();
+        let fresh = open_fresh(&root).unwrap();
+        println!("open_fresh: {:?} {:?}", start.elapsed(), fresh.refresh);
+        drop(fresh);
+        let src = derived_catalog_in(&root);
+        println!(
+            "index size: {} bytes",
+            std::fs::metadata(&src).unwrap().len()
+        );
+        let out = root.join(".codescout");
+        let open_ro = || {
+            let c = Connection::open_with_flags(
+                &src,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .unwrap();
+            c.busy_timeout(Duration::from_secs(5)).unwrap();
+            c
+        };
+        for round in 0..3 {
+            let dst = out.join(format!("derived.db.vacuum-{round}"));
+            let _ = std::fs::remove_file(&dst);
+            let start = Instant::now();
+            let c = open_ro();
+            c.execute("VACUUM INTO ?1", [dst.to_str().unwrap()])
+                .unwrap();
+            drop(c);
+            std::fs::File::open(&dst).unwrap().sync_all().unwrap();
+            println!(
+                "VACUUM INTO round {round}: {:?} ({} bytes)",
+                start.elapsed(),
+                std::fs::metadata(&dst).unwrap().len()
+            );
+            std::fs::remove_file(&dst).unwrap();
+
+            let dst = out.join(format!("derived.db.backup-{round}"));
+            let _ = std::fs::remove_file(&dst);
+            let start = Instant::now();
+            let c = open_ro();
+            let mut d = Connection::open(&dst).unwrap();
+            {
+                let b = rusqlite::backup::Backup::new(&c, &mut d).unwrap();
+                assert_eq!(b.step(-1).unwrap(), rusqlite::backup::StepResult::Done);
+            }
+            drop(d);
+            drop(c);
+            std::fs::File::open(&dst).unwrap().sync_all().unwrap();
+            println!(
+                "backup round {round}: {:?} ({} bytes)",
+                start.elapsed(),
+                std::fs::metadata(&dst).unwrap().len()
+            );
+            std::fs::remove_file(&dst).unwrap();
+        }
+
+        // The production path: a new linked worktree of the clone, seeded, then refreshed.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let wt = root
+            .parent()
+            .unwrap()
+            .join(format!("seed-measure-wt-{nanos}"));
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                &format!("seed-measure-{nanos}"),
+                wt.to_str().unwrap(),
+            ],
+        );
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        let repo = git2::Repository::open(&wt).unwrap();
+        let start = Instant::now();
+        let seeded = seed_from_main(&repo, &wt, derived_catalog_in);
+        println!("seed_from_main: {:?} {seeded:?}", start.elapsed());
+        let start = Instant::now();
+        let fresh = open_fresh(&wt).unwrap();
+        println!(
+            "first open_fresh of the seeded worktree: {:?} {:?}",
+            start.elapsed(),
+            fresh.refresh
+        );
+        drop(fresh);
+        let start = Instant::now();
+        let fresh = open_fresh(&wt).unwrap();
+        println!(
+            "second open_fresh of the worktree: {:?} {:?}",
+            start.elapsed(),
+            fresh.refresh
+        );
+    }
+}

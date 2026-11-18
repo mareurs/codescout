@@ -14,6 +14,7 @@ pub mod reader;
 mod refresh;
 pub mod scan;
 pub mod schema;
+mod seed;
 pub mod worktree;
 
 #[cfg(test)]

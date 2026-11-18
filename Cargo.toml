@@ -80,7 +80,7 @@ git2 = { version = "0.20", default-features = false, features = ["vendored-libgi
 
 # Database — SQLite with bundled libsqlite3 (used by call_edges cache +
 # migrate-memories legacy reader).
-rusqlite = { version = "0.39", features = ["bundled"] }
+rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 sqlite-vec = "0.1"
 
 # Retrieval stack client (Qdrant gRPC). Default features drop:

@@ -1078,6 +1078,19 @@ mod tests {
             "the exclusive create of a new artifact's file (write side, create_new; no content is \
              read)",
         ),
+        (
+            "derived/seed.rs",
+            "std::fs::OpenOptions::new()",
+            1,
+            "the exclusive create of a seed's temporary copy beside the derived index (write side, \
+             create_new; SQLite writes the copy, no content is read)",
+        ),
+        (
+            "derived/seed.rs",
+            "std::fs::File::open(dir)",
+            1,
+            "an fsync of the worktree's .codescout directory after the seed is linked; no content",
+        ),
     ];
 
     /// Production code of a Rust source: every `#[cfg(test)]` item blanked, and every string,

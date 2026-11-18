@@ -19,7 +19,7 @@ pub fn derived_catalog_in(checkout_root: &Path) -> std::path::PathBuf {
 }
 
 /// Milliseconds a connection waits on a lock held by another process.
-const BUSY_TIMEOUT_MS: i64 = 5000;
+pub(super) const BUSY_TIMEOUT_MS: i64 = 5000;
 
 /// Every table of schema version 3. All rows are deterministic: no default is a clock or a random
 /// value. Every table except `checkout` (one row by the writer's convention), `history_meta` (at
