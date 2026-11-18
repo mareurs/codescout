@@ -58,7 +58,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 ///
 /// A node is a document (its old id, and its `key` when it has one); an edge's `src` and `dst` are
 /// old ids and its `rel` is the stored one (`cites` for an unlabelled citation), which `rels`
-/// filters. `unresolved` totals the citations that did not resolve in the documents whose edges the
+/// filters; the same (src, dst, rel) is listed once, however often the document cites it. `unresolved` totals the citations that did not resolve in the documents whose edges the
 /// walk read, so a document at the frontier (a node whose edges were not followed) adds nothing.
 /// With `include_events` each visited document adds its event sections as nodes and their
 /// `parent`, `resolves`, `mutates` and `triggered_by` edges.
@@ -74,6 +74,7 @@ fn derived_graph(
     let mut order: Vec<String> = vec![subject.to_owned()];
     let mut queue: VecDeque<(String, usize)> = VecDeque::from([(subject.to_owned(), 0)]);
     let mut edges: Vec<Value> = Vec::new();
+    let mut listed: HashSet<(String, String, String)> = HashSet::new();
     let mut unresolved = 0usize;
 
     while let Some((current, current_depth)) = queue.pop_front() {
@@ -86,11 +87,15 @@ fn derived_graph(
             if rels.is_some_and(|rels| !rels.contains(&edge.rel)) {
                 continue;
             }
-            edges.push(json!({
-                "src": ids.id_for(&edge.src_rel_path),
-                "dst": ids.id_for(&edge.dst_rel_path),
-                "rel": edge.rel,
-            }));
+            let (src, dst) = (
+                ids.id_for(&edge.src_rel_path),
+                ids.id_for(&edge.dst_rel_path),
+            );
+            // One edge per (src, dst, rel), as the old link table keyed it: a document that cites a
+            // target five times has one edge to it, not five.
+            if listed.insert((src.clone(), dst.clone(), edge.rel.clone())) {
+                edges.push(json!({"src": src, "dst": dst, "rel": edge.rel}));
+            }
             if visited.insert(edge.dst_rel_path.clone()) {
                 order.push(edge.dst_rel_path.clone());
                 queue.push_back((edge.dst_rel_path, current_depth + 1));
@@ -751,8 +756,9 @@ mod derived_tests {
         );
         assert_eq!(
             edge_triples(&v).len(),
-            3,
-            "the three resolved citations are the edges: {v}"
+            2,
+            "the three resolved citations are two edges: `[[target]]` and `[[target:F-1]]` give the \
+             same (src, dst, rel), and `**Depends on:**` is another rel: {v}"
         );
 
         // The count covers the documents whose edges the walk read: at depth 1 from `front` (one
@@ -772,6 +778,39 @@ mod derived_tests {
         let clean = graphed(&ctx, json!({"id": "target", "depth": 1})).await;
         assert_eq!(clean["unresolved"], 0, "{clean}");
         let _ = root;
+    }
+    // mutation: no dedupe, or dedupe on (src, dst) alone (the second rel of a pair is lost), or on
+    // dst alone (the second source of a target is lost).
+    #[tokio::test]
+    async fn graph_lists_an_edge_once_per_src_dst_rel() {
+        let files = [
+            (
+                "docs/a.md",
+                doc(
+                    "A",
+                    "See [[b]] and [[b]] and [[b]].\n\n**Depends on:** [[b]]\n\nAlso [[c]] and [[b]].",
+                    &[],
+                ),
+            ),
+            ("docs/b.md", doc("B", "Also [[c]] twice, [[c]].", &[])),
+            ("docs/c.md", doc("C", "Fin.", &[])),
+        ];
+        let (_tmp, root, ctx) = checkout(&files_of(&files));
+        let id = |name: &str| id_at(&root, &format!("docs/{name}.md"));
+
+        let v = graphed(&ctx, json!({"id": "a", "depth": 2})).await;
+
+        assert_eq!(
+            edge_triples(&v),
+            [
+                triple(&id("a"), &id("b"), "cites"),
+                triple(&id("a"), &id("b"), "depends_on"),
+                triple(&id("a"), &id("c"), "cites"),
+                triple(&id("b"), &id("c"), "cites"),
+            ],
+            "the first occurrence of each (src, dst, rel), in citation order: {v}"
+        );
+        assert_eq!(node_ids(&v, "artifact"), [id("a"), id("b"), id("c")]);
     }
 
     // mutation: check the depth after the subject is resolved (the refusal then names the
