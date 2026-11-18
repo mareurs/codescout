@@ -30,8 +30,12 @@ MAX_CANDIDATES = 3
 REFUSAL = "NOT DONE — "
 
 # A path that belongs to someone's machine: a home or temp directory, or a Windows drive path.
+# Neither branch starts right after a word character, a dot or a hyphen: that keeps the `s:/` of
+# `https://` and the `/home/x` of `https://example.com/home/x` (a URL path) out, while
+# `file:///home/x` and `(/home/x)` still match.
+_END = r"""[^\s"'`<>)\]},;]*"""
 FOREIGN_PATH = re.compile(
-    r"""(?:/(?:home|Users|tmp)/[^\s"'`<>)\]},;]*|[A-Za-z]:[\\/][^\s"'`<>)\]},;]*)"""
+    r"(?<![\w.\-])(?:/(?:home|Users|tmp)/" + _END + r"|[A-Za-z]:[\\/]" + _END + r")"
 )
 STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "into", "when", "but", "not",
@@ -48,10 +52,9 @@ def refuse(reason):
 
 
 def read_input():
-    raw = sys.stdin.read()
     try:
-        data = json.loads(raw)
-    except ValueError:
+        data = json.loads(sys.stdin.read())
+    except (ValueError, OSError):
         raise refuse("the input on stdin is not JSON; send one JSON object")
     if not isinstance(data, dict):
         raise refuse("the input must be one JSON object")

@@ -56,9 +56,9 @@ One entry per finding. The entry kind says what it is:
 
 ## Rules
 
-- Duplicate search: `codescout box albert-feedback file` searches the open bugs and the frictions and lists up to three candidates; if the finding exists, file it as `known` and cite the file.
+- Duplicate search: `codescout box albert-feedback file` searches the open bugs and the frictions, files the entry, and lists up to three candidates; if a candidate is the same finding, update the new entry to `known` and cite the file.
 - Severity: `high` is data loss, a wrong result shown as right, or work blocked. `med` costs two or more calls, or a retry. `low` is cosmetic or recovers in one call.
-- Scrub: `codescout box albert-feedback file` swaps the checkout root for `<project>` and refuses any other absolute path; you still leave out client or third-party names, secrets and private-project content.
+- Scrub: `codescout box albert-feedback file` swaps the checkout root for `<project>` and refuses a path under `/home/`, `/Users/` or `/tmp/` and a Windows drive path; you still leave out other absolute paths, such as `/usr/` or `~/`, and client or third-party names, secrets and private-project content.
 - Raw transcripts and logs stay with the sender and are not filed here.
 - Write in English. One finding per entry.
 

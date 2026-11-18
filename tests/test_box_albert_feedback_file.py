@@ -39,6 +39,7 @@ class FakeCodescout(types.ModuleType):
         self.bug_rows = []
         self.friction_rows = []
         self.create_result = {"key": "2026-11-18-a-finding", "id": "x", "abs_path": "/x"}
+        self.fail_on = None
         fake = self
 
         class Doc:
@@ -47,6 +48,8 @@ class FakeCodescout(types.ModuleType):
                 if "semantic" in filters or "query" in filters:
                     raise AssertionError("the verb must not ask for a semantic search")
                 text = json.dumps(filters)
+                if fake.fail_on and fake.fail_on in text:
+                    raise FakeCodescout.CodescoutError("find failed")
                 if filters.get("kind") == "bug":
                     rows = fake.bug_rows
                 elif "frictions" in text:
@@ -300,3 +303,65 @@ def test_a_failed_call_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
     assert code == 2
     assert out.splitlines()[0].startswith(REFUSAL)
     assert "the door said no" in out
+def test_a_https_link_is_not_a_windows_drive_path(world, monkeypatch, capsys):
+    link = "see https://github.com/foo/bar/issues/1 and http://localhost:8080/x"
+    fields = {"severity": "low", "surface": "docs at https://example.com/a", "build": "b"}
+    code, out = run(world, monkeypatch, capsys, good(title="Docs https://example.com/t", fields=fields, body=link))
+    assert code == 0, out
+    assert world.creates[0]["body"] == link
+    assert world.creates[0]["title"] == "Docs https://example.com/t"
+
+
+def test_a_home_path_inside_a_url_is_a_url_path_but_a_file_url_is_local(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good(body="see https://example.com/home/x/y"))
+    assert code == 0, out
+    code, out = run(world, monkeypatch, capsys, good(body="open file:///home/someone/x.txt"))
+    assert code == 2
+    assert "/home/someone/x.txt" in out
+    assert "s://" not in out
+
+
+def test_a_windows_drive_path_with_forward_slashes_is_refused_and_named(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good(body="at C:/Users/x/p and D:\\data"))
+    assert code == 2
+    assert "C:/Users/x/p" in out
+    assert "D:\\data" in out
+
+
+def test_a_failed_duplicate_search_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
+    world.fail_on = "albert-feedback"
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "find failed" in out
+    assert world.creates == []
+
+
+@pytest.mark.parametrize("failing", ["bug", "frictions"])
+def test_a_failed_candidate_search_is_a_refusal_not_a_traceback(world, monkeypatch, capsys, failing):
+    world.fail_on = failing
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "find failed" in out
+
+
+def test_an_unreadable_stdin_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
+    class Broken:
+        def read(self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(sys, "stdin", Broken())
+    code = world.verb.main()
+    out = capsys.readouterr().out
+    assert code == 2
+    assert out.startswith(REFUSAL)
+
+
+def test_index_and_statistics_rows_among_the_frictions_are_ignored(world, monkeypatch, capsys):
+    world.friction_rows = [
+        row("Edit tool drops the final newline", path="docs/trackers/frictions/index.md", rid="i"),
+        row("Edit tool drops the final newline", path="docs/trackers/frictions/statistics.md", rid="s"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
