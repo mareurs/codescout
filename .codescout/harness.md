@@ -1,0 +1,32 @@
+# The harness of this repository
+
+The harness is everything under `.codescout/` that makes a session in this repository work: the memories, the verbs, the system prompt and the key space. `codescout box` prints the state of the checkout. `codescout box <key>` opens one box, a collection with its readme, hot view and verbs. This file is the index of the root box: it says what lives where, and it lists no entries and no verbs (`codescout box` lists the verbs it finds).
+
+## What is committed, what is regenerable
+
+Committed:
+
+- `memories/`: the codescout memories of this repository. `projects/`: the memories of the example projects.
+- `scripts/`: the verbs, `scripts/<key>/<verb>.py` for the box `<key>`, `scripts/<verb>.py` for the root.
+- `py/requirements.txt`: the manifest of the Python environment. It is committed when it exists; this repository has none today.
+- `key-space.toml`, `librarian.toml`, `repo.toml`, `requirements.toml`: the configuration.
+- `system-prompt.md`: the project text added to the server prompt.
+- `audit/`, `measurements/`: recorded evidence.
+
+Regenerable, and not committed: the databases (`*.db`), the logs and the locks, which `.gitignore` names, and `state/<key>/`, the state of the verbs, which holds its own `.gitignore`. The Python environment is outside the checkout, in `<state dir>/codescout/venvs/<project key>/`; `codescout py status` shows it.
+
+## Add a verb
+
+1. Write `.codescout/scripts/<key>/<verb>.py`. The first line of its module docstring is the description that `codescout box <key>` prints.
+2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this.
+3. Add its test under `tests/`, as `tests/test_box_<key>_<verb>.py`.
+4. Run it with `codescout box <key> <verb> [args...]`. The arguments reach the verb as they are.
+
+## Commit, check
+
+- A collection readme with `commit: new-entries` makes `codescout box <key> <verb>` commit the entries a verb created. `git config codescout.boxCommit false` vetoes it in a checkout.
+- `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. `check` is not a verb. Exit 0 means nothing found, 1 findings, 2 not shown or not done.
+
+## Safety
+
+A verb runs with the user's full rights. Whoever clones a repository and runs `codescout box <key> <verb>` runs that repository's code, and the permission prompt of the harness and code review are the only gates. A permission rule that allows every `codescout box` call allows every script in the repository.

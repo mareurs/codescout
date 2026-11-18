@@ -2695,11 +2695,17 @@ mod tests {
     /// conditions in README § *Caps follow the harness*, and it is recorded here so it is not
     /// mistaken for the ratchet: the ratchet resumes from 5,900, and a trim should lower it.
     ///
+    /// **Raised 5,900 → 6,000 on 2026-11-18, for a harness reason.** The "Boxes" section teaches
+    /// `codescout box`, a command surface no trigger reaches before a session works in a box, so
+    /// the rule must stay resident (README § *Caps follow the harness*, condition 1). The same
+    /// commit trims 136 bytes elsewhere and the file measures 5,969 bytes, so the slack is 31. The
+    /// ratchet resumes from 6,000, and a trim should lower it.
+    ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 5_900;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 6_000;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement

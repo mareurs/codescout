@@ -21,7 +21,7 @@
 - `check` is a reserved verb name. A file `check.py` is the box's own check, run after the lifecycle findings.
 - No command of this plan pushes. No command passes `--no-verify`.
 - The gate stays offline.
-- `CLAUDE.md` stays within `CLAUDE_MD_BYTE_BUDGET` (5,900 bytes; the file is 5,895 bytes on 2026-11-17).
+- `CLAUDE.md` stays within `CLAUDE_MD_BYTE_BUDGET` (6,000 bytes, raised from 5,900 on 2026-11-18 for the "Boxes" section; the file is 5,969 bytes after Task 8).
 - `SCHEMA_KEYS` becomes 12 keys. `TABLE_COLUMNS` and the eight pinned check names do not change.
 
 ## Review Focus
