@@ -24,6 +24,8 @@ when: now
 3. Its freed characters are measured with `tool_surface_report_lengths` on an edited schema, not only computed.
 4. After the change, a second `codescout box residuals measure-usage` shows no growth of failed calls for that action. If it grows, the action returns.
 
+**Amendment to rule item 1 (same day, from the addendum of the experiment):** count sessions, not calls. Six sessions made 71.8% of the `doc` calls, so a share of calls is a share of those six. The rule item becomes: at most 2 sessions called the action in the window. On the data of the window: graft, state_at, rekey_prefix and gather (0 sessions), event_list, augment, list_stale, link and graph (1), and update_entry (2) pass. `event_create` (4 sessions, 2 outside the top six) and `delete` (4, 3) do not pass without a judgement. Set A below is unchanged by this: its nine actions all had at most 1 session. Set B holds only if `event_create` is judged by hand.
+
 **The answers and what each costs:**
 
 - **A. Free about 2400 characters (the nine actions with at most 3 calls):** small risk, because the actions are almost unused here. The gain is 18 times today's headroom. It does not make room for a large new parameter. Reversible: the actions come back by one revert.

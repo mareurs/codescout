@@ -65,6 +65,24 @@ Rows do not add up when two actions share a parameter: `entry` and `entry_collec
 - No removal was run. The unit is checked against the test; the effect of an edited schema on the test is not.
 - The schema came from the release binary built on 2026-11-18 10:13, not from a build of `43b818729`. The two agree to the character (see the unit check), so no schema change is hidden between them.
 
+**Addendum, same day: sessions per action.** Read-only query on `tool_calls` of `.codescout/usage.db`, window from 2026-11-04 18:54:03. The database has grown since the measurement entry, so `doc` shows 6142 calls from 132 sessions. Six sessions made 4409 of those calls (71.8%), so a count of calls follows those six sessions. Sessions that called each action, for all sessions and then without the six most active:
+
+| action | sessions | without the top six |
+|---|---:|---:|
+| get | 100 | 94 |
+| find | 81 | 75 |
+| update | 71 | 65 |
+| create | 49 | 43 |
+| append_entry | 29 | 23 |
+| move | 23 | 21 |
+| delete | 4 | 3 |
+| event_create | 4 | 2 |
+| update_entry | 2 | 1 |
+| event_list, augment, list_stale, link, graph | 1 each | 1, 0, 0, 0, 0 |
+| graft, state_at, rekey_prefix, gather | 0 | 0 |
+
+`delete` is the row where calls mislead: 258 calls came from 4 sessions, and the 3 sessions outside the top six made 7 calls. The `read` calls are 8 calls from 3 sessions. The top six are a proxy for the builder sessions, not a list of them: [[2026-11-18-measure-the-project-2-baseline-without-the-builder-sessions]] plans the measure that removes the builders properly. The numbers in the first table of this entry (calls) stay as measured.
+
 **Script** (stdin: none; args: the schema file and a JSON map of calls per action; it reads the handler sources and prints the two tables):
 
 ```python
