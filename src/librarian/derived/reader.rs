@@ -867,8 +867,6 @@ mod tests {
     #[test]
     #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
     fn measure_refresh_timings() {
-        use crate::librarian::derived::seed::seed_from_main;
-
         let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
             println!("CODESCOUT_MEASURE_REPO is not set: nothing measured");
             return;
@@ -880,7 +878,8 @@ mod tests {
             return;
         }
         // Process CPU time (user + system) in ms, from `/proc/self/stat` (Linux; None elsewhere):
-        // a cpu time well above the wall time shows the history walk ran on several threads.
+        // a cpu time well above the wall time shows the history walk ran on several threads. The
+        // stat fields are clock ticks, taken as 100 a second (`sysconf(_SC_CLK_TCK)`, 100 on Linux).
         let cpu_ms = || -> Option<u64> {
             let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
             let after_comm = stat.rsplit_once(')')?.1;
@@ -892,7 +891,8 @@ mod tests {
         let timed = |label: &str,
                      at: &Path,
                      limit: Option<Duration>,
-                     open: &dyn Fn(&Path) -> anyhow::Result<Fresh>| {
+                     open: &dyn Fn(&Path) -> anyhow::Result<Fresh>|
+         -> Refresh {
             let cpu_before = cpu_ms();
             let start = std::time::Instant::now();
             let fresh = open(at).unwrap();
@@ -907,6 +907,33 @@ mod tests {
             println!(
                 "{label}: {elapsed:?} (cpu {cpu:?} ms) {:?} ({verdict})",
                 fresh.refresh
+            );
+            fresh.refresh
+        };
+        // What a case's label says it did: a seeded or proportional case must not have fallen back
+        // to a full build (which would still print "under 8s"), a no-seed case must have built.
+        let expect_incremental = |label: &str, refresh: &Refresh| {
+            assert!(
+                matches!(
+                    refresh,
+                    Refresh::Updated {
+                        work: RefreshWork::Incremental { .. },
+                        ..
+                    }
+                ),
+                "{label}: expected an incremental refresh, got {refresh:?}"
+            );
+        };
+        let expect_full = |label: &str, refresh: &Refresh| {
+            assert!(
+                matches!(
+                    refresh,
+                    Refresh::Updated {
+                        work: RefreshWork::Full(_),
+                        ..
+                    }
+                ),
+                "{label}: expected a full build, got {refresh:?}"
             );
         };
         let tracked = git(&root, &["ls-files", "--", "*.md"]);
@@ -944,11 +971,12 @@ mod tests {
             std::fs::canonicalize(&dir).unwrap()
         };
         // The seed copy alone: what `open_fresh` does first in a linked worktree with no index.
-        let seed_alone = |label: &str, wt: &Path| {
+        let seed_alone = |label: &str, wt: &Path| -> Seeded {
             let repo = git2::Repository::open(wt).unwrap();
             let start = std::time::Instant::now();
             let seeded = seed_from_main(&repo, wt, derived_catalog_in);
             println!("{label}: seed copy {:?} {seeded:?}", start.elapsed());
+            seeded
         };
         let plain: &dyn Fn(&Path) -> anyhow::Result<Fresh> = &|p| open_fresh(p);
         let unseeded: &dyn Fn(&Path) -> anyhow::Result<Fresh> = &|p| open_fresh_with(p, false);
@@ -998,44 +1026,40 @@ mod tests {
         // (e) a linked worktree at HEAD: the seed copy timed alone, then the refresh after it; and
         // a second one through `open_fresh` alone (seed and refresh together), reported only.
         let at_head = add_worktree("e-head", "HEAD");
-        seed_alone("(e) linked worktree at HEAD", &at_head);
-        timed(
-            "(e) refresh after the seed",
-            &at_head,
-            Some(Duration::from_millis(300)),
-            plain,
+        assert_eq!(
+            seed_alone("(e) linked worktree at HEAD", &at_head),
+            Seeded::Seeded
         );
+        let label = "(e) refresh after the seed";
+        let refresh = timed(label, &at_head, Some(Duration::from_millis(300)), plain);
+        expect_incremental(label, &refresh);
         let at_head_whole = add_worktree("e-whole", "HEAD");
-        timed(
-            "(e') seed and refresh in one open_fresh",
-            &at_head_whole,
-            None,
-            plain,
-        );
+        let label = "(e') seed and refresh in one open_fresh";
+        let refresh = timed(label, &at_head_whole, None, plain);
+        expect_incremental(label, &refresh);
 
         // (f) a linked worktree at HEAD~1 with no seed; (g) one at HEAD~1 seeded (the seed's history
         // is at a descendant).
         let at_parent = add_worktree("f-parent", "HEAD~1");
-        timed(
-            "(f) linked worktree at HEAD~1, no seed",
-            &at_parent,
-            Some(Duration::from_secs(8)),
-            unseeded,
-        );
+        let label = "(f) linked worktree at HEAD~1, no seed";
+        let refresh = timed(label, &at_parent, Some(Duration::from_secs(8)), unseeded);
+        expect_full(label, &refresh);
         let at_parent_seeded = add_worktree("g-parent", "HEAD~1");
-        seed_alone("(g) linked worktree at HEAD~1", &at_parent_seeded);
-        timed(
-            "(g) refresh after the seed",
+        assert_eq!(
+            seed_alone("(g) linked worktree at HEAD~1", &at_parent_seeded),
+            Seeded::Seeded
+        );
+        let label = "(g) refresh after the seed";
+        let refresh = timed(
+            label,
             &at_parent_seeded,
             Some(Duration::from_secs(8)),
             plain,
         );
+        expect_incremental(label, &refresh);
         let at_parent_whole = add_worktree("g-whole", "HEAD~1");
-        timed(
-            "(g') seed and refresh in one open_fresh",
-            &at_parent_whole,
-            None,
-            plain,
-        );
+        let label = "(g') seed and refresh in one open_fresh";
+        let refresh = timed(label, &at_parent_whole, None, plain);
+        expect_incremental(label, &refresh);
     }
 }
