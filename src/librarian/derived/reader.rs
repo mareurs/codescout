@@ -853,15 +853,22 @@ mod tests {
         assert_eq!(a.created_at_ms, Some(T0 * 1000));
     }
 
-    /// The timings of the four refresh paths on a real repository (E4a Task 7). By hand, in a
-    /// release build: `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib
-    /// measure_refresh_timings -- --ignored --nocapture`. The clone must be a fresh scratch clone
-    /// (no `.codescout/derived.db` yet, so the first open builds) and must carry the committed
-    /// ignore line `/.codescout/derived.db*`. The test writes into it (one commit and one edit of
-    /// an existing `.md` file) and refuses a path that holds this crate.
+    /// The timings of the refresh paths on a real repository (E4a Task 7, E4b-1 Task 8; the
+    /// thresholds are E4b1-R12): (a) the cold build, (b) a current index, (c) one new commit, (d)
+    /// one working-tree edit, (e) a linked worktree at `HEAD` seeded from the clone's index (the
+    /// seed copy timed alone, then the refresh after it), (f) a linked worktree at `HEAD~1` with
+    /// no seed, (g) one at `HEAD~1` seeded. By hand, in a release build:
+    /// `CODESCOUT_MEASURE_REPO=<scratch clone> cargo test --release --lib measure_refresh_timings
+    /// -- --ignored --nocapture`. The clone must be a fresh scratch clone (no
+    /// `.codescout/derived.db` yet, so the first open builds) and must carry the committed ignore
+    /// line `/.codescout/derived.db*`. The test writes into it (one commit and one edit of an
+    /// existing `.md` file), adds linked worktrees beside it (`<clone>-wt-<name>`, which the caller
+    /// removes with the clone), and refuses a path that holds this crate.
     #[test]
     #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
     fn measure_refresh_timings() {
+        use crate::librarian::derived::seed::seed_from_main;
+
         let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
             println!("CODESCOUT_MEASURE_REPO is not set: nothing measured");
             return;
@@ -872,17 +879,35 @@ mod tests {
             println!("CODESCOUT_MEASURE_REPO holds this crate: refusing to write into it");
             return;
         }
-        let timed = |label: &str, limit: Option<Duration>| {
+        // Process CPU time (user + system) in ms, from `/proc/self/stat` (Linux; None elsewhere):
+        // a cpu time well above the wall time shows the history walk ran on several threads.
+        let cpu_ms = || -> Option<u64> {
+            let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+            let after_comm = stat.rsplit_once(')')?.1;
+            let mut fields = after_comm.split_whitespace();
+            let utime: u64 = fields.nth(11)?.parse().ok()?;
+            let stime: u64 = fields.next()?.parse().ok()?;
+            Some((utime + stime) * 10)
+        };
+        let timed = |label: &str,
+                     at: &Path,
+                     limit: Option<Duration>,
+                     open: &dyn Fn(&Path) -> anyhow::Result<Fresh>| {
+            let cpu_before = cpu_ms();
             let start = std::time::Instant::now();
-            let fresh = open_fresh(&root).unwrap();
+            let fresh = open(at).unwrap();
             let elapsed = start.elapsed();
-            assert_eq!(fresh.root, root, "open_fresh read another root");
+            let cpu = cpu_before.zip(cpu_ms()).map(|(a, b)| b.saturating_sub(a));
+            assert_eq!(fresh.root, at, "open_fresh read another root");
             let verdict = match limit {
                 None => "reported only".to_owned(),
                 Some(limit) if elapsed < limit => format!("under {limit:?}"),
                 Some(limit) => format!("MISSED {limit:?}"),
             };
-            println!("{label}: {elapsed:?} {:?} ({verdict})", fresh.refresh);
+            println!(
+                "{label}: {elapsed:?} (cpu {cpu:?} ms) {:?} ({verdict})",
+                fresh.refresh
+            );
         };
         let tracked = git(&root, &["ls-files", "--", "*.md"]);
         let doc = tracked
@@ -899,12 +924,48 @@ mod tests {
                 .unwrap();
             writeln!(f, "{line}").unwrap();
         };
+        // A linked worktree of the clone at `rev`, in a sibling directory of the clone (so the
+        // clone's own scan never sees it), detached.
+        let add_worktree = |name: &str, rev: &str| -> PathBuf {
+            let mut dir = root.as_os_str().to_owned();
+            dir.push(format!("-wt-{name}"));
+            let dir = PathBuf::from(dir);
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--detach",
+                    dir.to_str().unwrap(),
+                    rev,
+                ],
+            );
+            std::fs::canonicalize(&dir).unwrap()
+        };
+        // The seed copy alone: what `open_fresh` does first in a linked worktree with no index.
+        let seed_alone = |label: &str, wt: &Path| {
+            let repo = git2::Repository::open(wt).unwrap();
+            let start = std::time::Instant::now();
+            let seeded = seed_from_main(&repo, wt, derived_catalog_in);
+            println!("{label}: seed copy {:?} {seeded:?}", start.elapsed());
+        };
+        let plain: &dyn Fn(&Path) -> anyhow::Result<Fresh> = &|p| open_fresh(p);
+        let unseeded: &dyn Fn(&Path) -> anyhow::Result<Fresh> = &|p| open_fresh_with(p, false);
         println!("repository: {} (edited file: {doc})", root.display());
 
-        timed("(a) first open_fresh (builds)", None);
+        // Thresholds: E4b1-R12.
+        timed(
+            "(a) first open_fresh (builds)",
+            &root,
+            Some(Duration::from_secs(8)),
+            plain,
+        );
         timed(
             "(b) second open_fresh (current)",
+            &root,
             Some(Duration::from_millis(100)),
+            plain,
         );
         append("<!-- measured: committed edit -->");
         git(
@@ -920,11 +981,61 @@ mod tests {
                 "m",
             ],
         );
-        timed("(c) after one new commit", Some(Duration::from_secs(2)));
+        timed(
+            "(c) after one new commit",
+            &root,
+            Some(Duration::from_millis(300)),
+            plain,
+        );
         append("<!-- measured: uncommitted edit -->");
         timed(
             "(d) after one working-tree edit",
-            Some(Duration::from_secs(2)),
+            &root,
+            Some(Duration::from_millis(300)),
+            plain,
+        );
+
+        // (e) a linked worktree at HEAD: the seed copy timed alone, then the refresh after it; and
+        // a second one through `open_fresh` alone (seed and refresh together), reported only.
+        let at_head = add_worktree("e-head", "HEAD");
+        seed_alone("(e) linked worktree at HEAD", &at_head);
+        timed(
+            "(e) refresh after the seed",
+            &at_head,
+            Some(Duration::from_millis(300)),
+            plain,
+        );
+        let at_head_whole = add_worktree("e-whole", "HEAD");
+        timed(
+            "(e') seed and refresh in one open_fresh",
+            &at_head_whole,
+            None,
+            plain,
+        );
+
+        // (f) a linked worktree at HEAD~1 with no seed; (g) one at HEAD~1 seeded (the seed's history
+        // is at a descendant).
+        let at_parent = add_worktree("f-parent", "HEAD~1");
+        timed(
+            "(f) linked worktree at HEAD~1, no seed",
+            &at_parent,
+            Some(Duration::from_secs(8)),
+            unseeded,
+        );
+        let at_parent_seeded = add_worktree("g-parent", "HEAD~1");
+        seed_alone("(g) linked worktree at HEAD~1", &at_parent_seeded);
+        timed(
+            "(g) refresh after the seed",
+            &at_parent_seeded,
+            Some(Duration::from_secs(8)),
+            plain,
+        );
+        let at_parent_whole = add_worktree("g-whole", "HEAD~1");
+        timed(
+            "(g') seed and refresh in one open_fresh",
+            &at_parent_whole,
+            None,
+            plain,
         );
     }
 }
