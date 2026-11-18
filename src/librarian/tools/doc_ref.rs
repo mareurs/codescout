@@ -6,8 +6,9 @@
 //! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
 //! repository of the session's current project, from the old catalog's rows
 //! (`cite_text::document_id_of`), for every action and every context but one: when the call reads
-//! the checkout's derived index ([`derived_checkout`](super::derived_checkout) is `Some`), `get`'s
-//! `id` is left as given and `get` resolves it itself (E4a-R14).
+//! the checkout's derived index ([`derived_checkout`](super::derived_checkout) is `Some`), the
+//! derived-read actions' `id` ([`DERIVED_READ_ACTIONS`]) is left as given and the action resolves
+//! it itself (E4a-R14, E4b2-R3).
 //!
 //! [`resolve_for_read`] resolves a key field over a checkout's derived index instead, and
 //! [`old_id_for`] gives the id by which the old catalog's facts about a derived document are read
@@ -31,6 +32,11 @@ use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// The actions that read the checkout's derived index when the call does (E4a-R14, E4b2-R3): their
+/// `id` is left as given by [`resolve_doc_refs`] and resolved over the index by the action
+/// (`get` in `get_derived::subject`, the others through `derived_read::with_subject`).
+const DERIVED_READ_ACTIONS: [&str; 4] = ["get", "event_list", "graph", "state_at"];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -64,7 +70,8 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// "cite refused:". `args` is changed only when every field resolves.
 ///
 /// When the call reads the checkout's derived index ([`derived_checkout`](super::derived_checkout)
-/// is `Some`), `get`'s `id` is left as given: `get` resolves it over the index (E4a-R14).
+/// is `Some`), the `id` of a derived-read action ([`DERIVED_READ_ACTIONS`]) is left as given: the
+/// action resolves it over the index (E4a-R14, E4b2-R3).
 ///
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
@@ -85,8 +92,12 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         if text.is_empty() {
             continue;
         }
-        // E4a-R14: with the derived read active, `get` resolves its own `id` (`get::call`).
-        if action == "get" && field == "id" && super::derived_checkout(ctx)?.is_some() {
+        // E4a-R14, E4b2-R3: with the derived read active, a derived-read action resolves its own
+        // `id` (`get::call`; the others through `derived_read::with_subject`).
+        if field == "id"
+            && DERIVED_READ_ACTIONS.contains(&action.as_str())
+            && super::derived_checkout(ctx)?.is_some()
+        {
             continue;
         }
         resolved.push((field, resolve_one(ctx, field, text)?));
@@ -1727,6 +1738,68 @@ mod tests {
             resolved(&not_opted_in, json!({"action": "get", "id": "conventions"})).unwrap()["id"],
             "id-conv"
         );
+    }
+    /// E4b2-R3: every derived-read action (`DERIVED_READ_ACTIONS`) takes its `id` as given when the
+    /// call reads the derived index, and resolves it over the index through `with_subject`: a key of
+    /// a document the old catalog has no row for resolves there. The same calls with no derived
+    /// checkout are refused by the old resolver, and an action that is not a derived read
+    /// (`update`) is refused in either context, so the exemption names exactly the four.
+    #[tokio::test]
+    async fn a_key_of_a_document_the_old_catalog_lacks_is_answered_on_the_derived_path_for_event_list_graph_and_state_at(
+    ) {
+        use crate::librarian::tools::derived_read::{with_subject, Read};
+
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let derived = ctx_at(&root, &[], true);
+        let old = ctx_at(&root, &[], false);
+        assert!(
+            derived_checkout(&derived).unwrap().is_some()
+                && derived_checkout(&old).unwrap().is_none(),
+            "precondition: one context reads the derived index, the other does not"
+        );
+
+        assert_eq!(
+            DERIVED_READ_ACTIONS,
+            ["get", "event_list", "graph", "state_at"]
+        );
+        for action in DERIVED_READ_ACTIONS {
+            for text in ["plan", " [[plan]]"] {
+                let out = resolved(&derived, json!({"action": action, "id": text})).unwrap();
+                assert_eq!(out["id"], text, "{action}: the key is left as given");
+
+                let msg = refusal(&old, json!({"action": action, "id": text}));
+                assert!(
+                    msg.contains("no catalogued document"),
+                    "{action} {text:?}: the old resolver refuses a key it has no row for: {msg}"
+                );
+            }
+            // A missing `id` is left for the verb's own error.
+            let out = resolved(&derived, json!({"action": action})).unwrap();
+            assert!(out.get("id").is_none(), "{action}");
+        }
+        assert!(
+            refusal(&derived, json!({"action": "update", "id": "plan"}))
+                .contains("no catalogued document"),
+            "update is not a derived read: its key still resolves in the old catalog"
+        );
+
+        // What the exemption lets through resolves over the index.
+        for text in ["plan", "[[plan]]"] {
+            let got = with_subject(&derived, text, |_, _, _| Ok(()))
+                .await
+                .unwrap();
+            let Read::Derived { target, .. } = got else {
+                panic!("{text:?} reads the index: {got:?}");
+            };
+            assert_eq!(
+                (
+                    target.rel_path.as_str(),
+                    target.old_id.as_str(),
+                    target.hex_input
+                ),
+                ("docs/plan.md", id_at(&root, "docs/plan.md").as_str(), false)
+            );
+        }
     }
 
     #[test]

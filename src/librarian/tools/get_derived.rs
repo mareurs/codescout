@@ -129,17 +129,48 @@ pub(super) async fn read_fresh<T: Send + 'static>(
     read: impl FnOnce(Fresh) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let git_root = project.git_root.clone();
-    tokio::task::spawn_blocking(move || read(open_fresh(&git_root)?))
-        .await
-        .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
-        .map_err(|e| {
-            if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
-                e
-            } else {
-                tracing::warn!("reading the derived index of this checkout failed: {e:#}");
-                LibrarianRecoverableError::new(format!(
-                    "the derived index of this checkout could not be read: {e}"
-                ))
-            }
-        })
+    tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        count_open(&git_root);
+        read(open_fresh(&git_root)?)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("reading the derived index of this checkout failed: {e}"))?
+    .map_err(refuse_unless_recoverable)
+}
+
+/// A refusal is passed on; any other error becomes a recoverable refusal that carries its
+/// outermost message only (an inner git message can name an absolute path), its full chain logged
+/// at `warn` ([`read_fresh`]).
+pub(super) fn refuse_unless_recoverable(e: anyhow::Error) -> anyhow::Error {
+    if e.downcast_ref::<LibrarianRecoverableError>().is_some() {
+        e
+    } else {
+        tracing::warn!("reading the derived index of this checkout failed: {e:#}");
+        LibrarianRecoverableError::new(format!(
+            "the derived index of this checkout could not be read: {e}"
+        ))
+    }
+}
+
+/// How often [`read_fresh`] opened the index of each git root, in this process. Keyed by root, not
+/// one counter: tests run in parallel in one process, each in its own temp checkout, and the open
+/// runs on a blocking thread, so a thread-local would not see it.
+#[cfg(test)]
+static OPENS: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+fn count_open(git_root: &std::path::Path) {
+    *OPENS
+        .lock()
+        .unwrap()
+        .entry(git_root.to_path_buf())
+        .or_default() += 1;
+}
+
+/// How often [`read_fresh`] has opened the index of `git_root` (a test reads the difference).
+#[cfg(test)]
+pub(super) fn opens_of(git_root: &std::path::Path) -> usize {
+    OPENS.lock().unwrap().get(git_root).copied().unwrap_or(0)
 }

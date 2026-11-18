@@ -724,6 +724,9 @@ pub(crate) mod get_table;
 // Not a registered `Tool`: the subject of `get` over the checkout's derived index, called from
 // `get::call`.
 pub(crate) mod get_derived;
+// Not a registered `Tool`: the subject of a derived read that takes a document key (`event_list`,
+// `graph`, `state_at`), called from those tools.
+pub(super) mod derived_read;
 // Not a registered `Tool`: the page of a structured `find` at scope `project` over the checkout's
 // derived index, called from `find::call`.
 pub(crate) mod find_derived;
