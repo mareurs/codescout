@@ -118,6 +118,7 @@ Use `grep` and `symbols` on the path; `symbols(path)` serves a worktree file fro
 ## Resume
 
 1. Decide the leftovers named under Fix (the hint text, probe slots, `audit_doc_refs`, `failed_start`).
+2. The cost of the per-worktree server (first call 23 s, 5 GB, a `cargo check` into a fresh `target/`) is bug `47e51f455165c4ed`.
 
 ## References
 

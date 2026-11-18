@@ -10,8 +10,8 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 241
-entry_high_water_W: 160
+entry_high_water_F: 245
+entry_high_water_W: 162
 ---
 
 # Session Log — Bug-Fix Work Stream
@@ -305,6 +305,10 @@ entry_high_water_W: 160
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
 | F-216 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **Running was mistaken for MCP initialization** — the CLI discovery probe became the immutable owner; sampled timing could hide the startup defect. |
 | F-215 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **A copied function-prefix selector counted a helper as an executable test** — real four-versus-three calibration before spending; one applied mutant killed. |
+| F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `47e51f455165c4ed`. |
+| F-244 | 2026-11-18 | low | measurement | open | **Told the operator no route reached a Claude peer; `peer-sessions.sh` lists a `SendMessage` socket route** that I did not try. |
+| F-243 | 2026-11-18 | low | self-friction | fixed-verified | **Two edits written from a partial read of the function** — one dropped three lines, one borrowed a value the function had already moved; the diff and the compiler caught both. |
+| F-242 | 2026-11-18 | med | self-friction | fixed-verified | **Scouted the root-choosing seam with one grep pattern (`.get_or_start(`) and missed a second entry point (`client_within_budget`)** — a per-seam test caught it before the fix shipped. |
 
 ## Wins Index
 <!-- audit-doc-refs:ignore-refs `1f8784f932f042bc` — a CATALOG DIGEST, not an artifact id — the sentence reads "4786 rows, digest ...". Sixteen lowercase hex, same shape, different namespace. -->
@@ -476,6 +480,8 @@ entry_high_water_W: 160
 | W-140 | 2026-09-15 | med | **An instrument's verdict has two consumers — the decision it feeds and the audience it reaches — and gating protects only the first.** I gated a `file-provenance.py` SHARED verdict on the tree (read the hunks; all mine) so it decided nothing, then PUBLISHED it as evidence to my operator and a peer. A published false attribution becomes another session's premise, which `29420e72` then hit from the other end. `f0b1a4c7` argued a porcelain-gated caller is structurally safe — true of decisions, silent on reporting — and withdrew it once the split was named: their five runs returned `UNKNOWN`, and a `SHARED` would have been published identically. OB candidate REFUSED same day by `f0b1a4c7`, on a population rather than an argument: two count failures, two sessions, two mechanisms, and BOTH had channels — mine unreached, theirs stale. Zero structural blindness across the pair, so `F-N`/`W-N` is the right home. Do not re-open without a case that fails `:1126`. | validated |
 | W-141 | 2026-09-15 | med | **Two bounds fixing one symptom guard each other's cases and neither's site — and the TDD red is the one configuration that cannot show it.** A two-part regex fix (`(?=\s)` verb boundary, `\n` in the operand tail) plus the bug file's own prescribed test pair: RED observed, GREEN after, 4 assertions. Mutating each bound **separately** — both **SURVIVED**, 129/0. Each bound independently prevents the composite failure the assertions describe, so the pair guards the **conjunction** and neither **site**; either could be silently reverted with the suite green. TDD cannot reach it, because the red is observed in the pre-fix state — the one configuration where BOTH are absent. | Would have shipped `b59a035d` with both sites unguarded, citing a green suite and an observed red as the evidence. Closed by one case per site, each shaped so the other bound cannot rescue it: a path standing *beside* the verb-shaped filename (no line end for `\n` to stop at) kills A; a **real** relocation followed by a `--`-bearing command (lookahead satisfied, irrelevant) kills B, asserting both directions since the unbounded tail *replaces* the relocation's own operands rather than merely adding the victim. Ask it whenever a fix makes **N > 1 changes addressing one symptom**. Denominator for `mutate once per guarded SITE`, not a new law — I had read it and wrote the conjunction-guarded pair anyway. | validated |
 | W-143 | 2026-09-15 | high | **A mutation result DECAYS — adding a bound can un-guard a site an older bound still owns, with everything green.** Four hours after `W-141` concluded *guard each site*, a third bound (command-position) was added to the same regex. Re-running the full per-site set: the new bound KILLED, the `\n` bound KILLED, and **`(?=\s)` SURVIVED** — the case written that morning *specifically to isolate it*, which had killed its own mutation. Both its inputs put the verb-shaped filename after a `/`, which the new anchor rejects **earlier**, for its own reason; so the older bound stopped being why those inputs pass, and nothing said so. | `W-141`'s law is necessary, not sufficient: a case guards a *behaviour on one input*, never a *bound*, and a later bound refusing that input first silently transfers ownership. Invisible to the suite, the diff, review and CI. **After adding ANY bound to a predicate, re-run the per-site mutation set for EVERY bound** — a mutation set is a measurement that decays, not a fixture you extend. Restored by an input satisfying every *other* bound and failing only the one under test (verb-shaped token OPENING a line). Fourth mutation worth its own line: *widening* the position class was killed by the heredoc pair — no `drop the bound` mutation reaches the over-broad direction, so ask for both polarities on any character-class bound. Counterfactual: `2f32faa3` ships with `(?=\s)` unguarded, four hours after a commit entirely about not doing that, with `W-141` cited as evidence the site was covered. | validated |
+| W-162 | 2026-11-18 | med | **A background `until` loop is a wake for a peer's commit** — the loop sits in the job, so the turn does not poll | I had said another session could not wake me; the loop did, 14 minutes later | validated |
+| W-161 | 2026-11-18 | high | **Drive the old and the new binary through one MCP stdio client on a scratch repo** — the mock server ignores the root, so only a live differential showed the routing and found the sweep defect | The unit tests could not see the fault; a live `rename` found `1e05f4a3bb804f98`, which no test of mine covered | validated |
 ## Category conventions
 
 Use a short kebab-case category to group similar frictions. Prior
@@ -18524,6 +18530,74 @@ Also seen, not a gap: background children run in their own process group (`proce
 **Status:** validated
 
 ---
+
+## F-242 — Scouted the root-choosing seam with one grep pattern and missed a second entry point
+
+**Valid:** dated 2026-11-18
+
+**Observed:** To route language-server calls by worktree I grepped `.get_or_start(` and listed five call sites. A broad test run then failed one test: the single-file overview still asked for the project root. That overview reaches the server through `crate::lsp::client_within_budget`, a second entry point that takes the same `root` and that my pattern did not match (`list_overview.rs`, two call sites; a third caller in `audit_doc_refs` was left out on purpose).
+
+**Cost:** One RED-GREEN round. It was caught only because each seam I had listed had its own test and the overview had one more. Without it the single-file overview in a worktree would still answer from tree-sitter with `[lsp warming]`, which is the symptom the bug reported.
+
+**Lesson:** Enumerate seams by the value that flows through them (here the root), with `references` on the helper that consumes it and on that helper's wrappers, not by one method name. Then give each seam its own test.
+
+**Status:** fixed-verified (`746aeb8b0`, `64105b3e1`).
+
+## F-243 — Two edits written from a partial read of the function
+
+**Valid:** dated 2026-11-18
+
+**Observed:** (1) I changed `get_lsp_client` with an `old_string` that held its last three lines and a `new_string` that did not, so the edit deleted them. `symbols` on the function showed it and I put the lines back. (2) I added a borrow of `full_path` in `do_remove` without reading that the function moves it into `mark_file_dirty_for` at line 1411. The compiler refused (E0382) and a clone fixed it.
+
+**Cost:** Two short cycles; nothing shipped. `git diff` after each structural edit is what proved the first repair complete.
+
+**Lesson:** Read the whole function before editing it in more than one place. Keep every unchanged line of `old_string` inside `new_string`, or use a smaller anchor. Run `git diff` after each edit, not at the end.
+
+**Status:** fixed-verified.
+
+## F-244 — Said no route reached a Claude peer; the enumeration script lists one
+
+**Valid:** dated 2026-11-18
+
+**Observed:** `send_message` refused a Claude target, and `ask_session` failed with an expired OAuth session. I told the operator there was no direct route to `codescout-d0`. Later `scripts/peer-sessions.sh`, run for the commit sequence, printed `SendMessage(to: "uds:/run/user/1000/cc-socks/<pid>.sock")` as an address for any listed pid. I did not try it.
+
+**Impact:** A wrong statement to the operator. A broadcast notice went out instead, and it reached every session of the repository, not only the one meant.
+
+**Lesson:** Before saying a channel does not exist, read the output of the script that enumerates the routes. Say what was tried and what failed, not that nothing exists.
+
+**Status:** open. The route was not tried, so it is not known to work.
+
+## F-245 — Recommended one server per worktree with the cost named but not measured
+
+**Valid:** dated 2026-11-18
+
+**Observed:** The decision record for the worktree routing named the cost ("4 to 5 GB each", "the first call pays a cold start") and gave confidence medium-high, without measuring either. Measured afterwards on 2026-11-18: the first `references` on a new worktree took 23.4 s, a `rename` during the load took 16.0 s, the server held 5.0 GB at 80% CPU, and its child `cargo check --workspace --all-targets` was compiling into a fresh `target/` (1.2 GB after 96 s), on a machine at load 54 with swap full. A loaded server answers in 0.2 to 0.3 s.
+
+**Impact:** The fix works, and the operator found it slow. The cost was larger than the record let the operator weigh.
+
+**Lesson:** A decision record that names a cost should carry its measurement. The time to the first answer is cheap to measure and was measurable before recommending.
+
+**Status:** promoted-to-bug-tracker: `docs/issues/2026-11-18-a-linked-worktrees-language-server-answers-first-after-23-s-and-compiles-the-workspace-into-a-fresh-target.md` (`47e51f455165c4ed`).
+
+## W-161 — Drive the old and the new binary through one MCP client against a scratch repo
+
+**Valid:** dated 2026-11-18
+
+**Observed:** A stdlib script drove `codescout start` over stdio. The same `symbols` call on a scratch repo with one linked worktree: the installed binary answered "0 matches" plus a no-symbols warning in 6.2 s; the branch binary found the symbol in 0.3 s. Controls: a symbol absent from the worktree copy answered "0 matches" without the warning, and one in the main copy was found.
+
+**Counterfactual:** The unit tests use a mock server that ignores the root, so they could not show routing. The sweep defect (`1e05f4a3bb804f98`) came out only from a live `rename`. Without the differential, "the fix works" would rest on tests that cannot see the fault.
+
+**Status:** validated.
+
+## W-162 — A background until-loop is a wake for a peer's fix
+
+**Valid:** dated 2026-11-18
+
+**Observed:** A peer's commit kept `experiments` red. I started `until [ -n "$(git log --oneline <base>..experiments -- src/tools/semantic/limit.rs)" ]; do sleep 60; done` as a background job. The completion hook woke me 14 minutes later, when the peer's fix landed, and I rebased and gated at once.
+
+**Counterfactual:** I had told the operator I could not be woken by another session. The operator proposed the loop. Without it I would have polled by hand or stopped. The loop sits in the job, so the turn never polls.
+
+**Status:** validated.
 
 ## Template for new entries
 
