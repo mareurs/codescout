@@ -342,6 +342,117 @@ fn a_failed_install_exits_70_and_shows_the_installers_error() {
     );
     assert_eq!(stdout_of(&out), "", "the script did not run");
 }
+// --- a manifest cannot include files (m-a, m-new-1) --------------------------------------------
+
+/// Writes `text` as the fixture's manifest, and `extra.txt` beside it (the file its include lines
+/// name) with a line that would install.
+fn write_including_manifest(fx: &Fixture, text: &str) -> std::path::PathBuf {
+    let dir = fx.root.join(".codescout/py");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("extra.txt"), "six\n").unwrap();
+    let manifest = dir.join("requirements.txt");
+    std::fs::write(&manifest, text).unwrap();
+    manifest
+}
+
+/// The refusal of `-r extra.txt` on line 2: exit 70, the line named by number and text, the rule
+/// and the remedy, nothing on stdout and no setup started.
+fn assert_refused_include(out: &Output, what: &str) {
+    let stderr = stderr_of(out);
+    assert_eq!(out.status.code(), Some(70), "{what}: {stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{what}: {stderr}");
+    assert!(
+        stderr.contains("line 2: `-r extra.txt`"),
+        "{what}: {stderr}"
+    );
+    assert!(stderr.contains("cannot include files"), "{what}: {stderr}");
+    assert!(
+        stderr.contains("`.codescout/py/requirements.txt` itself"),
+        "{what}: names the remedy: {stderr}"
+    );
+    assert!(
+        !stderr.contains("setting up") && !stderr.contains("building"),
+        "{what}: refused before any setup: {stderr}"
+    );
+    assert_eq!(stdout_of(out), "", "{what}: nothing ran");
+}
+
+// mutation: refuse the include only when the setup reads the manifest (after the setup line and
+// after the container is made); check `run` only; accept the line.
+#[test]
+fn a_manifest_that_includes_a_file_is_refused_by_run_add_and_sync() {
+    let text = "rich\n-r extra.txt\n";
+    for (what, args) in [
+        ("run", &["-"][..]),
+        ("add", &["add", "zz-pkg"][..]),
+        ("sync", &["sync"][..]),
+    ] {
+        let fx = fixture();
+        let manifest = write_including_manifest(&fx, text);
+        let out = output_with_stdin(py(&fx, args), "print(\"ran\")\n");
+        assert_refused_include(&out, what);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text, "{what}");
+        assert!(
+            !container(&fx).exists(),
+            "{what}: nothing is made for a refused manifest"
+        );
+    }
+}
+
+// An include line added to the manifest of a built environment: the environment is not current,
+// and `status` says why the next run fails, as for its other refusals, and exits 0.
+// mutation: leave the manifest out of the refusal `status` reports.
+#[test]
+fn status_reports_a_manifest_that_includes_a_file_as_refused() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_including_manifest(&fx, "rich\n-r extra.txt\n");
+
+    let text = py(&fx, &["status"]).output().unwrap();
+    let json = py(&fx, &["status", "--json"]).output().unwrap();
+
+    assert_eq!(text.status.code(), Some(0), "{}", stderr_of(&text));
+    assert_eq!(json.status.code(), Some(0), "{}", stderr_of(&json));
+    let text = stdout_of(&text);
+    assert!(text.contains("current:   no"), "{text}");
+    assert!(text.contains("cannot be used"), "{text}");
+    assert!(text.contains("line 2: `-r extra.txt`"), "{text}");
+    assert!(!text.contains("the next script run"), "{text}");
+    let v: Value = serde_json::from_str(stdout_of(&json).trim()).unwrap();
+    assert_eq!(v["current"], false, "{v}");
+    assert_eq!(v["declared"], 2, "the lines are still counted: {v}");
+    assert!(
+        v["refused"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("cannot include files")),
+        "{v}"
+    );
+}
+
+// The whole path: a manifest that includes the file listing a package is refused, and once that
+// line is in the manifest itself the package installs and the script imports it.
+// mutation: accept the include line (pip installs the included wheel and the first run passes).
+#[test]
+fn a_package_an_included_file_names_installs_once_its_line_is_in_the_manifest() {
+    let fx = fixture();
+    let wheel = build_probe_wheel(fx._project.path());
+    let manifest = write_including_manifest(&fx, "# packages\n-r extra.txt\n");
+    std::fs::write(
+        manifest.with_file_name("extra.txt"),
+        format!("{}\n", wheel.display()),
+    )
+    .unwrap();
+    let script = "import csprobe_zz; print(csprobe_zz.VALUE)\n";
+
+    let refused = output_with_stdin(py(&fx, &["-"]), script);
+    std::fs::write(&manifest, format!("# packages\n{}\n", wheel.display())).unwrap();
+    let ran = output_with_stdin(py(&fx, &["-"]), script);
+
+    assert_refused_include(&refused, "the include");
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    assert_eq!(stdout_of(&ran), "41\n");
+}
 
 // mutation: drop one key, add one, or print the report as text under `--json`.
 #[test]

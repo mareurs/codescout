@@ -2193,8 +2193,8 @@ mod tests {
             // The first run installs what the committed manifest declares.
             "installs the packages its committed manifest declares",
             "read `.codescout/py/requirements.txt` first",
-            // `-r` and `-c` lines read files beside the manifest, in the repository.
-            "the files beside it that its `-r`/`-c` lines read",
+            // A manifest cannot include files: `-r` and `-c` lines are refused.
+            "A manifest cannot include files: an `-r` or `-c` line is refused (exit 70).",
             // A setup outlives the default `run_command` timeout.
             "give it a `timeout_secs`",
             "a killed setup or `add` restarts from nothing",

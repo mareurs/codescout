@@ -262,9 +262,12 @@ enum Commands {
     /// The manifest is code you run. The first run in a checkout installs what it declares, and
     /// the file is passed to the installer as `-r`, so it can name another index
     /// (`--index-url`), an editable or URL requirement, or a source package whose build runs code
-    /// at install time. Its `-r <file>` and `-c <file>` lines read those files from beside the
-    /// manifest, in the repository: an `-r` file adds requirements, a `-c` file constrains their
-    /// versions. Read the manifest and each file it names first in a checkout you do not trust.
+    /// at install time. It cannot include files: a line with an `-r`/`--requirement` or
+    /// `-c`/`--constraint` option, in any spelling pip or uv reads, is refused with exit 70 before
+    /// anything is installed, because the stamp covers the manifest's own bytes only. A manifest
+    /// that declares an encoding other than UTF-8, ASCII or Latin-1 is refused too. Put the
+    /// lines an included file holds in the manifest itself. Read the manifest first in a
+    /// checkout you do not trust.
     /// A built environment is marked by a stamp
     /// keyed with a per-user secret in the user cache directory (`codescout/py-stamp/key`).
     ///
