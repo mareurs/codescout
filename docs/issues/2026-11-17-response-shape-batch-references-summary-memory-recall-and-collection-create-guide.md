@@ -69,7 +69,9 @@ Item 2 is partly done in `303e34718` (verified live on the build that holds it):
 
 Item 3 is done in `a926c0218`, verified live on the build that holds it (82 topics): `memory(action="read")` of a missing topic returns up to five `did_you_mean` names and `available_count`; it returns the full `available_topics` list only when the store has 10 topics or fewer. The limit of 10 is the constant `LIST_IN_FULL_UP_TO` in `topic_not_found_error`.
 
-Still open: the relevance floor of item 2 and item 4 (skip the flat-tracker guide for a lifecycle collection).
+Item 4 is done in `830137b4c`, verified live on the build that holds it: the result of `doc(create, collection=...)` for an entry now carries `collection`, and `names_path_containing` returns false for such a result, so the `tracker-conventions` section for `doc.create(path~docs/trackers/)` no longer matches. The live call (an entry in `residuals`) delivered the `librarian` guide and no flat-tracker guide. A collection-mode create of a readme still carries no `collection`; this is filed as a residual (`cd3339ba39d4676b`).
+
+Still open: the relevance floor of item 2. The bug stays open until it is decided.
 
 ## References
 
