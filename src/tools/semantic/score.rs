@@ -11,7 +11,7 @@
 //!   and for one of half a million. It cannot tell a match from filler, so it is not shown.
 //!
 //! When no result carries a score, the response says why in `score_note`.
-//! Finding A-014 (`docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
+//! Finding A-014 (`docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
 
 use crate::retrieval::search::Hit;
 use serde_json::{json, Value};

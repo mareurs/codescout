@@ -818,7 +818,7 @@ impl Tool for SemanticSearch {
                         .map_err(|e| {
                             let hint = classify_search_error(&e.to_string(), &delta_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
@@ -855,7 +855,7 @@ impl Tool for SemanticSearch {
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
                         crate::tools::RecoverableError::with_hint(
-                            format!("stack search failed: {e}"),
+                            super::search_error::stack_search_failed(&e),
                             hint,
                         )
                     })?;
@@ -891,7 +891,7 @@ impl Tool for SemanticSearch {
                             let hint =
                                 classify_search_error(&e.to_string(), &main_project_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
@@ -902,7 +902,7 @@ impl Tool for SemanticSearch {
                         .map_err(|e| {
                             let hint = classify_search_error(&e.to_string(), &delta_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
@@ -933,7 +933,10 @@ impl Tool for SemanticSearch {
             .await
             .map_err(|e| {
                 let hint = classify_search_error(&e.to_string(), &project_id, backend);
-                crate::tools::RecoverableError::with_hint(format!("stack search failed: {e}"), hint)
+                crate::tools::RecoverableError::with_hint(
+                    super::search_error::stack_search_failed(&e),
+                    hint,
+                )
             })?;
         let mut out = rooted_search_response(
             ctx,
