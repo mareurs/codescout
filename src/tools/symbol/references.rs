@@ -554,6 +554,8 @@ impl References {
         let started = tokio::time::Instant::now();
         let name_path = require_str_param(&input, "symbol")?;
         let rel_path = require_path_param(&input)?;
+        super::references_page::refuse_detail_level(&input)?;
+        let offset = super::references_page::resolve_offset(&input)?;
         let scope_raw = input["scope"].as_str();
         let scope = crate::library::scope::Scope::parse(scope_raw).map_err(|raw| {
             crate::tools::RecoverableError::with_hint(
@@ -756,11 +758,20 @@ impl References {
         let guard = OutputGuard::from_input(&input);
         let budget = guard.max_results;
 
-        use crate::tools::file_group::{cap_grouped, group_by_file, groups_to_json};
-        let (visible, total, files) = cap_grouped(locations, budget);
-        let truncated = total > visible.len();
+        use crate::tools::file_group::{group_by_file, groups_to_json};
+        let page = crate::tools::file_page::page_grouped(locations, offset, budget);
+        let (visible, total, files) = (page.visible, page.total, page.files);
+        // An offset past the last result would answer "0 references" for a symbol that has some.
+        if total > 0 && offset >= total {
+            return Err(crate::tools::RecoverableError::with_hint(
+                format!("offset {offset} is past the last reference ({total} found)"),
+                format!("Use an offset from 0 to {}.", total - 1),
+            )
+            .into());
+        }
         let groups = group_by_file(&visible);
-        let file_groups = groups_to_json(&groups);
+        let mut file_groups = groups_to_json(&groups);
+        super::references_page::stamp_file_totals(&mut file_groups, &page.file_totals);
 
         let mut result = json!({
             "file_groups": file_groups,
@@ -770,12 +781,8 @@ impl References {
         if excluded > 0 {
             result["excluded_from_build_dirs"] = json!(excluded);
         }
-        if truncated {
-            let overflow = json!({
-                "shown": visible.len(),
-                "total": total,
-                "hint": "This symbol has many references. Use detail_level='full' with offset/limit to paginate",
-            });
+        if let Some(overflow) = super::references_page::page_overflow(visible.len(), total, offset)
+        {
             result["overflow"] = overflow;
         }
 
@@ -864,9 +871,8 @@ impl Tool for References {
             "properties": {
                 "symbol": { "type": "string", "description": "Symbol identifier (e.g. 'MyStruct/my_method')" },
                 "path": { "type": "string", "description": "File containing the symbol" },
-                "detail_level": { "type": "string", "description": "'full' for bodies (default: compact)" },
-                "offset": { "type": "integer", "description": "Pagination offset" },
-                "limit": { "type": "integer", "description": "Max results (default 50)" },
+                "offset": { "type": "integer", "description": "Skip N results; overflow.next_offset says where to go on" },
+                "limit": { "type": "integer", "description": "Max results (default 200)" },
                 "scope": {
                     "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
                     "default": "project",
@@ -928,13 +934,14 @@ impl Tool for References {
             format!("  {line:>5}  {context}")
         };
 
-        Some(append_warning(render_grouped(
-            &groups,
-            total,
-            files,
-            noun,
-            render_item,
-        )))
+        // The overflow line goes under the count line, and the warning above both: a line added
+        // last is the line `truncate_compact` cuts first on a result big enough to need it.
+        let body = render_grouped(&groups, total, files, noun, render_item);
+        let body = crate::tools::format::insert_below_header(
+            body,
+            &crate::tools::format::overflow_head(result),
+        );
+        Some(append_warning(body))
     }
 
     fn output_form(&self) -> OutputForm {

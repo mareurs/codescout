@@ -14,6 +14,9 @@ use serde_json::Value;
 pub struct FileGroup<'a> {
     pub file: &'a str,
     pub items: Vec<&'a Value>,
+    /// How many results this file holds in all, when the group shows fewer of them than that
+    /// (a capped or paged result). `None` when the group shows every result of its file.
+    pub total: Option<usize>,
 }
 
 /// Group items by their `file` field. Sort: group size desc, ties by path asc.
@@ -31,7 +34,11 @@ pub fn group_by_file(items: &[Value]) -> Vec<FileGroup<'_>> {
     }
     let mut groups: Vec<FileGroup<'_>> = by_file
         .into_iter()
-        .map(|(file, items)| FileGroup { file, items })
+        .map(|(file, items)| FileGroup {
+            file,
+            items,
+            total: None,
+        })
         .collect();
     // Stable: BTreeMap iteration is path-asc; sort_by with reverse on count
     // preserves alphabetical order among ties.
@@ -74,7 +81,16 @@ pub fn group_by_file_ranked(items: &[Value]) -> Vec<FileGroup<'_>> {
     }
     let mut groups: Vec<(usize, FileGroup<'_>)> = by_file
         .into_iter()
-        .map(|(file, (best, items))| (best, FileGroup { file, items }))
+        .map(|(file, (best, items))| {
+            (
+                best,
+                FileGroup {
+                    file,
+                    items,
+                    total: None,
+                },
+            )
+        })
         .collect();
     // No tie-break needed: two groups cannot share a best index, because the index
     // that opened a group belongs to that group alone.
@@ -189,7 +205,16 @@ pub fn render_grouped(
         if gi > 0 {
             out.push('\n');
         }
-        out.push_str(&format!("{} ({})\n", group.file, group.items.len()));
+        match group.total {
+            Some(held) if held > group.items.len() => {
+                out.push_str(&format!(
+                    "{} ({} of {held})\n",
+                    group.file,
+                    group.items.len()
+                ));
+            }
+            _ => out.push_str(&format!("{} ({})\n", group.file, group.items.len())),
+        }
         for item in &group.items {
             out.push_str(&render_item(item));
             out.push('\n');
@@ -243,7 +268,14 @@ pub fn groups_from_json(file_groups: &[Value]) -> Vec<FileGroup<'_>> {
             let file = group.get("file")?.as_str()?;
             let items = group.get("items")?.as_array()?;
             let items: Vec<&Value> = items.iter().collect();
-            Some(FileGroup { file, items })
+            Some(FileGroup {
+                file,
+                items,
+                total: group
+                    .get("total")
+                    .and_then(|t| t.as_u64())
+                    .map(|t| t as usize),
+            })
         })
         .collect()
 }

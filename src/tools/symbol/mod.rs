@@ -8,6 +8,7 @@ mod display;
 mod edit_code;
 mod list_overview;
 mod references;
+mod references_page;
 mod scan_budget;
 mod symbol_at;
 mod symbols;
@@ -29,6 +30,9 @@ mod worktree_routing_tests;
 
 #[cfg(test)]
 mod references_settle_tests;
+
+#[cfg(test)]
+mod references_page_tests;
 
 pub use call_graph::CallGraph;
 pub use edit_code::EditCode;
