@@ -151,6 +151,7 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         temp_guard: TempGuardEnv::from_env(),
         progress: None,
         derived: codescout::librarian::tools::DerivedSource::Absent,
+        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
     };
 
     let result = reindex::call(&ctx, json!({})).await.unwrap();

@@ -47,6 +47,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         temp_guard: codescout::librarian::tools::TempGuardEnv::from_env(),
         progress: None,
         derived: codescout::librarian::tools::DerivedSource::Absent,
+        tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
     }
 }
 

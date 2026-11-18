@@ -183,6 +183,19 @@ pub fn adapters_for(ctx: Arc<LibToolContext>) -> Vec<Arc<dyn crate::tools::Tool>
         .collect()
 }
 
+/// The server's own bound on a librarian call, read as `dispatch_tool_call` reads it: the
+/// `tool_timeout_secs` of the project the call resolves to (its `workspace=` pin, else the active
+/// project). A fan-out over member checkouts waits half of it (E4b2-R10). The default where no
+/// project resolves.
+async fn call_tool_timeout_secs(ctx: &crate::tools::ToolContext) -> u64 {
+    ctx.agent
+        .with_project_at(ctx.workspace_override.as_deref(), |p| {
+            Ok(p.config.project.tool_timeout_secs)
+        })
+        .await
+        .unwrap_or(crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS)
+}
+
 /// `Some("$.body")` when a buffered librarian result is a **scoped** read, `None` to leave
 /// the general heuristic in place.
 ///
@@ -501,7 +514,8 @@ impl crate::tools::Tool for LibrarianAdapter {
                 let inner = ctx.agent.inner.read().await;
                 inner.active_project().map(|p| p.root.clone())
             };
-        let lib_ctx = self.derive_ctx(active_root.as_deref(), ctx.progress.clone());
+        let mut lib_ctx = self.derive_ctx(active_root.as_deref(), ctx.progress.clone());
+        lib_ctx.tool_timeout_secs = call_tool_timeout_secs(ctx).await;
         // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
         // first librarian call per session/interval rather than the literal
         // `workspace(activate)` call, since the shared catalog handle only
@@ -648,12 +662,13 @@ impl crate::tools::Tool for LibrarianAdapter {
 impl LibrarianAdapter {
     /// Build a fresh `LibToolContext` for a single tool call, using the
     /// host's currently-active project to derive `current_project`. The
-    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx.
+    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; the caller sets the
+    /// per-call `tool_timeout_secs` (`call`), which this carries over from the boot context.
     fn derive_ctx(
         &self,
         active: Option<&std::path::Path>,
         progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
-    ) -> Arc<LibToolContext> {
+    ) -> LibToolContext {
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
                 let git_root = crate::librarian::current_project::lookup_git_root(&abs_path)
@@ -690,7 +705,7 @@ impl LibrarianAdapter {
             }
         });
 
-        Arc::new(LibToolContext {
+        LibToolContext {
             catalog: Arc::clone(&self.ctx.catalog),
             workspace: Arc::clone(&self.ctx.workspace),
             rules: Arc::clone(&self.ctx.rules),
@@ -709,7 +724,8 @@ impl LibrarianAdapter {
             // Carried over like `temp_guard`: a per-call context rebuilt without it would read
             // the old catalog on every MCP call while every test of the constructor passed.
             derived: self.ctx.derived,
-        })
+            tool_timeout_secs: self.ctx.tool_timeout_secs,
+        }
     }
 }
 
@@ -2921,6 +2937,23 @@ mod tests {
             );
         }
     }
+    /// E4b2-R10: a librarian call carries the `tool_timeout_secs` of the project it resolves to,
+    /// the value the server bounds the call with, so a fan-out waits half of the project's own.
+    // mutation: return the default whatever the project says.
+    #[tokio::test]
+    async fn a_call_carries_the_projects_tool_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"p\"\ntool_timeout_secs = 7\n",
+        )
+        .unwrap();
+        let ctx = core_ctx_for_guard(&root).await;
+        assert_eq!(call_tool_timeout_secs(&ctx).await, 7);
+    }
+
     /// The text of a call's outcome, whichever way the adapter reports a refusal. The worktree
     /// guard and an inner tool's own refusal both surface as an error here, so a test that only
     /// checks `is_err()` cannot tell which one fired — which is the whole point of these tests.

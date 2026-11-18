@@ -3936,6 +3936,7 @@ mod tests {
             temp_guard: ctx_all.temp_guard.clone(),
             progress: None,
             derived: crate::librarian::tools::DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             embedding: None,
             artifact_store: None,
             current_project: Some(Arc::new(

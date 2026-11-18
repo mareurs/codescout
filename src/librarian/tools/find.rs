@@ -957,26 +957,53 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         } else {
             None
         };
-    let mut derived_page = match derived_project {
-        Some(project) => {
-            let archived = match &unhidden_filter {
-                Some(unhidden) => super::find_derived::ArchivedCount::Hidden(unhidden.as_ref()),
-                None => super::find_derived::ArchivedCount::NotHidden,
-            };
-            Some(
-                super::find_derived::derived_page(
-                    ctx,
-                    project,
-                    effective_scope,
-                    base.as_ref(),
-                    archived,
-                    limit,
-                    offset,
-                )
-                .await?,
+    // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
+    // a context that reads derived reads the indexes of the umbrella's member checkouts, when every
+    // one of them has opted in. One that has not (no git, an unborn `HEAD`, no committed ignore
+    // line) sends the whole call to the old catalog, which the response says, naming those
+    // members: pages never mix stores.
+    let (derived_members, not_opted_in) =
+        if a.semantic.is_none() && matches!(effective_scope, Scope::Umbrella | Scope::All) {
+            match super::scope::derived_members(ctx, effective_scope)? {
+                Some(members) if members.not_opted_in.is_empty() => (Some(members), None),
+                Some(members) => (None, Some(members.not_opted_in)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+    let archived = match &unhidden_filter {
+        Some(unhidden) => super::find_derived::ArchivedCount::Hidden(unhidden.as_ref()),
+        None => super::find_derived::ArchivedCount::NotHidden,
+    };
+    let mut fanout_notes: Option<super::find_derived::FanoutNotes> = None;
+    let mut derived_page = match (derived_project, &derived_members) {
+        (Some(project), _) => Some(
+            super::find_derived::derived_page(
+                ctx,
+                project,
+                effective_scope,
+                base.as_ref(),
+                archived,
+                limit,
+                offset,
             )
+            .await?,
+        ),
+        (None, Some(members)) => {
+            let (page, notes) = super::find_derived::derived_page_scoped(
+                ctx,
+                members,
+                base.as_ref(),
+                archived,
+                limit,
+                offset,
+            )
+            .await?;
+            fanout_notes = Some(notes);
+            Some(page)
         }
-        None => None,
+        (None, None) => None,
     };
     let derived_counts = derived_page.as_ref().map(|page| page.counts);
     let derived_total = derived_counts.map(|counts| counts.total);
@@ -1239,6 +1266,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     if facts.uncommitted {
                         item["uncommitted"] = json!(true);
                     }
+                    if let Some(repo) = facts.repo {
+                        item["repo"] = json!(repo);
+                    }
                 }
                 if let Some(e) = &refusal {
                     crate::librarian::read_door::withhold_row_fields(&mut item, e);
@@ -1448,6 +1478,21 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if let Some(cat_val) = catalog_value {
         response["catalog"] = cat_val;
     }
+    // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
+    // so, and names those members by repo name (a member with no git by its directory name).
+    if let Some(names) = not_opted_in {
+        response["hints"]["scope_store"] = json!("old_catalog");
+        response["hints"]["not_opted_in"] = json!(names);
+    }
+    // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
+    // partial, and the hints name those members and the scope the counts cover (negative results
+    // name their scope, ADR 2026-08-27). Silent when every member answered.
+    if let Some(partial) = fanout_notes.as_ref().and_then(|n| n.partial_hints()) {
+        response["partial"] = json!(true);
+        for (key, value) in partial {
+            response["hints"][key] = value;
+        }
+    }
     // `augmented=true` matched nothing, but the catalog DOES hold augmentations —
     // they are simply outside the filter or the scope. Say the count out loud: it is
     // the single fact that separates "these were destroyed" from "you are not looking
@@ -1568,6 +1613,7 @@ mod tests {
             temp_guard: crate::librarian::tools::TempGuardEnv::from_env(),
             progress: None,
             derived: crate::librarian::tools::DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             embedding: Some(svc),
             // Exercise the semantic path against the in-memory artifact_vec_v2 via
             // the sqlite-vec backend (no Qdrant daemon in tests).

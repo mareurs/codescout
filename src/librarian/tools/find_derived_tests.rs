@@ -1250,3 +1250,600 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
     assert_eq!(sql(f.clone()).await, all);
     assert_eq!(index(f).await, BTreeSet::new());
 }
+
+// ---------------------------------------------------------------------------------------------
+// E4b-2 Task 9: scope `umbrella` (and `all`, its alias) reads the derived indexes of the
+// umbrella's member checkouts, merged into one page under the fan-out deadline (E4b2-R9 to R11).
+// ---------------------------------------------------------------------------------------------
+
+/// A commit time later than any clock time a fixture commit gets (2030-03-17), so a document
+/// committed at it, or a few seconds before it, is ordered by the test's times alone.
+const LATE: i64 = 1_900_000_000;
+
+/// The temp dir's canonical path, the parent of a test's member checkouts.
+fn base_of(tmp: &tempfile::TempDir) -> std::path::PathBuf {
+    std::fs::canonicalize(tmp.path()).unwrap()
+}
+
+/// A member checkout at `base/dir` that has opted in to the derived read, its committed
+/// `.codescout/repo.toml` naming it `name`, with `files` committed too.
+fn member(base: &Path, dir: &str, name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
+    let toml = format!("name = \"{name}\"\n");
+    let mut all = vec![
+        (".gitignore", ignore.as_str()),
+        (".codescout/repo.toml", toml.as_str()),
+    ];
+    all.extend_from_slice(files);
+    let root = base.join(dir);
+    crate::librarian::derived::testkit::committed_checkout(&root, &all);
+    root
+}
+
+/// A member checkout at `base/dir` named `name` that has NOT opted in: its committed
+/// `.gitignore` lacks the catalog's ignore line.
+fn member_not_opted_in(base: &Path, dir: &str, name: &str) -> std::path::PathBuf {
+    let toml = format!("name = \"{name}\"\n");
+    let root = base.join(dir);
+    crate::librarian::derived::testkit::committed_checkout(
+        &root,
+        &[
+            (".gitignore", "target/\n"),
+            (".codescout/repo.toml", toml.as_str()),
+            ("docs/plan.md", PLAN),
+        ],
+    );
+    root
+}
+
+/// The session's project at the root of `root`, a member of the umbrella `u`.
+fn in_umbrella(root: &Path) -> CurrentProject {
+    CurrentProject {
+        umbrella: Some("u".into()),
+        ..plain(root)
+    }
+}
+
+/// A context for `project` whose workspace declares the umbrella `u` of `members` (each also a
+/// catalog root), its old catalog holding `rows`; it reads derived when `derived` is set.
+fn umbrella_ctx(
+    project: CurrentProject,
+    members: &[&Path],
+    rows: &[ArtifactRow],
+    derived: bool,
+) -> ToolContext {
+    umbrella_ctx_with(project, members, rows, derived, None)
+}
+
+/// [`umbrella_ctx`] with the project's `tool_timeout_secs` set (`None`: the default).
+fn umbrella_ctx_with(
+    project: CurrentProject,
+    members: &[&Path],
+    rows: &[ArtifactRow],
+    derived: bool,
+    tool_timeout_secs: Option<u64>,
+) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in rows {
+        artifact::upsert(&cat, row).unwrap();
+    }
+    let mut builder = TestToolContextBuilder::new(cat)
+        .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+            name: "u".into(),
+            members: members.iter().map(|m| m.to_path_buf()).collect(),
+        }])
+        .with_current_project(Arc::new(project));
+    for (n, m) in members.iter().enumerate() {
+        builder = builder.with_root(Root {
+            name: format!("m{n}"),
+            path: m.to_path_buf(),
+        });
+    }
+    if derived {
+        builder = builder.with_derived_reads();
+    }
+    if let Some(secs) = tool_timeout_secs {
+        builder = builder.with_tool_timeout_secs(secs);
+    }
+    builder.build()
+}
+
+/// Each item's `repo` (`-` when it has none) and its absolute path, in page order.
+fn repo_paths(v: &Value) -> Vec<(String, String)> {
+    v["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {v}"))
+        .iter()
+        .map(|i| {
+            (
+                i["repo"].as_str().unwrap_or("-").to_string(),
+                i["abs_path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `(repo, root/rel)` as [`repo_paths`] lists it.
+fn at(repo: &str, root: &Path, rel: &str) -> (String, String) {
+    (repo.to_string(), root.join(rel).display().to_string())
+}
+
+/// E4b2-R9, R11: an umbrella of two opted-in checkouts lists the documents of both from their
+/// derived indexes (the old catalog is empty), in E4a-R9's total order with the member's repo name
+/// before `rel_path` as the last key, each item carrying `repo` and its checkout's old id.
+///
+/// The fixture tells the two readings of R11 apart: `alpha`'s `docs/z.md` and `beta`'s `docs/a.md`
+/// share a commit time, so the repo name before `rel_path` lists `alpha/docs/z.md` first, where
+/// `rel_path` before the repo name (or no repo key at all) would list `beta/docs/a.md` first.
+// mutation: drop the repo-name tie-break; order the repo name after `rel_path`; reverse the merged
+// order; read the old catalog at scope umbrella.
+#[tokio::test]
+async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_each_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[]);
+    // Its directory is not its repo name: items and the order use the name.
+    let beta = member(&base, "beta-dir", "beta", &[]);
+    commit_at(&alpha, &[("docs/b.md", PLAN), ("docs/z.md", PLAN)], LATE);
+    commit_at(&alpha, &[("docs/old.md", PLAN)], LATE - 100);
+    commit_at(&beta, &[("docs/a.md", PLAN)], LATE);
+    std::fs::write(beta.join("docs/u.md"), PLAN).unwrap();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(
+        repo_paths(&v),
+        [
+            at("beta", &beta, "docs/u.md"),
+            at("alpha", &alpha, "docs/b.md"),
+            at("alpha", &alpha, "docs/z.md"),
+            at("beta", &beta, "docs/a.md"),
+            at("alpha", &alpha, "docs/old.md"),
+        ],
+        "{v}"
+    );
+    assert_eq!(v["count"], 5, "{v}");
+    assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+    assert_eq!(item(&v, &beta, "docs/u.md")["uncommitted"], true, "{v}");
+    assert_eq!(
+        item(&v, &beta, "docs/a.md")["id"],
+        json!(id_at(&beta, "docs/a.md")),
+        "a member's item carries its own checkout's old id: {v}"
+    );
+    assert_eq!(
+        item(&v, &alpha, "docs/z.md")["id"],
+        json!(id_at(&alpha, "docs/z.md")),
+        "{v}"
+    );
+    assert_eq!(item(&v, &alpha, "docs/z.md")["key"], "z", "{v}");
+    assert_eq!(
+        item(&v, &alpha, "docs/z.md")["updated_at"],
+        json!(LATE * 1000),
+        "{v}"
+    );
+    for absent in [
+        "partial",
+        "scope_store",
+        "not_opted_in",
+        "checkouts_pending",
+        "checkouts_failed",
+        "more_in_umbrella",
+        "more_in_workspace",
+        "more_in_repo",
+        "more_in_scope",
+    ] {
+        assert!(
+            v.get(absent).is_none() && v["hints"].get(absent).is_none(),
+            "every member answered: no `{absent}`: {v}"
+        );
+    }
+}
+
+/// E4b2-R9: one member that has not opted in sends the WHOLE call to the old catalog, which says
+/// so (`scope_store`) and names the member by its repo name: pages never mix stores.
+// mutation: let the not-opted-in member through to the derived path (skip it, or read the others
+// derived); drop either hint.
+#[tokio::test]
+async fn find_scope_umbrella_with_one_repo_not_opted_in_reads_the_old_catalog_and_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member_not_opted_in(&base, "beta-dir", "beta");
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &beta],
+        &[old_row(&alpha, "docs/old-only.md", "Old only")],
+        true,
+    );
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(
+        repo_paths(&v),
+        [at("-", &alpha, "docs/old-only.md")],
+        "the old catalog's rows, no derived document, no `repo`: {v}"
+    );
+    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
+    assert_eq!(
+        v["hints"]["not_opted_in"],
+        json!(["beta"]),
+        "named by its committed repo name: {v}"
+    );
+    assert!(v.get("partial").is_none(), "{v}");
+}
+
+/// E4b2-R9: a member with no git repository is not opted in either: the call reads the old
+/// catalog and names the member by its directory name. (The `git init` text of the hint is Task
+/// 10's; this test pins the naming.)
+// mutation: drop a no-git member from `not_opted_in`; name it by a path.
+#[tokio::test]
+async fn find_scope_umbrella_with_a_no_git_member_names_it_and_suggests_git_init() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let notes = base.join("notes");
+    std::fs::create_dir_all(notes.join("docs")).unwrap();
+    std::fs::write(notes.join("docs/n.md"), PLAN).unwrap();
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &notes],
+        &[old_row(&notes, "docs/n.md", "Notes")],
+        true,
+    );
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(repo_paths(&v), [at("-", &notes, "docs/n.md")], "{v}");
+    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
+    assert_eq!(v["hints"]["not_opted_in"], json!(["notes"]), "{v}");
+    assert!(
+        !v["hints"].to_string().contains(&*base.to_string_lossy()),
+        "no hint names an absolute path: {v}"
+    );
+}
+
+/// Released by [`find_with_a_pending_member_is_partial_and_names_it`] once it has its answer.
+static SLOW_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Releases [`SLOW_RELEASED`] when dropped, so a failing test does not leave a thread waiting.
+struct ReleaseSlow;
+
+impl Drop for ReleaseSlow {
+    fn drop(&mut self) {
+        SLOW_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// `open_fresh`, held for the member at a directory named `slow` until [`SLOW_RELEASED`] (at
+/// most 20 s, so a test that fails early still ends).
+fn open_slow_member(root: &Path) -> anyhow::Result<crate::librarian::derived::reader::Fresh> {
+    if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
+        let started = std::time::Instant::now();
+        while !SLOW_RELEASED.load(std::sync::atomic::Ordering::SeqCst)
+            && started.elapsed() < std::time::Duration::from_secs(20)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    open_fresh(root)
+}
+
+/// E4b2-R10: a member not finished by the deadline (half of `tool_timeout_secs`) is left out of
+/// the page and named in `checkouts_pending`; the answer is `partial`, its count covers the
+/// answering members only and says so. The REAL `read_members` runs, with an opener that holds
+/// that member's open; once it is released, a retry lists every member.
+// mutation: include the pending member's rows; drop `partial: true`; wait for the pending member
+// without the deadline; count the pending member in `total`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn find_with_a_pending_member_is_partial_and_names_it() {
+    let _release = ReleaseSlow;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let slow = member(&base, "slow", "slow", &[("docs/s.md", PLAN)]);
+    open_fresh(&alpha).unwrap();
+    // 4 s: a budget of 2 s, ample for the current index of `alpha`.
+    let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], &[], true, Some(4));
+
+    let started = std::time::Instant::now();
+    let v = super::MEMBER_OPENER
+        .scope(open_slow_member, find(&ctx, json!({"scope": "umbrella"})))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the deadline was not kept: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(repo_paths(&v), [at("alpha", &alpha, "docs/plan.md")], "{v}");
+    assert_eq!(v["count"], 1, "{v}");
+    assert_eq!(v["partial"], true, "{v}");
+    assert_eq!(v["hints"]["checkouts_pending"], json!(["slow"]), "{v}");
+    assert!(v["hints"].get("checkouts_failed").is_none(), "{v}");
+    let hint = v["hints"]["partial_hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("1 of 2"),
+        "the hint names how much of the scope answered: {v}"
+    );
+    assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
+
+    SLOW_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let retried = std::time::Instant::now();
+    loop {
+        let v = found(&ctx, json!({"scope": "umbrella"})).await;
+        if v.get("partial").is_none() {
+            assert_eq!(
+                repo_paths(&v),
+                [
+                    at("alpha", &alpha, "docs/plan.md"),
+                    at("slow", &slow, "docs/s.md")
+                ],
+                "{v}"
+            );
+            break;
+        }
+        assert!(
+            retried.elapsed() < std::time::Duration::from_secs(20),
+            "the retry never answered fully: {v}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// E4b2-R10: a member whose open fails is named in `checkouts_failed` with its message (no
+/// absolute path), the others still answer, and the answer is `partial`.
+// mutation: fail the whole call on one member's failure; drop the message; drop `partial: true`.
+#[tokio::test]
+async fn find_with_a_failed_member_is_partial_and_names_it_with_its_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    crate::librarian::tools::testfixture::break_derived_index(&beta);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(repo_paths(&v), [at("alpha", &alpha, "docs/plan.md")], "{v}");
+    assert_eq!(v["partial"], true, "{v}");
+    let failed = v["hints"]["checkouts_failed"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no checkouts_failed: {v}"));
+    assert_eq!(failed.len(), 1, "{v}");
+    assert_eq!(failed[0]["repo"], "beta", "{v}");
+    let message = failed[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("cannot be opened"),
+        "the open's own refusal: {v}"
+    );
+    assert!(
+        !v["hints"].to_string().contains(&*base.to_string_lossy()),
+        "no hint names an absolute path: {v}"
+    );
+    assert!(v["hints"].get("checkouts_pending").is_none(), "{v}");
+}
+
+/// E4b2-R11: `offset` and `limit` page over the MERGED order, and `more_in_scope` counts what is
+/// left of it. Each document has its own time, so the merged order interleaves the members:
+/// `alpha/a1`, `beta/b1`, `alpha/a2`, `beta/b2`.
+// mutation: apply `limit`/`offset` to each member before the merge; count `more_in_scope` from
+// one member.
+#[tokio::test]
+async fn find_offset_and_limit_page_over_the_merged_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[]);
+    let beta = member(&base, "beta", "beta", &[]);
+    commit_at(&alpha, &[("docs/a2.md", PLAN)], LATE - 30);
+    commit_at(&alpha, &[("docs/a1.md", PLAN)], LATE - 10);
+    commit_at(&beta, &[("docs/b2.md", PLAN)], LATE - 40);
+    commit_at(&beta, &[("docs/b1.md", PLAN)], LATE - 20);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella", "offset": 1, "limit": 2})).await;
+    assert_eq!(
+        repo_paths(&v),
+        [
+            at("beta", &beta, "docs/b1.md"),
+            at("alpha", &alpha, "docs/a2.md")
+        ],
+        "{v}"
+    );
+    assert_eq!(v["hints"]["more_in_scope"], 1, "{v}");
+
+    let v = found(&ctx, json!({"scope": "umbrella", "limit": 2})).await;
+    assert_eq!(
+        repo_paths(&v),
+        [
+            at("alpha", &alpha, "docs/a1.md"),
+            at("beta", &beta, "docs/b1.md")
+        ],
+        "{v}"
+    );
+    assert_eq!(v["hints"]["more_in_scope"], 2, "{v}");
+}
+
+/// E4b2-R11: `hidden_archived` counts the archived documents of every answering member, and
+/// `include_archived` lists them all.
+// mutation: count `hidden_archived` from the first member only; from the last member only.
+#[tokio::test]
+async fn find_hidden_archived_counts_over_every_answering_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let archived = md("note", "archived", "Old", "");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/live.md", PLAN), ("docs/arch.md", &archived)],
+    );
+    let beta = member(
+        &base,
+        "beta",
+        "beta",
+        &[
+            ("docs/x.md", &archived),
+            ("docs/y.md", &archived),
+            ("docs/z.md", PLAN),
+        ],
+    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(v["count"], 2, "{v}");
+    assert_eq!(v["hints"]["hidden_archived"], 3, "{v}");
+
+    let v = found(&ctx, json!({"scope": "umbrella", "include_archived": true})).await;
+    assert_eq!(v["count"], 5, "{v}");
+    assert!(v["hints"].get("hidden_archived").is_none(), "{v}");
+}
+
+/// `scope=all` is aliased to `umbrella` when the project has one, and so reads the members'
+/// derived indexes; without an umbrella it is refused, exactly as before (`resolve_scope`).
+// mutation: send `scope=all` to the old catalog when an umbrella is configured; read derived (or
+// answer) at `scope=all` without an umbrella.
+#[tokio::test]
+async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "all"})).await;
+    assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+    assert_eq!(
+        repo_paths(&v),
+        [
+            at("alpha", &alpha, "docs/plan.md"),
+            at("beta", &beta, "docs/b.md")
+        ],
+        "{v}"
+    );
+
+    let ctx = umbrella_ctx(plain(&alpha), &[&alpha, &beta], &[], true);
+    let e = find(&ctx, json!({"scope": "all"})).await.unwrap_err();
+    assert!(
+        e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .is_some(),
+        "a recoverable refusal: {e:#}"
+    );
+    assert!(
+        format!("{e:#}").contains("scope=\"all\" requires a configured umbrella"),
+        "{e:#}"
+    );
+}
+
+/// A context that does not read derived (`DerivedSource::Absent`, the CLI's) answers scope
+/// `umbrella` from the old catalog exactly as before: no `repo`, no store hint.
+// mutation: read the members' indexes whatever the context's source.
+#[tokio::test]
+async fn find_on_a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &beta],
+        &[
+            old_row(&alpha, "docs/old-a.md", "Old a"),
+            old_row(&beta, "docs/old-b.md", "Old b"),
+        ],
+        false,
+    );
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    let mut got = repo_paths(&v);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            at("-", &alpha, "docs/old-a.md"),
+            at("-", &beta, "docs/old-b.md")
+        ],
+        "{v}"
+    );
+    for absent in ["scope_store", "not_opted_in", "checkouts_pending"] {
+        assert!(v["hints"].get(absent).is_none(), "{absent}: {v}");
+    }
+    assert!(v.get("partial").is_none(), "{v}");
+}
+
+/// E4b2-R9 and the old ids (E4a-R8): a session in a linked worktree reads its OWN checkout for its
+/// main checkout's member, and that checkout's items carry the ids of the session's own rule
+/// (`old_ids`: the main checkout's path), not `OldIds::for_root` of the worktree; another
+/// member's items carry that member's ids.
+// mutation: use `OldIds::for_root` for the session's own linked-worktree checkout; read the main
+// checkout instead of the worktree.
+#[tokio::test]
+async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_the_sessions_ids() {
+    let (tmp, main, wt, project) = linked_worktree(&[
+        (".codescout/repo.toml", "name = \"alpha\"\n"),
+        ("docs/a.md", PLAN),
+    ]);
+    let base = base_of(&tmp);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    std::fs::write(wt.join("docs/w.md"), PLAN).unwrap();
+    let project = CurrentProject {
+        umbrella: Some("u".into()),
+        ..project
+    };
+    let ctx = umbrella_ctx(project, &[&main, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    let mut got = repo_paths(&v);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            at("alpha", &wt, "docs/a.md"),
+            at("alpha", &wt, "docs/w.md"),
+            at("beta", &beta, "docs/b.md"),
+        ],
+        "the worktree's own checkout, with its uncommitted file: {v}"
+    );
+    for rel in ["docs/a.md", "docs/w.md"] {
+        assert_eq!(
+            item(&v, &wt, rel)["id"],
+            json!(id_at(&main, rel)),
+            "the session's own rule: the main checkout's id: {v}"
+        );
+    }
+    assert_eq!(
+        item(&v, &beta, "docs/b.md")["id"],
+        json!(id_at(&beta, "docs/b.md")),
+        "{v}"
+    );
+}
+
+/// E4b2-R9: a member that is a subdirectory of its checkout keeps only the documents under it
+/// (`Member::prefixes`), as the old filter's path prefix does; a member that is a whole checkout
+/// keeps all of its.
+// mutation: ignore the member's prefixes (list the whole checkout of every member).
+#[tokio::test]
+async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("sub/a.md", PLAN), ("other/o.md", PLAN)],
+    );
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let project = CurrentProject {
+        abs_path: alpha.join("sub"),
+        ..in_umbrella(&alpha)
+    };
+    let ctx = umbrella_ctx(project, &[&alpha.join("sub"), &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    let mut got = repo_paths(&v);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            at("alpha", &alpha, "sub/a.md"),
+            at("beta", &beta, "docs/b.md")
+        ],
+        "alpha's other/o.md is outside the member: {v}"
+    );
+}

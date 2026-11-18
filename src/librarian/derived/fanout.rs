@@ -28,14 +28,15 @@ const COULD_NOT_READ: &str = "the derived index of this checkout could not be re
 /// A member that answered: its name ([`checkout_name`]), its root as the caller gave it, and what
 /// `read` returned.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) struct Answered<T> {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "doc(find) names its items by the index's `checkout` row; read by \
+                      workspace_state_at in E4b-2 Task 11"
+        )
+    )]
     pub repo: String,
     pub root: PathBuf,
     pub value: T,
@@ -45,13 +46,6 @@ pub(crate) struct Answered<T> {
 /// that answered, the names of those still opening at the deadline, and the name and the fixed or
 /// outermost message of each that failed. No message names an absolute path.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) struct Fanout<T> {
     pub answered: Vec<Answered<T>>,
     pub pending: Vec<String>,
@@ -60,13 +54,6 @@ pub(crate) struct Fanout<T> {
 
 /// The time a fan-out may take: half of the tool timeout (`tool_timeout_secs`, 60 s by default),
 /// so the call still has time to answer with what came back (E4b2-R10).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) fn fanout_budget(tool_timeout_secs: u64) -> Duration {
     Duration::from_millis(tool_timeout_secs.saturating_mul(500))
 }
@@ -119,13 +106,6 @@ fn claim(root: &Path) -> Claim {
 /// names no absolute path; every other root is still waited for. Members are named by
 /// [`checkout_name`], read on their thread; a member whose thread has not read it yet is named by
 /// its directory.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) async fn read_members<T: Send + 'static>(
     roots: &[PathBuf],
     deadline: tokio::time::Instant,

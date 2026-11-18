@@ -390,13 +390,6 @@ impl OldIds {
     /// The old ids of the documents of the checkout at `root`, read without a worktree map: each is
     /// `artifact_id_from_abs(<root>/<rel_path>)`. For a member checkout of a wider scope
     /// (E4b2-R9), whose rows the session's own worktree map does not describe.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-        )
-    )]
     pub(crate) fn for_root(root: &Path) -> OldIds {
         OldIds {
             root: root.to_path_buf(),

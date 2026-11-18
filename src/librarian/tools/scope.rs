@@ -295,13 +295,6 @@ fn or_of_prefix_strings(roots: &[String]) -> FilterNode {
 /// One checkout a scope covers on the derived path (E4b2-R9): its git root, and the `rel_path`
 /// prefixes of the scope's members in it, each `""` (the whole checkout) or `"<dir>/"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) struct Member {
     pub git_root: PathBuf,
     /// The smallest set of prefixes that covers every member in this checkout, sorted: no prefix
@@ -314,13 +307,6 @@ pub(crate) struct Member {
 /// git repository by its directory name), never by a path. A call reads the derived index only
 /// when `not_opted_in` is empty: pages never mix stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "read by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) struct Members {
     pub checkouts: Vec<Member>,
     pub not_opted_in: Vec<String>,
@@ -336,13 +322,6 @@ pub(crate) struct Members {
 ///
 /// The caller has already checked that its context reads derived ([`derived_members`] does).
 /// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) fn members_of(
     ws: &WorkspaceConfig,
     current: Option<&CurrentProject>,
@@ -424,13 +403,6 @@ pub(crate) fn members_of(
 /// `ctx` was not built with [`DerivedSource::Checkout`], or there is no current project.
 ///
 /// [`DerivedSource::Checkout`]: super::DerivedSource::Checkout
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by doc(find) and workspace_state_at in E4b-2 Tasks 8-11"
-    )
-)]
 pub(crate) fn derived_members(ctx: &super::ToolContext, scope: Scope) -> Result<Option<Members>> {
     if ctx.derived != super::DerivedSource::Checkout {
         return Ok(None);

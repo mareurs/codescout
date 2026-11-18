@@ -134,6 +134,11 @@ pub struct ToolContext {
     /// context of the MCP server, `Absent` in the CLI's (E4a-R16) and by default in tests.
     /// [`derived_checkout`] says whether a call reads the derived index.
     pub derived: DerivedSource,
+    /// The `tool_timeout_secs` of the project this call resolves to (`config/project.rs`), the
+    /// server's own bound on the call: a fan-out over the member checkouts of a wider scope waits
+    /// half of it (E4b2-R10, `derived::fanout::fanout_budget`). The adapter sets it per call from
+    /// the project the server reads its timeout from; the default where none resolves.
+    pub tool_timeout_secs: u64,
 }
 
 /// Where a librarian read may come from, fixed when the [`ToolContext`] is built.
@@ -208,6 +213,7 @@ pub(crate) struct TestToolContextBuilder {
     /// exactly what made them fail from a cwd under `/tmp`.
     temp_guard: Option<crate::librarian::tools::temp_write_guard::TempGuardEnv>,
     derived: DerivedSource,
+    tool_timeout_secs: u64,
 }
 
 #[cfg(test)]
@@ -223,6 +229,7 @@ impl TestToolContextBuilder {
             current_project: None,
             temp_guard: None,
             derived: DerivedSource::Absent,
+            tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         }
     }
 
@@ -274,6 +281,11 @@ impl TestToolContextBuilder {
         self.derived = DerivedSource::Checkout;
         self
     }
+    /// The project's `tool_timeout_secs` instead of the default: a fan-out waits half of it.
+    pub(crate) fn with_tool_timeout_secs(mut self, secs: u64) -> Self {
+        self.tool_timeout_secs = secs;
+        self
+    }
 
     /// The fields existed from the start; only these setters were missing, which is
     /// why `reindex`'s embedding paths had no coverage at this layer — its own test
@@ -323,6 +335,7 @@ impl TestToolContextBuilder {
             // care get the production shape for a client that sent no token.
             progress: None,
             derived: self.derived,
+            tool_timeout_secs: self.tool_timeout_secs,
         }
     }
 }
