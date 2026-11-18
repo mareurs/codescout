@@ -206,6 +206,9 @@ fn cutoff_commit<'r>(
 ///
 /// One departure, for the caller that must say why a path it was asked about is no document: a
 /// directory or a submodule at a `.md` path is `NotADocument`, where the scan lists nothing.
+///
+/// A git failure (a missing or unreadable object) is a recoverable refusal that carries git2's
+/// class and code and no message, so no path.
 pub fn document_at(
     repo: &git2::Repository,
     cutoff: &Cutoff,
@@ -215,17 +218,34 @@ pub fn document_at(
     if !rel_path.ends_with(".md") || rel_path.split('/').any(str::is_empty) {
         return Ok(AtCommit::Absent);
     }
-    let commit = cutoff_commit(repo, cutoff)?;
-    let space = key_space_from_commit(repo, &commit)?;
-    Ok(match entry_at(repo, &commit, rel_path)? {
-        EntryAt::Absent => AtCommit::Absent,
-        EntryAt::NotBlob => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
-        // The scan checks the key space before it looks at the entry's mode or bytes.
-        _ if space.is_outside(rel_path) => AtCommit::NotADocument(OUTSIDE_KEY_SPACE),
-        EntryAt::Symlink => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
-        EntryAt::NotUtf8 => AtCommit::NotADocument(NOT_UTF8),
-        EntryAt::Text(text) => AtCommit::Document(Box::new(parse_document(rel_path, &text, rules))),
-    })
+    let read = || -> anyhow::Result<AtCommit> {
+        let commit = cutoff_commit(repo, cutoff)?;
+        let space = key_space_from_commit(repo, &commit)?;
+        Ok(match entry_at(repo, &commit, rel_path)? {
+            EntryAt::Absent => AtCommit::Absent,
+            EntryAt::NotBlob => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
+            // The scan checks the key space before it looks at the entry's mode or bytes.
+            _ if space.is_outside(rel_path) => AtCommit::NotADocument(OUTSIDE_KEY_SPACE),
+            EntryAt::Symlink => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
+            EntryAt::NotUtf8 => AtCommit::NotADocument(NOT_UTF8),
+            EntryAt::Text(text) => {
+                AtCommit::Document(Box::new(parse_document(rel_path, &text, rules)))
+            }
+        })
+    };
+    read().map_err(|e| no_git_message("read the document", e))
+}
+
+/// `err` with git's own text taken out: when a git2 error is anywhere in its chain, a recoverable
+/// refusal that carries that error's class and code alone. libgit2's messages name files (a pack
+/// or an object it cannot open), and so an absolute path. Any other error is returned as it is:
+/// the refusals of the key space file (a link, a parse error) name the commit and the relative
+/// path only.
+fn no_git_message(what: &str, err: anyhow::Error) -> anyhow::Error {
+    match err.chain().find_map(|e| e.downcast_ref::<git2::Error>()) {
+        Some(git) => git_refusal(what, git),
+        None => err,
+    }
 }
 
 const NOT_A_REGULAR_FILE: &str = "not a regular file";
@@ -236,23 +256,26 @@ const OUTSIDE_KEY_SPACE: &str = "outside the key space";
 /// prefix of the repo-relative path: a directory is written with its trailing `/`; `None` is
 /// all), sorted by path, each parsed with `rules`. The files are [`scan_commit`]'s, with the
 /// cutoff commit's key space: a file with no text (not UTF-8, a symlink, outside the key space)
-/// is not a document and is left out.
+/// is not a document and is left out. A git failure is a refusal as for [`document_at`].
 pub fn documents_at(
     repo: &git2::Repository,
     cutoff: &Cutoff,
     rules: &[CompiledRule],
     under: Option<&str>,
 ) -> anyhow::Result<Vec<(String, ParsedDocument)>> {
-    let commit = cutoff_commit(repo, cutoff)?;
-    let space = key_space_from_commit(repo, &commit)?;
-    Ok(scan_commit(repo, &commit, &space)?
-        .into_iter()
-        .filter(|file| under.is_none_or(|prefix| file.rel_path.starts_with(prefix)))
-        .filter_map(|file| {
-            let doc = parse_document(&file.rel_path, file.text.as_ref().ok()?, rules);
-            Some((file.rel_path, doc))
-        })
-        .collect())
+    let read = || -> anyhow::Result<Vec<(String, ParsedDocument)>> {
+        let commit = cutoff_commit(repo, cutoff)?;
+        let space = key_space_from_commit(repo, &commit)?;
+        Ok(scan_commit(repo, &commit, &space)?
+            .into_iter()
+            .filter(|file| under.is_none_or(|prefix| file.rel_path.starts_with(prefix)))
+            .filter_map(|file| {
+                let doc = parse_document(&file.rel_path, file.text.as_ref().ok()?, rules);
+                Some((file.rel_path, doc))
+            })
+            .collect())
+    };
+    read().map_err(|e| no_git_message("read the documents", e))
 }
 
 #[cfg(test)]
@@ -614,6 +637,120 @@ mod tests {
         let head = head_id(&repo);
         let got = document_at(&repo, &cutoff_of(head), "bad.md", &rules_of(&repo, head)).unwrap();
         assert_eq!(got, AtCommit::NotADocument("not UTF-8"));
+    }
+    /// A fixture repository that lost one object, reopened so no handle holds it in a cache, with
+    /// its `HEAD` commit and its rules (read before the object went: they are not what is tested).
+    fn repo_missing(
+        dir: &std::path::Path,
+        entries: &[(&str, u32, &[u8])],
+        victim: impl Fn(&git2::Commit) -> git2::Oid,
+    ) -> (git2::Repository, git2::Oid, Vec<CompiledRule>) {
+        let repo = repo_with(dir, entries);
+        let head = head_id(&repo);
+        let rules = rules_of(&repo, head);
+        let oid = victim(&repo.find_commit(head).unwrap());
+        crate::librarian::derived::testkit::delete_loose_object(&repo, oid);
+        drop(repo);
+        (git2::Repository::open(dir).unwrap(), head, rules)
+    }
+
+    /// The text of a refusal that must come from the `git_refusal` boundary: a recoverable one with
+    /// git2's class and code, none of git's own message, and no path of the repository.
+    fn assert_boundary_refusal(err: anyhow::Error, dir: &std::path::Path, what: &str) {
+        let msg = refusal(err);
+        assert!(msg.contains("git2 error class"), "{what}: {msg}");
+        assert!(!msg.contains("not found"), "{what}: git's message: {msg}");
+        let path = dir.to_str().unwrap();
+        assert!(
+            !msg.contains(path),
+            "{what}: names the repository path: {msg}"
+        );
+    }
+
+    // mutation: return the error of `entry_at`, `scan_commit` or `key_space_from_commit` as it
+    // comes (a plain anyhow error with git2's message in its chain, not a recoverable refusal).
+    #[test]
+    fn a_missing_object_is_a_refusal_with_git2s_class_and_code_and_no_message() {
+        let entries: &[(&str, u32, &[u8])] = &[
+            (
+                ".codescout/key-space.toml",
+                FILE,
+                b"exclude = [\"contrib\"]\n",
+            ),
+            ("docs/a.md", FILE, b"# A\n"),
+        ];
+        let id_at = |c: &git2::Commit, p: &str| {
+            c.tree()
+                .unwrap()
+                .get_path(std::path::Path::new(p))
+                .unwrap()
+                .id()
+        };
+        type Victim<'a> = Box<dyn Fn(&git2::Commit) -> git2::Oid + 'a>;
+        let victims: Vec<(&str, Victim)> = vec![
+            (
+                "the blob of the document",
+                Box::new(|c| id_at(c, "docs/a.md")),
+            ),
+            ("the tree of its directory", Box::new(|c| id_at(c, "docs"))),
+            (
+                "the key-space blob",
+                Box::new(|c| id_at(c, ".codescout/key-space.toml")),
+            ),
+            ("the root tree", Box::new(|c| c.tree_id())),
+        ];
+        for (what, victim) in victims {
+            let dir = tempfile::tempdir().unwrap();
+            let (repo, head, rules) = repo_missing(dir.path(), entries, victim);
+            let cutoff = cutoff_of(head);
+            let one = document_at(&repo, &cutoff, "docs/a.md", &rules).unwrap_err();
+            assert_boundary_refusal(one, dir.path(), &format!("document_at, {what}"));
+            let all = documents_at(&repo, &cutoff, &rules, None).unwrap_err();
+            assert_boundary_refusal(all, dir.path(), &format!("documents_at, {what}"));
+        }
+    }
+
+    // mutation: as above, for the one failure whose git2 message does name an absolute path (an
+    // object file the process may not open).
+    #[test]
+    fn an_unreadable_object_names_no_path_in_the_refusal() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(dir.path(), &[("docs/a.md", FILE, b"# A\n")]);
+        let head = head_id(&repo);
+        let rules = rules_of(&repo, head);
+        let blob = repo
+            .find_commit(head)
+            .unwrap()
+            .tree()
+            .unwrap()
+            .get_path(std::path::Path::new("docs/a.md"))
+            .unwrap()
+            .id();
+        let hex = blob.to_string();
+        let file = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+        drop(repo);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&file).is_ok() {
+            // Running as a user that ignores file modes (root): the failure cannot be made.
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            return;
+        }
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        let raw = repo.find_blob(blob).unwrap_err();
+        let path = dir.path().to_str().unwrap();
+        assert!(
+            raw.message().contains(path),
+            "premise: git2's own message names the object file: {}",
+            raw.message()
+        );
+        let cutoff = cutoff_of(head);
+        let one = document_at(&repo, &cutoff, "docs/a.md", &rules).unwrap_err();
+        assert_boundary_refusal(one, dir.path(), "document_at");
+        let all = documents_at(&repo, &cutoff, &rules, None).unwrap_err();
+        assert_boundary_refusal(all, dir.path(), "documents_at");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
 
     // mutation: ignore the cutoff commit's key space, or read it from HEAD, or decode before
