@@ -117,6 +117,9 @@ Live check of `27af4712c` (2026-11-18 16:54 to 17:00; binary `target/release/cod
 - One pair only. The two earlier runs (28.7 s with no delay, 24.3 s with a 45 s delay) ran at load 62 and do not separate the arms.
 - Main-checkout check: after `/mcp`, `lsp_events` shows rust, kotlin and java started in the same 4 s at server start. The `references` that followed took 251 ms, but a Rust mux of this workspace was already running for another session, so it proves nothing about the benefit.
 
+
+`call_graph` on a cold server (2026-11-18 18:03, load 58, fresh worktree, `scripts/probe-mcp-call.py`, seven calls 8 s apart, callers of `lsp_root_for`): the first call hit the 60 s tool timeout (`isError`, "Increase tool_timeout_secs"); calls 2 and 3 took 40.8 s and 37.0 s and returned 9 callers by tree-sitter; calls 4 to 7 took 5.6 s each with the same 9. A silent `0 edges` while the server loads, which I had seen once, did not reproduce, and an empty adjacency is never cached (`EdgeCache::store_resolution` returns early on an empty set). One run at high load. The cause of the 60 s is read from code and not measured: `uses_cold_start_retry_budget` in `src/lsp/client.rs` excludes only `workspace/symbol` from the long cold-start retry budget, and a comment there says that budget blows the 60 s tool limit. The early `rename` refusal is fixed separately in `fbb6365a7`.
+
 ## Tests added
 
 N/A.
