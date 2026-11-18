@@ -286,9 +286,11 @@ enum Commands {
     /// Exit codes: the script's own code passes through; 70 is a failure of the runner itself
     /// (its message on stderr starts with `codescout py:`); 2 is a usage error.
     ///
-    /// On unix, a SIGINT, SIGTERM or SIGHUP that reaches the runner while it waits for the
-    /// script or for an installer step goes on to that process, a second one too, and the runner
-    /// waits for it to end. When the signal ends it, the runner prints
+    /// On unix, a SIGINT, SIGTERM or SIGHUP that a process sends to the runner (`kill`) while it
+    /// waits for the script or for an installer step goes on to that process, a second one too,
+    /// and the runner waits for it to end. A terminal's Ctrl-C or hangup already reaches the
+    /// whole process group; on Linux the runner does not send it again (elsewhere it does, so
+    /// the process gets it twice). When the signal ends the process, the runner prints
     /// `codescout py: stopped by signal <n>` on stderr and exits 128 + n; a script that handles
     /// the signal and exits gives its own code. A setup that such a signal reaches stops when the
     /// installer step ends, however it ends: it prints that line, exits 128 + n and writes no

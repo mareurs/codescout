@@ -681,6 +681,120 @@ fn a_signal_the_runner_was_started_ignoring_stays_ignored() {
     assert_eq!(status.and_then(|s| s.code()), Some(143), "{status:?}");
     assert!(!alive(script.0));
 }
+/// `cmd` started as the leader of a new session whose controlling terminal is a new pty, with the
+/// pty as its stdin. Returns the master side: writing `\x03` to it makes the kernel send SIGINT
+/// to the terminal's foreground process group, the runner and its script, as a terminal's
+/// Ctrl-C does.
+#[cfg(target_os = "linux")]
+fn on_a_terminal(mut cmd: Command) -> (Command, std::fs::File) {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    // SAFETY: plain libc calls on a descriptor this test owns; the slave name is a C string the
+    // kernel wrote into `name`.
+    let (master, slave) = unsafe {
+        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(master >= 0, "posix_openpt");
+        assert_eq!(libc::grantpt(master), 0, "grantpt");
+        assert_eq!(libc::unlockpt(master), 0, "unlockpt");
+        let mut name = [0 as libc::c_char; 128];
+        assert_eq!(
+            libc::ptsname_r(master, name.as_mut_ptr(), name.len()),
+            0,
+            "ptsname_r"
+        );
+        (
+            std::fs::File::from_raw_fd(master),
+            std::ffi::CStr::from_ptr(name.as_ptr()).to_owned(),
+        )
+    };
+    // SAFETY: `setsid`, `open`, `ioctl` and `dup2` are async-signal-safe and act on the child only.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let fd = libc::open(slave.as_ptr(), libc::O_RDWR);
+            if fd < 0 || libc::ioctl(fd, libc::TIOCSCTTY, 0) < 0 || libc::dup2(fd, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    (cmd, master)
+}
+
+// F2 (re-review I-2): a terminal's Ctrl-C reaches the script once. The kernel sends it to the
+// whole foreground group, the script included, so the runner must not send the script a second
+// one. It still knows it was stopped: a script the Ctrl-C ends gives 130 and the stderr line.
+// Ten trials: before the fix 6 of 8 saw two (the second can merge into the first while it is
+// pending, so one trial alone proves little).
+// mutation: forward a signal whatever sent it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_ctrl_c_reaches_the_script_once() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let count_file = fx.state.path().join("count");
+    let counting = format!(
+        "count = []\ndef seen(*_):\n    count.append(1)\nsignal.signal(signal.SIGINT, seen)\n\
+         import threading\ndef report():\n    while not count:\n        time.sleep(0.01)\n    \
+         time.sleep(0.4)\n    open({count:?}, 'w').write(str(len(count)))\n    os._exit(0)\n\
+         threading.Thread(target=report, daemon=True).start()",
+        count = count_file.display().to_string()
+    );
+    write_script(&fx, "counting.py", &sleeper(&counting));
+    write_script(&fx, "plain.py", &sleeper(""));
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    let run = |script: &str| {
+        let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(&count_file);
+        let (cmd, master) = on_a_terminal(with_signals(
+            py(&fx, &[script, pid_file.to_str().unwrap()]),
+            &[],
+        ));
+        let mut cmd = cmd;
+        let runner = cmd
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&stderr).unwrap())
+            .spawn()
+            .unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
+        (runner, script, master)
+    };
+
+    let mut counts = Vec::new();
+    for _ in 0..10 {
+        let (mut runner, script, mut master) = run("counting.py");
+        master.write_all(b"\x03").unwrap();
+        let status = wait_bounded(&mut runner);
+        assert_eq!(status.and_then(|s| s.code()), Some(0), "{status:?}");
+        assert!(!alive(script.0));
+        counts.push(std::fs::read_to_string(&count_file).unwrap());
+    }
+    let (mut runner, script, mut master) = run("plain.py");
+    master.write_all(b"\x03").unwrap();
+    let status = wait_bounded(&mut runner);
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+
+    assert!(
+        counts.iter().all(|c| c == "1"),
+        "SIGINTs the script saw: {counts:?}"
+    );
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(130),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "codescout py: stopped by signal 2"),
+        "{stderr}"
+    );
+}
 
 /// A fake `uv` that writes its pid to `pid_file` and sleeps: an installer step that runs long.
 fn sleeping_uv(pid_file: &std::path::Path) -> tempfile::TempDir {

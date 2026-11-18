@@ -3,10 +3,14 @@
 //!
 //! A terminal's Ctrl-C reaches the whole foreground process group, the child included, and
 //! `run_command` kills the process group. A signal sent to the runner alone (a `kill <pid>`, a
-//! supervisor's SIGTERM, a closed session's SIGHUP) would otherwise end the runner and leave the
-//! child running. So on unix, while a child runs, the runner catches the three signals and sends
-//! each one on to the child, the second and later ones too, then waits for the child to end. The
-//! child stays in the runner's process group, so the terminal's Ctrl-C still reaches it directly.
+//! supervisor's SIGTERM) would otherwise end the runner and leave the child running. So on unix,
+//! while a child runs, the runner catches the three signals and sends each one that a process
+//! sent it (`kill`) on to the child, the second and later ones too, then waits for the child to
+//! end. A signal the kernel sent to the whole group (a terminal's Ctrl-C, a hangup's SIGHUP;
+//! Linux tells it by `SI_KERNEL`) already reached the child and is not sent again. The child
+//! stays in the runner's process group, so the terminal's Ctrl-C still reaches it directly, once.
+//! A `killpg` from another process is a `kill`, so the child gets that one twice. Elsewhere than
+//! Linux every caught signal is sent on, and a terminal's Ctrl-C reaches the child twice.
 //!
 //! The runner never escalates: a child that ignores or handles the signal and goes on running is
 //! waited for, and is not killed with SIGKILL. A signal that the runner was started ignoring
@@ -150,15 +154,31 @@ mod unix {
     static LAST: AtomicI32 = AtomicI32::new(0);
 
     /// The handler: records the signal and sends it on to the child, or leaves it pending when
-    /// there is no child yet. Async-signal-safe: atomics and `kill` only.
+    /// there is no child yet. Async-signal-safe: atomics, a read of `info` and `kill` only.
     ///
-    /// The handler stores [`PENDING`] before it reads [`CHILD`], and [`Forwarding::watch`]
-    /// stores [`CHILD`] before it takes [`PENDING`]: whichever runs second sees the other's
-    /// write, and whoever takes [`PENDING`] first sends it, so each signal goes to the child
-    /// once.
-    extern "C" fn forward(signal: libc::c_int) {
+    /// A signal the kernel sent ([`from_the_kernel`]: a terminal's Ctrl-C, or the SIGHUP of a
+    /// hangup) went to the terminal's whole foreground process group, the child included, so it
+    /// is recorded and not sent again: the child gets it once, as it did without the runner.
+    /// When there is no child yet, it may have been signalled before the child was forked, so it
+    /// is kept pending, and [`Forwarding::watch`] sends it.
+    ///
+    /// Otherwise (a `kill` of the runner) the handler stores [`PENDING`] before it reads
+    /// [`CHILD`], and [`Forwarding::watch`] stores [`CHILD`] before it takes [`PENDING`]:
+    /// whichever runs second sees the other's write, and whoever takes [`PENDING`] first sends
+    /// it, so each signal goes to the child once.
+    extern "C" fn forward(
+        signal: libc::c_int,
+        info: *mut libc::siginfo_t,
+        _context: *mut libc::c_void,
+    ) {
         MASK.fetch_or(1 << (signal as u64 & 63), SeqCst);
         LAST.store(signal, SeqCst);
+        if from_the_kernel(info) {
+            if CHILD.load(SeqCst) == 0 {
+                PENDING.store(signal, SeqCst);
+            }
+            return;
+        }
         PENDING.store(signal, SeqCst);
         let pid = CHILD.load(SeqCst);
         if pid > 0 && PENDING.swap(0, SeqCst) != 0 {
@@ -169,14 +189,34 @@ mod unix {
         }
     }
 
+    /// Whether the kernel sent the signal (`si_code == SI_KERNEL`, Linux): the terminal driver
+    /// sends a Ctrl-C's SIGINT and a hangup's SIGHUP that way, to a whole process group. A
+    /// `kill(2)` or `killpg(2)` from a process is `SI_USER`. Elsewhere the code that marks a
+    /// terminal's signal differs, so every signal is forwarded there, and a terminal's Ctrl-C
+    /// reaches the child twice.
+    #[cfg(target_os = "linux")]
+    fn from_the_kernel(info: *const libc::siginfo_t) -> bool {
+        // SAFETY: with `SA_SIGINFO` the kernel passes a valid `siginfo_t` for the signal.
+        !info.is_null() && unsafe { (*info).si_code } == libc::SI_KERNEL
+    }
+
+    /// [`from_the_kernel`] where `SI_KERNEL` is not known to mark a terminal's signal: never.
+    #[cfg(not(target_os = "linux"))]
+    fn from_the_kernel(_info: *const libc::siginfo_t) -> bool {
+        false
+    }
+
     /// The dispositions [`Forwarding::install`] replaced, put back on drop.
     pub(super) struct Forwarding {
         previous: Vec<(libc::c_int, libc::sigaction)>,
     }
 
     impl Forwarding {
-        /// Installs [`forward`] for each of [`FORWARDED`] that is not ignored. `SA_RESTART`, so a
-        /// read or a wait that the signal interrupts goes on.
+        /// Installs [`forward`] for each of [`FORWARDED`] that is not ignored. `SA_SIGINFO`, so
+        /// the handler sees who sent the signal; `SA_RESTART`, so a read or a wait that the
+        /// signal interrupts goes on. All three are blocked while the handler runs, so one
+        /// handler never interrupts another between its store of [`PENDING`] and its read of
+        /// [`CHILD`], where the outer signal would be lost.
         pub(super) fn install() -> Self {
             CHILD.store(0, SeqCst);
             PENDING.store(0, SeqCst);
@@ -194,9 +234,14 @@ mod unix {
                         continue;
                     }
                     let mut action: libc::sigaction = std::mem::zeroed();
-                    action.sa_sigaction = forward as extern "C" fn(libc::c_int) as usize;
-                    action.sa_flags = libc::SA_RESTART;
+                    action.sa_sigaction = forward
+                        as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)
+                        as usize;
+                    action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
                     libc::sigemptyset(&mut action.sa_mask);
+                    for blocked in FORWARDED {
+                        libc::sigaddset(&mut action.sa_mask, blocked);
+                    }
                     let mut replaced: libc::sigaction = std::mem::zeroed();
                     if libc::sigaction(signal, &action, &mut replaced) == 0 {
                         previous.push((signal, replaced));
