@@ -615,14 +615,20 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["entry_links"] = v;
     }
 
-    let freshness =
+    // `superseded_by` has no event section on the derived path (E4b2-R4), so a derived subject is
+    // superseded when its status says so (E4b2-R5, as `state_at` does, E4b2-R6); the old catalog's
+    // `latest_event_kind` decides for every other subject.
+    let freshness = if derived_events.is_some() && row.status == "superseded" {
+        crate::librarian::freshness::Freshness::Superseded
+    } else {
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
             latest_event_kind: latest_event_row.as_ref().map(|e| e.kind.as_str()),
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
             topo_distance_from_head: commits_behind_head,
             freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
-        });
+        })
+    };
     out["freshness"] = serde_json::to_value(freshness)?;
     out["latest_event"] = match latest_event_row {
         Some(ref e) => json!({

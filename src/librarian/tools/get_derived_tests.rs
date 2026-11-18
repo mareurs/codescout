@@ -518,3 +518,33 @@ async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sec
         "{bare}"
     );
 }
+
+/// `superseded_by` has no event section (E4b2-R4): a superseded document says so by its status, so
+/// the derived `get` reports `freshness: "superseded"` from `status: superseded`, as `state_at`
+/// does (E4b2-R6). Any other status keeps the freshness the events give.
+///
+/// mutation: leave out the status branch (the superseded document reads "unknown"), or apply it
+/// whatever the status.
+#[tokio::test]
+async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_is_superseded() {
+    let (_tmp, root) = opted_in(&[
+        (
+            "docs/old.md",
+            "---\nstatus: superseded\ntitle: Old\n---\n# Old\n",
+        ),
+        ("docs/live.md", PLAN),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let old = got(&ctx, json!({"id": "old"})).await;
+    assert_eq!(old["status"], "superseded", "{old}");
+    assert!(
+        old["latest_event"].is_null(),
+        "no superseded_by section: {old}"
+    );
+    assert_eq!(old["freshness"], "superseded", "{old}");
+
+    let live = got(&ctx, json!({"id": "live"})).await;
+    assert_eq!(live["status"], "active", "{live}");
+    assert_eq!(live["freshness"], "unknown", "no reviewed event: {live}");
+}
