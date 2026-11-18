@@ -1309,7 +1309,22 @@ mod tests {
             "{reason}"
         );
         assert!(reason.ends_with("; then commit"), "{reason}");
+        assert!(
+            reason.contains(&format!("'{gone}' (the peer deleted them)")),
+            "{reason}"
+        );
         assert!(!reason.contains("git restore"), "{reason}");
+    }
+
+    #[test]
+    fn a_diff_that_fails_is_unlistable_and_not_a_peer_that_changed_no_path() {
+        let t = repo(true);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let zeros = "0".repeat(40);
+        // `zeros` resolves to no commit, so `git diff` fails.
+        let text = not_undone(&t.git(), &zeros, &head, "abc", "why");
+        assert!(text.contains("could not be listed"), "{text}");
+        assert!(!text.contains("changed no path"), "{text}");
     }
 
     #[test]
