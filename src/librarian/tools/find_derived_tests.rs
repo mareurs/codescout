@@ -1,7 +1,8 @@
-//! `doc(find)` over the checkout's derived index (E4a Task 6): a structured `find` at scope
-//! `project` lists the checkout's committed files and working tree, with their keys, filtered as
-//! E4a-R19 rules and ordered as E4a-R9 rules; `semantic`, the wider scopes and the widening hints
-//! stay on the old catalog.
+//! `doc(find)` over the checkout's derived index (E4a Task 6, E4b-2 Task 8): a structured `find`
+//! at scope `project` or `repo` lists the checkout's committed files and working tree, with their
+//! keys, filtered as E4a-R19 rules and ordered as E4a-R9 rules, and `more_in_repo` is counted from
+//! the same index (E4b2-R11); `semantic`, the scopes `umbrella` and `all` and the other widening
+//! hints stay on the old catalog.
 //!
 //! Every test that reads the index builds a temp project that is its own opted-in git repository
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.
@@ -460,9 +461,9 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
     assert_eq!(rels(&v, &root), ["docs/plan.md"], "{v}");
     assert!(
         v["hints"].get("more_in_repo").is_none() && v["hints"].get("hidden_archived").is_none(),
-        "`more_in_repo` is the old catalog's count, which is not taken against a `key` filter \
-         (the old catalog has no `key`); `hidden_archived` is computed from the derived set, \
-         where no matching document is archived: {v}"
+        "`more_in_repo` is counted from the same index (E4b2-R11), where a project that is its \
+         git root has nothing more in its repo; `hidden_archived` is computed from the derived \
+         set, where no matching document is archived: {v}"
     );
     let v = found(
         &ctx,
@@ -651,8 +652,10 @@ async fn a_worktree_session_lists_its_own_checkout() {
     assert!(plan.get("overlay").is_none(), "{plan}");
 }
 
+/// `semantic` reads the old catalog; scope `repo` reads the checkout's index (E4b2-R9, E4b2-R11;
+/// E4a read it from the old catalog).
 #[tokio::test]
-async fn semantic_and_wider_scopes_still_read_the_old_catalog() {
+async fn semantic_reads_the_old_catalog_and_scope_repo_reads_the_index() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
     let rows = [old_row(&root, "docs/plan.md", "Old title")];
     let ctx = derived_ctx(plain(&root), &rows);
@@ -662,34 +665,18 @@ async fn semantic_and_wider_scopes_still_read_the_old_catalog() {
     assert_eq!(v["items"][0]["key"], "plan");
     let v = found(&ctx, json!({"scope": "repo"})).await;
     assert_eq!(rels(&v, &root), ["docs/plan.md"], "{v}");
-    assert_eq!(v["items"][0]["title"], "Old title", "the old row: {v}");
-    assert!(
-        v["items"][0].get("key").is_none(),
-        "an old-catalog item has no key: {v}"
+    assert_eq!(
+        v["items"][0]["title"], "Plan A",
+        "the derived document: {v}"
+    );
+    assert_eq!(
+        v["items"][0]["key"], "plan",
+        "a derived item has its key: {v}"
     );
 
     // `semantic` over an empty vector store: the old catalog's path answers with nothing, where
     // the derived page would list the document.
-    let cat = Catalog::open_in_memory().unwrap();
-    artifact::upsert(&cat, &rows[0]).unwrap();
-    let store_catalog = Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap()));
-    let semantic = TestToolContextBuilder::new(cat)
-        .with_root(Root {
-            name: "r".into(),
-            path: root.clone(),
-        })
-        .with_current_project(Arc::new(plain(&root)))
-        .with_derived_reads()
-        .with_embedding(Arc::new(
-            crate::librarian::embedding::EmbeddingService::new(
-                crate::librarian::embedding::test_support::CountingEmbedder::new(768),
-            ),
-        ))
-        .with_artifact_store(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(store_catalog),
-        ))
-        .build();
-    assert!(derived_checkout(&semantic).unwrap().is_some());
+    let semantic = semantic_ctx(&root, &rows);
     let v = found(&semantic, json!({"semantic": "plan"})).await;
     assert_eq!(v["count"], 0, "not routed to the derived page: {v}");
 }
@@ -756,8 +743,305 @@ async fn more_in_scope_counts_the_derived_total() {
     assert_eq!(v["hints"]["more_in_scope"], json!(1), "{v}");
     assert!(
         v["hints"].get("more_in_repo").is_none(),
-        "more_in_repo stays the old catalog's (1 row in the repo, 1 in the project): {v}"
+        "more_in_repo is counted from the same index (E4b2-R11), and a project that is its git \
+         root has nothing more in its repo: {v}"
     );
+}
+
+/// A project that is the subdirectory `dir` of the plain checkout at `root`.
+fn subdirectory(root: &Path, dir: &str) -> CurrentProject {
+    CurrentProject {
+        abs_path: root.join(dir),
+        git_root: root.to_path_buf(),
+        main_root: None,
+        umbrella: None,
+    }
+}
+
+/// A context that reads `root`'s derived index and searches `semantic` over an empty vector store,
+/// its old catalog holding `rows`.
+fn semantic_ctx(root: &Path, rows: &[ArtifactRow]) -> ToolContext {
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in rows {
+        artifact::upsert(&cat, row).unwrap();
+    }
+    let store_catalog = Arc::new(parking_lot::Mutex::new(Catalog::open_in_memory().unwrap()));
+    let ctx = TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: root.to_path_buf(),
+        })
+        .with_current_project(Arc::new(plain(root)))
+        .with_derived_reads()
+        .with_embedding(Arc::new(
+            crate::librarian::embedding::EmbeddingService::new(
+                crate::librarian::embedding::test_support::CountingEmbedder::new(768),
+            ),
+        ))
+        .with_artifact_store(Arc::new(
+            crate::librarian::artifact_store::SqliteVecArtifactStore::new(store_catalog),
+        ))
+        .build();
+    assert!(
+        derived_checkout(&ctx).unwrap().is_some(),
+        "precondition: the context reads the checkout's derived index"
+    );
+    ctx
+}
+
+/// E4b2-R9: `repo` is the current checkout without the subdirectory prefix. A subdirectory
+/// project's `scope=repo` lists every document of the checkout from its derived index, committed
+/// and uncommitted, in E4a-R9's order, with the derived titles and keys and the old ids.
+// mutation: pass the project's prefix at scope `repo`; read the old catalog at scope `repo`.
+#[tokio::test]
+async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirectory() {
+    let doc = md("spec", "active", "D", "");
+    let (_tmp, root) = opted_in(&[
+        ("sub/docs/a.md", &doc),
+        ("sub-x/b.md", &doc),
+        ("top.md", &doc),
+    ]);
+    // The old catalog holds one row, with a title only it has.
+    let ctx = derived_ctx(
+        subdirectory(&root, "sub"),
+        &[old_row(&root, "top.md", "Old title")],
+    );
+    std::fs::write(root.join("new.md"), md("note", "open", "New", "")).unwrap();
+
+    let v = found(&ctx, json!({"scope": "repo"})).await;
+    assert_eq!(
+        rels(&v, &root),
+        ["new.md", "sub-x/b.md", "sub/docs/a.md", "top.md"],
+        "{v}"
+    );
+    assert_eq!(v["count"], 4, "{v}");
+    assert_eq!(item(&v, &root, "new.md")["uncommitted"], json!(true));
+    let top = item(&v, &root, "top.md");
+    assert_eq!(
+        (&top["key"], &top["title"], &top["id"]),
+        (&json!("top"), &json!("D"), &json!(id_at(&root, "top.md"))),
+        "the derived document, shown with its old id: {v}"
+    );
+    assert!(
+        v["hints"].get("unindexed_files").is_none(),
+        "the working-tree layer covers the tree: {v}"
+    );
+
+    // `rel_path` is relative to the git root, and a document outside the project matches.
+    let v = found(
+        &ctx,
+        json!({"scope": "repo", "filter": {"rel_path": {"prefix": "sub-x/"}}}),
+    )
+    .await;
+    assert_eq!(rels(&v, &root), ["sub-x/b.md"], "{v}");
+
+    // A page of the whole checkout, and no wider rung inside it.
+    let v = found(&ctx, json!({"scope": "repo", "limit": 1, "offset": 1})).await;
+    assert_eq!(rels(&v, &root), ["sub-x/b.md"], "{v}");
+    assert_eq!(v["hints"]["more_in_scope"], json!(2), "{v}");
+    assert!(v["hints"].get("more_in_repo").is_none(), "{v}");
+}
+
+/// E4b2-R11: once a checkout reads derived at project scope, `more_in_repo` is counted from the
+/// same index, so following `expand` delivers the count, whatever the filter (a `key` filter too,
+/// which the old catalog cannot count) and whatever the page.
+// mutation: count `more_in_repo` from the old catalog; count it with the project's prefix; count
+// it against the page instead of the match set.
+#[tokio::test]
+async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
+    let spec = md("spec", "active", "S", "");
+    let note = md("note", "active", "N", "");
+    let archived = md("spec", "archived", "Old", "");
+    let (_tmp, root) = opted_in(&[
+        ("sub/a.md", &spec),
+        ("sub/b.md", &note),
+        ("other/c.md", &spec),
+        ("other/d.md", &note),
+        ("other/old.md", &archived),
+        ("top.md", &spec),
+    ]);
+    // The old catalog disagrees with the index: one row in the project, two outside it that the
+    // checkout does not hold.
+    let ctx = derived_ctx(
+        subdirectory(&root, "sub"),
+        &[
+            old_row(&root, "sub/a.md", "A"),
+            old_row(&root, "gone/x.md", "X"),
+            old_row(&root, "gone/y.md", "Y"),
+        ],
+    );
+
+    for (args, in_project, more) in [
+        (json!({}), 2, Some(3)),
+        (json!({"kind": "spec"}), 1, Some(2)),
+        (
+            json!({"filter": {"key": {"in": ["a", "c", "old"]}}}),
+            1,
+            Some(1),
+        ),
+        (json!({"include_archived": true}), 2, Some(4)),
+        (json!({"filter": {"key": {"eq": "a"}}}), 1, None),
+    ] {
+        let p = found(&ctx, args.clone()).await;
+        assert_eq!(p["count"], in_project, "{args}: {p}");
+        assert_eq!(
+            p["hints"].get("more_in_repo"),
+            more.map(|n| json!(n)).as_ref(),
+            "{args}: {p}"
+        );
+        let mut wide = args.clone();
+        wide["scope"] = json!("repo");
+        let r = found(&ctx, wide).await;
+        assert_eq!(
+            r["count"].as_u64().unwrap(),
+            in_project + more.unwrap_or(0),
+            "{args}: following the hint delivers its count: {p} then {r}"
+        );
+        assert_eq!(
+            p["hints"]["expand"]
+                .as_array()
+                .is_some_and(|e| e.contains(&json!("scope=\"repo\""))),
+            more.is_some(),
+            "{args}: `expand` names `repo` exactly when there is more there: {p}"
+        );
+    }
+
+    let v = found(&ctx, json!({"limit": 1})).await;
+    assert_eq!(v["count"], 1, "{v}");
+    assert_eq!(
+        (&v["hints"]["more_in_scope"], &v["hints"]["more_in_repo"]),
+        (&json!(1), &json!(3)),
+        "`more_in_repo` is measured from the project's match set, not its page: {v}"
+    );
+    assert!(
+        v["hints"].get("hidden_archived").is_none(),
+        "the archived other/old.md is outside the project, so the project hides none: {v}"
+    );
+    let v = found(&ctx, json!({"scope": "repo"})).await;
+    assert_eq!(
+        v["hints"]["hidden_archived"],
+        json!(1),
+        "the checkout hides other/old.md: {v}"
+    );
+}
+
+/// E4b2-R11: the derived path counts no main twins. A linked worktree's index holds its own
+/// documents only, so `scope=repo` there lists the worktree's checkout once (a file deleted in the
+/// worktree is gone, one added there is listed), with the main rows' old ids, and `more_in_repo` at
+/// project scope is that count less the project's (bug `3da0c4251d56a2b9` does not arise).
+// mutation: count the main checkout's documents too; dedup or read the old catalog in a worktree.
+#[tokio::test]
+async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
+    let (_tmp, main, wt, project) = linked_worktree(&[
+        ("sub/a.md", PLAN),
+        ("other/b.md", PLAN),
+        ("other/c.md", PLAN),
+    ]);
+    let project = CurrentProject {
+        abs_path: wt.join("sub"),
+        ..project
+    };
+    let ctx = derived_ctx(
+        project,
+        &[
+            old_row(&main, "sub/a.md", "Main a"),
+            old_row(&main, "other/b.md", "Main b"),
+            old_row(&main, "other/c.md", "Main c"),
+        ],
+    );
+    std::fs::remove_file(wt.join("other/c.md")).unwrap();
+    std::fs::write(wt.join("other/d.md"), PLAN).unwrap();
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(rels(&v, &wt), ["sub/a.md"], "{v}");
+    assert_eq!(
+        v["hints"]["more_in_repo"],
+        json!(2),
+        "the worktree's own other/b.md and other/d.md, and no main twin: {v}"
+    );
+
+    let v = found(&ctx, json!({"scope": "repo"})).await;
+    assert_eq!(
+        rels(&v, &wt),
+        ["other/d.md", "other/b.md", "sub/a.md"],
+        "{v}"
+    );
+    assert_eq!(v["count"], 3, "{v}");
+    for rel in ["other/d.md", "other/b.md", "sub/a.md"] {
+        let i = item(&v, &wt, rel);
+        assert_eq!(
+            i["id"],
+            json!(id_at(&main, rel)),
+            "the main row's old id: {i}"
+        );
+        assert!(i.get("overlay").is_none(), "{i}");
+    }
+    assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
+}
+
+/// E4b2-R11: `semantic` stays on the old catalog (E5) at scope `repo` as at scope `project`: over
+/// an empty vector store it answers with nothing, where the derived page would list the document.
+// mutation: send `semantic` to the derived index at scope `repo`.
+#[tokio::test]
+async fn find_semantic_stays_on_the_old_catalog_at_scope_repo() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = semantic_ctx(&root, &[old_row(&root, "docs/plan.md", "Old title")]);
+    for scope in ["project", "repo"] {
+        let v = found(&ctx, json!({"semantic": "plan", "scope": scope})).await;
+        assert_eq!(
+            v["count"], 0,
+            "{scope}: not routed to the derived page: {v}"
+        );
+        assert!(
+            v["hints"].get("more_in_scope").is_none() && v["hints"].get("more_in_repo").is_none(),
+            "{scope}: the semantic path's hints, not the derived page's counts: {v}"
+        );
+    }
+}
+
+/// A checkout that is a bare repository has no working tree, so no derived index: at scope `repo`,
+/// as at scope `project` (E4a), the call is refused as a non-checkout by `open_fresh`, with a text
+/// that names no absolute path, never answered from the old catalog.
+// mutation: fall back to the old catalog for a bare repository at scope `repo`; drop the checkout
+// root check of `open_fresh`.
+#[tokio::test]
+async fn find_scope_repo_on_a_checkout_that_is_a_bare_repository_is_refused_as_a_non_checkout() {
+    let (tmp, main) = opted_in(&[("docs/plan.md", PLAN)]);
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let bare = base.join("bare.git");
+    git(
+        &base,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            &format!("file://{}", main.display()),
+            bare.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        git2::Repository::open(&bare).unwrap().is_bare(),
+        "precondition: a bare repository"
+    );
+    let ctx = derived_ctx(plain(&bare), &[old_row(&bare, "docs/plan.md", "Old")]);
+
+    for scope in ["repo", "project"] {
+        let e = find(&ctx, json!({"scope": scope})).await.unwrap_err();
+        assert!(
+            e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+                .is_some(),
+            "{scope}: a recoverable refusal: {e:#}"
+        );
+        let text = format!("{e:#}");
+        assert!(
+            text.contains("not the root of a git working tree"),
+            "{scope}: refused as a non-checkout: {text}"
+        );
+        assert!(
+            !text.contains(&*base.to_string_lossy()),
+            "{scope}: the refusal names no absolute path: {text}"
+        );
+    }
 }
 
 /// The old SQL path and the derived page answer one fixture with the same documents where E4a-R19
@@ -846,6 +1130,7 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
             let page = derived_page(
                 derived,
                 project,
+                crate::librarian::tools::scope::Scope::Project,
                 Some(&parse(filter.clone())),
                 ArchivedCount::NotHidden,
                 500,

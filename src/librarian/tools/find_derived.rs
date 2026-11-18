@@ -1,11 +1,14 @@
-//! The page of a structured `doc(find)` at effective scope `project` when the call reads the
-//! checkout's derived index (E4a Task 6, E4a-R9).
+//! The page of a structured `doc(find)` at effective scope `project` or `repo` when the call reads
+//! the checkout's derived index (E4a Task 6, E4a-R9; E4b-2 Task 8, E4b2-R9, E4b2-R11).
 //!
 //! [`derived_page`] lists the documents of the checkout's committed files and working tree,
 //! filtered by the caller's AST as `filter::eval_catalog` matches it (E4a-R19) and ordered as
-//! E4a-R9 rules. Everything else of `find` stays on the old catalog: `semantic`, the scopes
-//! `repo`, `umbrella` and `all`, the widening hints, the `augmented` id list (E4a-R8), and the
-//! claim hint. The page's ids are the old ids (E4a-R8), so those facts are read by them.
+//! E4a-R9 rules: at `project` the documents under the project's subdirectory, at `repo` every
+//! document of the checkout. It counts the matches of the whole checkout as well, so `more_in_repo`
+//! at `project` is the count `repo` delivers (E4b2-R11). Everything else of `find` stays on the old
+//! catalog: `semantic`, the scopes `umbrella` and `all`, the other widening hints, the `augmented`
+//! id list (E4a-R8), and the claim hint. The page's ids are the old ids (E4a-R8), so those facts
+//! are read by them.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -16,6 +19,7 @@ use serde_json::{json, Map, Value};
 use super::doc_ref::old_ids;
 use super::find::PageItem;
 use super::get_derived::read_fresh;
+use super::scope::Scope;
 use super::ToolContext;
 use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::catalog::{augmentation, Catalog};
@@ -55,6 +59,10 @@ pub(super) struct DerivedCounts {
     /// How many documents the archived-hide keeps off the page (`hidden_archived`); `None` when
     /// the call hides nothing ([`ArchivedCount::NotHidden`]).
     pub hidden_archived: Option<usize>,
+    /// How many documents of the whole checkout match, whatever the scope's prefix: what the same
+    /// call at scope `repo` lists in all (`more_in_repo` at scope `project`, E4b2-R11). Equal to
+    /// `total` at scope `repo`.
+    pub in_repo: usize,
 }
 
 /// Whether the page hides archived documents, and so whether [`derived_page`] counts them.
@@ -86,19 +94,23 @@ impl DerivedPage {
     }
 }
 
-/// The documents of `project`'s checkout that `filter` matches, the page `offset..offset + limit`
-/// of them, and their counts.
+/// The documents of `project`'s checkout in `scope` that `filter` matches, the page
+/// `offset..offset + limit` of them, and their counts.
 ///
 /// `filter` is `find`'s `base`: the caller's AST with the `kind`/`status` shortcuts, the
 /// `rel_path` lift, the archived-hide and the `augmented` id list merged in, before `apply_scope`
 /// (whose `abs_path` prefixes and worktree exclusion describe the old catalog's rows). It is
 /// refused as `compile` refuses it, with `key` accepted too ([`filter::check_allowed`]), whatever
-/// the documents in scope, and each document is matched as [`document_json`] shapes it. A project
-/// that is a subdirectory of its git root keeps the documents under it only; `rel_path` stays
-/// relative to the git root there, so `docs/a.md` of project `sub` is matched as `sub/docs/a.md`
-/// (E4a-R19).
+/// the documents in scope, and each document is matched as [`document_json`] shapes it.
 ///
-/// With [`ArchivedCount::Hidden`], the documents the caller's filter matches without the
+/// `scope` is [`Scope::Project`] or [`Scope::Repo`] (E4b2-R9). At `project`, a project that is a
+/// subdirectory of its git root keeps the documents under it only; `rel_path` stays relative to
+/// the git root there, so `docs/a.md` of project `sub` is matched as `sub/docs/a.md` (E4a-R19).
+/// At `repo` every document of the checkout is in scope: no prefix, no other index. Either way the
+/// matches of the whole checkout are counted too ([`DerivedCounts::in_repo`], E4b2-R11). In a
+/// linked worktree the index is the worktree's own, so no main twin is counted.
+///
+/// With [`ArchivedCount::Hidden`], the documents in scope the caller's filter matches without the
 /// archived-hide are counted over the same documents, and the difference is
 /// [`DerivedCounts::hidden_archived`].
 ///
@@ -110,6 +122,7 @@ impl DerivedPage {
 pub(super) async fn derived_page(
     ctx: &ToolContext,
     project: &CurrentProject,
+    scope: Scope,
     filter: Option<&FilterNode>,
     archived: ArchivedCount<'_>,
     limit: usize,
@@ -122,31 +135,38 @@ pub(super) async fn derived_page(
     for f in [filter, unhidden.flatten()].into_iter().flatten() {
         filter::check_allowed(f, &["key"])?;
     }
+    let under = match scope {
+        Scope::Project => subdirectory_prefix(project)?,
+        Scope::Repo => None,
+        Scope::Umbrella | Scope::All => {
+            anyhow::bail!("internal: the derived page reads one checkout, at scope project or repo")
+        }
+    };
     let documents = read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?)).await?;
     let ids = old_ids(ctx, project)?;
-    let under = subdirectory_prefix(project)?;
 
     let mut matched: Vec<(DocumentRow, String)> = Vec::new();
     let mut unhidden_matches = 0usize;
+    let mut in_repo = 0usize;
     for document in documents {
-        if under
+        let in_scope = under
             .as_deref()
-            .is_some_and(|prefix| !document.rel_path.starts_with(prefix))
-        {
-            continue;
-        }
+            .is_none_or(|prefix| document.rel_path.starts_with(prefix));
         let id = ids.id_for(&document.rel_path);
         let abs_path = project.git_root.join(&document.rel_path);
         let entry = document_json(&document, &id, &abs_path);
         let matches =
             |f: Option<&FilterNode>| f.map_or(Ok(true), |f| filter::eval_catalog(f, &entry));
-        if let Some(unhidden) = unhidden {
+        if let Some(unhidden) = unhidden.filter(|_| in_scope) {
             if matches(unhidden)? {
                 unhidden_matches += 1;
             }
         }
         if matches(filter)? {
-            matched.push((document, id));
+            in_repo += 1;
+            if in_scope {
+                matched.push((document, id));
+            }
         }
     }
     matched.sort_by(|(a, _), (b, _)| {
@@ -165,6 +185,7 @@ pub(super) async fn derived_page(
     let counts = DerivedCounts {
         total,
         hidden_archived: unhidden.map(|_| unhidden_matches.saturating_sub(total)),
+        in_repo,
     };
     let mut by_kind = BTreeMap::new();
     for (document, _) in &matched {

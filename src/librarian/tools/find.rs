@@ -273,8 +273,8 @@ fn build_hints(
 
     // On the derived path a filter may name `key`, a field of the index that the old catalog has
     // no column for; the counts of the old catalog cannot be taken against it, so the widening
-    // hints that compare with them (`more_in_repo`, `more_in_umbrella`, `more_in_workspace`) are
-    // not computed for such a filter (E4a-R23).
+    // hints that compare with them (`more_in_umbrella`, `more_in_workspace`) are not computed for
+    // such a filter (E4a-R23). `more_in_repo` is the derived index's own count there (E4b2-R11).
     let old_counts = derived_total.is_none()
         || base.is_none_or(|b| crate::librarian::filter::check_allowed(b, &[]).is_ok());
     let here = if old_counts {
@@ -335,18 +335,28 @@ fn build_hints(
         );
     }
 
-    if old_counts && !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
-        let in_repo = count_for_scope(
-            cat,
-            base,
-            ws,
-            current,
-            Scope::Repo,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
-        let extra = in_repo.saturating_sub(here);
-        if extra > 0 {
+    // On the derived path `more_in_repo` is counted from the same index as the page (E4b2-R11):
+    // the matches of the whole checkout less this scope's, so following `expand` to `repo`
+    // delivers it, for any filter (a `key` one too). A linked worktree's index holds its own
+    // documents only, so no main twin is counted there (bug 3da0c4251d56a2b9 is the old path's).
+    if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
+        let extra = match derived {
+            Some(counts) => Some(counts.in_repo.saturating_sub(counts.total)),
+            // Off the derived path `old_counts` holds: the old catalog's count, less `here`.
+            None => Some(
+                count_for_scope(
+                    cat,
+                    base,
+                    ws,
+                    current,
+                    Scope::Repo,
+                    exclude_worktrees,
+                    cutoff_ms,
+                )?
+                .saturating_sub(here),
+            ),
+        };
+        if let Some(extra) = extra.filter(|&n| n > 0) {
             hints.insert("more_in_repo".into(), json!(extra));
         }
     }
@@ -935,15 +945,18 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     )?;
 
     // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
-    // files and working tree from its derived index when the call reads it. The page is filtered
-    // by `base`, not `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion
-    // describe the old catalog's rows, and the index holds this checkout's documents only. Built
-    // here, before any catalog lock is taken: a refresh can take seconds (E4a-R20).
-    let derived_project = if a.semantic.is_none() && effective_scope == Scope::Project {
-        super::derived_checkout(ctx)?
-    } else {
-        None
-    };
+    // files and working tree from its derived index when the call reads it; at scope `repo` it
+    // lists the whole checkout from the same index (E4b2-R9). `semantic` stays on the old catalog
+    // at both (E4b2-R11). The page is filtered by `base`, not `scoped_filter`: the scope's
+    // `abs_path` prefixes and worktree exclusion describe the old catalog's rows, and the index
+    // holds this checkout's documents only. Built here, before any catalog lock is taken: a
+    // refresh can take seconds (E4a-R20).
+    let derived_project =
+        if a.semantic.is_none() && matches!(effective_scope, Scope::Project | Scope::Repo) {
+            super::derived_checkout(ctx)?
+        } else {
+            None
+        };
     let mut derived_page = match derived_project {
         Some(project) => {
             let archived = match &unhidden_filter {
@@ -954,6 +967,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 super::find_derived::derived_page(
                     ctx,
                     project,
+                    effective_scope,
                     base.as_ref(),
                     archived,
                     limit,
