@@ -10,7 +10,7 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 246
+entry_high_water_F: 249
 entry_high_water_W: 162
 ---
 
@@ -305,6 +305,9 @@ entry_high_water_W: 162
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
 | F-216 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **Running was mistaken for MCP initialization** — the CLI discovery probe became the immutable owner; sampled timing could hide the startup defect. |
 | F-215 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **A copied function-prefix selector counted a helper as an executable test** — real four-versus-three calibration before spending; one applied mutant killed. |
+| F-249 | 2026-11-18 | med | measurement | open | **A targeted cargo test of `server::guide_hint_tests` failed seven times where the gate passed them; the cause is not isolated** — `with-slot.sh` sets no private `TMPDIR`; four attempts to test it were killed by `earlyoom`. |
+| F-248 | 2026-11-18 | low | self-friction | fixed-verified | **A comment on the cost of an unused warm-up said 3 minutes, copied from a note; the code says 30 minutes plus 180 s** — read the constant before the first commit. |
+| F-247 | 2026-11-18 | med | measurement | fixed-verified | **Wrote a cause for a timing residual ("the first query itself") from one pair of runs, before listing the phases of the wait** — the server was still loading at 45 s; corrected in `ad5a679d4`, bug `47e51f455165c4ed`. |
 | F-246 | 2026-11-18 | med | self-friction | fixed-verified | **A chained add-and-commit outran the tool's 30 s limit; the unattributed staged rows made the foreign-index guard refuse my own commit** — separate calls and `timeout_secs=300` fixed it. |
 | F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `47e51f455165c4ed`. |
 | F-244 | 2026-11-18 | low | measurement | open | **Told the operator no route reached a Claude peer; `peer-sessions.sh` lists a `SendMessage` socket route** that I did not try. |
@@ -18613,6 +18616,44 @@ Also seen, not a gap: background children run in their own process group (`proce
 **Lesson:** On a shared checkout give a commit chain a long `timeout_secs` from the start, or run `add` and `commit` as separate calls, which the sequence document already asks for. A killed `add` leaves unrecorded rows, and an unrecorded row looks like a peer's.
 
 **Status:** fixed-verified.
+
+## F-247 — Wrote a cause for a timing residual ("the first query itself") from one pair of runs, before listing the phases of the wait
+
+**Valid:** dated 2026-11-18
+
+**Observed:** From one pair of runs (no delay 25.1 s, first call 45 s after the start 9.9 s) I wrote, in the bug file, in the resume memory and in my report to the operator, that about 10 s remained because of "the first query itself, not the start or the workspace load". A probe over four start times, with the progress events logged, then showed the server was still loading at 45 s: `Building compile-time-deps` ended at 38 to 44 s and `Indexing` at 52 to 62 s, and a request sent before that gets a fast empty answer.
+
+**Cost:** A wrong cause in three places for about 25 minutes. The next step I proposed, a warm-up query, rested on it. Corrected in `ad5a679d4`; the first-query cost was then measured on an idle server (4.48 s, one run at load 42).
+
+**Lesson:** A residual in a timing is not evidence for a cause until the phases of the wait are listed. The probe I had already written could log progress events and the first live run did not use it. Before writing a cause, name the proposition and ask what a server that is still loading would show in the same number: the same 10 s.
+
+**Status:** fixed-verified.
+
+## F-248 — A comment on the cost of an unused warm-up said 3 minutes, copied from a note; the code says 30 minutes plus 180 s
+
+**Valid:** dated 2026-11-18
+
+**Observed:** I wrote a comment on `PREWARM_LANGUAGES` saying that a server nobody asks for is reclaimed by the mux after its idle timeout, which I had read as 180 s in an archived bug. `LspManager::DEFAULT_IDLE_TTL` in `src/lsp/manager.rs` is 30 minutes, and the mux exits 180 s after its last client leaves. The bound is about 33 minutes of a resident server, not 3.
+
+**Cost:** None shipped. I read the constant before the first test run and corrected the comment before the first commit.
+
+**Lesson:** A cost bound written into a comment is a checkable fact. Read the constant in the code, not the note about it.
+
+**Status:** fixed-verified.
+
+## F-249 — A targeted cargo test of server::guide_hint_tests failed seven times where the gate passed them; the cause is not isolated
+
+**Valid:** dated 2026-11-18
+
+**Observed:** `scripts/with-slot.sh cargo test --lib -- server::guide_hint_tests` failed seven tests, among them one whose assertion `dir.path().join("docs/specs/seq-a2.md").exists()` failed because the move wrote its destination under `/home/marius/.cache/cc-tmp/docs/specs/`, and one that said `archive-probe.md already exists`. The full `./scripts/gate.sh` ran the same tests green. The gate gives the tests a private `TMPDIR` on tmpfs and runs each test in its own process (nextest); `with-slot.sh` sets neither. Four attempts to test the hypothesis (a private `TMPDIR`, and a `HEAD` baseline worktree) were killed: `earlyoom` sent SIGTERM to the 5 to 7 GB `rustc --crate-name codescout`, several sessions at once, swap full.
+
+**Cost:** About 35 minutes, four killed compiles, and an unproven red on a commit I could not yet make. Other sessions' compiles died in the same `earlyoom` windows.
+
+**Lesson:** A red in a targeted `cargo test` of a test that writes files is not a red until the gate agrees. Do not start another 5 GB compile while `earlyoom` is firing: check `journalctl -q --since -15min` for `earlyoom` first.
+
+**Open:** The cause is not isolated. Whether the shared `TMPDIR` or nextest's process isolation matters is unknown, and so is whether these tests write outside their own temporary directory, which would make them flaky across sessions. No bug is filed.
+
+**Status:** open.
 
 ## Template for new entries
 

@@ -15,6 +15,9 @@ pub mod create_file;
 pub mod edit_file;
 pub(crate) mod edit_repair;
 pub mod file_group;
+#[cfg(test)]
+mod file_group_totals_tests;
+pub mod file_page;
 pub mod file_summary;
 pub(crate) mod format;
 pub mod grep;
