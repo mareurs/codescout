@@ -1887,3 +1887,196 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
         "alpha's other/o.md is outside the member: {v}"
     );
 }
+
+// E4b-2 Task 10: the widening hints on the derived path (E4b2-R11). `more_in_umbrella` and
+// `more_in_workspace` are counted from the old catalog, a store the derived path does not read;
+// the derived path says `widen_to_umbrella` instead, with the number of members the call opens.
+// ---------------------------------------------------------------------------------------------
+
+/// An umbrella of three opted-in checkouts, `alpha` (the session's project, two documents), `beta`
+/// and `gamma` (one each), and a context over them whose old catalog holds a row for each member
+/// that the derived index lacks, and one outside the umbrella: the old catalog's counts of the
+/// widening hints are 2 (`more_in_umbrella`) and 1 (`more_in_workspace`), neither of them the
+/// member count.
+fn three_member_umbrella(
+    tmp: &tempfile::TempDir,
+    derived: bool,
+    project_in_umbrella: bool,
+) -> ToolContext {
+    let base = base_of(tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a.md", PLAN), ("docs/b.md", PLAN)],
+    );
+    let beta = member(&base, "beta", "beta", &[("docs/c.md", PLAN)]);
+    let gamma = member(&base, "gamma", "gamma", &[("docs/d.md", PLAN)]);
+    let outside = TestArtifactRowBuilder::new("outside-umbrella")
+        .with_abs_path(base.join("elsewhere/x.md"))
+        .with_title("Outside")
+        .build();
+    let rows = [
+        old_row(&alpha, "docs/a.md", "Old alpha"),
+        old_row(&beta, "docs/old-beta.md", "Old beta"),
+        old_row(&gamma, "docs/old-gamma.md", "Old gamma"),
+        outside,
+    ];
+    let project = if project_in_umbrella {
+        in_umbrella(&alpha)
+    } else {
+        plain(&alpha)
+    };
+    umbrella_ctx(project, &[&alpha, &beta, &gamma], &rows, derived)
+}
+
+/// The widening hints the old catalog computes.
+const OLD_WIDENING_HINTS: [&str; 3] = [
+    "more_in_umbrella",
+    "more_in_workspace",
+    "more_in_workspace_hint",
+];
+
+/// E4b2-R11: at scope `project` and `repo` the derived path counts nothing from the old catalog:
+/// `more_in_umbrella`, `more_in_workspace` and its hint are absent, whatever the filter, and
+/// `widen_to_umbrella` carries the number of member checkouts the widened call opens (3: neither
+/// the 2 documents of the scope, nor the 4 of the umbrella, nor the 1 checkout of the repo).
+/// It is absent at scope `umbrella` and `all`, which already read the umbrella, and for a project
+/// with no umbrella.
+// mutation: emit `more_in_umbrella` or `more_in_workspace` on the derived path again; emit
+// `widen_to_umbrella` at scope `umbrella` or `all`, or with no umbrella; report the number of
+// documents, or a constant, as the member count.
+#[tokio::test]
+async fn the_derived_path_omits_more_in_umbrella_and_more_in_workspace_and_adds_widen_to_umbrella_with_the_member_count(
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = three_member_umbrella(&tmp, true, true);
+
+    for args in [
+        json!({}),
+        json!({"scope": "project"}),
+        json!({"scope": "repo"}),
+        // A filter that names `key` (a field of the index only) and one the old catalog can count.
+        json!({"filter": {"key": {"eq": "a"}}}),
+        json!({"filter": {"kind": {"eq": "spec"}}}),
+    ] {
+        let v = found(&ctx, args.clone()).await;
+        assert_eq!(v["hints"]["scope_store"], Value::Null, "{args}: {v}");
+        for absent in OLD_WIDENING_HINTS {
+            assert!(
+                v["hints"].get(absent).is_none(),
+                "{args}: the derived path counts nothing from the old catalog: no `{absent}`: {v}"
+            );
+        }
+        assert_eq!(
+            v["hints"]["widen_to_umbrella"]["members"],
+            json!(3),
+            "{args}: three member checkouts are opened by the widened call: {v}"
+        );
+        let expand = v["hints"]["expand"].to_string();
+        assert!(
+            !expand.contains("all") && !expand.contains("umbrella"),
+            "{args}: `expand` names the rungs that were counted, not this offer: {v}"
+        );
+    }
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 2, "the derived documents of alpha: {v}");
+
+    for scope in ["umbrella", "all"] {
+        let v = found(&ctx, json!({"scope": scope})).await;
+        assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+        assert!(
+            v["hints"].get("widen_to_umbrella").is_none(),
+            "scope `{scope}` already reads the umbrella: {v}"
+        );
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let no_umbrella = three_member_umbrella(&tmp, true, false);
+    let v = found(&no_umbrella, json!({})).await;
+    assert_eq!(v["count"], 2, "{v}");
+    assert!(
+        v["hints"].get("widen_to_umbrella").is_none(),
+        "a project with no umbrella has nothing to widen to: {v}"
+    );
+    for absent in OLD_WIDENING_HINTS {
+        assert!(v["hints"].get(absent).is_none(), "{v}");
+    }
+}
+
+/// E4b2-R11: `widen_to_umbrella` names the call to make, spelled as `expand` spells a scope, and
+/// making it delivers what the count promised: the documents of as many member checkouts as the
+/// hint counted.
+// mutation: name another scope (`repo`, `all`), or a call that does not parse as `scope="..."`;
+// count members the widened call does not open.
+#[tokio::test]
+async fn widen_to_umbrella_names_the_call_to_make() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = three_member_umbrella(&tmp, true, true);
+
+    let v = found(&ctx, json!({})).await;
+    let call = v["hints"]["widen_to_umbrella"]["call"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no call named: {v}"));
+    assert_eq!(call, "scope=\"umbrella\"", "{v}");
+
+    let scope = call
+        .strip_prefix("scope=\"")
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap();
+    let widened = found(&ctx, json!({"scope": scope})).await;
+    assert_eq!(widened["scope"]["applied"], "umbrella", "{widened}");
+    let repos: BTreeSet<String> = repo_paths(&widened).into_iter().map(|(r, _)| r).collect();
+    assert_eq!(
+        repos.len() as u64,
+        v["hints"]["widen_to_umbrella"]["members"].as_u64().unwrap(),
+        "the widened call opens the members the hint counted: {widened}"
+    );
+    assert_eq!(widened["count"], 4, "{widened}");
+}
+
+/// E4b2-R11: a member that has not opted in is still a member of the umbrella: the count names
+/// it, and no member's index is opened to count (the not-opted-in one has none).
+// mutation: count only the opted-in checkouts.
+#[tokio::test]
+async fn widen_to_umbrella_counts_a_member_that_has_not_opted_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let gamma = member_not_opted_in(&base, "gamma", "gamma");
+    let delta = member(&base, "delta", "delta", &[("docs/d.md", PLAN)]);
+    let ctx = umbrella_ctx(
+        in_umbrella(&alpha),
+        &[&alpha, &beta, &gamma, &delta],
+        &[],
+        true,
+    );
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 1, "{v}");
+    assert_eq!(v["hints"]["widen_to_umbrella"]["members"], json!(4), "{v}");
+}
+
+/// E4b2-R11: a call on the old catalog keeps every widening hint as it was, counted from the old
+/// catalog, and has no `widen_to_umbrella`: that hint is the derived path's.
+// mutation: emit `widen_to_umbrella` on the old catalog; drop one of the old hints there.
+#[tokio::test]
+async fn an_old_catalog_call_keeps_every_widening_hint_as_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ctx = three_member_umbrella(&tmp, false, true);
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 1, "alpha's old row: {v}");
+    assert_eq!(v["hints"]["more_in_umbrella"], json!(2), "{v}");
+    assert_eq!(v["hints"]["more_in_workspace"], json!(1), "{v}");
+    assert!(
+        v["hints"]["more_in_workspace_hint"].as_str().is_some(),
+        "{v}"
+    );
+    assert_eq!(v["hints"]["expand"], json!(["scope=\"all\""]), "{v}");
+    assert!(
+        v["hints"].get("widen_to_umbrella").is_none(),
+        "the old catalog has its own counts: {v}"
+    );
+}

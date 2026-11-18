@@ -18,6 +18,12 @@ active project and hide archived/superseded rows. Responses include a
 `more_in_umbrella`, `hidden_archived`. The `expand` list names the exact
 args to widen, and every count it covers is reachable by passing them.
 
+When the call reads a checkout's derived index, `more_in_umbrella` and
+`more_in_workspace` are not reported. At `project` and `repo` scope a project
+with an umbrella gets `widen_to_umbrella` instead: `members` is the number of
+member checkouts the widened call opens (not a count of documents), `call` is
+`scope="umbrella"`. It is not in `expand`.
+
 `more_in_workspace` is the exception and is **not** in `expand`: it counts
 catalog rows beyond the umbrella ceiling, which no `scope` value reaches —
 in `doc(find)`, `scope="all"` aliases to umbrella when the project has one, and errors when

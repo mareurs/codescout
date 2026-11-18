@@ -271,13 +271,12 @@ fn build_hints(
         );
     }
 
-    // On the derived path a filter may name `key`, a field of the index that the old catalog has
-    // no column for; the counts of the old catalog cannot be taken against it, so the widening
-    // hints that compare with them (`more_in_umbrella`, `more_in_workspace`) are not computed for
-    // such a filter (E4a-R23). `more_in_repo` is the derived index's own count there (E4b2-R11).
-    let old_counts = derived_total.is_none()
-        || base.is_none_or(|b| crate::librarian::filter::check_allowed(b, &[]).is_ok());
-    let here = if old_counts {
+    // The old catalog's count of this scope is taken off the derived path only: there
+    // `more_in_scope` is the page's own total, `more_in_repo` the index's own count, and the
+    // widening hints that compare with the old catalog (`more_in_umbrella`, `more_in_workspace`)
+    // are not computed at all, for any filter (E4b2-R11): two stores are never mixed in one
+    // answer.
+    let here = if derived_total.is_none() {
         count_for_scope(
             cat,
             base,
@@ -320,8 +319,8 @@ fn build_hints(
     // set is capped by `limit`/`offset`; without this signal an agent reads the
     // returned page as the complete set (silent-cap bug — see
     // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
-    // On the derived path the page's own total is the count of this scope (E4a-R9); `here`
-    // stays the old catalog's, the baseline of the widening hints below.
+    // On the derived path the page's own total is the count of this scope (E4a-R9); `here` is
+    // the old catalog's and is not taken there.
     let shown_through = offset.saturating_add(returned_count);
     let more_in_scope = derived_total.unwrap_or(here).saturating_sub(shown_through);
     if more_in_scope > 0 {
@@ -342,7 +341,7 @@ fn build_hints(
     if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
         let extra = match derived {
             Some(counts) => Some(counts.in_repo.saturating_sub(counts.total)),
-            // Off the derived path `old_counts` holds: the old catalog's count, less `here`.
+            // Off the derived path: the old catalog's count, less `here`.
             None => Some(
                 count_for_scope(
                     cat,
@@ -384,7 +383,11 @@ fn build_hints(
     // which held at umbrella scope (where its test lives) and left the repo-scope
     // twin reporting an unreachable total. See
     // docs/issues/archive/2026-08-17-find-more-in-workspace-hint-counts-rows-the-alias-cannot-reach.md.
-    if old_counts
+    //
+    // Both are the old catalog's. The derived path emits neither, at any scope, for any filter
+    // (E4b2-R11): counting them would open every member to print a hint, and they would mix two
+    // stores. It says `widen_to_umbrella` instead (below).
+    if derived.is_none()
         && !matches!(applied.scope, Scope::Umbrella | Scope::All)
         && current.and_then(|c| c.umbrella.as_deref()).is_some()
     {
@@ -422,6 +425,27 @@ fn build_hints(
                 ),
             );
         }
+    }
+
+    // On the derived path a project or repo scope offers the umbrella, as one call and the number
+    // of member checkouts it opens (E4b2-R11). The count comes from `workspace.toml` and git, never
+    // from a member's index, and it is not a count of documents: it says what the call costs, so
+    // an omitted count cannot read as zero. A member that has not opted in is counted: the widened
+    // call names it. Scope `umbrella` and `all` already read the umbrella, and a project with no
+    // umbrella has nothing to widen to. No `expand` entry: `expand` lists rungs whose rows were
+    // counted, and nothing here says the umbrella holds more matches.
+    if derived.is_some()
+        && matches!(applied.scope, Scope::Project | Scope::Repo)
+        && current.and_then(|c| c.umbrella.as_deref()).is_some()
+    {
+        let members = super::scope::members_of(ws, current, Scope::Umbrella)?;
+        hints.insert(
+            "widen_to_umbrella".into(),
+            json!({
+                "members": members.checkouts.len() + members.not_opted_in.len(),
+                "call": "scope=\"umbrella\"",
+            }),
+        );
     }
 
     // On the derived path the count is the derived set's, like `more_in_scope`: the documents the

@@ -84,6 +84,12 @@ Because of that alias, a `more_in_workspace` hint — catalog rows beyond the
 umbrella — is reported **without** an `expand` entry, since no `scope` value
 fetches them. Activate the owning project to read those.
 
+When the call reads a checkout's derived index, `more_in_umbrella` and
+`more_in_workspace` are not reported. At `project` and `repo` scope a project
+with an umbrella gets `widen_to_umbrella` instead: `members` is the number of
+member checkouts the widened call opens (not a count of documents), `call` is
+`scope="umbrella"`. It is not in `expand`.
+
 Surface archived rows with `include_archived: true`. An explicit `status`
 filter wins over the archived-hide default.
 
