@@ -105,6 +105,9 @@ N/A. Options, none tried:
 - Start the server the first time a path under a worktree is seen, so the cold start is not paid by a user call.
 - Bound the number of worktree servers. The pool allows 10 clients, at up to 5 GB each.
 
+
+Done 2026-11-18, commit `27af4712c`: `rust` is on `PREWARM_LANGUAGES`, so activation, a project-id switch and server start pre-warm rust-analyzer for the activated root. This moves the first-call wait off the first call. It does not remove the load, and it does not cover a linked-worktree server that the main project reaches only by a call (activating the worktree itself does warm it). Gate: green except one failure caused by a peer's uncommitted archive move, see the memory `lsp-worktree-routing-state-20261118`. Not measured live: the first `references` after a Rust activation with this binary.
+
 ## Tests added
 
 N/A.
