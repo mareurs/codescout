@@ -1,7 +1,7 @@
 ---
 id: '1e05f4a3bb804f98'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: edit_code rename and references sweep the project root, so an edit in a linked worktree meets the main checkout''s copy of the same file and the reply says INCOMPLETE when nothing is missing'
 owners:
 - marius
@@ -9,9 +9,10 @@ tags:
 - cluster/unclassified
 - lsp
 - worktree
+closed: 2026-11-18
 opened: 2026-11-18
 severity: medium
-unverified: The cause of the references warning is inferred from its message, not from its code. The false-negative case (a real miss inside the worktree) was not tested. Seen once per tool, on one worktree.
+unverified: 'Not checked on a running server: the shared binary predates this fix, and the tests use a mock language server. The gate ran before the last rebase, which added one commit that changes a memory file, and was not repeated. Glob shapes of the overview are not covered. Not pushed.'
 ---
 
 # BUG: edit_code rename and references sweep the project root, so an edit in a linked worktree meets the main checkout's copy of the same file and the reply says INCOMPLETE when nothing is missing
@@ -66,11 +67,25 @@ Not established: that `references` has the same cause. Its code was not read; on
 
 ## Fix
 
-N/A. Direction: give the sweep the root of the server that did the edit, `util::path_security::lsp_root_for(&root, &full_path)`, as the routing fix does for the language server.
+Landed on `experiments` as `746aeb8b0` on 2026-11-18, by fast-forward from branch `fix/sweep-root-20261118`.
+
+`text_sweep_in_tree(display_root, walk_root, …)` walks one tree and shows the paths relative to another; `text_sweep` calls it with the same root twice. `rename`, `remove` and `AttemptEnv::scan` (the corroboration scan of `references`) walk `lsp_root_for(project, edited file)` and keep the paths relative to the project, so a path copied from a reply names the worktree's file and not the main checkout's.
+
+The gate was green on the tree before the last rebase. That rebase added one commit, which changes one memory file, and the gate was not run again on it.
+
+Not changed: `text_sweep_in_files` (it takes absolute paths and needed no change), `audit_doc_refs`, and the hint text "Retry shortly".
+
+## Fix provenance
+
+- **SHA:** `746aeb8b0` (`experiments`)
+- **patch-id:** `88be6dd9687f`
 
 ## Tests added
 
-N/A.
+- `tools::symbol::sweep_root_tests`, 5 tests: a rename in a worktree is `ok` when the main checkout names the symbol; a rename in a worktree names the worktree's own file by its project-relative path; a rename in the project still reports a file of the project; a remove in a worktree does not warn about the main copy; a remove in a worktree reports a caller left in the worktree.
+- `tools::symbol::references_settle_tests`, 2 tests: the main checkout's copy is not offered as a use in another file; a use in the worktree is named by its project-relative path.
+
+Each positive test failed first for the stated reason (the main copy named, `incomplete` where `ok` was expected, the worktree's file missing). Gate green on 2026-11-18: FMT, CLIPPY, LEAN, DEFAULT, python light. `result_caps` passes with the `cap-class` annotation moved into `text_sweep_in_tree`.
 
 ## Workarounds
 
@@ -78,9 +93,7 @@ For a path under `.worktrees/`, ignore the completeness warning and check with `
 
 ## Resume
 
-1. Read the text scan of `references` and confirm or refute the same cause.
-2. Write a failing test: a rename in a linked worktree, with a same-named file in the main checkout, must answer `ok`.
-3. Fix the sweep root, then check the false-negative case (a real miss inside the worktree).
+1. After the shared binary is rebuilt, repeat the 2026-11-18 reproduction on a file under `.worktrees/` with the main project active: `edit_code(rename)` should answer `status: ok` and `references` should raise no "whole word" warning.
 
 ## References
 
