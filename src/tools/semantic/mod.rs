@@ -2,6 +2,7 @@
 
 mod index;
 mod limit;
+mod offset;
 mod score;
 mod search_error;
 mod semantic_search;

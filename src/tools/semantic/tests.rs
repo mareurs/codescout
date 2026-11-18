@@ -12,6 +12,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 mod limit_wiring;
+mod offset_wiring;
 mod score_format;
 
 fn sr(file: &str, score: f32) -> crate::embed::schema::SearchResult {

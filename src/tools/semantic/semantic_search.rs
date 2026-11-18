@@ -637,7 +637,7 @@ impl Tool for SemanticSearch {
                 "query": { "type": "string", "description": "Natural language or code snippet to search for" },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "detail_level": { "type": "string", "description": "'full' for complete chunks (default: compact)" },
-                "offset": { "type": "integer", "description": "Pagination offset" },
+                "offset": { "type": "integer", "description": "Number of top results to skip, for the next page; offset + limit must be at most 500" },
                 "scope": {
                     "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
                     // Nested combinator, not root-level — see the identical comment in
@@ -665,6 +665,7 @@ impl Tool for SemanticSearch {
                 .into());
         }
         let (limit, limit_note) = super::limit::resolve_limit(&input)?;
+        let offset = super::offset::resolve_offset(&input, limit)?;
         let _guard = OutputGuard::from_input(&input);
 
         // Phase 7 (narrow): stack is the only retrieval backend for code search.
@@ -760,8 +761,8 @@ impl Tool for SemanticSearch {
             .await
             .map_err(|e| map_from_env_error(e, backend))?;
         let opts = crate::retrieval::search::SearchOpts {
-            limit,
-            overfetch: limit * 2,
+            limit: limit + offset,
+            overfetch: (limit + offset) * 2,
             rerank: true,
             exclude_languages: match input.get("mode").and_then(|v| v.as_str()).unwrap_or("code") {
                 "full" => Vec::new(),
@@ -883,7 +884,7 @@ impl Tool for SemanticSearch {
                 // shipping the whole exclusion list to find that out, so the
                 // delta is queried alone. `plan.main_never_indexed_note` still
                 // explains the empty contribution in the response payload.
-                let hits = if plan.query_main {
+                let mut hits = if plan.query_main {
                     client
                         .search_code_overlay(&main_project_id, &delta_id, query, main_opts)
                         .await
@@ -908,6 +909,7 @@ impl Tool for SemanticSearch {
                         })?
                 };
 
+                super::offset::skip_offset(&mut hits, offset);
                 let mut out = search_response(&hits, limit);
                 super::score::stamp_scores(
                     &mut out,
@@ -938,6 +940,7 @@ impl Tool for SemanticSearch {
                     hint,
                 )
             })?;
+        super::offset::skip_offset(&mut hits, offset);
         let mut out = rooted_search_response(
             ctx,
             &input,
@@ -1063,7 +1066,7 @@ fn search_response(hits: &[crate::retrieval::search::Hit], limit: usize) -> Valu
         serde_json::json!({ "results": result_items, "total": count, "truncated": truncated });
     if truncated {
         out["truncated_hint"] = serde_json::json!(
-            "results capped at `limit`; raise `limit` for more (ranked by relevance, so later results matter less)"
+            "results capped at `limit`; raise `limit` or pass `offset` for more (ranked by relevance, so later results matter less)"
         );
     }
     out
