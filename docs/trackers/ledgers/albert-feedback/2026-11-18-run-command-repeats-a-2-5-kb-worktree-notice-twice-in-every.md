@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: known
 title: run_command repeats a 2.5 KB worktree notice twice in every result until the project is activated
 build: codescout 0.15.0, branch experiments
+closed: 2026-11-18
 created: 2026-11-18
 entry_kind: friction
 log:
 - '2026-11-18 open created codescout:9ba5c9a4-0aa8-42a4-9b85-cb26912f6230'
+- '2026-11-18 open -> known codescout:9ba5c9a4-0aa8-42a4-9b85-cb26912f6230'
 severity: low
 status_since: 2026-11-18
 surface: run_command, the workspace notice 'Reads are resolving against ...'
@@ -24,6 +26,6 @@ surface: run_command, the workspace notice 'Reads are resolving against ...'
 
 **Cost:** About 50 KB of context in ten calls with no new information after the first one. No wrong edit and no retry, so the severity is low. The cost grows with the number of worktrees.
 
-**Known?** no.
+**Known?** Yes, fixed on `experiments`: the list is capped at three sorted worktrees and ends with `and N more; git worktree list names all` (commits `6b592f735` and `58b004645`, merged in `aafd9fe19`; bug `0456c40e89b43d5c`). Checked live on 2026-11-18 after `./scripts/rb.sh` and `/mcp`: with 42 worktrees the notice lists three paths and `and 26 more`. The notice still appears in two places (stdout prefix and `_workspace_notice`), by design.
 
 **Idea:** Print the notice once per session, or cap the list at three worktrees and name the number of the others. Keep it in one place, either the stdout prefix or `_workspace_notice`.
