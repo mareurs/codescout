@@ -51,7 +51,7 @@ Linux host, `x86_64-pc-windows-gnu` through MinGW, rustc 1.99.1, the script's de
 
 ## Evidence
 
-The three clippy runs on 2026-11-18: 7 errors (the compile errors and `unused-mut`), then 2 (the two demasked lints), then exit 0 after the fix. The introducing commit for the `commit.rs` module is from `git log -S"std::os::unix::fs::PermissionsExt"`. The origins of the other three were not traced.
+The four clippy runs on 2026-11-18: 7 errors (the compile errors and `unused-mut`), then 1 (a `from_mode` call in the shared `hook` helper, first gated on the wrong test), then 2 (the two demasked lints), then exit 0 after the fix. The introducing commit for the `commit.rs` module is from `git log -S"std::os::unix::fs::PermissionsExt"`. The origins of the other three were not traced.
 
 ## Hypotheses tried
 
