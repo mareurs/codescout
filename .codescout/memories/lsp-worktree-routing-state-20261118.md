@@ -25,3 +25,4 @@ RESUME HERE. Everything below is on `experiments`, local, nothing pushed. Re-rea
 - `append_entry` on `bug-fix-session-log` needs `index_after_line` as one whole row, copied exactly (first match wins). The F anchor used: the `F-215` row; the W anchor: the `W-143` row.
 - A grep for one method name is not a seam inventory (F-242). Read a whole function before editing it in two places (F-243).
 - A pathspec commit takes the working-tree content of a file, including a peer's staged hunk. Check `git diff --cached` of the file first.
+- A chained `git add && git commit` that outruns the tool's 30 s limit leaves staged rows with no session id, and the foreign-index guard then refuses your own commit (F-246). Run `add` and `commit` as separate calls, the commit with `timeout_secs=300`. If it happened: `git restore --staged` on your own named paths, then a fresh `git add`. Do not use `CODESCOUT_INDEX_ACK` for your own files.

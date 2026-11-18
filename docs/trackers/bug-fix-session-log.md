@@ -10,7 +10,7 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 245
+entry_high_water_F: 246
 entry_high_water_W: 162
 ---
 
@@ -305,6 +305,7 @@ entry_high_water_W: 162
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
 | F-216 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **Running was mistaken for MCP initialization** — the CLI discovery probe became the immutable owner; sampled timing could hide the startup defect. |
 | F-215 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **A copied function-prefix selector counted a helper as an executable test** — real four-versus-three calibration before spending; one applied mutant killed. |
+| F-246 | 2026-11-18 | med | self-friction | fixed-verified | **A chained add-and-commit outran the tool's 30 s limit; the unattributed staged rows made the foreign-index guard refuse my own commit** — separate calls and `timeout_secs=300` fixed it. |
 | F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `47e51f455165c4ed`. |
 | F-244 | 2026-11-18 | low | measurement | open | **Told the operator no route reached a Claude peer; `peer-sessions.sh` lists a `SendMessage` socket route** that I did not try. |
 | F-243 | 2026-11-18 | low | self-friction | fixed-verified | **Two edits written from a partial read of the function** — one dropped three lines, one borrowed a value the function had already moved; the diff and the compiler caught both. |
@@ -18598,6 +18599,20 @@ Also seen, not a gap: background children run in their own process group (`proce
 **Counterfactual:** I had told the operator I could not be woken by another session. The operator proposed the loop. Without it I would have polled by hand or stopped. The loop sits in the job, so the turn never polls.
 
 **Status:** validated.
+
+## F-246 — A chained add-and-commit outran the tool's 30 s limit and left my staged rows unattributed
+
+**Valid:** dated 2026-11-18
+
+**Observed:** `git add … && git commit …` for five files of mine ran past the tool's 30 s limit (the hooks were slow: an 18.5k-line tracker, load average 54). The tool killed the chain after the `add`. The five rows stayed in the shared index with no session id. My retry `git add` did not claim them, and the foreign-index guard refused the pathspec commit as "content another session wrote", naming only my own paths. The guard's printed remedy was `CODESCOUT_INDEX_ACK="-"` with a `Co-Authored-Session-Id: -` trailer. I did not use it: nothing in the five paths was another session's (the index held none of them before my `add`, and the staged diffs matched what I had written).
+
+**Cost:** About six calls. For a stretch my files sat staged and unattributed in a shared index, exposed to a peer's broad commit.
+
+**Remedy:** `git restore --staged` on my own five named paths, a fresh `git add` in its own call, then the commit in its own call with `timeout_secs=300`. It landed as `699267cbb`, five files, every hook passed.
+
+**Lesson:** On a shared checkout give a commit chain a long `timeout_secs` from the start, or run `add` and `commit` as separate calls, which the sequence document already asks for. A killed `add` leaves unrecorded rows, and an unrecorded row looks like a peer's.
+
+**Status:** fixed-verified.
 
 ## Template for new entries
 
