@@ -1,6 +1,7 @@
 pub(crate) mod attribution_outcome;
 pub mod db;
 pub(crate) mod deliveries;
+pub mod door;
 pub(crate) mod observed;
 
 /// What every `tool_calls` reader must say beside a count or a zero.
@@ -425,6 +426,24 @@ pub(crate) fn recoverable_message(value: &Value) -> Option<&str> {
     value.get("error").and_then(Value::as_str)
 }
 
+/// The outcome and message `usage.db` records for a failed call: `"recoverable_error"`
+/// when `e` is a [`RecoverableError`], else `"error"`, with `e.to_string()`.
+///
+/// One site, so the MCP recorder ([`classify_content_result`]) and the door
+/// (`door::record_call`) cannot tell the two apart differently. It downcasts only the
+/// host type; a librarian-side error has to be bridged first
+/// (`crate::librarian::adapter::bridge_recoverable_error`).
+///
+/// [`RecoverableError`]: crate::tools::RecoverableError
+pub(crate) fn classify_error(e: &anyhow::Error) -> (&'static str, String) {
+    let outcome = if e.downcast_ref::<crate::tools::RecoverableError>().is_some() {
+        "recoverable_error"
+    } else {
+        "error"
+    };
+    (outcome, e.to_string())
+}
+
 /// Classify a tool call's outcome for `usage.db`.
 ///
 /// **The `Err` arm has to downcast, because this runs BEFORE the router that
@@ -451,12 +470,8 @@ pub(crate) fn classify_content_result(
 ) -> (&'static str, bool, Option<String>) {
     match result {
         Err(e) => {
-            let outcome = if e.downcast_ref::<crate::tools::RecoverableError>().is_some() {
-                "recoverable_error"
-            } else {
-                "error"
-            };
-            (outcome, false, Some(e.to_string()))
+            let (outcome, msg) = classify_error(e);
+            (outcome, false, Some(msg))
         }
         Ok(blocks) => {
             // Parse the text of the first content block as JSON and inspect it for the

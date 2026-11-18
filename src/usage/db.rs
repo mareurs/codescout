@@ -2988,6 +2988,23 @@ mod tests {
         assert_eq!(ss.tool, "semantic_search");
         assert_eq!(ss.overflows, 1);
     }
+    #[test]
+    fn query_stats_keeps_door_rows_apart() {
+        let (_dir, conn) = tmp();
+        insert_call(&conn, "doc", 100, "success", false);
+        insert_call(&conn, "call:doc", 5, "success", false);
+
+        let stats = query_stats(&conn, "30d").unwrap();
+        assert_eq!(stats.by_tool.len(), 2, "doc and call:doc are two tools");
+        let doc = stats.by_tool.iter().find(|t| t.tool == "doc").unwrap();
+        assert_eq!(doc.calls, 1);
+        assert_eq!(
+            doc.p50_ms, 100,
+            "the door's 5 ms row must not move doc's p50"
+        );
+        let door = stats.by_tool.iter().find(|t| t.tool == "call:doc").unwrap();
+        assert_eq!(door.p50_ms, 5);
+    }
 
     #[test]
     fn query_stats_percentiles() {

@@ -1,0 +1,373 @@
+//! The door's row in `usage.db`.
+//!
+//! `codescout call doc` (`src/cli/call.rs`) runs a tool without the MCP server, so the
+//! server's recorder ([`super::UsageRecorder`]) never sees it. This module writes the
+//! one row such a call leaves, under the tool name `call:doc`, so a query over
+//! `tool_calls` can tell a door call from an MCP `doc` call (`call:` is a prefix no MCP
+//! tool carries).
+//!
+//! Two rules shape it:
+//!
+//! * It never creates the database. A project with no `usage.db` has not been served
+//!   by codescout, and a script's call must not leave a `.codescout/` behind in it.
+//! * A failure to record is returned, not swallowed: the caller decides what a lost row
+//!   costs. This function never panics on one.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::{classify_error, db, extract_friction_target};
+
+/// The `tool_calls.tool_name` of a call made through the door: `call:<tool>`.
+pub fn door_tool_name(tool: &str) -> String {
+    format!("call:{tool}")
+}
+
+/// Classify a failed door call. A librarian-side recoverable error is mapped to the host
+/// [`RecoverableError`](crate::tools::RecoverableError) first, exactly as
+/// `bridge_recoverable_error` does, so the row says what the MCP server's row would say.
+///
+/// The bridge takes its error by value and the caller here only holds a borrow, so the
+/// mapping is rebuilt from the borrowed fields, for classification only.
+fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
+    match e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>() {
+        Some(lib) => {
+            let host = match &lib.hint {
+                Some(h) => {
+                    crate::tools::RecoverableError::with_hint(lib.message.clone(), h.clone())
+                }
+                None => crate::tools::RecoverableError::new(lib.message.clone()),
+            };
+            classify_error(&host.into())
+        }
+        None => classify_error(e),
+    }
+}
+
+/// Write one `call:<tool>` row for a door call, when the project already has a `usage.db`.
+///
+/// `project_root` is the project's `abs_path`. The database lives in the main checkout
+/// when `project_root` is a linked worktree (the worktree's own `.codescout/` is deleted
+/// with it), and the row's `project_root` column keeps the worktree's own path.
+///
+/// Returns `Ok(false)`, having written nothing and created nothing, when
+/// `<db root>/.codescout/usage.db` is not a file; `Ok(true)` once the row is written.
+/// Any failure to open or write is an `Err`.
+///
+/// The existence check and the open are two steps: a database removed between them is
+/// created by the open. That is the one window in which this function creates one.
+pub fn record_call(
+    project_root: &Path,
+    tool: &str,
+    input: &Value,
+    started_at: &str,
+    latency_ms: i64,
+    cc_session_id: Option<&str>,
+    result: &anyhow::Result<Value>,
+) -> anyhow::Result<bool> {
+    let db_root = crate::util::path_security::worktree_main_root(project_root)
+        .unwrap_or_else(|| project_root.to_path_buf());
+    if !db_root.join(".codescout").join("usage.db").is_file() {
+        return Ok(false);
+    }
+    let conn = db::open_db(&db_root)?;
+
+    let (outcome, error_msg) = match result {
+        Ok(_) => ("success", None),
+        Err(e) => {
+            let (outcome, msg) = classify_door_error(e);
+            (outcome, Some(msg))
+        }
+    };
+    let friction_target = if outcome == "success" {
+        None
+    } else {
+        extract_friction_target(input)
+    };
+    // The underlying tool's name, not the row's `call:doc`: the families are keyed on the
+    // tool whose message it is.
+    let err_family = error_msg
+        .as_deref()
+        .and_then(|m| db::normalize_err_family(tool, m));
+    let input_json = serde_json::to_string(input).ok();
+    let project_root_str = project_root.to_string_lossy().to_string();
+    let session_id = format!("door-{}", std::process::id());
+
+    db::write_record(
+        &conn,
+        &door_tool_name(tool),
+        latency_ms,
+        outcome,
+        false,
+        error_msg.as_deref(),
+        // The sha and its dirty bit as one value, measured, never assumed.
+        db::BuildProvenance::current(),
+        None,
+        &session_id,
+        input_json.as_deref(),
+        None,
+        cc_session_id.filter(|s| !s.is_empty()),
+        friction_target.as_deref(),
+        None,
+        err_family,
+        Some(project_root_str.as_str()),
+        Some(started_at),
+        None,
+        db::BufferLinkage::default(),
+        None,
+        db::MeasurementLinkage::default(),
+    )?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::tools::LibrarianRecoverableError;
+    use crate::tools::RecoverableError;
+    use rusqlite::{Connection, OpenFlags};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    #[derive(Debug)]
+    struct Row {
+        tool_name: String,
+        outcome: String,
+        error_msg: Option<String>,
+        err_family: Option<String>,
+        input_json: Option<String>,
+        cc_session_id: Option<String>,
+        session_id: Option<String>,
+        project_root: Option<String>,
+        latency_ms: i64,
+        started_at: Option<String>,
+        client_name: Option<String>,
+        overflowed: i64,
+    }
+
+    /// A root with an empty `.codescout/usage.db` file in it: `open_db` fills an empty file.
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        seed_db(dir.path());
+        dir
+    }
+
+    fn seed_db(root: &Path) {
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(root.join(".codescout").join("usage.db"), b"").unwrap();
+    }
+
+    fn rows(root: &Path) -> Vec<Row> {
+        let conn = Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT tool_name, outcome, error_msg, err_family, input_json, cc_session_id, \
+                 session_id, project_root, latency_ms, started_at, client_name, overflowed \
+                 FROM tool_calls ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok(Row {
+                tool_name: r.get(0)?,
+                outcome: r.get(1)?,
+                error_msg: r.get(2)?,
+                err_family: r.get(3)?,
+                input_json: r.get(4)?,
+                cc_session_id: r.get(5)?,
+                session_id: r.get(6)?,
+                project_root: r.get(7)?,
+                latency_ms: r.get(8)?,
+                started_at: r.get(9)?,
+                client_name: r.get(10)?,
+                overflowed: r.get(11)?,
+            })
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    }
+
+    fn call(root: &Path, session: Option<&str>, result: anyhow::Result<Value>) -> bool {
+        record_call(
+            root,
+            "doc",
+            &json!({"action": "get", "id": "x"}),
+            "2026-11-18 10:00:00.000",
+            7,
+            session,
+            &result,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_success_writes_one_call_doc_row() {
+        let dir = fixture();
+        let input = json!({"action": "get", "id": "x"});
+        let wrote = record_call(
+            dir.path(),
+            "doc",
+            &input,
+            "2026-11-18 10:00:00.000",
+            7,
+            Some("s1"),
+            &Ok(json!({"id": "x"})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!(r.tool_name, "call:doc");
+        assert_eq!(r.outcome, "success");
+        assert_eq!(r.error_msg, None);
+        let stored: Value = serde_json::from_str(r.input_json.as_deref().unwrap()).unwrap();
+        assert_eq!(stored, input);
+        assert_eq!(r.cc_session_id.as_deref(), Some("s1"));
+        assert!(
+            r.session_id.as_deref().unwrap().starts_with("door-"),
+            "{r:?}"
+        );
+        assert_eq!(
+            r.project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert_eq!(r.latency_ms, 7);
+        assert_eq!(r.started_at.as_deref(), Some("2026-11-18 10:00:00.000"));
+        assert_eq!(r.client_name, None, "the door has no MCP client");
+        assert_eq!(r.overflowed, 0);
+    }
+
+    #[test]
+    fn a_recoverable_error_is_told_from_a_plain_error() {
+        let dir = fixture();
+        call(
+            dir.path(),
+            None,
+            Err(RecoverableError::with_hint("m", "h").into()),
+        );
+        call(dir.path(), None, Err(anyhow::anyhow!("boom")));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].outcome, "recoverable_error");
+        assert_eq!(rows[1].outcome, "error");
+        // `RecoverableError`'s Display appends the hint; the message is its prefix.
+        assert!(
+            rows[0].error_msg.as_deref().unwrap().starts_with('m'),
+            "{rows:?}"
+        );
+        assert_eq!(rows[1].error_msg.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn a_librarian_recoverable_error_counts_as_recoverable() {
+        // Passed unbridged: `record_call` bridges, so this does not depend on the caller.
+        let dir = fixture();
+        call(dir.path(), None, Err(LibrarianRecoverableError::new("m")));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].outcome, "recoverable_error");
+        assert_eq!(rows[0].error_msg.as_deref(), Some("m"));
+    }
+
+    /// Limit: no rule of `normalize_err_family` reads the tool name for this message, so
+    /// replacing `"doc"` by `"call:doc"` in `record_call` survives this test. It pins that the
+    /// family is derived at all, and equals the one derived for the underlying tool.
+    #[test]
+    fn the_err_family_is_derived_with_the_underlying_tool_name() {
+        let dir = fixture();
+        let msg =
+            "File writes are disabled for this project. To write somewhere else, pass workspace=x";
+        call(dir.path(), None, Err(anyhow::anyhow!(msg)));
+        let rows = rows(dir.path());
+        let expected = db::normalize_err_family("doc", msg);
+        assert!(expected.is_some(), "the message must name a known family");
+        assert_eq!(rows[0].err_family.as_deref(), expected, "{rows:?}");
+    }
+
+    #[test]
+    fn an_empty_session_id_is_null() {
+        let dir = fixture();
+        call(dir.path(), Some(""), Ok(json!({})));
+        call(dir.path(), None, Ok(json!({})));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].cc_session_id, None, "Some(\"\") must be NULL");
+        assert_eq!(rows[1].cc_session_id, None);
+    }
+
+    #[test]
+    fn a_failure_to_write_is_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout").join("usage.db"),
+            b"not a sqlite file",
+        )
+        .unwrap();
+        let out = record_call(
+            dir.path(),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        assert!(out.is_err(), "a database that cannot be written is an Err");
+    }
+
+    #[test]
+    fn no_database_means_no_row_and_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrote = record_call(
+            dir.path(),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            Some("s1"),
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(!wrote);
+        assert!(!dir.path().join(".codescout").join("usage.db").exists());
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "the door must not create .codescout/"
+        );
+    }
+
+    #[test]
+    fn a_linked_worktree_writes_into_the_main_checkout() {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main");
+        let wt: PathBuf = base.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        seed_db(&main);
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+        )
+        .unwrap();
+
+        assert!(call(&wt, Some("s1"), Ok(json!({"id": "x"}))));
+
+        let in_main = rows(&main);
+        assert_eq!(in_main.len(), 1, "{in_main:?}");
+        assert_eq!(
+            in_main[0].project_root.as_deref(),
+            Some(wt.to_string_lossy().as_ref()),
+            "the row names the worktree, not the main checkout"
+        );
+        assert!(
+            !wt.join(".codescout").exists(),
+            "nothing is written in the worktree"
+        );
+    }
+}
