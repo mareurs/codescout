@@ -424,14 +424,17 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
         _ => None,
     }
     .unwrap_or_else(|| parent[..parent.len().min(12)].to_string());
-    let listed: Vec<String> =
-        match git.run(&["diff", "--name-only", "--relative", base, parent], None) {
-            Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect(),
-            _ => Vec::new(),
-        };
+    // `-z` keeps odd names unquoted; `--no-renames` lists a rename as a delete plus an add, so the
+    // old path our commit re-added is named.
+    let diff = ["diff", "-z", "--name-only", "--no-renames", "--relative"];
+    let listed: Vec<String> = match git.run(&[&diff[..], &[base, parent]].concat(), None) {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
     // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
     let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
         git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
@@ -451,20 +454,22 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
         ));
         return text;
     }
-    text.push_str("Repair: ");
+    // The commit comes last: a deletion staged by `git rm` is committed with the restored files.
+    let mut steps = Vec::new();
     if !present.is_empty() {
-        text.push_str(&format!(
-            "git restore --source {parent} --staged --worktree -- {}, then commit",
+        steps.push(format!(
+            "git restore --source {parent} --staged --worktree -- {}",
             quoted(&present)
         ));
     }
     if !deleted.is_empty() {
-        let lead = if present.is_empty() { "" } else { "; and " };
-        text.push_str(&format!(
-            "{lead}git rm -- {} (the peer deleted them)",
+        steps.push(format!(
+            "git rm -q --ignore-unmatch -- {} (the peer deleted them)",
             quoted(&deleted)
         ));
     }
+    steps.push("then commit".to_string());
+    text.push_str(&format!("Repair: {}", steps.join("; ")));
     text
 }
 
@@ -995,7 +1000,7 @@ mod tests {
         );
         assert!(
             reason.contains(&format!(
-                "git restore --source {parent} --staged --worktree -- 'peer.txt'"
+                "git restore --source {parent} --staged --worktree -- 'peer.txt'; then commit"
             )),
             "{reason}"
         );
@@ -1044,14 +1049,24 @@ mod tests {
         let entry = new_entry(&t, "n.md");
         let odd = "my peer's file.txt";
         let gone = format!("{DIR}/old.md");
+        // Names that `git diff --name-only` C-quotes, and a file the peer renames.
+        let accent = "caf\u{e9}.txt";
+        let dq = "q\"uote.txt";
+        t.write("ren.txt", "r\n");
+        t.g(&["add", "ren.txt"]);
+        t.g(&["commit", "-q", "-m", "ren"]);
         t.write(odd, "peer\n");
+        t.write(accent, "peer\n");
+        t.write(dq, "peer\n");
         t.write("peer2.txt", "peer2\n");
         let state = std::cell::Cell::new(0);
         let inject = |first: &str| {
-            // One peer commit adds the odd name and deletes a tracked file, right before ours.
+            // One peer commit adds odd names, renames a tracked file and deletes another, right
+            // before ours.
             if first == "commit" && state.get() == 0 {
                 state.set(1);
-                t.g(&["add", odd]);
+                t.g(&["add", odd, accent, dq]);
+                t.g(&["mv", "ren.txt", "renamed.txt"]);
                 t.g(&["rm", "-q", &gone]);
                 t.g(&["commit", "-q", "-m", "peer"]);
             }
@@ -1072,16 +1087,36 @@ mod tests {
         };
         assert!(reason.contains("NOT undone"), "{reason}");
         let parent = t.g(&["rev-parse", "HEAD~2"]);
+        let restore = format!("git restore --source {parent} --staged --worktree -- ");
+        let rm = "git rm -q --ignore-unmatch -- ";
+        let at = |needle: &str| {
+            reason
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {reason}"))
+        };
+        let restore_at = at(&restore);
+        let rm_at = at(rm);
+        // The commit is the last step, after the restore and after the removals.
         assert!(
-            reason.contains(&format!(
-                "git restore --source {parent} --staged --worktree -- 'my peer'\\''s file.txt', then commit"
-            )),
+            restore_at < rm_at && rm_at < at("; then commit"),
             "{reason}"
         );
-        assert!(
-            reason.contains(&format!("; and git rm -- '{gone}' (the peer deleted them)")),
-            "{reason}"
-        );
+        assert!(reason.ends_with("; then commit"), "{reason}");
+        let restored = &reason[restore_at..rm_at];
+        for p in [
+            "'my peer'\\''s file.txt'",
+            "'caf\u{e9}.txt'",
+            "'q\"uote.txt'",
+            "'renamed.txt'",
+        ] {
+            assert!(restored.contains(p), "{p} not restored: {reason}");
+        }
+        // The peer's rename deleted `ren.txt`, which our commit re-added: it is removed, not restored.
+        let removed = &reason[rm_at..];
+        assert!(removed.contains("'ren.txt'"), "{reason}");
+        assert!(removed.contains(&format!("'{gone}'")), "{reason}");
+        assert!(removed.contains("(the peer deleted them)"), "{reason}");
+        assert!(!reason.contains("\\303"), "{reason}");
     }
 
     #[test]
