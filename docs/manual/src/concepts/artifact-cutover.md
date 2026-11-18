@@ -347,9 +347,18 @@ of this checkout. It builds from the committed files of `HEAD`, not from the wor
 tree. It prints the number of documents, entries, edges, chunks, skipped files, and
 problems it stored.
 
-Each checkout has one `derived.db`: its own. A linked worktree and a clone each build
+Each checkout has one `derived.db`: its own. A linked worktree and a clone each keep
 their own file, and a build in one checkout does not change the file of another. Run
 `build` in each checkout that needs one.
+
+codescout brings a checkout's `derived.db` up to date with `HEAD` and the working tree
+when it reads it: a refresh. A new linked worktree copies the main checkout's
+`derived.db` before its first refresh, so that refresh reads only what differs between
+the two checkouts. When the copy cannot be taken, for any reason, the worktree builds
+its own file as a clone does. A refresh whose change touches a path name that is not
+UTF-8, or that holds `\` or U+FFFD, rebuilds the whole file. That costs about as much
+as a build from nothing: a few seconds for a repository the size of codescout's own.
+While such a file is uncommitted, every refresh rebuilds the whole file.
 
 A second `build` rebuilds the same file in place. A `-wal`, `-shm` or `-journal` file
 that a killed build left is not an error: SQLite recovers it. A `derived.db` that
