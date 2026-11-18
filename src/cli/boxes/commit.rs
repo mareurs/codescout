@@ -21,14 +21,24 @@ use crate::librarian::lifecycle::schema::CollectionSchema;
 /// What the commit step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitOutcome {
-    /// The new entries are in `HEAD` (commit `sha`) and clean in the shared index.
+    /// The new entries are in `HEAD` (commit `sha`) and clean in the shared index; the working tree
+    /// is as the verb left it.
     Committed { sha: String, paths: Vec<String> },
-    /// A condition failed, so nothing was committed and nothing changed. `paths` are the files the
-    /// verb reported, deduplicated, for the session to commit itself.
+    /// A condition failed, so nothing was committed and nothing changed: `HEAD`, the shared index
+    /// and the working tree are as before. `paths` are the files the verb reported, deduplicated,
+    /// for the session to commit itself.
     NotCommitted { reason: String, paths: Vec<String> },
-    /// A commit was attempted and `git` refused it (a hook said no, for one). The files stay in the
-    /// working tree, `HEAD` and the shared index are as before. The dispatcher exits non-zero.
+    /// No commit of ours exists: `git` refused it (a hook said no, for one), or it was undone
+    /// because `HEAD` moved under it. `HEAD` and the shared index are as before and the files stay
+    /// in the working tree, untracked. The dispatcher exits non-zero.
     Failed { reason: String, paths: Vec<String> },
+    /// `git commit` succeeded and the step then went wrong (our commit cannot be identified, a
+    /// `git` run could not start, the undo found a later peer commit on top). The commit is in
+    /// the history, so the dispatcher must not call it "not committed" or invite a second run.
+    /// `HEAD` holds the paths that survive in it; for those the shared index was brought in line
+    /// (or the command that does it was printed); the working tree is as the verb left it. The
+    /// dispatcher exits non-zero.
+    CommitStands { reason: String, paths: Vec<String> },
 }
 
 /// `git` run in the repository at `root`. `set` and `unset` adjust the child's environment; the
@@ -257,6 +267,16 @@ fn commit_with(
             paths: paths.clone(),
         })
     };
+    // Our commit exists in the history: the shared index is brought in line for the paths `HEAD`
+    // holds before the outcome is returned, so a peer's next plain `git commit` cannot record the
+    // entries as deleted.
+    let stands = |reason: String| {
+        sync_shared_index(git, &paths, None, true);
+        Ok(CommitOutcome::CommitStands {
+            reason,
+            paths: paths.clone(),
+        })
+    };
 
     // Cheap pre-check; it narrows the window, the check after the commit closes it.
     let now = git.run(&resolve, None)?;
@@ -276,7 +296,7 @@ fn commit_with(
     // committed". `HEAD` may by now be a peer's later commit, and `git commit` cannot print the
     // full id of what it made, so OUR commit is the one carrying the nonce trailer, and only that.
     let stood = |what: &str, e: anyhow::Error| {
-        failed(format!(
+        stands(format!(
             "git commit succeeded; then {what} could not run: {e:#}; check git log"
         ))
     };
@@ -294,7 +314,7 @@ fn commit_with(
         })
     });
     let Some((sha, parent)) = ours else {
-        return failed(
+        return stands(
             "git commit succeeded but its commit cannot be identified (a hook may have rewritten \
              the message); check git log"
                 .into(),
@@ -317,9 +337,13 @@ fn commit_with(
             Ok(out) => out,
             Err(e) => return stood("the undo", e),
         };
-        let outcome = if undo.status.success() {
-            "undone".to_string()
-        } else {
+        if undo.status.success() {
+            return failed(format!(
+                "HEAD moved during the commit (expected parent {base}, found {parent}); \
+                 commit {sha} was undone"
+            ));
+        }
+        let outcome = {
             let peer = match git.run(&["diff", "--name-only", &base, &parent], None) {
                 Ok(out) => String::from_utf8_lossy(&out.stdout)
                     .lines()
@@ -335,33 +359,59 @@ fn commit_with(
                 said(&undo)
             )
         };
-        return failed(format!(
+        return stands(format!(
             "HEAD moved during the commit (expected parent {base}, found {parent}); \
              commit {sha} was {outcome}"
         ));
     }
 
-    // The commit stands. The shared index gets the same entries so `git status` shows them clean;
-    // peers hold its lock briefly and often, so a few tries. When it still fails the commit is not
-    // undone: the session is told the command that finishes the job.
-    let mut shared = match git.run(&add, None) {
-        Ok(out) => out,
-        Err(e) => return stood("the shared index update", e),
-    };
-    for _ in 1..SHARED_INDEX_TRIES {
-        if shared.status.success() {
-            break;
-        }
-        std::thread::sleep(SHARED_INDEX_PAUSE);
-        shared = match git.run(&add, None) {
-            Ok(out) => out,
-            Err(e) => return stood("the shared index update", e),
-        };
-    }
-    if !shared.status.success() {
-        eprintln!("{}", finish_by_hand(&sha, &said(&shared), &paths));
-    }
+    // The commit stands. The shared index gets the same entries so `git status` shows them clean.
+    // When it fails the warning is printed and the commit is not undone.
+    sync_shared_index(git, &paths, Some(&sha), false);
     Ok(CommitOutcome::Committed { sha, paths })
+}
+
+/// `update-index --add` of `paths` in the shared index, so `git status` shows them clean. Peers hold
+/// its lock briefly and often, so a few tries. With `check_head` only the paths `HEAD` holds are
+/// added (a path that is not in `HEAD` must not be added: that would stage a file nobody committed).
+/// When it still fails the commit is not undone: the command that finishes the job is printed.
+/// Returns whether the shared index is in line.
+fn sync_shared_index(git: &Git, paths: &[String], sha: Option<&str>, check_head: bool) -> bool {
+    let held: Vec<&String> = paths
+        .iter()
+        .filter(|p| {
+            // A `git` that cannot answer keeps the path: the printed command is then the repair.
+            !check_head
+                || git
+                    .succeeds(&["cat-file", "-e", &format!("HEAD:./{p}")], None)
+                    .unwrap_or(true)
+        })
+        .collect();
+    if held.is_empty() {
+        return true;
+    }
+    let mut add = vec!["update-index", "--add", "--"];
+    add.extend(held.iter().map(|p| p.as_str()));
+    let mut why = String::new();
+    for attempt in 0..SHARED_INDEX_TRIES {
+        if attempt > 0 {
+            std::thread::sleep(SHARED_INDEX_PAUSE);
+        }
+        match git.run(&add, None) {
+            Ok(out) if out.status.success() => return true,
+            Ok(out) => why = said(&out),
+            Err(e) => {
+                why = format!("{e:#}");
+                break;
+            }
+        }
+    }
+    let held: Vec<String> = held.into_iter().cloned().collect();
+    eprintln!(
+        "{}",
+        finish_by_hand(sha.unwrap_or("(see git log)"), &why, &held)
+    );
+    false
 }
 
 const SHARED_INDEX_TRIES: u32 = 5;
@@ -779,13 +829,21 @@ mod tests {
         assert!(body.contains("Codescout-Box-Run: "), "{body}");
     }
 
+    /// Remove the hooks of the repository: the peer's own commit is not what is under test.
+    fn hook_off(t: &T) {
+        let dir = t.repo.path().join(".git/hooks");
+        for e in std::fs::read_dir(dir).unwrap() {
+            std::fs::remove_file(e.unwrap().path()).unwrap();
+        }
+    }
+
     #[test]
     fn a_hook_that_rewrites_the_message_makes_the_commit_unidentifiable_and_it_stays() {
         let t = repo(true);
         hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
         let entry = new_entry(&t, "n.md");
         let out = t.commit(&[&entry], &[]);
-        let CommitOutcome::Failed { reason, .. } = out else {
+        let CommitOutcome::CommitStands { reason, .. } = out else {
             panic!("{out:?}");
         };
         assert!(reason.contains("cannot be identified"), "{reason}");
@@ -793,6 +851,18 @@ mod tests {
         // Its parent is the base, so nothing was undone: the commit is the tip.
         assert_eq!(t.g(&["log", "-1", "--format=%s"]), "rewritten");
         assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
+        // The shared index was brought in line: the entry is tracked and clean, not `D ` + `??`.
+        assert_eq!(t.g(&["status", "--porcelain", "--", &entry]), "");
+        // A peer's next plain commit of an unrelated staged file leaves the entry alone.
+        t.write("peer.txt", "peer\n");
+        t.g(&["add", "peer.txt"]);
+        hook_off(&t);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        assert_eq!(
+            t.g(&["show", "--name-only", "--format=", "HEAD"]),
+            "peer.txt"
+        );
+        assert_eq!(t.g(&["ls-tree", "--name-only", "HEAD", &entry]), entry);
     }
 
     #[test]
@@ -855,7 +925,7 @@ mod tests {
         };
         let count = { t.g(&["rev-list", "--count", "HEAD"]) };
         let out = t.commit_by(&git, &[&entry], &[]).unwrap();
-        let CommitOutcome::Failed { reason, .. } = out else {
+        let CommitOutcome::CommitStands { reason, .. } = out else {
             panic!("{out:?}");
         };
         assert!(reason.contains("NOT undone"), "{reason}");
@@ -895,7 +965,7 @@ mod tests {
         git.set.push(("PATH".into(), bin.path().into()));
         git.before = Some(&inject);
         let out = t.commit_by(&git, &[&entry], &[]).unwrap();
-        let CommitOutcome::Failed { reason, .. } = out else {
+        let CommitOutcome::CommitStands { reason, .. } = out else {
             panic!("{out:?}");
         };
         assert!(

@@ -254,6 +254,16 @@ fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io:
             }
             ran.code
         }
+        Ok(CommitOutcome::CommitStands { reason, paths }) => {
+            say(format!(
+                "commit step failed after the commit succeeded: {reason}"
+            ));
+            say("the commit holds:".to_string());
+            for p in &paths {
+                say(format!("  {p}"));
+            }
+            1
+        }
         Ok(CommitOutcome::Failed { reason, paths }) => {
             say(format!("not committed: {reason}"));
             for p in &paths {
@@ -584,6 +594,24 @@ mod tests {
         assert_eq!(conclude(failed, &ran, &mut out), 1);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("nope") && text.contains("d/a.md"), "{text}");
+
+        // A commit that stands is never "not committed", and its files are not "left" anywhere.
+        let mut out = Vec::new();
+        let stands = Ok(CommitOutcome::CommitStands {
+            reason: "git commit succeeded; then git log could not run".into(),
+            paths: ran.created.clone(),
+        });
+        assert_eq!(conclude(stands, &ran, &mut out), 1);
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("commit step failed after the commit succeeded: git commit succeeded"),
+            "{text}"
+        );
+        assert!(text.contains("d/a.md"), "{text}");
+        assert!(!text.contains("not committed"), "{text}");
+        assert!(!text.contains("left in the working tree"), "{text}");
+        // The other variant keeps its wording.
+        assert!(!text.contains("(left"), "{text}");
 
         // `Err` after the verb ran is no `NOT DONE`: exit 1, and the created paths are printed.
         let mut out = Vec::new();
