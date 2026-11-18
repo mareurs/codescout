@@ -205,6 +205,8 @@ def gate_fixture(tmp_path):
         CARGO_STARTED=str(tmp_path / "cargo-started"), PY_RESULT=str(tmp_path / "py-result"),
         TMPDIRS=str(tmp_path / "tmpdirs.txt"), TMPDIR=str(tmp_path / "orig-tmp"),
         CODESCOUT_GATE_TMPFS_BASE=str(tmp_path / "tmpbase"),
+        # The sweep of leaked test coordination roots reads this directory, never the real /tmp.
+        CODESCOUT_GATE_TEST_ROOTS_BASE=str(tmp_path / "leakbase"),
         # pytest's basetemp may lie below a stray `.git` on a machine that has the hazard (bug
         # 3c5fa35d9d2754a7); the preflight that refuses to start there is covered in tests/gate-slot.sh.
         CODESCOUT_GATE_TMP_PREFLIGHT="off",
@@ -590,3 +592,51 @@ def test_a_stale_private_tmpdir_left_by_a_killed_gate_is_swept(tmp_path):
     assert not stale.exists()
     assert fresh.exists()
     assert other.exists()
+def test_a_stale_test_coordination_root_left_by_a_test_process_is_swept(tmp_path):
+    # Every test process makes /tmp/codescout-native-provenance-test-<pid>-<ns>-<thread> (src/tools/
+    # native_provenance_fence.rs) and nothing removes it: 87295 of them held 504484 tmpfs inodes on
+    # 2026-11-18. The gate sweeps them once, by name, owner and age. A directory under a day old may
+    # belong to a test run another session has now, a link or a file is not a directory of this kind,
+    # and a directory with another name is not this script's to remove.
+    import time
+    fixture = gate_fixture(tmp_path)
+    root, _ = fixture
+    base = root / "leakbase"
+    base.mkdir()
+    kept_target = root / "kept-target"
+    kept_target.mkdir()
+    (kept_target / "file").write_text("x")
+    name = "codescout-native-provenance-test-{}-1-ThreadId(1)".format
+    stale, fresh, other = base / name(11), base / name(12), base / "unrelated-dir"
+    link, plain = base / name(13), base / name(14)
+    for directory in (stale, fresh, other):
+        directory.mkdir()
+        (directory / "file").write_text("x")
+    link.symlink_to(kept_target)
+    plain.write_text("x")
+    old = time.time() - 2 * 86400
+    for path in (stale, other, plain):
+        os.utime(path, (old, old))
+    os.utime(link, (old, old), follow_symlinks=False)
+    result = run_gate_fixture(fixture, "--check")
+    assert result.returncode == 0, result.stderr
+    assert not stale.exists()
+    assert fresh.exists()
+    assert other.exists()
+    assert link.is_symlink() and (kept_target / "file").exists()
+    assert plain.exists()
+
+
+def test_the_sweep_of_test_coordination_roots_can_be_switched_off(tmp_path):
+    import time
+    fixture = gate_fixture(tmp_path)
+    root, _ = fixture
+    base = root / "leakbase"
+    base.mkdir()
+    stale = base / "codescout-native-provenance-test-11-1-ThreadId(1)"
+    stale.mkdir()
+    old = time.time() - 2 * 86400
+    os.utime(stale, (old, old))
+    result = run_gate_fixture(fixture, "--check", CODESCOUT_GATE_TEST_ROOTS_BASE="off")
+    assert result.returncode == 0, result.stderr
+    assert stale.exists()

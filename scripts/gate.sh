@@ -202,6 +202,22 @@ if [ -n "$GATE_TMP" ]; then
     echo "gate.sh: test temp files in $GATE_TMP (tmpfs), removed when the gate exits"
 fi
 
+# Leaked test coordination roots. Every test process that reaches coordination_root() makes
+# /tmp/codescout-native-provenance-test-<pid>-<ns>-<thread> (src/tools/native_provenance_fence.rs) with
+# up to 5 entries, a fixed name below /tmp whatever TMPDIR is, and nothing removes it: 87295 of them held
+# 504484 of the 4194304 tmpfs inodes on 2026-11-18, about 55k more a day (docs/issues/2026-11-17-test-
+# coordination-directories-in-tmp-are-never-removed-and-exhaust-tmpfs-inodes.md). A sweep in each test
+# process would read /tmp once per test (about 0.26 s at that size, about 11700 processes a run), so it
+# is made here, once per gate: by name, by owner and by age. `-type d` leaves a link or a file alone, and
+# a directory under a day old may belong to a test run another session has now. Errors are ignored: the
+# sweep is a courtesy, never a reason to fail the gate. CODESCOUT_GATE_TEST_ROOTS_BASE moves the base,
+# and `off` or an empty value switches the sweep off.
+gate_roots_base="${CODESCOUT_GATE_TEST_ROOTS_BASE-/tmp}"
+if [ -n "$gate_roots_base" ] && [ "$gate_roots_base" != off ] && [ -d "$gate_roots_base" ]; then
+    find "$gate_roots_base" -maxdepth 1 -type d -name 'codescout-native-provenance-test-*' \
+        -user "$(id -u)" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null
+fi
+
 # A `.git` or `.jj` at or above the directory the tests make their temp dirs in turns every "no repository
 # above me" test red, and only three grep tests say why, minutes into a lane (bug 3c5fa35d9d2754a7: about 50
 # tests red on 2026-11-16 from an empty `.git` in /tmp). Look before any lane starts, and say it in one line.
