@@ -8,7 +8,7 @@
 //! with `k <= 4096`, and the tool asks it for `window * 2 * 4`: the caller's overfetch of 2, and
 //! the 4 that `SqliteVecCodeStore::query` adds when a language is excluded. A window of 500 asks
 //! for 4000.
-//! Finding: `docs/issues/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md`.
+//! Finding: `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md`.
 
 use crate::retrieval::search::Hit;
 use crate::tools::optional_u64_param;
