@@ -1,0 +1,36 @@
+---
+kind: entry
+status: open
+title: The doc tool leaves the MCP surface and ledger work goes through codescout py
+created: 2026-11-18
+entry_kind: direction
+log:
+- '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+source: conversation with the operator, 2026-11-18, session 65d9443f
+status_since: 2026-11-18
+when: next
+---
+
+**Claim (operator, 2026-11-18):** the whole `doc` tool leaves the MCP tool list. An agent does ledger work through `codescout py`, `codescout call doc` and the verbs of a box. The runtime box ([[2026-11-18-the-root-box-is-the-runtime-box-with-verbs-from-the-binary]]) and the box indexes replace the schema as the place where an agent learns the work.
+
+**Rests on:** [[2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per]]
+
+**What it frees:** `doc` is 19601 of the 57444 characters of the tool surface, about one third (that experiment, measured at `43b818729`). The question [[2026-11-18-how-much-tool-surface-headroom-must-project-2-free-and-which]] stops at 13 of the 18 actions; this direction is the whole tool.
+
+**What must hold first.** Each line says how it was checked on 2026-11-18.
+
+1. **The door records usage.** It records nothing today: [[2026-11-18-a-doc-call-through-the-door-leaves-no-row-in-usage-db]]. Without it, the removal cannot be measured, and neither can its failures.
+2. **The guide reaches the agent at the moment of the call.** The MCP server adds a guide section to the first call that needs it (`_guide_hint`; the emitter is in `src/server.rs` and `src/tools/core/guide_emit.rs`, found by grep). The door answers I saw carried none. The box spec measured what the moment is worth: closings without an anchor were 17% when the session saw the rule and 42% when it did not.
+3. **One store on both paths.** On the branch `integration/identity-e4-e8-20261117` the CLI context reads the old catalog (`DerivedSource::Absent`, `src/cli/mod.rs:85`) and the MCP server reads the derived index. Identity plan E4c closes that. Until then a script and a tool call can see different rows.
+4. **A markdown body passes a shell safely.** A body with a backtick or a quote breaks an inline argument. The session that filed this entry wrote a helper of 25 lines to turn a markdown draft into the JSON that a verb reads. Stdin and a quoted heredoc are the safe forms.
+5. **The common work has a short form.** Sessions that called each action in 14 days: `get` 100 of 132, `find` 81, `update` 71, `create` 49 (the addendum of the experiment). Almost every session changes a habit, so these four need a verb or a one-line form before the tool goes.
+
+**What is not a blocker:** speed. Measured on this host with the release binary: one `codescout call doc` with `get` takes 60 to 72 ms (5 runs); a `codescout py` script with 5 `get` calls takes 350 ms; an empty script takes 28 ms. The MCP `create` row of the same hour shows 39 ms.
+
+**Who can still reach it:** a client with no shell of its own reaches `codescout` through `run_command`, which is an MCP tool. `usage.db` shows `run_command` rows from `claude-code`, `Visual Studio Code` and `codex-mcp-client`. A session that allowed the `doc` tool must now allow `run_command` to run `codescout`, and a verb runs with the user's full rights (`.codescout/harness.md`, section "Safety").
+
+**The alternative, and what it gives up:** keep one `doc` tool in MCP with `action` and one opaque `args` object, and serve the schema on request (`codescout call doc --schema` exists). It frees most of the 18119 schema characters and keeps the usage rows, the guide and the server's store with no new work. It gives up the client's check of argument names, so a wrong name is an error at run time. It also gives only the smaller surface; it does not give composition, where intermediate results stay out of the context. Not built and not measured.
+
+**A possible order:** the nine unused actions first (answer A of the question, 2351 characters, one revert undoes it); then the door records usage; then plan E4c; then the short forms for the four common actions; then the measurement without the builder sessions; then the rest of the tool, or the thin tool, as that measurement says.
+
+**What would show it is wrong:** after the door records usage, sessions that did not build the script path still do not use it, or the rate of failed `doc` calls rises after an action leaves.
