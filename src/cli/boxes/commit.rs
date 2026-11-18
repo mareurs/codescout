@@ -457,7 +457,21 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
         );
     }
     // A box root below the repository top lists only the paths under it; the rest is counted.
-    let outside = list(false).map_or(0, |all| all.len().saturating_sub(listed.len()));
+    // The names are only counted, so a name that is not UTF-8 counts as one like any other.
+    let full = {
+        let mut args: Vec<&str> = diff.to_vec();
+        args.extend([base, parent]);
+        git.run(&args, None)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                o.stdout
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .count()
+            })
+    };
+    let outside = full.map(|all| all.saturating_sub(listed.len()));
     // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
     let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
         git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
@@ -500,11 +514,16 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     if !deleted.is_empty() {
         notes.push("The peer deleted the paths of the git rm step.".to_string());
     }
-    if outside > 0 {
-        notes.push(format!(
-            "{outside} more changed paths are outside this folder; list them with git diff \
+    match outside {
+        Some(0) => {}
+        Some(n) => notes.push(format!(
+            "{n} more changed paths are outside this folder; list them with git diff \
              --name-only {base} {parent}."
-        ));
+        )),
+        None => notes.push(format!(
+            "paths outside this folder could not be counted; list them with git diff \
+             --name-only {base} {parent}."
+        )),
     }
     format!(
         "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. Repair: {}. {}",
@@ -1485,6 +1504,72 @@ mod tests {
         );
         assert!(text.contains("'a.txt'"), "{text}");
         assert!(!text.contains("b.txt"), "{text}");
+    }
+    #[cfg(unix)] // a file name with a raw byte needs the unix `OsStrExt`
+    #[test]
+    fn a_non_utf8_path_outside_a_subdirectory_root_is_counted() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        std::fs::create_dir_all(t.repo.path().join("other")).unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+        std::fs::write(t.repo.path().join("other").join(name), "x\n").unwrap();
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(text.contains("git restore"), "{text}");
+        assert!(text.contains("'a.txt'"), "{text}");
+        assert!(
+            text.contains("1 more changed paths are outside this folder"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)] // the git wrapper is made executable with a unix mode
+    #[test]
+    fn a_full_diff_that_fails_says_the_outside_paths_could_not_be_counted() {
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        // `git` on the child's PATH is a wrapper of the real one that fails a `diff` without
+        // `--relative`, which is the run that counts the paths outside the root.
+        let real = Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
+        let bin = tempfile::tempdir().unwrap();
+        let wrapper = bin.path().join("git");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\ncase \" $* \" in\n*\" --relative \"*) ;;\n*\" diff \"*) exit 1 ;;\nesac\nexec {real} \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sub = t.repo.path().join("sub");
+        let mut git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        git.set.push(("PATH".into(), bin.path().into()));
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(text.contains("git restore"), "{text}");
+        assert!(
+            text.contains("paths outside this folder could not be counted"),
+            "{text}"
+        );
     }
 
     #[cfg(unix)] // a symbolic link needs the unix `symlink` call
