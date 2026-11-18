@@ -920,7 +920,8 @@ impl ProjectConfig {
             toml::Value::Table(root_map)
         };
 
-        let merged = merge_toml(global_base, project_overlay);
+        let mut merged = merge_toml(global_base, project_overlay);
+        super::detected_languages::fill_absent_languages(&mut merged, root);
         let config: Self = toml::Value::try_into(merged).map_err(|e| {
             anyhow::anyhow!(
                 "invalid configuration for {}: {}",

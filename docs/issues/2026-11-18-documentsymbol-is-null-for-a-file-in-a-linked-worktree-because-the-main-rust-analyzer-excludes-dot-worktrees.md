@@ -113,15 +113,16 @@ Each positive test failed first on `left: [repo] right: [worktree]`. The directo
 
 ## Workarounds
 
-Use `grep` and `symbols` on the path; `symbols(path)` serves a worktree file from tree-sitter. Activating the worktree gives `languages: []` and removes `references`, `call_graph` and `symbol_at` (`eebaaeb408a3cbfc`). Pinning with `workspace="<worktree path>"` on one call was not tested.
+Use `grep` and `symbols` on the path; `symbols(path)` serves a worktree file from tree-sitter. Activating the worktree gives `languages: []` and removes `references`, `call_graph` and `symbol_at` (`40a8ed2b60f03110`). Pinning with `workspace="<worktree path>"` on one call was not tested.
 
 ## Resume
 
 1. Decide the leftovers named under Fix (the hint text, probe slots, `audit_doc_refs`, `failed_start`).
+2. The cost of the per-worktree server (first call 23 s, 5 GB, a `cargo check` into a fresh `target/`) is bug `47e51f455165c4ed`.
 
 ## References
 
-- `docs/issues/2026-11-17-activating-a-project-with-no-detected-languages-removes-references-call-graph-and-symbol-at.md` (`eebaaeb408a3cbfc`)
+- `docs/issues/archive/2026-11-17-activating-a-project-with-no-detected-languages-removes-references-call-graph-and-symbol-at.md` (`40a8ed2b60f03110`)
 - `docs/issues/archive/2026-10-23-documentsymbol-null-window-outlasts-the-5s-cold-budget-because-rust-analyzer-scans-the-nested-worktrees.md` (`88f38bdfcecead01`)
 - `docs/issues/2026-10-31-rust-analyzer-watcher-walks-the-directory-symlinks-in-resident-private-without-end-so-documentsymbol-stays-null.md` (`35bcf086deeb7cbe`)
 - `src/lsp/init_options.rs`, `src/lsp/manager.rs`, `src/tools/symbol/symbols.rs`, `src/lsp/client.rs`
