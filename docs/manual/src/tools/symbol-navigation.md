@@ -298,12 +298,16 @@ import) a given symbol. This is the "find all usages" feature from your IDE.
   "arguments": {
     "symbol": "Logger/log",
     "path": "src/logging.rs",
-    "detail_level": "full",
-    "offset": 0,
+    "offset": 25,
     "limit": 25
   }
 }
 ```
+
+A capped result says so on the line under its count: `showing 25 of 389`, and the
+`next_offset` to ask for. A file group that is cut reads `(7 of 49)`, the shown share of what
+the file holds. A page is a slice of one order across files, so the pages do not overlap.
+`detail_level` is not a parameter of `references`; the call is refused if it is sent.
 
 **Tips:**
 
