@@ -1041,14 +1041,33 @@ mod tests {
         assert_eq!(zero, 0);
     }
 
-    // mutation: join on `target_key`, or return the key in place of the path.
+    // mutation: join on `target_key` (the key as written) instead of `dst_key`, or return the key
+    // in place of the path. `[[logs:F-2]]` tells the columns apart: `F-2` is defined by
+    // `logs/x-log.md` alone, so the edge's `dst_key` is `x-log` while its `target_key` is `logs`.
     #[test]
     fn edges_from_joins_dst_key_to_the_documents_path() {
         let built = build_files(&[
-            ("docs/a.md", "# A\n\nSee [[guide]] and [[target:F-1]].\n"),
+            (
+                "docs/a.md",
+                "# A\n\nSee [[guide]] and [[target:F-1]] and [[logs:F-2]].\n",
+            ),
             ("docs/guide/README.md", "# Guide\n"),
             ("notes/target.md", "# Target\n\n## F-1 — entry\n"),
+            ("logs/readme.md", "# Logs\n"),
+            ("logs/x-log.md", "## F-2 — x\n"),
         ]);
+        let written: Vec<(String, Option<String>)> = built
+            .conn
+            .prepare(
+                "SELECT kind, target_key FROM edge WHERE src_rel_path = 'docs/a.md' ORDER BY ord",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // The precondition: the folder-owned entry was cited by the folder's key, not its own.
+        assert_eq!(written[2], ("entry".to_owned(), Some("logs".to_owned())));
 
         let (edges, unresolved) = edges_from(&built.conn, "docs/a.md").unwrap();
 
@@ -1067,6 +1086,13 @@ mod tests {
                     src_rel_path: "docs/a.md".to_owned(),
                     dst_rel_path: "notes/target.md".to_owned(),
                     dst_key: "target".to_owned(),
+                    rel: "cites".to_owned(),
+                    kind: "entry".to_owned(),
+                },
+                EdgeRecord {
+                    src_rel_path: "docs/a.md".to_owned(),
+                    dst_rel_path: "logs/x-log.md".to_owned(),
+                    dst_key: "x-log".to_owned(),
                     rel: "cites".to_owned(),
                     kind: "entry".to_owned(),
                 },
