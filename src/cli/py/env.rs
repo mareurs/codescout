@@ -205,32 +205,53 @@ enum ChainRule {
 /// `XDG_STATE_HOME` that name it. The checks of [`PyEnv::chain`] then apply to the directory it
 /// resolves to; `codescout` and everything below it are never resolved, so a link there is
 /// refused. A part of `state` that does not exist yet is kept as given under its resolved
-/// parent, and the setup makes it a real directory. A link that points to nothing is an error.
+/// parent, and the setup makes it a real directory. A link that points to nothing, `state` or a
+/// parent of it, is an error that names that link and its target.
 ///
 /// Unix only: on Windows `fs::canonicalize` gives a verbatim `\\?\C:\...` path, which every
 /// message and `status` would then show, and a state directory there is `%LOCALAPPDATA%`, which
 /// a dotfile manager does not link. There `state` is used as given, and a link at it is refused.
 #[cfg(unix)]
 fn resolve_state(state: &Path) -> Result<PathBuf> {
-    match fs::canonicalize(state) {
+    resolve_state_part(state, state)
+}
+
+/// [`resolve_state`] of `path`, which is `state` or a parent of it; a message names `path` as
+/// what it is.
+#[cfg(unix)]
+fn resolve_state_part(path: &Path, state: &Path) -> Result<PathBuf> {
+    let named = || {
+        if path == state {
+            format!("the state directory {}", state.display())
+        } else {
+            format!(
+                "{}, a parent of the state directory {}",
+                path.display(),
+                state.display()
+            )
+        }
+    };
+    match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if fs::symlink_metadata(state).is_ok() {
+            if fs::symlink_metadata(path).is_ok() {
+                let target = fs::read_link(path)
+                    .map(|target| target.display().to_string())
+                    .unwrap_or_else(|e| format!("unreadable: {e}"));
+                let comma = if path == state { "" } else { "," };
                 bail!(
-                    "the state directory {} is a symbolic link that points to nothing: \
-                     `codescout py` keeps each project's environment under it. Point it at a \
-                     directory, or remove it",
-                    state.display()
+                    "{}{comma} is a symbolic link that points to nothing (its target {target} \
+                     does not resolve): `codescout py` keeps each project's environment under the \
+                     state directory. Point the link at a directory, or remove it",
+                    named()
                 );
             }
-            match (state.parent(), state.file_name()) {
-                (Some(parent), Some(name)) => Ok(resolve_state(parent)?.join(name)),
-                _ => Ok(state.to_path_buf()),
+            match (path.parent(), path.file_name()) {
+                (Some(parent), Some(name)) => Ok(resolve_state_part(parent, state)?.join(name)),
+                _ => Ok(path.to_path_buf()),
             }
         }
-        Err(e) => {
-            Err(e).with_context(|| format!("resolving the state directory {}", state.display()))
-        }
+        Err(e) => Err(e).with_context(|| format!("resolving {}", named())),
     }
 }
 
@@ -2495,6 +2516,43 @@ six -r extra.txt\n\
         std::os::unix::fs::symlink(holder.path().join("gone"), &dangling).unwrap();
         let err = resolve_state(&dangling.join("state")).unwrap_err();
         assert!(format!("{err:#}").contains("points to nothing"), "{err:#}");
+    }
+    // m-new-2: a dangling link above the state directory is named as the link it is, with what it
+    // points to, not as "the state directory".
+    // mutation: name the parent as the state directory again; leave the target out.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_above_the_state_directory_is_named_with_its_target() {
+        let holder = tempfile::tempdir().unwrap();
+        let link = holder.path().join("local");
+        let target = holder.path().join("gone");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = link.join("state");
+
+        let parent = format!("{:#}", resolve_state(&state).unwrap_err());
+        let itself = format!("{:#}", resolve_state(&link).unwrap_err());
+
+        let (link, target, state) = (
+            link.display().to_string(),
+            target.display().to_string(),
+            state.display().to_string(),
+        );
+        assert!(
+            parent.contains(&format!(
+                "{link}, a parent of the state directory {state}, is a symbolic link that points to nothing (its target {target} does not resolve)"
+            )),
+            "{parent}"
+        );
+        assert!(
+            !parent.contains(&format!("the state directory {link} ")),
+            "{parent}"
+        );
+        assert!(
+            itself.contains(&format!(
+                "the state directory {link} is a symbolic link that points to nothing (its target {target} does not resolve)"
+            )),
+            "{itself}"
+        );
     }
 
     // I-2: `venvs` and the container are private; `<state>` and `<state>/codescout` are shared
