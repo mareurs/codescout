@@ -4,8 +4,10 @@
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
 //! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
-//! links, entry links, observations, events, provenance, the overlay hint, `entry_filter`) are
-//! read by the subject's old id (E4a-R8).
+//! links, entry links, observations, provenance, the overlay hint, `entry_filter`) are read by
+//! the subject's old id (E4a-R8). The events are not among them: the two event facts of the
+//! answer (`latest_event` and the freshness inputs) are read from the index's `event` table, the
+//! store `event_list` reads (E4b2-R5).
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -14,7 +16,7 @@ use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::query;
+use crate::librarian::derived::query::{self, EventRecord};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 
 /// What a `doc(get)` call reads.
@@ -35,6 +37,14 @@ pub(super) struct Derived {
     pub row: ArtifactRow,
     /// The answer's head block.
     pub head: Value,
+    /// The newest event section of the document, any kind (E4b2-R5).
+    pub latest_event: Option<EventRecord>,
+    /// The `created_at_ms` of the newest `reviewed` event section: the freshness input
+    /// `latest_reviewed_at`.
+    pub latest_reviewed_at: Option<i64>,
+    /// The `head_commit` of the newest `reviewed` event section that carries one: the
+    /// `refreshed_at_commit` of the provenance when the augmentation has none.
+    pub reviewed_head_commit: Option<String>,
 }
 
 /// The subject of `doc(get, id=<id>)`.
@@ -98,6 +108,20 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
             "`{hex}` is a 16-hex id; this document's key is `{key}`, so pass id=\"[[{key}]]\""
         ));
     }
+    let latest_event = query::events_of(&fresh.conn, &target.rel_path, None, None, None, 1)?
+        .into_iter()
+        .next();
+    // A document holds few `reviewed` events, and the newest one with a head commit is wanted.
+    let reviewed = query::events_of(
+        &fresh.conn,
+        &target.rel_path,
+        Some(&["reviewed".to_owned()]),
+        None,
+        None,
+        usize::MAX,
+    )?;
+    let latest_reviewed_at = reviewed.first().map(|e| e.created_at_ms);
+    let reviewed_head_commit = reviewed.into_iter().find_map(|e| e.head_commit);
     let row = ArtifactRow {
         id: target.old_id,
         abs_path,
@@ -115,7 +139,13 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         file_sha256: String::new(),
         confidence: document.confidence,
     };
-    Ok(Subject::Derived(Box::new(Derived { row, head })))
+    Ok(Subject::Derived(Box::new(Derived {
+        row,
+        head,
+        latest_event,
+        latest_reviewed_at,
+        reviewed_head_commit,
+    })))
 }
 
 /// `read` over the derived index of `project`'s checkout, opened and refreshed by [`open_fresh`]:

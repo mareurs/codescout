@@ -39,9 +39,9 @@ use std::path::PathBuf;
 ///
 /// An action joins this list in the commit that makes its tool call `with_subject`, not before: an
 /// action listed whose tool does not yet read the derived index would receive an unresolved key
-/// and answer an empty success (`event_list`, `graph`) or an error (`state_at`) for a document the
-/// old catalog holds.
-const DERIVED_READ_ACTIONS: [&str; 1] = ["get"];
+/// and answer an empty success (`graph`) or an error (`state_at`) for a document the old catalog
+/// holds.
+const DERIVED_READ_ACTIONS: [&str; 2] = ["get", "event_list"];
 
 /// The top-level `doc` arguments of `action` that name a document and so take a key: `id` for
 /// the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, and none for
@@ -1748,7 +1748,7 @@ mod tests {
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
     /// action that is not in the list is resolved by the old resolver in a derived context too: that
-    /// holds for `update`, and for `event_list`, `graph` and `state_at` until the commit that makes
+    /// holds for `update`, and for `graph` and `state_at` until the commit that makes
     /// each call `with_subject` adds it to the list (the pin below then fails, and its author moves
     /// the action's assertion to the listed half).
     #[test]
@@ -1778,11 +1778,17 @@ mod tests {
             assert!(out.get("id").is_none(), "{action}");
         }
 
+        // `event_list` is listed (E4b-2 Task 4): its tool resolves the key over the index.
+        assert!(
+            DERIVED_READ_ACTIONS.contains(&"event_list"),
+            "event_list reads the derived index through with_subject"
+        );
+
         // Not yet in the list: the tool does not read the index, so it must still get an id. With a
         // row for the document, the old resolver gives it in a derived context too.
         let row = [("id-plan", abs(&root, "docs/plan.md"))];
         let derived_with_row = ctx_at(&root, &row, true);
-        for action in ["update", "event_list", "graph", "state_at"] {
+        for action in ["update", "graph", "state_at"] {
             assert!(
                 !DERIVED_READ_ACTIONS.contains(&action),
                 "{action} is listed: move its assertion here to the listed half, with its own test"

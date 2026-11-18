@@ -300,6 +300,23 @@ pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
     ))
 }
 
+/// The newest event of a document, as the answer's `latest_event` shows it.
+#[derive(Clone)]
+struct LatestEvent {
+    id: String,
+    kind: String,
+    created_at: i64,
+    head_commit: Option<String>,
+}
+
+/// The event facts of a derived subject (E4b2-R5): read from its event sections, so a derived
+/// `get` and `event_list` show one store.
+struct DerivedEvents {
+    latest_event: Option<LatestEvent>,
+    latest_reviewed_at: Option<i64>,
+    reviewed_head_commit: Option<String>,
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     if args.get("include_body").is_some() {
         return Err(LibrarianRecoverableError::new(
@@ -325,13 +342,32 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // The subject, chosen once: a document of the checkout's derived index, or an old-catalog row.
     // Every old-catalog read below is by `id`, the subject's (old) id, never by the caller's text
     // `a.id`, which on the derived path can be a key (E4a-R8).
-    let (id, derived_row, derived_head) = match super::get_derived::subject(ctx, &a.id).await? {
-        super::get_derived::Subject::OldCatalog(id) => (id, None, None),
-        super::get_derived::Subject::Derived(derived) => {
-            let super::get_derived::Derived { row, head } = *derived;
-            (row.id.clone(), Some(row), Some(head))
-        }
-    };
+    // The events of a derived subject are its event sections, not old-catalog rows: `latest_event`
+    // and the freshness inputs, read with the index open (E4b2-R5).
+    let (id, derived_row, derived_head, derived_events) =
+        match super::get_derived::subject(ctx, &a.id).await? {
+            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None),
+            super::get_derived::Subject::Derived(derived) => {
+                let super::get_derived::Derived {
+                    row,
+                    head,
+                    latest_event,
+                    latest_reviewed_at,
+                    reviewed_head_commit,
+                } = *derived;
+                let events = DerivedEvents {
+                    latest_event: latest_event.map(|e| LatestEvent {
+                        id: e.event_id,
+                        kind: e.kind,
+                        created_at: e.created_at_ms,
+                        head_commit: e.head_commit,
+                    }),
+                    latest_reviewed_at,
+                    reviewed_head_commit,
+                };
+                (row.id.clone(), Some(row), Some(head), Some(events))
+            }
+        };
 
     let want_observations = a.include_observations.unwrap_or(false);
     let want_links = a.include_links.unwrap_or(false);
@@ -445,15 +481,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let latest_event_row = crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?;
-        let latest_reviewed_at: Option<i64> = cat
-            .conn
-            .query_row(
-                "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
-                rusqlite::params![&id],
-                |r| r.get::<_, Option<i64>>(0),
-            )
-            .unwrap_or(None);
+        let (latest_event_row, latest_reviewed_at) = match &derived_events {
+            Some(events) => (events.latest_event.clone(), events.latest_reviewed_at),
+            None => (
+                crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?.map(|e| {
+                    LatestEvent {
+                        id: e.id,
+                        kind: e.kind,
+                        created_at: e.created_at,
+                        head_commit: e.head_commit,
+                    }
+                }),
+                cat.conn
+                    .query_row(
+                        "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
+                        rusqlite::params![&id],
+                        |r| r.get::<_, Option<i64>>(0),
+                    )
+                    .unwrap_or(None),
+            ),
+        };
 
         let aug = augmentation::get(&cat, &id)?;
 
@@ -473,8 +520,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         let refreshed_at_commit = aug
             .as_ref()
             .and_then(|a| a.refreshed_at_commit.clone())
-            .or_else(|| {
-                cat.conn
+            .or_else(|| match &derived_events {
+                Some(events) => events.reviewed_head_commit.clone(),
+                None => cat
+                    .conn
                     .query_row(
                         "SELECT head_commit FROM events \
                          WHERE artifact_id=?1 AND kind='reviewed' AND head_commit IS NOT NULL \
@@ -483,7 +532,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                         |r| r.get::<_, Option<String>>(0),
                     )
                     .ok()
-                    .flatten()
+                    .flatten(),
             });
         let commits_behind_head = match (
             git_root_str.as_deref(),

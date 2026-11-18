@@ -1,8 +1,8 @@
 //! The subject of a derived read that takes a document key (E4b-2 Task 3).
 //!
-//! `event_list`, `graph` and `state_at` take a document `id` that is a 16-hex id or a key, and
+//! The actions listed in `DERIVED_READ_ACTIONS` take a document `id` that is a 16-hex id or a key, and
 //! `resolve_doc_refs` leaves it as given when the call reads the checkout's derived index
-//! (`DERIVED_READ_ACTIONS`, E4a-R14). [`with_subject`] is where each resolves it: one door that
+//! (E4a-R14). [`with_subject`] is where `event_list`, `graph` and `state_at` resolve it: one door that
 //! opens the index once, resolves the id over it ([`resolve_for_read`], E4b2-R3), and runs the
 //! tool's read over the open index with the subject and the old ids.
 
@@ -14,13 +14,6 @@ use super::{derived_checkout, ToolContext};
 use crate::librarian::derived::reader::Fresh;
 
 /// What [`with_subject`] gives back.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by event_list, graph and state_at in E4b-2 Tasks 4 to 6"
-    )
-)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Read<T> {
     /// The read ran over the derived index: its value, and the document it read.
@@ -43,13 +36,6 @@ pub(super) enum Read<T> {
 /// A refusal of either hop is passed on; any other error of `read` becomes a recoverable refusal
 /// that carries its outermost message only, and its full chain is logged at `warn`. A panic of
 /// the thread stays a plain error.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by event_list, graph and state_at in E4b-2 Tasks 4 to 6"
-    )
-)]
 pub(super) async fn with_subject<T: Send + 'static>(
     ctx: &ToolContext,
     id: &str,

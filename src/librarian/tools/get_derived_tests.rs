@@ -321,7 +321,10 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
         json!([{"dst_id": other, "rel": "implements"}]),
         "{v}"
     );
-    assert_eq!(v["latest_event"]["kind"], "reviewed", "{v}");
+    // Events are not an old-catalog fact on the derived path (E4b2-R5): the document's file holds
+    // no event section, so the old catalog's `reviewed` event is not shown.
+    assert!(v["latest_event"].is_null(), "{v}");
+    assert_eq!(v["freshness"], "unknown", "{v}");
 }
 /// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
 /// the main row), the main row's hex id reads the worktree's document by the worktree row's id
@@ -437,4 +440,81 @@ async fn a_hex_id_from_an_umbrella_find_is_still_got() {
     assert!(v.get("key").is_none(), "the old path invents no key: {v}");
     assert!(v["preview"].is_object(), "the body was read: {v}");
     assert_eq!(v, got(&ctx_with(false), json!({"id": FAR})).await);
+}
+
+/// E4b2-R5: `latest_event` and the freshness inputs (the newest `reviewed` event's time, and its
+/// `head_commit` as the `refreshed_at_commit` of the provenance) come from the document's event
+/// sections, the store `event_list` reads; the old catalog's events of the same document are not
+/// looked at.
+///
+/// mutation: read the old catalog's `events` for the derived subject (the old `superseded_by`
+/// event below makes `freshness` "superseded" and `latest_event` the old row).
+#[tokio::test]
+async fn get_on_a_derived_checkout_reads_latest_event_and_freshness_from_the_sections() {
+    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+
+    // Far past the file's modification time, so a `reviewed` event after it makes it fresh.
+    const FUTURE: i64 = 4_102_444_800_000;
+    let event = |id: &str, kind: &str, at: i64, head: Option<&str>| EventText {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        created_at_ms: FUTURE + at,
+        author: None,
+        anchor_commit: None,
+        head_commit: head.map(str::to_owned),
+        parent: None,
+        resolves: None,
+        source: None,
+        mutates: Vec::new(),
+        payload: json!({"text": id}),
+    };
+    let mut text = String::from("---\ntitle: Notes\n---\n# Notes\n\n## Events\n\n");
+    for e in [
+        event("r-old", "reviewed", 0, Some("c-old")),
+        event("r-new", "reviewed", 1, Some("c-new")),
+        event("n1", "note", 2, None),
+    ] {
+        text.push_str(&render_event_section(&e));
+    }
+    let (_tmp, root) = opted_in(&[("docs/notes.md", &text), ("docs/bare.md", "# Bare\n")]);
+    let old = id_at(&root, "docs/notes.md");
+    let ctx = derived_ctx(plain(&root), &[]);
+    {
+        let cat = ctx.catalog.lock();
+        artifact::upsert(&cat, &old_row(&old, &root, "docs/notes.md", "Notes")).unwrap();
+        events::insert(
+            &cat,
+            &TestEventRowBuilder::new(&old, "superseded_by")
+                .with_id("old-event")
+                .with_created_at(FUTURE + 9)
+                .build(),
+        )
+        .unwrap();
+    }
+
+    let v = got(&ctx, json!({"id": "notes"})).await;
+    assert_eq!(
+        v["latest_event"],
+        json!({
+            "id": "n1",
+            "kind": "note",
+            "created_at": FUTURE + 2,
+            "head_commit": null,
+        }),
+        "{v}"
+    );
+    assert_eq!(v["freshness"], "fresh", "{v}");
+    assert_eq!(
+        v["provenance"]["refreshed_at_commit"], "c-new",
+        "the newest reviewed event's head commit: {v}"
+    );
+
+    // A document with no event section: no event, freshness unknown.
+    let bare = got(&ctx, json!({"id": "bare"})).await;
+    assert!(bare["latest_event"].is_null(), "{bare}");
+    assert_eq!(bare["freshness"], "unknown", "{bare}");
+    assert!(
+        bare["provenance"]["refreshed_at_commit"].is_null(),
+        "{bare}"
+    );
 }
