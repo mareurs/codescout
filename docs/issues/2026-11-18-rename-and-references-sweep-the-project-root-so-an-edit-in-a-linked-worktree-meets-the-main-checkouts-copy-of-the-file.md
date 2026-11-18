@@ -12,7 +12,7 @@ tags:
 closed: 2026-11-18
 opened: 2026-11-18
 severity: medium
-unverified: The live check ran once, on one scratch worktree, and covered `references` and `rename`, not `remove`. The gate ran before the last rebase, which added one commit that changes a memory file, and was not repeated. Glob shapes of the overview are not covered. Not pushed.
+unverified: The live check ran on two scratch worktrees, one for `references` and `rename`, one for `remove`; the glob shapes of the overview are not covered. The gate ran before the last rebase, which added one commit that changes a memory file, and was not repeated. Not pushed.
 ---
 
 # BUG: edit_code rename and references sweep the project root, so an edit in a linked worktree meets the main checkout's copy of the same file and the reply says INCOMPLETE when nothing is missing
@@ -93,7 +93,7 @@ For a path under `.worktrees/`, ignore the completeness warning and check with `
 
 ## Resume
 
-1. Done 2026-11-18, with the binary built at 14:00 (`target/release/codescout`): on a scratch worktree of `b5fb604f2`, `references` raised no warning when the main checkout alone named the symbol, and named the worktree's own file by its project-relative path when that file mentioned it; `edit_code(rename)` answered `incomplete` with only that file listed. Not re-checked: `remove`, and the glob overview.
+1. Done 2026-11-18, with the binary built at 14:00 (`target/release/codescout`): on a scratch worktree of `b5fb604f2`, `references` raised no warning when the main checkout alone named the symbol, and named the worktree's own file by its project-relative path when that file mentioned it; `edit_code(rename)` answered `incomplete` with only that file listed. Not re-checked: the glob overview. `remove` was checked live later on 2026-11-18 with the binary built at 18:50, on a fresh worktree of `1b45294c1` with the main checkout as the project: removing a function in the worktree's `src/lsp/client.rs` gave `remaining_references` that named only `.worktrees/probe-live-20261118/src/lsp/client.rs` (line 1858). The name existed only in the worktree, so a sweep of the main tree would have found nothing; the report shows the sweep walked the worktree.
 2. The scan also runs once per call over the worktree's tree, which adds to the cost of a worktree server (bug `47e51f455165c4ed`).
 
 ## References
