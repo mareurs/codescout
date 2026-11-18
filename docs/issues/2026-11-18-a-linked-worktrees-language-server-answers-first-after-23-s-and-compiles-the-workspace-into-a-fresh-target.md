@@ -95,7 +95,7 @@ Repeat on a quiet start (2026-11-18 15:36 to 15:40, load 7.4 at the first run, t
 - The rest, about 16.6 s, is rust-analyzer's own load of this workspace. No option tried removes it.
 - The earlier round-2 figure for `min` (32.2 s) was load noise.
 
-Parts of `rename` (the 16 s in the first measurement): `rename_probe.py` polled `textDocument/rename` every 0.5 s on a fresh worktree, `didOpen` first, load 23. The server answered `-32602 "No references found at position"` within 0.01 s for the first 5 s, then one request sent at t = 6.3 s was held for 17.25 s and returned 10 edits. So the 16 s is rust-analyzer holding the request until the workspace is loaded. It is not codescout overhead. In the first seconds the server answers with a fast `-32602`, which `is_retryable_lsp_error` (`src/lsp/client.rs:144`) does not retry. What codescout shows the caller for that error was not checked.
+Parts of `rename` (the 16 s in the first measurement): `rename_probe.py` polled `textDocument/rename` every 0.5 s on a fresh worktree, `didOpen` first, load 23. The server answered `-32602 "No references found at position"` within 0.01 s for the first 5 s, then one request sent at t = 6.3 s was held for 17.25 s and returned 10 edits. So the 16 s is rust-analyzer holding the request until the workspace is loaded. It is not codescout overhead. In the first seconds the server answers with a fast `-32602`, which `is_retryable_lsp_error` (`src/lsp/client.rs:144`) does not retry. What codescout shows the caller for that error: live check 2026-11-18 with the 18:50 binary (first `edit_code rename` in a fresh linked worktree, server 9 s old, two identical calls): both returned `LSP error (code -32602): No references found at position` plus the hint from `fbb6365a7` (a loading server, a wrong position). The same call 64 s after the server start succeeded (1 file, 2 edits).
 
 ## Fix
 
@@ -131,7 +131,7 @@ The first call to a new worktree is slow, the next ones are not. Removing a work
 ## Resume
 
 1. Done (see Hypotheses tried): check-on-save off gives no gain for the first answer; build scripts and proc-macros are about 8 s of about 25 s; the rest is rust-analyzer's own load; the 16 s of `rename` is the server holding the request.
-2. Not measured: the CPU, memory and `target/` cost of the server and its `cargo check` child after the first answer (check-on-save on against off), and what codescout shows the caller for the fast `-32602` that `rename` gets in the first 5 s.
+2. Not measured: the CPU, memory and `target/` cost of the server and its `cargo check` child after the first answer (check-on-save on against off). What codescout shows the caller for the fast `-32602` of `rename` is now checked (see the `rename` paragraph in the section "Hypotheses tried").
 3. Decide among the options under Fix. On this evidence: check-on-save off is not justified by the first-answer time. Starting the server on first touch moves the wait, it does not remove it. A bound on the number of servers addresses the memory cost, which no experiment here touched.
 4. A probe that SIGKILLs rust-analyzer leaves its `cargo check` child running. Stop it with `scripts/worktree-remove.sh --stop <worktree>` before removing the worktree.
 5. `ra_probe.py` (`ARM=prod|nocheck|min`, `REQ=refs`, `DID_OPEN=1`) and `rename_probe.py` (ROOT FILE) are in the scratchpad of session `22ef6ed8` and may be gone.
