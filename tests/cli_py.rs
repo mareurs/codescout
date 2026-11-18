@@ -808,42 +808,74 @@ fn a_terminal_ctrl_c_reaches_the_script_once() {
 // terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
 // terminal is the pty; closing the master hangs that terminal up.
 // mutation: never forward a kernel-sent signal, whether or not the runner leads its session.
+// W2-1 (re-review 2 I-1): when the runner leads its session (`sh -c` and `bash -c` exec one
+// command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
+// kernel to the session leader alone. The runner must send it on, or the script runs on after the
+// terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
+// terminal is the pty; closing the master hangs that terminal up. The second trial has the
+// runner's stderr on that terminal too, as under `ssh -t`: the stopped line then cannot be
+// written, and the runner must still exit 129, not panic.
+// mutation: never forward a kernel-sent signal, whether or not the runner leads its session;
+// print the stopped line with `eprintln!` (which panics on a hung-up terminal: exit 101).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_hangup_reaches_the_script_when_the_runner_leads_its_session() {
+    use std::os::unix::process::CommandExt;
     let fx = fixture();
     let sync = py(&fx, &["sync"]).output().unwrap();
     assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
     write_script(&fx, "plain.py", &sleeper(""));
     let pid_file = fx.state.path().join("script.pid");
     let stderr = fx.state.path().join("runner.stderr");
-    let (mut cmd, master) = on_a_terminal(with_signals(
-        py(&fx, &["plain.py", pid_file.to_str().unwrap()]),
-        &[],
-    ));
-    let mut runner = cmd
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(&stderr).unwrap())
-        .spawn()
-        .unwrap();
-    let script = Reap(wait_for_pid(&pid_file));
+    for stderr_on_the_terminal in [false, true] {
+        let _ = std::fs::remove_file(&pid_file);
+        let (mut cmd, master) = on_a_terminal(with_signals(
+            py(&fx, &["plain.py", pid_file.to_str().unwrap()]),
+            &[],
+        ));
+        cmd.stdout(Stdio::null())
+            .stderr(std::fs::File::create(&stderr).unwrap());
+        if stderr_on_the_terminal {
+            // SAFETY: `dup2` is async-signal-safe; fd 0 is the terminal (`on_a_terminal`).
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::dup2(0, 2) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let mut runner = cmd.spawn().unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
 
-    drop(master);
-    let status = wait_bounded(&mut runner);
+        drop(master);
+        let status = wait_bounded(&mut runner);
 
-    let stderr = std::fs::read_to_string(&stderr).unwrap();
-    assert_eq!(
-        status.and_then(|s| s.code()),
-        Some(129),
-        "{status:?}: {stderr}"
-    );
-    assert!(!alive(script.0), "the script runs on after the hangup");
-    assert!(
-        stderr
-            .lines()
-            .any(|l| l == "codescout py: stopped by signal 1"),
-        "{stderr}"
-    );
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        let what = if stderr_on_the_terminal {
+            "stderr on the terminal"
+        } else {
+            "stderr in a file"
+        };
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(129),
+            "{what}: {status:?}: {stderr}"
+        );
+        assert!(
+            !alive(script.0),
+            "{what}: the script runs on after the hangup"
+        );
+        if !stderr_on_the_terminal {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|l| l == "codescout py: stopped by signal 1"),
+                "{stderr}"
+            );
+        }
+    }
 }
 /// `cmd` (the runner) run as a child of `sh`, in the shell's process group: the shell, not the
 /// runner, leads the session that `on_a_terminal` makes.

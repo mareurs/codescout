@@ -6,6 +6,7 @@
 //! stdout.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
@@ -94,13 +95,18 @@ pub(super) fn execute(args: &PyArgs) -> i32 {
                 .find_map(|cause| cause.downcast_ref::<StoppedBySignal>())
                 .copied()
             {
-                eprintln!("codescout py: stopped by signal {signal}");
+                eprintln_or_lose(format_args!("codescout py: stopped by signal {signal}"));
                 return 128 + signal;
             }
-            eprintln!("codescout py: {error:#}");
+            eprintln_or_lose(format_args!("codescout py: {error:#}"));
             RUNNER_FAILURE_EXIT
         }
     }
+}
+/// One line on stderr, lost when stderr cannot take it (a terminal that hung up): `eprintln!`
+/// would panic there, and the run would exit 101 instead of with its own code.
+fn eprintln_or_lose(line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// The request, run against the project's environment. `Ok` is the exit code.
