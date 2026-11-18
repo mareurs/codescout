@@ -21,6 +21,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
+use super::commit::{commit_new_entries, CommitOutcome};
 use super::names::{plain_name, verbs, STATE_DIR};
 use crate::librarian::lifecycle::collection::load_collection;
 
@@ -166,6 +167,61 @@ pub fn run_verb(
             .collect(),
         before,
     })
+}
+/// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
+/// box's readme says `commit: new-entries` and every condition of spec § 6 holds. Returns the
+/// exit code: the verb's own, or 1 when a commit was attempted and `git` refused it (a hook said
+/// no). What the commit step did is printed on stderr, so the verb's stdout stays its own.
+pub fn run_and_commit(
+    exe: &Path,
+    root: &Path,
+    key: &str,
+    verb: &str,
+    args: &[String],
+) -> Result<i32> {
+    // Read before the verb runs: a verb cannot switch its own commit on. A box that cannot be
+    // loaded is `run_verb`'s refusal to word.
+    let schema = load_collection(root, key).ok().and_then(|loaded| {
+        let node = loaded
+            .tree
+            .collections
+            .iter()
+            .find(|c| c.dir == loaded.dir)?;
+        Some((loaded.dir.clone(), node.schema.clone()))
+    });
+    let ran = run_verb(exe, root, key, verb, args)?;
+    if ran.code != 0 {
+        return Ok(ran.code);
+    }
+    let Some((dir, schema)) = schema else {
+        return Ok(ran.code);
+    };
+    match commit_new_entries(root, &dir, &schema, key, verb, &ran)? {
+        CommitOutcome::Committed { sha, paths } => {
+            eprintln!(
+                "committed {}: {} new file(s)",
+                &sha[..sha.len().min(12)],
+                paths.len()
+            );
+            Ok(ran.code)
+        }
+        CommitOutcome::NotCommitted { reason, paths } => {
+            if !paths.is_empty() {
+                eprintln!("not committed: {reason}");
+                for p in &paths {
+                    eprintln!("  {p}");
+                }
+            }
+            Ok(ran.code)
+        }
+        CommitOutcome::Failed { reason, paths } => {
+            eprintln!("not committed: {reason}");
+            for p in &paths {
+                eprintln!("  {p} (left in the working tree)");
+            }
+            Ok(1)
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -415,5 +471,42 @@ mod tests {
         let exe = stub(r.path(), 0);
         let run = run_verb(&exe, r.path(), "l", "check", &[]).unwrap();
         assert_eq!(run.code, 0);
+    }
+    #[test]
+    fn files_in_is_an_error_for_a_folder_that_does_not_exist() {
+        let r = repo();
+        let err = files_in(r.path(), "docs/trackers/ledgers/ghost").unwrap_err();
+        assert!(
+            format!("{err:#}").contains("cannot read the box folder"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_failing_verb_is_not_committed_and_its_code_passes_through() {
+        let r = repo();
+        let exe = stub(r.path(), 3);
+        assert_eq!(run_and_commit(&exe, r.path(), "l", "file", &[]).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_verb_that_exits_0_with_nothing_to_commit_exits_0() {
+        // The stub reports two paths it never wrote, in a folder that is no git repository: nothing
+        // is committed and that is no failure.
+        let r = repo();
+        let exe = stub(r.path(), 0);
+        assert_eq!(run_and_commit(&exe, r.path(), "l", "file", &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn run_and_commit_keeps_the_refusal_of_a_missing_verb() {
+        let r = repo();
+        let exe = stub(r.path(), 0);
+        let reason = not_done_code(run_and_commit(&exe, r.path(), "l", "nope", &[]));
+        assert!(reason.contains("\"nope\""), "{reason}");
+    }
+
+    fn not_done_code(r: Result<i32>) -> String {
+        r.unwrap_err().downcast::<NotDone>().unwrap().0
     }
 }

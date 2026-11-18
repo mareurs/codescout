@@ -10,7 +10,8 @@
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line).
 
-pub mod names;
+pub mod commit;
+mod names;
 pub mod open;
 pub mod run_verb;
 use std::path::{Path, PathBuf};
@@ -91,9 +92,9 @@ fn run_a_verb(
         Ok(exe) => exe,
         Err(why) => return Ok(not_done(args.json, &format!("no codescout binary: {why}"))),
     };
-    match run_verb::run_verb(exe, root, key, verb, &args.args) {
-        Ok(ran) => Ok(Outcome {
-            code: ran.code,
+    match run_verb::run_and_commit(exe, root, key, verb, &args.args) {
+        Ok(code) => Ok(Outcome {
+            code,
             stdout: String::new(),
         }),
         Err(e) => match e.downcast::<run_verb::NotDone>() {

@@ -289,6 +289,85 @@ fn doc_create_records_the_created_file() {
     );
     assert!(fx.root.join(line).is_file(), "{line} was created");
 }
+/// The ledger `l` with a verb that files one entry, `commit: new-entries` in its readme, and a
+/// local identity and hooks folder so no machine configuration is read.
+fn committing_box(fx: &Fixture) {
+    box_with_verb(
+        fx,
+        "mk",
+        "import codescout\n\
+         codescout.doc.create(collection=codescout.box.key(), kind='f', title='First')\n",
+    );
+    let readme = fx.root.join("docs/trackers/ledgers/l/readme.md");
+    let text = std::fs::read_to_string(&readme).unwrap();
+    std::fs::write(
+        &readme,
+        text.replace(
+            "initial_status: open\n",
+            "initial_status: open\ncommit: new-entries\n",
+        ),
+    )
+    .unwrap();
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    git(&fx.root, &["config", "commit.gpgsign", "false"]);
+    let hooks = fx.root.join(".git/hooks");
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    git(&fx.root, &["add", "docs/trackers/ledgers/l/readme.md"]);
+    git(&fx.root, &["commit", "-q", "-m", "commit on"]);
+}
+
+#[test]
+fn a_verb_that_files_an_entry_commits_exactly_that_entry() {
+    let fx = fixture();
+    committing_box(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_ne!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "a commit was made"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head);
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert!(
+        files.starts_with("docs/trackers/ledgers/l/") && files.ends_with("-first.md"),
+        "{files}"
+    );
+    assert!(
+        git(&fx.root, &["log", "-1", "--format=%s"]).ends_with("l: mk filed 1 entry"),
+        "{}",
+        git(&fx.root, &["log", "-1", "--format=%s"])
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
+    let fx = fixture();
+    committing_box(&fx);
+    let hook = fx.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("nope"), "{}", text(&out.stderr));
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head);
+    assert!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+            .starts_with("?? docs/trackers/ledgers/l/"),
+        "{}",
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+    );
+}
 
 #[test]
 fn the_log_holds_through_the_door() {
