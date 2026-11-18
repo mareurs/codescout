@@ -405,6 +405,21 @@ pub fn open_in_memory() -> rusqlite::Result<Connection> {
     configure_and_init(Connection::open_in_memory()?, None)
 }
 
+/// True when the schema objects of `conn` (every `sqlite_master` row: its type, name, table and
+/// SQL text) are exactly the ones this build's schema creates. `init_schema` leaves a file at
+/// [`SCHEMA_VERSION`] alone without looking at its tables, so a file at this version that holds
+/// another program's tables, or an extra object, opens. A caller that copies a file it did not
+/// write (the seed of a linked worktree, E4b1-R10) asks this first.
+pub(super) fn holds_the_current_schema(conn: &Connection) -> rusqlite::Result<bool> {
+    type Object = (String, String, String, Option<String>);
+    let objects = |c: &Connection| -> rusqlite::Result<Vec<Object>> {
+        c.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect()
+    };
+    Ok(objects(conn)? == objects(&open_in_memory()?)?)
+}
+
 /// Every table except `parse_cache`, as `table -> rows`; the one oracle for "these two indexes
 /// are the same".
 ///

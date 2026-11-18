@@ -710,8 +710,15 @@ fn tracked_src_files_lists_production_files_and_excludes_test_only_ones() {
 /// that a gated `mod` line pulls in. Its `break_derived_index` writes a non-database file at the
 /// catalog path to make the open refuse (the E4a fix wave's tests of the internal callers).
 ///
+/// `derived/seed.rs` is not on the list, yet it opens a catalog: it is the one file that receives
+/// the catalog path from `derived/reader.rs`, which passes `derived_catalog_in` as the function
+/// value `catalog_of` (Plan E4b-1 Task 6, E4b1-R10). With it, `open_fresh` seeds a new linked
+/// worktree. It opens the main checkout's index read-only and writes only the worktree's own
+/// index, so the reader remains the only entry point.
+///
 /// Blind spots: a test-only file whose name lacks `tests` (`derived/testkit.rs`, which names
-/// neither), and a path built from the literal text.
+/// neither), a path built from the literal text, and a path received as an argument or function
+/// value from an allowlisted file (`derived/seed.rs` above).
 // mutation: use `derived_catalog_in` from `build_tool_context_with` in `src/librarian/mod.rs`,
 // called or passed as a value (`.map(schema::derived_catalog_in)`).
 #[test]

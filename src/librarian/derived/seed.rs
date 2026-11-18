@@ -152,10 +152,15 @@ fn main_working_tree(repo: &git2::Repository) -> anyhow::Result<Option<MainTree>
 /// The source is opened read-only, its `user_version` checked, and copied page by page by one
 /// `sqlite3_backup_step(-1)`, which reads it in one read transaction: a transaction another
 /// connection has open and not committed is not in the copy, even where its pages already spilled
-/// into the WAL. The copy is opened once with `schema::open` (which refuses anything that is not
-/// a derived index and folds the copy's WAL into the file on close), synced, and hard-linked to
+/// into the WAL. The copy must hold exactly this build's schema objects
+/// ([`schema::holds_the_current_schema`]: `schema::open` does not look at the tables of a file at
+/// the current version). It is then opened once with `schema::open`, which refuses a copy whose
+/// version changed after the check (the main checkout's server upgraded it during the copy) and
+/// folds the copy's WAL into the file on close. Then it is synced and hard-linked to
 /// `target`: the link fails when `target` exists, so a seed never replaces an index. The
-/// temporary name is removed on every path, its side files with it.
+/// temporary name is removed on every path, its side files with it. When that removal fails after
+/// the link, the target's new name is removed too and the seed fails, so the index is never left
+/// with two links.
 fn copy_and_link(
     source: &Path,
     target: &Path,
@@ -194,6 +199,12 @@ fn copy_and_link(
             StepResult::Done => {}
             other => bail!("the copy did not finish in one step: {other:?}"),
         }
+        drop(backup);
+        if !schema::holds_the_current_schema(&dst).context("reading the copy's schema")? {
+            return Ok(Seeded::SourceUnusable(
+                "the main checkout's index is not a derived index of this schema",
+            ));
+        }
     }
     drop(src);
     drop(schema::open(&temporary.path).context("the copy is not a derived index")?);
@@ -207,12 +218,36 @@ fn copy_and_link(
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(Seeded::TargetExists),
         Err(e) => return Err(e).context("linking the copy at the index path"),
     }
+    // A temporary name that stays would leave the index with two links for good, and the guard
+    // refuses such an index on every later open: take the new name back and build without a seed.
+    if let Err(e) = unlink_temporary(&temporary.path) {
+        let unlinked = std::fs::remove_file(target);
+        bail!(
+            "the temporary copy's name cannot be removed after the link ({}), so the linked index \
+             was {}",
+            e.kind(),
+            match unlinked {
+                Ok(()) => "removed again".to_owned(),
+                Err(e) => format!("left with two links ({})", e.kind()),
+            }
+        );
+    }
     drop(temporary);
     // The new name and the removed one are directory entries: sync them where that is possible.
     if let Ok(dir) = std::fs::File::open(dir) {
         let _ = dir.sync_all();
     }
     Ok(Seeded::Seeded)
+}
+
+/// Remove the temporary name after the link. A test makes it fail (`tests::FAIL_UNLINK`): no
+/// unprivileged change to the file system lets the link succeed and this removal fail.
+fn unlink_temporary(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if tests::FAIL_UNLINK.with(std::cell::Cell::get) {
+        return Err(std::io::Error::other("an injected failure"));
+    }
+    std::fs::remove_file(path)
 }
 
 /// A temporary copy `<target>.seed-<pid>-<nanos>`, created new (never an existing file), and
@@ -263,7 +298,7 @@ mod tests {
     use rusqlite::{Connection, OpenFlags};
 
     use super::*;
-    use crate::librarian::derived::build::{BuildInput, HistoryWork, RefreshWork};
+    use crate::librarian::derived::build::{BuildInput, FullReason, HistoryWork, RefreshWork};
     use crate::librarian::derived::reader::{open_fresh, open_fresh_with, Refresh};
     use crate::librarian::derived::scan::open_commit;
     use crate::librarian::derived::schema::{derived_catalog_in, dump_all, open_in_memory};
@@ -274,6 +309,11 @@ mod tests {
         ("docs/a.md", "---\ntitle: First title\n---\n# A\n"),
         ("docs/b.md", "# B\n\nSee [a](a.md).\n"),
     ];
+
+    thread_local! {
+        /// Set by a test to make [`unlink_temporary`] fail on this thread.
+        pub(super) static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     type Dump = BTreeMap<String, Vec<Vec<String>>>;
 
@@ -363,7 +403,7 @@ mod tests {
             opens_equal(&main),
             Refresh::Updated {
                 history: HistoryWork::Walked,
-                work: RefreshWork::Full(crate::librarian::derived::build::FullReason::NoCheckout),
+                work: RefreshWork::Full(FullReason::NoCheckout),
             }
         );
         // Through `open_fresh`: the first open of the worktree refreshes a seed.
@@ -430,7 +470,8 @@ mod tests {
     }
 
     // mutation: open the source read-write or with `schema::open`; seed the main checkout itself;
-    // follow a link at the source; seed over an existing index.
+    // follow a link at the source; seed over an existing index; link a copy that is not a
+    // derived index.
     #[test]
     fn no_seed_when_the_source_cannot_serve() {
         // The main checkout itself.
@@ -536,6 +577,30 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), before);
         assert_eq!(opens_equal(&wt), Refresh::Current);
 
+        // A source at this schema version that is not a derived index (`schema::open` leaves a
+        // current-version file alone): refused, and neither the copy nor a linked index is left.
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        let src = derived_catalog_in(&main);
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        {
+            let other = Connection::open(&src).unwrap();
+            other
+                .execute_batch("CREATE TABLE notes (x); INSERT INTO notes VALUES (1);")
+                .unwrap();
+            other
+                .pragma_update(None, "user_version", SCHEMA_VERSION)
+                .unwrap();
+        }
+        assert_eq!(
+            seed(&wt),
+            Seeded::SourceUnusable(
+                "the main checkout's index is not a derived index of this schema"
+            )
+        );
+        assert!(seed_temporaries(&wt).is_empty());
+        assert!(!exists(&derived_catalog_in(&wt)));
+        opens_equal(&wt);
+
         // A worktree of a bare repository: there is no main working tree.
         let (tmp, origin) = opted_in(&FILES);
         let parent = std::fs::canonicalize(tmp.path()).unwrap();
@@ -569,6 +634,32 @@ mod tests {
         assert_eq!(seed(&wt), Seeded::NoSource);
         assert!(!exists(&derived_catalog_in(&wt)));
         opens_equal(&wt);
+    }
+
+    // mutation: ignore a failed removal of the temporary name after the link.
+    #[test]
+    fn a_temporary_name_that_cannot_be_removed_leaves_no_index_with_two_links() {
+        let (_tmp, main, wt, _) = linked_worktree(&FILES);
+        drop(open_fresh(&main).unwrap());
+        FAIL_UNLINK.with(|f| f.set(true));
+        let seeded = seed(&wt);
+        assert!(matches!(seeded, Seeded::Failed(_)), "{seeded:?}");
+        assert!(!exists(&derived_catalog_in(&wt)));
+        assert!(seed_temporaries(&wt).is_empty());
+        // `open_fresh` meets the same failure, on this thread, and builds as without a seed.
+        let fresh = open_fresh(&wt).unwrap();
+        FAIL_UNLINK.with(|f| f.set(false));
+        assert_eq!(
+            fresh.refresh,
+            Refresh::Updated {
+                history: HistoryWork::Walked,
+                work: RefreshWork::Full(FullReason::NoCheckout),
+            }
+        );
+        assert_eq!(dump_all(&fresh.conn), fresh_dump(&wt));
+        drop(fresh);
+        assert!(seed_temporaries(&wt).is_empty());
+        assert_eq!(opens_equal(&wt), Refresh::Current);
     }
 
     // mutation: check only `derived.db`, not its side files, before seeding.

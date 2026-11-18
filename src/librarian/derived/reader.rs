@@ -71,8 +71,8 @@ pub(crate) enum Refresh {
 /// directory is `git_root`; resolve `HEAD` (an unborn one is refused); run the checkout guard,
 /// whose refusals are prefixed with "the derived index of this checkout cannot be written: ";
 /// seed a linked worktree that has no index yet from the main checkout's ([`seed_from_main`],
-/// E4b1-R10: a seed that is not taken is logged with the refresh, and the refresh then builds as
-/// without one);
+/// E4b1-R10: a seed that was not taken for want of a usable source, or that failed, is logged at
+/// once, and the refresh then builds as without one);
 /// open the index (`schema::open` creates the file, so the guard runs before every open), a
 /// refusal of the open prefixed with "the derived index of this checkout cannot be opened: ". The
 /// index is current when `checkout` has one row, for this root and `HEAD`, `history_meta` has one
@@ -108,15 +108,19 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
     let seed_started = std::time::Instant::now();
     let seeded = seeding.then(|| seed_from_main(&repo, &root, derived_catalog_in));
     let seed_ms = seed_started.elapsed().as_millis() as u64;
+    // A seed that was not taken is logged now, before an error below could return (E4b1-R10).
+    if matches!(
+        seeded,
+        Some(Seeded::NoSource | Seeded::SourceUnusable(_) | Seeded::Failed(_))
+    ) {
+        tracing::info!(seed_ms, ?seeded, "derived index not seeded");
+    }
     let mut conn = schema::open(&derived_catalog_in(&root)).map_err(|e| {
         LibrarianRecoverableError::new(format!("{OPEN_PREFIX}{}", open_refusal(&e)))
     })?;
     let refresh = if is_current(&conn, &repo, &head, &root)? {
-        if !matches!(
-            seeded,
-            None | Some(Seeded::NotLinked | Seeded::TargetExists)
-        ) {
-            tracing::info!(seed_ms, ?seeded, "derived index current after seeding");
+        if seeded == Some(Seeded::Seeded) {
+            tracing::info!(seed_ms, "derived index current after seeding");
         }
         Refresh::Current
     } else {
@@ -129,7 +133,7 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
         tracing::info!(
             refresh_ms = started.elapsed().as_millis() as u64,
             seed_ms,
-            ?seeded,
+            seeded = seeded == Some(Seeded::Seeded),
             ?refresh,
             "derived index refreshed"
         );
