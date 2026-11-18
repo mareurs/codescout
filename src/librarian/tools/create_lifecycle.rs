@@ -204,7 +204,8 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
 
 /// Create an entry in the collection `a.collection` names: load the collection from the
 /// session's checkout, render the entry with `new_entry`, check its key, then write it with
-/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "key"}`.
+/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "key", "collection"}`; the
+/// `collection` field also keeps the flat-tracker guide sections from matching the entry.
 pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let Some(collection) = a.collection.as_deref() else {
         return Err(anyhow::anyhow!(
@@ -263,6 +264,7 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
     result["key"] = json!(entry.key.as_str());
+    result["collection"] = json!(collection);
     Ok(result)
 }
 

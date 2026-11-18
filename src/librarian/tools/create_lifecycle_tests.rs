@@ -118,7 +118,8 @@ async fn creates_an_entry_from_the_schema_and_template() {
     let rel = pick_x_rel();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["abs_path", "id", "key"], "{v}");
+    assert_eq!(keys, ["abs_path", "collection", "id", "key"], "{v}");
+    assert_eq!(v["collection"], json!("d"));
     assert_eq!(v["key"], json!(pick_x_key()));
     assert!(
         v["abs_path"].as_str().unwrap().ends_with(&rel),
