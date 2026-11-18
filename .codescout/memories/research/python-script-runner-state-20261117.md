@@ -3,7 +3,7 @@
 Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (account `.claude`). Nothing is pushed. Nothing is merged into `experiments`: the operator decides the merge.
 
 ## What it is
-`codescout call doc '<json>'` (generic door over `Artifact::call`), `codescout py` (runner, env, helper module `from codescout import doc`), `codescout` on PATH in `run_command` children (link directory), pull-only guide `get_guide("scripting")`. Project 2 (removing `doc` actions from the MCP surface) is NOT started; it waits for a usage measurement.
+`codescout call doc '<json>'` (generic door over `Artifact::call`), `codescout py` (runner, env, helper module `from codescout import doc`), `codescout` on PATH in `run_command` children (link directory), pull-only guide `get_guide("scripting")`. Project 2 (removing `doc` actions from the MCP surface) is NOT started. Its baseline measurement is filed in the residuals stream (box `residuals`: `codescout box residuals`, `docs/trackers/streams/residuals/`, verbs `add` and `measure-usage`, merged into `experiments` at `1b24c2173` on 2026-11-18); the decision rule is an open residual there. The open items of this work, the measurements and the decisions live in that stream, not in this note.
 
 ## Where
 - MERGED into `experiments` 2026-11-18 (fast-forward to `f5f6dc19b`, docs commit `8efe3eb20`), nothing pushed. The worktree and branch `feat/script-runner-20261117` are removed. The SDD ledger and reports are kept at `<main checkout>/.superpowers/sdd/2026-11-17-python-script-runner/` (git-ignored). Binary rebuilt in the main checkout at 10:00; `command -v codescout` in a `run_command` resolves to the link directory (live check passed). Notice 16 posted to the other sessions.
