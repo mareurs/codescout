@@ -1,0 +1,302 @@
+"""Tests for the `file` verb of the `albert-feedback` box.
+
+The verb is loaded by path, with a fake `codescout` module in `sys.modules`: no test runs a real
+binary or touches the real ledger. The fake `find_iter` hides archived rows unless the caller asks
+for them, as the real `doc(find)` does, so a verb that asked for them would fail here.
+"""
+import importlib.util
+import io
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+VERB_PATH = (
+    Path(__file__).resolve().parents[1]
+    / ".codescout"
+    / "scripts"
+    / "albert-feedback"
+    / "file.py"
+)
+ROOT = "/home/dev/checkout"
+BOX_DIR = "docs/trackers/ledgers/albert-feedback"
+REFUSAL = "NOT DONE — "
+
+
+class FakeCodescout(types.ModuleType):
+    """A stand-in for the helper module: records every call and answers from queued rows."""
+
+    class CodescoutError(Exception):
+        pass
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.finds = []
+        self.creates = []
+        self.box_rows = []
+        self.bug_rows = []
+        self.friction_rows = []
+        self.create_result = {"key": "2026-11-18-a-finding", "id": "x", "abs_path": "/x"}
+        fake = self
+
+        class Doc:
+            def find_iter(self, *, page=200, **filters):
+                fake.finds.append(filters)
+                if "semantic" in filters or "query" in filters:
+                    raise AssertionError("the verb must not ask for a semantic search")
+                text = json.dumps(filters)
+                if filters.get("kind") == "bug":
+                    rows = fake.bug_rows
+                elif "frictions" in text:
+                    rows = fake.friction_rows
+                elif "albert-feedback" in text:
+                    rows = fake.box_rows
+                else:
+                    raise AssertionError(f"unexpected find: {filters}")
+                if not filters.get("include_archived"):
+                    rows = [r for r in rows if r.get("status") != "archived"]
+                return iter(rows)
+
+            def create(self, **args):
+                fake.creates.append(args)
+                return fake.create_result
+
+        class Box:
+            def key(self):
+                return "albert-feedback"
+
+            def dir(self):
+                return BOX_DIR
+
+        self.doc = Doc()
+        self.box = Box()
+
+
+@pytest.fixture
+def world(monkeypatch):
+    fake = FakeCodescout()
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
+    spec = importlib.util.spec_from_file_location("albert_feedback_file_under_test", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.verb = module
+    return fake
+
+
+def good(**over):
+    payload = {
+        "entry_kind": "bug",
+        "title": "Edit tool drops the final newline",
+        "fields": {"severity": "med", "surface": "edit_file", "build": "abc1234"},
+        "body": "**Did:** edit a file.\n\n**Got:** no newline.",
+    }
+    payload.update(over)
+    return payload
+
+
+def run(world, monkeypatch, capsys, payload):
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+    code = world.verb.main()
+    out = capsys.readouterr().out
+    return code, out
+
+
+def row(title, path=None, status="open", rid="r"):
+    return {
+        "id": rid,
+        "title": title,
+        "status": status,
+        "abs_path": f"{ROOT}/{path or 'docs/issues/' + rid + '.md'}",
+    }
+
+
+def test_the_module_docstring_first_line_is_the_box_description(world):
+    first = world.verb.__doc__.splitlines()[0]
+    assert first == "File one finding in the albert-feedback ledger, scrubbed and checked for duplicates."
+
+
+def test_the_root_is_replaced(world, monkeypatch, capsys):
+    payload = good(
+        title=f"Tool fails in {ROOT}",
+        fields={"severity": "low", "surface": f"{ROOT}/src", "build": "b"},
+        body=f"Did it in {ROOT} and saw {ROOT}/src/a.rs fail.",
+    )
+    code, out = run(world, monkeypatch, capsys, payload)
+    assert code == 0, out
+    sent = world.creates[0]
+    assert sent["title"] == "Tool fails in <project>"
+    assert sent["extra"]["surface"] == "<project>/src"
+    assert sent["body"] == "Did it in <project> and saw <project>/src/a.rs fail."
+    assert ROOT not in json.dumps(sent)
+
+
+def test_a_sibling_directory_that_only_starts_with_the_root_is_not_replaced(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good(body=f"see {ROOT}.worktrees/x"))
+    assert code == 2
+    assert out.startswith(REFUSAL)
+    assert f"{ROOT}.worktrees/x" in out
+    assert world.creates == []
+
+
+def test_another_absolute_path_is_refused_and_named(world, monkeypatch, capsys):
+    body = "saw /home/someone/else/file.txt and /tmp/scratch/out.log here"
+    code, out = run(world, monkeypatch, capsys, good(body=body))
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "/home/someone/else/file.txt" in out
+    assert "/tmp/scratch/out.log" in out
+    assert world.creates == []
+
+
+def test_a_users_path_and_a_windows_drive_path_are_refused_and_named(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good(body="at /Users/x/proj and C:\\Users\\x\\proj"))
+    assert code == 2
+    assert out.startswith(REFUSAL)
+    assert "/Users/x/proj" in out
+    assert "C:\\Users\\x\\proj" in out
+    assert world.creates == []
+
+
+def test_a_path_in_the_title_or_a_field_is_refused(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good(title="fails at /home/a/b"))
+    assert code == 2 and "/home/a/b" in out
+    fields = {"severity": "low", "surface": "/tmp/q", "build": "b"}
+    code, out = run(world, monkeypatch, capsys, good(fields=fields))
+    assert code == 2 and "/tmp/q" in out
+    assert world.creates == []
+
+
+def test_an_equal_title_is_refused(world, monkeypatch, capsys):
+    world.box_rows = [row("Edit tool drops the final newline", path=f"{BOX_DIR}/2026-11-17-edit.md", rid="e1")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert f"{BOX_DIR}/2026-11-17-edit.md" in out
+    assert world.creates == []
+
+
+def test_a_title_that_differs_only_in_case_and_punctuation_is_refused(world, monkeypatch, capsys):
+    world.box_rows = [row("edit TOOL,  drops the final newline!", path=f"{BOX_DIR}/e.md", rid="e1")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2
+    assert out.startswith(REFUSAL)
+    assert world.creates == []
+
+
+def test_an_archived_entry_with_an_equal_title_does_not_block(world, monkeypatch, capsys):
+    world.box_rows = [row("Edit tool drops the final newline", path=f"{BOX_DIR}/e.md", status="archived")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert len(world.creates) == 1
+    for filters in world.finds:
+        assert not filters.get("include_archived")
+
+
+def test_the_readme_of_the_box_never_counts_as_an_entry(world, monkeypatch, capsys):
+    world.box_rows = [row("Edit tool drops the final newline", path=f"{BOX_DIR}/readme.md", rid="readme")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+
+
+def test_candidates_are_capped_at_three(world, monkeypatch, capsys):
+    world.bug_rows = [row(f"Edit tool drops the final newline variant {i}", rid=f"b{i}") for i in range(5)]
+    world.friction_rows = [row("Edit tool newline friction", path="docs/trackers/frictions/f.md", rid="f")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    lines = out.splitlines()
+    assert lines[1] == "candidates:"
+    assert len([l for l in lines[2:] if l.startswith("- ")]) == 3
+
+
+def test_candidates_are_best_first_and_name_a_path_and_a_title(world, monkeypatch, capsys):
+    world.bug_rows = [
+        row("Unrelated crash", path="docs/issues/u.md", rid="u"),
+        row("Edit tool drops the final newline", path="docs/issues/best.md", rid="best"),
+        row("Edit newline", path="docs/issues/mid.md", rid="mid"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    lines = out.splitlines()
+    assert lines[2] == "- docs/issues/best.md: Edit tool drops the final newline"
+    assert lines[3] == "- docs/issues/mid.md: Edit newline"
+    assert "Unrelated crash" not in out
+
+
+def test_no_match_prints_candidates_none(world, monkeypatch, capsys):
+    world.bug_rows = [row("Something else entirely", rid="z")]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
+
+
+def test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filter(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, good())
+    bug = [f for f in world.finds if f.get("kind") == "bug"]
+    assert len(bug) == 1
+    assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating"}
+    assert any("docs/trackers/frictions" in json.dumps(f) for f in world.finds)
+
+
+def test_the_status_is_passed_through_and_never_chosen(world, monkeypatch, capsys):
+    world.bug_rows = [row("Edit tool drops the final newline", rid="dup")]
+    run(world, monkeypatch, capsys, good())
+    assert "status" not in world.creates[0]
+    run(world, monkeypatch, capsys, good(status="known"))
+    assert world.creates[1]["status"] == "known"
+    run(world, monkeypatch, capsys, good(status="wontfix"))
+    assert world.creates[2]["status"] == "wontfix"
+
+
+def test_no_closed_field_is_sent(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, good(status="fixed"))
+    sent = world.creates[0]
+    assert "closed" not in sent
+    assert "closed" not in sent["extra"]
+
+
+def test_the_entry_is_created_through_the_door_in_the_right_shape(world, monkeypatch, capsys):
+    run(world, monkeypatch, capsys, good())
+    sent = world.creates[0]
+    assert sent["collection"] == "albert-feedback"
+    assert sent["kind"] == "bug"
+    assert sent["extra"] == {"severity": "med", "surface": "edit_file", "build": "abc1234"}
+    assert sent["body"].startswith("**Did:**")
+
+
+def test_the_first_output_line_is_the_key(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0
+    assert out.splitlines()[0] == "2026-11-18-a-finding"
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        ("not json at all", "JSON"),
+        ("[1, 2]", "object"),
+        (json.dumps({"title": "t", "body": "b"}), "entry_kind"),
+        (json.dumps({"entry_kind": "bug", "body": "b"}), "title"),
+        (json.dumps({"entry_kind": "bug", "title": "t"}), "body"),
+        (json.dumps({"entry_kind": "bug", "title": "t", "body": "b", "fields": "x"}), "fields"),
+    ],
+)
+def test_a_bad_input_is_a_refusal_with_a_reason(world, monkeypatch, capsys, text, reason):
+    code, out = run(world, monkeypatch, capsys, text)
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert reason in out.splitlines()[0]
+    assert world.creates == []
+
+
+def test_a_failed_call_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
+    def boom(**args):
+        raise world.CodescoutError("the door said no")
+
+    world.doc.create = boom
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "the door said no" in out

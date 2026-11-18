@@ -1,6 +1,7 @@
 ---
 kind: collection
 title: Albert field feedback
+commit: new-entries
 entry_kinds:
 - bug
 - friction
@@ -55,9 +56,9 @@ One entry per finding. The entry kind says what it is:
 
 ## Rules
 
-- Before filing, search `docs/issues/` (status open, taken, investigating) and `docs/trackers/frictions/`. If the finding exists, file it as `known` and cite the file.
+- Duplicate search: `codescout box albert-feedback file` searches the open bugs and the frictions and lists up to three candidates; if the finding exists, file it as `known` and cite the file.
 - Severity: `high` is data loss, a wrong result shown as right, or work blocked. `med` costs two or more calls, or a retry. `low` is cosmetic or recovers in one call.
-- Scrub every entry: no absolute paths (write `<project>/...`), no client or third-party names, no secrets, no content from private projects. A finding describes codescout's behaviour only.
+- Scrub: `codescout box albert-feedback file` swaps the checkout root for `<project>` and refuses any other absolute path; you still leave out client or third-party names, secrets and private-project content.
 - Raw transcripts and logs stay with the sender and are not filed here.
 - Write in English. One finding per entry.
 
