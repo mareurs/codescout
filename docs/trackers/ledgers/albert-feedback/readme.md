@@ -60,7 +60,7 @@ One entry per finding. The entry kind says what it is:
 - Severity: `high` is data loss, a wrong result shown as right, or work blocked. `med` costs two or more calls, or a retry. `low` is cosmetic or recovers in one call.
 - Scrub: `codescout box albert-feedback file` swaps the checkout root for `<project>` and refuses a path under `/home/`, `/Users/` or `/tmp/` and a Windows drive path; you still leave out other absolute paths, such as `/usr/` or `~/`, and client or third-party names, secrets and private-project content.
 - Raw transcripts and logs stay with the sender and are not filed here.
-- File entries with `codescout box albert-feedback file`, not with `doc(create)`: only the verb does the duplicate search and the scrub (a known gap: `doc(create)` has neither)
+- File entries with `codescout box albert-feedback file`, not with `doc(create)`: only the verb does the duplicate search and the scrub (a known gap: `doc(create)` has neither).
 - Write in English. One finding per entry.
 
 ## Entry template
