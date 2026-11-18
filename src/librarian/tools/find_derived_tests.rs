@@ -1468,13 +1468,17 @@ async fn find_scope_umbrella_with_one_repo_not_opted_in_reads_the_old_catalog_an
         json!(["beta"]),
         "named by its committed repo name: {v}"
     );
+    assert!(
+        v["hints"].get("not_opted_in_hint").is_none(),
+        "a git repository without the ignore line gets no `git init` text: {v}"
+    );
     assert!(v.get("partial").is_none(), "{v}");
 }
 
 /// E4b2-R9: a member with no git repository is not opted in either: the call reads the old
-/// catalog and names the member by its directory name. (The `git init` text of the hint is Task
-/// 10's; this test pins the naming.)
-// mutation: drop a no-git member from `not_opted_in`; name it by a path.
+/// catalog, names the member by its directory name, and `not_opted_in_hint` suggests `git init`
+/// there.
+// mutation: drop a no-git member from `not_opted_in`; name it by a path; never emit the hint.
 #[tokio::test]
 async fn find_scope_umbrella_with_a_no_git_member_names_it_and_suggests_git_init() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1494,9 +1498,45 @@ async fn find_scope_umbrella_with_a_no_git_member_names_it_and_suggests_git_init
     assert_eq!(repo_paths(&v), [at("-", &notes, "docs/n.md")], "{v}");
     assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
     assert_eq!(v["hints"]["not_opted_in"], json!(["notes"]), "{v}");
+    let hint = v["hints"]["not_opted_in_hint"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
+    assert!(
+        hint.contains("`notes`") && hint.contains("git init"),
+        "names the no-git member and suggests `git init`: {hint}"
+    );
     assert!(
         !v["hints"].to_string().contains(&*base.to_string_lossy()),
         "no hint names an absolute path: {v}"
+    );
+}
+/// E4b2-R9: with a no-git member and a git member that has not opted in, `not_opted_in` names
+/// both, and the `git init` hint names only the one with no git.
+// mutation: emit the hint for every not-opted-in member; list only the no-git names in
+// `not_opted_in`.
+#[tokio::test]
+async fn find_scope_umbrella_suggests_git_init_only_for_the_members_with_no_git() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
+    let beta = member_not_opted_in(&base, "beta-dir", "beta");
+    let notes = base.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta, &notes], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
+    assert_eq!(v["hints"]["not_opted_in"], json!(["beta", "notes"]), "{v}");
+    let hint = v["hints"]["not_opted_in_hint"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no `not_opted_in_hint`: {v}"));
+    assert!(
+        hint.contains("`notes`") && hint.contains("git init"),
+        "{hint}"
+    );
+    assert!(
+        !hint.contains("beta"),
+        "a member that has git is not told to run `git init`: {hint}"
     );
 }
 

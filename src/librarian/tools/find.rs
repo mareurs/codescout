@@ -966,7 +966,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         if a.semantic.is_none() && matches!(effective_scope, Scope::Umbrella | Scope::All) {
             match super::scope::derived_members(ctx, effective_scope)? {
                 Some(members) if members.not_opted_in.is_empty() => (Some(members), None),
-                Some(members) => (None, Some(members.not_opted_in)),
+                Some(members) => (None, Some((members.not_opted_in, members.no_git))),
                 None => (None, None),
             }
         } else {
@@ -1479,10 +1479,23 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         response["catalog"] = cat_val;
     }
     // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
-    // so, and names those members by repo name (a member with no git by its directory name).
-    if let Some(names) = not_opted_in {
+    // so, and names those members by repo name (a member with no git by its directory name). A
+    // member with no git repository at all is told to run `git init`.
+    if let Some((names, no_git)) = not_opted_in {
         response["hints"]["scope_store"] = json!("old_catalog");
         response["hints"]["not_opted_in"] = json!(names);
+        if !no_git.is_empty() {
+            let listed = no_git
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            response["hints"]["not_opted_in_hint"] = json!(format!(
+                "these umbrella members have no git repository, so they cannot opt in to the \
+                 derived read and this umbrella is answered from the old catalog: {listed}. Run \
+                 `git init` in each and commit its files to make it a git checkout."
+            ));
+        }
     }
     // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
     // partial, and the hints name those members and the scope the counts cover (negative results

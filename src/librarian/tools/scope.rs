@@ -305,11 +305,13 @@ pub(crate) struct Member {
 /// The checkouts of a scope (E4b2-R9): `checkouts` have opted in to the derived read
 /// ([`opted_in`]); `not_opted_in` names every other member, by [`checkout_name`] (a member with no
 /// git repository by its directory name), never by a path. A call reads the derived index only
-/// when `not_opted_in` is empty: pages never mix stores.
+/// when `not_opted_in` is empty: pages never mix stores. `no_git` names, by directory name, the
+/// members of `not_opted_in` that have no git repository at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Members {
     pub checkouts: Vec<Member>,
     pub not_opted_in: Vec<String>,
+    pub no_git: Vec<String>,
 }
 
 /// The checkouts `scope` covers (E4b2-R9). `Project` is the current git root with the project's
@@ -379,6 +381,7 @@ pub(crate) fn members_of(
     let mut members = Members {
         checkouts: Vec::new(),
         not_opted_in: Vec::new(),
+        no_git: Vec::new(),
     };
     for f in found {
         let name = match f {
@@ -390,7 +393,12 @@ pub(crate) fn members_of(
                 continue;
             }
             Found::Checkout(git_root, _) => checkout_name(&git_root),
-            Found::NoGit(name) => name,
+            Found::NoGit(name) => {
+                if !members.no_git.contains(&name) {
+                    members.no_git.push(name.clone());
+                }
+                name
+            }
         };
         if !members.not_opted_in.contains(&name) {
             members.not_opted_in.push(name);
@@ -1216,6 +1224,7 @@ mod tests {
         let only = |m: Member| Members {
             checkouts: vec![m],
             not_opted_in: vec![],
+            no_git: vec![],
         };
         assert_eq!(
             got(&sub, Scope::Project),
@@ -1247,6 +1256,7 @@ mod tests {
             Members {
                 checkouts: vec![member(&a, &["docs/deep/"]), member(&b, &[""])],
                 not_opted_in: vec![],
+                no_git: vec![],
             }
         );
         // `all` is the alias `resolve_scope` makes for a project with an umbrella.
@@ -1301,6 +1311,7 @@ mod tests {
             Members {
                 checkouts: vec![member(&wt, &["docs/"]), member(&other, &[""])],
                 not_opted_in: vec![],
+                no_git: vec![],
             }
         );
     }
@@ -1329,6 +1340,11 @@ mod tests {
         assert_eq!(
             got.not_opted_in,
             ["plain-notes", "unborn", "no-line-repo", "no-line-unnamed"]
+        );
+        assert_eq!(
+            got.no_git,
+            ["plain-notes"],
+            "only the member with no repository"
         );
     }
 
