@@ -418,18 +418,17 @@ fn manifest_refusal(manifest: &[u8]) -> Option<String> {
 /// mark and also the UTF-16LE mark followed by a NUL, so both texts are returned for it.
 fn decodings(bytes: &[u8]) -> Option<Vec<String>> {
     fn utf16(bytes: &[u8], word: fn([u8; 2]) -> u16) -> String {
-        let units = bytes.chunks_exact(2).map(|pair| word([pair[0], pair[1]]));
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| word(*pair));
         char::decode_utf16(units)
             .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect()
     }
     fn utf32(bytes: &[u8], word: fn([u8; 4]) -> u32) -> String {
         bytes
-            .chunks_exact(4)
-            .map(|quad| {
-                char::from_u32(word([quad[0], quad[1], quad[2], quad[3]]))
-                    .unwrap_or(char::REPLACEMENT_CHARACTER)
-            })
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|quad| char::from_u32(word(*quad)).unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect()
     }
     if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
