@@ -81,6 +81,22 @@ Probe: `ra_probe.py` (stdio client, `didOpen` of `src/util/path_security.rs`, th
 - A first probe that asked `documentSymbol` instead of `references` answered in 0.2 s in all three arms. A single-file request does not wait for the workspace, so it says nothing about this cost.
 - Not measured: what rust-analyzer and its `cargo check` child cost after the first answer (the probe stopped there), and the codescout path itself (the run used the probe, not `references` through the MCP server).
 
+
+Repeat on a quiet start (2026-11-18 15:36 to 15:40, load 7.4 at the first run, then 24 to 39 because the probes themselves load the machine; three runs per arm, rotated order, `target/` cleared before each run):
+
+| Arm | Run 1 | Run 2 | Run 3 | Mean |
+|---|---|---|---|---|
+| `prod` | 22.8 s | 25.1 s | 27.5 s | 25.1 s |
+| `nocheck` | 22.9 s | 27.7 s | 23.6 s | 24.7 s |
+| `min` | 16.5 s | 16.3 s | 17.1 s | 16.6 s |
+
+- Check-on-save: no effect on the time to the first answer (`prod` 25.1 s against `nocheck` 24.7 s, ranges overlap). H1 is refuted for the first answer.
+- Build scripts and proc-macros: `min` is about 8 s faster in every run and its three runs do not overlap with the other two arms. They account for roughly a third of the wait. Turning them off would also hide code that macros and build scripts generate from `references`; that cost was not measured, so it is not a recommendation.
+- The rest, about 16.6 s, is rust-analyzer's own load of this workspace. No option tried removes it.
+- The earlier round-2 figure for `min` (32.2 s) was load noise.
+
+Parts of `rename` (the 16 s in the first measurement): `rename_probe.py` polled `textDocument/rename` every 0.5 s on a fresh worktree, `didOpen` first, load 23. The server answered `-32602 "No references found at position"` within 0.01 s for the first 5 s, then one request sent at t = 6.3 s was held for 17.25 s and returned 10 edits. So the 16 s is rust-analyzer holding the request until the workspace is loaded. It is not codescout overhead. In the first seconds the server answers with a fast `-32602`, which `is_retryable_lsp_error` (`src/lsp/client.rs:144`) does not retry. What codescout shows the caller for that error was not checked.
+
 ## Fix
 
 N/A. Options, none tried:
@@ -99,11 +115,11 @@ The first call to a new worktree is slow, the next ones are not. Removing a work
 
 ## Resume
 
-1. Experiment (a) is done, see Hypotheses tried: turning check-on-save off is not a measured win for the first answer. Do not ship it for speed on this evidence. It may still cut the CPU and disk cost after the answer; that was not measured.
-2. Next measurement, if the cost still matters: sample CPU and the `target/` size of the server and its `cargo check` child for 5 minutes after the first answer, check-on-save on against off, on a quiet machine (load under 10). Repeat each arm at least three times.
-3. Time the parts of `rename` (server request, scan, write) to explain the 16 s.
-4. Decide among the options under Fix. Starting the server on first touch moves the wait but does not remove it. A bound on the number of servers addresses the memory cost, which no experiment here touched.
-5. `ra_probe.py` lives in the scratchpad of session `22ef6ed8` and may be gone. It takes `ARM=prod|nocheck|min`, `REQ=refs`, `DID_OPEN=1`.
+1. Done (see Hypotheses tried): check-on-save off gives no gain for the first answer; build scripts and proc-macros are about 8 s of about 25 s; the rest is rust-analyzer's own load; the 16 s of `rename` is the server holding the request.
+2. Not measured: the CPU, memory and `target/` cost of the server and its `cargo check` child after the first answer (check-on-save on against off), and what codescout shows the caller for the fast `-32602` that `rename` gets in the first 5 s.
+3. Decide among the options under Fix. On this evidence: check-on-save off is not justified by the first-answer time. Starting the server on first touch moves the wait, it does not remove it. A bound on the number of servers addresses the memory cost, which no experiment here touched.
+4. A probe that SIGKILLs rust-analyzer leaves its `cargo check` child running. Stop it with `scripts/worktree-remove.sh --stop <worktree>` before removing the worktree.
+5. `ra_probe.py` (`ARM=prod|nocheck|min`, `REQ=refs`, `DID_OPEN=1`) and `rename_probe.py` (ROOT FILE) are in the scratchpad of session `22ef6ed8` and may be gone.
 
 ## References
 
