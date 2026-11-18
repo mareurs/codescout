@@ -1,5 +1,6 @@
 //! Semantic search and indexing tools.
 
+mod detail_level;
 mod index;
 mod limit;
 mod offset;

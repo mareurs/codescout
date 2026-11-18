@@ -18508,7 +18508,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Status:** promoted-to-bug-tracker
 
-**Fix idea / Pointer:** `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md` (id `5009b7e6b3673fc2`, fixed in `8fd2213b8` and `462c53195`, verified live 2026-11-18; class `accepted-parameter-silently-dropped`). A test that every property in `input_schema` is read by `call` would catch the class; `detail_level` on `semantic_search` is the same case (`docs/issues/2026-11-18-semantic-search-declares-detail-level-in-its-schema-and-ignores-it.md`).
+**Fix idea / Pointer:** `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md` (id `5009b7e6b3673fc2`, fixed in `8fd2213b8` and `462c53195`, verified live 2026-11-18; class `accepted-parameter-silently-dropped`). A test that every property in `input_schema` is read by `call` would catch the class; `detail_level` on `semantic_search` was the same case: `docs/issues/archive/2026-11-18-semantic-search-declares-detail-level-in-its-schema-and-ignores-it.md` (id `dfe3f6aafed6449d`, fixed in `6ddae3902`, verified live 2026-11-18). That fix adds the test for this tool only: every schema property is named again in the code that serves it.
 
 ---
 
