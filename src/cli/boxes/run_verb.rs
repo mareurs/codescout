@@ -186,7 +186,8 @@ pub fn run_verb_with(
 /// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
 /// box's readme says `commit: new-entries` and every condition of spec § 6 holds. Returns the
 /// exit code: the verb's own, or 1 when a commit was attempted and `git` refused it (a hook said
-/// no). What the commit step did is printed on stderr, so the verb's stdout stays its own.
+/// no), or when the commit stands but a later step failed. What the commit step did is printed on
+/// stderr, so the verb's stdout stays its own.
 pub fn run_and_commit(
     exe: &Path,
     root: &Path,
