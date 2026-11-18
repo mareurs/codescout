@@ -18,6 +18,7 @@ use crate::librarian::tools::LibrarianRecoverableError;
 use crate::librarian::util::{path_at_or_under_sql, root_and_prefix};
 use anyhow::Result;
 use rusqlite::OptionalExtension;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The label of the line that holds an entry's citations.
@@ -152,6 +153,114 @@ pub(crate) fn grammar_form_of(
         })),
     }
 }
+/// The artifact id of the document a key names: the inverse of [`grammar_form_of`] for a whole
+/// document (`[[key]]` or `[[repo/key]]`).
+///
+/// The population is the session's view of one repository, read from the old catalog's rows: the
+/// rows under `main_root` (as [`population_of`] reads them) overlaid by the rows under
+/// `worktree_root`, the linked worktree a session works in, keyed by repository-relative path.
+/// For one path the worktree row wins, and a main row with its worktree twin is one document, not
+/// a collision. The key space and the repository name are read from `worktree_root`, else from
+/// `main_root`. Where one path has several rows (a `//` spelling beside the plain one) the plain
+/// spelling is chosen, then the least id.
+///
+/// A reference is refused, with a text that names the scope (the catalog of this repository) and
+/// never an absolute path, a row id or a 16-hex id, when
+///
+/// - it is qualified with a repository name other than this repository's committed name, because
+///   across repositories a citation is report-only;
+/// - no catalogued document of the repository has the key, or every document with that key lies
+///   outside the key space (judged by [`check_tree`] over the same population);
+/// - two or more documents of the repository share the key, so it cannot pick one.
+///
+/// Only [`Reference::File`] is resolved here; another variant is an internal error, because the
+/// caller filters them.
+///
+/// Its callers are the `doc` actions that take a key, not a cite, so a refusal here is plain
+/// (see [`neutral_refusal`]): it never starts "cite refused:".
+pub(crate) fn document_id_of(
+    conn: &rusqlite::Connection,
+    main_root: &Path,
+    worktree_root: Option<&Path>,
+    reference: &Reference,
+) -> Result<String> {
+    let Reference::File { repo, key } = reference else {
+        return Err(anyhow::anyhow!(
+            "internal: a key is resolved only for a whole-document reference"
+        ));
+    };
+    let repo_root = worktree_root.unwrap_or(main_root);
+    let committed =
+        repo_name::read(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
+    if let Some(qualifier) = repo {
+        if committed.as_ref() != Some(qualifier) {
+            return Err(neutral_refusal(format!(
+                "`[[{qualifier}/{key}]]` names another repository; across repositories a \
+                 citation is report-only, so only a key of this repository can address a \
+                 document here"
+            )));
+        }
+    }
+    let space =
+        key_space::load(repo_root).map_err(|e| neutral_refusal(unreadable_text(e, repo_root)))?;
+
+    // path -> (plain spelling, id): the main rows, then the worktree rows over them.
+    let mut view: BTreeMap<String, (bool, String)> = BTreeMap::new();
+    for root in std::iter::once(main_root).chain(worktree_root) {
+        let mut chosen: BTreeMap<String, (bool, String)> = BTreeMap::new();
+        for found in rows_under(conn, root)? {
+            let candidate = (!found.canonical, found.id);
+            match chosen.get(&found.rel) {
+                Some(best) if *best <= candidate => {}
+                _ => {
+                    chosen.insert(found.rel, candidate);
+                }
+            }
+        }
+        view.extend(chosen);
+    }
+
+    let holders: Vec<&String> = view
+        .keys()
+        .filter(|rel| key_of(rel).is_ok_and(|k| k == *key))
+        .collect();
+    let (outside, inside): (Vec<&String>, Vec<&String>) =
+        holders.into_iter().partition(|rel| space.is_outside(rel));
+
+    let population: Vec<String> = view.keys().cloned().collect();
+    let gate_name = match &committed {
+        Some(name) => name.clone(),
+        None => RepoName::parse("repo")?,
+    };
+    for problem in check_tree(gate_name, &space, &population).problems {
+        if matches!(&problem, GateProblem::DuplicateKey { key: held, .. } if held == key) {
+            return Err(neutral_refusal(format!(
+                "the key `{key}` does not name one document: {}; name the one you mean by its \
+                 16-hex id instead, and if one of these files was moved or deleted, run \
+                 librarian(action=\"reindex\") and retry",
+                problem.render()
+            )));
+        }
+    }
+
+    match inside.as_slice() {
+        [rel] => view
+            .get(*rel)
+            .map(|(_, id)| id.clone())
+            .ok_or_else(|| anyhow::anyhow!("internal: a holder of the key has no row")),
+        [] if !outside.is_empty() => Err(neutral_refusal(format!(
+            "the key `{key}` belongs to a document that lies outside the key space \
+             ({KEY_SPACE_FILE_REL}), so it has no key; use its 16-hex id instead"
+        ))),
+        [] => Err(neutral_refusal(format!(
+            "no catalogued document of this repository has the key `{key}`; if the file exists, \
+             run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
+        ))),
+        _ => Err(anyhow::anyhow!(
+            "internal: the key check passed a key held by several documents"
+        )),
+    }
+}
 
 /// A refusal of a cite: an input-driven failure the caller can correct.
 fn refused(message: String) -> anyhow::Error {
@@ -161,11 +270,22 @@ fn refused(message: String) -> anyhow::Error {
 /// A refusal for a configuration file of `root` that cannot be read: the lower layer's text with
 /// the repository's path taken out.
 fn unreadable(e: anyhow::Error, root: &Path) -> anyhow::Error {
+    refused(unreadable_text(e, root))
+}
+
+/// The text of [`unreadable`], for a caller that words the refusal itself.
+fn unreadable_text(e: anyhow::Error, root: &Path) -> String {
     let root = root.display().to_string();
-    let text = format!("{e:#}")
+    format!("{e:#}")
         .replace(&format!("{root}/"), "")
-        .replace(&root, "the repository");
-    refused(text)
+        .replace(&root, "the repository")
+}
+
+/// A refusal that is not about a cite: the same recoverable, input-driven error as [`refused`],
+/// without its "cite refused:" lead. [`document_id_of`] answers the `doc` actions that take a
+/// key, where that lead reads wrongly.
+fn neutral_refusal(message: String) -> anyhow::Error {
+    LibrarianRecoverableError::new(message)
 }
 
 fn file_name_of(abs_path: &str) -> String {
@@ -251,19 +371,42 @@ fn population_of(
     target_root: &Path,
     target_rel: &str,
 ) -> Result<Vec<String>> {
-    let (root, prefix) = root_and_prefix(&target_root.to_string_lossy());
+    let mut rels = vec![target_rel.to_string()];
+    rels.extend(rows_under(conn, target_root)?.into_iter().map(|r| r.rel));
+    Ok(rels)
+}
+
+/// One catalog row read for the population of a root.
+struct RowUnder {
+    /// The repository-relative path, `/`-separated.
+    rel: String,
+    /// The artifact id of the row.
+    id: String,
+    /// True when the row's stored path is spelled exactly `<root>/<rel>`, not `a//b` or `a/./b`.
+    canonical: bool,
+}
+
+/// The rows the catalog holds under `root`, read the way the shadow diff reads them: a row marked
+/// missing, a `.worktrees/` copy and a path that is not a plain path below the root are dropped,
+/// and `a//b` is `a/b`.
+fn rows_under(conn: &rusqlite::Connection, root: &Path) -> Result<Vec<RowUnder>> {
+    let (root_text, prefix) = root_and_prefix(&root.to_string_lossy());
     let mut stmt = conn.prepare(&format!(
-        "SELECT abs_path FROM artifact WHERE missing_since IS NULL AND {}",
+        "SELECT id, abs_path FROM artifact WHERE missing_since IS NULL AND {}",
         path_at_or_under_sql("abs_path", "?1", "?2")
     ))?;
-    let rows = stmt.query_map(rusqlite::params![root, prefix], |r| r.get::<_, String>(0))?;
-    let mut rels = vec![target_rel.to_string()];
-    for abs_path in rows {
-        if let Scope::Inside(rel) = scope_of(target_root, &abs_path?) {
-            rels.push(rel);
+    let rows = stmt.query_map(rusqlite::params![root_text, prefix], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (id, abs_path) = row?;
+        if let Scope::Inside(rel) = scope_of(root, &abs_path) {
+            let canonical = abs_path == format!("{}/{rel}", root.display());
+            found.push(RowUnder { rel, id, canonical });
         }
     }
-    Ok(rels)
+    Ok(found)
 }
 
 /// The path a key error was raised for.
@@ -755,5 +898,274 @@ mod tests {
             ("t", "## Template")
         );
         assert_eq!(with_cites(&section, &[]).body, "x\n");
+    }
+    /// The reference a citation text such as `[[plan]]` names.
+    fn reference(text: &str) -> Reference {
+        parse_target(text.trim_start_matches("[[").trim_end_matches("]]"))
+    }
+
+    /// `document_id_of` in a plain session of `root` for the citation `text`.
+    fn resolve(cat: &Catalog, root: &Path, text: &str) -> anyhow::Result<String> {
+        document_id_of(&cat.conn, root, None, &reference(text))
+    }
+
+    #[test]
+    fn a_unique_key_resolves_to_its_row_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-conv", &at(&root, "docs/conventions.md"), None);
+        row(&cat, "id-other", &at(&root, "docs/other.md"), None);
+
+        assert_eq!(resolve(&cat, &root, "[[conventions]]").unwrap(), "id-conv");
+        assert_eq!(resolve(&cat, &root, "[[other]]").unwrap(), "id-other");
+    }
+
+    #[test]
+    fn a_folder_index_resolves_under_its_folders_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(
+            &cat,
+            "id-streams",
+            &at(&root, "docs/trackers/streams/readme.md"),
+            None,
+        );
+        row(&cat, "id-guides", &at(&root, "docs/guides/README.md"), None);
+
+        assert_eq!(resolve(&cat, &root, "[[streams]]").unwrap(), "id-streams");
+        assert_eq!(resolve(&cat, &root, "[[guides]]").unwrap(), "id-guides");
+    }
+
+    #[test]
+    fn a_shared_key_is_refused_naming_every_holder_and_the_hex_remedy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-a-notes", &at(&root, "docs/a/notes.md"), None);
+        row(&cat, "id-b-notes", &at(&root, "docs/b/notes.md"), None);
+
+        let msg = refusal(resolve(&cat, &root, "[[notes]]"));
+        assert!(
+            msg.contains("docs/a/notes.md") && msg.contains("docs/b/notes.md"),
+            "{msg}"
+        );
+        assert!(msg.contains("16-hex"), "{msg}");
+        // Two live rows for one moved file give the same refusal; the remedy for a stale row is
+        // named beside the hex one, so the caller does not pick a row whose file is gone.
+        assert!(
+            msg.contains("moved or deleted") && msg.contains("librarian(action=\"reindex\")"),
+            "{msg}"
+        );
+        assert!(!msg.contains(&root.display().to_string()), "{msg}");
+        assert!(
+            !msg.contains("id-a-notes") && !msg.contains("id-b-notes"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn an_uncatalogued_key_is_refused_naming_the_catalog_as_the_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/ghost.md"), "# ghost\n").unwrap();
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-other", &at(&root, "docs/other.md"), None);
+
+        let msg = refusal(resolve(&cat, &root, "[[ghost]]"));
+        assert!(
+            msg.contains("ghost") && msg.contains("catalog") && msg.contains("reindex"),
+            "{msg}"
+        );
+        assert!(msg.contains("16-hex"), "{msg}");
+        assert!(!msg.contains(&root.display().to_string()), "{msg}");
+    }
+
+    #[test]
+    fn a_row_marked_missing_is_not_resolved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-gone", &at(&root, "docs/gone.md"), None);
+        cat.conn
+            .execute(
+                "UPDATE artifact SET missing_since = 1 WHERE id = 'id-gone'",
+                [],
+            )
+            .unwrap();
+
+        let msg = refusal(resolve(&cat, &root, "[[gone]]"));
+        assert!(
+            msg.contains("gone") && msg.contains("catalog") && msg.contains("reindex"),
+            "{msg}"
+        );
+        assert!(!msg.contains("id-gone"), "{msg}");
+    }
+
+    #[test]
+    fn a_worktree_copy_is_not_a_collision() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-plan", &at(&root, "docs/plan.md"), None);
+        row(
+            &cat,
+            "id-copy",
+            &at(&root, ".worktrees/w/docs/plan.md"),
+            None,
+        );
+
+        assert_eq!(resolve(&cat, &root, "[[plan]]").unwrap(), "id-plan");
+    }
+
+    #[test]
+    fn a_document_outside_the_key_space_is_refused_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        config(&root, "key-space.toml", "exclude = [\"contrib/**\"]\n");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-notes", &at(&root, "contrib/notes.md"), None);
+
+        let msg = refusal(resolve(&cat, &root, "[[notes]]"));
+        assert!(
+            msg.contains("lies outside the key space") && msg.contains("key-space.toml"),
+            "{msg}"
+        );
+        assert!(!msg.contains(&root.display().to_string()), "{msg}");
+        assert!(!msg.contains("id-notes"), "{msg}");
+    }
+
+    #[test]
+    fn the_own_repo_qualifier_resolves_and_another_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        name_repo(&root, "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-conv", &at(&root, "docs/conventions.md"), None);
+
+        assert_eq!(
+            resolve(&cat, &root, "[[mine/conventions]]").unwrap(),
+            "id-conv"
+        );
+        let msg = refusal(resolve(&cat, &root, "[[other/conventions]]"));
+        assert!(msg.contains("report-only"), "{msg}");
+        assert!(!msg.contains("id-conv"), "{msg}");
+    }
+
+    #[test]
+    fn a_qualifier_is_refused_when_the_repo_has_no_committed_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-conv", &at(&root, "docs/conventions.md"), None);
+
+        let msg = refusal(resolve(&cat, &root, "[[mine/conventions]]"));
+        assert!(msg.contains("report-only"), "{msg}");
+    }
+
+    #[test]
+    fn an_entry_reference_is_an_internal_error_not_a_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+
+        let err = resolve(&cat, &root, "[[conventions:F-3]]").unwrap_err();
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_none(),
+            "{err:#}"
+        );
+        assert!(format!("{err:#}").contains("internal"), "{err:#}");
+    }
+
+    #[test]
+    fn resolution_inverts_grammar_form_of() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let cat = Catalog::open_in_memory().unwrap();
+        let docs = [
+            ("id-alpha", "docs/alpha.md"),
+            ("id-beta", "docs/guides/beta.md"),
+            ("id-streams", "docs/trackers/streams/README.md"),
+            ("id-root", "README.md"),
+            ("id-delta", "notes/delta-two.md"),
+        ];
+        for (id, rel) in docs {
+            row(&cat, id, &at(&root, rel), None);
+        }
+
+        for (id, _) in docs {
+            let form = grammar_form_of(&cat.conn, &root, id).unwrap();
+            assert_eq!(resolve(&cat, &root, &form).unwrap(), id, "{form}");
+        }
+    }
+
+    #[test]
+    fn a_worktree_row_wins_over_its_main_twin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = git_root(tmp.path(), "mine");
+        let wt = linked_worktree(tmp.path(), &main, "wt");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-main", &at(&main, "docs/plan.md"), None);
+        row(&cat, "id-shadow", &at(&wt, "docs/plan.md"), None);
+        row(&cat, "id-unforked", &at(&main, "docs/unforked.md"), None);
+        let plan = reference("[[plan]]");
+
+        assert_eq!(
+            document_id_of(&cat.conn, &main, Some(&wt), &plan).unwrap(),
+            "id-shadow"
+        );
+        assert_eq!(
+            document_id_of(&cat.conn, &main, Some(&wt), &reference("[[unforked]]")).unwrap(),
+            "id-unforked",
+            "a main row the worktree has not forked resolves in a worktree session"
+        );
+        assert_eq!(
+            document_id_of(&cat.conn, &main, None, &plan).unwrap(),
+            "id-main"
+        );
+    }
+
+    #[test]
+    fn a_worktree_only_document_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = git_root(tmp.path(), "mine");
+        let wt = linked_worktree(tmp.path(), &main, "wt");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-only", &at(&wt, "docs/only.md"), None);
+        let only = reference("[[only]]");
+
+        assert_eq!(
+            document_id_of(&cat.conn, &main, Some(&wt), &only).unwrap(),
+            "id-only"
+        );
+        let msg = refusal(document_id_of(&cat.conn, &main, None, &only));
+        assert!(msg.contains("catalog") && msg.contains("reindex"), "{msg}");
+    }
+
+    #[test]
+    fn a_worktree_twin_is_not_a_collision_but_a_second_path_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = git_root(tmp.path(), "mine");
+        let wt = linked_worktree(tmp.path(), &main, "wt");
+        let cat = Catalog::open_in_memory().unwrap();
+        row(&cat, "id-a", &at(&main, "docs/a/notes.md"), None);
+        row(&cat, "id-a-wt", &at(&wt, "docs/a/notes.md"), None);
+        let notes = reference("[[notes]]");
+
+        assert_eq!(
+            document_id_of(&cat.conn, &main, Some(&wt), &notes).unwrap(),
+            "id-a-wt"
+        );
+
+        row(&cat, "id-b-wt", &at(&wt, "docs/b/notes.md"), None);
+        let msg = refusal(document_id_of(&cat.conn, &main, Some(&wt), &notes));
+        assert!(
+            msg.contains("docs/a/notes.md") && msg.contains("docs/b/notes.md"),
+            "{msg}"
+        );
+        assert!(!msg.contains(&wt.display().to_string()), "{msg}");
+        assert!(!msg.contains(&main.display().to_string()), "{msg}");
     }
 }

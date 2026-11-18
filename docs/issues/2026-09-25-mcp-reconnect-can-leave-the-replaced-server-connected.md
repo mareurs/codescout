@@ -95,6 +95,10 @@ observations below are `ps`, and `ss -xpn` resolved per stdin inode, with the ne
 - **The instrument is right for the wrong reason.** `stale-servers.sh` now reports 2826596 `STALE`, only because
   the binary under it was rebuilt at 07:52. Its orphan status did not change; an unrelated rebuild moved its label.
 
+### 2026-11-16: still reproduces on Claude Code 2.1.325 (field report, one observation)
+
+Reported by Albert in his field batch `albert-feedback-2026-11-part1` (ledger entry `2026-11-17-mcp-reconnect-left-the-replaced-server-running-still`, kept in `docs/trackers/ledgers/albert-feedback/`). After a `/mcp` reconnect in a live session, both servers were children of the same `claude` process. The replaced server was still alive 12 or more minutes later, its stdin and stdout were still sockets, and it had no child processes. The new server answered normally. This is one observation (1/1) on Claude Code 2.1.325. It was not re-checked over a longer window or with a second reconnect. This file measured 2.1.282, so the leak is now seen on 2.1.282 and 2.1.325. The cause is still attributed to the harness, and the upstream report below is still not filed.
+
 ## Hypotheses tried
 
 None tested. One correlation, recorded so it is not re-derived as a finding: during 3543619's life the harness

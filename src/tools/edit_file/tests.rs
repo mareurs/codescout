@@ -2419,13 +2419,11 @@ async fn read_file_binary_content_does_not_panic() {
 #[tokio::test]
 async fn tree_nonexistent_path_errors() {
     let ctx = test_ctx().await;
-    let result = Tree
+    let err = Tree
         .call(json!({ "path": "/nonexistent/directory" }), &ctx)
         .await
-        .unwrap();
-    // WalkBuilder returns empty for nonexistent paths
-    let entries = result["entries"].as_array().unwrap();
-    assert!(entries.is_empty());
+        .expect_err("a missing path is an error, not an empty listing (Albert's A-005)");
+    assert!(err.to_string().contains("path not found"), "got: {err}");
 }
 
 #[tokio::test]
@@ -3439,6 +3437,37 @@ async fn search_pattern_literal_fallback_zero_matches() {
     assert_eq!(result["mode"].as_str().unwrap(), "literal_fallback");
     assert!(flat_matches(&result).is_empty());
     assert_eq!(result["total"].as_u64().unwrap(), 0);
+}
+
+/// The compact header must say why the pattern was searched as text. The JSON carries a
+/// `reason`; the one-line render dropped it, so the caller saw "[literal fallback]" and had to
+/// guess. Albert's finding A-015.
+#[tokio::test]
+async fn the_literal_fallback_header_says_why() {
+    let (dir, ctx) = project_ctx().await;
+    std::fs::write(dir.path().join("test.rs"), "if (x > 0\n").unwrap();
+    let result = Grep
+        .call(json!({"pattern": "if (x > 0"}), &ctx)
+        .await
+        .unwrap();
+    let text = Grep.format_compact(&result).unwrap();
+    assert!(text.starts_with("[literal fallback]"), "got: {text}");
+    assert!(text.contains("not valid regex"), "got: {text}");
+}
+
+/// Patterns are matched one line at a time, so a pattern that holds a newline can never
+/// match. It used to answer a bare "0 matches". Albert's finding A-015.
+#[tokio::test]
+async fn a_pattern_holding_a_newline_is_refused_because_lines_match_one_at_a_time() {
+    let (dir, ctx) = project_ctx().await;
+    std::fs::write(dir.path().join("test.rs"), "fn a() {\n    x\n}\n").unwrap();
+    let err = Grep
+        .call(json!({"pattern": "fn a() {\n    x"}), &ctx)
+        .await
+        .expect_err("a pattern with a newline can never match line by line");
+    let said = err.to_string();
+    assert!(said.contains("newline"), "got: {said}");
+    assert!(said.contains("one line at a time"), "got: {said}");
 }
 
 #[tokio::test]

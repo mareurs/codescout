@@ -767,7 +767,9 @@ impl Tool for IndexStatus {
                             "0/0 is the healthy in-progress shape for project-scope \
                              builds (per-file progress isn't streamed), not a stall. \
                              chunk_count climbs from 0 on an initial build; on a \
-                             force re-embed it stays ~stable (chunks upserted in place)."
+                             force re-embed it stays ~stable (chunks upserted in place); \
+                             on an incremental catch-up (after a pull or a branch switch) \
+                             it moves only by the changed files, and there is no total."
                         );
                         indexing["chunks_so_far"] = result
                             .get("chunk_count")
@@ -1021,7 +1023,20 @@ impl Tool for Index {
                         tracing::info!("sync task cancelled by user");
                         Ok(json!({"status": "cancelled"}))
                     }
-                    None => Ok(json!({"status": "no_active_sync"})),
+                    None => {
+                        // No handle here does not mean nothing runs: another process may
+                        // hold the index lock, which is what `index(status)` reports.
+                        let project_id = ctx
+                            .agent
+                            .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                                Ok(p.project_id().to_string())
+                            })
+                            .await
+                            .ok();
+                        let lock =
+                            project_id.and_then(|id| crate::retrieval::index_lock::peek(&id));
+                        Ok(cancel_answer_without_a_handle(lock))
+                    }
                 }
             }
             other => Err(crate::tools::RecoverableError::with_hint(
@@ -1451,6 +1466,38 @@ pub(crate) fn running_elsewhere_indexing_block(holder_pid: Option<u32>) -> Value
         "holder_pid": holder_pid,
     })
 }
+
+/// The `index(action="cancel")` answer when this server holds no handle to abort.
+/// `lock` is the result of `index_lock::peek`: `None` when nobody holds the lock, `Some(pid)`
+/// when another process does (the pid is unknown when the lock file does not carry it).
+///
+/// `cancel` finds only the build that this server started. A build another process holds,
+/// such as the companion's detached `codescout index`, has no handle here, so answering
+/// "no_active_sync" read as "nothing is running" while `index(status)` reported
+/// `running_elsewhere`. Albert's finding A-004.
+pub(crate) fn cancel_answer_without_a_handle(lock: Option<Option<u32>>) -> Value {
+    match lock {
+        None => json!({"status": "no_active_sync"}),
+        Some(holder_pid) => {
+            let who = match holder_pid {
+                Some(pid) => format!("process {pid}"),
+                None => "another process".to_string(),
+            };
+            json!({
+                "status": "running_elsewhere",
+                "holder_pid": holder_pid,
+                "hint": format!(
+                    "{who} holds this project's index lock and is building the index. \
+                     This server cannot cancel a build it did not start. Stop that process \
+                     yourself (kill {}), or set auto_index to false in \
+                     .claude/codescout-companion.json so the companion does not start one.",
+                    holder_pid.map_or("<pid>".to_string(), |p| p.to_string())
+                ),
+            })
+        }
+    }
+}
+
 /// The `index(action="status")` message when the retrieval client cannot be built.
 ///
 /// The remedy depends on the backend: only the Qdrant stack is started with a script.

@@ -6612,8 +6612,16 @@ mod tests {
     /// that a ref into another repository needs its committed name; it came out one character
     /// shorter (278 → 277). Measured: `tool_surface_report_lengths` reports TOTAL 57_664
     /// (headroom 0).
+    ///
+    /// **Lowered 2026-11-17, 57_664 → 57_574 (−90), returning bytes.** The `doc` schema texts
+    /// for `id`, `src_id` and `dst_id` were reworded to say that a key or `[[key]]` is accepted
+    /// besides a 16-hex id: `id` (the replaced tail) 64 → 64 characters, `src_id` 24 → 22, `dst_id` 29 → 27.
+    /// Measured: `tool_surface_report_lengths` reports TOTAL 57_574 (headroom 0). The tip before
+    /// the change measured 57_578 (headroom 86: earlier rewordings had come out shorter without
+    /// lowering this constant), so 86 of the 90 returned bytes were headroom already free and 4
+    /// are this change; the `doc` row (19_605 → 19_601) is the only one that moves.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 57_664;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -15135,7 +15143,10 @@ mod guide_hint_tests {
             .await
             .unwrap();
         let first = doc
-            .call_content(json!({"action": "event_list", "id": "nonexistent"}), &ctx)
+            .call_content(
+                json!({"action": "event_list", "id": "0123456789abcdef"}),
+                &ctx,
+            )
             .await
             .unwrap();
         // `extract_hint` only proves SOMETHING shipped — the `_guide_hint`
@@ -15155,7 +15166,10 @@ mod guide_hint_tests {
             first_guide.chars().take(400).collect::<String>()
         );
         let second = doc
-            .call_content(json!({"action": "event_list", "id": "nonexistent"}), &ctx)
+            .call_content(
+                json!({"action": "event_list", "id": "0123456789abcdef"}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(

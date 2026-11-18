@@ -289,6 +289,28 @@ pub(crate) fn managed_roots(ctx: &ToolContext) -> Vec<std::path::PathBuf> {
     }
     roots
 }
+/// Whether the document at `full` is a lifecycle entry (`layout::place` gives `Role::Entry`),
+/// read the way `doc(action="update")` reads it. An entry's status, title and tags are written
+/// by the lifecycle write path only, which also records them in the entry's `log`; the other
+/// writers of those fields ask this and refuse for an entry before any write.
+pub(crate) fn places_as_entry(ctx: &ToolContext, full: &std::path::Path) -> Result<bool> {
+    Ok(match root_and_rel_path(&managed_roots(ctx), full)? {
+        Some((_, rel)) => matches!(
+            place(&rel),
+            Some(Ok(p)) if p.role == crate::librarian::lifecycle::layout::Role::Entry
+        ),
+        None => false,
+    })
+}
+
+/// The refusal for a writer other than `doc(action="update")` that is pointed at an entry's
+/// status, in the `<what is wrong>; <remedy>` shape.
+pub(crate) fn entry_status_refusal(remedy: &str) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "an entry's status is written by doc(action=\"update\"), which also records it in the \
+         entry log; {remedy}"
+    ))
+}
 
 /// Arm `cat`'s write roots with the caller's managed roots. Call it right after taking the catalog
 /// lock in any tool that reaches a catalog-level writer (`allocate_entry_id`, `append_entry`,
@@ -619,6 +641,10 @@ pub mod schema_validate;
 pub mod tracker_design;
 
 pub mod artifact;
+// Not a registered `Tool`: `call` of `artifact` turns a key in `id`/`src_id`/`dst_id` into an id
+// before any verb runs. Only the MCP `doc` tool calls it; the CLI's `doc` command (src/cli/doc.rs)
+// calls the verbs directly, and E4 wires it there.
+pub(crate) mod doc_ref;
 pub mod librarian;
 
 // Not a registered `Tool` — an internal write-gate helper (overlay
@@ -658,6 +684,8 @@ pub(crate) mod testfixture;
 /// Entry mode of `create` (see `create_lifecycle`).
 #[cfg(test)]
 mod create_lifecycle_tests;
+#[cfg(test)]
+mod readme_extra_key_tests;
 
 /// `update` on a lifecycle entry (see `lifecycle_update`).
 #[cfg(test)]

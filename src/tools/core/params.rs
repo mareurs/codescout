@@ -225,6 +225,21 @@ pub fn optional_u64_param(input: &serde_json::Value, name: &str) -> Option<u64> 
         .or_else(|| val.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
 }
 
+/// Refuse a size or depth bound that is present and zero. A zero bound lists nothing by
+/// construction, so the answer reads as "no matches" or "(empty directory)" for a target that
+/// holds entries. Albert's findings A-005 and A-015. Absent, null and non-numeric values are
+/// left to the caller's own defaults.
+pub fn refuse_zero_bound(input: &serde_json::Value, name: &str) -> anyhow::Result<()> {
+    if optional_u64_param(input, name) == Some(0) {
+        return Err(crate::tools::RecoverableError::with_hint(
+            format!("{name} must be at least 1; {name}=0 returns nothing"),
+            format!("Omit {name} for the default, or pass a value of 1 or more."),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Normalize native-`Read`-style `offset`/`limit` into `start_line`/`end_line`.
 ///
 /// Claude Code's built-in `Read` takes `(offset, limit)` as a 1-indexed start line

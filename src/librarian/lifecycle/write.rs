@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use serde_json::Value;
 
 use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED};
+use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
 use super::schema::{CollectionSchema, StatusClass};
 use crate::librarian::frontmatter::{self, Frontmatter, RESERVED_KEYS};
@@ -51,6 +52,10 @@ pub enum WriteProblem {
     },
     #[error("{}", closed_mismatch_text(*.terminal))]
     ClosedMismatch { terminal: bool },
+    #[error("status {0:?} cannot be written to the entry log; use a status word without \"->\" and without leading or trailing whitespace")]
+    StatusNotLoggable(String),
+    #[error("the entry's own status {0:?} cannot be written to the entry log; edit the entry file by hand to a status word without \"->\" and without leading or trailing whitespace, then update it")]
+    StoredStatusNotLoggable(String),
     #[error("the update changes nothing; pass at least one of status, revisit_by, title, tags, valid or fields")]
     EmptyUpdate,
     #[error("entry_kind is fixed: an update cannot change it; remove entry_kind from the update")]
@@ -208,7 +213,7 @@ pub(crate) fn set_date(fm: &mut Frontmatter, key: &str, date: Option<NaiveDate>)
 /// terminal and has one, else `today`. A blocked or deferred target takes the call's `revisit_by`
 /// over the stored one; an open or terminal target drops the stored one and refuses a passed one.
 /// A blocked or deferred target whose date (passed or stored) is before `today` is refused with
-/// `RevisitPast`; `today` itself is allowed.
+/// `RevisitPast`; `today` itself is allowed. A log item is appended (see `apply_status`).
 /// The result is re-read.
 pub fn change_status(
     doc: &str,
@@ -216,27 +221,62 @@ pub fn change_status(
     new_status: &str,
     revisit_by: Option<NaiveDate>,
     today: NaiveDate,
+    actor: &str,
 ) -> Result<String, Vec<WriteProblem>> {
     read_entry(doc)?;
     let text = edit_doc(doc, |fm| {
-        apply_status(fm, schema, new_status, revisit_by, today)
+        apply_status(fm, schema, new_status, revisit_by, today, actor)
     })?;
     reread(schema, &text)?;
     Ok(text)
 }
 
 /// The status step of `change_status` on a frontmatter, without the re-read: every refusal comes
-/// before any edit. The frontmatter must parse as an entry.
+/// before any edit. The frontmatter must parse as an entry. Appends one log item, dated `today`:
+/// `Confirmed` when `new_status` is the entry's status, else `Changed`; an item equal to the last
+/// one is not appended again.
 fn apply_status(
     fm: &mut Frontmatter,
     schema: &CollectionSchema,
     new_status: &str,
     revisit_by: Option<NaiveDate>,
     today: NaiveDate,
+    actor: &str,
 ) -> Result<(), Vec<WriteProblem>> {
     let meta = entry_of(fm)?;
     let Some(class) = schema.statuses.get(new_status).copied() else {
         return Err(vec![WriteProblem::StatusUndeclared(new_status.to_string())]);
+    };
+    let event = if meta.status == new_status {
+        LogEvent::Confirmed {
+            status: new_status.to_string(),
+        }
+    } else {
+        LogEvent::Changed {
+            from: meta.status.clone(),
+            to: new_status.to_string(),
+        }
+    };
+    let item = LogItem {
+        date: today,
+        event,
+        actor: actor_token(actor),
+    };
+    let Some(line) = item.render() else {
+        // The actor is a token and the date is today's, so a status is what the grammar refuses:
+        // the new one when it alone does not render, else the stored one.
+        let new_alone = LogItem {
+            event: LogEvent::Confirmed {
+                status: new_status.to_string(),
+            },
+            ..item
+        };
+        let problem = if new_alone.render().is_some() {
+            WriteProblem::StoredStatusNotLoggable(meta.status.clone())
+        } else {
+            WriteProblem::StatusNotLoggable(new_status.to_string())
+        };
+        return Err(vec![problem]);
     };
     if !class.needs_revisit() && revisit_by.is_some() {
         return Err(vec![WriteProblem::RevisitNotNeeded(new_status.to_string())]);
@@ -267,7 +307,26 @@ fn apply_status(
     set_date(fm, "status_since", Some(today));
     set_date(fm, "closed", closed);
     set_date(fm, "revisit_by", revisit);
+    append_log(fm, line);
     Ok(())
+}
+
+/// Append `line` to the `log` list of `fm`, creating the list when absent or null. A line equal
+/// to the last one is not appended. The caller has read the frontmatter as an entry, so an
+/// existing `log` is a list of strings or null.
+fn append_log(fm: &mut Frontmatter, line: String) {
+    let slot = fm
+        .extra
+        .entry(KEY_LOG.to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if slot.is_null() {
+        *slot = Value::Array(Vec::new());
+    }
+    if let Value::Array(items) = slot {
+        if items.last().and_then(Value::as_str) != Some(line.as_str()) {
+            items.push(Value::String(line));
+        }
+    }
 }
 
 /// Re-date the revisit of an entry without a status write: the entry's own status must need one,
@@ -372,12 +431,15 @@ pub struct UpdateSpec<'a> {
 /// together.
 /// `entry_kind` is fixed: setting it is `KindFixed`, and a document whose own kind the schema
 /// does not declare is `KindNotRepairable`, which names that kind. A document that does not parse as an entry is `Invalid`; neither is
-/// repairable here. An empty spec is `EmptyUpdate`.
+/// repairable here. An empty spec is `EmptyUpdate`. When the update writes the status, a log item
+/// is appended as `change_status` does, in the name of `actor`; no other part of the update
+/// appends one.
 pub fn update_entry(
     doc: &str,
     schema: &CollectionSchema,
     spec: &UpdateSpec<'_>,
     today: NaiveDate,
+    actor: &str,
 ) -> Result<String, Vec<WriteProblem>> {
     if spec.status.is_none()
         && spec.revisit_by.is_none()
@@ -401,7 +463,7 @@ pub fn update_entry(
         };
         match (spec.status, spec.revisit_by) {
             (Some(status), revisit_by) => {
-                collect(apply_status(fm, schema, status, revisit_by, today))
+                collect(apply_status(fm, schema, status, revisit_by, today, actor))
             }
             (None, Some(date)) => collect(apply_revisit(fm, schema, date, today)),
             (None, None) => {}
@@ -463,6 +525,8 @@ pub struct RenderRules {
     pub refuse_past_revisit: bool,
     /// The file stem to use in place of the dated or slug stem built from the title.
     pub fixed_stem: Option<String>,
+    /// The actor of the creation item. `None` writes no `log` (the tracker migration).
+    pub created_by: Option<String>,
 }
 
 /// The key of a fixed stem: the key rules `key_of` applies to a file name, and the reserved stem
@@ -563,6 +627,23 @@ pub fn render_entry(
             problems.push(WriteProblem::FieldUndeclared(name.clone()));
         }
     }
+    let created_line = match &rules.created_by {
+        Some(actor) => {
+            let item = LogItem {
+                date: dates.created,
+                event: LogEvent::Created {
+                    status: status.to_string(),
+                },
+                actor: actor_token(actor),
+            };
+            let line = item.render();
+            if line.is_none() {
+                problems.push(WriteProblem::StatusNotLoggable(status.to_string()));
+            }
+            line
+        }
+        None => None,
+    };
     let (Some(key), Some(_), true) = (key, class, problems.is_empty()) else {
         return Err(problems);
     };
@@ -585,6 +666,9 @@ pub fn render_entry(
     }
     if let Some(valid) = input.valid {
         extra.insert("valid".into(), Value::String(valid.into()));
+    }
+    if let Some(line) = created_line {
+        extra.insert(KEY_LOG.into(), Value::Array(vec![Value::String(line)]));
     }
     let fm = Frontmatter {
         kind: Some("entry".into()),
@@ -616,6 +700,7 @@ pub fn new_entry(
     template: Option<&str>,
     input: &NewEntry<'_>,
     today: NaiveDate,
+    actor: &str,
 ) -> Result<EntryFile, Vec<WriteProblem>> {
     let terminal = schema
         .statuses
@@ -635,6 +720,7 @@ pub fn new_entry(
         &RenderRules {
             refuse_past_revisit: true,
             fixed_stem: None,
+            created_by: Some(actor.to_string()),
         },
     )
 }

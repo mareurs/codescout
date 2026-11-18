@@ -99,7 +99,9 @@ use crate::librarian::tools::link_scan::extract::entry_sections;
 /// It is also the key of the git-history cache (`history_meta.parser_version`): a change to a
 /// rule of the history walk, or to `RENAME_THRESHOLD` or `RENAME_LIMIT` of `git::diff_trees`,
 /// leaves history walked under the old rule in place at the same commit unless it is bumped.
-pub const PARSER_VERSION: &str = "2";
+///
+/// Reserving a frontmatter key (`log`, 2026-11-17) changes what an entry stores, so it needed a bump.
+pub const PARSER_VERSION: &str = "3";
 
 /// The chunk grain, fixed: 2048 characters (512 tokens), the old indexer's `CHUNK_CHARS`. It is
 /// not read from `.codescout/project.toml`, which is not committed.

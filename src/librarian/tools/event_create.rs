@@ -257,6 +257,33 @@ fn apply_payload_to_frontmatter(
     kind: &str,
     payload: &Value,
 ) -> Result<()> {
+    // A lifecycle entry's status, title and tags are written by `doc(action="update")` alone,
+    // which also records the change in the entry's `log`; refuse before any write.
+    let names_entry_field = match kind {
+        "status_change" => true,
+        "field_patch" => payload
+            .get("field")
+            .and_then(|v| v.as_str())
+            .is_some_and(|f| {
+                matches!(f, "status" | "title" | "tags")
+                    || crate::librarian::lifecycle::write::is_reserved_name(f)
+            }),
+        _ => false,
+    };
+    if names_entry_field {
+        let abs_path = {
+            let cat = ctx.catalog.lock();
+            crate::librarian::catalog::artifact::get(&cat, artifact_id)?.map(|row| row.abs_path)
+        };
+        if let Some(abs_path) = abs_path {
+            if super::places_as_entry(ctx, &abs_path)? {
+                return Err(super::entry_status_refusal(
+                    "use doc(action=\"update\", patch={\"status\": \"<word>\"}) to change an \
+                     entry's status",
+                ));
+            }
+        }
+    }
     match kind {
         "status_change" => {
             let to = payload.get("to").and_then(|v| v.as_str()).unwrap(); // already validated above

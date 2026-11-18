@@ -1,0 +1,80 @@
+---
+kind: collection
+title: Albert field feedback
+entry_kinds:
+- bug
+- friction
+- doc-drift
+- perf
+- win
+- note
+fields:
+  severity:
+    type: enum
+    values:
+    - low
+    - med
+    - high
+  surface:
+    type: scalar
+  build:
+    type: scalar
+hot_cap: 12
+initial_status: open
+key_style: dated
+owner: codescout maintainer
+stale_after: 30d
+statuses:
+  open: open
+  known: terminal
+  fixed: terminal
+  wontfix: terminal
+---
+
+# Albert field feedback
+
+Findings from Albert's use of codescout branch `experiments-albert` on real work, sent to the maintainer in batches (zip files named `albert-feedback-<YYYY-MM>-part<N>`). This ledger never ends: each new batch adds entries. The rest of each batch (his index, his originals, the environment note, the test log, and the deliverables he built) is kept as received in `docs/trackers/albert-feedback/`, a plain folder beside this ledger, outside the lifecycle layer and the key space. Nothing there is run.
+
+## What goes in an entry
+
+One entry per finding. The entry kind says what it is:
+
+- **bug**: the tool did something wrong. Add the exact call and the output.
+- **friction**: the tool worked but cost time, calls or trust.
+- **doc-drift**: a doc, skill or README disagrees with the code or with another doc.
+- **perf**: a latency or resource finding, with the number.
+- **win**: something that worked well and should stay.
+- **note**: context for a batch, such as the environment or the test log.
+
+## Statuses
+
+- `open`: not dealt with. Open entries show in the session-start hot view.
+- `known`: already filed elsewhere. The entry cites the file (`docs/issues/...` or `docs/trackers/frictions/...`). Terminal.
+- `fixed`: fixed and re-checked. Terminal.
+- `wontfix`: decided against. The entry says why. Terminal.
+
+## Rules
+
+- Before filing, search `docs/issues/` (status open, taken, investigating) and `docs/trackers/frictions/`. If the finding exists, file it as `known` and cite the file.
+- Severity: `high` is data loss, a wrong result shown as right, or work blocked. `med` costs two or more calls, or a retry. `low` is cosmetic or recovers in one call.
+- Scrub every entry: no absolute paths (write `<project>/...`), no client or third-party names, no secrets, no content from private projects. A finding describes codescout's behaviour only.
+- Raw transcripts and logs stay with the sender and are not filed here.
+- Write in English. One finding per entry.
+
+## Entry template
+
+**Did:** the exact call, with paths scrubbed.
+
+**Expected:**
+
+**Got:** quote the output or the error.
+
+**Repro:** the steps, and how often it happened (once, or n/n).
+
+**Evidence:** what the sender kept, and where.
+
+**Cost:** time, a wrong edit, a retry.
+
+**Known?** no, or yes with the file: `docs/issues/...` or `docs/trackers/frictions/...`.
+
+**Idea:** optional.

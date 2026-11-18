@@ -17,7 +17,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | Auto-assigned; `move` re-mints it |
+| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]` |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |
@@ -27,7 +27,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 | `rel_path` | string | Path relative to repo root (e.g. `docs/plans/foo.md`) |
 
 **Important:** use `id` for stable references (links, events) and `rel_path`
-(catalog-only, not in frontmatter) for filesystem-oriented lookups.
+(catalog-only, not in frontmatter) for filesystem lookups.
 
 **Required fields for `action="create"`:**
 ```
@@ -36,14 +36,14 @@ doc(
   kind="...",          ← required
   title="...",         ← required
   rel_path="...",      ← required — e.g. "docs/plans/my-plan.md"
-  repo="...",          ← optional — workspace root name; if omitted, base path is derived from the active project
+  repo="...",          ← optional — workspace root name; if omitted, derived from the active project
   body="...",          ← markdown body (optional but recommended)
   tags=[...],          ← optional
   owners=[...],        ← optional
   topic="...",         ← optional — used by librarian(action="context") grouping
 )
 ```
-The file at `rel_path` must not exist — `doc(action="find")` first to avoid collisions.
+The file at `rel_path` must not exist; `doc(action="find")` first.
 
 ---
 

@@ -58,6 +58,7 @@ use std::collections::BTreeMap;
 
 const SCHEMA_YAML: &str = "title: F\nentry_kinds: [friction, note]\nstatuses: {open: open, waiting: blocked, parked: deferred, fixed: terminal, wontfix: terminal}\ninitial_status: open\nfields:\n  severity: {type: enum, values: [low, high]}\n";
 const DIR: &str = "docs/trackers/ledgers/f";
+const ACTOR: &str = "codescout:test";
 
 fn schema() -> CollectionSchema {
     parse_schema(
@@ -89,7 +90,7 @@ fn input<'a>(kind: &'a str, title: &'a str) -> NewEntry<'a> {
 }
 
 fn make(input: &NewEntry<'_>) -> Result<EntryFile, Vec<WriteProblem>> {
-    new_entry(&schema(), DIR, None, input, d("2026-11-14"))
+    new_entry(&schema(), DIR, None, input, d("2026-11-14"), ACTOR)
 }
 
 /// Parse a document the way a reader would: the frontmatter and the body after it.
@@ -211,7 +212,7 @@ fn the_body_is_the_input_else_the_template_else_empty() {
     let body_of = |template: Option<&str>, body: Option<&str>| {
         let mut i = input("friction", "Bodies");
         i.body = body;
-        let file = new_entry(&schema(), DIR, template, &i, d("2026-11-14")).unwrap();
+        let file = new_entry(&schema(), DIR, template, &i, d("2026-11-14"), ACTOR).unwrap();
         read(&file.text).1
     };
     assert_eq!(
@@ -252,6 +253,7 @@ fn a_template_starting_with_a_fence_stays_body() {
         Some(template),
         &input("friction", "Fenced"),
         d("2026-11-14"),
+        ACTOR,
     )
     .unwrap();
     let (_, body) = read(&file.text);
@@ -268,6 +270,7 @@ fn a_name_style_collection_refuses_the_reserved_stem_and_a_hex_shaped_one() {
             None,
             &input("friction", title),
             d("2026-11-14"),
+            ACTOR,
         )
         .unwrap_err()
     };
@@ -284,6 +287,7 @@ fn a_name_style_collection_refuses_the_reserved_stem_and_a_hex_shaped_one() {
         None,
         &input("friction", "Plain name"),
         d("2026-11-14"),
+        ACTOR,
     )
     .unwrap();
     assert_eq!(ok.key.as_str(), "plain-name");
@@ -294,7 +298,7 @@ fn fields_are_declared_typed_and_never_reserved() {
     let with = |name: &str, value: Value, schema: &CollectionSchema| {
         let mut i = input("friction", "Fields");
         i.fields.insert(name.into(), value);
-        new_entry(schema, DIR, None, &i, d("2026-11-14")).unwrap_err()
+        new_entry(schema, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err()
     };
     let s = schema();
     let bad_type = with("severity", json!("medium"), &s);
@@ -334,7 +338,7 @@ fn a_reserved_entry_key_is_never_a_field_even_when_the_schema_declares_it() {
         declared.fields.insert(name.into(), FieldType::Scalar);
         let mut i = input("friction", "Reserved");
         i.fields.insert(name.into(), json!("x"));
-        let problems = new_entry(&declared, DIR, None, &i, d("2026-11-14")).unwrap_err();
+        let problems = new_entry(&declared, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
         assert!(
             problems.contains(&WriteProblem::FieldUndeclared(name.into())),
             "{name}: {problems:?}"
@@ -403,7 +407,9 @@ fn doc_with(status: &str, revisit_by: Option<NaiveDate>, body: Option<&str>) -> 
     i.revisit_by = revisit_by;
     i.body = body;
     i.fields.insert("severity".into(), json!("high"));
-    new_entry(&schema(), DIR, None, &i, d0()).unwrap().text
+    new_entry(&schema(), DIR, None, &i, d0(), ACTOR)
+        .unwrap()
+        .text
 }
 
 fn doc(status: &str) -> String {
@@ -415,7 +421,7 @@ fn change(
     status: &str,
     revisit_by: Option<NaiveDate>,
 ) -> Result<String, Vec<WriteProblem>> {
-    change_status(text, &schema(), status, revisit_by, d1())
+    change_status(text, &schema(), status, revisit_by, d1(), ACTOR)
 }
 
 #[test]
@@ -427,10 +433,12 @@ fn rewriting_the_same_status_advances_status_since() {
     assert_eq!(a.status, "open");
     assert_eq!(a.status_since, d1());
     assert_eq!(a.closed, None);
+    assert_eq!(a.log.len(), 2);
     assert_eq!(
         a,
         EntryMeta {
             status_since: d1(),
+            log: a.log.clone(),
             ..b
         }
     );
@@ -786,11 +794,15 @@ fn new_entry_refuses_a_past_revisit_by() {
     let mut i = input("friction", "Late");
     i.status = Some("waiting");
     i.revisit_by = Some(yesterday);
-    let problems = new_entry(&schema(), DIR, None, &i, today).unwrap_err();
+    let problems = new_entry(&schema(), DIR, None, &i, today, ACTOR).unwrap_err();
     assert_eq!(problems, vec![WriteProblem::RevisitPast(yesterday)]);
     // A date equal to today is allowed: the doctor fires only when `revisit_by < today`.
     i.revisit_by = Some(today);
-    let m = meta(&new_entry(&schema(), DIR, None, &i, today).unwrap().text);
+    let m = meta(
+        &new_entry(&schema(), DIR, None, &i, today, ACTOR)
+            .unwrap()
+            .text,
+    );
     assert_eq!(m.revisit_by, Some(today));
 }
 
@@ -828,7 +840,15 @@ fn a_blank_body_is_the_template() {
     let body_of = |body: Option<&str>| {
         let mut i = input("friction", "Blank");
         i.body = body;
-        let file = new_entry(&schema(), DIR, Some("template text"), &i, d("2026-11-14")).unwrap();
+        let file = new_entry(
+            &schema(),
+            DIR,
+            Some("template text"),
+            &i,
+            d("2026-11-14"),
+            ACTOR,
+        )
+        .unwrap();
         read(&file.text).1
     };
     let template = body_of(None);
@@ -859,6 +879,8 @@ fn every_problem_text_names_its_remedy() {
         WriteProblem::RevisitNotNeeded("open".into()),
         WriteProblem::RevisitPast(d("2026-11-13")),
         WriteProblem::EmptyUpdate,
+        WriteProblem::StatusNotLoggable("a -> b".into()),
+        WriteProblem::StoredStatusNotLoggable("a -> b".into()),
         WriteProblem::KindFixed,
         WriteProblem::KindNotRepairable("bug".into()),
         WriteProblem::DateOrder {
@@ -894,6 +916,8 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::RevisitNotNeeded(_)
         | WriteProblem::RevisitPast(_)
         | WriteProblem::EmptyUpdate
+        | WriteProblem::StatusNotLoggable(_)
+        | WriteProblem::StoredStatusNotLoggable(_)
         | WriteProblem::KindFixed
         | WriteProblem::KindNotRepairable(_)
         | WriteProblem::DateOrder { .. }
@@ -902,7 +926,9 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::FixedStem(_)
         | WriteProblem::Invalid(_) => (),
     };
-    const OPENERS: [&str; 7] = ["pass", "use", "remove", "declare", "fix", "give", "name"];
+    const OPENERS: [&str; 8] = [
+        "pass", "use", "remove", "declare", "fix", "give", "name", "edit",
+    ];
     for problem in all {
         let text = problem.to_string();
         let parts: Vec<&str> = text.split("; ").collect();
@@ -918,7 +944,7 @@ fn every_problem_text_names_its_remedy() {
 // ---- update_entry ----------------------------------------------------------------------------
 
 fn upd(text: &str, spec: &UpdateSpec<'_>) -> Result<String, Vec<WriteProblem>> {
-    update_entry(text, &schema(), spec, d1())
+    update_entry(text, &schema(), spec, d1(), ACTOR)
 }
 
 fn with_fields(list: &[(&str, Option<Value>)]) -> UpdateSpec<'static> {
@@ -1216,6 +1242,7 @@ fn rules(refuse_past_revisit: bool, fixed_stem: Option<&str>) -> RenderRules {
     RenderRules {
         refuse_past_revisit,
         fixed_stem: fixed_stem.map(str::to_string),
+        created_by: None,
     }
 }
 
@@ -1390,4 +1417,324 @@ fn render_entry_keeps_a_past_revisit_by_when_the_rule_is_off() {
     assert_eq!(m.revisit_by, Some(d("2026-10-01")));
     let problems = render(&i, &when, &rules(true, None)).unwrap_err();
     assert_eq!(problems, vec![WriteProblem::RevisitPast(d("2026-10-01"))]);
+}
+
+// ---- the entry log ---------------------------------------------------------------------------
+
+use crate::librarian::lifecycle::log::{LogEvent, LogItem};
+
+fn log_of(text: &str) -> Vec<LogItem> {
+    meta(text).log
+}
+
+#[test]
+fn a_new_entry_carries_one_created_item() {
+    let file = make(&input("friction", "Has a log")).unwrap();
+    assert_eq!(
+        log_of(&file.text),
+        [LogItem {
+            date: d("2026-11-14"),
+            event: LogEvent::Created {
+                status: "open".into()
+            },
+            actor: ACTOR.into()
+        }]
+    );
+}
+
+#[test]
+fn a_status_change_appends_a_changed_item() {
+    let log = log_of(&change(&doc("open"), "fixed", None).unwrap());
+    assert_eq!(log.len(), 2);
+    assert_eq!(
+        log[1],
+        LogItem {
+            date: d1(),
+            event: LogEvent::Changed {
+                from: "open".into(),
+                to: "fixed".into()
+            },
+            actor: ACTOR.into()
+        }
+    );
+}
+
+#[test]
+fn a_second_reconfirmation_on_the_same_day_adds_nothing() {
+    let once = change(&doc("open"), "open", None).unwrap();
+    assert_eq!(log_of(&once).len(), 2);
+    assert_eq!(
+        log_of(&once)[1].event,
+        LogEvent::Confirmed {
+            status: "open".into()
+        }
+    );
+    assert_eq!(change(&once, "open", None).unwrap(), once);
+}
+
+#[test]
+fn an_entry_without_a_log_gets_one_item_on_its_first_change() {
+    let old = render_entry(
+        &schema(),
+        DIR,
+        None,
+        &input("friction", "Old entry"),
+        &EntryDates {
+            created: d0(),
+            status_since: d0(),
+            closed: None,
+        },
+        d0(),
+        &rules(true, None),
+    )
+    .unwrap()
+    .text;
+    assert!(!old.contains("log:"), "{old}");
+    assert!(log_of(&old).is_empty());
+    let log = log_of(&change(&old, "fixed", None).unwrap());
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        log[0].event,
+        LogEvent::Changed {
+            from: "open".into(),
+            to: "fixed".into()
+        }
+    );
+}
+
+#[test]
+fn a_revisit_a_field_a_title_or_a_tags_update_adds_no_item() {
+    let waiting = doc_with("waiting", Some(x()), None);
+    let before = log_of(&waiting);
+    for spec in [
+        UpdateSpec {
+            revisit_by: Some(y()),
+            ..UpdateSpec::default()
+        },
+        with_fields(&[("severity", Some(json!("low")))]),
+        UpdateSpec {
+            title: Some("New title"),
+            ..UpdateSpec::default()
+        },
+        UpdateSpec {
+            tags: Some(vec!["a".into()]),
+            ..UpdateSpec::default()
+        },
+    ] {
+        assert_eq!(log_of(&upd(&waiting, &spec).unwrap()), before);
+    }
+}
+
+#[test]
+fn a_status_the_grammar_cannot_carry_is_refused() {
+    let odd = parse_schema(
+        Lifecycle::Ledger,
+        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, \"a -> b\": open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
+    )
+    .unwrap();
+    let text = new_entry(
+        &odd,
+        DIR,
+        None,
+        &input("friction", "Odd status"),
+        d0(),
+        ACTOR,
+    )
+    .unwrap()
+    .text;
+    let problems = change_status(&text, &odd, "a -> b", None, d1(), ACTOR).unwrap_err();
+    assert_eq!(problems, [WriteProblem::StatusNotLoggable("a -> b".into())]);
+}
+
+#[test]
+fn an_actor_with_whitespace_is_stored_as_one_token() {
+    let text = new_entry(
+        &schema(),
+        DIR,
+        None,
+        &input("friction", "Odd actor"),
+        d0(),
+        "codescout: a b",
+    )
+    .unwrap()
+    .text;
+    assert_eq!(log_of(&text)[0].actor, "codescout:_a_b");
+}
+
+#[test]
+fn fifty_changes_give_fifty_one_items_in_order() {
+    let mut text = doc("open");
+    for n in 0..50u64 {
+        let day = d0().checked_add_days(chrono::Days::new(n + 1)).unwrap();
+        let status = if n % 2 == 0 { "waiting" } else { "open" };
+        let revisit =
+            (status == "waiting").then(|| day.checked_add_days(chrono::Days::new(30)).unwrap());
+        text = change_status(&text, &schema(), status, revisit, day, ACTOR).unwrap();
+    }
+    let log = log_of(&text);
+    assert_eq!(log.len(), 51);
+    assert!(log.windows(2).all(|w| w[0].date <= w[1].date));
+}
+
+fn with_null_log() -> String {
+    let old = render_entry(
+        &schema(),
+        DIR,
+        None,
+        &input("friction", "Null log"),
+        &EntryDates {
+            created: d0(),
+            status_since: d0(),
+            closed: None,
+        },
+        d0(),
+        &rules(true, None),
+    )
+    .unwrap()
+    .text;
+    let out = old.replacen("status: open\n", "status: open\nlog: null\n", 1);
+    assert!(
+        out.contains("log: null\n") && !out.contains("log:\n"),
+        "{out}"
+    );
+    out
+}
+
+#[test]
+fn a_null_log_is_an_empty_one_and_the_first_status_write_appends() {
+    let text = with_null_log();
+    assert!(log_of(&text).is_empty());
+    let log = log_of(&change(&text, "fixed", None).unwrap());
+    assert_eq!(
+        log.iter().map(|i| i.event.clone()).collect::<Vec<_>>(),
+        [LogEvent::Changed {
+            from: "open".into(),
+            to: "fixed".into()
+        }]
+    );
+}
+
+#[test]
+fn update_entry_appends_the_item_of_a_status_write() {
+    let spec = UpdateSpec {
+        status: Some("fixed"),
+        ..UpdateSpec::default()
+    };
+    let log = log_of(&upd(&doc("open"), &spec).unwrap());
+    assert_eq!(
+        log[1],
+        LogItem {
+            date: d1(),
+            event: LogEvent::Changed {
+                from: "open".into(),
+                to: "fixed".into()
+            },
+            actor: ACTOR.into()
+        }
+    );
+    let text = update_entry(&doc("open"), &schema(), &spec, d1(), "codescout: a b").unwrap();
+    assert_eq!(log_of(&text)[1].actor, "codescout:_a_b");
+}
+
+#[test]
+fn a_status_and_a_title_in_one_update_add_one_item() {
+    let spec = UpdateSpec {
+        status: Some("fixed"),
+        title: Some("New title"),
+        ..UpdateSpec::default()
+    };
+    assert_eq!(log_of(&upd(&doc("open"), &spec).unwrap()).len(), 2);
+}
+
+fn odd_schema(initial: &str) -> CollectionSchema {
+    parse_schema(
+        Lifecycle::Ledger,
+        &fm(&format!("title: F\nentry_kinds: [friction]\nstatuses: {{open: open, \"a -> b\": open, done: terminal}}\ninitial_status: \"{initial}\"\nkey_style: dated\n")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_stored_status_the_grammar_cannot_carry_is_named_as_the_entrys_own() {
+    let odd = odd_schema("open");
+    let mut i = input("friction", "Stored odd");
+    i.status = Some("a -> b");
+    let stored = render_entry(
+        &odd,
+        DIR,
+        None,
+        &i,
+        &EntryDates {
+            created: d0(),
+            status_since: d0(),
+            closed: None,
+        },
+        d0(),
+        &RenderRules {
+            refuse_past_revisit: true,
+            fixed_stem: None,
+            created_by: None,
+        },
+    )
+    .unwrap()
+    .text;
+    assert_eq!(
+        change_status(&stored, &odd, "done", None, d1(), ACTOR).unwrap_err(),
+        [WriteProblem::StoredStatusNotLoggable("a -> b".into())]
+    );
+    let open = new_entry(&odd, DIR, None, &input("friction", "Open one"), d0(), ACTOR)
+        .unwrap()
+        .text;
+    assert_eq!(
+        change_status(&open, &odd, "a -> b", None, d1(), ACTOR).unwrap_err(),
+        [WriteProblem::StatusNotLoggable("a -> b".into())]
+    );
+}
+
+#[test]
+fn an_initial_status_the_grammar_cannot_carry_refuses_the_creation() {
+    let odd = odd_schema("a -> b");
+    let problems = new_entry(
+        &odd,
+        DIR,
+        None,
+        &input("friction", "Odd start"),
+        d0(),
+        ACTOR,
+    )
+    .unwrap_err();
+    assert_eq!(problems, [WriteProblem::StatusNotLoggable("a -> b".into())]);
+}
+
+#[test]
+fn the_creation_item_names_the_status_the_entry_starts_in() {
+    let log = log_of(&doc_with("waiting", Some(x()), None));
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        log[0].event,
+        LogEvent::Created {
+            status: "waiting".into()
+        }
+    );
+}
+
+#[test]
+fn dedupe_compares_with_the_last_item_only_and_a_later_day_appends() {
+    let mut text = doc("open");
+    for status in ["fixed", "open", "fixed"] {
+        text = change(&text, status, None).unwrap();
+    }
+    assert_eq!(log_of(&text).len(), 4);
+    let once = change(&doc("open"), "open", None).unwrap();
+    let later = d1().checked_add_days(chrono::Days::new(1)).unwrap();
+    let twice = change_status(&once, &schema(), "open", None, later, ACTOR).unwrap();
+    let log = log_of(&twice);
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[2].date, later);
+    assert_eq!(
+        log[2].event,
+        LogEvent::Confirmed {
+            status: "open".into()
+        }
+    );
 }

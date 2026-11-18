@@ -148,7 +148,7 @@ The classes are:
 
 | Class | Fact |
 |---|---|
-| `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for it. |
+| `params_entry` | An entry of an augmentation's entry collection. `moved` writes a section for an entry that the text does not define. It also writes a `params-entry` block with the fields that a defined entry's section lacks. |
 | `params_other` | A params key outside the entry collection. It has no committed home. |
 | `augmentation_shape` | The prompt and the shape of an augmentation. They go to a sidecar file. |
 | `event` | An event. It goes into the `## Events` section of a single-writer document. |
@@ -157,6 +157,78 @@ The classes are:
 | `write_cite` | A citation that a tool call wrote. It stays a catalog row. |
 | `rename` | A file whose name gives no valid key. |
 | `citation` | An old citation form in prose. `moved` rewrites it into the grammar. |
+
+A `params_entry` item has one of these reasons:
+
+- `section recovered from params` (`moved`): the text does not define the entry.
+  The tool writes a section. The section holds the entry's fields in a
+  `params-entry` block.
+- `missing fields written to the entry's params-entry block` (`moved`): the text
+  defines the entry, and its section lacks some fields. The tool writes one
+  `params-entry` block with those fields. The block goes before the first heading
+  that follows the entry's heading. If no heading follows, it goes at the end of
+  the section. Lines already there keep their bytes.
+- `entry is defined in the text` (`already exported`): the section holds every
+  field of the entry.
+- `entry exists; fields not in text: …` (`skipped`): the section already holds a
+  `params-entry` block. The tool does not edit it. The reason lists the fields
+  that the section lacks.
+- `the fields block would not read back as the entry's` (`unrecoverable`): the
+  place for the block lies inside a code fence. Or the text with the block does
+  not show the fields in the entry's section. The tool writes nothing.
+- `the section would not read back (an unclosed code fence before it?)`
+  (`unrecoverable`): an unclosed code fence swallows the new section. The tool
+  writes nothing.
+- `section cannot be rendered: …` (`unrecoverable`): the tool cannot render the
+  section. The reason ends with the cause.
+- `entry id is not a token` (`unrecoverable`): the entry has no `id`, or its `id`
+  is not a token. A token is one to three capital letters, `-`, and digits, such
+  as `F-12`.
+- `params entry is not an object` (`unrecoverable`): an element of the entry
+  collection is not a JSON object.
+- `the entry collection is not an array` (`unrecoverable`): the entry collection
+  is not a JSON array. The tool reports one item for it.
+- `frontmatter does not parse; the high-water mark cannot be kept`
+  (`unrecoverable`): the document has a frontmatter block that does not parse.
+  The tool reports each entry and writes nothing.
+- `frozen: <why>` (`unrecoverable`): code or an mdBook reads the
+  document by path, or it lies under a directory whose name starts with `.`, so
+  the tool does not edit it. The tool reports each entry of
+  it. See § Frozen files.
+- `document not in HEAD` (`unrecoverable`): `HEAD` does not hold the document. The
+  tool reports each entry of it.
+- `document is outside the key space or has no text` (`unrecoverable`): the key
+  space excludes the document, or it has no text. The tool reports each entry of
+  it.
+
+A field counts as held in these cases:
+
+- The section's `params-entry` block has the key with an equal value.
+- A prose line of the section holds the key and the value. Heading lines, the
+  `**Valid:**` line, and the block are not prose lines.
+- The title part of the entry's heading (the text after `<TOKEN> — `) equals
+  `title`.
+- The value says nothing: `null`, an empty text, an empty list, or an empty
+  object.
+
+On a prose line, the key may have any case, and a text value must stand as a whole
+word. So `reopened` does not hold `open`, and `highest` does not hold `high`. A
+value that is not text always has to stand as a whole word. The key and the value
+still only have to occur in the same line. The tool writes only the fields that
+no line holds.
+
+The values in a `params-entry` block are inert. The derived catalog and
+`trackers apply` never read them, and `status` is no exception. The tool does not
+rewrite old citation forms inside a block.
+
+`## Rewrites` does not list block inserts. `## Files` shows each file that has
+one.
+
+The fields of an entry in a frozen file stay `unrecoverable`. `trackers apply`
+drops them when it deletes the source file. After that, the cutover cannot
+recover them; only the old catalog file still holds them.
+To keep them, remove the cause of the freeze before `export`. See § Frozen files.
+Then commit, and run `cutover plan` again.
 
 A `skipped` event has one of these reasons:
 
@@ -186,8 +258,9 @@ Read these sections before you run `export`:
 - `## Not moved` lists every `skipped` and `unrecoverable` item.
 - `## Frozen files and blocked renames` lists each rename that the tool did not make.
 - `## Rewrites` lists every prose change as `path:line`, the old text, and the new
-  text. Read this section. It is your last look at the changes before they are
-  written.
+  text. Read this section. It is your last look at the prose changes before they
+  are written. It does not list the sections and blocks that `params_entry` items
+  add. `## Files` names the files that hold them.
 - `## Files` lists every file in the plan.
 
 After the report, `export` adds `## Export result`. It counts the files `written`,

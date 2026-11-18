@@ -937,3 +937,25 @@ async fn doc_update_sets_tags_on_a_created_collection() {
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);
 }
+
+#[tokio::test]
+async fn a_created_entry_carries_one_created_log_item() {
+    let tmp = checkout(&[(README, &ledger())]);
+    let ctx = mk_ctx(tmp.path());
+
+    call(&ctx, pick_x(json!({}))).await.unwrap();
+
+    let text = std::fs::read_to_string(tmp.path().join(pick_x_rel())).unwrap();
+    let fm = frontmatter::parse(&text).unwrap().0.unwrap();
+    let log = fm
+        .extra
+        .get("log")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no log list: {text}"));
+    assert_eq!(log.len(), 1, "{text}");
+    let item = log[0].as_str().unwrap();
+    assert!(
+        item.starts_with(&format!("{} open created codescout:", today())),
+        "{item}"
+    );
+}

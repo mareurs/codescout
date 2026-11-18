@@ -96,7 +96,7 @@ git commit -m "feat(librarian): document_id_of resolves a key to its catalog id,
 
 **Interfaces:**
 - Consumes: Task 1 `document_id_of`; `identity::grammar::parse_target`; `identity::repo_name::is_hex16`; `ToolContext::{catalog, current_project}`.
-- Produces: `pub(crate) const DOC_REF_FIELDS: [&str; 3] = ["id", "src_id", "dst_id"];` and `pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()>`. E4 calls the latter from `src/cli/doc.rs`.
+- Produces: `pub(crate) fn key_fields(action: &str) -> &'static [&'static str]` (the top-level arguments that take a key: `id` for the actions the schema's `id` description lists, `src_id` and `dst_id` for `link`, none otherwise) and `pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()>`. E4 calls the latter from `src/cli/doc.rs`.
 
 Rules of `resolve_doc_refs`, for each field present as a non-empty string (a missing field, a non-string and `""` are left for the verb's own error):
 1. Trim outer ASCII whitespace. 16-hex → write back the trimmed value, read nothing.
