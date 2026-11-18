@@ -3,6 +3,8 @@ use crate::agent::Agent;
 use std::sync::Arc;
 use tempfile::tempdir;
 
+mod read_miss;
+
 fn lsp() -> Arc<dyn crate::lsp::LspProvider> {
     crate::lsp::LspManager::new_arc()
 }
