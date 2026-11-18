@@ -34,6 +34,8 @@ pub fn plain_name(s: &str) -> Result<&str, String> {
         "it holds `..`"
     } else if s.starts_with('.') {
         "it starts with `.`"
+    } else if s.contains(':') {
+        "it holds `:`"
     } else if s.contains('\0') {
         "it holds a NUL byte"
     } else {
@@ -104,26 +106,20 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
     out
 }
 
-/// A comment line Python reads as an encoding declaration.
-fn is_encoding_comment(line: &str) -> bool {
-    let l = line.trim_start();
-    l.starts_with('#') && (l.contains("coding:") || l.contains("coding="))
-}
-
 /// The first line of the module docstring of `text`: the first non-empty line after an opening
-/// `"""` or `'''` that is the first statement of the file (a shebang, an encoding comment and
-/// blank lines come before it), trimmed, with the closing quotes removed. Empty when the file has
-/// no docstring first. This reads text and starts no Python.
+/// `"""` or `'''` that is the first statement of the file (comment lines and blank lines come
+/// before it, as Python reads them), trimmed, with the closing quotes removed. Empty when the file
+/// has no docstring first. This reads text and starts no Python.
 pub fn docstring_line(text: &str) -> String {
-    let mut lines = text.lines().enumerate();
-    // The first statement line: skip a shebang (first line only), an encoding comment (first two
-    // lines only) and blank lines.
+    let mut lines = text.lines();
+    // The first statement line: Python reads a comment (a shebang, an encoding declaration, a
+    // copyright header) and a blank line as no statement.
     let first = loop {
-        let Some((i, line)) = lines.next() else {
+        let Some(line) = lines.next() else {
             return String::new();
         };
         let t = line.trim().trim_start_matches('\u{feff}');
-        if t.is_empty() || (i == 0 && t.starts_with("#!")) || (i < 2 && is_encoding_comment(t)) {
+        if t.is_empty() || t.starts_with('#') {
             continue;
         }
         break t;
@@ -147,7 +143,7 @@ pub fn docstring_line(text: &str) -> String {
             return t.to_string();
         }
         match lines.next() {
-            Some((_, line)) => rest = line,
+            Some(line) => rest = line,
             None => return String::new(),
         }
     }
@@ -159,7 +155,7 @@ mod tests {
 
     #[test]
     fn plain_name_refuses_paths() {
-        for bad in ["", "..", "a/b", "a\\b", ".x", "/abs"] {
+        for bad in ["", "..", "a/b", "a\\b", ".x", "/abs", "a:b", "C:x"] {
             assert!(plain_name(bad).is_err(), "{bad:?} must be refused");
         }
         for good in ["albert-feedback", "file"] {
@@ -187,7 +183,11 @@ mod tests {
     fn no_first_statement_docstring_means_an_empty_description() {
         assert_eq!(docstring_line(""), "");
         assert_eq!(docstring_line("import os\n\"\"\"late\"\"\"\n"), "");
-        assert_eq!(docstring_line("# comment\n\"\"\"late\"\"\"\n"), "");
+        assert_eq!(docstring_line("# comment\n\"\"\"late\"\"\"\n"), "late");
+        assert_eq!(
+            docstring_line("# Copyright\n\n# License\n'''Doc.\n'''\n"),
+            "Doc."
+        );
         assert_eq!(docstring_line("\"\"\"\n\"\"\"\n"), "");
         assert_eq!(docstring_line("x = '''a'''\n"), "");
     }

@@ -13,6 +13,7 @@ use super::names::{folders, plain_name, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
@@ -257,10 +258,10 @@ pub fn open_root(
     json: bool,
 ) -> Result<Outcome> {
     let index = std::fs::read_to_string(root.join(ROOT_INDEX)).ok();
-    let repository = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("unknown")
+    let repository = repo_name::read(root)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| repo_name::suggest(root))
         .to_string();
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or("unknown".into());
     let head = git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or("unknown".into());

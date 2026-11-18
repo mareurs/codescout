@@ -114,11 +114,19 @@ mod tests {
     }
 
     impl Repo {
+        /// A real, empty git repository: an empty `.git` folder would let `git` search the parent
+        /// folders, and read the state of whatever repository holds the temp directory.
         fn new() -> Repo {
             let repo = Repo {
                 dir: tempfile::tempdir().unwrap(),
             };
-            std::fs::create_dir(repo.path().join(".git")).unwrap();
+            let init = std::process::Command::new("git")
+                .arg("init")
+                .arg("-q")
+                .arg(repo.path())
+                .status()
+                .unwrap();
+            assert!(init.success(), "git init");
             repo
         }
 
@@ -281,20 +289,51 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let t = &out.stdout;
         assert!(t.starts_with("# Harness\nIndex text.\n"), "{out:?}");
+        let repository = crate::librarian::identity::repo_name::suggest(r.path());
         for needle in [
-            "repository: ",
-            "branch: ",
-            "head: ",
-            "dirty paths: ",
-            "codescout: ",
-            "python environment: unknown (no binary in a unit test)\n",
-            "os: ",
-            "- l (ledger): 1 hot\n",
-            "root verbs:\n- top: Top verb.\n",
-            "memory topics: 2 (list them with memory(action=\"list\"))\n",
+            format!("repository: {repository}\n"),
+            format!("codescout: {}\n", env!("CARGO_PKG_VERSION")),
+            format!("os: {} {}\n", std::env::consts::OS, std::env::consts::ARCH),
+            "dirty paths: 2\n".to_string(),
+            "python environment: unknown (no binary in a unit test)\n".to_string(),
+            "- l (ledger): 1 hot\n".to_string(),
+            "root verbs:\n- top: Top verb.\n".to_string(),
+            "memory topics: 2 (list them with memory(action=\"list\"))\n".to_string(),
         ] {
-            assert!(t.contains(needle), "missing {needle:?}: {out:?}");
+            assert!(t.contains(&needle), "missing {needle:?}: {out:?}");
         }
+    }
+
+    /// A linked worktree's folder name is not the repository's name: the name is the main
+    /// checkout's `repo.toml`.
+    #[test]
+    fn a_linked_worktree_reports_the_repositorys_name_not_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main-folder");
+        let wt = tmp.path().join("wt-folder");
+        let admin = main.join(".git/worktrees/wt-folder");
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        crate::librarian::identity::repo_name::write(
+            &main,
+            &crate::librarian::identity::repo_name::RepoName::parse("the-real-name").unwrap(),
+        )
+        .unwrap();
+        let args = BoxArgs {
+            key: None,
+            verb: None,
+            args: Vec::new(),
+            project: Some(wt.clone()),
+            json: false,
+        };
+        let out = evaluate(&args, &wt, today(), Err("-"));
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("repository: the-real-name\n"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("wt-folder"), "{out:?}");
     }
 
     #[test]

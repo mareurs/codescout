@@ -82,6 +82,37 @@ fn opening_the_root_creates_no_python_environment() {
         "no environment was built under the state directory"
     );
 }
+/// `git <args>` in `dir`, offline, with an identity so a commit works on any machine.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn the_root_reports_the_branch_the_head_and_the_dirty_count_of_a_real_repository() {
+    let fx = fixture();
+    // Replace the fixture's empty `.git` folder by a real repository: one commit, one dirty file.
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    std::fs::write(fx.root.join("dirty.txt"), "x").unwrap();
+    let head = git(&fx.root, &["rev-parse", "--short", "HEAD"]);
+
+    let out = boxed(&fx, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("branch: trunk\n"), "{stdout}");
+    assert!(stdout.contains(&format!("head: {head}\n")), "{stdout}");
+    assert!(stdout.contains("dirty paths: 1\n"), "{stdout}");
+}
 
 #[test]
 fn a_collection_box_opens_through_the_binary() {
