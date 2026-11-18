@@ -15,7 +15,7 @@ when: now
 
 **Rests on:** [[2026-11-18-project-2-has-a-baseline-but-no-decision-rule]]
 
-**Why the baseline does not answer it:** the finding [[2026-11-18-the-project-2-usage-baseline-counts-the-sessions-that-built]] in `residuals` holds the numbers. In short: the script path existed for less than 2 of the 14 days, its runs came from the sessions that built it, and 6 of 131 sessions made 72% of the `doc` calls.
+**Why the baseline does not answer it:** the finding [[2026-11-18-the-project-2-usage-baseline-counts-the-sessions-that-built]] in `residuals` holds the numbers. In short: the script path existed for less than 2 of the 14 days, its runs came from the sessions that built it, and 6 of 52 root sessions made 76% of the `doc` calls (4654 of 6147). The first text of this entry counted ids and said "6 of 131 sessions made 72%"; a `cc_session_id` with a suffix is a subagent, not a session ([[2026-11-18-the-usage-measurement-counts-subagent-ids-as-sessions-and]]).
 
 **Instrument:** the table `tool_calls` of `.codescout/usage.db`, read by the verb `codescout box residuals measure-usage`.
 
