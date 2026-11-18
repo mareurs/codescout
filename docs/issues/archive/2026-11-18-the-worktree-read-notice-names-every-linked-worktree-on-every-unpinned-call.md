@@ -1,10 +1,11 @@
 ---
-id: adb2e505710c09e6
+id: 0456c40e89b43d5c
 kind: bug
-status: open
+status: fixed
 title: The worktree read notice names every linked worktree on every unpinned call, so run_command results carry about 5 KB of repeated text
 tags:
 - cluster/unclassified
+closed: 2026-11-18
 opened: 2026-11-18
 owner: marius
 severity: low
@@ -39,16 +40,27 @@ Three deliberate choices add up. The notice repeats on every unpinned call becau
 Make the notice one-shot per session: rejected, it reopens the wrong-tree read that the notice exists to stop. Drop the sibling field: rejected, tests and clients read it, and the cost is half of the total.
 
 ## Fix
-Planned, not done: show at most three worktrees, sorted, and name the rest by number (`and N more; git worktree list names all`). Both the interactive and the peer-serve wording get the cap. The disclosure stays (the caller still sees that other trees exist, which three, and how to list all), the repetition and the two channels stay, and the size becomes constant.
+Done: `worktree_list_for_notice` shows at most `NOTICE_WORKTREE_CAP` (3) worktrees, sorted as strings, and names the rest by number (`and N more; git worktree list names all`). Both the interactive and the peer-serve wording get the cap. The disclosure stays (the caller still sees that other trees exist, which three, and how to list all), the repetition and the two channels stay, and the size becomes constant.
 
 ## Tests added
-None yet. Planned: a notice for 6 seeded worktrees names exactly three and says `and 3 more`; a notice for 3 or fewer worktrees is byte-identical to today's.
+In `src/tools/core/tests.rs`: a notice for 6 seeded worktrees (seeded out of order) names exactly the three smallest and says `and 3 more`; a notice for 3 or fewer worktrees lists all without a count (same format as before, now sorted); the cap applies to the peer-serve variant; the helper sorts, caps and counts. Mutations run red: cap 100, sort removed, `hidden >= 0`, the peer-serve branch back to the full join. `NOTICE_WORKTREE_CAP` carries `cap-class: NOT_A_CAP` (the elided worktrees are announced).
 
 ## Workarounds
 Call `workspace(action="activate", path="<project root>")` once; the notice stops.
 
 ## Resume
-Status open. A subagent takes the fix in a worktree; the controller reviews, gates and merges.
+
+Fixed on `experiments`; gate green on the merged tree (2026-11-18). Not re-checked live: needs `./scripts/rb.sh` and `/mcp`, then any `run_command` in an unpinned session with more than three worktrees. The interactive text still says `from the list above`; the bracket before it ends with `git worktree list names all`. The sort changes the order for two or three worktrees (before: `read_dir` order); the format is the same.
+
+## Fix provenance
+
+- **SHA:** `6b592f735` (`experiments`)
+- **patch-id:** `78fe442e505b`
+- **SHA:** `58b004645` (`experiments`)
+- **patch-id:** `0f345a2a8cab`
+
+The second commit classifies the cap constant for the `result_caps` gate and corrects two comments. Both reached `experiments` by fast-forward in `aafd9fe19`.
+
 
 ## References
 - `docs/issues/archive/2026-08-15-worktree-guard-covers-writes-but-not-reads.md`

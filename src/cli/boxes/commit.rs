@@ -352,9 +352,11 @@ fn commit_with(
         ));
     }
 
-    // The commit stands. The shared index gets the same entries so `git status` shows them clean.
-    // When it fails the warning is printed and the commit is not undone.
-    sync_shared_index(git, &paths, Some(&sha));
+    // The commit stands. The shared index gets the same entries so `git status` shows them clean:
+    // only the paths `HEAD` holds, a peer's commit may have removed one since. When it fails the
+    // warning is printed and the commit is not undone.
+    let held = held_in_head(git, &paths);
+    sync_shared_index(git, &held, Some(&sha));
     Ok(CommitOutcome::Committed { sha, paths })
 }
 
@@ -427,14 +429,29 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     // `-z` keeps odd names unquoted; `--no-renames` lists a rename as a delete plus an add, so the
     // old path our commit re-added is named.
     let diff = ["diff", "-z", "--name-only", "--no-renames", "--relative"];
-    let listed: Vec<String> = match git.run(&[&diff[..], &[base, parent]].concat(), None) {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
+    let listed: Option<Vec<String>> = match git.run(&[&diff[..], &[base, parent]].concat(), None) {
+        Ok(out) if out.status.success() => Some(
+            String::from_utf8_lossy(&out.stdout)
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => None,
     };
+    let Some(listed) = listed else {
+        return format!(
+            "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. the paths \
+             of that commit could not be listed: run git diff --name-only {base} {parent}"
+        );
+    };
+    if listed.is_empty() {
+        // The diff ran and found nothing: the peer commits changed no path.
+        return format!(
+            "NOT undone ({why}); commit {sha} sits on top of {peers}, which changed no path, so it \
+             reverts nothing; then commit is not needed"
+        );
+    }
     // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
     let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
         git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
@@ -448,17 +465,12 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     };
     let mut text =
         format!("NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. ");
-    if present.is_empty() && deleted.is_empty() {
-        text.push_str(&format!(
-            "the paths of that commit could not be listed: run git diff --name-only {base} {parent}"
-        ));
-        return text;
-    }
     // The commit comes last: a deletion staged by `git rm` is committed with the restored files.
     let mut steps = Vec::new();
     if !present.is_empty() {
         steps.push(format!(
-            "git restore --source {parent} --staged --worktree -- {}",
+            "git restore --source {parent} --staged --worktree -- {} (this replaces your \
+             working-tree copy of those paths with the peer's)",
             quoted(&present)
         ));
     }
@@ -478,11 +490,12 @@ const SHARED_INDEX_PAUSE: std::time::Duration = std::time::Duration::from_millis
 
 /// The warning when the commit stands but the shared index could not be updated.
 fn finish_by_hand(sha: &str, why: &str, paths: &[String]) -> String {
+    let quoted: Vec<String> = paths.iter().map(|p| quote_path(p)).collect();
     format!(
         "warning: committed {sha}, but the shared index could not be updated ({why}); until \
          then git shows the entries as a staged deletion plus an untracked file. Run: \
          git update-index --add -- {}",
-        paths.join(" ")
+        quoted.join(" ")
     )
 }
 
@@ -1000,7 +1013,7 @@ mod tests {
         );
         assert!(
             reason.contains(&format!(
-                "git restore --source {parent} --staged --worktree -- 'peer.txt'; then commit"
+                "git restore --source {parent} --staged --worktree -- 'peer.txt' (this replaces your working-tree copy of those paths with the peer's); then commit"
             )),
             "{reason}"
         );
@@ -1217,11 +1230,117 @@ mod tests {
 
     #[test]
     fn the_warning_names_the_command_that_finishes_the_job() {
-        let text = finish_by_hand("abc", "locked", &["d/a.md".into(), "d/b.md".into()]);
+        let text = finish_by_hand("abc", "locked", &["d/a.md".into(), "my dir/it's.md".into()]);
         assert!(
-            text.contains("git update-index --add -- d/a.md d/b.md"),
+            text.contains("git update-index --add -- 'd/a.md' 'my dir/it'\\''s.md'"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_success_path_does_not_stage_an_entry_a_peer_deleted_before_the_sync() {
+        let t = repo(true);
+        let entry = new_entry(&t, "n.md");
+        let peer = std::cell::Cell::new(false);
+        // After our commit, before the lookup: a peer commit deletes the entry from the tip. Our
+        // commit is still found (its parent is the base) and the outcome is `Committed`.
+        let inject = |first: &str| {
+            if first == "log" && !peer.replace(true) {
+                t.g(&["add", &entry]);
+                t.g(&["rm", "-q", "--cached", &entry]);
+                t.g(&["commit", "-q", "-m", "peer deletes the entry"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
+        // No path was staged for a file that no commit holds.
+        assert_eq!(t.g(&["ls-files", "--", &entry]), "");
+    }
+
+    /// Our commit lands after a first peer commit (`first`) and a second one (`second`) lands on top
+    /// of it, so the undo is refused. Returns the reason of the stand.
+    fn not_undone_after(t: &T, first: &dyn Fn(), second: &dyn Fn()) -> String {
+        let entry = new_entry(t, "n.md");
+        let state = std::cell::Cell::new(0);
+        let inject = |step: &str| {
+            if step == "commit" && state.get() == 0 {
+                state.set(1);
+                first();
+            }
+            if step == "log" && state.get() == 1 {
+                state.set(2);
+                second();
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = t.commit_by(&git, &[&entry], &[]).unwrap();
+        let CommitOutcome::CommitStands { reason, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("NOT undone"), "{reason}");
+        reason
+    }
+
+    #[test]
+    fn the_repair_for_a_peer_that_only_deleted_paths_is_a_rm_and_no_restore() {
+        let t = repo(true);
+        let gone = format!("{DIR}/old.md");
+        t.write("peer2.txt", "peer2\n");
+        let reason = not_undone_after(
+            &t,
+            &|| {
+                t.g(&["rm", "-q", &gone]);
+                t.g(&["commit", "-q", "-m", "peer deletes"]);
+            },
+            &|| {
+                t.g(&["add", "peer2.txt"]);
+                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
+            },
+        );
+        assert!(
+            reason.contains("git rm -q --ignore-unmatch -- "),
+            "{reason}"
+        );
+        assert!(reason.ends_with("; then commit"), "{reason}");
+        assert!(
+            reason.contains(&format!("'{gone}' (the peer deleted them)")),
+            "{reason}"
+        );
+        assert!(!reason.contains("git restore"), "{reason}");
+    }
+
+    #[test]
+    fn a_diff_that_fails_is_unlistable_and_not_a_peer_that_changed_no_path() {
+        let t = repo(true);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let zeros = "0".repeat(40);
+        // `zeros` resolves to no commit, so `git diff` fails.
+        let text = not_undone(&t.git(), &zeros, &head, "abc", "why");
+        assert!(text.contains("could not be listed"), "{text}");
+        assert!(!text.contains("changed no path"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_peer_commit_is_named_and_not_called_unlistable() {
+        let t = repo(true);
+        let reason = not_undone_after(
+            &t,
+            &|| {
+                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty"]);
+            },
+            &|| {
+                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty two"]);
+            },
+        );
+        assert!(!reason.contains("could not be listed"), "{reason}");
+        assert!(reason.contains("changed no path"), "{reason}");
     }
 
     #[test]

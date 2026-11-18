@@ -1244,7 +1244,8 @@ async fn guard_worktree_write_hint_names_the_main_repo_not_an_arbitrary_worktree
 ///
 /// The assertion is on the `path="…"` ARGUMENT of the `activate` clause, not on the
 /// whole message, and that is load-bearing: the notice's first sentence names `root`
-/// ("Reads are resolving against …") and its list names every worktree, so
+/// ("Reads are resolving against …") and its list names the worktrees (the first few, when
+/// there are many), so
 /// "message contains root" is satisfied by the broken text and "message does not contain
 /// the worktree" is false on correct text. Only the argument discriminates.
 ///
@@ -1286,6 +1287,122 @@ async fn worktree_read_notice_activate_remedy_names_the_main_repo_not_a_worktree
         "activate must be aimed at the main repo, not a worktree the filesystem listed first; got: {notice}"
     );
 }
+/// The worktree list of the read notice is capped: three sorted paths, then the count of
+/// the rest. An unbounded list cost a many-worktree checkout kilobytes per unpinned call.
+#[tokio::test]
+async fn worktree_read_notice_names_three_sorted_worktrees_and_counts_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("main");
+    std::fs::create_dir_all(&root).unwrap();
+    // Seeded out of order, so only a sort (not creation order) yields the three smallest.
+    let mut wts: Vec<String> = ["w4", "w1", "w6", "w3", "w5", "w2"]
+        .iter()
+        .map(|n| seed_linked_worktree(&root, n).display().to_string())
+        .collect();
+    wts.sort();
+    let ctx = rooted_ctx(&root).await;
+    let notice = worktree_read_notice(&ctx, Some(&root))
+        .await
+        .expect("linked worktrees + no chosen project must produce the notice");
+
+    for shown in &wts[..3] {
+        assert!(
+            notice.contains(shown),
+            "{shown} must be named; got: {notice}"
+        );
+    }
+    for hidden in &wts[3..] {
+        assert!(
+            !notice.contains(hidden),
+            "{hidden} must be counted, not named; got: {notice}"
+        );
+    }
+    let expected = format!(
+        "[{}, {}, {} and 3 more; `git worktree list` names all]",
+        wts[0], wts[1], wts[2]
+    );
+    assert!(notice.contains(&expected), "got: {notice}");
+}
+
+#[tokio::test]
+async fn worktree_read_notice_with_three_or_fewer_worktrees_lists_all_without_a_count() {
+    for count in 1..=3usize {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("main");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut wts: Vec<String> = (0..count)
+            .map(|i| {
+                seed_linked_worktree(&root, &format!("w{i}"))
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        wts.sort();
+        let ctx = rooted_ctx(&root).await;
+        let notice = worktree_read_notice(&ctx, Some(&root)).await.unwrap();
+        assert!(
+            notice.contains(&format!("[{}]", wts.join(", "))),
+            "{count} worktrees must all be listed, in sorted order; got: {notice}"
+        );
+        assert!(
+            !notice.contains("more;"),
+            "no count for {count}; got: {notice}"
+        );
+    }
+}
+
+/// The peer-serve variant is a separate `format!`; it takes the same cap.
+#[tokio::test]
+async fn worktree_read_notice_cap_applies_to_the_peer_serve_variant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("main");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut wts: Vec<String> = (1..=6)
+        .map(|i| {
+            seed_linked_worktree(&root, &format!("w{i}"))
+                .display()
+                .to_string()
+        })
+        .collect();
+    wts.sort();
+    let ctx = rooted_ctx(&root).await;
+    let notice = super::types::PEER_SERVE_DISPATCH
+        .scope(true, worktree_read_notice(&ctx, Some(&root)))
+        .await
+        .unwrap();
+    assert!(
+        notice.contains("fixed workspace"),
+        "must be the peer-serve text; got: {notice}"
+    );
+    assert!(
+        notice.contains(&format!(
+            "[{}, {}, {} and 3 more; `git worktree list` names all]",
+            wts[0], wts[1], wts[2]
+        )),
+        "got: {notice}"
+    );
+    assert!(!notice.contains(&wts[5]), "got: {notice}");
+}
+
+#[test]
+fn worktree_list_for_notice_sorts_caps_and_counts() {
+    use std::path::PathBuf;
+    let p = |s: &str| PathBuf::from(s);
+    assert_eq!(super::types::worktree_list_for_notice(&[]), "");
+    assert_eq!(
+        super::types::worktree_list_for_notice(&[p("/b"), p("/a")]),
+        "/a, /b"
+    );
+    assert_eq!(
+        super::types::worktree_list_for_notice(&[p("/c"), p("/a"), p("/b")]),
+        "/a, /b, /c"
+    );
+    assert_eq!(
+        super::types::worktree_list_for_notice(&[p("/d"), p("/b"), p("/e"), p("/a"), p("/c")]),
+        "/a, /b, /c and 2 more; `git worktree list` names all"
+    );
+}
+
 /// `activate_main_repo_call` and `activate_call` write the directory as a JSON string literal, so
 /// the call a worktree notice prescribes reads back to the directory it names. Fed a `&str` that is
 /// not a real directory, so it runs on every platform.
