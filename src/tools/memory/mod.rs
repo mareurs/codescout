@@ -139,7 +139,7 @@ fn require_topic_param(input: &Value) -> anyhow::Result<&str> {
 }
 
 /// Rank `available` topics by shared kebab/slash/underscore token overlap with
-/// `query`, returning up to 3 (best first, alpha-tie-broken). Topic names are
+/// `query`, returning up to 5 (best first, alpha-tie-broken). Topic names are
 /// structured (`iel-solver-debug`, `research/agent-memory`), so token overlap
 /// surfaces siblings of a misremembered name far better than raw edit distance.
 fn closest_topics(query: &str, available: &[String]) -> Vec<String> {
@@ -158,7 +158,7 @@ fn closest_topics(query: &str, available: &[String]) -> Vec<String> {
         .filter(|(shared, _)| *shared > 0)
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-    scored.into_iter().take(3).map(|(_, t)| t.clone()).collect()
+    scored.into_iter().take(5).map(|(_, t)| t.clone()).collect()
 }
 
 /// The refusal a would-be destructive `memory(write)` gets.
@@ -198,29 +198,49 @@ fn shrink_guard_error(topic: &str, r: &crate::memory::ShrinkReport) -> Recoverab
 
 /// Build the "topic not found" error for memory reads. Rather than a bare
 /// warning telling the caller to go run `list`, the response embeds a *preview*
-/// of the store — the full `available_topics` list plus best-effort
-/// `did_you_mean` suggestions — so the caller self-corrects in one round-trip.
+/// of the store — up to five `did_you_mean` suggestions, plus the full
+/// `available_topics` list when the store is small — so the caller self-corrects
+/// in one round-trip. A large store reports only `available_count`.
 /// Stays a `RecoverableError` (`ok:false`) so genuine misconfiguration (wrong
 /// `project_id`, empty store) still surfaces rather than reading as success.
 fn topic_not_found_error(topic: &str, available: Vec<String>) -> RecoverableError {
+    /// A store this small is listed in full: the list is shorter than the advice.
+    const LIST_IN_FULL_UP_TO: usize = 10;
     let suggestions = closest_topics(topic, &available);
     let hint = if available.is_empty() {
         "no memory topics exist yet — create one with \
          memory(action='write', topic=…, content=…)"
             .to_string()
+    } else if available.len() <= LIST_IN_FULL_UP_TO {
+        if suggestions.is_empty() {
+            format!(
+                "{} topic(s) available — see `available_topics` in this response",
+                available.len()
+            )
+        } else {
+            format!(
+                "did you mean: {}? Full list in `available_topics`",
+                suggestions.join(", ")
+            )
+        }
     } else if suggestions.is_empty() {
         format!(
-            "{} topic(s) available — see `available_topics` in this response",
+            "{} topic(s) exist and none is near that name — list them with memory(action=\"list\")",
             available.len()
         )
     } else {
         format!(
-            "did you mean: {}? Full list in `available_topics`",
-            suggestions.join(", ")
+            "did you mean: {}? {} topic(s) exist; list them with memory(action=\"list\")",
+            suggestions.join(", "),
+            available.len()
         )
     };
+    let count = available.len();
     let mut err = RecoverableError::with_hint(format!("topic '{topic}' not found"), hint)
-        .with_extra("available_topics", json!(available));
+        .with_extra("available_count", json!(count));
+    if count <= LIST_IN_FULL_UP_TO {
+        err = err.with_extra("available_topics", json!(available));
+    }
     if !suggestions.is_empty() {
         err = err.with_extra("did_you_mean", json!(suggestions));
     }
