@@ -68,6 +68,8 @@ None needed for correctness. A reader of the audit log can tell a CLI write by i
 
 Run the reproduction first. If the verb is not NULL, close this as not a bug and say what set it.
 
+2026-11-18, observed: the generic door (`codescout call doc`, used by `codescout py`) goes through `Artifact::call` and stamps the verb. Two `doc.create` calls from a `codescout py` script left two `catalog_audit` rows with `verb = doc.create` (isolated catalog, release build of `feat/script-runner-20261117`). The door is not affected. The `codescout doc <verb>` commands are still unchecked; the reproduction above has not been run.
+
 ## References
 
 - `docs/superpowers/specs/2026-11-17-python-script-runner-design.md` (§ 5, and the builder check that raised this).
