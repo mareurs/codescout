@@ -362,6 +362,7 @@ tokio::task_local! {
 /// The notice repeats on every unpinned call (and `run_command` carries it in two
 /// channels), so an unbounded list costs a checkout with many worktrees kilobytes per
 /// result.
+// cap-class: NOT_A_CAP — the notice states `and N more; `git worktree list` names all`, so elided worktrees are announced and never presented as complete; it is advice about the checkout, not a tool result payload
 const NOTICE_WORKTREE_CAP: usize = 3;
 
 /// The worktree list a read notice embeds between its brackets: paths sorted as
@@ -495,8 +496,9 @@ pub(super) async fn worktree_read_notice(
     // `list_git_worktrees` pushes in `read_dir` order with no sort, so `list[0]`
     // prescribed a path the FILESYSTEM chose — in a repo with a permanent
     // mutation-probe pool that is a detached-HEAD probe slot, and activating it makes
-    // that tree the session's home project. The full list is already in the message
-    // for a caller who genuinely wants one of them. Same repair as
+    // that tree the session's home project. The message names at most
+    // `NOTICE_WORKTREE_CAP` worktrees, then points at `git worktree list`, for a
+    // caller who genuinely wants one of them. Same repair as
     // `guard_worktree_write` (fc6f5bb7); this was the second site of the defect.
     // docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
     Some(format!(

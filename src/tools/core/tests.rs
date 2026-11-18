@@ -1244,7 +1244,8 @@ async fn guard_worktree_write_hint_names_the_main_repo_not_an_arbitrary_worktree
 ///
 /// The assertion is on the `path="…"` ARGUMENT of the `activate` clause, not on the
 /// whole message, and that is load-bearing: the notice's first sentence names `root`
-/// ("Reads are resolving against …") and its list names every worktree, so
+/// ("Reads are resolving against …") and its list names the worktrees (the first few, when
+/// there are many), so
 /// "message contains root" is satisfied by the broken text and "message does not contain
 /// the worktree" is false on correct text. Only the argument discriminates.
 ///
