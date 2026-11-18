@@ -6,7 +6,7 @@ The harness is everything under `.codescout/` that makes a session in this repos
 
 Committed:
 
-- `memories/`: the codescout memories of this repository. `projects/`: the memories of the example projects.
+- `memories/`: the codescout memories of this repository. `projects/`: the memories of the other projects of this workspace (the example projects and the crates).
 - `scripts/`: the verbs, `scripts/<key>/<verb>.py` for the box `<key>`, `scripts/<verb>.py` for the root.
 - `py/requirements.txt`: the manifest of the Python environment. It is committed when it exists; this repository has none today.
 - `key-space.toml`, `librarian.toml`, `repo.toml`, `requirements.toml`: the configuration.
@@ -24,8 +24,8 @@ Regenerable, and not committed: the databases (`*.db`), the logs and the locks, 
 
 ## Commit, check
 
-- A collection readme with `commit: new-entries` makes `codescout box <key> <verb>` commit the entries a verb created. `git config codescout.boxCommit false` vetoes it in a checkout.
-- `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. `check` is not a verb. Exit 0 means nothing found, 1 findings, 2 not shown or not done.
+- A collection readme with `commit: new-entries` makes `codescout box <key> <verb>` commit the entries a verb created. `git config codescout.boxCommit false` vetoes it in a checkout. The command exits 1 when the commit step failed (a hook refused, or the commit could not be identified); otherwise the verb's own code passes through.
+- `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. `check` is not a verb. Exit 0 means nothing found, 1 findings, 2 not shown or not done; a non-zero code of `check.py` passes through, so a `check.py` that exits 1 or 2 looks like findings or a refusal.
 
 ## Safety
 
