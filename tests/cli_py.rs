@@ -806,12 +806,6 @@ fn a_terminal_ctrl_c_reaches_the_script_once() {
 // command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
 // kernel to the session leader alone. The runner must send it on, or the script runs on after the
 // terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
-// terminal is the pty; closing the master hangs that terminal up.
-// mutation: never forward a kernel-sent signal, whether or not the runner leads its session.
-// W2-1 (re-review 2 I-1): when the runner leads its session (`sh -c` and `bash -c` exec one
-// command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
-// kernel to the session leader alone. The runner must send it on, or the script runs on after the
-// terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
 // terminal is the pty; closing the master hangs that terminal up. The second trial has the
 // runner's stderr on that terminal too, as under `ssh -t`: the stopped line then cannot be
 // written, and the runner must still exit 129, not panic.
