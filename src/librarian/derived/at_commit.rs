@@ -1,0 +1,875 @@
+//! Documents as a commit holds them, read from git.
+//!
+//! `state_at` and `workspace_state_at` answer about a past commit from the blob git holds at that
+//! commit, parsed by the `parse_document` the derived index uses: no catalog event is replayed and
+//! the working tree is never read, so a repository with no working tree (a bare clone) answers
+//! too. The file selection is [`scan_commit`]'s and nothing here writes a second one.
+
+use super::build::{key_space_from_commit, parse_document, ParsedDocument};
+use super::scan::{entry_at, scan_commit, EntryAt};
+use crate::librarian::classify::CompiledRule;
+use crate::librarian::tools::LibrarianRecoverableError;
+
+/// The commit a past state is read at, and its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cutoff {
+    pub commit: git2::Oid,
+    /// The committer time of the commit, in milliseconds since the epoch.
+    pub time_ms: i64,
+}
+
+/// How a caller names the cutoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutoffSpec<'a> {
+    /// A hash prefix.
+    Commit(&'a str),
+    /// A time, in milliseconds since the epoch.
+    TimestampMs(i64),
+}
+
+/// What a path holds at a commit.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AtCommit {
+    Document(Box<ParsedDocument>),
+    /// The commit has no entry at the path.
+    Absent,
+    /// An entry that is not a document, and why.
+    NotADocument(&'static str),
+}
+
+/// The commit a past state is read at (E4b2-R7): a hash prefix of at least four hexadecimal
+/// characters that names one commit reachable from `HEAD`, or the newest first-parent commit of
+/// `HEAD` at or before a time. Every refusal is a recoverable one that names no path.
+pub fn resolve_cutoff(repo: &git2::Repository, spec: CutoffSpec<'_>) -> anyhow::Result<Cutoff> {
+    let head = head_commit(repo)?;
+    match spec {
+        CutoffSpec::Commit(prefix) => cutoff_by_prefix(repo, &head, prefix),
+        CutoffSpec::TimestampMs(ms) => cutoff_by_time(head, ms),
+    }
+}
+
+/// The fewest characters of a commit hash that a `commit` spec may give.
+const MIN_PREFIX: usize = 4;
+/// The characters of a candidate commit id a refusal names.
+const SHORT_ID: usize = 7;
+
+const BAD_COMMIT_SPEC: &str = "a commit is a hash prefix of at least 4 hexadecimal characters \
+    (a branch, a tag and a name such as HEAD~2 are not accepted); pass a hash prefix, or \
+    `timestamp` to read the state at a time instead";
+
+/// A recoverable refusal for a git failure: git2's class and code, never its message (which can
+/// name a path outside the checkout).
+fn git_refusal(what: &str, e: &git2::Error) -> anyhow::Error {
+    LibrarianRecoverableError::new(format!(
+        "git cannot {what} (git2 error class {:?}, code {:?}); repair the repository, then retry",
+        e.class(),
+        e.code()
+    ))
+}
+
+fn head_commit(repo: &git2::Repository) -> anyhow::Result<git2::Commit<'_>> {
+    match repo.head() {
+        Ok(head) => head
+            .peel_to_commit()
+            .map_err(|e| git_refusal("read the commit of HEAD", &e)),
+        Err(e)
+            if matches!(
+                e.code(),
+                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
+            ) =>
+        {
+            Err(LibrarianRecoverableError::new(
+                "this checkout has no commit yet, so there is no past state to read",
+            ))
+        }
+        Err(e) => Err(git_refusal("read HEAD", &e)),
+    }
+}
+
+/// Whether the hex digits `nibbles` (each 0..16) start the id `oid`.
+fn oid_starts_with(oid: &git2::Oid, nibbles: &[u8]) -> bool {
+    let bytes = oid.as_bytes();
+    nibbles.iter().enumerate().all(|(i, nibble)| {
+        let byte = bytes[i / 2];
+        let have = if i % 2 == 0 { byte >> 4 } else { byte & 0x0f };
+        have == *nibble
+    })
+}
+
+fn cutoff_of_commit(repo: &git2::Repository, id: git2::Oid) -> anyhow::Result<Cutoff> {
+    let commit = repo
+        .find_commit(id)
+        .map_err(|e| git_refusal("read the commit", &e))?;
+    Ok(Cutoff {
+        commit: id,
+        time_ms: commit.time().seconds() * 1000,
+    })
+}
+
+fn cutoff_by_prefix(
+    repo: &git2::Repository,
+    head: &git2::Commit,
+    spec: &str,
+) -> anyhow::Result<Cutoff> {
+    let prefix = spec.to_ascii_lowercase();
+    // A full hash is 40 characters. Only a valid prefix is ever echoed back.
+    if !(MIN_PREFIX..=40).contains(&prefix.len()) || !prefix.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(LibrarianRecoverableError::new(BAD_COMMIT_SPEC));
+    }
+    let nibbles: Vec<u8> = prefix
+        .bytes()
+        .filter_map(|b| (b as char).to_digit(16).map(|d| d as u8))
+        .collect();
+    // `revparse_single` names no candidate of an ambiguous prefix and takes ref names: the object
+    // database is enumerated instead. Objects that are no commit do not count.
+    let odb = repo
+        .odb()
+        .map_err(|e| git_refusal("open the object database", &e))?;
+    let mut found: Vec<git2::Oid> = Vec::new();
+    odb.foreach(|oid| {
+        if oid_starts_with(oid, &nibbles)
+            && matches!(odb.read_header(*oid), Ok((_, git2::ObjectType::Commit)))
+        {
+            found.push(*oid);
+        }
+        true
+    })
+    .map_err(|e| git_refusal("list the commits", &e))?;
+    // A commit held loose and packed (or by an alternate) is listed once per place.
+    found.sort();
+    found.dedup();
+    match found.as_slice() {
+        [] => Err(LibrarianRecoverableError::new(format!(
+            "no commit starts with {prefix}; pass the hash prefix of a commit in the history of \
+             HEAD, or `timestamp` to read the state at a time instead"
+        ))),
+        [id] => {
+            let reachable = *id == head.id()
+                || repo
+                    .graph_descendant_of(head.id(), *id)
+                    .map_err(|e| git_refusal("walk the history of HEAD", &e))?;
+            if !reachable {
+                return Err(LibrarianRecoverableError::new(format!(
+                    "commit {} is not reachable from HEAD; pass a commit in the history of HEAD, \
+                     or `timestamp` to read the state at a time instead",
+                    &id.to_string()[..SHORT_ID]
+                )));
+            }
+            cutoff_of_commit(repo, *id)
+        }
+        [first, second, ..] => Err(LibrarianRecoverableError::new(format!(
+            "{prefix} starts more than one commit (for example {} and {}); pass more characters \
+             of the hash",
+            &first.to_string()[..SHORT_ID],
+            &second.to_string()[..SHORT_ID]
+        ))),
+    }
+}
+
+fn cutoff_by_time(head: git2::Commit, ms: i64) -> anyhow::Result<Cutoff> {
+    let mut current = head;
+    loop {
+        let time_ms = current.time().seconds() * 1000;
+        if time_ms <= ms {
+            return Ok(Cutoff {
+                commit: current.id(),
+                time_ms,
+            });
+        }
+        // The first parent is the chain a merge sits on; a shallow boundary has no parent here.
+        if current.parent_count() == 0 {
+            return Err(LibrarianRecoverableError::new(format!(
+                "no commit in the first-parent history of HEAD is at or before that time; the \
+                 oldest is at {time_ms} ms since the epoch"
+            )));
+        }
+        current = current
+            .parent(0)
+            .map_err(|e| git_refusal("walk the history of HEAD", &e))?;
+    }
+}
+
+/// The commit of `cutoff`, or a refusal when git cannot read it.
+fn cutoff_commit<'r>(
+    repo: &'r git2::Repository,
+    cutoff: &Cutoff,
+) -> anyhow::Result<git2::Commit<'r>> {
+    repo.find_commit(cutoff.commit)
+        .map_err(|e| git_refusal("read the commit of the cutoff", &e))
+}
+
+/// What `rel_path` holds at the cutoff commit, selected as [`scan_commit`] selects: only a path
+/// ending in `.md` (the extension compared case-sensitively, so `NOTES.MD` is absent) can be a
+/// document, and the cutoff commit's own key space excludes what it excludes, bytes undecoded.
+/// A path with an empty component is no tree path and is absent.
+///
+/// One departure, for the caller that must say why a path it was asked about is no document: a
+/// directory or a submodule at a `.md` path is `NotADocument`, where the scan lists nothing.
+pub fn document_at(
+    repo: &git2::Repository,
+    cutoff: &Cutoff,
+    rel_path: &str,
+    rules: &[CompiledRule],
+) -> anyhow::Result<AtCommit> {
+    if !rel_path.ends_with(".md") || rel_path.split('/').any(str::is_empty) {
+        return Ok(AtCommit::Absent);
+    }
+    let commit = cutoff_commit(repo, cutoff)?;
+    let space = key_space_from_commit(repo, &commit)?;
+    Ok(match entry_at(repo, &commit, rel_path)? {
+        EntryAt::Absent => AtCommit::Absent,
+        EntryAt::NotBlob => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
+        // The scan checks the key space before it looks at the entry's mode or bytes.
+        _ if space.is_outside(rel_path) => AtCommit::NotADocument(OUTSIDE_KEY_SPACE),
+        EntryAt::Symlink => AtCommit::NotADocument(NOT_A_REGULAR_FILE),
+        EntryAt::NotUtf8 => AtCommit::NotADocument(NOT_UTF8),
+        EntryAt::Text(text) => AtCommit::Document(Box::new(parse_document(rel_path, &text, rules))),
+    })
+}
+
+const NOT_A_REGULAR_FILE: &str = "not a regular file";
+const NOT_UTF8: &str = "not UTF-8";
+const OUTSIDE_KEY_SPACE: &str = "outside the key space";
+
+/// Every document of the cutoff commit's tree whose path starts with `under` (a plain string
+/// prefix of the repo-relative path: a directory is written with its trailing `/`; `None` is
+/// all), sorted by path, each parsed with `rules`. The files are [`scan_commit`]'s, with the
+/// cutoff commit's key space: a file with no text (not UTF-8, a symlink, outside the key space)
+/// is not a document and is left out.
+pub fn documents_at(
+    repo: &git2::Repository,
+    cutoff: &Cutoff,
+    rules: &[CompiledRule],
+    under: Option<&str>,
+) -> anyhow::Result<Vec<(String, ParsedDocument)>> {
+    let commit = cutoff_commit(repo, cutoff)?;
+    let space = key_space_from_commit(repo, &commit)?;
+    Ok(scan_commit(repo, &commit, &space)?
+        .into_iter()
+        .filter(|file| under.is_none_or(|prefix| file.rel_path.starts_with(prefix)))
+        .filter_map(|file| {
+            let doc = parse_document(&file.rel_path, file.text.as_ref().ok()?, rules);
+            Some((file.rel_path, doc))
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::derived::build::{build_full, rules_from_commit, BuildInput};
+    use crate::librarian::derived::query;
+    use crate::librarian::derived::scan::{open_commit, scan_commit, Skip};
+    use crate::librarian::derived::testkit::{
+        commit_files, commit_files_at, committed_checkout, git, linked_worktree, repo_with,
+        repo_with_raw_tree, FILE, LINK,
+    };
+    use crate::librarian::identity::key::key_of;
+    use crate::librarian::identity::key_space::KeySpace;
+    use crate::librarian::tools::LibrarianRecoverableError;
+
+    /// The author time of `testkit::fixed_sig`: the first commit of a fixture.
+    const T0: i64 = 1_700_000_000;
+
+    fn sig_at(seconds: i64) -> git2::Signature<'static> {
+        git2::Signature::new("Test", "test@example.invalid", &git2::Time::new(seconds, 0)).unwrap()
+    }
+
+    /// Move the branch `HEAD` names to `oid`.
+    fn move_head(repo: &git2::Repository, oid: git2::Oid) {
+        let branch = repo
+            .find_reference("HEAD")
+            .unwrap()
+            .symbolic_target()
+            .unwrap()
+            .to_owned();
+        repo.reference(&branch, oid, true, "fixture").unwrap();
+    }
+
+    fn head_id(repo: &git2::Repository) -> git2::Oid {
+        repo.head().unwrap().peel_to_commit().unwrap().id()
+    }
+
+    /// The commit `oid` as a cutoff, with no time (the document reads do not use it).
+    fn cutoff_of(oid: git2::Oid) -> Cutoff {
+        Cutoff {
+            commit: oid,
+            time_ms: 0,
+        }
+    }
+
+    fn rules_of(repo: &git2::Repository, oid: git2::Oid) -> Vec<CompiledRule> {
+        rules_from_commit(repo, &repo.find_commit(oid).unwrap()).unwrap()
+    }
+
+    /// The refusal text of `err`, which must be a recoverable one.
+    fn refusal(err: anyhow::Error) -> String {
+        assert!(
+            err.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "not a recoverable refusal: {err:#}"
+        );
+        format!("{err:#}")
+    }
+
+    /// Three commits on `HEAD`, at `T0`, `T0 + 100` and `T0 + 200` seconds.
+    fn straight_history(dir: &std::path::Path) -> (git2::Repository, [git2::Oid; 3]) {
+        let repo = repo_with(dir, &[("a.md", FILE, b"# One\n")]);
+        let c1 = head_id(&repo);
+        let c2 = {
+            let first = repo.find_commit(c1).unwrap();
+            commit_files_at(
+                &repo,
+                &[("a.md", b"# Two\n")],
+                &[&first],
+                "two",
+                &sig_at(T0 + 100),
+                &sig_at(T0 + 100),
+            )
+        };
+        let c3 = {
+            let second = repo.find_commit(c2).unwrap();
+            commit_files_at(
+                &repo,
+                &[("a.md", b"# Three\n")],
+                &[&second],
+                "three",
+                &sig_at(T0 + 200),
+                &sig_at(T0 + 200),
+            )
+        };
+        move_head(&repo, c3);
+        (repo, [c1, c2, c3])
+    }
+
+    fn at_time(repo: &git2::Repository, ms: i64) -> Cutoff {
+        resolve_cutoff(repo, CutoffSpec::TimestampMs(ms)).unwrap()
+    }
+
+    // mutation: compare the prefix against the whole hash string, or name more or fewer than two
+    // candidates, or a full id, or let a path into the text.
+    #[test]
+    fn a_prefix_matching_two_commits_is_refused_naming_two_short_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(dir.path(), &[("a.md", FILE, b"# A\n")]);
+        let mut seen = std::collections::HashMap::new();
+        seen.insert(head_id(&repo).to_string()[..4].to_string(), head_id(&repo));
+        // Root commits that share no history with HEAD: the first two with one four-character
+        // prefix. The ids depend on the content alone, so the pair is the same on every run.
+        let (a, b) = (0..)
+            .find_map(|i| {
+                let text = format!("# {i}\n");
+                let oid = commit_files(&repo, &[("a.md", text.as_bytes())], &[], &format!("m{i}"));
+                seen.insert(oid.to_string()[..4].to_string(), oid)
+                    .map(|earlier| (earlier, oid))
+            })
+            .unwrap();
+        let prefix = a.to_string()[..4].to_string();
+        let msg = refusal(resolve_cutoff(&repo, CutoffSpec::Commit(&prefix)).unwrap_err());
+        for id in [a, b] {
+            assert!(msg.contains(&id.to_string()[..7]), "{msg}");
+            assert!(!msg.contains(&id.to_string()[..8]), "short ids only: {msg}");
+        }
+        assert!(!msg.contains(dir.path().to_str().unwrap()), "{msg}");
+    }
+
+    // mutation: accept fewer than four characters, a ref name, a tag, `HEAD~2`, or a non-hex
+    // string; refuse a hash prefix that names HEAD itself.
+    #[test]
+    fn a_prefix_under_four_characters_and_a_ref_name_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c1, _, c3]) = straight_history(dir.path());
+        repo.tag_lightweight("v1", &repo.find_object(c1, None).unwrap(), false)
+            .unwrap();
+        let too_long = format!("{c3}0");
+        for spec in [
+            &c3.to_string()[..3],
+            &c3.to_string()[..1],
+            "",
+            "main",
+            "master",
+            "HEAD",
+            "HEAD~2",
+            "v1",
+            "refs/heads/master",
+            "zzzzzz",
+            too_long.as_str(),
+        ] {
+            let msg = refusal(resolve_cutoff(&repo, CutoffSpec::Commit(spec)).unwrap_err());
+            assert!(msg.contains("4 hexadecimal"), "{spec:?}: {msg}");
+            assert!(msg.contains("timestamp"), "{spec:?}: {msg}");
+        }
+        // The same hash, long enough, resolves; HEAD is reachable from itself.
+        let head = resolve_cutoff(&repo, CutoffSpec::Commit(&c3.to_string()[..4])).unwrap();
+        assert_eq!(head.commit, c3);
+        let full = resolve_cutoff(&repo, CutoffSpec::Commit(&c3.to_string())).unwrap();
+        assert_eq!(full.commit, c3);
+        let upper = c1.to_string()[..10].to_uppercase();
+        let first = resolve_cutoff(&repo, CutoffSpec::Commit(&upper)).unwrap();
+        assert_eq!((first.commit, first.time_ms), (c1, T0 * 1000));
+    }
+
+    // mutation: skip the reachability check, or check it against the first-parent chain only, or
+    // leave `timestamp` out of the text.
+    #[test]
+    fn a_commit_not_reachable_from_head_is_refused_and_names_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c1, ..]) = straight_history(dir.path());
+        let first = repo.find_commit(c1).unwrap();
+        // A side commit reachable from a merge's second parent only, and a root commit that
+        // reaches nothing.
+        let side = commit_files(&repo, &[("s.md", b"# S\n")], &[&first], "side");
+        let side_commit = repo.find_commit(side).unwrap();
+        let head = repo.find_commit(head_id(&repo)).unwrap();
+        let merge = commit_files(
+            &repo,
+            &[("a.md", b"# M\n")],
+            &[&head, &side_commit],
+            "merge",
+        );
+        let lost = commit_files(&repo, &[("l.md", b"# L\n")], &[], "lost");
+        move_head(&repo, merge);
+
+        let by_side = resolve_cutoff(&repo, CutoffSpec::Commit(&side.to_string()[..12])).unwrap();
+        assert_eq!(by_side.commit, side, "a second parent's side is reachable");
+
+        let msg = refusal(
+            resolve_cutoff(&repo, CutoffSpec::Commit(&lost.to_string()[..12])).unwrap_err(),
+        );
+        assert!(msg.contains("not reachable from HEAD"), "{msg}");
+        assert!(msg.contains("timestamp"), "{msg}");
+        assert!(!msg.contains(dir.path().to_str().unwrap()), "{msg}");
+
+        let msg = refusal(resolve_cutoff(&repo, CutoffSpec::Commit("ffffffffffff")).unwrap_err());
+        assert!(msg.contains("no commit"), "{msg}");
+        assert!(msg.contains("timestamp"), "{msg}");
+    }
+
+    // mutation: walk every parent instead of the first, compare the author time, use `<` for
+    // `<=`, or return the oldest instead of the newest qualifying commit.
+    #[test]
+    fn a_timestamp_picks_the_newest_first_parent_commit_at_or_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c1, c2, c3]) = straight_history(dir.path());
+        let pick = |ms: i64| at_time(&repo, ms);
+        assert_eq!(pick((T0 + 100) * 1000).commit, c2, "equal is at or before");
+        assert_eq!(pick((T0 + 100) * 1000 - 1).commit, c1);
+        assert_eq!(pick((T0 + 150) * 1000).commit, c2);
+        assert_eq!(pick(T0 * 1000).commit, c1);
+        assert_eq!(
+            pick((T0 + 200) * 1000),
+            Cutoff {
+                commit: c3,
+                time_ms: (T0 + 200) * 1000
+            }
+        );
+
+        // c1 <- c2 (committed at +100, authored at +500) <- m (+300, parents c2 and s);
+        // s (+150) is on m's second parent only.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(dir.path(), &[("a.md", FILE, b"# One\n")]);
+        let c1 = head_id(&repo);
+        let first = repo.find_commit(c1).unwrap();
+        let c2 = commit_files_at(
+            &repo,
+            &[("a.md", b"# Two\n")],
+            &[&first],
+            "two",
+            &sig_at(T0 + 500),
+            &sig_at(T0 + 100),
+        );
+        let s = commit_files_at(
+            &repo,
+            &[("s.md", b"# S\n")],
+            &[&first],
+            "side",
+            &sig_at(T0 + 150),
+            &sig_at(T0 + 150),
+        );
+        let (c2c, sc) = (repo.find_commit(c2).unwrap(), repo.find_commit(s).unwrap());
+        let m = commit_files_at(
+            &repo,
+            &[("a.md", b"# M\n")],
+            &[&c2c, &sc],
+            "merge",
+            &sig_at(T0 + 300),
+            &sig_at(T0 + 300),
+        );
+        move_head(&repo, m);
+        let found = at_time(&repo, (T0 + 200) * 1000);
+        assert_eq!(
+            found.commit, c2,
+            "the side commit is not on the first-parent chain"
+        );
+        assert_eq!(
+            found.time_ms,
+            (T0 + 100) * 1000,
+            "the committer time, not the author's"
+        );
+        assert_eq!(at_time(&repo, (T0 + 300) * 1000).commit, m);
+        assert_eq!(at_time(&repo, (T0 + 99) * 1000).commit, c1);
+    }
+
+    // mutation: refuse a time after HEAD, or answer with the oldest commit.
+    #[test]
+    fn a_timestamp_in_the_future_is_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [.., c3]) = straight_history(dir.path());
+        for ms in [(T0 + 201) * 1000, i64::MAX] {
+            let found = at_time(&repo, ms);
+            assert_eq!((found.commit, found.time_ms), (c3, (T0 + 200) * 1000));
+        }
+    }
+
+    // mutation: answer with the oldest commit, or leave its time out of the text.
+    #[test]
+    fn a_timestamp_before_the_first_commit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = straight_history(dir.path());
+        for ms in [T0 * 1000 - 1, 0, i64::MIN] {
+            let msg = refusal(resolve_cutoff(&repo, CutoffSpec::TimestampMs(ms)).unwrap_err());
+            assert!(msg.contains(&(T0 * 1000).to_string()), "{msg}");
+            assert!(!msg.contains(dir.path().to_str().unwrap()), "{msg}");
+        }
+        // An unborn HEAD is a refusal too, for both specs.
+        let empty = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(empty.path()).unwrap();
+        refusal(resolve_cutoff(&repo, CutoffSpec::TimestampMs(0)).unwrap_err());
+        refusal(resolve_cutoff(&repo, CutoffSpec::Commit("abcdef")).unwrap_err());
+    }
+
+    // mutation: read the working tree, or HEAD's blob, instead of the cutoff commit's.
+    #[test]
+    fn document_at_reads_the_blob_of_that_commit_not_the_working_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("checkout");
+        committed_checkout(&root, &[("docs/a.md", "# First\n")]);
+        let first = git(&root, &["rev-parse", "HEAD"]).trim().to_string();
+        std::fs::write(root.join("docs/a.md"), "# Second\n").unwrap();
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-am",
+                "second",
+            ],
+        );
+        std::fs::write(root.join("docs/a.md"), "# Third, not committed\n").unwrap();
+        let repo = git2::Repository::open(&root).unwrap();
+        let title_at = |cutoff: &Cutoff| match document_at(
+            &repo,
+            cutoff,
+            "docs/a.md",
+            &rules_of(&repo, cutoff.commit),
+        )
+        .unwrap()
+        {
+            AtCommit::Document(d) => d.metadata.title,
+            other => panic!("not a document: {other:?}"),
+        };
+        let past = resolve_cutoff(&repo, CutoffSpec::Commit(&first[..12])).unwrap();
+        assert_eq!(past.commit.to_string(), first);
+        assert_eq!(title_at(&past).as_deref(), Some("First"));
+        let head = at_time(&repo, i64::MAX);
+        assert_eq!(title_at(&head).as_deref(), Some("Second"));
+    }
+
+    // mutation: list a link, a submodule or a directory as a document, or as absent; give them
+    // another reason.
+    #[test]
+    fn document_at_reports_a_symlink_a_submodule_and_a_directory_as_not_a_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_raw_tree(dir.path(), |repo, root| {
+            let blob = repo.blob(b"# Text\n").unwrap();
+            let link = repo.blob(b"ok.md").unwrap();
+            let mut sub = repo.treebuilder(None).unwrap();
+            sub.insert("x.md", blob, FILE as i32).unwrap();
+            let sub_id = sub.write().unwrap();
+            root.insert("ok.md", blob, FILE as i32).unwrap();
+            root.insert("link.md", link, LINK as i32).unwrap();
+            root.insert("dir.md", sub_id, 0o040000).unwrap();
+            // A submodule is a commit entry whose object is not in this repository.
+            let gitlink = git2::Oid::from_bytes(&[7; 20]).unwrap();
+            root.insert("sub.md", gitlink, 0o160000).unwrap();
+        });
+        let head = head_id(&repo);
+        let rules = rules_of(&repo, head);
+        let at = |p: &str| document_at(&repo, &cutoff_of(head), p, &rules).unwrap();
+        assert!(matches!(at("ok.md"), AtCommit::Document(_)));
+        for p in ["link.md", "dir.md", "sub.md"] {
+            assert_eq!(at(p), AtCommit::NotADocument("not a regular file"), "{p}");
+        }
+    }
+
+    // mutation: decode with replacement characters, or call the file absent.
+    #[test]
+    fn document_at_reports_non_utf8_as_not_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(dir.path(), &[("bad.md", FILE, &[0x66, 0xff, 0xfe, 0x6f])]);
+        let head = head_id(&repo);
+        let got = document_at(&repo, &cutoff_of(head), "bad.md", &rules_of(&repo, head)).unwrap();
+        assert_eq!(got, AtCommit::NotADocument("not UTF-8"));
+    }
+
+    // mutation: ignore the cutoff commit's key space, or read it from HEAD, or decode before
+    // checking it (an excluded non-UTF-8 file is outside the key space, as `scan_commit` says).
+    #[test]
+    fn document_at_reports_a_file_outside_the_key_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                (
+                    ".codescout/key-space.toml",
+                    FILE,
+                    b"exclude = [\"contrib\"]\n",
+                ),
+                ("contrib/a.md", FILE, b"# Outside\n"),
+                ("contrib/bad.md", FILE, &[0xff, 0xfe]),
+                ("docs/a.md", FILE, b"# Inside\n"),
+            ],
+        );
+        let first = head_id(&repo);
+        // A later commit drops the exclusion: the cutoff commit's key space decides.
+        let later = {
+            let parent = repo.find_commit(first).unwrap();
+            commit_files(
+                &repo,
+                &[
+                    ("contrib/a.md", b"# Outside\n"),
+                    ("docs/a.md", b"# Inside\n"),
+                ],
+                &[&parent],
+                "drop the key space",
+            )
+        };
+        move_head(&repo, later);
+        let rules = rules_of(&repo, first);
+        let at = |c: git2::Oid, p: &str| document_at(&repo, &cutoff_of(c), p, &rules).unwrap();
+        for p in ["contrib/a.md", "contrib/bad.md"] {
+            assert_eq!(
+                at(first, p),
+                AtCommit::NotADocument("outside the key space")
+            );
+        }
+        assert!(matches!(at(first, "docs/a.md"), AtCommit::Document(_)));
+        assert!(matches!(at(later, "contrib/a.md"), AtCommit::Document(_)));
+    }
+
+    // mutation: any path that is not a listed `.md` blob answers other than `Absent`; a path with
+    // an empty component, an uppercase extension or a file in the middle is found.
+    #[test]
+    fn a_path_absent_at_the_commit_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("docs/a.md", FILE, b"# A\n"),
+                ("UP.MD", FILE, b"# Up\n"),
+                ("notes.txt", FILE, b"text"),
+            ],
+        );
+        let head = head_id(&repo);
+        let rules = rules_of(&repo, head);
+        for p in [
+            "",
+            "nothing.md",
+            "docs/nothing.md",
+            "docs/a.md/x.md",
+            "docs//a.md",
+            "./docs/a.md",
+            "UP.MD",
+            "notes.txt",
+            "docs",
+        ] {
+            let got = document_at(&repo, &cutoff_of(head), p, &rules).unwrap();
+            assert_eq!(got, AtCommit::Absent, "{p:?}");
+        }
+    }
+
+    // mutation: classify a listed file other than as `scan_commit` does; list a file `scan_commit`
+    // does not.
+    #[test]
+    fn document_at_agrees_with_scan_commit_on_every_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                (
+                    ".codescout/key-space.toml",
+                    FILE,
+                    b"exclude = [\"contrib\"]\n",
+                ),
+                ("a.md", FILE, b"# A\n"),
+                ("bad.md", FILE, &[0xff]),
+                ("link.md", LINK, b"a.md"),
+                ("contrib/c.md", FILE, b"# C\n"),
+                ("docs/d.md", FILE, b"# D\n"),
+                ("UP.MD", FILE, b"# Up\n"),
+                ("src/lib.rs", FILE, b"fn main() {}"),
+            ],
+        );
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let space = KeySpace::from_patterns(&["contrib"]).unwrap();
+        let listed = scan_commit(&repo, &commit, &space).unwrap();
+        assert_eq!(listed.len(), 5, "precondition: the listed files");
+        let rules = rules_of(&repo, commit.id());
+        let cutoff = cutoff_of(commit.id());
+        for file in &listed {
+            let got = document_at(&repo, &cutoff, &file.rel_path, &rules).unwrap();
+            match &file.text {
+                Ok(_) => assert!(matches!(got, AtCommit::Document(_)), "{}", file.rel_path),
+                Err(Skip::NotUtf8) => assert_eq!(got, AtCommit::NotADocument("not UTF-8")),
+                Err(Skip::Symlink) => {
+                    assert_eq!(got, AtCommit::NotADocument("not a regular file"))
+                }
+                Err(Skip::OutsideKeySpace) => {
+                    assert_eq!(got, AtCommit::NotADocument("outside the key space"))
+                }
+                Err(Skip::ReadRefused) => panic!("a commit scan never reads the working tree"),
+            }
+        }
+        // What the scan does not list is absent.
+        for p in ["UP.MD", "src/lib.rs", "nothing.md"] {
+            let got = document_at(&repo, &cutoff, p, &rules).unwrap();
+            assert_eq!(got, AtCommit::Absent, "{p}");
+        }
+    }
+
+    /// The documents the E2 build indexes at `HEAD` and `documents_at` reads at it must be one
+    /// set: the same `rel_path`s and, per path, the same `kind`, `status`, `title` and key.
+    // mutation: select the files differently from `scan_commit` (include a skipped file, drop a
+    // nested one, list an uppercase `.MD`), parse with other rules, or sort differently.
+    #[test]
+    fn documents_at_head_equals_the_documents_of_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                (
+                    ".codescout/key-space.toml",
+                    FILE,
+                    b"exclude = [\"contrib\"]\n",
+                ),
+                ("README.md", FILE, b"# Readme\n\nText.\n"),
+                (
+                    "docs/a.md",
+                    FILE,
+                    b"---\nstatus: superseded\ntitle: Alpha\n---\n\n# Heading\n",
+                ),
+                ("docs/B c.md", FILE, b"# B with a space\n"),
+                ("docs/deep/er/d.md", FILE, b"# Deep\n\n## One\n\n## Two\n"),
+                ("plans/p.md", FILE, b"---\nstatus: active\n---\n# Plan\n"),
+                ("notes/bad.md", FILE, &[0xff, 0xfe]),
+                ("notes/link.md", LINK, b"../README.md"),
+                ("contrib/x.md", FILE, b"# Outside\n"),
+                ("UP.MD", FILE, b"# Upper\n"),
+                ("src/lib.rs", FILE, b"fn main() {}"),
+            ],
+        );
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let input =
+            BuildInput::from_commit(&repo, &commit, std::path::Path::new("/fixture")).unwrap();
+        let mut conn = crate::librarian::derived::schema::open_in_memory().unwrap();
+        build_full(&mut conn, &input).unwrap();
+        let indexed: Vec<_> = query::documents(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.rel_path, d.kind, d.status, d.title, d.key))
+            .collect();
+
+        let cutoff = cutoff_of(commit.id());
+        let read: Vec<_> = documents_at(&repo, &cutoff, &rules_of(&repo, commit.id()), None)
+            .unwrap()
+            .into_iter()
+            .map(|(rel_path, doc)| {
+                let key = key_of(&rel_path).ok().map(|k| k.as_str().to_owned());
+                let m = doc.metadata;
+                (rel_path, m.kind, m.status, m.title, key)
+            })
+            .collect();
+        assert!(indexed.len() >= 5, "precondition: {indexed:?}");
+        assert_eq!(read, indexed);
+        let paths: Vec<&str> = read.iter().map(|r| r.0.as_str()).collect();
+        for skipped in ["notes/bad.md", "notes/link.md", "contrib/x.md", "UP.MD"] {
+            assert!(!paths.contains(&skipped), "{skipped} is not a document");
+        }
+    }
+
+    // mutation: a prefix that matches nothing lists everything, or a directory prefix is read as
+    // a component match.
+    #[test]
+    fn documents_at_filters_by_a_path_prefix_and_sorts_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with(
+            dir.path(),
+            &[
+                ("z.md", FILE, b"# Z\n"),
+                ("docs/b.md", FILE, b"# B\n"),
+                ("docs/a.md", FILE, b"# A\n"),
+                ("docs2/c.md", FILE, b"# C\n"),
+            ],
+        );
+        let head = head_id(&repo);
+        let rules = rules_of(&repo, head);
+        let paths = |under: Option<&str>| -> Vec<String> {
+            documents_at(&repo, &cutoff_of(head), &rules, under)
+                .unwrap()
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect()
+        };
+        assert_eq!(
+            paths(None),
+            ["docs/a.md", "docs/b.md", "docs2/c.md", "z.md"]
+        );
+        assert_eq!(paths(Some("docs/")), ["docs/a.md", "docs/b.md"]);
+        assert_eq!(paths(Some("docs/a")), ["docs/a.md"]);
+        assert!(paths(Some("nothing/")).is_empty());
+        assert!(paths(Some("a.md")).is_empty(), "a prefix, not a substring");
+    }
+
+    // mutation: read the working tree of the checkout the repository was opened at, or need a
+    // work dir.
+    #[test]
+    fn documents_at_works_in_a_linked_worktree_and_a_bare_repository() {
+        let (tmp, main, wt, _project) =
+            linked_worktree(&[("docs/a.md", "# A\n"), ("docs/b.md", "# B\n")]);
+        let expected = ["docs/a.md", "docs/b.md"];
+        let read = |repo: &git2::Repository| -> Vec<String> {
+            let cutoff = at_time(repo, i64::MAX);
+            let head = cutoff.commit;
+            assert_eq!(head, head_id(repo));
+            let docs = documents_at(repo, &cutoff, &rules_of(repo, head), None).unwrap();
+            let one = document_at(repo, &cutoff, "docs/a.md", &rules_of(repo, head)).unwrap();
+            assert!(matches!(one, AtCommit::Document(_)));
+            docs.into_iter().map(|(p, _)| p).collect()
+        };
+
+        let linked = git2::Repository::open(&wt).unwrap();
+        assert!(linked.is_worktree(), "precondition: a linked worktree");
+        // No working-tree file is read: delete them all.
+        std::fs::remove_dir_all(wt.join("docs")).unwrap();
+        assert_eq!(read(&linked), expected);
+
+        let bare_path = tmp.path().join("bare.git");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--bare",
+                &format!("file://{}", main.display()),
+                bare_path.to_str().unwrap(),
+            ],
+        );
+        let bare = git2::Repository::open(&bare_path).unwrap();
+        assert!(bare.is_bare(), "precondition: a bare repository");
+        assert_eq!(read(&bare), expected);
+    }
+}

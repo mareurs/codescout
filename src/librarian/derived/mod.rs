@@ -2,6 +2,7 @@
 //! commit's tree and its first-parent history walk), with the working tree's changed markdown laid
 //! over it on request (`worktree`).
 
+pub mod at_commit;
 pub mod build;
 mod changes;
 pub mod diff;

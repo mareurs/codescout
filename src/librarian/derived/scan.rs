@@ -57,46 +57,65 @@ pub fn open_commit<'r>(repo: &'r git2::Repository, rev: &str) -> anyhow::Result<
         .with_context(|| format!("resolving {rev:?} to a commit"))
 }
 
-/// The UTF-8 text of `rel_path` in `commit`'s tree. `None` when the path is absent; an error
-/// when the blob is not UTF-8, or when the file or any directory on its path is a symlink in
-/// the commit (a symlinked config must be loud, never absent and never a bogus parse).
-pub fn blob_text(
+/// What `rel_path` holds in a commit's tree, as [`entry_at`] types it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum EntryAt {
+    /// The tree has no entry at the path, or the path runs through a file, a submodule or a
+    /// symlinked directory (git has no entry below those).
+    Absent,
+    /// The entry is a symlink (mode 120000).
+    Symlink,
+    /// The entry is no blob: a directory or a submodule.
+    NotBlob,
+    /// The entry is a blob whose bytes are not valid UTF-8.
+    NotUtf8,
+    /// A regular-file blob and its text.
+    Text(String),
+}
+
+/// What `rel_path` holds in `commit`'s tree: the typed form of [`blob_text`]'s read. Empty path
+/// components are dropped, as [`blob_text`] drops them. An error only when git cannot read an
+/// object (a blob missing from the object database, for example).
+pub(super) fn entry_at(
     repo: &git2::Repository,
     commit: &git2::Commit,
     rel_path: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<EntryAt> {
+    Ok(match find_entry(repo, commit, rel_path)? {
+        Found::At(entry) => entry,
+        Found::UnderLink(_) => EntryAt::Absent,
+    })
+}
+
+/// What [`find_entry`] found: the typed entry, or the symlinked directory the path runs through
+/// (the whole path up to and including that link). [`entry_at`] reads the second as absent, which
+/// is what git holds below a link; [`blob_text`] refuses it, loudly.
+enum Found {
+    At(EntryAt),
+    UnderLink(String),
+}
+
+/// The one walk down `commit`'s tree to `rel_path` that [`entry_at`] and [`blob_text`] share.
+fn find_entry(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    rel_path: &str,
+) -> anyhow::Result<Found> {
     let parts: Vec<&str> = rel_path.split('/').filter(|p| !p.is_empty()).collect();
     let Some((leaf, dirs)) = parts.split_last() else {
-        return Ok(None);
-    };
-    let refuse_link = |entry: &git2::TreeEntry, upto: usize| {
-        if entry.filemode() == SYMLINK_MODE {
-            // `upto` is the component that is the link: the leaf is `rel_path` itself, any
-            // other one is a directory the file would be read through.
-            if upto == dirs.len() {
-                anyhow::bail!(
-                    "{rel_path} in {} is a symlink ({} is a link in the commit)",
-                    commit.id(),
-                    parts[..=upto].join("/")
-                );
-            }
-            anyhow::bail!(
-                "{rel_path} in {} lies under a symlinked directory {}",
-                commit.id(),
-                parts[..=upto].join("/")
-            );
-        }
-        Ok(())
+        return Ok(Found::At(EntryAt::Absent));
     };
     let mut tree = commit.tree()?;
     for (i, part) in dirs.iter().enumerate() {
         let next = {
             let Some(entry) = tree.get_name(part) else {
-                return Ok(None);
+                return Ok(Found::At(EntryAt::Absent));
             };
-            refuse_link(&entry, i)?;
+            if entry.filemode() == SYMLINK_MODE {
+                return Ok(Found::UnderLink(parts[..=i].join("/")));
+            }
             if entry.kind() != Some(git2::ObjectType::Tree) {
-                return Ok(None);
+                return Ok(Found::At(EntryAt::Absent));
             }
             repo.find_tree(entry.id()).with_context(|| {
                 format!("reading tree {} in {}", parts[..=i].join("/"), commit.id())
@@ -105,15 +124,45 @@ pub fn blob_text(
         tree = next;
     }
     let Some(entry) = tree.get_name(leaf) else {
-        return Ok(None);
+        return Ok(Found::At(EntryAt::Absent));
     };
-    refuse_link(&entry, dirs.len())?;
+    // A link is a blob in git's eyes: ask for it before the kind.
+    if entry.filemode() == SYMLINK_MODE {
+        return Ok(Found::At(EntryAt::Symlink));
+    }
+    if entry.kind() != Some(git2::ObjectType::Blob) {
+        return Ok(Found::At(EntryAt::NotBlob));
+    }
     let blob = repo
         .find_blob(entry.id())
-        .with_context(|| format!("{rel_path} in {} is not a file", commit.id()))?;
-    let text = std::str::from_utf8(blob.content())
-        .with_context(|| format!("{rel_path} in {} is not UTF-8", commit.id()))?;
-    Ok(Some(text.to_string()))
+        .with_context(|| format!("reading {rel_path} in {}", commit.id()))?;
+    Ok(Found::At(match std::str::from_utf8(blob.content()) {
+        Ok(text) => EntryAt::Text(text.to_string()),
+        Err(_) => EntryAt::NotUtf8,
+    }))
+}
+
+/// The UTF-8 text of `rel_path` in `commit`'s tree. `None` when the path is absent; an error
+/// when the blob is not UTF-8, or when the file or any directory on its path is a symlink in
+/// the commit (a symlinked config must be loud, never absent and never a bogus parse).
+pub fn blob_text(
+    repo: &git2::Repository,
+    commit: &git2::Commit,
+    rel_path: &str,
+) -> anyhow::Result<Option<String>> {
+    let id = commit.id();
+    match find_entry(repo, commit, rel_path)? {
+        Found::At(EntryAt::Absent) => Ok(None),
+        Found::At(EntryAt::Text(text)) => Ok(Some(text)),
+        Found::At(EntryAt::Symlink) => {
+            anyhow::bail!("{rel_path} in {id} is a symlink ({rel_path} is a link in the commit)")
+        }
+        Found::UnderLink(link) => {
+            anyhow::bail!("{rel_path} in {id} lies under a symlinked directory {link}")
+        }
+        Found::At(EntryAt::NotBlob) => anyhow::bail!("{rel_path} in {id} is not a file"),
+        Found::At(EntryAt::NotUtf8) => anyhow::bail!("{rel_path} in {id} is not UTF-8"),
+    }
 }
 
 /// Every `.md` blob in `commit`'s tree (extension compared case-sensitively), sorted by path.
@@ -574,6 +623,76 @@ mod tests {
         // A regular file where a directory is expected is an absent path, not an error.
         assert_eq!(blob_text(&repo, &commit, "plain/repo.toml").unwrap(), None);
     }
+    // mutation: type a symlink, a directory, a submodule or a path under a link as a text; read
+    // a path under a symlinked directory as absent in `blob_text`; lose `blob_text`'s error for
+    // a directory, a submodule or non-UTF-8 bytes.
+    #[test]
+    fn entry_at_types_every_case_and_blob_text_keeps_its_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo_with_raw_tree(dir.path(), |repo, root| {
+            let blob = repo.blob(b"text").unwrap();
+            let bad = repo.blob(&[0xff, 0xfe]).unwrap();
+            let link = repo.blob(b"target").unwrap();
+            let mut sub = repo.treebuilder(None).unwrap();
+            sub.insert("x.md", blob, FILE as i32).unwrap();
+            let sub_id = sub.write().unwrap();
+            root.insert("ok.md", blob, FILE as i32).unwrap();
+            root.insert("bad.md", bad, FILE as i32).unwrap();
+            root.insert("link.md", link, LINK as i32).unwrap();
+            root.insert("linkdir", link, LINK as i32).unwrap();
+            root.insert("dir.md", sub_id, 0o040000).unwrap();
+            // A submodule is a commit entry: its object is not in this repository.
+            let gitlink = git2::Oid::from_bytes(&[7; 20]).unwrap();
+            root.insert("sub.md", gitlink, 0o160000).unwrap();
+        });
+        let commit = open_commit(&repo, "HEAD").unwrap();
+        let at = |p: &str| entry_at(&repo, &commit, p).unwrap();
+        assert_eq!(at("ok.md"), EntryAt::Text("text".to_string()));
+        assert_eq!(at("dir.md/x.md"), EntryAt::Text("text".to_string()));
+        assert_eq!(at("dir.md//x.md"), EntryAt::Text("text".to_string()));
+        assert_eq!(at("bad.md"), EntryAt::NotUtf8);
+        assert_eq!(at("link.md"), EntryAt::Symlink);
+        assert_eq!(at("dir.md"), EntryAt::NotBlob);
+        assert_eq!(at("sub.md"), EntryAt::NotBlob);
+        for absent in [
+            "",
+            "absent.md",
+            "dir.md/absent.md",
+            "ok.md/x.md",
+            "sub.md/x.md",
+            "linkdir/y.md",
+        ] {
+            assert_eq!(at(absent), EntryAt::Absent, "{absent:?}");
+        }
+
+        let text = |p: &str| blob_text(&repo, &commit, p);
+        assert_eq!(text("ok.md").unwrap(), Some("text".to_string()));
+        assert_eq!(text("absent.md").unwrap(), None);
+        assert_eq!(text("ok.md/x.md").unwrap(), None);
+        let id = commit.id();
+        assert!(
+            text("bad.md")
+                .unwrap_err()
+                .to_string()
+                .contains(&format!("bad.md in {id} is not UTF-8")),
+            "non-UTF-8"
+        );
+        assert_eq!(
+            text("link.md").unwrap_err().to_string(),
+            format!("link.md in {id} is a symlink (link.md is a link in the commit)")
+        );
+        assert_eq!(
+            text("linkdir/y.md").unwrap_err().to_string(),
+            format!("linkdir/y.md in {id} lies under a symlinked directory linkdir")
+        );
+        for not_a_file in ["dir.md", "sub.md"] {
+            assert_eq!(
+                text(not_a_file).unwrap_err().to_string(),
+                format!("{not_a_file} in {id} is not a file"),
+            );
+        }
+    }
+
     // mutation: classify a path in `scan_paths` other than `scan_commit` does (drop the key-space
     // check, read a link's text, list a directory, a non-`.md` file or a path under a link): the
     // files differ from the scan's.
