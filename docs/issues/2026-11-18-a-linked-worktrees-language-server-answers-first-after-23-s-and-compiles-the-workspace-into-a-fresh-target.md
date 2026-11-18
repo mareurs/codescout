@@ -12,7 +12,7 @@ tags:
 - performance
 opened: 2026-11-18
 severity: medium
-unverified: One measurement on one worktree, on a machine at load 54 with swap full. How the 23 s splits between the compile, rust-analyzer's indexing, CPU contention and swap was not measured. The telemetry rows mix calls from before and after the routing fix.
+unverified: The 23 s was one measurement on one worktree at load 54 with swap full. The probe rounds (two per arm, loads 39 to 70) cannot separate the options from load noise, and they stop at the first answer. The cost after the first answer is not measured. The telemetry rows mix calls from before and after the routing fix.
 ---
 
 # BUG: the language server a linked worktree gets answers its first call after 23 s, and runs a full cargo check into a fresh target/ on top of 4 to 5 GB
@@ -67,9 +67,19 @@ Not established: how the 23 s splits between that compile, rust-analyzer's own i
 
 ## Hypotheses tried
 
-- H1, the compile competes for CPU and slows the first answer: not tested.
-- H2, swap and memory pressure dominate: not tested.
-- H3, rust-analyzer's own load is most of it: not tested.
+Probe: `ra_probe.py` (stdio client, `didOpen` of `src/util/path_security.rs`, then `textDocument/references` on `lsp_root_for` every 5 s until a non-empty answer) on three fresh worktrees of `f22838a1e`, `target/` removed before each round, one rust-analyzer at a time, 2026-11-18 15:26 to 15:30. Arms: `prod` (only `excludeDirs`, what codescout sends), `nocheck` (`checkOnSave` off), `min` (`checkOnSave`, build scripts and proc-macros off).
+
+| Arm | Round 1 (order min, nocheck, prod; load 39 to 52) | Round 2 (order prod, nocheck, min; load 61 to 70) |
+|---|---|---|
+| `prod` | 35.3 s | 30.3 s |
+| `nocheck` | 28.6 s | 35.3 s |
+| `min` | 17.3 s | 32.2 s |
+
+- H1, check-on-save delays the first answer: not supported. `prod` minus `nocheck` is +6.7 s in round 1 and -5.0 s in round 2.
+- H2, the load decides: consistent with the data. The same arm moved by up to 15 s between rounds (`min`), more than the gap between arms in round 2.
+- H3, build scripts and proc-macros are part of the wait: weak support. `min` was 11 s faster in round 1 and 3 s slower in round 2. The `nocheck` and `prod` arms wrote 554 to 592 MB into `target/` before answering; `min` wrote none.
+- A first probe that asked `documentSymbol` instead of `references` answered in 0.2 s in all three arms. A single-file request does not wait for the workspace, so it says nothing about this cost.
+- Not measured: what rust-analyzer and its `cargo check` child cost after the first answer (the probe stopped there), and the codescout path itself (the run used the probe, not `references` through the MCP server).
 
 ## Fix
 
@@ -89,9 +99,11 @@ The first call to a new worktree is slow, the next ones are not. Removing a work
 
 ## Resume
 
-1. Measure time to the first `references` on a throwaway worktree with the production options and with `checkOnSave` off, using `ra_probe.py` (a scratchpad file, may be gone; its logic is a stdio client that sends `initialize` and asks `documentSymbol` every 5 s). Do it when the machine is quieter, since each run starts a 5 GB server.
-2. Time the parts of `rename` (server request, scan, write) to explain the 16 s.
-3. Decide among the options under Fix.
+1. Experiment (a) is done, see Hypotheses tried: turning check-on-save off is not a measured win for the first answer. Do not ship it for speed on this evidence. It may still cut the CPU and disk cost after the answer; that was not measured.
+2. Next measurement, if the cost still matters: sample CPU and the `target/` size of the server and its `cargo check` child for 5 minutes after the first answer, check-on-save on against off, on a quiet machine (load under 10). Repeat each arm at least three times.
+3. Time the parts of `rename` (server request, scan, write) to explain the 16 s.
+4. Decide among the options under Fix. Starting the server on first touch moves the wait but does not remove it. A bound on the number of servers addresses the memory cost, which no experiment here touched.
+5. `ra_probe.py` lives in the scratchpad of session `22ef6ed8` and may be gone. It takes `ARM=prod|nocheck|min`, `REQ=refs`, `DID_OPEN=1`.
 
 ## References
 
