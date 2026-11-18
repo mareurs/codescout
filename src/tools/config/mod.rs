@@ -9,6 +9,8 @@ use crate::util::fs::to_forward_slash;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+mod activation_index;
+
 pub struct Workspace;
 
 #[async_trait::async_trait]
@@ -1108,11 +1110,10 @@ async fn build_activation_response(
         }
     }
 
-    let index = if has_index {
-        json!({"status": "indexed"})
-    } else {
-        json!({"status": "not_indexed", "hint": "Run index(action='build') to enable semantic_search."})
-    };
+    let index = activation_index::activation_index(
+        has_index,
+        crate::retrieval::index_state::git_sync_status(&project_root_path),
+    );
 
     let workspace = ctx.agent.workspace_summary().await;
     timer.lap("workspace_summary");

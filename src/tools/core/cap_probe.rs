@@ -373,6 +373,15 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "a_prebuffered_oversized_envelope_is_clipped_not_rebuffered",
         },
     },
+    // -- src/tools/semantic/limit.rs --
+    ProbeRow {
+        id: "semantic_search.max_limit",
+        coverage: Coverage::Untested(
+            "MAX_LIMIT lowers a larger limit and `SemanticSearch::call` stamps `limit_note` at \
+             three return sites; the resolve_limit unit tests assert the note, but no test \
+             drives a populated retrieval stack through `call` past 100 to read the stamp",
+        ),
+    },
     // -- src/tools/symbol/symbols.rs --
     ProbeRow {
         id: "symbols.find_results",

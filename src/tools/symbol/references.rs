@@ -340,7 +340,11 @@ struct AttemptEnv<'a> {
 impl AttemptEnv<'_> {
     fn scan(&self) -> &CorroborationScan {
         self.scan.get_or_init(|| {
-            corroborate_zero_references(self.root, self.full_path, self.ident, self.lang)
+            // The tree that holds the file: for a file in a linked worktree that is the worktree.
+            // A walk of the project would offer the main checkout's copy of this very file as
+            // "another" file, and would never reach the worktree's own files (`.worktrees` is hidden).
+            let scan_root = crate::util::path_security::lsp_root_for(self.root, self.full_path);
+            corroborate_zero_references(&scan_root, self.full_path, self.ident, self.lang)
         })
     }
 }

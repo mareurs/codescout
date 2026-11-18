@@ -15,7 +15,7 @@ import json
 import os
 import subprocess
 
-__all__ = ["CodescoutError", "call", "run", "hot_view", "doc"]
+__all__ = ["CodescoutError", "call", "run", "hot_view", "doc", "box"]
 
 _MAX_PAGE = 500
 _MAX_OFFSET = 100000
@@ -125,6 +125,38 @@ def hot_view(key):
     raise _failure(proc)
 
 
+def _record_created(result):
+    """Append the repository-relative path of a file `doc.create` made to `$CODESCOUT_BOX_CREATED`.
+
+    Only when that variable is set (`codescout box <key> <verb>` sets it) and the result names the
+    file in `abs_path`. A failed create raises before this runs.
+    """
+    target = os.environ.get("CODESCOUT_BOX_CREATED")
+    path = result.get("abs_path") if isinstance(result, dict) else None
+    if not target or not isinstance(path, str):
+        return
+    root = os.path.realpath(_environment("CODESCOUT_PROJECT"))
+    relative = os.path.relpath(os.path.realpath(path), root).replace(os.sep, "/")
+    with open(target, "a", encoding="utf-8") as f:
+        f.write(relative + "\n")
+
+
+class _Box:
+    """The box a verb runs in, from the `CODESCOUT_BOX_*` variables `codescout box` sets."""
+
+    def key(self):
+        """The box key, such as `frictions`."""
+        return _environment("CODESCOUT_BOX_KEY")
+
+    def dir(self):
+        """The collection folder, relative to the repository root."""
+        return _environment("CODESCOUT_BOX_DIR")
+
+    def state_dir(self):
+        """The absolute folder the box keeps its state in; git ignores it."""
+        return _environment("CODESCOUT_BOX_STATE")
+
+
 class _Doc:
     """One method per `doc` action. Each takes the action's arguments as keywords."""
 
@@ -138,7 +170,9 @@ class _Doc:
 
     def create(self, **args):
         """Create a document with frontmatter and a body."""
-        return call("doc", action="create", **args)
+        result = call("doc", action="create", **args)
+        _record_created(result)
+        return result
 
     def update(self, **args):
         """Patch a document's frontmatter, body or augmentation."""
@@ -246,3 +280,4 @@ class _Doc:
 
 
 doc = _Doc()
+box = _Box()

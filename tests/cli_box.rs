@@ -1,0 +1,546 @@
+//! `codescout box`: the commands that need the real binary.
+//!
+//! Inside a `--lib` test `self_exe()` is the test binary, so what spawns `codescout py` is tested
+//! here, on `env!("CARGO_BIN_EXE_codescout")`, with the fixture shape of `tests/cli_py.rs`: state
+//! redirected into a scratch directory, the `pip` installer forced, all through `Command::env`
+//! and never on the test process (`docs/conventions/test-env-isolation.md`). No test installs a
+//! package from the network.
+//!
+//! Run with: `cargo test --no-default-features --test cli_box`
+
+// Windows: not run, the runner is untested there by design.
+#![cfg(unix)]
+
+use std::process::{Command, Output};
+
+struct Fixture {
+    _project: tempfile::TempDir,
+    state: tempfile::TempDir,
+    root: std::path::PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().join("proj");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        root.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+    )
+    .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("workspace.toml"), "").unwrap();
+    std::fs::write(state.path().join("no-startup.env"), "").unwrap();
+    Fixture {
+        _project: project,
+        state,
+        root,
+    }
+}
+
+/// `codescout box <args>` in the fixture project.
+fn boxed(fx: &Fixture, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .arg("box")
+        .args(args)
+        .current_dir(&fx.root)
+        .env("CODESCOUT_PY_INSTALLER", "pip")
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
+        .env("HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn opening_the_root_creates_no_python_environment() {
+    let fx = fixture();
+    let out = boxed(&fx, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{:?}", out.stderr);
+    assert!(
+        stdout.contains("python environment: "),
+        "the root names the environment: {stdout}"
+    );
+    assert!(
+        !stdout.contains("python environment: unknown"),
+        "`py status` answered: {stdout}"
+    );
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no environment was built under the state directory"
+    );
+}
+/// `git <args>` in `dir`, offline, with an identity so a commit works on any machine.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn the_root_reports_the_branch_the_head_and_the_dirty_count_of_a_real_repository() {
+    let fx = fixture();
+    // Replace the fixture's empty `.git` folder by a real repository: one commit, one dirty file.
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    std::fs::write(fx.root.join("dirty.txt"), "x").unwrap();
+    let head = git(&fx.root, &["rev-parse", "--short", "HEAD"]);
+
+    let out = boxed(&fx, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("branch: trunk\n"), "{stdout}");
+    assert!(stdout.contains(&format!("head: {head}\n")), "{stdout}");
+    assert!(stdout.contains("dirty paths: 1\n"), "{stdout}");
+}
+
+#[test]
+fn a_collection_box_opens_through_the_binary() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    let scripts = fx.root.join(".codescout/scripts/l");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("file.py"), "\"\"\"File one.\"\"\"\n").unwrap();
+    let out = boxed(&fx, &["l"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("- file: File one.\n"), "{stdout}");
+    let out = boxed(&fx, &["nope"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("NOT SHOWN — "));
+    assert!(!fx.state.path().join("codescout/venvs").exists());
+}
+
+// ---- running a verb ---------------------------------------------------------------------------
+
+const LEDGER: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The ledger `l` with the verb `name`, in a real git repository with everything committed.
+fn box_with_verb(fx: &Fixture, name: &str, text: &str) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    let scripts = fx.root.join(".codescout/scripts/l");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join(format!("{name}.py")), text).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// `codescout box <args>` with `input` on stdin.
+fn boxed_stdin(fx: &Fixture, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("box")
+        .args(args)
+        .current_dir(&fx.root)
+        .env("CODESCOUT_PY_INSTALLER", "pip")
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
+        .env("HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn text(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).into_owned()
+}
+
+#[test]
+fn the_verb_exit_code_passes_through() {
+    let fx = fixture();
+    box_with_verb(&fx, "boom", "raise SystemExit(7)\n");
+    let out = boxed(&fx, &["l", "boom"]);
+    assert_eq!(out.status.code(), Some(7), "{}", text(&out.stderr));
+}
+
+#[test]
+fn arguments_and_stdin_reach_the_verb() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "echo",
+        "import sys\nprint(sys.argv[1:])\nprint(sys.stdin.read())\n",
+    );
+    let out = boxed_stdin(
+        &fx,
+        &["l", "echo", "--flag", "two words", "-x"],
+        "from stdin",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "['--flag', 'two words', '-x']\nfrom stdin\n"
+    );
+}
+
+#[test]
+fn the_verb_sees_its_box() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "who",
+        "import os\nfrom codescout import box\n\
+         print(box.key(), box.dir(), box.state_dir() == os.environ['CODESCOUT_BOX_STATE'])\n\
+         print(os.environ['CODESCOUT_BOX_STATE'])\n\
+         print(os.path.isfile(os.path.join(box.state_dir(), '.gitignore')))\n\
+         print(os.path.isabs(os.environ['CODESCOUT_BOX_CREATED']))\n",
+    );
+    let out = boxed(&fx, &["l", "who"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "l docs/trackers/ledgers/l True", "{stdout}");
+    assert!(
+        lines[1].ends_with("/proj/.codescout/state/l") && lines[1].starts_with('/'),
+        "{stdout}"
+    );
+    assert_eq!(lines[2], "True");
+    assert_eq!(lines[3], "True");
+}
+
+#[test]
+fn state_written_by_a_verb_leaves_git_status_clean() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "mark",
+        "import os\nfrom codescout import box\n\
+         open(os.path.join(box.state_dir(), 'cursor'), 'w').write('5')\n",
+    );
+    let out = boxed(&fx, &["l", "mark"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(fx.root.join(".codescout/state/l/cursor").is_file());
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn doc_create_records_the_created_file() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "mk",
+        "import os\nimport codescout\n\
+         r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='First')\n\
+         print(open(os.environ['CODESCOUT_BOX_CREATED']).read(), end='')\n",
+    );
+    let out = boxed(&fx, &["l", "mk"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let line = stdout.trim_end();
+    assert_eq!(stdout.lines().count(), 1, "one path: {stdout}");
+    assert!(
+        line.starts_with("docs/trackers/ledgers/l/") && line.ends_with("-first.md"),
+        "repo-relative path: {stdout}"
+    );
+    assert!(fx.root.join(line).is_file(), "{line} was created");
+}
+/// The ledger `l` with a verb that files one entry, `commit: new-entries` in its readme, and a
+/// local identity and hooks folder so no machine configuration is read.
+fn committing_box(fx: &Fixture) {
+    box_with_verb(
+        fx,
+        "mk",
+        "import codescout\n\
+         codescout.doc.create(collection=codescout.box.key(), kind='f', title='First')\n",
+    );
+    let readme = fx.root.join("docs/trackers/ledgers/l/readme.md");
+    let text = std::fs::read_to_string(&readme).unwrap();
+    std::fs::write(
+        &readme,
+        text.replace(
+            "initial_status: open\n",
+            "initial_status: open\ncommit: new-entries\n",
+        ),
+    )
+    .unwrap();
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    git(&fx.root, &["config", "commit.gpgsign", "false"]);
+    let hooks = fx.root.join(".git/hooks");
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    git(&fx.root, &["add", "docs/trackers/ledgers/l/readme.md"]);
+    git(&fx.root, &["commit", "-q", "-m", "commit on"]);
+}
+
+#[test]
+fn a_verb_that_files_an_entry_commits_exactly_that_entry() {
+    let fx = fixture();
+    committing_box(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_ne!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "a commit was made"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head);
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert!(
+        files.starts_with("docs/trackers/ledgers/l/") && files.ends_with("-first.md"),
+        "{files}"
+    );
+    assert!(
+        git(&fx.root, &["log", "-1", "--format=%s"]).ends_with("l: mk filed 1 entry"),
+        "{}",
+        git(&fx.root, &["log", "-1", "--format=%s"])
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
+    let fx = fixture();
+    committing_box(&fx);
+    let hook = fx.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("nope"), "{}", text(&out.stderr));
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head);
+    assert!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+            .starts_with("?? docs/trackers/ledgers/l/"),
+        "{}",
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+    );
+}
+
+#[test]
+fn the_log_holds_through_the_door() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "life",
+        "import codescout\n\
+         r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='Life')\n\
+         codescout.doc.update(id=r['id'], patch={'status': 'waiting', 'extra': {'revisit_by': '2099-01-01'}})\n\
+         codescout.doc.update(id=r['id'], patch={'status': 'open'})\n\
+         print(r['abs_path'])\n",
+    );
+    let out = boxed(&fx, &["l", "life"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let entry = std::fs::read_to_string(stdout.trim()).unwrap();
+    let front = entry.split("\n---").next().unwrap();
+    let log: Vec<&str> = front
+        .lines()
+        .skip_while(|l| !l.starts_with("log:"))
+        .skip(1)
+        .take_while(|l| l.starts_with(' ') || l.starts_with('-'))
+        .collect();
+    assert_eq!(log.len(), 3, "three log items: {entry}");
+    assert!(log[0].contains("created"), "{entry}");
+    assert_eq!(
+        log.iter().filter(|l| l.contains(" -> ")).count(),
+        2,
+        "{entry}"
+    );
+}
+
+#[test]
+fn box_help_states_the_safety_rules() {
+    let fx = fixture();
+    let out = boxed(&fx, &["--help"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The help wraps at the width clap picks, so compare the words, not the line breaks.
+    let help = text(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for sentence in [
+        "A verb runs with your full rights.",
+        "A permission rule that allows every `codescout box` call allows every script in the repository.",
+        "git config codescout.boxCommit false",
+    ] {
+        assert!(help.contains(sentence), "missing {sentence:?} in: {help}");
+    }
+}
+
+#[test]
+fn a_missing_verb_is_not_done_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    let out = boxed(&fx, &["l", "nope"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("nope") && stdout.contains("real"),
+        "{stdout}"
+    );
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+#[test]
+fn check_py_runs_after_the_findings() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "check",
+        "import sys\nprint('RAN check.py')\nprint('ERR check.py', file=sys.stderr)\n",
+    );
+    // A hand-edited status: the log ends at open, the status says fixed.
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    // check.py exits 0 with findings present: the findings decide.
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    let scope = stdout.find("check: l (").expect(&stdout);
+    let finding = stdout.find("the log ends at").expect(&stdout);
+    let ran = stdout.find("RAN check.py").expect(&stdout);
+    assert_eq!(scope, 0, "{stdout}");
+    assert!(finding < ran, "findings first, then check.py: {stdout}");
+    assert!(text(&out.stderr).contains("ERR check.py"));
+}
+
+#[test]
+fn the_check_py_code_passes_through_and_a_clean_box_with_check_py_exits_0() {
+    let fx = fixture();
+    box_with_verb(&fx, "check", "raise SystemExit(3)\n");
+    let out = boxed(&fx, &["l", "check"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("no findings."));
+
+    std::fs::write(
+        fx.root.join(".codescout/scripts/l/check.py"),
+        "print('fine')\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The whole stdout is one document; the script's text went to stderr.
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(v["box_check"], serde_json::json!({"code": 0, "ran": true}));
+    assert!(text(&out.stderr).contains("fine"), "{}", text(&out.stderr));
+    assert!(!text(&out.stdout).contains("fine"));
+}
+
+#[test]
+fn findings_with_a_failing_check_py_exit_with_the_script_code() {
+    let fx = fixture();
+    box_with_verb(&fx, "check", "raise SystemExit(3)\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("the log ends at"), "{stdout}");
+    assert_eq!(out.status.code(), Some(3), "{stdout}");
+}
+
+#[test]
+fn a_box_without_check_py_reports_ran_false_and_an_unknown_box_is_not_shown() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["box_check"],
+        serde_json::json!({"code": null, "ran": false})
+    );
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+    for key in ["nope", "l/../x"] {
+        let out = boxed(&fx, &[key, "check"]);
+        assert_eq!(out.status.code(), Some(2), "{key}");
+        assert!(text(&out.stdout).starts_with("NOT SHOWN — "), "{key}");
+    }
+}
+
+#[test]
+fn names_that_are_not_plain_are_not_done_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "real", "print(1)\n");
+    for args in [["l", "../real"], ["../l", "real"], ["l", "a:b"]] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
+        assert!(stdout.contains("is not a plain name"), "{args:?}: {stdout}");
+    }
+}

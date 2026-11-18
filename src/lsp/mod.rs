@@ -24,8 +24,11 @@ pub use manager::LspManager;
 pub use symbols::{SymbolInfo, SymbolKind};
 
 /// Languages whose LSP servers are pre-warmed on project activation.
-/// Hardcoded to JVM languages — Kotlin in particular takes 30–60 s to start.
-const PREWARM_LANGUAGES: &[&str] = &["java", "kotlin"];
+/// Kotlin takes 30–60 s to start. The first `references` on a cold rust-analyzer waits 17 to 35 s
+/// for the workspace load (bug 47e51f455165c4ed). A warm-up nobody uses costs one load and a
+/// resident server until `LspManager::DEFAULT_IDLE_TTL` (30 min) reaps it, then the mux's own
+/// idle timeout (180 s for rust).
+const PREWARM_LANGUAGES: &[&str] = &["java", "kotlin", "rust"];
 
 /// Consecutive failed starts, since a language's last success, after which the pre-warm stops
 /// trying. Two can be bad luck (a lock held by a peer); three in a row is a pattern.
@@ -63,8 +66,8 @@ async fn start_history(
     .flatten()
 }
 
-/// Spawn background `get_or_start` tasks for any JVM languages found in
-/// `project_languages`. Safe to call concurrently: `LspManager`'s starting-map
+/// Spawn background `get_or_start` tasks for any language of `project_languages` that is on
+/// [`PREWARM_LANGUAGES`]. Safe to call concurrently: `LspManager`'s starting-map
 /// serialises parallel starters via a watch channel — no double-start risk.
 ///
 /// A language whose last starts all failed is skipped (see [`prewarm_backs_off`]). The circuit
@@ -324,5 +327,20 @@ mod prewarm_tests {
             .await,
             1
         );
+    }
+
+    /// The first `references` on a cold rust-analyzer waits 17 to 35 s for the workspace load
+    /// (bug 47e51f455165c4ed). Starting the server at activation moves that wait off the first call.
+    #[tokio::test]
+    async fn rust_is_pre_warmed_on_activation() {
+        assert_eq!(starts_after("rust", |_| {}).await, 1);
+        // The same back-off as the JVM languages: a start that fails every time is not retried.
+        assert_eq!(starts_after("rust", |c| fail(c, "rust", 3)).await, 0);
+    }
+
+    /// The list stays narrow: a language nobody measured is not started eagerly.
+    #[tokio::test]
+    async fn a_language_outside_the_list_is_not_pre_warmed() {
+        assert_eq!(starts_after("python", |_| {}).await, 0);
     }
 }

@@ -561,6 +561,8 @@ async fn search_files_restricted(
     // that language's files are still listed as unread, with the same reason.
     let mut failed_start: std::collections::HashMap<&'static str, String> =
         std::collections::HashMap::new();
+    // Read once: the loop below asks for a server per file.
+    let worktrees = crate::util::path_security::list_git_worktrees(root);
     for file_path in &files {
         let Some(lang) = ast::detect_language(file_path) else {
             continue;
@@ -593,7 +595,9 @@ async fn search_files_restricted(
             .agent
             .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
             .await;
-        let client = match ctx.lsp.get_or_start(lang, root, mux_override).await {
+        // A file inside a linked worktree needs a server rooted at that worktree.
+        let file_root = crate::util::path_security::lsp_root_for_path(root, file_path, &worktrees);
+        let client = match ctx.lsp.get_or_start(lang, &file_root, mux_override).await {
             Ok(client) => client,
             Err(e) => {
                 let reason = format!("{e:#}");
@@ -610,7 +614,7 @@ async fn search_files_restricted(
                 continue;
             }
         };
-        timer.record(&*ctx.lsp, lang, root).await;
+        timer.record(&*ctx.lsp, lang, &file_root).await;
         let source = if include_body {
             std::fs::read_to_string(file_path).ok()
         } else {

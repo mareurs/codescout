@@ -1,7 +1,7 @@
 //! SemanticSearch tool — vector + BM25 hybrid search.
 
 use super::super::format::overflow_head;
-use super::super::{optional_u64_param, parse_bool_param, Tool, ToolContext};
+use super::super::{parse_bool_param, Tool, ToolContext};
 use serde_json::{json, Value};
 
 /// Map a `RetrievalClient::from_env` error into what `SemanticSearch::call`
@@ -636,8 +636,7 @@ impl Tool for SemanticSearch {
             "properties": {
                 "query": { "type": "string", "description": "Natural language or code snippet to search for" },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
-                "detail_level": { "type": "string", "description": "'full' for complete chunks (default: compact)" },
-                "offset": { "type": "integer", "description": "Pagination offset" },
+                "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "scope": {
                     "description": "'project' (default), 'libraries', 'all', or 'lib:<name>' — a different axis from doc/librarian's scope (project|repo|umbrella|all).",
                     // Nested combinator, not root-level — see the identical comment in
@@ -654,8 +653,6 @@ impl Tool for SemanticSearch {
         })
     }
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        use crate::tools::output::OutputGuard;
-
         let query = crate::tools::require_str_param(&input, "query")?;
         if query.trim().is_empty() {
             return Err(crate::tools::RecoverableError::with_hint(
@@ -664,8 +661,9 @@ impl Tool for SemanticSearch {
                 )
                 .into());
         }
-        let limit = optional_u64_param(&input, "limit").unwrap_or(10) as usize;
-        let _guard = OutputGuard::from_input(&input);
+        super::detail_level::refuse_detail_level(&input)?;
+        let (limit, limit_note) = super::limit::resolve_limit(&input)?;
+        let offset = super::offset::resolve_offset(&input, limit)?;
 
         // Phase 7 (narrow): stack is the only retrieval backend for code search.
         // The legacy sqlite-vec + tantivy path is gone. Memory storage and recall
@@ -760,8 +758,8 @@ impl Tool for SemanticSearch {
             .await
             .map_err(|e| map_from_env_error(e, backend))?;
         let opts = crate::retrieval::search::SearchOpts {
-            limit,
-            overfetch: limit * 2,
+            limit: limit + offset,
+            overfetch: (limit + offset) * 2,
             rerank: true,
             exclude_languages: match input.get("mode").and_then(|v| v.as_str()).unwrap_or("code") {
                 "full" => Vec::new(),
@@ -818,7 +816,7 @@ impl Tool for SemanticSearch {
                         .map_err(|e| {
                             let hint = classify_search_error(&e.to_string(), &delta_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
@@ -836,6 +834,9 @@ impl Tool for SemanticSearch {
                 {
                     let mut out = search_response(&[], limit);
                     out["hint"] = serde_json::json!(hint);
+                    if let Some(note) = &limit_note {
+                        out["limit_note"] = serde_json::json!(note);
+                    }
                     return Ok(out);
                 }
 
@@ -852,7 +853,7 @@ impl Tool for SemanticSearch {
                     .map_err(|e| {
                         let hint = classify_search_error(&e.to_string(), &main_project_id, backend);
                         crate::tools::RecoverableError::with_hint(
-                            format!("stack search failed: {e}"),
+                            super::search_error::stack_search_failed(&e),
                             hint,
                         )
                     })?;
@@ -880,7 +881,7 @@ impl Tool for SemanticSearch {
                 // shipping the whole exclusion list to find that out, so the
                 // delta is queried alone. `plan.main_never_indexed_note` still
                 // explains the empty contribution in the response payload.
-                let hits = if plan.query_main {
+                let mut hits = if plan.query_main {
                     client
                         .search_code_overlay(&main_project_id, &delta_id, query, main_opts)
                         .await
@@ -888,7 +889,7 @@ impl Tool for SemanticSearch {
                             let hint =
                                 classify_search_error(&e.to_string(), &main_project_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
@@ -899,13 +900,25 @@ impl Tool for SemanticSearch {
                         .map_err(|e| {
                             let hint = classify_search_error(&e.to_string(), &delta_id, backend);
                             crate::tools::RecoverableError::with_hint(
-                                format!("stack search failed: {e}"),
+                                super::search_error::stack_search_failed(&e),
                                 hint,
                             )
                         })?
                 };
 
+                super::offset::skip_offset(&mut hits, offset);
                 let mut out = search_response(&hits, limit);
+                super::score::stamp_scores(
+                    &mut out,
+                    &hits,
+                    crate::retrieval::client::RetrievalClient::dense_only(
+                        &client.config,
+                        client.lite,
+                    ),
+                );
+                if let Some(note) = &limit_note {
+                    out["limit_note"] = serde_json::json!(note);
+                }
                 apply_worktree_plan_notes(&mut out, &plan);
                 if let Some(note) = index_skip_note(root.as_deref()) {
                     out["index_degraded_note"] = serde_json::json!(note);
@@ -919,8 +932,12 @@ impl Tool for SemanticSearch {
             .await
             .map_err(|e| {
                 let hint = classify_search_error(&e.to_string(), &project_id, backend);
-                crate::tools::RecoverableError::with_hint(format!("stack search failed: {e}"), hint)
+                crate::tools::RecoverableError::with_hint(
+                    super::search_error::stack_search_failed(&e),
+                    hint,
+                )
             })?;
+        super::offset::skip_offset(&mut hits, offset);
         let mut out = rooted_search_response(
             ctx,
             &input,
@@ -931,6 +948,11 @@ impl Tool for SemanticSearch {
             limit,
         )
         .await;
+        super::score::stamp_scores(
+            &mut out,
+            &hits,
+            crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+        );
         if hits.is_empty() && library_id.is_none() {
             // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
             let collection = client.config.collection("code_chunks");
@@ -980,6 +1002,9 @@ impl Tool for SemanticSearch {
         // that never reports an incomplete index.
         if let Some(note) = index_skip_note(root.as_deref()) {
             out["index_degraded_note"] = serde_json::json!(note);
+        }
+        if let Some(note) = &limit_note {
+            out["limit_note"] = serde_json::json!(note);
         }
         Ok(out)
     }
@@ -1038,7 +1063,7 @@ fn search_response(hits: &[crate::retrieval::search::Hit], limit: usize) -> Valu
         serde_json::json!({ "results": result_items, "total": count, "truncated": truncated });
     if truncated {
         out["truncated_hint"] = serde_json::json!(
-            "results capped at `limit`; raise `limit` for more (ranked by relevance, so later results matter less)"
+            "results capped at `limit`; raise `limit` or pass `offset` for more (ranked by relevance, so later results matter less)"
         );
     }
     out
@@ -1262,6 +1287,8 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("index_degraded_note", "Warning"),
         ("main_never_indexed_note", "Note"),
         ("drift_note", "Note"),
+        ("limit_note", "Note"),
+        ("score_note", "Note"),
         ("truncated_hint", "Note"),
     ] {
         if let Some(text) = val[field].as_str() {
@@ -1312,6 +1339,11 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
                 format!("{}...", &first_line[..end])
             } else {
                 first_line.to_string()
+            };
+
+            let preview = match r["score"].as_f64() {
+                Some(score) => format!("{score:.2}  {preview}"),
+                None => preview,
             };
 
             (location, preview)

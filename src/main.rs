@@ -213,6 +213,22 @@ enum Commands {
     /// parses as an object with `"shown": false` (`--json`). Used by session-start hooks.
     HotView(codescout::cli::hot_view::HotViewArgs),
 
+    /// Open a box: the repository's root box, or the box of one collection. Prints the index or
+    /// the readme, the hot view, the verbs (`.codescout/scripts/<key>/<verb>.py`, listed from the
+    /// file names and the first docstring line) and, for the root, the state of the checkout.
+    /// Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
+    ///
+    /// `codescout box <key> <verb> [args]` runs a verb, always through `codescout py`; its exit code
+    /// passes through, 70 is the runner's failure. `codescout box <key> check` prints the findings,
+    /// then runs `check.py` (exit 1 findings). A verb's new files are committed when the readme says
+    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
+    /// 1 when the commit step failed.
+    ///
+    /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
+    /// allows every script in the repository.
+    #[command(name = "box")]
+    Box(codescout::cli::boxes::BoxArgs),
+
     /// Run one MCP librarian tool's own `call` from a shell or a script. Callable tools: `doc`
     /// (every `doc` action). The input is the MCP tool's argument object, for example
     /// `codescout call doc '{"action":"find","kind":"spec"}'`. Give it as a JSON object, as
@@ -681,6 +697,9 @@ async fn main() -> Result<()> {
         }
         Commands::HotView(args) => {
             codescout::cli::hot_view::run(args).await?;
+        }
+        Commands::Box(args) => {
+            codescout::cli::boxes::run(args).await?;
         }
         Commands::Call(args) => {
             codescout::cli::call::run(args).await?;

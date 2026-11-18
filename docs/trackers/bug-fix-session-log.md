@@ -10,8 +10,8 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 240
-entry_high_water_W: 159
+entry_high_water_F: 246
+entry_high_water_W: 162
 ---
 
 # Session Log — Bug-Fix Work Stream
@@ -90,6 +90,7 @@ entry_high_water_W: 159
 | F-209 | 2026-11-01 | low | claim-vs-state | mitigated | **"Leaving these two directories costs nothing" was said before the directory counts were read** — I counted symlinks, the watcher counts directories; one remaining directory holds 1,808. |
 | F-208 | 2026-11-01 | low | plan-drift | fixed-verified | **A bug record's guessed cause for a remedy that did not clear a refusal pointed at a row state, and the cause was the lookup running again** — `581b05bbe41134f3`: the remedy's reset then add makes the row `retained`, and a named add clears a `retained` row and runs the file-level write lookup again on an unchanged record; fixed in `300cb29ea`. |
 |----|------|---------:|----------|--------|-------|
+| F-241 | 2026-11-18 | med | plan-drift | promoted-to-bug-tracker | **A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`** — two live calls returned identical results |
 | F-240 | 2026-11-14 | med | measurement | fixed-verified | **A join script's windows began two hours early because datetime.timestamp() on a naive UTC value assumes local time** — the listed overlapping jobs began 90 minutes before the row; fixed with timedelta and checked against date -u; result in bug 20927ccfe293c34e. |
 | F-238 | 2026-11-12 | med | process | open | **A confirmation run executed my mutant binary because a scratch build shared the slot with the real tree** — 16 tests failed in all 20 iterations; the baked-in manifest path and the test count gave it away; with-slot evicts by checkout, not by --manifest-path. |
 | F-237 | 2026-11-12 | med | measurement | promoted-to-bug-tracker | **A load job I ran on the shared host overlapped the timeouts that a later decision counted** — all three timed_out rows of 2026-11-12 fall in my burn.py windows, two more beside other sessions' gates; coincidence, not shown as cause; bug 20927ccfe293c34e. |
@@ -304,6 +305,11 @@ entry_high_water_W: 159
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
 | F-216 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **Running was mistaken for MCP initialization** — the CLI discovery probe became the immutable owner; sampled timing could hide the startup defect. |
 | F-215 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **A copied function-prefix selector counted a helper as an executable test** — real four-versus-three calibration before spending; one applied mutant killed. |
+| F-246 | 2026-11-18 | med | self-friction | fixed-verified | **A chained add-and-commit outran the tool's 30 s limit; the unattributed staged rows made the foreign-index guard refuse my own commit** — separate calls and `timeout_secs=300` fixed it. |
+| F-245 | 2026-11-18 | med | architectural | promoted-to-bug-tracker | **Recommended one language server per worktree with the cost named but not measured** — 23.4 s to the first answer, 5 GB, a full `cargo check` into a fresh `target/`; bug `47e51f455165c4ed`. |
+| F-244 | 2026-11-18 | low | measurement | open | **Told the operator no route reached a Claude peer; `peer-sessions.sh` lists a `SendMessage` socket route** that I did not try. |
+| F-243 | 2026-11-18 | low | self-friction | fixed-verified | **Two edits written from a partial read of the function** — one dropped three lines, one borrowed a value the function had already moved; the diff and the compiler caught both. |
+| F-242 | 2026-11-18 | med | self-friction | fixed-verified | **Scouted the root-choosing seam with one grep pattern (`.get_or_start(`) and missed a second entry point (`client_within_budget`)** — a per-seam test caught it before the fix shipped. |
 
 ## Wins Index
 <!-- audit-doc-refs:ignore-refs `1f8784f932f042bc` — a CATALOG DIGEST, not an artifact id — the sentence reads "4786 rows, digest ...". Sixteen lowercase hex, same shape, different namespace. -->
@@ -316,6 +322,7 @@ entry_high_water_W: 159
 | W-156 | 2026-11-02 | med | **A local wine profile with the lane's own tools (bash, git, a full CPython) found the cause of four Windows failures that a bare prefix had hidden.** `normalize` returned `src\held.rs`, git prints `src/held.rs`. Recipe: `scripts/wine-env.sh`, `scripts/wine-env.manifest`. | Observed: no attributed cause across three CI runs of about 25 minutes each; read in about ten tool calls once python3 existed in wine. Inverse: a hand-made short `TMP` gave 255 false failures, so the limits are part of the entry. | validated |
 | W-157 | 2026-11-04 | med | **A pre-plan scout of tests that `include_str!` a script found one asserting on the file's TEXT.** Moving `CS_WRITE_TOOLS` out of `file-provenance.py` would red `provenance_probes_reference_only_real_tool_names`. | Inferred: a misleading "instrument is blind" red at gate time after implementation. Observed: the test's `surfaces` list names `scripts/file-provenance.py` only. | validated |
 |----|------|-------:|---------|----------------|--------|
+| W-160 | 2026-11-18 | med | grep the guard a helper would duplicate, and the other users of an import, before the first edit | a second zero-refusal with its own wording; an unused import failing the clippy lane of the gate | validated |
 | W-158 | 2026-11-08 | med | **Send input-shaping fixes to a stronger-model reviewer who runs the new test red against the reverted change.** The first-segment fix for the oversized memory anchor query was rejected for a heading-only query. | `6a89e8366` would have merged and `cross_embed_memory` would have searched with a heading-only query for such memories; the number of such memories was not measured. | validated |
 | W-159 | 2026-11-11 | med | **A pre-edit scout found that `TargetRenamed` carries a name path (`Agent/new`), which the planned `renamed_name_path(name_path, new_name)` hint would have prefixed twice.** Bug `c9abdc5134bebce1`. | Inferred, not run: a hint giving `Agent/Agent/new` as the second call's `symbol=` for every nested target; 17 of 46 measured refusals target a `tests/...` symbol. | validated |
 | W-153 | 2026-10-31 | med | **A scout of the gate pool's test runner found that only CI runs `tests/gate-slot.sh`, through a hit the default grep hid.** Re-running a negative search with `include_hidden=true` before planning on it. | Inferred: a plan that trusted gate-green for the pool tests and read real `/sys/block/zram*` in CI. Observed: 23 files without `.github/workflows/ci.yml`, 27 with it. | validated |
@@ -474,6 +481,8 @@ entry_high_water_W: 159
 | W-140 | 2026-09-15 | med | **An instrument's verdict has two consumers — the decision it feeds and the audience it reaches — and gating protects only the first.** I gated a `file-provenance.py` SHARED verdict on the tree (read the hunks; all mine) so it decided nothing, then PUBLISHED it as evidence to my operator and a peer. A published false attribution becomes another session's premise, which `29420e72` then hit from the other end. `f0b1a4c7` argued a porcelain-gated caller is structurally safe — true of decisions, silent on reporting — and withdrew it once the split was named: their five runs returned `UNKNOWN`, and a `SHARED` would have been published identically. OB candidate REFUSED same day by `f0b1a4c7`, on a population rather than an argument: two count failures, two sessions, two mechanisms, and BOTH had channels — mine unreached, theirs stale. Zero structural blindness across the pair, so `F-N`/`W-N` is the right home. Do not re-open without a case that fails `:1126`. | validated |
 | W-141 | 2026-09-15 | med | **Two bounds fixing one symptom guard each other's cases and neither's site — and the TDD red is the one configuration that cannot show it.** A two-part regex fix (`(?=\s)` verb boundary, `\n` in the operand tail) plus the bug file's own prescribed test pair: RED observed, GREEN after, 4 assertions. Mutating each bound **separately** — both **SURVIVED**, 129/0. Each bound independently prevents the composite failure the assertions describe, so the pair guards the **conjunction** and neither **site**; either could be silently reverted with the suite green. TDD cannot reach it, because the red is observed in the pre-fix state — the one configuration where BOTH are absent. | Would have shipped `b59a035d` with both sites unguarded, citing a green suite and an observed red as the evidence. Closed by one case per site, each shaped so the other bound cannot rescue it: a path standing *beside* the verb-shaped filename (no line end for `\n` to stop at) kills A; a **real** relocation followed by a `--`-bearing command (lookahead satisfied, irrelevant) kills B, asserting both directions since the unbounded tail *replaces* the relocation's own operands rather than merely adding the victim. Ask it whenever a fix makes **N > 1 changes addressing one symptom**. Denominator for `mutate once per guarded SITE`, not a new law — I had read it and wrote the conjunction-guarded pair anyway. | validated |
 | W-143 | 2026-09-15 | high | **A mutation result DECAYS — adding a bound can un-guard a site an older bound still owns, with everything green.** Four hours after `W-141` concluded *guard each site*, a third bound (command-position) was added to the same regex. Re-running the full per-site set: the new bound KILLED, the `\n` bound KILLED, and **`(?=\s)` SURVIVED** — the case written that morning *specifically to isolate it*, which had killed its own mutation. Both its inputs put the verb-shaped filename after a `/`, which the new anchor rejects **earlier**, for its own reason; so the older bound stopped being why those inputs pass, and nothing said so. | `W-141`'s law is necessary, not sufficient: a case guards a *behaviour on one input*, never a *bound*, and a later bound refusing that input first silently transfers ownership. Invisible to the suite, the diff, review and CI. **After adding ANY bound to a predicate, re-run the per-site mutation set for EVERY bound** — a mutation set is a measurement that decays, not a fixture you extend. Restored by an input satisfying every *other* bound and failing only the one under test (verb-shaped token OPENING a line). Fourth mutation worth its own line: *widening* the position class was killed by the heredoc pair — no `drop the bound` mutation reaches the over-broad direction, so ask for both polarities on any character-class bound. Counterfactual: `2f32faa3` ships with `(?=\s)` unguarded, four hours after a commit entirely about not doing that, with `W-141` cited as evidence the site was covered. | validated |
+| W-162 | 2026-11-18 | med | **A background `until` loop is a wake for a peer's commit** — the loop sits in the job, so the turn does not poll | I had said another session could not wake me; the loop did, 14 minutes later | validated |
+| W-161 | 2026-11-18 | high | **Drive the old and the new binary through one MCP stdio client on a scratch repo** — the mock server ignores the root, so only a live differential showed the routing and found the sweep defect | The unit tests could not see the fault; a live `rename` found `1e05f4a3bb804f98`, which no test of mine covered | validated |
 ## Category conventions
 
 Use a short kebab-case category to group similar frictions. Prior
@@ -18478,6 +18487,132 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 
 **Status:** fixed-verified — the corrected window was checked against the clock and against the listed jobs of one row; the first table was never recorded.
+
+## F-241 — A-014 was scoped as limit+score; `offset` is declared in the schema and ignored by `call`
+
+**Valid:** dated 2026-11-18
+
+**Observed:** 2026-11-18, Albert batch, A-014 (`semantic_search` limit has no clamp or refusal).
+
+**When:** Before wiring a clamp note into `SemanticSearch::call`, I read the tool's `input_schema` and `call` to decide what the note should tell the caller to do.
+
+**Expected:** The memory `albert-feedback-state` called A-014 small: clamp `limit`, reject `limit=0`, add a score. Its Resume line for the issue said "Clamp `limit` to a stated maximum and say so". A natural note for a lowered limit is "page with `offset` for more".
+
+**Got:** `offset` is declared in the input schema ("Pagination offset") and `call` never reads it; `grep offset` finds only the schema line. Two live calls with the same query, `limit=3`, `offset=0` and `offset=3`, returned the same three results. So the natural note would have sent callers to a parameter that does nothing. Two other facts changed the plan the other way: `refuse_zero_bound` already exists (A-005 and A-015), and `Hit` already carries `score` and `rerank_score`, so the score is cheaper than the issue implies.
+
+**Probable cause:** The schema was written for a paginated tool and the Qdrant path was never given a page offset; nothing checks that every declared parameter is read.
+
+**Workaround:** The limit note says "narrow the query" and does not mention `offset`. The `offset` defect is a separate bug, to file under `docs/issues/`.
+
+**Severity:** med
+
+**Status:** promoted-to-bug-tracker
+
+**Fix idea / Pointer:** `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md` (id `5009b7e6b3673fc2`, fixed in `8fd2213b8` and `462c53195`, verified live 2026-11-18; class `accepted-parameter-silently-dropped`). A test that every property in `input_schema` is read by `call` would catch the class; `detail_level` on `semantic_search` was the same case: `docs/issues/archive/2026-11-18-semantic-search-declares-detail-level-in-its-schema-and-ignores-it.md` (id `dfe3f6aafed6449d`, fixed in `6ddae3902`, verified live 2026-11-18). That fix adds the test for this tool only: every schema property is named again in the code that serves it.
+
+---
+
+## W-160 — Grep for the guard a helper would duplicate, and for the other users of an import, before the first edit
+
+**Valid:** dated 2026-11-18
+
+**Observed:** 2026-11-18, Albert batch, A-014 and A-101, before wiring `limit` into `SemanticSearch::call`.
+
+**Pattern:** Before writing a helper, grep the repository for the guard the helper would duplicate, and before replacing a call, grep for the other users of what it imports. Two reads, both done before the first edit of `call`.
+
+**Counterfactual:** Without the first grep I would have written a second zero-refusal with its own wording next to `refuse_zero_bound` (already used by `tree` and `symbols` since A-005 and A-015), and the `limit=0` message would have differed between three tools. Without the second grep, replacing the one use of `optional_u64_param` in `semantic_search.rs` (line 667) would have left the import on line 4 unused, and `cargo clippy ... -D warnings` in `gate.sh` would have failed the gate on a warning that no test shows.
+
+**Confirming data points:** (1) `grep refuse_zero_bound` found `params.rs:232`, `symbols.rs:244` and `tree.rs:118-119`; the new `resolve_limit` calls it. (2) `grep optional_u64_param` in `semantic_search.rs` returned exactly two lines, the import and line 667, so the import is removed in the same edit. (3) For A-101, reading `index_envelope` showed the hint text for a `behind` index, which the new `activation_index` reuses word for word.
+
+**Impact:** med
+
+**Promote-when:** The same grep-before-helper step prevents a duplicated guard or an unused import in two more fixes; then it belongs in the bug-fix section of `docs/conventions/`.
+
+**Status:** validated
+
+---
+
+## F-242 — Scouted the root-choosing seam with one grep pattern and missed a second entry point
+
+**Valid:** dated 2026-11-18
+
+**Observed:** To route language-server calls by worktree I grepped `.get_or_start(` and listed five call sites. A broad test run then failed one test: the single-file overview still asked for the project root. That overview reaches the server through `crate::lsp::client_within_budget`, a second entry point that takes the same `root` and that my pattern did not match (`list_overview.rs`, two call sites; a third caller in `audit_doc_refs` was left out on purpose).
+
+**Cost:** One RED-GREEN round. It was caught only because each seam I had listed had its own test and the overview had one more. Without it the single-file overview in a worktree would still answer from tree-sitter with `[lsp warming]`, which is the symptom the bug reported.
+
+**Lesson:** Enumerate seams by the value that flows through them (here the root), with `references` on the helper that consumes it and on that helper's wrappers, not by one method name. Then give each seam its own test.
+
+**Status:** fixed-verified (`746aeb8b0`, `64105b3e1`).
+
+## F-243 — Two edits written from a partial read of the function
+
+**Valid:** dated 2026-11-18
+
+**Observed:** (1) I changed `get_lsp_client` with an `old_string` that held its last three lines and a `new_string` that did not, so the edit deleted them. `symbols` on the function showed it and I put the lines back. (2) I added a borrow of `full_path` in `do_remove` without reading that the function moves it into `mark_file_dirty_for` at line 1411. The compiler refused (E0382) and a clone fixed it.
+
+**Cost:** Two short cycles; nothing shipped. `git diff` after each structural edit is what proved the first repair complete.
+
+**Lesson:** Read the whole function before editing it in more than one place. Keep every unchanged line of `old_string` inside `new_string`, or use a smaller anchor. Run `git diff` after each edit, not at the end.
+
+**Status:** fixed-verified.
+
+## F-244 — Said no route reached a Claude peer; the enumeration script lists one
+
+**Valid:** dated 2026-11-18
+
+**Observed:** `send_message` refused a Claude target, and `ask_session` failed with an expired OAuth session. I told the operator there was no direct route to `codescout-d0`. Later `scripts/peer-sessions.sh`, run for the commit sequence, printed `SendMessage(to: "uds:/run/user/1000/cc-socks/<pid>.sock")` as an address for any listed pid. I did not try it.
+
+**Impact:** A wrong statement to the operator. A broadcast notice went out instead, and it reached every session of the repository, not only the one meant.
+
+**Lesson:** Before saying a channel does not exist, read the output of the script that enumerates the routes. Say what was tried and what failed, not that nothing exists.
+
+**Status:** open. The route was not tried, so it is not known to work.
+
+## F-245 — Recommended one server per worktree with the cost named but not measured
+
+**Valid:** dated 2026-11-18
+
+**Observed:** The decision record for the worktree routing named the cost ("4 to 5 GB each", "the first call pays a cold start") and gave confidence medium-high, without measuring either. Measured afterwards on 2026-11-18: the first `references` on a new worktree took 23.4 s, a `rename` during the load took 16.0 s, the server held 5.0 GB at 80% CPU, and its child `cargo check --workspace --all-targets` was compiling into a fresh `target/` (1.2 GB after 96 s), on a machine at load 54 with swap full. A loaded server answers in 0.2 to 0.3 s.
+
+**Impact:** The fix works, and the operator found it slow. The cost was larger than the record let the operator weigh.
+
+**Lesson:** A decision record that names a cost should carry its measurement. The time to the first answer is cheap to measure and was measurable before recommending.
+
+**Status:** promoted-to-bug-tracker: `docs/issues/2026-11-18-a-linked-worktrees-language-server-answers-first-after-23-s-and-compiles-the-workspace-into-a-fresh-target.md` (`47e51f455165c4ed`).
+
+## W-161 — Drive the old and the new binary through one MCP client against a scratch repo
+
+**Valid:** dated 2026-11-18
+
+**Observed:** A stdlib script drove `codescout start` over stdio. The same `symbols` call on a scratch repo with one linked worktree: the installed binary answered "0 matches" plus a no-symbols warning in 6.2 s; the branch binary found the symbol in 0.3 s. Controls: a symbol absent from the worktree copy answered "0 matches" without the warning, and one in the main copy was found.
+
+**Counterfactual:** The unit tests use a mock server that ignores the root, so they could not show routing. The sweep defect (`1e05f4a3bb804f98`) came out only from a live `rename`. Without the differential, "the fix works" would rest on tests that cannot see the fault.
+
+**Status:** validated.
+
+## W-162 — A background until-loop is a wake for a peer's fix
+
+**Valid:** dated 2026-11-18
+
+**Observed:** A peer's commit kept `experiments` red. I started `until [ -n "$(git log --oneline <base>..experiments -- src/tools/semantic/limit.rs)" ]; do sleep 60; done` as a background job. The completion hook woke me 14 minutes later, when the peer's fix landed, and I rebased and gated at once.
+
+**Counterfactual:** I had told the operator I could not be woken by another session. The operator proposed the loop. Without it I would have polled by hand or stopped. The loop sits in the job, so the turn never polls.
+
+**Status:** validated.
+
+## F-246 — A chained add-and-commit outran the tool's 30 s limit and left my staged rows unattributed
+
+**Valid:** dated 2026-11-18
+
+**Observed:** `git add … && git commit …` for five files of mine ran past the tool's 30 s limit (the hooks were slow: an 18.5k-line tracker, load average 54). The tool killed the chain after the `add`. The five rows stayed in the shared index with no session id. My retry `git add` did not claim them, and the foreign-index guard refused the pathspec commit as "content another session wrote", naming only my own paths. The guard's printed remedy was `CODESCOUT_INDEX_ACK="-"` with a `Co-Authored-Session-Id: -` trailer. I did not use it: nothing in the five paths was another session's (the index held none of them before my `add`, and the staged diffs matched what I had written).
+
+**Cost:** About six calls. For a stretch my files sat staged and unattributed in a shared index, exposed to a peer's broad commit.
+
+**Remedy:** `git restore --staged` on my own five named paths, a fresh `git add` in its own call, then the commit in its own call with `timeout_secs=300`. It landed as `699267cbb`, five files, every hook passed.
+
+**Lesson:** On a shared checkout give a commit chain a long `timeout_secs` from the start, or run `add` and `commit` as separate calls, which the sequence document already asks for. A killed `add` leaves unrecorded rows, and an unrecorded row looks like a peer's.
+
+**Status:** fixed-verified.
 
 ## Template for new entries
 

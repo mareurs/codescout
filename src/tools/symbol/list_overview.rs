@@ -369,11 +369,13 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             .lsp_mux_override(ctx.workspace_override.as_deref(), raw_lang)
             .await;
         let lang = crate::lsp::servers::lsp_language_id(raw_lang).to_string();
+        // A file inside a linked worktree needs a server rooted at that worktree.
+        let lsp_root = crate::util::path_security::lsp_root_for(&root, &full_path);
         let mut lsp_warming = false;
         let symbols = match crate::lsp::client_within_budget(
             ctx.lsp.clone(),
             raw_lang,
-            &root,
+            &lsp_root,
             mux_override,
             crate::lsp::LSP_FIRST_CALL_BUDGET,
         )
@@ -399,7 +401,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                 .await;
                 match looked_up {
                     Ok(symbols) => {
-                        timer.record(&*ctx.lsp, raw_lang, &root).await;
+                        timer.record(&*ctx.lsp, raw_lang, &lsp_root).await;
                         symbols
                     }
                     // A failed lookup degrades like a budget miss when there is a grammar
@@ -608,6 +610,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let include_body = include_body_explicit.unwrap_or_else(|| guard.should_include_body());
 
             let mut result = vec![];
+            // Read once: the loop below asks for a server per file.
+            let worktrees = crate::util::path_security::list_git_worktrees(&root);
             for (display_path, abs_path) in &dir_files {
                 let Some(lang) = ast::detect_language(abs_path) else {
                     continue;
@@ -618,20 +622,24 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                     .agent
                     .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
                     .await;
-                let mut symbols =
-                    if let Ok(client) = ctx.lsp.get_or_start(lang, &root, mux_override).await {
-                        let timer = LspTimer::start();
-                        let syms = client
-                            .document_symbols(abs_path, language_id)
-                            .await
-                            .unwrap_or_default();
-                        if !syms.is_empty() {
-                            timer.record(&*ctx.lsp, lang, &root).await;
-                        }
-                        syms
-                    } else {
-                        vec![]
-                    };
+                // A file inside a linked worktree needs a server rooted at that worktree.
+                let file_root =
+                    crate::util::path_security::lsp_root_for_path(&root, abs_path, &worktrees);
+                let mut symbols = if let Ok(client) =
+                    ctx.lsp.get_or_start(lang, &file_root, mux_override).await
+                {
+                    let timer = LspTimer::start();
+                    let syms = client
+                        .document_symbols(abs_path, language_id)
+                        .await
+                        .unwrap_or_default();
+                    if !syms.is_empty() {
+                        timer.record(&*ctx.lsp, lang, &file_root).await;
+                    }
+                    syms
+                } else {
+                    vec![]
+                };
 
                 if symbols.is_empty() {
                     symbols = crate::ast::extract_symbols(abs_path).unwrap_or_default();

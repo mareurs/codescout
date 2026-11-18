@@ -133,7 +133,7 @@ A box is a collection folder plus the code and the state that belong to it, join
 Two kinds of box exist:
 
 - **A lifecycle collection.** `docs/trackers/ledgers/albert-feedback/` is the first. Its `readme.md` already holds the schema, the rules and the entry template.
-- **The root box, `.codescout/`.** It has no entries. It has an index (`.codescout/harness.md`, see § 10 for the name), the root verbs (the `.py` files directly in `.codescout/scripts/`, the runner's kept-script folder; a subfolder there belongs to the box of that name), the committed memories (`.codescout/memories/`, unchanged) and the regenerable parts that exist today (the venv, the databases).
+- **The root box, `.codescout/`.** It has no entries. It has an index (`.codescout/harness.md`, see § 10 for the name), the root verbs (the `.py` files directly in `.codescout/scripts/`, the runner's kept-script folder; a subfolder there belongs to the box of that name), the committed memories (`.codescout/memories/`, unchanged) and the regenerable parts that exist today (the databases; the runner's Python environment is not among them, it lives outside every checkout under `<state dir>/codescout/venvs/<hash>/`).
 
 Verbs and state do not live in the collection folder (operator decision 7). The lifecycle layer reports every non-markdown file there as `collection_invalid` (`place`, `src/librarian/lifecycle/layout.rs:108`), and reads a `.md` file in a subfolder as an entry. Keeping code and state under `.codescout/` leaves that layer unchanged, puts all executable code of the repository in one tree, and lets an archive move of a collection move data only.
 
@@ -383,7 +383,7 @@ Settled by the builder check on 2026-11-17 (a fresh reviewer read the code; I re
 - **The actor on the CLI door.** `resolve_actor` is `pub(crate)` and reads only the environment (verified).
 - **The foreign-index guard** counts a path with no stage-log row as the caller's (`scripts/pre-commit-foreign-index.sh:301`), so a private-index commit of a new file passes it.
 - **`.codescout/` is not catalogued** (`doc(find)` under that prefix returns no row).
-- **The runner** answers `codescout py status` without building the venv (`src/cli/py/run.rs:104`, in the worktree).
+- **The runner** answers `codescout py status` without building the venv (`perform` in `src/cli/py/run.rs`: the `Status` arm calls `env::status` and never `ensure`; read on the merged tree `f5f6dc19b`).
 - **The cutover and a `log` list** (reply of session `e4a747a2`, 2026-11-17, not re-read by me): `src/librarian/cutover/` reads an entry's frontmatter only to find the body offset, to refuse a block that does not parse, to read `expects_augmentation` and to write the high-water mark with `frontmatter::upsert_int_line`, which matches a top-level `<key>:` line only. It rewrites nothing inside the frontmatter (`zones_of`, `rewrite.rs`). So a `log` list needs no cutover change, provided it stays valid YAML. That session did not check readers outside `src/librarian/cutover/`.
 
 ## References

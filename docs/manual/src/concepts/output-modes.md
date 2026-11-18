@@ -207,7 +207,6 @@ These tools respect `detail_level`, `offset`, and `limit`:
 | `references` | Reference locations | Paginated reference list |
 | `tree` | File paths | Paginated entries |
 | `grep` | Top matches | Paginated full matches |
-| `semantic_search` | Top matches with scores | Paginated full chunks |
 
 ## Tools With Fixed Output
 
@@ -219,6 +218,7 @@ switching:
 | `grep` | Always returns up to `max_results` matches (default: 50) |
 | `tree` (with glob) | Always returns up to `max_results` paths (default: 100) |
 | `symbols` | Returns all symbols in a file (bounded by nature) |
+| `semantic_search` | Always returns each result with its whole chunk in `content`. It takes `limit` and `offset` and refuses `detail_level` |
 
 For these tools, use their own `limit` or `max_results` parameter to control
 output size. They do not use the `detail_level` / `offset` / `limit` pattern.
