@@ -405,23 +405,22 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
 /// changed would never rebuild the environment, and its path can lead outside `.codescout/py/`.
 ///
 /// The lines are judged as pip reads them, which covers how uv reads them (checked against
-/// uv 0.9.18 and pip 26.2.2): decoded by a byte order mark ([`decodings`]), split as Python's
+/// uv 0.9.18 and pip 26.2.2): decoded by a byte order mark ([`decodings`]) or as
+/// [`bom_less_texts`] says (every text either installer can read is judged; a manifest whose
+/// text the runner cannot know is refused), split as Python's
 /// `str.splitlines` splits ([`python_lines`]), and joined, cleared of comments and stripped
 /// ([`logical_lines`]).
 fn manifest_refusal(manifest: &[u8]) -> Option<String> {
     let texts = match decodings(manifest) {
         Some(texts) => texts,
-        None => {
-            if let Some((number, name)) = declared_encoding(manifest) {
-                return Some(format!(
-                    "line {number} declares the encoding `{name}`, and pip then decodes the \
-                     manifest by it, so `codescout py` cannot check its lines. Remove the \
-                     declaration and save `.codescout/py/requirements.txt` as UTF-8"
-                ));
-            }
-            vec![String::from_utf8_lossy(manifest).into_owned()]
-        }
+        None => match bom_less_texts(manifest) {
+            Ok(texts) => texts,
+            Err(reason) => return Some(reason),
+        },
     };
+    if texts.is_empty() {
+        return Some(NOT_UTF8.to_string());
+    }
     let (number, line) = texts.iter().find_map(|text| {
         logical_lines(text)
             .into_iter()
@@ -454,7 +453,12 @@ fn decodings(bytes: &[u8]) -> Option<Vec<String>> {
             .collect()
     }
     if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
-        return Some(vec![String::from_utf8_lossy(rest).into_owned()]);
+        return Some(
+            std::str::from_utf8(rest)
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        );
     }
     if let Some(rest) = bytes.strip_prefix(b"\xff\xfe\x00\x00") {
         return Some(vec![
@@ -474,24 +478,77 @@ fn decodings(bytes: &[u8]) -> Option<Vec<String>> {
     None
 }
 
-/// The encodings a manifest may declare: those in which every ASCII character is its own byte,
-/// so the UTF-8 reading of [`manifest_refusal`] sees what pip sees. Compared lower case, with `_`
-/// read as `-`.
-const DECLARABLE_ENCODINGS: &[&str] = &[
-    "utf-8",
-    "utf8",
-    "utf-8-sig",
-    "ascii",
-    "us-ascii",
-    "latin-1",
-    "latin1",
-    "iso-8859-1",
-    "iso8859-1",
+/// The encodings a manifest may declare, each with how it is decoded to judge it, as pip decodes
+/// it: the UTF-8 family strictly, ASCII strictly, Latin-1 one char per byte. Compared lower case,
+/// with `_` read as `-`. Any other declaration is refused.
+const DECLARABLE_ENCODINGS: &[(&str, Declared)] = &[
+    ("utf-8", Declared::Utf8),
+    ("utf8", Declared::Utf8),
+    ("utf-8-sig", Declared::Utf8),
+    ("ascii", Declared::Ascii),
+    ("us-ascii", Declared::Ascii),
+    ("latin-1", Declared::Latin1),
+    ("latin1", Declared::Latin1),
+    ("iso-8859-1", Declared::Latin1),
+    ("iso8859-1", Declared::Latin1),
 ];
 
-/// The line number and name of an encoding that one of the first two lines declares, as pip
-/// finds it (a line that starts with `#` and holds `coding[:=]\s*([-\w.]+)`, PEP 263), when it is
-/// not one of [`DECLARABLE_ENCODINGS`].
+/// Why a manifest that no installer reads as text, or that pip reads by the locale's encoding,
+/// is refused.
+const NOT_UTF8: &str = "the manifest is not UTF-8, nor valid in an encoding it declares, so pip \
+     would decode it by the locale's encoding (or fail) and `codescout py` cannot check its lines. \
+     Save `.codescout/py/requirements.txt` as UTF-8";
+
+/// How a declared encoding of [`DECLARABLE_ENCODINGS`] decodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Declared {
+    Utf8,
+    Ascii,
+    Latin1,
+}
+
+/// The texts that pip and uv read from a manifest with no byte order mark, or why the runner
+/// cannot know them.
+///
+/// - A declaration (PEP 263) makes pip decode by it; uv ignores it and reads UTF-8. So both texts
+///   are judged: the declared decoding and, when the bytes are UTF-8, the UTF-8 one. A
+///   declaration outside [`DECLARABLE_ENCODINGS`] is refused.
+/// - With no declaration both read UTF-8. A manifest that is not UTF-8 is refused: pip then
+///   decodes it by the locale's encoding, which the runner cannot know (under EUC-JP `\xa1\xa1`
+///   is U+3000, whitespace that `strip` removes in front of an `-r`).
+/// - Bytes that the declared decoding rejects make pip fail; such a manifest is refused too, with
+///   the same reason, rather than judged by a reading that no installer makes.
+fn bom_less_texts(manifest: &[u8]) -> Result<Vec<String>, String> {
+    let utf8 = std::str::from_utf8(manifest).ok().map(str::to_string);
+    let not_utf8 = || NOT_UTF8.to_string();
+    let Some((number, name)) = declared_encoding(manifest) else {
+        return utf8.map(|text| vec![text]).ok_or_else(not_utf8);
+    };
+    let normalized = name.to_ascii_lowercase().replace('_', "-");
+    let Some(&(_, declared)) = DECLARABLE_ENCODINGS
+        .iter()
+        .find(|(known, _)| *known == normalized)
+    else {
+        return Err(format!(
+            "line {number} declares the encoding `{name}`, and pip then decodes the manifest by \
+             it, so `codescout py` cannot check its lines. Remove the declaration and save \
+             `.codescout/py/requirements.txt` as UTF-8"
+        ));
+    };
+    let by_declaration = match declared {
+        Declared::Utf8 => utf8.clone(),
+        Declared::Ascii => manifest.is_ascii().then(|| utf8.clone()).flatten(),
+        Declared::Latin1 => Some(manifest.iter().map(|&b| char::from(b)).collect()),
+    };
+    let texts: Vec<String> = by_declaration.into_iter().chain(utf8).collect();
+    if texts.is_empty() {
+        return Err(not_utf8());
+    }
+    Ok(texts)
+}
+
+/// The line number and name of the encoding that one of the first two lines declares, as pip
+/// finds it (the first line that starts with `#` and holds `coding[:=]\s*([-\w.]+)`, PEP 263).
 fn declared_encoding(bytes: &[u8]) -> Option<(usize, String)> {
     fn declared_on(line: &[u8]) -> Option<String> {
         if line.first() != Some(&b'#') {
@@ -519,10 +576,6 @@ fn declared_encoding(bytes: &[u8]) -> Option<(usize, String)> {
         .take(2)
         .enumerate()
         .find_map(|(index, line)| Some((index + 1, declared_on(line)?)))
-        .filter(|(_, name)| {
-            let name = name.to_ascii_lowercase().replace('_', "-");
-            !DECLARABLE_ENCODINGS.contains(&name.as_str())
-        })
 }
 
 /// Whitespace as Python's `str.isspace` has it: Unicode whitespace and `\x1c`-`\x1f`.
@@ -2490,6 +2543,69 @@ six -r extra.txt\n\
 ";
         assert_eq!(manifest_refusal(manifest.as_bytes()), None);
         assert_eq!(manifest_refusal(b""), None);
+    }
+    // F1 (re-review I-1): pip decodes a manifest that declares Latin-1 as Latin-1, where `0x85` is a
+    // line break (NEL) and `0xA0` whitespace (NBSP); pip 26.2.2 read the included file in each of
+    // these. The check must judge the text pip reads, not a lossy UTF-8 reading of the bytes.
+    // mutation: judge a declared manifest by a lossy UTF-8 reading again; judge only the declared
+    // decoding and not uv's UTF-8 one.
+    #[test]
+    fn a_manifest_that_declares_latin_1_is_judged_as_latin_1() {
+        for (manifest, line) in [
+            (&b"# -*- coding: latin-1 -*-\n\xa0-r extra.txt\n"[..], 2),
+            (b"# -*- coding: latin-1 -*-\nsix\x85-r extra.txt\n", 3),
+            (b"# coding: iso-8859-1\n\xa0-r extra.txt\n", 2),
+            (b"#!x\n# coding: latin-1\n\xa0-r extra.txt\n", 3),
+        ] {
+            let reason = manifest_refusal(manifest)
+                .unwrap_or_else(|| panic!("{manifest:?} was not refused"));
+            assert!(
+                reason.contains(&format!("line {line}:"))
+                    && reason.contains("cannot include files"),
+                "{manifest:?}: {reason}"
+            );
+        }
+        // uv ignores the declaration and reads UTF-8: a line that UTF-8 shows is judged too.
+        let reason = manifest_refusal("# coding: latin-1\n\u{a0}-r extra.txt\n".as_bytes());
+        assert!(reason.is_some_and(|r| r.contains("line 2:")));
+    }
+
+    // With no BOM and no declaration, pip tries UTF-8 and then the locale's encoding, which the
+    // runner cannot know: under EUC-JP `\xa1\xa1` is U+3000, which `strip` removes, so
+    // `\xa1\xa1-r extra.txt` would read the file. Such a manifest is refused whatever it holds.
+    // mutation: judge it as Latin-1 only (misses the EUC-JP case); judge it by a lossy UTF-8
+    // reading.
+    #[test]
+    fn an_undeclared_manifest_that_is_not_utf_8_is_refused() {
+        for manifest in [
+            &b"\xa0-r extra.txt\n"[..],
+            b"\xa1\xa1-r extra.txt\n",
+            b"six\n# caf\xe9\n",
+            b"\xef\xbb\xbfsix\n\xff\n",
+        ] {
+            let reason = manifest_refusal(manifest)
+                .unwrap_or_else(|| panic!("{manifest:?} was not refused"));
+            assert!(reason.contains("is not UTF-8"), "{manifest:?}: {reason}");
+        }
+    }
+
+    // No false refusal: accented comments in UTF-8, or in Latin-1 under a declaration, with
+    // ordinary pins.
+    // mutation: refuse every manifest with a byte above 0x7F.
+    #[test]
+    fn accented_comments_in_utf_8_or_declared_latin_1_are_not_refused() {
+        let utf8 = "# les paquets du caf\u{e9}, \u{c5}sa et \u{e0} faire\nrequests==2.32.3\nrich>=13  # \u{e9}t\u{e9}\n";
+        assert_eq!(manifest_refusal(utf8.as_bytes()), None);
+        assert_eq!(
+            manifest_refusal(
+                b"# -*- coding: latin-1 -*-\n# caf\xe9 \xe0 faire\nrequests==2.32.3\n"
+            ),
+            None
+        );
+        assert_eq!(
+            manifest_refusal("\u{feff}# caf\u{e9}\nsix\n".as_bytes()),
+            None
+        );
     }
 
     // A state directory that does not exist yet, under a linked parent (`~/.local` linked by a

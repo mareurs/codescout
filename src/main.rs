@@ -264,8 +264,10 @@ enum Commands {
     /// (`--index-url`), an editable or URL requirement, or a source package whose build runs code
     /// at install time. It cannot include files: a line with an `-r`/`--requirement` or
     /// `-c`/`--constraint` option, in any spelling pip or uv reads, is refused with exit 70 before
-    /// anything is installed, because the stamp covers the manifest's own bytes only. A manifest
-    /// that declares an encoding other than UTF-8, ASCII or Latin-1 is refused too. Put the
+    /// anything is installed, because the stamp covers the manifest's own bytes only. Its lines
+    /// are judged as each installer decodes them. A manifest that declares an encoding other than
+    /// UTF-8, ASCII or Latin-1 is refused too, and so is one that is neither UTF-8 nor valid in
+    /// the encoding it declares (pip would fall back to the locale's encoding). Put the
     /// lines an included file holds in the manifest itself. Read the manifest first in a
     /// checkout you do not trust.
     /// A built environment is marked by a stamp
