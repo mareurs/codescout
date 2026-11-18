@@ -103,7 +103,8 @@
 //!   blob at that path). The data cannot tell "the old walk skips it" from "the old catalog is
 //!   stale", so a row of the first kind may also be a file added since the old catalog last ran.
 //! - [`DiffCause::KeyOutsideSpace`]: an only-old document whose path is in the derived `skipped`
-//!   table with reason `outside_key_space`. A path skipped as `not_utf8` or `symlink` is not
+//!   table with reason `outside_key_space`. A path skipped as `not_utf8` or `symlink` (or, in an
+//!   index built over a working tree, `read_refused`) is not
 //!   explained by a listed cause and stays `Unexplained` (the reason is shown in `new`).
 //! - [`DiffCause::ParseRule`]: a `title`, `kind` or `status` difference on a document whose
 //!   derived `parse_note` is `frontmatter_error`; or a `tags` difference whose every differing tag

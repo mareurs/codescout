@@ -111,8 +111,9 @@ impl Layer {
     }
 
     /// The file is on disk and was not read (a link, a path outside the key space, a file the read
-    /// door refused): it replaces
-    /// the commit's file of that path with a skip, and its row carries no hash.
+    /// door refused): it replaces the commit's file of that path with a skip, and its row carries
+    /// no hash. The row does not say which skip it is (a link and a refused directory both store
+    /// `(path, modified, NULL)`); [`stored_skips_match`] compares the reason.
     fn skip(&mut self, rel_path: &str, state: LayerState, reason: Skip) {
         self.upserts.push(ScannedFile {
             rel_path: rel_path.to_owned(),
@@ -306,11 +307,33 @@ pub(super) fn laid_over(mut files: Vec<ScannedFile>, layer: &Layer) -> Vec<Scann
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     files
 }
+/// Whether the `skipped` table holds, for every file `layer` makes a skip, that file's reason.
+///
+/// A skip's `worktree_layer` row is `(path, state, NULL)` whatever the reason, and the status names
+/// a file that became a directory and one that became a link alike, so the rows cannot tell a
+/// `read_refused` from a `symlink`. A path of the layer has one `skipped` row at most (a refresh
+/// replaces the rows of its paths), so the reason the layer gives, found there, is the stored one.
+/// For rows equal in every other column, this is what makes "the stored layer is the working
+/// tree's" imply "the stored index is a fresh index's".
+pub(super) fn stored_skips_match(conn: &Connection, layer: &Layer) -> rusqlite::Result<bool> {
+    let mut stored =
+        conn.prepare_cached("SELECT 1 FROM skipped WHERE rel_path = ?1 AND reason = ?2")?;
+    for file in &layer.upserts {
+        if let Err(skip) = &file.text {
+            if !stored.exists(rusqlite::params![file.rel_path, skip.reason()])? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// Whether `worktree_layer` holds exactly the rows that [`update_with_working_tree`] would store
 /// over `commit` (`HEAD`'s commit) now: the same `(rel_path, state, sha256)` rows, compared as
-/// sorted lists. The rows are made as the update makes them, by [`changed_markdown`] and
-/// [`read_layer`] with the commit's key space, so every changed file is read and hashed again; an
-/// error of either fails the check as it would fail the update.
+/// sorted lists, and the same skip reason for every skipped file ([`stored_skips_match`]). The
+/// rows are made as the update makes them, by [`changed_markdown`] and [`read_layer`] with the
+/// commit's key space, so every changed file is read and hashed again; an error of either fails
+/// the check as it would fail the update.
 pub(super) fn layer_matches(
     conn: &Connection,
     repo: &git2::Repository,
@@ -320,18 +343,24 @@ pub(super) fn layer_matches(
     let space = key_space_from_commit(repo, commit)?;
     let paths = changed_markdown(repo, commit)?;
     let door = read_door::for_project(workdir);
-    let mut now: Vec<(String, String, Option<String>)> =
-        read_layer(&door, workdir, &space, &paths)?
-            .rows
-            .into_iter()
-            .map(|row| (row.rel_path, row.state.to_owned(), row.sha256))
-            .collect();
+    let layer = read_layer(&door, workdir, &space, &paths)?;
+    let mut now: Vec<(String, String, Option<String>)> = layer
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.rel_path.clone(),
+                row.state.to_owned(),
+                row.sha256.clone(),
+            )
+        })
+        .collect();
     now.sort();
     let stored: Vec<(String, String, Option<String>)> = conn
         .prepare("SELECT rel_path, state, sha256 FROM worktree_layer ORDER BY rel_path")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(now == stored)
+    Ok(now == stored && stored_skips_match(conn, &layer)?)
 }
 
 /// Bring the derived index to `input.commit` with the working tree's changed markdown laid over
@@ -344,7 +373,8 @@ pub(super) fn layer_matches(
 /// `HEAD`, so it says nothing about another commit. The repo name, the rules, the key space and
 /// the augmentation sidecars stay the commit's. The text is read through
 /// [`read_door::for_project`] on the working directory; an I/O error fails the update (a refusal
-/// of one file by the door is that file's skip, `read_refused`) and leaves the index as it was. The parse cache and the git-history cache are used as in
+/// of one file by the door is that file's skip, `read_refused`) and leaves the index as it was.
+/// The parse cache and the git-history cache are used as in
 /// [`update`](super::incremental::update).
 ///
 /// Its production caller is `reader::open_fresh`, which runs it when the index is not current
@@ -376,7 +406,20 @@ fn working_tree_layer(input: &BuildInput) -> anyhow::Result<Layer> {
     }
     let paths = changed_markdown(input.repo, input.commit)?;
     let door = read_door::for_project(workdir);
-    read_layer(&door, workdir, &input.space, &paths)
+    let layer = read_layer(&door, workdir, &input.space, &paths)?;
+    let refused = layer
+        .upserts
+        .iter()
+        .filter(|file| file.text == Err(Skip::ReadRefused))
+        .count();
+    if refused > 0 {
+        // A count and no path: the log names no file of the checkout.
+        tracing::info!(
+            refused,
+            "derived index: working-tree files the read door refused are skipped"
+        );
+    }
+    Ok(layer)
 }
 
 #[cfg(test)]
@@ -939,6 +982,89 @@ mod tests {
         let second = open_fresh(&root).unwrap();
         assert_eq!(second.refresh, Refresh::Current);
     }
+    // The skip reason is part of the layer's identity: `read_refused` and `symlink` both store the
+    // row `(path, modified, NULL)`, and the status calls a file turned into a directory and a file
+    // turned into a link `modified` alike. After every transition of one tracked path the index
+    // must be what a fresh index of the same working tree is, and `Current` only then.
+    // mutations: compare only `(rel_path, state, sha256)` in `layer_matches` (the directory <-> link
+    // steps stay `Current` and keep the other reason); drop the skip's upsert; take the committed
+    // text of the refused path.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_path_through_every_shape_leaves_an_index_equal_to_a_fresh_one() {
+        use crate::librarian::derived::reader::{open_fresh, Refresh};
+        const B_EDITED: &str = "# B, edited\n\n## B-1 — an entry\n";
+        let mut files = corpus();
+        files.push((".gitignore", "/.codescout/derived.db*\n"));
+        let c = clone_of(&files);
+        let root = std::fs::canonicalize(&c.path).unwrap();
+        let b = root.join("docs/b.md");
+
+        // The oracle: a fresh index given one layered update of this working tree as it is now.
+        let fresh_dump = || {
+            let mut oracle = open_in_memory().unwrap();
+            update(&mut oracle, &root).unwrap();
+            dump_all(&oracle)
+        };
+        // One transition: the index changes, equals the oracle, names the reason `b.md` is
+        // skipped for (none for a read file), and the next call finds it current.
+        let check = |label: &str, reason: Option<&str>| {
+            let fresh = open_fresh(&root).unwrap();
+            assert!(
+                matches!(fresh.refresh, Refresh::Updated { .. }),
+                "{label}: the index was reported {:?}",
+                fresh.refresh
+            );
+            assert_eq!(
+                dump_all(&fresh.conn),
+                fresh_dump(),
+                "{label}: not a fresh index"
+            );
+            let reasons: Vec<String> = skipped(&fresh.conn)
+                .into_iter()
+                .filter(|(path, _)| path == "docs/b.md")
+                .map(|(_, reason)| reason)
+                .collect();
+            assert_eq!(
+                reasons,
+                reason.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+                "{label}"
+            );
+            drop(fresh);
+            let again = open_fresh(&root).unwrap();
+            assert_eq!(again.refresh, Refresh::Current, "{label}: second call");
+            assert_eq!(dump_all(&again.conn), fresh_dump(), "{label}: second call");
+        };
+
+        drop(open_fresh(&root).unwrap());
+
+        write(&root, "docs/b.md", B_EDITED.as_bytes());
+        check("committed -> edited regular file", None);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("edited -> directory", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        write(&root, "docs/b.md", B_EDITED.as_bytes());
+        check("refused -> edited regular file", None);
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("edited -> directory again", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        std::os::unix::fs::symlink("a.md", &b).unwrap();
+        check("refused -> symlink", Some("symlink"));
+
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        check("symlink -> directory", Some("read_refused"));
+
+        std::fs::remove_dir(&b).unwrap();
+        git(&root, &["checkout", "--", "docs/b.md"]);
+        check("directory -> restored to the committed file", None);
+    }
 
     // A tracked directory replaced on disk by a link to a directory outside the clone: libgit2
     // stats the tracked path through the link and reports it modified, the path's own last
@@ -987,24 +1113,32 @@ mod tests {
         // in any stored value, the parse cache (which `dump_all` leaves out) included.
         assert!(!documents(&conn).contains(&"docs/trackers/bug-log.md".to_owned()));
         let outside_path = outside.to_string_lossy().into_owned();
+        let outside_real = std::fs::canonicalize(&outside)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let all = dump_all(&conn);
-        assert!(
-            !all.values()
-                .flatten()
-                .flatten()
-                .any(|v| v.contains(MARKER) || v.contains(&outside_path)),
-            "the outside file or its location reached a stored value"
-        );
+        for location in [&outside_path, &outside_real] {
+            assert!(
+                !all.values()
+                    .flatten()
+                    .flatten()
+                    .any(|v| v.contains(MARKER) || v.contains(location.as_str())),
+                "the outside file or its location reached a stored value"
+            );
+        }
         assert_ne!(all, before, "the skip is stored");
-        let cached: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM parse_cache WHERE metadata_json || entries_json || \
-                 citations_json || chunks_json || facts_json LIKE '%' || ?1 || '%'",
-                [MARKER],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(cached, 0);
+        for needle in [MARKER, outside_path.as_str(), outside_real.as_str()] {
+            let cached: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM parse_cache WHERE instr(metadata_json || entries_json \
+                     || citations_json || chunks_json || facts_json, ?1) > 0",
+                    [needle],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(cached, 0, "{needle} reached the parse cache");
+        }
     }
 
     // mutation: strip `\r` before hashing, the two hashes then match.

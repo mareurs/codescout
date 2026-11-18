@@ -55,7 +55,7 @@ use super::changes::{plan, Base, RefreshPlan};
 use super::history;
 use super::incremental;
 use super::scan::{scan_commit, scan_paths, ScannedFile};
-use super::worktree::{laid_over, Layer};
+use super::worktree::{laid_over, stored_skips_match, Layer};
 use crate::librarian::identity::index::{defined_tokens, KeyIndex};
 use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::identity::repo_name::RepoName;
@@ -165,7 +165,9 @@ pub(super) fn refresh_between(
         .context("taking the write lock of the refresh")?;
     let now = read_base(&tx)?;
     if now.as_ref() != Some(&base) {
-        if now.as_ref() == Some(&target) {
+        // The layer's rows do not say which skip a path is, so the target is also the stored
+        // state only when the stored skip reasons are the layer's.
+        if now.as_ref() == Some(&target) && stored_skips_match(&tx, layer)? {
             // Another refresh wrote this target: dropping `tx` rolls back a transaction that
             // wrote nothing.
             report.work = RefreshWork::Incremental { reread: 0 };
@@ -914,6 +916,58 @@ mod tests {
 
         assert_eq!(report.work, RefreshWork::Full(FullReason::BaseMoved));
         assert_eq!(dump_all(&conn), fresh_dump(&f.repo, b_edited));
+    }
+
+    /// A layer of one file, `docs/b.md`, skipped for `reason`: the row is `(docs/b.md, modified,
+    /// NULL)` whatever the reason.
+    fn skip_layer(reason: crate::librarian::derived::scan::Skip) -> Layer {
+        Layer {
+            upserts: vec![ScannedFile {
+                rel_path: "docs/b.md".to_owned(),
+                sha256: String::new(),
+                text: Err(reason),
+            }],
+            removed: BTreeSet::new(),
+            rows: vec![crate::librarian::derived::worktree::LayerRow {
+                rel_path: "docs/b.md".to_owned(),
+                state: "modified",
+                sha256: None,
+            }],
+        }
+    }
+
+    // A skip's layer row does not say which skip it is. mutation: take a stored base equal to the
+    // target in `(rel_path, state, sha256)` for the target, whatever the stored skip reasons: the
+    // `symlink` row of the other writer stays where this refresh's `read_refused` belongs.
+    #[test]
+    fn a_target_another_writer_wrote_with_another_skip_reason_is_not_ours() {
+        use crate::librarian::derived::scan::Skip;
+        let f = fixture(&[REPO_TOML, ("docs/a.md", "# A\n"), ("docs/b.md", "# B\n")]);
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut conn) = file_index(dir.path());
+        refresh_to(&mut conn, &f.repo, f.first);
+        let commit = f.repo.find_commit(f.first).unwrap();
+        let input = BuildInput::from_commit(&f.repo, &commit, Path::new(ROOT)).unwrap();
+
+        let report = refresh_between(
+            &mut conn,
+            &input,
+            &Parser::PRODUCTION,
+            &skip_layer(Skip::ReadRefused),
+            None,
+            &|| {
+                let mut other = schema::open(&path).unwrap();
+                let other_layer = skip_layer(Skip::Symlink);
+                refresh(&mut other, &input, &Parser::PRODUCTION, &other_layer, None).unwrap();
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.work, RefreshWork::Full(FullReason::BaseMoved));
+        let mut oracle = open_in_memory().unwrap();
+        let layer = skip_layer(Skip::ReadRefused);
+        refresh(&mut oracle, &input, &Parser::PRODUCTION, &layer, None).unwrap();
+        assert_eq!(dump_all(&conn), dump_all(&oracle));
     }
 
     // mutation: skip the check of the base under the write lock, or rewrite the paths although
