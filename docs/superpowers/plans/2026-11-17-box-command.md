@@ -128,7 +128,7 @@ What it prints:
   - `opening_the_root_creates_no_python_environment`: run with `XDG_STATE_HOME` set to an empty temp dir; after the call that dir holds no `codescout/venvs` entry, and the exit is 0.
   - `json_shapes`: `--json` on the root and on a key each emit one object with `"shown": true`; a failure emits `{"shown": false, "not_shown": ...}`.
 - [ ] **Step 2: Run them:** `scripts/with-slot.sh cargo test --no-default-features --lib cli::boxes`. Expected: FAIL (no module).
-- [ ] **Step 3: Implement.** The docstring line: the first non-empty line after an opening `"""` or `'''` that is the first statement of the file (skip a shebang, an encoding comment and blank lines), trimmed, closing quotes removed. The `py status` line comes from spawning `self_exe() py --project <root> status`; on any spawn failure print `python environment: unknown (<reason>)` and keep exit 0.
+- [ ] **Step 3: Implement.** The docstring line: the first non-empty line after an opening `"""` or `'''` that is the first statement of the file (skip a shebang, an encoding comment, any other `#` comment line and blank lines, as Python does: a comment is not a statement), trimmed, closing quotes removed. The `py status` line comes from spawning `self_exe() py --project <root> status`; on any spawn failure print `python environment: unknown (<reason>)` and keep exit 0.
 - [ ] **Step 4: Run them.** Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(cli): codescout box opens the root box and a collection box`.
 
