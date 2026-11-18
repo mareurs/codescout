@@ -45,8 +45,7 @@ impl Tool for GetGuide {
     fn description(&self) -> &str {
         "Deep guidance for a topic; call with no args to list every topic + one-line summaries. \
          Covers librarian(+runtime), trackers, error-handling, progressive-disclosure, workspace-state, \
-         iron-laws, symbol-navigation, untrusted-content, and project-activation-bootstrap. \
-         Full guide returned inline."
+         iron-laws, symbol-navigation, untrusted-content, and project-activation-bootstrap."
     }
 
     fn input_schema(&self) -> Value {
