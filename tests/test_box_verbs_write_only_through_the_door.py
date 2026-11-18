@@ -8,8 +8,10 @@ the test also runs on planted verbs, so a scanner that matches nothing cannot pa
 
 Flagged: `open`, `io.open`, `codecs.open`, `Path.open` and any other `.open(` whose mode is not a
 read-only constant (a variable mode is a violation; no mode is a read); `os.open` unless its flags
-are `os.O_RDONLY`; `.write_text`, `.write_bytes`, `.mkdir`, `.touch` on any receiver; `os.replace`,
-`os.rename`, `os.remove`, `os.unlink`, `os.makedirs`, `os.mkdir`, `os.system`, `os.popen`; any use
+are `os.O_RDONLY`; `.write_text`, `.write_bytes`, `.mkdir`, `.touch`, `.unlink`, `.rename`, `.rmdir` on any receiver
+(`.replace` is not flagged: it is `str.replace` as often as not); `os.replace`, `os.rename`,
+`os.remove`, `os.unlink`, `os.makedirs`, `os.mkdir`, `os.system`, `os.popen`, `os.truncate`,
+`os.write`, `os.fdopen`, `os.removedirs`, `os.rmdir`, `os.chmod`; an `open(**kw)` call; any use
 of `shutil` or `subprocess`; `from os import` of one of those names; a source that does not parse.
 Not seen: a call built from strings (`getattr(os, name)`), or an alias (`o = os`).
 """
@@ -18,8 +20,11 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".codescout" / "scripts"
 
-ATTRIBUTE_CALLS = {"write_text", "write_bytes", "mkdir", "touch"}
-OS_NAMES = {"replace", "rename", "remove", "unlink", "makedirs", "mkdir", "system", "popen", "open"}
+ATTRIBUTE_CALLS = {"write_text", "write_bytes", "mkdir", "touch", "unlink", "rename", "rmdir"}
+OS_NAMES = {
+    "replace", "rename", "remove", "unlink", "makedirs", "mkdir", "system", "popen", "open",
+    "truncate", "write", "fdopen", "removedirs", "rmdir", "chmod",
+}
 BANNED_MODULES = {"shutil", "subprocess"}
 MODE_LETTERS = set("wax+")
 OPEN_MODULES = {"io", "codecs"}
@@ -41,6 +46,11 @@ def _keyword(call, name):
 
 def _open_violation(call):
     func = call.func
+    is_open = (isinstance(func, ast.Name) and func.id == "open") or (
+        isinstance(func, ast.Attribute) and func.attr == "open"
+    )
+    if is_open and any(kw.arg is None for kw in call.keywords):
+        return "open with **kwargs: its mode is not visible"
     if isinstance(func, ast.Name) and func.id == "open":
         positional = 1
     elif isinstance(func, ast.Attribute) and func.attr == "open":
@@ -132,6 +142,16 @@ WRITE_FORMS = {
     "os.unlink": "os.unlink(a)",
     "os.makedirs": "os.makedirs(a)",
     "os.mkdir": "os.mkdir(a)",
+    "attribute unlink": "p.unlink()",
+    "attribute rename": "p.rename(q)",
+    "attribute rmdir": "p.rmdir()",
+    "os.truncate": "os.truncate(p, 0)",
+    "os.write": "os.write(fd, b'x')",
+    "os.fdopen": "os.fdopen(fd, 'w')",
+    "os.removedirs": "os.removedirs(a)",
+    "os.rmdir": "os.rmdir(a)",
+    "os.chmod": "os.chmod(a, 0o600)",
+    "open kwargs": "open(p, **kw)",
     "mkdir": "p.mkdir()",
     "touch": "p.touch()",
     "os.system": "os.system('echo > f')",
@@ -155,6 +175,7 @@ READ_FORMS = {
     "Path.open none": "Path(p).open()",
     "os.open read only": "os.open(p, os.O_RDONLY)",
     "read_text": "text = p.read_text()",
+    "str.replace": "name = s.replace('a', 'b')",
     "from os import path": "from os import path",
     "comment": "# p.write_text('x') is what a verb must not do\n",
 }

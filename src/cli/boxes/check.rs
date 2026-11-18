@@ -32,7 +32,7 @@ pub struct Findings {
     pub scope: String,
     /// Tree problems: a file the lifecycle tree could not place, parse or validate.
     pub problems: Vec<String>,
-    /// `<entry path>: <complaint>` for each live entry whose log ends at another status.
+    /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
 }
 

@@ -5,11 +5,14 @@
 //! repository itself: its index is `.codescout/harness.md` and its verbs sit directly in
 //! `.codescout/scripts/`.
 //!
-//! Opening lists the verbs from the file names and the first docstring line; it starts no Python.
+//! Opening a collection's box lists the verbs from the file names and the first docstring line and
+//! starts no Python. The root view runs `py status`, which starts the interpreter when the
+//! environment is current.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
-//! `check` adds `1` (findings) and passes through a non-zero `check.py` code.
+//! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds
+//! `1` when the commit step failed (a hook refused, or the commit could not be identified).
 
 pub mod check;
 pub mod commit;
@@ -324,6 +327,7 @@ mod tests {
         let out = r.run(Some("l/../x"), false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+        assert!(out.stdout.contains("not a plain name"), "{out:?}");
         assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
     }
 

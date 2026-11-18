@@ -303,6 +303,8 @@ def test_a_failed_call_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
     assert code == 2
     assert out.splitlines()[0].startswith(REFUSAL)
     assert "the door said no" in out
+
+
 def test_a_https_link_is_not_a_windows_drive_path(world, monkeypatch, capsys):
     link = "see https://github.com/foo/bar/issues/1 and http://localhost:8080/x"
     fields = {"severity": "low", "surface": "docs at https://example.com/a", "build": "b"}

@@ -205,6 +205,10 @@ mod tests {
         let names: Vec<_> = v.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(v[1].description, "B.");
+        // A folder that a traversal would reach: without the guard it would list `x`.
+        let sibling = d.path().join(".codescout/l");
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("x.py"), "").unwrap();
         assert!(verbs(d.path(), Some("../l")).is_empty());
         assert!(verbs(d.path(), None).is_empty());
     }

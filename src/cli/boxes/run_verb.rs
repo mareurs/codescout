@@ -206,6 +206,7 @@ pub fn run_and_commit(
     });
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
+        say_failed_verb(&ran, &mut std::io::stderr());
         return Ok(ran.code);
     }
     let Some((dir, schema)) = schema else {
@@ -215,6 +216,18 @@ pub fn run_and_commit(
     // those paths and is never a `NOT DONE`, which would invite a second run and duplicates.
     let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
     Ok(conclude(result, &ran, &mut std::io::stderr()))
+}
+
+/// A verb that exited non-zero is never committed. When it created files first, say so: they stay
+/// untracked and nothing else would tell the session. Silent when it created none.
+fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
+    if ran.created.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "not committed: the verb exited {}", ran.code);
+    for p in &ran.created {
+        let _ = writeln!(out, "  {p} (left in the working tree)");
+    }
 }
 
 /// Say what the commit step did and give the exit code: the verb's own, or 1 when a commit was
@@ -588,6 +601,27 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 3);
         assert_eq!(run_and_commit(&exe, r.path(), "l", "file", &[]).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_failed_verb_that_created_files_says_so() {
+        let ran = VerbRun {
+            code: 3,
+            created: vec!["d/a.md".into()],
+            before: Default::default(),
+        };
+        let mut out = Vec::new();
+        say_failed_verb(&ran, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("not committed: the verb exited 3"), "{text}");
+        assert!(text.contains("d/a.md"), "{text}");
+        let none = VerbRun {
+            created: vec![],
+            ..ran
+        };
+        let mut out = Vec::new();
+        say_failed_verb(&none, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

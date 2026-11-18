@@ -120,6 +120,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
 /// environment of this process and nothing more.
 fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
+        .arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
         .args(args)
@@ -242,7 +243,8 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
         .flat_map(|base| {
             folders(root, base)
                 .into_iter()
-                .filter(|n| !live.contains(n.as_str()))
+                // Bytecode folders of a verb imported by importlib are no box.
+                .filter(|n| n != "__pycache__" && !live.contains(n.as_str()))
                 .map(move |n| format!("{base}/{n}"))
         })
         .collect()
@@ -355,4 +357,27 @@ pub fn open_root(
         t
     };
     Ok(Outcome { code: 0, stdout })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bytecode_folder_is_not_a_missing_box_and_a_real_one_is() {
+        let d = tempfile::tempdir().unwrap();
+        for p in [
+            ".codescout/scripts/__pycache__",
+            ".codescout/state/__pycache__",
+            ".codescout/scripts/nobox",
+            ".codescout/state/live",
+        ] {
+            std::fs::create_dir_all(d.path().join(p)).unwrap();
+        }
+        let live: BTreeSet<&str> = ["live"].into_iter().collect();
+        assert_eq!(
+            missing_boxes(d.path(), &live),
+            [".codescout/scripts/nobox".to_string()]
+        );
+    }
 }
