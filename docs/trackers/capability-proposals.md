@@ -11,7 +11,7 @@ tags:
 - reflective
 - backlog
 topic: capability-proposals
-entry_high_water_CAP: 13
+entry_high_water_CAP: 14
 entry_prefix: CAP
 expects_augmentation: docs/augmentations/docs-trackers-capability-proposals.yaml
 ---
@@ -55,6 +55,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-11 | 2026-08-26 | proposed | small–medium | Reconcile memory files against memory points — a doctor check, because only doctor can see both projects |
 | CAP-12 | 2026-09-02 | **rejected** 2026-09-02 | small — measured, not built | Detect a stale `Resume` — an append-only document strands its oldest instruction at the bottom |
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
+| CAP-14 | 2026-11-19 | proposed | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 
 **Open: 10 of 13** — all but CAP-5, CAP-7 and CAP-12. CAP-13 was added 2026-10-04 as `proposed`; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
@@ -1491,6 +1492,37 @@ the reconnaissance skill's substrate rule.
 6. **Cost:** one more JVM server per routed sub-project (kotlin-lsp runs with `-Xmx2g`). The root-level instance goes idle and is evicted after 600 s.
 
 **Rests on:** `backend-kotlin:5ba687aae` — that repo's `.codescout/memories/gotchas.md` § "codescout: Kotlin LSP at the Repo Root Imports a Stale `.idea/`", which records the measurement and the per-call pin workaround.
+
+## CAP-14 — Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface
+
+**Valid:** dated 2026-11-19
+
+**Status:** proposed (2026-11-19).
+
+**Ask.** The operator, 2026-11-19, after a rewrite of a 64-line topic memory to change a few lines: rewriting a whole memory to change one thing is madness; memories need an append or similar; the memory surface must be simpler, with add, delete and so on. Recorded as a serious friction in `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`. This entry holds the capability; it is not a design.
+
+**Substrate check.** Read 2026-11-19.
+
+- `src/tools/memory/mod.rs:1081`: the `action` enum is `read`, `write`, `list`, `delete`, `remember`, `recall`, `forget`, `refresh_anchors`. Two systems share one tool: topic files (`read`, `write`, `list`, `delete`, `refresh_anchors`) and semantic points (`remember`, `recall`, `forget`).
+- `src/tools/memory/mod.rs:1123` and `:174-180`: `write` replaces the topic; the refusal text says `REPLACES the topic wholesale — it does not append`. A shrink guard refuses a write that cuts more than half of the topic. It was added after two sections written over a 17-section memory deleted the other fifteen and returned `ok` (`docs/issues/archive/2026-08-28-memory-write-has-no-shrink-guard.md`). The guard removed the silent loss; the surface stayed.
+- `src/tools/memory/mod.rs:882-911` and `:1088-1091`: `read` accepts `sections`. There is a partial read and no partial write.
+- Works today, undocumented in the tool: `edit_file` with a heading on `.codescout/memories/<topic>.md` (`insert_after`, `edit`, `replace`, `remove`). Probed 2026-11-19 on a scratch topic: `insert_after` landed and `memory(read)` showed it. The tool names this route only in the shrink guard's refusal (`:176-178`), so a rewrite that grows the topic never sees it.
+- The heading-edit engine exists: `src/tools/markdown/edit_markdown.rs`, used by `edit_file` and by `doc(update)` `body_edits`.
+- Cost, measured on `research/python-script-runner-state-20261117`: 64 lines, 15417 bytes, nine commits in three days (2026-11-17 to 2026-11-19); the last two updates changed 30 and 32 lines and each sent the whole topic through `write`.
+- Missing: a call that adds, changes or deletes one section of a topic without resending it.
+- Budget: the MCP tool surface was 57444 of 57574 characters at `43b818729` (headroom 130; horizon experiment `2026-11-18-what-each-doc-action-costs-in-the-mcp-tool-surface-per`). Adding actions to `memory` costs surface, and the operator asks for a simpler one. The share of `memory` in that budget is not measured.
+
+**Open questions.**
+
+1. Which verbs? The operator named `add` and `delete` ("and so on"). Candidates: add a section (at the end or after a heading), edit text inside a section, replace a section, delete a section.
+2. Does `write` stay, for creating a topic only, with an overwrite of an existing topic needing `force`?
+3. Does the surface get smaller somewhere else (the two memory systems in one tool; `refresh_anchors` as an implicit step) so that the verbs fit the budget? Measure the share of `memory` first.
+4. Does the memory tool call the existing heading-edit engine (one grammar for `edit_file`, `doc(update)` and `memory`), or define its own?
+5. Does an edit re-hash the topic's anchors itself? Not established today (see the bug's `unverified`).
+
+**Why it is worth building.** Every session is told to keep durable facts in codescout memory, so every session pays this cost on every update. Measured above: one topic, nine rewrites in three days. The earlier incident (2026-08-28) lost fifteen of seventeen sections once.
+
+**Rests on:** `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`; related to CAP-11 (a doctor check that reconciles memory files with memory points).
 
 ## Anti-goals
 
