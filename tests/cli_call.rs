@@ -543,24 +543,22 @@ fn a_write_from_a_linked_worktree_lands_in_that_worktree() {
 
 // ---- usage recording (the door writes one `call:doc` row per call that reaches the tool) ----
 
-/// Give the project an (empty) `usage.db`. The door records only into a database that already
-/// exists and never creates one (ruling R9), so a test that expects a row calls this first.
+/// Give the project a `usage.db`, made the way a server makes it: the library's `open_db` creates
+/// the tables and runs the migrations, then the connection is dropped. The door records only into
+/// a database that already exists and never creates or migrates one (rulings R9 and R10), so a
+/// test that expects a row calls this first, and the database exists because a server made it.
 fn with_usage_db(fx: &Fixture) {
     with_usage_db_at(fx.project.path());
 }
 
 fn with_usage_db_at(root: &Path) {
-    std::fs::write(root.join(".codescout/usage.db"), b"").unwrap();
+    drop(codescout::usage::db::open_db(root).unwrap());
 }
 
 /// Every `usage.db` row of the project at `root`, oldest first: `(tool_name, outcome,
-/// cc_session_id, input_json)`. A database that holds no table yet (still the empty file
-/// `with_usage_db` wrote) has no rows.
+/// cc_session_id, input_json)`. A database a door call has not written to has no rows.
 fn usage_rows_at(root: &Path) -> Vec<(String, String, Option<String>, String)> {
     let path = root.join(".codescout/usage.db");
-    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) == 0 {
-        return Vec::new();
-    }
     let conn =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
@@ -911,4 +909,61 @@ fn a_project_without_a_usage_db_gets_none() {
         .filter(|n| n.starts_with("usage.db"))
         .collect();
     assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
+}
+
+// mutation: raise the door's busy timeout back to 5 s, or let a lost row change the answer.
+#[test]
+fn a_door_call_under_a_held_lock_answers_unchanged_and_fast() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let input = json!({"action": "find", "kind": "spec"});
+
+    let clean = door(&fx, &input);
+    assert_eq!(clean.status.code(), Some(0), "{}", printed(&clean));
+    assert_eq!(usage_rows(&fx).len(), 1, "the clean run wrote its row");
+
+    // A second connection holds the write lock for the whole run, the way a busy server does.
+    let holder = rusqlite::Connection::open(fx.project.path().join(".codescout/usage.db")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    let started = std::time::Instant::now();
+    let locked = door(&fx, &input);
+    let elapsed = started.elapsed();
+    holder.execute_batch("ROLLBACK;").unwrap();
+    drop(holder);
+
+    assert_eq!(locked.status.code(), Some(0), "{}", printed(&locked));
+    assert_eq!(printed(&locked), printed(&clean), "the answer is unchanged");
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "the door waited {elapsed:?} for a lock held for the whole run"
+    );
+    let stderr = String::from_utf8_lossy(&locked.stderr);
+    assert!(
+        stderr.contains("usage record") && stderr.contains("not written"),
+        "stderr names the lost row: {stderr}"
+    );
+    assert_eq!(
+        usage_rows(&fx).len(),
+        1,
+        "no row for the call that found the lock held"
+    );
+}
+
+// mutation: checkpoint when the door's connection closes (drop the no-checkpoint setting).
+// Documents an accepted cost: the log stays on disk after a door call, and a tool that copies only
+// `usage.db` misses the newest row. A file system that left no log here would make this fail.
+#[test]
+fn a_door_call_leaves_the_wal_in_place() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let wal = fx.project.path().join(".codescout/usage.db-wal");
+    assert!(
+        std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0) == 0,
+        "no log before the call (the server connection that made the database is gone)"
+    );
+    let out = door(&fx, &json!({"action": "find", "kind": "spec"}));
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert!(len > 0, "{} is missing or empty", wal.display());
+    assert_eq!(usage_rows(&fx).len(), 1);
 }

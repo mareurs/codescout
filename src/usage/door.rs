@@ -66,6 +66,18 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 /// `<db root>/.codescout/usage.db` is not a file; `Ok(true)` once the row is written.
 /// Any failure to open or write is an `Err`.
 ///
+/// The write is lean ([`db::open_db_door`]): the database is opened without schema work, one row
+/// is inserted through [`db::insert_record`], and there is no retention sweep. The server's
+/// `open_db` owns the schema and the sweep. Costs accepted for the door's speed, in plain words:
+/// - after an operating-system crash the newest door rows may be lost, and SQLite does not
+///   promise the database stays intact with `synchronous = OFF`;
+/// - `usage.db-wal` and `usage.db-shm` stay on disk after a call, and a tool that copies only
+///   `usage.db` misses the newest rows;
+/// - a call that finds the write lock held for more than 250 ms returns an `Err` and drops its
+///   row (the caller's answer does not change);
+/// - a database whose schema is older than the INSERT (never opened by a current server) takes no
+///   row, and the call returns an `Err`.
+///
 /// The existence check and the open are two steps: a database removed between them is
 /// created by the open. That is the one window in which this function creates one.
 pub fn record_call(
@@ -81,7 +93,7 @@ pub fn record_call(
     if !db_root.join(".codescout").join("usage.db").is_file() {
         return Ok(false);
     }
-    let conn = db::open_db(db_root)?;
+    let conn = db::open_db_door(db_root)?;
 
     let (outcome, error_msg) = match result {
         Ok(_) => ("success", None),
@@ -104,7 +116,7 @@ pub fn record_call(
     let project_root_str = project.git_root.to_string_lossy().to_string();
     let session_id = format!("door-{}", std::process::id());
 
-    db::write_record(
+    db::insert_record(
         &conn,
         &door_tool_name(tool),
         latency_ms,
@@ -156,16 +168,20 @@ mod tests {
         overflowed: i64,
     }
 
-    /// A root with an empty `.codescout/usage.db` file in it: `open_db` fills an empty file.
+    /// A root with a real `.codescout/usage.db` in it: the door writes only into a database a
+    /// server has already created and migrated, so the fixture has one made the way the server
+    /// makes it (`open_db`).
     fn fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         seed_db(dir.path());
         dir
     }
 
+    /// The database exists because a server created it: `open_db` makes the directory, the
+    /// tables and the migrations, then the connection is dropped.
     fn seed_db(root: &Path) {
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
-        std::fs::write(root.join(".codescout").join("usage.db"), b"").unwrap();
+        drop(db::open_db(root).unwrap());
     }
 
     fn rows(root: &Path) -> Vec<Row> {
@@ -432,5 +448,95 @@ mod tests {
             Some(dir.path().to_string_lossy().as_ref())
         );
         assert!(!sub.join(".codescout").exists());
+    }
+
+    fn count_rows(root: &Path) -> i64 {
+        Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
+        .unwrap()
+    }
+
+    /// A database the INSERT does not fit (a column it names is missing) is an `Err` and takes no
+    /// row. The door does not add the column back: that is the server's `open_db`.
+    #[test]
+    fn an_older_schema_is_returned_as_an_error_and_writes_nothing() {
+        let dir = fixture();
+        let path = dir.path().join(".codescout").join("usage.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE tool_calls DROP COLUMN client_name;")
+            .unwrap();
+        drop(conn);
+
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        assert!(out.is_err(), "the INSERT names a column the table lacks");
+
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(count_rows(dir.path()), 0, "no row");
+        assert!(
+            conn.prepare("SELECT client_name FROM tool_calls LIMIT 0")
+                .is_err(),
+            "the door added the column back"
+        );
+    }
+
+    /// A writer that holds the lock longer than the door's 250 ms busy timeout makes the door
+    /// give up: an `Err` well before 5 s, and no row afterwards.
+    #[test]
+    fn a_held_write_lock_drops_the_row_within_the_timeout() {
+        let dir = fixture();
+        let holder = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let started = std::time::Instant::now();
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let elapsed = started.elapsed();
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+
+        assert!(out.is_err(), "a held lock is an Err: {out:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "the door waited {elapsed:?}"
+        );
+        assert_eq!(count_rows(dir.path()), 0, "no row after the lock is gone");
+    }
+
+    /// The door does not run the retention sweep: a row older than 30 days is still there after
+    /// a door call.
+    #[test]
+    fn a_door_call_does_not_sweep() {
+        let dir = fixture();
+        let path = dir.path().join(".codescout").join("usage.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+             VALUES ('old_tool', datetime('now', '-40 days'), 10, 'success', 0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        assert!(call(dir.path(), None, Ok(json!({}))));
+        assert_eq!(count_rows(dir.path()), 2, "the old row and the door's row");
     }
 }

@@ -553,8 +553,13 @@ fn note_lock_hold(conn: &Connection, kind: &str, started_at: &str, ms: u128, det
     }
 }
 
+/// Insert one `tool_calls` row and nothing else: no retention sweep, no probe. It is the one
+/// INSERT statement of the crate: [`write_record`] (the server's recorder) and the door
+/// (`usage::door::record_call`, on a connection from [`open_db_door`]) both write through it.
+/// The statement names every column of the current schema, so it fails on a database whose
+/// schema is older than this build.
 #[allow(clippy::too_many_arguments)]
-pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
+pub fn insert_record<'a, B: Into<BuildProvenance<'a>>>(
     conn: &Connection,
     tool_name: &str,
     latency_ms: i64,
@@ -633,6 +638,58 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
         insert_timer.elapsed().as_millis(),
         tool_name,
     );
+    Ok(())
+}
+
+/// The server's write: [`insert_record`], then the retention sweep. The door does not call this
+/// (see [`open_db_door`]).
+#[allow(clippy::too_many_arguments)]
+pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
+    conn: &Connection,
+    tool_name: &str,
+    latency_ms: i64,
+    outcome: &str,
+    overflowed: bool,
+    error_msg: Option<&str>,
+    build: B,
+    project_sha: Option<&str>,
+    session_id: &str,
+    input_json: Option<&str>,
+    output_json: Option<&str>,
+    cc_session_id: Option<&str>,
+    friction_target: Option<&str>,
+    overflow_tokens: Option<i64>,
+    err_family: Option<&str>,
+    project_root: Option<&str>,
+    started_at: Option<&str>,
+    agent_id: Option<&str>,
+    linkage: BufferLinkage<'_>,
+    effect_class: Option<&str>,
+    measurement: MeasurementLinkage<'_>,
+) -> Result<()> {
+    insert_record(
+        conn,
+        tool_name,
+        latency_ms,
+        outcome,
+        overflowed,
+        error_msg,
+        build,
+        project_sha,
+        session_id,
+        input_json,
+        output_json,
+        cc_session_id,
+        friction_target,
+        overflow_tokens,
+        err_family,
+        project_root,
+        started_at,
+        agent_id,
+        linkage,
+        effect_class,
+        measurement,
+    )?;
     // `pika_observations` is not codescout's table (a buddy-plugin skill creates it,
     // zero references in this crate), but usage.db is opened without
     // `PRAGMA foreign_keys`, so its `ON DELETE CASCADE` never fires and a pruned
@@ -663,6 +720,41 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
         &format!("deleted={deleted}"),
     );
     Ok(())
+}
+
+/// A lean connection for the door (`usage::door::record_call`): the database the server already
+/// created, opened to write one row. It runs no schema work: no directory, no `CREATE`, no
+/// column probe, no `ALTER`, no index, no backfill, no `journal_mode`. The server's
+/// [`open_db`] owns the schema and the door never migrates it. The door's own latency is the
+/// reason: with the heavy open a row cost five fsyncs when the door was the last connection.
+///
+/// Three settings, and nothing else:
+/// - `busy_timeout` 250 ms;
+/// - `synchronous = OFF`;
+/// - no checkpoint when the connection closes (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`).
+///
+/// Costs of that, accepted:
+/// - after an operating-system crash or power loss the newest door rows may be lost, and SQLite
+///   does not promise the database stays intact with `synchronous = OFF` (a killed process
+///   loses nothing);
+/// - `usage.db-wal` and `usage.db-shm` stay on disk after a door call, and the next opener
+///   replays the log; a tool that copies only `usage.db` misses the newest rows;
+/// - a door call that finds the write lock held for more than 250 ms gives up and drops its row;
+/// - a database whose schema is older than [`insert_record`]'s statement (never opened by a
+///   current server) takes no row, and the insert returns an error.
+///
+/// The file must exist: `Connection::open` creates one that is missing, so the caller checks
+/// first.
+pub fn open_db_door(project_root: &Path) -> Result<Connection> {
+    let path = project_root.join(".codescout").join("usage.db");
+    let conn = Connection::open(&path)?;
+    conn.busy_timeout(std::time::Duration::from_millis(250))?;
+    conn.pragma_update(None, "synchronous", "OFF")?;
+    conn.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    Ok(conn)
 }
 
 /// Map an error message to a stable, low-cardinality family tag for the probe.
@@ -2847,6 +2939,122 @@ mod tests {
             )
             .unwrap();
         assert_eq!(after, 0);
+    }
+    /// One row through [`insert_record`], the statement the door writes with.
+    fn insert_one_row(conn: &Connection, tool: &str) {
+        insert_record(
+            conn,
+            tool,
+            1,
+            "success",
+            false,
+            None,
+            "unknown",
+            None,
+            "s",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+            None,
+            Default::default(),
+        )
+        .unwrap();
+    }
+
+    fn count_tool(conn: &Connection, tool: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM tool_calls WHERE tool_name = ?1",
+            [tool],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    /// The door's connection runs no schema work. A database the server made, then stripped of
+    /// its newest column (`client_name`, which has no index) and of an index the heavy open
+    /// creates, stays stripped: a heavy `open_db` adds both back.
+    #[test]
+    fn the_door_connection_is_lean() {
+        let dir = TempDir::new().unwrap();
+        let heavy = open_db(dir.path()).unwrap();
+        heavy
+            .execute_batch(
+                "ALTER TABLE tool_calls DROP COLUMN client_name;
+                 DROP INDEX idx_tool_calls_called_at;",
+            )
+            .unwrap();
+        drop(heavy);
+
+        let conn = open_db_door(dir.path()).unwrap();
+        let synchronous: i64 = conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(synchronous, 0, "synchronous = OFF");
+        let busy: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(busy, 250, "busy timeout in milliseconds");
+        assert!(
+            conn.prepare("SELECT client_name FROM tool_calls LIMIT 0")
+                .is_err(),
+            "the door added a column: it migrated"
+        );
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_tool_calls_called_at'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 0, "the door created an index: it migrated");
+    }
+
+    /// Nothing else has the database open, so a connection that checkpointed on close would
+    /// fold the log into `usage.db` and delete `usage.db-wal`. The door leaves it.
+    #[test]
+    fn the_door_connection_does_not_checkpoint_on_close() {
+        let dir = TempDir::new().unwrap();
+        drop(open_db(dir.path()).unwrap());
+        let conn = open_db_door(dir.path()).unwrap();
+        insert_one_row(&conn, "door_tool");
+        drop(conn);
+        let wal = dir.path().join(".codescout").join("usage.db-wal");
+        let len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+        assert!(len > 0, "{} is missing or empty", wal.display());
+    }
+
+    /// `insert_record` (and so the door) leaves a row older than the retention window alone;
+    /// `write_record` deletes it. The second half is the control: without it this test would
+    /// pass on a sweep that never runs.
+    #[test]
+    fn the_door_insert_does_not_sweep() {
+        let (dir, heavy) = tmp();
+        heavy
+            .execute(
+                "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+                 VALUES ('old_tool', datetime('now', '-40 days'), 10, 'success', 0)",
+                [],
+            )
+            .unwrap();
+
+        let door = open_db_door(dir.path()).unwrap();
+        insert_one_row(&door, "door_tool");
+        assert_eq!(count_tool(&door, "door_tool"), 1);
+        assert_eq!(count_tool(&door, "old_tool"), 1, "the door swept");
+
+        write_one_row(&heavy, "server_tool");
+        assert_eq!(
+            count_tool(&heavy, "old_tool"),
+            0,
+            "control: write_record sweeps"
+        );
     }
 
     #[test]
