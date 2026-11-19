@@ -3,8 +3,8 @@
 //! Pure string logic. A line reads `<date> <event> <actor>`, where the event is
 //! `<status> created`, `<from> -> <to>` or `<status> confirmed`. [`LogItem::parse`] is the
 //! inverse of [`LogItem::render`]: it returns an item only when rendering it gives the same
-//! text back. A status holds no `->` and no leading or trailing whitespace, so ` -> ` is
-//! always the change marker and `render` is injective.
+//! text back. A status is not empty and holds no `->`, no newline and no leading or trailing
+//! whitespace, so ` -> ` is always the change marker and `render` is injective.
 
 use chrono::{Datelike, NaiveDate};
 
@@ -50,8 +50,8 @@ pub(super) fn carryable(status: &str) -> bool {
 }
 
 impl LogItem {
-    /// The one-line text form. `None` when a status is empty, contains "->", or has leading
-    /// or trailing whitespace; when the actor is empty or holds whitespace; or when the
+    /// The one-line text form. `None` when a status is empty, contains "->" or a newline, or has
+    /// leading or trailing whitespace; when the actor is empty or holds whitespace; or when the
     /// date's year is outside 0..=9999: the grammar cannot carry them.
     pub fn render(&self) -> Option<String> {
         if self.actor.is_empty()

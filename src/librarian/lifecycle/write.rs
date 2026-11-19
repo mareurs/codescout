@@ -54,9 +54,9 @@ pub enum WriteProblem {
     },
     #[error("{}", closed_mismatch_text(*.terminal))]
     ClosedMismatch { terminal: bool },
-    #[error("status {0:?} cannot be written to the entry log; use a status word without \"->\" and without leading or trailing whitespace")]
+    #[error("{}", status_not_loggable_text(.0))]
     StatusNotLoggable(String),
-    #[error("the entry's own status {0:?} cannot be written to the entry log; edit the entry file by hand to a status word without \"->\" and without leading or trailing whitespace, then update it")]
+    #[error("{}", stored_status_not_loggable_text(.0))]
     StoredStatusNotLoggable(String),
     #[error("the update changes nothing; pass at least one of status, revisit_by, title, tags, valid or fields")]
     EmptyUpdate,
@@ -68,8 +68,9 @@ pub enum WriteProblem {
     Invalid(Vec<EntryProblem>),
 }
 
-/// The text of `FieldReserved`: the reserved set is read from the two lists `is_reserved_name`
-/// tests, so the text cannot drift from the check.
+/// The text of `FieldReserved`. It names no tool: a reserved name is refused on the create path
+/// and on the field-edit path alike, and the same words are true on both. The reserved set is
+/// read from the two lists `is_reserved_name` reads.
 fn field_reserved_text(name: &str) -> String {
     let reserved = RESERVED_KEYS
         .iter()
@@ -78,7 +79,23 @@ fn field_reserved_text(name: &str) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "field {name:?} is a reserved name that the write path sets itself (reserved: {reserved}); use doc(update) with status, revisit_by, title, tags or valid to change those, and leave the rest to the write path"
+        "field {name:?} is a reserved name and cannot be set as a field (reserved: {reserved}); use another name for a field, because status, revisit_by, title, tags, valid are written by the write path and the other reserved names are kept by it"
+    )
+}
+
+/// The text of `StatusNotLoggable`: the rule is the log grammar's own (`log::CARRYABLE_RULE`).
+fn status_not_loggable_text(status: &str) -> String {
+    format!(
+        "status {status:?} cannot be written to the entry log; use a status the log can carry ({})",
+        super::log::CARRYABLE_RULE
+    )
+}
+
+/// The text of `StoredStatusNotLoggable`.
+fn stored_status_not_loggable_text(status: &str) -> String {
+    format!(
+        "the entry's own status {status:?} cannot be written to the entry log; edit the entry file by hand to a status the log can carry ({}), then update it",
+        super::log::CARRYABLE_RULE
     )
 }
 

@@ -674,8 +674,27 @@ fn a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it
             {
                 assert!(text.contains(reserved), "{reserved} missing from {text}");
             }
-            assert!(text.contains("doc(update)"), "{text}");
+            assert!(!text.contains("doc("), "no tool named: {text}");
+            assert!(
+                text.contains("written by the write path")
+                    && text.contains("status, revisit_by, title, tags, valid")
+                    && text.contains("cannot be set as a field"),
+                "{text}"
+            );
         }
+    }
+}
+
+#[test]
+fn the_not_loggable_texts_name_the_whole_rule_including_the_newline() {
+    let rule = crate::librarian::lifecycle::log::CARRYABLE_RULE;
+    assert!(rule.contains("newline"), "{rule}");
+    for problem in [
+        WriteProblem::StatusNotLoggable("a\nb".into()),
+        WriteProblem::StoredStatusNotLoggable("a\nb".into()),
+    ] {
+        let text = problem.to_string();
+        assert!(text.contains(rule), "{text}");
     }
 }
 
