@@ -99,7 +99,22 @@ We ran one more capture: `claude -p` 2.1.328, model `claude-opus-5-5`, started f
 - The wire adds the tool name, 20 chars for `mcp__codescout__tree`.
 - `advertised_surface` total is 57,443 chars for 21 tools. The budget is 57,574, so the headroom is 131 (measured with `cargo test --lib tool_surface_report_lengths`).
 
-What this means: the `advertised_surface` numbers match the wire for description and schema, for this one tool. A loaded `doc` tool would cost about 19,600 chars in every later request of that session. We did not capture that case.
+What this means: the `advertised_surface` numbers match the wire for description and schema, for this one tool.
+
+### The `doc` tool on the wire
+
+We ran a second capture on 2026-11-19: `claude -p`, model `claude-sonnet-5-5`, same recipe. The prompt loaded `mcp__codescout__doc` with `ToolSearch` and did not call it. The run made 2 requests.
+
+| Request | Tools in `tools[]` | Tool chars | Change |
+|---|---|---|---|
+| 4 | 11 | 28,568 | No `mcp__*` tool. |
+| 5 | 12 | 48,192 | `mcp__codescout__doc` appears (+19,624 chars). |
+
+- The entry has `name`, `description`, `input_schema` and `defer_loading`, like `tree`. It has no `annotations` key.
+- Wire description: 1,484 chars. Wire schema: 18,121 chars (compact JSON, `ensure_ascii=False`). With the 19-char name this gives the +19,624 of the table.
+- `advertised_surface` (`cargo test --lib tool_surface_report_lengths`, working tree) gives 1,482 and 18,119 for the same tool. The wire is 2 chars larger in both parts. For `tree` the two agreed exactly.
+- We did not find the cause of the 2 chars. Non-ASCII text does not explain it: the description has 3 em dashes and the schema has 42, and a byte count would give a larger gap. The MCP server in the capture run was the installed `target/release/codescout` (built 2026-11-19 15:49 from an unknown tree), not the tree that the test measured. A build that differs from the working tree is a hypothesis, not a finding.
+- A session that loads `doc` pays about 19,600 chars in every later request of that session. A session that does not load it pays nothing for it.
 
 ## Where the measuring tools live
 
@@ -115,7 +130,8 @@ The tools are in the llm-proxy project, not in this repository. Read them before
 
 ## Not verified
 
-- The wire size of the other 20 codescout tools after `ToolSearch` loads them. Only `tree` is captured. The `doc` tool, the largest, is not.
+- The wire size of the other 19 codescout tools after `ToolSearch` loads them. Only `tree` and `doc` are captured.
+- The cause of the 2-char gap between the wire and `advertised_surface` for `doc`.
 - Whether the 43 annotation chars of a tool reach the model in any form.
 - The agent-type labels for run two. We matched them by request order. We confirmed that order from the `tool_use` list of run one only.
 - Interactive-only tools (for example AskUserQuestion). Headless mode does not send them.
@@ -125,7 +141,7 @@ The tools are in the llm-proxy project, not in this repository. Read them before
 
 ## Next steps
 
-1. Done on 2026-11-19 for one tool (`tree`): see the section "Loaded MCP tool on the wire". The other 20 tools are not captured.
+1. Done on 2026-11-19 for two tools (`tree` and `doc`): see the section "Loaded MCP tool on the wire". The other 19 tools are not captured.
 2. Decide whether the `doc` schema (about 18,000 chars) should be the next target of the budget ratchet.
 3. Done on 2026-11-19, not yet gated and not committed: the manual pages `mcp-resources.md`, `tool-description-diet.md` and `tool-usage-doctor.md`, and the comments in `src/tools/core/types.rs`, now match the deferred-tool capture and the real test name `every_tool_description_is_under_its_cap`. The tool count in the manual is 21, as in `src/server.rs`. One claim stays unchecked: that the default cap is 300 characters for every tool except `doc` and `librarian`. The code shows it, but no run confirmed it.
 4. Decide whether a read-only mode should advertise a smaller tool set.
