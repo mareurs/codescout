@@ -520,6 +520,7 @@ impl OneHopResolver for CachedResolver {
             node_language_id,
             direction.clone(),
         );
+        let hop_started = std::time::Instant::now();
         let resolved = match tokio::time::timeout_at(self.deadline, hop).await {
             Ok(resolved) => resolved,
             Err(_elapsed) => Err(crate::tools::RecoverableError::with_hint(
@@ -528,6 +529,20 @@ impl OneHopResolver for CachedResolver {
             )
             .into()),
         };
+        // One line per hop that reached the language server: which symbol waited, and how long.
+        tracing::debug!(
+            symbol,
+            file = %path.display(),
+            line,
+            col,
+            direction = direction_label,
+            took_ms = hop_started.elapsed().as_millis() as u64,
+            outcome = %match &resolved {
+                Ok(edges) => format!("ok, {} edge(s)", edges.len()),
+                Err(e) => format!("error: {e}"),
+            },
+            "call_graph hop resolved"
+        );
         let edges = match resolved {
             Ok(e) => e,
             Err(e) if e.downcast_ref::<crate::tools::RecoverableError>().is_some() => {

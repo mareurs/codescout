@@ -74,6 +74,13 @@ pub async fn resolve_one_hop(
             resolve_via_lsp(client, sym_name, language_id, direction, &hier_item).await
         }
         None => {
+            tracing::debug!(
+                symbol = sym_name,
+                file = %sym_path.display(),
+                line = sym_line,
+                col = sym_col,
+                "prepareCallHierarchy gave no item; the hop falls back to references"
+            );
             resolve_via_ts(
                 client,
                 sym_name,
@@ -209,9 +216,16 @@ async fn resolve_via_ts(
             resolve_callees_via_ts(sym_name, sym_path, sym_line, sym_col, node_lang)
         }
         Direction::Callers => {
+            let refs_started = std::time::Instant::now();
             let refs = client
                 .references(sym_path, sym_line, sym_col, language_id)
                 .await?;
+            tracing::debug!(
+                symbol = sym_name,
+                locations = refs.len(),
+                took_ms = refs_started.elapsed().as_millis() as u64,
+                "fallback references answered"
+            );
 
             let mut edges = Vec::new();
 
