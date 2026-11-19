@@ -1,15 +1,16 @@
 ---
 id: e1b52000eed05c05
 kind: bug
-status: open
+status: fixed
 title: A `run_command` timeout SIGKILLs a `git commit` and leaves `.git/index.lock`, which blocks every later git write
 owners:
 - marius
 tags:
 - cluster/unclassified
+closed: 2026-11-19
 opened: 2026-11-19
 severity: high
-unverified: 'Not established: why the first commit ran longer than 30 s (hook time, not measured); what killed the two older next-index-*.lock files (2026-09-01, 2026-11-01); whether the cancel path (PgidKillGuard) leaves the same lock (same signal, not run); behaviour on macOS and Windows (Windows uses a job object, not killpg).'
+unverified: 'Windows is not fixed and was not reproduced: the job object (`kill_on_close_job`) is a hard kill, so a killed git there probably leaves the same lock. Not run: a SIGTERM-resistant command in flight while the server exits (the escalation thread dies with the process), and the interactive path.'
 ---
 
 # BUG: a `run_command` timeout SIGKILLs a `git commit` and leaves `.git/index.lock`, which blocks every later git write
@@ -70,17 +71,35 @@ Why it is serious: an agent that meets `index.lock` cannot tell a stale lock fro
 
 ## Fix
 
-Not started. Candidates:
+Built 2026-11-19, candidate 1 (with a correction to the cause):
 
-1. On timeout and on cancel, send `SIGTERM` to the group, wait a short grace (2–5 s), then `SIGKILL`. Measured: `SIGTERM` leaves no lock. Open points: commands that ignore `SIGTERM` pay the grace; `PgidKillGuard::drop` is synchronous, so the delayed `SIGKILL` needs a detached thread or task.
-2. After a timeout whose command contained `git`, check for `.git/index.lock` with no holder and an mtime not older than the command start, and say so in the result with the exact removal command. This does not prevent the lock; it only stops the next agent from guessing.
-3. Give git write commands a longer default timeout. Weakest: hooks can still outlive any fixed budget.
+- The `SIGKILL` that left the lock did not come only from `killpg`. `sh -c "git commit ..."` execs git, so the leader IS git, and tokio's `kill_on_drop(true)` SIGKILLed it before any group signal. Measured: `SIGKILL` to the leader followed by `SIGTERM` to the group still leaves both lock files; `SIGTERM` alone leaves none.
+- `src/tools/run_command/inner.rs`: the Unix foreground child is spawned with `kill_on_drop(false)`. `PgidKillGuard`, armed at spawn, calls `terminate_group` when dropped: `SIGTERM` to the whole group, then `SIGKILL` after `KILL_GRACE` (2 s) on a `kill-grace` thread, only if the group is still alive; if the OS refuses the thread it sends `SIGKILL` at once. The guard is not disarmed when the wait failed.
+- The timeout arm sends nothing of its own: `.await` consumes the `Timeout`, so the future that holds the guard is dropped before the arm runs. A mutation that removed the arm's old `killpg` survived, and the call was deleted.
+- Candidate 2 (a hint after a timed-out git command) and candidate 3 (a longer default timeout for git) were not built.
 
-Candidate 1 is the one that removes the cause; candidate 2 is a safety net for the paths it does not reach.
+Not fixed here: Windows (a hard kill through the job object), the interactive path (`0f7b51253e80c221`), and a server that exits inside the grace (a group that ignores `SIGTERM` can outlive it).
+
+## Fix provenance
+
+- **SHA:** `7cfcc0404` (`experiments`)
+- **patch-id:** `9803bde563ef`
+- **SHA:** `2efe0af87` (`experiments`)
+- **patch-id:** `8c27ac3f80bb`
+- **SHA:** `9f1e19e65` (`experiments`)
+- **patch-id:** `55a978a41be9`
+
+The merge `edc5c91f5` carried them into `experiments`; it is not cited (a merge has no usable patch-id).
 
 ## Tests added
 
-None. The bug is open.
+`src/tools/run_command/tests.rs`, after `execute_shell_command_timeout_is_enforced`:
+
+- `a_timed_out_git_commit_leaves_no_lock_file` and `a_cancelled_git_commit_leaves_no_lock_file`: a `git commit -- a.txt` with a `pre-commit` hook that sleeps, killed by the timeout and by a dropped call; both assert that no `index.lock` and no `next-index-*.lock` remain, after a control that the hook started. Both failed (lock files left) before the fix.
+- `a_command_that_ignores_sigterm_is_still_killed_after_the_grace`: the grace is not a way to survive.
+- `a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm`: a handler that needs 1 s finishes (git cleans up in microseconds, so the git tests cannot tell a grace of 2 s from none).
+
+The git fixture shuts the machine's git configuration out (`GIT_CONFIG_GLOBAL=/dev/null`; this machine signs commits). Ten mutations killed (`kill_on_drop(true)` again, `SIGTERM` to `SIGKILL`, no escalation, inverted group-gone test, empty guard drop, grace 0 and 0.5 s). Not covered by a test: the guard staying armed on a failed wait, and the fallback when the OS refuses the thread. Windows: clippy `-D warnings` green; the `run_command` tests need Git Bash and cannot run in the local bare Wine profile.
 
 ## Workarounds
 
@@ -88,7 +107,7 @@ Run `git commit` with `run_in_background=true` (the hook wakes the session). If 
 
 ## Resume
 
-Write the red test first: a `run_command` call that runs `git commit` in a scratch repository with a `pre-commit` hook that sleeps, with `timeout_secs=1`; assert that no `index.lock` and no `next-index-*.lock` remains afterwards. It must fail on the current `SIGKILL` path. Then build candidate 1. Also run the cancel path (`PgidKillGuard`, an Escape during a commit): it sends the same signal but was not run.
+N/A. Fixed on Unix. Open follow-ups are separate: the interactive path (`0f7b51253e80c221`); Windows still kills hard through the job object (not reproduced there).
 
 ## References
 
