@@ -382,8 +382,12 @@ eq "and never runs the command" "$(state "$WORK/ran-k7")" "gone"
 echo "K2. with-slot.sh moves TMPDIR off a root that has a .git or .jj above it (bug 171ecb0b8c6ffdf8)"
 # The command records the TMPDIR it sees. Each marker is an EMPTY directory, as on the machine that has
 # the hazard: the code under test tests `.git` with exists(), so an empty one counts.
-TMPK="/dev/shm/codescout-targeted-tmp-$(id -u)"
 CLEAN_TMP="$(mktemp -d -p /dev/shm gate-slot-clean-XXXXXX 2>/dev/null || true)"
+# Every case here points CODESCOUT_WITH_SLOT_TMP_BASE at a private directory below that base (K2_SB), so no case
+# touches the real, shared /dev/shm/codescout-targeted-tmp-<uid>. The whole tree is removed by the exit trap.
+K2_SB="${CLEAN_TMP:-$WORK}/shm"; mkdir -p "$K2_SB"
+TMPK="$K2_SB/codescout-targeted-tmp-$(id -u)"
+K2_ENV=(CODESCOUT_GATE_TMP_PREFLIGHT=on CODESCOUT_WITH_SLOT_TMP_BASE="$K2_SB")
 # The marked bases sit under the marker-free /dev/shm base, so the marker they hold is the only one above them:
 # below $WORK a pass could come from a .git at the ambient TMPDIR and hide a broken .jj half.
 K2_BASE="${CLEAN_TMP:-$WORK}"
@@ -393,7 +397,7 @@ SEE_TMP='printf "%s\n" "${TMPDIR-<unset>}" > "$1"'
 k2_run() { # k2_run <tag> [VAR=value ...] — one command through with-slot.sh that records its TMPDIR (tmpseen-<tag>)
     local tag="$1"; shift
     rm -f "$WORK/tmpseen-$tag"
-    run_with "$tag" "$@" bash "$WITH" sh -c "$SEE_TMP" _ "$WORK/tmpseen-$tag"
+    run_with "$tag" "${K2_ENV[@]}" "$@" bash "$WITH" sh -c "$SEE_TMP" _ "$WORK/tmpseen-$tag"
 }
 k2_seen() { cat "$WORK/tmpseen-$1" 2>/dev/null; }
 k2_lines() { grep -c 'holds a .git or .jj above TMPDIR' "$WORK/out-$1"; }
@@ -407,7 +411,7 @@ eq "a) below an empty .git, the command runs with the per-user /dev/shm TMPDIR" 
 eq "a) the one line names the marker directory, the old and the new TMPDIR and the bug" \
     "$(grep -cF "with-slot.sh: $MARKED_REAL holds a .git or .jj above TMPDIR ($MARKED/tmp), which fails the tests that expect no repository above their temp dir; TMPDIR is now $TMPK for this command (bug 171ecb0b8c6ffdf8)." "$WORK/out-k8")" "1"
 eq "a) and it is the only such line" "$(k2_lines k8)" "1"
-eq "a) the directory is mode 700 and owned by this user" "$(stat -c '%a %u' "$TMPK" 2>/dev/null)" "700 $(id -u)"
+eq "a) the directory is created mode 700 (mkdir -m, no chmod) and owned by this user" "$(stat -c '%a %u' "$TMPK" 2>/dev/null)" "700 $(id -u)"
 k2_run k8b CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp"
 eq "a) a second run reuses the directory the same way" "$(k2_seen k8b)" "$TMPK"
 k2_run k8c CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$JJTMP/tmp"
@@ -416,9 +420,9 @@ eq "a) and the line names the .jj directory" "$(grep -cF "with-slot.sh: $JJ_REAL
 k2_run k8d CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" CARGO_TARGET_DIR="$WORK/mine-k2"
 eq "a) a preset CARGO_TARGET_DIR (the early exec) gets it too" "$(k2_seen k8d)" "$TMPK"
 eq "a) and prints the line once" "$(k2_lines k8d)" "1"
-run_with k8e CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'exit 7'
+run_with k8e "${K2_ENV[@]}" TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'exit 7'
 eq "a) the command's exit status still passes through" "$?" "7"
-{ run_with k8f CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'kill -TERM $$'; } 2>/dev/null
+{ run_with k8f "${K2_ENV[@]}" TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'kill -TERM $$'; } 2>/dev/null
 eq "a) and so does its death by signal (143)" "$?" "143"
 
 k2_run k9 CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$CLEAN_TMP"
@@ -434,6 +438,35 @@ eq "c) CODESCOUT_GATE_TMP_PREFLIGHT=off leaves TMPDIR untouched even with a mark
 eq "c) and prints no such line" "$(k2_lines k10)" "0"
 k2_run k10b CODESCOUT_GATE_TMP_PREFLIGHT=off TMPDIR="$MARKED/tmp" CARGO_TARGET_DIR="$WORK/mine-k2"
 eq "c) the same on the preset CARGO_TARGET_DIR path" "$(k2_seen k10b)|$(k2_lines k10b)" "$MARKED/tmp|0"
+
+# d) Refusals. Each leaves TMPDIR as it was, prints ONE line that says why (and still names the marker), and
+# repairs nothing. Each uses a base of its own, so a case cannot inherit what another one left.
+k2_stays() { # k2_stays <tag> <why-fragment> <desc> — TMPDIR unchanged, one warning line carrying the reason
+    eq "d) $3: TMPDIR stays as it was" "$(k2_seen "$1")" "$MARKED/tmp"
+    eq "d) $3: one warning line says why" "$(grep -cF "TMPDIR stays as it is: $2" "$WORK/out-$1")" "1"
+    eq "d) $3: and no line claims a redirect" "$(grep -c 'TMPDIR is now' "$WORK/out-$1")" "0"
+}
+B1="$CLEAN_TMP/base-mode"; mkdir -p "$B1"; mkdir -m 755 "$B1/codescout-targeted-tmp-$(id -u)"
+k2_run kd1 CODESCOUT_WITH_SLOT_TMP_BASE="$B1" TMPDIR="$MARKED/tmp"
+k2_stays kd1 "$B1/codescout-targeted-tmp-$(id -u) has mode 755, not 700" "a directory that exists with mode 755"
+eq "d) and it is not repaired (no chmod)" "$(stat -c %a "$B1/codescout-targeted-tmp-$(id -u)")" "755"
+B2="$CLEAN_TMP/base-link"; mkdir -p "$B2" "$CLEAN_TMP/link-target"; chmod 700 "$CLEAN_TMP/link-target"
+ln -s "$CLEAN_TMP/link-target" "$B2/codescout-targeted-tmp-$(id -u)"
+k2_run kd2 CODESCOUT_WITH_SLOT_TMP_BASE="$B2" TMPDIR="$MARKED/tmp"
+k2_stays kd2 "$B2/codescout-targeted-tmp-$(id -u) is a symlink" "a symlink to a directory"
+eq "d) and the link's target is left as it was" "$(stat -c %a "$CLEAN_TMP/link-target"):$(ls -A "$CLEAN_TMP/link-target" | wc -l | tr -d ' ')" "700:0"
+B3="$CLEAN_TMP/no-such-base"
+run_with kd3 "${K2_ENV[@]}" CODESCOUT_WITH_SLOT_TMP_BASE="$B3" TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'printf "%s\n" "$TMPDIR" > "$1"; exit 7' _ "$WORK/tmpseen-kd3"
+eq "d) a base that does not exist: the command's exit status is unchanged" "$?" "7"
+k2_stays kd3 "$B3 is absent or not writable" "a base that does not exist"
+eq "d) and the base is not created" "$(state "$B3")" "gone"
+B4="$MARKED/shm"; mkdir -p "$B4"
+k2_run kd4 CODESCOUT_WITH_SLOT_TMP_BASE="$B4" TMPDIR="$MARKED/tmp"
+k2_stays kd4 "$B4/codescout-targeted-tmp-$(id -u) has a .git or .jj above it too ($MARKED_REAL)" "a base with a marker above it"
+k2_run kd5 CODESCOUT_WITH_SLOT_TMP_BASE= TMPDIR="$MARKED/tmp"
+k2_stays kd5 "the redirect is switched off" "an empty base"
+k2_run kd6 CODESCOUT_WITH_SLOT_TMP_BASE=off TMPDIR="$MARKED/tmp"
+k2_stays kd6 "the redirect is switched off" "a base of off"
 
 echo "O. with-slot.sh --slot N leases exactly that slot, or refuses"
 # bug f1162428494d0ad1: a repair meant for one tree was run in whichever slot happened to be

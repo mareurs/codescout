@@ -22,12 +22,17 @@
 # failed that way under the ambient TMPDIR and passed in the gate, whose TMPDIR is a tmpfs
 # directory (bug 171ecb0b8c6ffdf8; the gate's own look is in scripts/gate.sh). So before the
 # command runs, this walks from ${TMPDIR:-/tmp} up to / for a `.git` or `.jj`. If it finds
-# one, TMPDIR becomes /dev/shm/codescout-targeted-tmp-<uid> (mode 700, kept between runs) for
-# this command only, and one line on stderr names the marker directory and both values. It
-# only warns, and leaves TMPDIR alone, when /dev/shm is absent or unwritable, when that
-# directory is not a real directory owned by this user, or when it has a marker above it
-# too. It never refuses and never changes the exit status. With no marker nothing changes
-# and nothing is printed. CODESCOUT_GATE_TMP_PREFLIGHT=off skips all of it, as in gate.sh.
+# one, TMPDIR becomes /dev/shm/codescout-targeted-tmp-<uid> (created mode 700 by mkdir -m, kept
+# between runs) for this command only, and one line on stderr names the marker directory and
+# both values. It only warns, and leaves TMPDIR alone, when /dev/shm is absent or unwritable,
+# when that directory exists and is a symlink, is not a directory, is not owned by this user or
+# is not mode 700 (it is never repaired: no chmod, so no symlink-following chmod and no gap
+# between a check and a chmod), or when it has a marker above it too. It never refuses and
+# never changes the exit status. With no marker nothing changes and nothing is printed.
+# CODESCOUT_GATE_TMP_PREFLIGHT=off skips all of it, as in gate.sh. CODESCOUT_WITH_SLOT_TMP_BASE
+# moves the base (default /dev/shm; tests/gate-slot.sh points it at a private directory so no
+# test touches the shared one); an empty value or `off` means warn-only, no redirect, as
+# CODESCOUT_GATE_TMPFS_BASE does in gate.sh.
 
 set -u
 
@@ -48,19 +53,28 @@ tmp_marker_above() {
 # relocate_tmp — see the TMPDIR paragraph in the header. Always returns 0.
 relocate_tmp() {
     [ "${CODESCOUT_GATE_TMP_PREFLIGHT:-on}" = off ] && return 0
-    local old="${TMPDIR:-/tmp}" marker new why="" again
+    local old="${TMPDIR:-/tmp}" marker base="${CODESCOUT_WITH_SLOT_TMP_BASE-/dev/shm}" new why="" again mode
     marker=$(tmp_marker_above "$old") || return 0
-    new="/dev/shm/codescout-targeted-tmp-$(id -u)"
-    if [ ! -d /dev/shm ] || [ ! -w /dev/shm ]; then
-        why="/dev/shm is absent or not writable"
-    elif ! mkdir -p -- "$new" 2>/dev/null; then
-        why="$new cannot be created"
-    elif [ -L "$new" ] || [ ! -d "$new" ] || [ ! -O "$new" ]; then
-        why="$new is not a directory owned by this user"
-    elif ! chmod 700 -- "$new" 2>/dev/null; then
-        why="$new cannot be made mode 700"
-    elif again=$(tmp_marker_above "$new"); then
-        why="$new has a .git or .jj above it too ($again)"
+    new="$base/codescout-targeted-tmp-$(id -u)"
+    if [ -z "$base" ] || [ "$base" = off ]; then
+        why="the redirect is switched off (CODESCOUT_WITH_SLOT_TMP_BASE is empty or off)"
+    elif [ ! -d "$base" ] || [ ! -w "$base" ]; then
+        why="$base is absent or not writable"
+    else
+        # Only a name nothing holds is created, with its mode set by mkdir itself; whatever is there
+        # afterwards (ours, or one that appeared in between) is checked, never repaired.
+        [ -e "$new" ] || [ -L "$new" ] || mkdir -m 700 -- "$new" 2>/dev/null
+        if [ -L "$new" ]; then
+            why="$new is a symlink"
+        elif [ ! -d "$new" ]; then
+            why="$new is not a directory and cannot be created"
+        elif [ ! -O "$new" ]; then
+            why="$new is not owned by this user"
+        elif mode=$(stat -c %a -- "$new" 2>/dev/null) || mode=unknown; [ "$mode" != 700 ]; then
+            why="$new has mode $mode, not 700"
+        elif again=$(tmp_marker_above "$new"); then
+            why="$new has a .git or .jj above it too ($again)"
+        fi
     fi
     if [ -n "$why" ]; then
         echo "with-slot.sh: $marker holds a .git or .jj above TMPDIR ($old), which fails the tests that expect no repository above their temp dir; TMPDIR stays as it is: $why (bug 171ecb0b8c6ffdf8). CODESCOUT_GATE_TMP_PREFLIGHT=off silences this." >&2
