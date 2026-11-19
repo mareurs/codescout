@@ -1,10 +1,11 @@
 ---
 id: a90527442fa36089
 kind: bug
-status: open
+status: taken
 title: CLI `doc` verbs skip the audit-verb stamp that the MCP `doc` tool sets
 tags:
 - cluster/declared-not-wired
+claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-11-17
 owner: marius
 severity: low
