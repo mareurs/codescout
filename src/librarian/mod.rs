@@ -1,6 +1,7 @@
 //! librarian — workspace artifact registry embedded in codescout.
 
 pub mod adapter;
+pub(crate) mod advertised;
 pub use adapter::{
     adapters_for, install_augmentation_guard_oracle, install_catalog_frontmatter_sync,
     try_build_runtime_with,
