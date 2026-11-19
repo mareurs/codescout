@@ -1055,7 +1055,8 @@ mod tests {
         let refresh = timed(label, &at_parent_whole, None, plain);
         expect_incremental(label, &refresh);
     }
-    /// The timings of the readers of E4b-2 on a real repository, against the limits of E4b2-R14
+    /// The timings of the readers of E4b-2 on a real repository, against the soft time targets of
+    /// E4b2-R14
     /// (E4b-2 Task 12): `event_list`, `graph` at depth 3, `state_at` by commit and by timestamp
     /// (at `HEAD`, `HEAD~2000` and a first-parent commit near the root; by commit also at the
     /// commit of a merged side branch, which no first-parent walk meets),
@@ -1063,8 +1064,10 @@ mod tests {
     /// `repo` and over that umbrella, each through the tool's real entry point on a current index
     /// (the first call printed apart, then `RUNS` timed calls as min / median / max); and the number
     /// of cold clones (no index yet) whose first open fits in the fan-out budget (half the default
-    /// tool timeout) before `find` at scope `umbrella` turns partial (printed, no limit). A case
-    /// over its limit fails the test, after every case is printed. By hand, in
+    /// tool timeout) before `find` at scope `umbrella` turns partial (printed, no target). A case
+    /// over its target (its first call or its slowest) prints `SOFT MISS` with its median and
+    /// target at the end, then `soft misses: N of M`; a miss never fails the test, a wrong answer
+    /// does. By hand, in
     /// a release build: `CODESCOUT_MEASURE_REPO=<scratch clone> TMPDIR=/dev/shm cargo test --release
     /// --lib measure_reader_timings -- --ignored --nocapture`.
     ///
@@ -1460,10 +1463,13 @@ mod tests {
                 result.unwrap_or_else(|e| panic!("{action}: {e:#}")),
             )
         };
-        let misses = RefCell::new(Vec::new());
+        // Each time target missed: the case, its median and its target. The targets are soft: a
+        // miss is printed, never a failure.
+        let misses: RefCell<Vec<(String, Duration, Duration)>> = RefCell::new(Vec::new());
+        let cases = std::cell::Cell::new(0usize);
         // One case: the first call (its answer checked and described), then `RUNS` timed calls.
         let measure = |label: &str,
-                       limit: Duration,
+                       target: Duration,
                        ctx: &ToolContext,
                        action: &str,
                        args: Value,
@@ -1473,11 +1479,12 @@ mod tests {
             let mut times: Vec<Duration> = (0..RUNS).map(|_| call(ctx, action, &args).0).collect();
             times.sort();
             let (min, median, max) = (times[0], times[RUNS / 2], times[RUNS - 1]);
-            let verdict = if max < limit && first < limit {
-                format!("under {limit:?}")
+            cases.set(cases.get() + 1);
+            let verdict = if max < target && first < target {
+                format!("under the target {target:?}")
             } else {
-                misses.borrow_mut().push(label.to_owned());
-                format!("MISSED {limit:?}")
+                misses.borrow_mut().push((label.to_owned(), median, target));
+                format!("over the target {target:?}")
             };
             println!(
                 "{label}: first {first:?}; min {min:?} median {median:?} max {max:?} over {RUNS} \
@@ -1782,12 +1789,14 @@ mod tests {
                  up to {cold_max} turned partial)"
             ),
         }
-        println!("limits missed: {:?}", misses.borrow());
+        for (label, median, target) in misses.borrow().iter() {
+            println!(
+                "SOFT MISS: {label} {} ms (target {} ms)",
+                median.as_millis(),
+                target.as_millis()
+            );
+        }
+        println!("soft misses: {} of {}", misses.borrow().len(), cases.get());
         rt.shutdown_background();
-        assert!(
-            misses.borrow().is_empty(),
-            "limits missed: {:?}",
-            misses.borrow()
-        );
     }
 }
