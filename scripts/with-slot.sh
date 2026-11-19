@@ -32,7 +32,8 @@
 # CODESCOUT_GATE_TMP_PREFLIGHT=off skips all of it, as in gate.sh. CODESCOUT_WITH_SLOT_TMP_BASE
 # moves the base (default /dev/shm; tests/gate-slot.sh points it at a private directory so no
 # test touches the shared one); an empty value or `off` means warn-only, no redirect, as
-# CODESCOUT_GATE_TMPFS_BASE does in gate.sh.
+# CODESCOUT_GATE_TMPFS_BASE does in gate.sh. A relative value is refused the same way (warn-only,
+# TMPDIR unchanged, nothing created): it would resolve against the caller's cwd.
 
 set -u
 

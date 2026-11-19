@@ -456,7 +456,8 @@ ln -s "$K2_BASE/link-target" "$B2/codescout-targeted-tmp-$(id -u)"
 k2_run kd2 CODESCOUT_WITH_SLOT_TMP_BASE="$B2" TMPDIR="$MARKED/tmp"
 k2_stays kd2 "$B2/codescout-targeted-tmp-$(id -u) is a symlink" "a symlink to a directory"
 eq "d) and the link's target is left as it was" "$(stat -c %a "$K2_BASE/link-target"):$(ls -A "$K2_BASE/link-target" | wc -l | tr -d ' ')" "755:0"
-# A second link whose target would pass every other check (mode 700, ours): only the symlink refusal stops it.
+# A second link whose target is mode 700 and ours. The mode check would refuse it too (stat reports the link's
+# own mode, 777), so this case does not prove the symlink branch is the only guard; it pins that branch's message.
 B2B="$K2_BASE/base-link2"; mkdir -p "$B2B" "$K2_BASE/link-target2"; chmod 700 "$K2_BASE/link-target2"
 ln -s "$K2_BASE/link-target2" "$B2B/codescout-targeted-tmp-$(id -u)"
 k2_run kd2b CODESCOUT_WITH_SLOT_TMP_BASE="$B2B" TMPDIR="$MARKED/tmp"
