@@ -1055,4 +1055,627 @@ mod tests {
         let refresh = timed(label, &at_parent_whole, None, plain);
         expect_incremental(label, &refresh);
     }
+    /// The timings of the readers of E4b-2 on a real repository, against the limits of E4b2-R14
+    /// (E4b-2 Task 12): `event_list`, `graph` at depth 3, `state_at` by commit and by timestamp,
+    /// `workspace_state_at` at project scope and over an umbrella of three clones, `find` at scope
+    /// `repo` and over that umbrella, each through the tool's real entry point on a current index
+    /// (the first call printed apart, then `RUNS` timed calls as min / median / max); and the number
+    /// of cold clones (no index yet) whose first open fits in the fan-out budget (half the default
+    /// tool timeout) before `find` at scope `umbrella` turns partial (printed, no limit). By hand, in
+    /// a release build: `CODESCOUT_MEASURE_REPO=<scratch clone> TMPDIR=/dev/shm cargo test --release
+    /// --lib measure_reader_timings -- --ignored --nocapture`.
+    ///
+    /// The clone must be a fresh scratch clone that carries the committed ignore line
+    /// `/.codescout/derived.db*`. The test commits a fixture into it (under `docs/measure-e4b2/` a
+    /// document with 50 event sections, one with a chain of intents and verdicts and a citation
+    /// tree of depth 3 of 156 documents, and `MEASURE_ENTRIES` entry documents with a `log` under
+    /// `docs/trackers/ledgers/measure-entries/`),
+    /// clones it beside itself (`<clone>-u1`, `<clone>-u2`, `<clone>-cold-<round>-<i>`, which the
+    /// caller removes with the clone), writes `<clone>-workspace.toml` for the umbrella of three, and
+    /// refuses a path that holds this crate. `CODESCOUT_MEASURE_COLD_MAX` caps the cold clones of one
+    /// round (32; the rounds double from 4 until one turns partial, then bisect).
+    #[test]
+    #[ignore = "measurement: needs CODESCOUT_MEASURE_REPO, a scratch clone it may write to"]
+    fn measure_reader_timings() {
+        use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
+        use crate::librarian::catalog::event_text::{render_event_section, EventText};
+        use crate::librarian::catalog::Catalog;
+        use crate::librarian::current_project::CurrentProject;
+        use crate::librarian::derived::fanout::fanout_budget;
+        use crate::librarian::tools::artifact::Artifact;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+        use crate::librarian::tools::{
+            workspace_state_at, TestToolContextBuilder, Tool, ToolContext,
+        };
+        use crate::librarian::workspace::{self, Root, Umbrella};
+        use serde_json::{json, Value};
+        use std::cell::RefCell;
+
+        /// Timed calls per case, after the first.
+        const RUNS: usize = 7;
+        /// The entry documents with a `log` the fixture adds (the clone holds 29, 22 with a log).
+        const MEASURE_ENTRIES: usize = 200;
+        /// The first-parent depth of the older cutoff.
+        const OLD: &str = "HEAD~2000";
+        /// The time of the fixture's first event section, in milliseconds.
+        const E0: i64 = 1_794_000_000_000;
+        const EVENTS: &str = "docs/measure-e4b2/measure-events-50.md";
+        const VERDICTS: &str = "docs/measure-e4b2/measure-verdicts.md";
+        const OLD_DOC: &str = "docs/ROADMAP.md";
+        const GRAPH_ROOT: &str = "measure-graph";
+
+        let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
+            println!("CODESCOUT_MEASURE_REPO is not set: nothing measured");
+            return;
+        };
+        let root = std::fs::canonicalize(&path).unwrap();
+        let this_crate = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+        if this_crate.starts_with(&root) {
+            println!("CODESCOUT_MEASURE_REPO holds this crate: refusing to write into it");
+            return;
+        }
+        let cold_max: usize = std::env::var("CODESCOUT_MEASURE_COLD_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(32);
+        // A path beside the clone (so the clone's own scan never sees it).
+        let sibling = |suffix: &str| -> PathBuf {
+            let mut dir = root.as_os_str().to_owned();
+            dir.push(suffix);
+            PathBuf::from(dir)
+        };
+        let write_at = |at: &Path, rel: &str, text: &str| {
+            let file = at.join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let commit_all = |at: &Path, message: &str| {
+            git(at, &["add", "-A"]);
+            git(
+                at,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "-m",
+                    message,
+                ],
+            );
+        };
+        let clone_of = |dst: &Path| -> PathBuf {
+            git(
+                root.parent().unwrap(),
+                &["clone", "-q", root.to_str().unwrap(), dst.to_str().unwrap()],
+            );
+            std::fs::canonicalize(dst).unwrap()
+        };
+        let timed_open = |label: &str, at: &Path| {
+            let start = std::time::Instant::now();
+            let fresh = open_fresh(at).unwrap();
+            println!("{label}: {:?} {:?}", start.elapsed(), fresh.refresh);
+            fresh
+        };
+
+        // The fixture: 50 event sections; a chain of ten intents, each resolved by a verdict that
+        // mutates the first document, the next intent the verdict's child; the entry documents.
+        let event = |id: String, kind: &str, at: i64, payload: Value| EventText {
+            id,
+            kind: kind.to_owned(),
+            created_at_ms: E0 + at * 60_000,
+            author: Some("measure".to_owned()),
+            anchor_commit: None,
+            head_commit: None,
+            parent: None,
+            resolves: None,
+            source: None,
+            mutates: Vec::new(),
+            payload,
+        };
+        let with_events = |title: &str, body: &str, events: &[EventText]| -> String {
+            let mut text = format!(
+                "---\nkind: spec\nstatus: active\ntitle: {title}\n---\n# {title}\n\n{body}\n\n\
+                 ## Events\n\n"
+            );
+            for e in events {
+                text.push_str(&render_event_section(e));
+            }
+            text
+        };
+        let fifty: Vec<EventText> = (0..50)
+            .map(|i| {
+                let kind = if i % 5 == 0 { "reviewed" } else { "note" };
+                event(
+                    format!("measure-ev-{i:02}"),
+                    kind,
+                    i,
+                    json!({"text": format!("event {i}")}),
+                )
+            })
+            .collect();
+        let mut chain = Vec::new();
+        for k in 0..10 {
+            let mut intent = event(
+                format!("measure-intent-{k}"),
+                "intent",
+                2 * k,
+                json!({"hypothesis": format!("hypothesis {k}")}),
+            );
+            if k > 0 {
+                intent.parent = Some(format!("measure-verdict-{}", k - 1));
+            }
+            let mut verdict = event(
+                format!("measure-verdict-{k}"),
+                "verdict",
+                2 * k + 1,
+                json!({"outcome": "held"}),
+            );
+            verdict.parent = Some(intent.id.clone());
+            verdict.resolves = Some(intent.id.clone());
+            verdict.mutates = vec!["[[measure-events-50]]".to_owned()];
+            chain.push(intent);
+            chain.push(verdict);
+        }
+        write_at(
+            &root,
+            EVENTS,
+            &with_events("Measure events 50", "Fifty event sections.", &fifty),
+        );
+        write_at(
+            &root,
+            VERDICTS,
+            &with_events(
+                "Measure verdicts",
+                "**Rests on:** [[measure-events-50]]",
+                &chain,
+            ),
+        );
+        for i in 0..MEASURE_ENTRIES {
+            write_at(
+                &root,
+                &format!(
+                    "docs/trackers/ledgers/measure-entries/2026-11-01-measure-entry-{i:03}.md"
+                ),
+                &format!(
+                    "---\nkind: entry\nstatus: fixed\ntitle: Measure entry {i}\nclosed: 2026-11-03\n\
+                     created: 2026-11-01\nentry_kind: bug\nlog:\n\
+                     - '2026-11-01 open created measure'\n- '2026-11-02 open -> known measure'\n\
+                     - '2026-11-03 known -> fixed measure'\nseverity: low\n\
+                     status_since: 2026-11-03\n---\n\nEntry {i} of the measurement fixture.\n"
+                ),
+            );
+        }
+        // A citation tree of depth 3 (fan-out 5, 156 documents): this repository's own documents
+        // hold few resolved citations, so its densest one reaches little at depth 3.
+        let mut tree = vec![(GRAPH_ROOT.to_owned(), 0usize)];
+        while let Some((name, depth)) = tree.pop() {
+            let children: Vec<String> = if depth == 3 {
+                Vec::new()
+            } else {
+                (0..5).map(|i| format!("{name}-{i}")).collect()
+            };
+            let cites: Vec<String> = children.iter().map(|c| format!("[[{c}]]")).collect();
+            write_at(
+                &root,
+                &format!("docs/measure-e4b2/graph/{name}.md"),
+                &format!(
+                    "---\nkind: spec\nstatus: active\ntitle: {name}\n---\n# {name}\n\n\
+                     **Rests on:** {}\n",
+                    cites.join(", ")
+                ),
+            );
+            tree.extend(children.into_iter().map(|c| (c, depth + 1)));
+        }
+        commit_all(&root, "measure fixture");
+        println!("repository: {}", root.display());
+
+        // The clone's index, built and then current; the shape of what it holds.
+        timed_open(
+            "first open_fresh of the clone (builds; reported only)",
+            &root,
+        );
+        let fresh = timed_open("second open_fresh (current; reported only)", &root);
+        let count = |sql: &str| -> i64 { fresh.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        println!(
+            "index: {} documents, {} entry documents, {} events, {} resolved edges",
+            count("SELECT COUNT(*) FROM document"),
+            count("SELECT COUNT(*) FROM entry_doc"),
+            count("SELECT COUNT(*) FROM event"),
+            count("SELECT COUNT(*) FROM edge WHERE dst_key IS NOT NULL"),
+        );
+        // A graph's start: the repository's own document with the most resolved citations.
+        let hub: String = fresh
+            .conn
+            .query_row(
+                "SELECT src_rel_path FROM edge WHERE dst_key IS NOT NULL \
+                 AND src_rel_path NOT LIKE 'docs/measure-e4b2/%' \
+                 GROUP BY src_rel_path ORDER BY COUNT(*) DESC, src_rel_path LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(fresh);
+
+        // The umbrella of three: the clone and two clones of it, each with its own repo name, in
+        // a constructed `workspace.toml`, all current.
+        let mut members = vec![root.clone()];
+        for name in ["u1", "u2"] {
+            let member = clone_of(&sibling(&format!("-{name}")));
+            write_at(
+                &member,
+                ".codescout/repo.toml",
+                &format!("name = \"codescout-{name}\"\n"),
+            );
+            commit_all(&member, "rename the member");
+            timed_open(
+                &format!("member {name}: first open (reported only)"),
+                &member,
+            );
+            members.push(member);
+        }
+        let toml_path = sibling("-workspace.toml");
+        let listed: Vec<String> = members
+            .iter()
+            .map(|m| format!("{:?}", m.display().to_string()))
+            .collect();
+        std::fs::write(
+            &toml_path,
+            format!(
+                "[[umbrella]]\nname = \"measure\"\nmembers = [{}]\n",
+                listed.join(", ")
+            ),
+        )
+        .unwrap();
+        let umbrellas = workspace::load(&toml_path).unwrap().umbrellas;
+        assert_eq!(umbrellas[0].members.len(), 3, "{umbrellas:?}");
+
+        let umbrella_ctx = |umbrellas: Vec<Umbrella>| -> ToolContext {
+            let name = umbrellas[0].name.clone();
+            let member_roots = umbrellas[0].members.clone();
+            let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+                .with_umbrellas(umbrellas)
+                .with_current_project(Arc::new(CurrentProject {
+                    umbrella: Some(name),
+                    ..plain(&root)
+                }))
+                .with_derived_reads();
+            for (n, m) in member_roots.into_iter().enumerate() {
+                builder = builder.with_root(Root {
+                    name: format!("m{n}"),
+                    path: m,
+                });
+            }
+            builder.build()
+        };
+        let project = derived_ctx(plain(&root), &[]);
+        let umbrella = umbrella_ctx(umbrellas);
+
+        let rev = |spec: &str| git(&root, &["rev-parse", spec]).trim().to_owned();
+        let time_ms = |spec: &str| -> i64 {
+            let secs = git(&root, &["log", "-1", "--format=%ct", spec]);
+            secs.trim().parse::<i64>().unwrap() * 1000
+        };
+        let (head, old) = (rev("HEAD"), rev(OLD));
+        let (head_ms, old_ms) = (time_ms("HEAD"), time_ms(OLD));
+        assert!(
+            !git(&root, &["ls-tree", "--name-only", &old, "--", OLD_DOC])
+                .trim()
+                .is_empty(),
+            "{OLD_DOC} is not in the tree of {OLD}"
+        );
+        println!(
+            "cutoffs: HEAD {} ({head_ms} ms), {OLD} {} ({old_ms} ms); graph start {hub}",
+            &head[..12],
+            &old[..12]
+        );
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let call = |ctx: &ToolContext, action: &str, args: &Value| -> (Duration, Value) {
+            let mut args = args.clone();
+            if action != "workspace_state_at" {
+                args["action"] = json!(action);
+            }
+            let start = std::time::Instant::now();
+            let result = rt.block_on(async {
+                if action == "workspace_state_at" {
+                    workspace_state_at::call(ctx, args).await
+                } else {
+                    Artifact.call(ctx, args).await
+                }
+            });
+            let elapsed = start.elapsed();
+            (
+                elapsed,
+                result.unwrap_or_else(|e| panic!("{action}: {e:#}")),
+            )
+        };
+        let misses = RefCell::new(Vec::new());
+        // One case: the first call (its answer checked and described), then `RUNS` timed calls.
+        let measure = |label: &str,
+                       limit: Duration,
+                       ctx: &ToolContext,
+                       action: &str,
+                       args: Value,
+                       check: &dyn Fn(&Value) -> String| {
+            let (first, v) = call(ctx, action, &args);
+            let shape = check(&v);
+            let mut times: Vec<Duration> = (0..RUNS).map(|_| call(ctx, action, &args).0).collect();
+            times.sort();
+            let (min, median, max) = (times[0], times[RUNS / 2], times[RUNS - 1]);
+            let verdict = if max < limit && first < limit {
+                format!("under {limit:?}")
+            } else {
+                misses.borrow_mut().push(label.to_owned());
+                format!("MISSED {limit:?}")
+            };
+            println!(
+                "{label}: first {first:?}; min {min:?} median {median:?} max {max:?} over {RUNS} \
+                 ({verdict}) [{shape}]"
+            );
+        };
+        let ms = Duration::from_millis;
+        let unpartial = |v: &Value| {
+            assert!(v.get("partial").is_none(), "partial: {v}");
+            assert!(v["hints"].get("scope_store").is_none(), "old catalog: {v}");
+        };
+
+        let events_id = id_at(&root, EVENTS);
+        measure(
+            "event_list (50 sections)",
+            ms(100),
+            &project,
+            "event_list",
+            json!({"id": events_id}),
+            &|v| {
+                assert_eq!(v["count"], 50, "{v}");
+                "50 events".to_owned()
+            },
+        );
+        let graph_shape = |v: &Value| {
+            let nodes = v["nodes"].as_array().map_or(0, Vec::len);
+            let edges = v["edges"].as_array().map_or(0, Vec::len);
+            assert!(nodes > 1, "{v}");
+            format!("{nodes} nodes, {edges} edges")
+        };
+        measure(
+            &format!("graph depth 3 from {hub}"),
+            ms(200),
+            &project,
+            "graph",
+            json!({"id": id_at(&root, &hub), "depth": 3}),
+            &graph_shape,
+        );
+        let tree_id = id_at(&root, &format!("docs/measure-e4b2/graph/{GRAPH_ROOT}.md"));
+        measure(
+            "graph depth 3 from the citation tree (156 documents)",
+            ms(200),
+            &project,
+            "graph",
+            json!({"id": tree_id, "depth": 3}),
+            &graph_shape,
+        );
+        measure(
+            "graph depth 3 from the citation tree, with events",
+            ms(200),
+            &project,
+            "graph",
+            json!({"id": tree_id, "depth": 3, "include_events": true}),
+            &graph_shape,
+        );
+        measure(
+            "graph depth 3 with events from the verdict chain",
+            ms(200),
+            &project,
+            "graph",
+            json!({"id": id_at(&root, VERDICTS), "depth": 3, "include_events": true}),
+            &graph_shape,
+        );
+        let at_commit = |commit: &str| {
+            let commit = commit.to_owned();
+            move |v: &Value| {
+                assert_eq!(v["as_of_commit"], json!(commit), "{v}");
+                format!("status {}", v["status_at_as_of"])
+            }
+        };
+        for (label, rel, commit) in [("HEAD", EVENTS, &head), (OLD, OLD_DOC, &old)] {
+            measure(
+                &format!("state_at by commit, {rel} at {label}"),
+                ms(150),
+                &project,
+                "state_at",
+                json!({"id": id_at(&root, rel), "commit": &commit[..12]}),
+                &at_commit(commit),
+            );
+        }
+        for (label, rel, commit, at_ms) in [
+            ("HEAD", EVENTS, &head, head_ms),
+            (OLD, OLD_DOC, &old, old_ms),
+        ] {
+            measure(
+                &format!("state_at by timestamp, {rel} at {label}"),
+                ms(400),
+                &project,
+                "state_at",
+                json!({"id": id_at(&root, rel), "timestamp": at_ms}),
+                &at_commit(commit),
+            );
+        }
+        let state_shape = |v: &Value| {
+            unpartial(v);
+            assert!(v["as_of_commit"].is_string(), "{v}");
+            format!(
+                "{} artifacts, more_in_scope {}, cutoffs {}",
+                v["artifacts"].as_array().map_or(0, Vec::len),
+                v["hints"]["more_in_scope"],
+                v["cutoffs"].as_array().map_or(0, Vec::len)
+            )
+        };
+        for (label, args) in [
+            ("commit HEAD", json!({"commit": &head[..12]})),
+            ("timestamp HEAD", json!({"timestamp": head_ms})),
+            (OLD, json!({"commit": &old[..12]})),
+        ] {
+            measure(
+                &format!("workspace_state_at project scope, {label}"),
+                Duration::from_millis(2_500),
+                &project,
+                "workspace_state_at",
+                args,
+                &state_shape,
+            );
+        }
+        for (label, args) in [
+            (
+                "commit HEAD",
+                json!({"commit": &head[..12], "scope": "umbrella"}),
+            ),
+            (
+                "timestamp HEAD",
+                json!({"timestamp": head_ms, "scope": "umbrella"}),
+            ),
+        ] {
+            measure(
+                &format!("workspace_state_at umbrella of three, {label}"),
+                Duration::from_secs(6),
+                &umbrella,
+                "workspace_state_at",
+                args,
+                &|v| {
+                    assert_eq!(v["cutoffs"].as_array().map_or(0, Vec::len), 3, "{v}");
+                    state_shape(v)
+                },
+            );
+        }
+        let find_shape = |v: &Value| {
+            unpartial(v);
+            let repos: std::collections::BTreeSet<&str> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["repo"].as_str())
+                .collect();
+            format!(
+                "{} items, count {}, repos {repos:?}",
+                v["items"].as_array().map_or(0, Vec::len),
+                v["count"]
+            )
+        };
+        measure(
+            "find scope=repo",
+            ms(150),
+            &project,
+            "find",
+            json!({"scope": "repo"}),
+            &find_shape,
+        );
+        measure(
+            "find scope=umbrella, three current clones",
+            ms(400),
+            &umbrella,
+            "find",
+            json!({"scope": "umbrella"}),
+            &|v| {
+                assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
+                find_shape(v)
+            },
+        );
+
+        // The cold clones that fit: rounds of fresh clones (no index), each read with the current
+        // clone in one `find` at scope `umbrella` under the real budget; the rounds double from 4
+        // until one turns partial, then bisect between the largest whole round and it. A partial
+        // round is retried until whole (the registry reports a member pending while its open
+        // runs), so no open of it still runs when the next round starts; each round's clones are
+        // removed before the next.
+        let budget = fanout_budget(DEFAULT_TOOL_TIMEOUT_SECS);
+        let mut round = 0usize;
+        let mut cold_round = |n: usize| -> usize {
+            round += 1;
+            let clones: Vec<PathBuf> = (0..n)
+                .map(|i| clone_of(&sibling(&format!("-cold-{round}-{i}"))))
+                .collect();
+            let mut cold_members = vec![root.clone()];
+            cold_members.extend(clones.iter().cloned());
+            let ctx = umbrella_ctx(vec![Umbrella {
+                name: "cold".into(),
+                members: cold_members,
+            }]);
+            let args = json!({"scope": "umbrella"});
+            let (elapsed, v) = call(&ctx, "find", &args);
+            let names = |v: &Value, key: &str| v["hints"][key].as_array().map_or(0, Vec::len);
+            let (pending, failed) = (
+                names(&v, "checkouts_pending"),
+                names(&v, "checkouts_failed"),
+            );
+            let answered = n - pending - failed;
+            println!(
+                "cold round {round}: {n} clones (+ the current clone), one find at scope umbrella: \
+                 {answered} answered, {pending} pending, {failed} failed, in {elapsed:?} (budget \
+                 {budget:?}; partial {}; failed {})",
+                v["partial"], v["hints"]["checkouts_failed"]
+            );
+            if pending > 0 {
+                let start = std::time::Instant::now();
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let (_, again) = call(&ctx, "find", &args);
+                    if names(&again, "checkouts_pending") == 0 {
+                        break;
+                    }
+                    assert!(
+                        start.elapsed() < Duration::from_secs(600),
+                        "still pending: {again}"
+                    );
+                }
+                println!(
+                    "  retried until no member was pending: {:?} after the first answer",
+                    start.elapsed()
+                );
+            }
+            for clone in &clones {
+                std::fs::remove_dir_all(clone).unwrap();
+            }
+            answered
+        };
+        let mut whole = 0usize;
+        let mut turned: Option<(usize, usize)> = None;
+        let mut n = 4usize;
+        while n <= cold_max {
+            let answered = cold_round(n);
+            if answered < n {
+                turned = Some((n, answered));
+                break;
+            }
+            whole = n;
+            n *= 2;
+        }
+        if let Some((mut over, _)) = turned {
+            while over - whole > 1 {
+                let mid = (whole + over) / 2;
+                let answered = cold_round(mid);
+                if answered == mid {
+                    whole = mid;
+                } else {
+                    over = mid;
+                    turned = Some((mid, answered));
+                }
+            }
+        }
+        match turned {
+            Some((over, answered)) => println!(
+                "cold clones that fit before the answer turns partial: {whole} (the smallest \
+                 partial round: {over} opened at once, {answered} answered)"
+            ),
+            None => println!(
+                "cold clones that fit before the answer turns partial: at least {whole} (no round \
+                 up to {cold_max} turned partial)"
+            ),
+        }
+        println!("limits missed: {:?}", misses.borrow());
+        rt.shutdown_background();
+    }
 }
