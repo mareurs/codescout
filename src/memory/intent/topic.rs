@@ -7,7 +7,6 @@ use crate::memory::intent::text::{
     append_to_section, drop_section, edit_in_section, SectionChange,
 };
 use crate::memory::MemoryStore;
-use crate::tools::RecoverableError;
 
 /// What to do to the section `subject` of a topic.
 pub(crate) enum TopicVerb<'a> {
@@ -50,13 +49,9 @@ pub(crate) fn apply(
     })
 }
 
-/// Prefixes a [`RecoverableError`]'s message with the topic, in place, so its guidance, extras and
-/// any context around it survive. Any other error passes through unchanged.
-fn in_topic(topic: &str, mut e: anyhow::Error) -> anyhow::Error {
-    if let Some(refusal) = e.downcast_mut::<RecoverableError>() {
-        refusal.message = format!("in topic `{topic}`: {}", refusal.message);
-    }
-    e
+/// Puts the topic on a `RecoverableError`'s message (see [`super::in_scope`]).
+fn in_topic(topic: &str, e: anyhow::Error) -> anyhow::Error {
+    super::in_scope(&format!("topic `{topic}`"), e)
 }
 
 #[cfg(test)]
