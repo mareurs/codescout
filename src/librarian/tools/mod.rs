@@ -479,7 +479,8 @@ fn rel_path_below(root: &str, full: &str, windows: bool) -> Option<String> {
     (!rel.is_empty()).then(|| rel.to_string())
 }
 
-/// The actions a tool's schema advertises: its `action` enum.
+/// The actions a tool's callable schema accepts: its `action` enum (the full callable list,
+/// not the shorter list the MCP surface advertises).
 ///
 /// The enum is the one list of valid actions that a test already holds against each tool's
 /// dispatch arms (`every_advertised_action_reaches_a_dispatch_arm`), so the unknown-action check
@@ -502,14 +503,14 @@ pub(crate) fn schema_actions(schema: &serde_json::Value) -> Vec<String> {
 /// adapter's `is_write` says so, and a read-only activation then names the action instead of
 /// answering "File writes are disabled".
 ///
-/// An arm that is not advertised is therefore unreachable, not unguarded: adding a mutating
-/// action means advertising it, and the write guard then applies to it.
+/// An arm that is not in the schema enum is therefore unreachable, not unguarded: adding a
+/// mutating action means adding it to the enum, and the write guard then applies to it.
 /// docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
 pub(crate) fn action_is_unknown(known: &[String], action: &str) -> bool {
     !known.is_empty() && !known.iter().any(|a| a == action)
 }
 
-/// The answer to an action a tool does not advertise. The list is the schema enum's, so it
+/// The answer to an action a tool does not accept. The list is the schema enum's, so it
 /// cannot drift from what the schema says.
 pub(crate) fn unknown_action_error(action: &str, known: &[String]) -> anyhow::Error {
     LibrarianRecoverableError::new(format!(
