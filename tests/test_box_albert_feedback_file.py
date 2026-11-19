@@ -294,6 +294,58 @@ def test_a_bad_input_is_a_refusal_with_a_reason(world, monkeypatch, capsys, text
     assert world.creates == []
 
 
+@pytest.mark.parametrize(
+    "fields, missing",
+    [
+        ({}, "severity"),
+        ({"surface": "s", "build": "b"}, "severity"),
+        ({"severity": "low", "build": "b"}, "surface"),
+        ({"severity": "low", "surface": "s"}, "build"),
+        ({"severity": "low", "surface": "  ", "build": "b"}, "surface"),
+        ({"severity": "low", "surface": "s", "build": 7}, "build"),
+        ({"surface": "", "build": ""}, "severity"),
+    ],
+)
+def test_a_missing_or_empty_field_is_refused_in_order(world, monkeypatch, capsys, fields, missing):
+    code, out = run(world, monkeypatch, capsys, good(fields=fields))
+    assert code == 2
+    assert out.splitlines()[0] == f"{REFUSAL}`fields.{missing}` is missing or empty; it must be a non-empty string"
+    assert world.creates == []
+
+
+def test_a_missing_fields_object_is_the_severity_refusal(world, monkeypatch, capsys):
+    payload = good()
+    del payload["fields"]
+    code, out = run(world, monkeypatch, capsys, payload)
+    assert code == 2
+    assert out.splitlines()[0] == f"{REFUSAL}`fields.severity` is missing or empty; it must be a non-empty string"
+    assert world.creates == []
+
+
+def test_a_path_outside_every_root_is_never_returned_by_relative(world):
+    outside = {"id": "main-bug", "abs_path": "/home/other/main/docs/issues/main-bug.md"}
+    assert world.verb.relative(outside) == "main-bug"
+    assert world.verb.relative({"abs_path": "/home/other/x.md"}) == "?"
+    assert world.verb.relative({"id": "r", "abs_path": f"{ROOT}/docs/a.md"}) == "docs/a.md"
+
+
+def test_an_outside_readme_row_is_still_not_an_entry(world):
+    assert not world.verb.is_entry({"id": "r", "abs_path": "/home/other/main/box/readme.md"})
+    assert world.verb.is_entry({"id": "r", "abs_path": "/home/other/main/box/a.md"})
+
+
+def test_a_duplicate_outside_the_roots_names_the_id_not_the_path(world, monkeypatch, capsys):
+    world.bug_rows = [
+        {"id": "main-bug", "title": "Edit tool drops the final newline", "status": "open",
+         "abs_path": "/home/other/main/docs/issues/main-bug.md"}
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert "/home/other" not in out
+    assert "- main-bug: Edit tool drops the final newline" in out.splitlines()
+
+
+
 def test_a_failed_call_is_a_refusal_not_a_traceback(world, monkeypatch, capsys):
     def boom(**args):
         raise world.CodescoutError("the door said no")

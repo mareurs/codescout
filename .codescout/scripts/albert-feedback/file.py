@@ -65,6 +65,10 @@ def read_input():
     fields = data.get("fields", {})
     if not isinstance(fields, dict):
         raise refuse("`fields` must be a JSON object such as {\"severity\": \"low\"}")
+    for name in ("severity", "surface", "build"):
+        value = fields.get(name)
+        if not isinstance(value, str) or not value.strip():
+            raise refuse(f"`fields.{name}` is missing or empty; it must be a non-empty string")
     status = data.get("status")
     if status is not None and not isinstance(status, str):
         raise refuse("`status` must be a string when given")
@@ -112,18 +116,19 @@ def words(title):
 
 
 def relative(row):
-    """The row's path relative to the checkout, else its id."""
+    """The row's path relative to the checkout; the row id when the path lies outside it."""
     path = row.get("abs_path")
     if isinstance(path, str):
         for root in roots():
             if path.startswith(root + "/"):
                 return path[len(root) + 1 :]
-        return path
     return str(row.get("id", "?"))
 
 
 def is_entry(row):
-    return os.path.basename(relative(row)) not in NOT_ENTRIES
+    path = row.get("abs_path")
+    name = os.path.basename(path if isinstance(path, str) else relative(row))
+    return name not in NOT_ENTRIES
 
 
 def live_entries():
