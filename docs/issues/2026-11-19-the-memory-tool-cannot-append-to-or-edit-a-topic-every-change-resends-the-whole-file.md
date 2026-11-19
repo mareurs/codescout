@@ -74,7 +74,7 @@ Fixed on the branch `feat/memory-intent-core-20261119` as step 1 of `CAP-14` (sp
 - **Guarded section write** (`src/memory/guarded.rs`): read, change and write under one lease. A section write has no shrink check; the whole-topic `write` keeps it. One function serves both modes, so no caller can get the write without the anchor step.
 - **Box route** (`src/memory/intent/boxes.rs`): `add`, `edit`, `now`, `close`, `read` with a query and `list` on a box go through the registered `doc` tool, so the box's own checks apply. An entry made this way is not committed, and the answer says so.
 - **The `memory` tool** (`src/tools/memory/mod.rs`, `src/tools/memory/intent.rs`): the advertised actions are `read`, `list`, `add`, `edit`, `now`, `close`, `drop`, `write`, `delete`, `reviewed`. `read` with a `query` is the semantic search `recall` was, and a zero-hit answer names the store it searched. `remember`, `recall`, `forget` and `refresh_anchors` still dispatch and are not advertised. A topic held only by the main checkout, or only by a workspace member's own layout, is refused for a section action without a write hint. The `memory` row of the tool surface went from 2206 to 2185 characters.
-- **Prompt surfaces and docs** (`src/prompts/builders.rs`, `src/prompts/source.md`, `src/tools/onboarding.rs`, `src/tools/semantic/semantic_search.rs`, two fixtures, `docs/manual/src/tools/memory.md` and seven other manual pages): they teach `read` with `query`, `add` and `reviewed`. The refusal of the shrink guard names `add`, `edit` and `drop` for a one-section change instead of `edit_file`. `ONBOARDING_VERSION` went from 34 to 35 because the stored system prompt and the onboarding slice changed.
+- **Prompt surfaces and docs** (`src/prompts/builders.rs`, `src/prompts/source.md`, `src/tools/onboarding.rs`, `src/tools/semantic/semantic_search.rs`, two fixtures, `docs/manual/src/tools/memory.md` and eight other manual pages (`architecture`, `introduction`, `tools/workflow-and-config`, and the concept pages `memory`, `cross-process-write-serialization`, `memory-sections-filter`, `output-modes`, `retrieval-stack`)): they teach `read` with `query`, `add` and `reviewed`. The refusal of the shrink guard names `add`, `edit` and `drop` for a one-section change instead of `edit_file`. `ONBOARDING_VERSION` went from 34 to 35 because the stored system prompt and the onboarding slice changed.
 
 Two defects found on the way are filed as their own bugs: `memory(delete)` on a topic held only by the secondary layout, and empty `.git` directories under the default `TMPDIR`.
 
@@ -117,6 +117,10 @@ Branch `feat/memory-intent-core-20261119`, in commit order. SHAs are the branch'
 - **patch-id:** `91099d9161f89b62fca58d1822293456f47dfc91`
 - **SHA:** `afcb4099f` (`feat/memory-intent-core-20261119`)
 - **patch-id:** `9189a8ac4da0cec81fe9a7be8f48dc721f212205`
+- **SHA:** `4a068d017` (`feat/memory-intent-core-20261119`)
+- **patch-id:** `b72f9eb273f0e825d8242467a349e894dfcb85bf`
+- **SHA:** `0cb294d7a` (`feat/memory-intent-core-20261119`)
+- **patch-id:** `0ed709dc0319c6f09d953b6b71925d782f4e0fd4`
 
 ## Workarounds
 

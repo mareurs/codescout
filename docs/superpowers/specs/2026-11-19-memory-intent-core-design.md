@@ -93,7 +93,7 @@ Memory has three shapes. Each shape has one home.
 
 The agent classifies a write with three values:
 
-- **`where`**: a memory topic key, or a box key (a collection key, for example `residuals`).
+- **`topic` or `box`**: a memory topic key, or a box key (a collection key, for example `residuals`). A call passes exactly one. (The first draft named this one parameter `where`; the built tool takes the two names, plan decision "Decisions this plan makes".)
 - **`kind`**: for a box, one of the box's `entry_kinds`. For a topic it is optional and defaults to `fact`, the only topic kind.
 - **`subject`**: a short title. For a topic it names the section. For a box it names the entry.
 
@@ -103,16 +103,16 @@ The `memory` tool keeps its name. Its actions become:
 
 | Action | Takes | Does |
 |---|---|---|
-| `read` | `where`, optional `subject`, or `query` | Reads a topic or one section. With `query` and no `where`, it searches by meaning, as `recall` does today. |
-| `list` | optional `where` | Lists topics, or the live entries of one box. |
-| `add` | `where`, `kind`, `subject`, `text`, optional `fields` | Topic: appends `text` to the section `subject`, or creates that section at the end. Box: creates an entry, or refuses when a live entry has the same normalised title. |
-| `edit` | `where`, `subject`, `old_string`, `new_string` | Replaces `old_string` with `new_string` inside the matched section or entry. The name and the parameters are the ones agents already call: 5 calls in 4 sessions of the window used `memory(action="edit")` with exactly these two parameters. |
-| `now` | `where`, `subject`, `text` | Box only. Replaces the `## Now` section of the live entry `subject`, of any entry kind, or adds that section when it is missing. When no live entry matches, it refuses (exception 7) and names `add`. |
-| `close` | `where`, `subject`, `status`, `text` | Box only. Sets a terminal status from the box's `statuses` and appends `text` as the reason. |
-| `drop` | `where`, `subject` | Topic only. Removes one section. |
-| `write` | `where`, `text`, optional `force` | Writes a whole topic, as today: creates it, or replaces it behind the shrink guard and `force`. Onboarding keeps using it. |
-| `delete` | `where` | Deletes a whole topic, as today. |
-| `reviewed` | `where` | Re-hashes every anchor of a topic without changing its text: "I reviewed this memory and it is still accurate". It replaces `refresh_anchors`. |
+| `read` | `topic` (optional `sections`), or `query`, or `box` with `query` | Reads a topic or some of its sections. With `query` and no `topic` or `box`, it searches by meaning, as `recall` does today. With `box` and `query`, it searches that box. |
+| `list` | optional `box` | Lists topics, or the live entries of one box. |
+| `add` | `topic` or `box`, `subject`, `content`, and for a box `kind` and optional `fields` | Topic: appends `content` to the section `subject`, or creates that section at the end. Box: creates an entry, or refuses when a live entry has the same normalised title. |
+| `edit` | `topic` or `box`, `subject`, `old_string`, `new_string` | Replaces `old_string` with `new_string` inside the matched section or entry. The name and the parameters are the ones agents already call: 5 calls in 4 sessions of the window used `memory(action="edit")` with exactly these two parameters. |
+| `now` | `box`, `subject`, `content` | Box only. Replaces the `## Now` section of the live entry `subject`, of any entry kind, or adds that section when it is missing. When no live entry matches, it refuses (exception 7) and names `add`. |
+| `close` | `box`, `subject`, `status`, `content` | Box only. Sets a terminal status from the box's `statuses` and writes `content` as the reason, in a `## Closed` section. |
+| `drop` | `topic`, `subject` | Topic only. Removes one section. |
+| `write` | `topic`, `content`, optional `force` | Writes a whole topic, as today: creates it, or replaces it behind the shrink guard and `force`. Onboarding keeps using it. |
+| `delete` | `topic` | Deletes a whole topic, as today. |
+| `reviewed` | `topic` | Re-hashes every anchor of a topic without changing its text: "I reviewed this memory and it is still accurate". It replaces `refresh_anchors`. |
 
 `remember` and `forget` leave the surface; `recall` becomes `read` with `query`.
 
@@ -130,7 +130,7 @@ A live entry is one that `doc(find)` returns by default (archived, superseded an
 
 The tool returns an error only for these cases:
 
-1. `where` names no topic and no box, or names both a topic and a box.
+1. Neither `topic` nor `box` is given, or both are.
 2. `subject` matches two sections or two live entries.
 3. For `edit`, `old_string` is not in the matched section or entry. The text changed since the agent read it.
 4. For a box, `kind`, a `fields` value or a `status` is not in the readme's schema. The error lists the allowed values.
@@ -160,7 +160,7 @@ Box path: resolve the box from its collection key, load the readme schema, valid
 
 **Semantic store.** Re-embedding stays a separate step after the write, as `cross_embed_memory` is today. The core exposes it as its own function with an explicit store handle, so the MCP tool and the later CLI entry point both call it. A CLI path that cannot reach the store must say so in its answer rather than skip it in silence. *(Session's call.)*
 
-**Search.** `read` with `query` and no `where` searches memory topics, as `recall` does. `read` with `query` and a box `where` searches that box's entries through the librarian's semantic find. It does not search outside that box: that is the surface mechanism the operator deferred. *(Session's call.)*
+**Search.** `read` with `query` and no `topic` or `box` searches memory topics, as `recall` does. `read` with `query` and a `box` searches that box's entries through the librarian's semantic find. It does not search outside that box: that is the surface mechanism the operator deferred. *(Session's call.)*
 
 The `memory` tool in `src/tools/memory/mod.rs` parses input, calls the core and formats the answer. A later CLI entry point (`codescout mem …` or a box verb carried by the binary) calls the same core.
 
@@ -195,7 +195,7 @@ Rejected: box verbs in Python (the operator asked for Rust, and the shrink and a
 - `close` with a status that the readme does not mark `terminal` is refused with the allowed values.
 - `read` with `query` returns the hits that `recall` returns today, for the same query.
 - An `add` to one section leaves the hashes of the anchors cited only by other sections unchanged.
-- `read` with `query` and a box `where` returns entries of that box only.
+- `read` with `query` and a `box` returns entries of that box only.
 - `now` with a `subject` that matches no live entry changes nothing and names `add`.
 - `reviewed` re-hashes every anchor of a topic and leaves its text byte-identical.
 - `write` over an existing topic still refuses a shrink over half without `force`.

@@ -55,9 +55,9 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-11 | 2026-08-26 | proposed | small–medium | Reconcile memory files against memory points — a doctor check, because only doctor can see both projects |
 | CAP-12 | 2026-09-02 | **rejected** 2026-09-02 | small — measured, not built | Detect a stale `Resume` — an append-only document strands its oldest instruction at the bottom |
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
-| CAP-14 | 2026-11-19 | step 1 built on a branch 2026-11-19, step 2 open | step 1 done | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
+| CAP-14 | 2026-11-19 | step 1 built on a branch 2026-11-19, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 
-**Open: 10 of 13** — all but CAP-5, CAP-7 and CAP-12. CAP-13 was added 2026-10-04 as `proposed`; the other twelve are as derived 2026-09-02 by reading each entry's
+**Open: 11 of 14** — all but CAP-5, CAP-7 and CAP-12. CAP-14 was added 2026-11-19 and CAP-13 2026-10-04, both as open; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
 ## CAP-1 — Session artifact-touch ledger
 
@@ -1521,6 +1521,8 @@ the reconnaissance skill's substrate rule.
 5. Does an edit re-hash the topic's anchors itself? Not established today (see the bug's `unverified`).
 
 **Why it is worth building.** Every session is told to keep durable facts in codescout memory, so every session pays this cost on every update. Measured above: one topic, nine rewrites in three days. The earlier incident (2026-08-28) lost fifteen of seventeen sections once.
+
+**Step 2 open items.** The `preferences` bucket has no taught writer: `append_preferences_section` (`src/prompts/builders.rs:437`) reads it into the stored system prompt, and only the unadvertised `remember` fills it, so step 2 decides whether it gets an advertised route or leaves the prompt. The question of which `memory` actions the CLI door carries (and the box commit) is the other open item.
 
 **Rests on:** `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`; related to CAP-11 (a doctor check that reconciles memory files with memory points).
 
