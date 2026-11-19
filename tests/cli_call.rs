@@ -715,25 +715,51 @@ fn a_broken_usage_db_does_not_change_the_answer() {
     );
 }
 
+// What this pins: every one of eight simultaneous doors answers (exit 0, the same stdout), and
+// each door's row is either written or reported as lost on stderr; none vanishes silently. A door
+// that finds the lock held for more than its 250 ms budget drops its row by design, so the number
+// of rows is not always eight.
 // mutation: record under a lock that serialises the doors, or share one connection; or lose a
-// row to a busy database.
+// row without saying so.
 #[test]
-fn eight_doors_at_once_leave_eight_rows() {
+fn eight_doors_at_once_answer_and_every_row_is_written_or_reported() {
     let fx = fixture(5);
     with_usage_db(&fx);
     let id = create_spec(&fx, "docs/many.md", "Many");
-    let codes: Vec<Option<i32>> = std::thread::scope(|s| {
+    let outs: Vec<Output> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..8)
-            .map(|_| s.spawn(|| door(&fx, &json!({"action": "get", "id": id})).status.code()))
+            .map(|_| s.spawn(|| door(&fx, &json!({"action": "get", "id": id}))))
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    let codes: Vec<Option<i32>> = outs.iter().map(|o| o.status.code()).collect();
     assert_eq!(codes, vec![Some(0); 8]);
+    let first = printed(&outs[0]);
+    assert!(
+        outs.iter().all(|o| printed(o) == first),
+        "every door prints the same answer"
+    );
+    let lost = outs
+        .iter()
+        .filter(|o| {
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            stderr.contains("the usage record of this call was not written")
+                && stderr.contains("database is locked")
+        })
+        .count();
     let gets = usage_rows(&fx)
         .into_iter()
         .filter(|r| r.3.contains("\"action\":\"get\""))
         .count();
-    assert_eq!(gets, 8);
+    assert!(
+        gets >= 1,
+        "the row path is exercised: {gets} rows, {lost} lost"
+    );
+    assert_eq!(
+        gets + lost,
+        8,
+        "each row is written or reported as lost: {gets} rows, {lost} lost"
+    );
 }
 
 // mutation: open the usage database under the worktree's own `.codescout/` (no worktree_main_root).
@@ -911,14 +937,16 @@ fn a_project_without_a_usage_db_gets_none() {
     assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
 }
 
-// mutation: raise the door's busy timeout back to 5 s, or let a lost row change the answer.
+// mutation: set the door's busy timeout to 5 s, or let a lost row change the answer.
 #[test]
 fn a_door_call_under_a_held_lock_answers_unchanged_and_fast() {
     let fx = fixture(5);
     with_usage_db(&fx);
     let input = json!({"action": "find", "kind": "spec"});
 
+    let clean_started = std::time::Instant::now();
     let clean = door(&fx, &input);
+    let clean_elapsed = clean_started.elapsed();
     assert_eq!(clean.status.code(), Some(0), "{}", printed(&clean));
     assert_eq!(usage_rows(&fx).len(), 1, "the clean run wrote its row");
 
@@ -933,9 +961,12 @@ fn a_door_call_under_a_held_lock_answers_unchanged_and_fast() {
 
     assert_eq!(locked.status.code(), Some(0), "{}", printed(&locked));
     assert_eq!(printed(&locked), printed(&clean), "the answer is unchanged");
+    // The lock costs the door its 250 ms busy timeout. The allowance beyond that is relative to the
+    // clean run on the same machine, so a loaded host does not fail this, and a 5 s timeout does.
+    let limit = clean_elapsed + std::time::Duration::from_millis(250 + 1500);
     assert!(
-        elapsed < std::time::Duration::from_secs(2),
-        "the door waited {elapsed:?} for a lock held for the whole run"
+        elapsed < limit,
+        "the door waited {elapsed:?} for a lock held for the whole run (clean run {clean_elapsed:?}, limit {limit:?})"
     );
     let stderr = String::from_utf8_lossy(&locked.stderr);
     assert!(

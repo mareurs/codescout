@@ -724,32 +724,43 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
 
 /// A lean connection for the door (`usage::door::record_call`): the database the server already
 /// created, opened to write one row. It runs no schema work: no directory, no `CREATE`, no
-/// column probe, no `ALTER`, no index, no backfill, no `journal_mode`. The server's
-/// [`open_db`] owns the schema and the door never migrates it. The door's own latency is the
-/// reason: with the heavy open a row cost five fsyncs when the door was the last connection.
+/// column probe, no `ALTER`, no index, no backfill, no `journal_mode`, because the server's
+/// [`open_db`] owns the schema and the door never migrates it. It never creates the file: the
+/// open fails when `<root>/.codescout/usage.db` is missing.
 ///
-/// Three settings, and nothing else:
+/// Four settings, and nothing else:
 /// - `busy_timeout` 250 ms;
-/// - `synchronous = OFF`;
-/// - no checkpoint when the connection closes (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`).
+/// - `synchronous = OFF`: a commit costs no fsync;
+/// - no checkpoint when the connection closes (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`): a close
+///   costs no WAL or database fsync when the door is the last connection;
+/// - `wal_autocheckpoint = 0`: the door never checkpoints when the log grows either. With
+///   `synchronous = OFF` such a checkpoint would sync neither the log nor the database, and
+///   after an operating-system crash it could damage rows the server wrote earlier. The
+///   server's own synced checkpoint does that work.
 ///
 /// Costs of that, accepted:
-/// - after an operating-system crash or power loss the newest door rows may be lost, and SQLite
-///   does not promise the database stays intact with `synchronous = OFF` (a killed process
-///   loses nothing);
+/// - after an operating-system crash or power loss the door rows written after the server's last
+///   synced commit may be lost, and SQLite does not promise the database stays intact with
+///   `synchronous = OFF` (a killed process loses nothing);
 /// - `usage.db-wal` and `usage.db-shm` stay on disk after a door call, and the next opener
 ///   replays the log; a tool that copies only `usage.db` misses the newest rows;
+/// - in a workload with no server the log grows until a server opens the database;
 /// - a door call that finds the write lock held for more than 250 ms gives up and drops its row;
 /// - a database whose schema is older than [`insert_record`]'s statement (never opened by a
 ///   current server) takes no row, and the insert returns an error.
-///
-/// The file must exist: `Connection::open` creates one that is missing, so the caller checks
-/// first.
 pub fn open_db_door(project_root: &Path) -> Result<Connection> {
+    use rusqlite::OpenFlags;
     let path = project_root.join(".codescout").join("usage.db");
-    let conn = Connection::open(&path)?;
+    // The default flags without `SQLITE_OPEN_CREATE`.
+    let conn = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
     conn.busy_timeout(std::time::Duration::from_millis(250))?;
     conn.pragma_update(None, "synchronous", "OFF")?;
+    conn.pragma_update(None, "wal_autocheckpoint", 0)?;
     conn.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
         true,
@@ -2978,8 +2989,9 @@ mod tests {
     }
 
     /// The door's connection runs no schema work. A database the server made, then stripped of
-    /// its newest column (`client_name`, which has no index) and of an index the heavy open
-    /// creates, stays stripped: a heavy `open_db` adds both back.
+    /// its newest column (`client_name`, which has no index), of an index the heavy open creates
+    /// and of the `lsp_events` table, stays stripped: a heavy `open_db` adds all three back, and
+    /// `sqlite_master` is the same before and after the door's open.
     #[test]
     fn the_door_connection_is_lean() {
         let dir = TempDir::new().unwrap();
@@ -2987,12 +2999,24 @@ mod tests {
         heavy
             .execute_batch(
                 "ALTER TABLE tool_calls DROP COLUMN client_name;
-                 DROP INDEX idx_tool_calls_called_at;",
+                 DROP INDEX idx_tool_calls_called_at;
+                 DROP TABLE lsp_events;",
             )
             .unwrap();
+        let schema = |conn: &Connection| -> Vec<(String, String, Option<String>)> {
+            let mut stmt = conn
+                .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        let before = schema(&heavy);
         drop(heavy);
 
         let conn = open_db_door(dir.path()).unwrap();
+        assert_eq!(schema(&conn), before, "the door's open changed the schema");
         let synchronous: i64 = conn
             .query_row("PRAGMA synchronous", [], |r| r.get(0))
             .unwrap();
@@ -3014,6 +3038,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(index, 0, "the door created an index: it migrated");
+    }
+
+    /// The door never checkpoints, neither at close nor when the log grows: SQLite's automatic
+    /// checkpoint (every 1000 pages by default) would sync neither the log nor the database under
+    /// `synchronous = OFF`. The control: a connection from the heavy `open_db` has the default.
+    #[test]
+    fn the_door_connection_never_auto_checkpoints() {
+        let (dir, heavy) = tmp();
+        let default: i64 = heavy
+            .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            default, 1000,
+            "control: the server's connection checkpoints"
+        );
+
+        let door = open_db_door(dir.path()).unwrap();
+        let door_value: i64 = door
+            .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(door_value, 0, "the door's connection must not checkpoint");
+    }
+
+    /// The door's open never creates the database file or its directory (the caller checks that
+    /// the file exists, and a file removed after that check must not come back as an empty one).
+    #[test]
+    fn the_door_open_never_creates_the_file() {
+        let dir = TempDir::new().unwrap();
+        // No `.codescout/` at all.
+        assert!(open_db_door(dir.path()).is_err());
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "the door created the directory"
+        );
+        // A `.codescout/` with no database.
+        std::fs::create_dir(dir.path().join(".codescout")).unwrap();
+        assert!(open_db_door(dir.path()).is_err());
+        assert!(
+            !dir.path().join(".codescout").join("usage.db").exists(),
+            "the door created the database"
+        );
     }
 
     /// Nothing else has the database open, so a connection that checkpointed on close would

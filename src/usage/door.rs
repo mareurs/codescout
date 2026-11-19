@@ -64,22 +64,23 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 ///
 /// Returns `Ok(false)`, having written nothing and created nothing, when
 /// `<db root>/.codescout/usage.db` is not a file; `Ok(true)` once the row is written.
-/// Any failure to open or write is an `Err`.
+/// Any failure to open or write is an `Err`. The open never creates the file, so a database
+/// removed after the existence check is an `Err` too, and still not created.
 ///
 /// The write is lean ([`db::open_db_door`]): the database is opened without schema work, one row
 /// is inserted through [`db::insert_record`], and there is no retention sweep. The server's
 /// `open_db` owns the schema and the sweep. Costs accepted for the door's speed, in plain words:
-/// - after an operating-system crash the newest door rows may be lost, and SQLite does not
-///   promise the database stays intact with `synchronous = OFF`;
+/// - after an operating-system crash the door rows written after the server's last synced commit
+///   may be lost, and SQLite does not promise the database stays intact with
+///   `synchronous = OFF`;
 /// - `usage.db-wal` and `usage.db-shm` stay on disk after a call, and a tool that copies only
 ///   `usage.db` misses the newest rows;
+/// - the door never checkpoints, so in a workload with no server the log grows until a server
+///   opens the database;
 /// - a call that finds the write lock held for more than 250 ms returns an `Err` and drops its
 ///   row (the caller's answer does not change);
 /// - a database whose schema is older than the INSERT (never opened by a current server) takes no
 ///   row, and the call returns an `Err`.
-///
-/// The existence check and the open are two steps: a database removed between them is
-/// created by the open. That is the one window in which this function creates one.
 pub fn record_call(
     project: &CurrentProject,
     tool: &str,
@@ -480,7 +481,11 @@ mod tests {
             None,
             &Ok(json!({})),
         );
-        assert!(out.is_err(), "the INSERT names a column the table lacks");
+        let err = out.expect_err("the INSERT names a column the table lacks");
+        assert!(
+            format!("{err:#}").contains("client_name"),
+            "the error names the missing column: {err:#}"
+        );
 
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(count_rows(dir.path()), 0, "no row");
@@ -513,7 +518,11 @@ mod tests {
         holder.execute_batch("ROLLBACK;").unwrap();
         drop(holder);
 
-        assert!(out.is_err(), "a held lock is an Err: {out:?}");
+        let err = out.expect_err("a held lock is an Err");
+        assert!(
+            format!("{err:#}").contains("locked"),
+            "the error says the database is locked: {err:#}"
+        );
         assert!(
             elapsed < std::time::Duration::from_millis(1500),
             "the door waited {elapsed:?}"
