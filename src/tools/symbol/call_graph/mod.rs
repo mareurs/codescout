@@ -84,6 +84,12 @@ struct CachedResolver {
     /// [`EpochCheck`]): a cached resolution is reused only while the tree is the one it was
     /// stored under.
     epoch: EpochCheck,
+    /// When this call must stop waiting on the language server: its start plus the tool timeout
+    /// less [`TOOL_TIMEOUT_MARGIN`]. The server cuts a call at `tool_timeout_secs` and discards
+    /// everything it had found, so a hop that is still waiting at this instant is ended, and
+    /// reported in `analysis_failures`, while the levels already resolved are kept. A tokio
+    /// instant, so a test with a paused clock drives it without wall time.
+    deadline: tokio::time::Instant,
 }
 
 /// Hard cap on files the Phase B workspace walk examines before giving up. Set so a
@@ -501,7 +507,11 @@ impl OneHopResolver for CachedResolver {
             Direction::Callers => "callers",
             Direction::Callees => "callees",
         };
-        let edges = match resolve_one_hop(
+        // The hop ends at the call's deadline, not at whatever the language server's own retries
+        // allow: a cold server can retry for minutes, and the server cuts the call at its tool
+        // timeout and discards every level this walk had already resolved. The reason joins the
+        // failures the result's warning lists.
+        let hop = resolve_one_hop(
             self.client.as_ref(),
             symbol,
             &path,
@@ -509,9 +519,16 @@ impl OneHopResolver for CachedResolver {
             col,
             node_language_id,
             direction.clone(),
-        )
-        .await
-        {
+        );
+        let resolved = match tokio::time::timeout_at(self.deadline, hop).await {
+            Ok(resolved) => resolved,
+            Err(_elapsed) => Err(crate::tools::RecoverableError::with_hint(
+                "the call ran out of time waiting for the language server",
+                "The language server may still be loading the workspace: ask again in a moment.",
+            )
+            .into()),
+        };
+        let edges = match resolved {
             Ok(e) => e,
             Err(e) if e.downcast_ref::<crate::tools::RecoverableError>().is_some() => {
                 self.analysis_failures
@@ -708,6 +725,14 @@ impl Tool for CallGraph {
         use crate::tools::symbol::call_graph::traversal::{bfs, TraversalConfig};
         use crate::tools::{require_str_param, RecoverableError};
 
+        // Where this call must stop waiting on the language server, fixed before anything slow
+        // runs. See [`CachedResolver::deadline`].
+        let deadline = tokio::time::Instant::now()
+            + ctx
+                .tool_timeout()
+                .await
+                .saturating_sub(crate::tools::symbol::references::TOOL_TIMEOUT_MARGIN);
+
         let symbol = require_str_param(&input, "symbol")?;
         let rel_path = require_path_param(&input)?;
         let direction_str = input["direction"].as_str().unwrap_or("callers");
@@ -814,6 +839,7 @@ impl Tool for CallGraph {
                 scan_coverage: Mutex::new(ScanCoverage::default()),
                 analysis_failures: Mutex::new(std::collections::BTreeSet::new()),
                 epoch: epoch.clone(),
+                deadline,
             };
 
             let result = bfs(&resolver, symbol, direction.clone(), cfg.clone()).await?;
@@ -1211,6 +1237,7 @@ mod tests {
             scan_coverage: Mutex::new(ScanCoverage::default()),
             analysis_failures: Mutex::new(std::collections::BTreeSet::new()),
             epoch: EpochCheck::Off,
+            deadline: far_deadline(),
         };
 
         let pos = resolver.lookup_pos("b").await;
@@ -1263,6 +1290,7 @@ mod tests {
             scan_coverage: Mutex::new(ScanCoverage::default()),
             analysis_failures: Mutex::new(std::collections::BTreeSet::new()),
             epoch: EpochCheck::Off,
+            deadline: far_deadline(),
         };
 
         let pos = resolver.lookup_pos("b").await;
@@ -1307,7 +1335,59 @@ mod tests {
             scan_coverage: Mutex::new(ScanCoverage::default()),
             analysis_failures: Mutex::new(std::collections::BTreeSet::new()),
             epoch: EpochCheck::Off,
+            deadline: far_deadline(),
         }
+    }
+
+    /// A deadline no test run reaches: the value for the tests that do not exercise it.
+    fn far_deadline() -> tokio::time::Instant {
+        tokio::time::Instant::now() + std::time::Duration::from_secs(3_600)
+    }
+
+    /// BUG ab203e25e52bf8c0: on a cold language server the first `call_graph` ran into the
+    /// server's tool timeout, which discards everything the walk had found. A hop still waiting
+    /// for the language server at the call's deadline must end THERE: no edges, the reason
+    /// recorded where the result's warning reads it (`analysis_failures`), and the call goes on.
+    /// A paused clock: the mock's call hierarchy answers only after an hour.
+    #[tokio::test(start_paused = true)]
+    async fn a_hop_still_waiting_at_the_call_deadline_is_ended_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.rs");
+        std::fs::write(&file, "fn seed() {}\n").unwrap();
+        let started = tokio::time::Instant::now();
+        let mut resolver = resolver_over(dir.path(), 10);
+        let slow: Arc<dyn crate::lsp::ops::LspClientOps> = Arc::new(
+            MockLspClient::new().with_call_hierarchy_delay(std::time::Duration::from_secs(3_600)),
+        );
+        resolver.client = slow;
+        resolver.deadline = started + std::time::Duration::from_secs(55);
+        let node = TraversalNode::at(
+            "seed",
+            Definition {
+                file,
+                line: 0,
+                col: 3,
+            },
+        );
+
+        let edges = resolver
+            .one_hop_at(&node, Direction::Callers)
+            .await
+            .unwrap();
+
+        assert!(edges.is_empty(), "{edges:?}");
+        assert!(
+            started.elapsed() <= std::time::Duration::from_secs(56),
+            "the hop ran on to {:?}, past the call's deadline of 55 s",
+            started.elapsed()
+        );
+        let failures = resolver.analysis_failures.lock().unwrap().clone();
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.contains("`seed`") && f.contains("language server")),
+            "the reason must be recorded for the result's warning: {failures:?}"
+        );
     }
 
     /// BUG 2026-10-16 call-graph-workspace-scan-cap-returns-a-false-no-callers: a Phase B walk
@@ -1575,10 +1655,28 @@ mod tests {
         filler: usize,
         placed_callers: usize,
     ) -> (tempfile::TempDir, ToolContext) {
+        ghost_project_with(filler, placed_callers, |mock| mock, None).await
+    }
+
+    /// [`ghost_project`] with the mock adjusted by `tune` and, when given, the project's
+    /// `tool_timeout_secs` written to its config before the project is activated.
+    async fn ghost_project_with(
+        filler: usize,
+        placed_callers: usize,
+        tune: impl FnOnce(MockLspClient) -> MockLspClient,
+        tool_timeout_secs: Option<u64>,
+    ) -> (tempfile::TempDir, ToolContext) {
         use crate::lsp::{SymbolInfo, SymbolKind};
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        if let Some(secs) = tool_timeout_secs {
+            std::fs::write(
+                dir.path().join(".codescout").join("project.toml"),
+                format!("[project]\nname = \"ghost-test\"\ntool_timeout_secs = {secs}\n"),
+            )
+            .unwrap();
+        }
         let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
         std::fs::create_dir_all(&src).unwrap();
         let file = src.join("lib.rs");
@@ -1630,9 +1728,11 @@ mod tests {
             // Line 5+: no `prepare_call_hierarchy` entry there, so these end at depth 2.
             placed.push(sym(&name, 5 + i as u32));
         }
-        let mock = MockLspClient::new()
-            .with_symbols(&file, vec![sym("seed", 0)])
-            .with_workspace_symbols(placed);
+        let mock = tune(
+            MockLspClient::new()
+                .with_symbols(&file, vec![sym("seed", 0)])
+                .with_workspace_symbols(placed),
+        );
         mock.prepare_call_hierarchy_results
             .lock()
             .unwrap()
@@ -1658,6 +1758,35 @@ mod tests {
             workspace_override: None,
         };
         (dir, ctx)
+    }
+
+    /// BUG ab203e25e52bf8c0, through the tool's real call surface. The project's tool timeout is
+    /// 6 s, so the call may wait 1 s (that less the margin) for the language server; the mock's
+    /// call hierarchy answers only after an hour. The call must END, with the reason in the
+    /// result's warning, instead of running until the server cuts it and discards the answer.
+    #[tokio::test]
+    async fn call_graph_ends_at_its_budget_and_says_why_when_the_language_server_is_slow() {
+        let (_dir, ctx) = ghost_project_with(
+            0,
+            0,
+            |mock| mock.with_call_hierarchy_delay(std::time::Duration::from_secs(3_600)),
+            Some(6),
+        )
+        .await;
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            CallGraph.call(json!({ "symbol": "seed", "path": "src/lib.rs" }), &ctx),
+        )
+        .await
+        .expect("the call outlived its budget: it was still waiting for the language server")
+        .unwrap();
+
+        let warning = result["completeness_warning"].as_str().unwrap_or_default();
+        assert!(
+            warning.contains("`seed`") && warning.contains("language server"),
+            "the result must say which hop ran out of time and why: {result}"
+        );
     }
 
     /// BUG 2026-10-16 call-graph-workspace-scan-cap-returns-a-false-no-callers, through the

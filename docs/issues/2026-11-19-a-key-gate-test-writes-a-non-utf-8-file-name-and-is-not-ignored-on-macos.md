@@ -1,10 +1,12 @@
 ---
 id: effc030a49055443
 kind: bug
-status: open
+status: taken
 title: 'BUG: a key_gate test writes a non-UTF-8 file name and is not ignored on macOS'
 tags:
 - cluster/repro-env-diverges-from-gate-env
+claimed_at: 2026-11-19
+claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-11-19
 owner: marius
 severity: low

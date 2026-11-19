@@ -151,21 +151,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 .count();
             // The FILE half of `recoverable` is measured, not asserted — see `file_git_state`.
             let git_state = file_git_state(&abs_path);
-            let file_half = match git_state {
-                "committed_clean" => "the file is committed and git can restore it exactly",
-                "committed_with_uncommitted_edits" => {
-                    "the file is committed but has UNCOMMITTED edits: git restores the last \
-                     commit and those edits are lost"
-                }
-                "not_committed" => {
-                    "the file was NEVER COMMITTED (untracked, ignored or only staged): git \
-                     cannot restore it, and this delete destroys the only copy"
-                }
-                _ => {
-                    "git could not be asked about this file, so whether it can be restored \
-                      is UNKNOWN — check `git status` before authorising"
-                }
-            };
+            let file_half = file_half(git_state);
             return Ok(json!({
                 "dry_run": true,
                 "deleted": false,
@@ -239,10 +225,35 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }))
 }
 
+/// The file half of the dry run's `recoverable` sentence for a `file_git_state` value.
+fn file_half(state: &str) -> &'static str {
+    match state {
+        "committed_clean" => "the file is committed and git can restore it exactly",
+        "committed_with_uncommitted_edits" => {
+            "the file is committed but has UNCOMMITTED edits: git restores the last \
+             commit and those edits are lost"
+        }
+        "not_committed" => {
+            "the file was NEVER COMMITTED (untracked, ignored or only staged): git \
+             cannot restore it, and this delete destroys the only copy"
+        }
+        "missing" => {
+            "there is no file at this path (it is not on disk and git does not track it): \
+             this delete drops only the catalog row, and git cannot restore anything"
+        }
+        _ => {
+            "git could not be asked about this file, so whether it can be restored \
+             is UNKNOWN — check `git status` before authorising"
+        }
+    }
+}
+
 /// What git can restore of `path` if it is deleted: `committed_clean` (all of it),
 /// `committed_with_uncommitted_edits` (the last commit — the edits are gone), `not_committed`
-/// (nothing: untracked, ignored, or added but never committed), or `unknown` (git could not be
-/// asked — no repository, no git binary). One `git status --porcelain --ignored` call.
+/// (nothing: untracked, ignored, or added but never committed), `missing` (nothing: the path is
+/// not on disk and git does not track it), or `unknown` (git could not be
+/// asked — no repository, no git binary). One `git status --porcelain --ignored` call, plus one
+/// `git ls-files --error-unmatch` call when status prints nothing.
 ///
 /// Exists because the dry run's `recoverable` sentence used to be an unconditional literal —
 /// *"the file is git-tracked and restorable"* — composed from the gate's design rationale
@@ -270,8 +281,26 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
     }
     let status = String::from_utf8_lossy(&out.stdout);
     let Some(xy) = status.lines().next().and_then(|l| l.get(..2)) else {
-        // Nothing to report: the path is tracked and identical to HEAD.
-        return "committed_clean";
+        // Git prints nothing for a tracked path identical to HEAD AND for a path that is neither
+        // on disk nor tracked; only the index tells them apart.
+        let Ok(tracked) = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["ls-files", "--error-unmatch", "--"])
+            .arg(name)
+            .output()
+        else {
+            return "unknown";
+        };
+        return if tracked.status.success() {
+            "committed_clean"
+        } else if path.symlink_metadata().is_ok() {
+            // Untracked but on disk, and status stayed silent (for example
+            // `status.showUntrackedFiles=no`): git holds no copy of it.
+            "not_committed"
+        } else {
+            "missing"
+        };
     };
     match xy {
         "??" | "!!" => "not_committed",
@@ -632,9 +661,18 @@ mod tests {
             assert!(ok, "git {args:?}");
         };
         git(&["init", "-q"]);
+        if state == "untracked_hidden" {
+            // Config that makes `git status` omit untracked files: an existing, untracked file
+            // then produces empty status output.
+            git(&["config", "status.showUntrackedFiles", "no"]);
+        }
         let f = tmp.path().join("doomed.md");
+        if state == "missing" {
+            // Never created, never tracked: the path exists nowhere.
+            return (tmp, f);
+        }
         std::fs::write(&f, "v1\n").unwrap();
-        if state != "untracked" {
+        if state != "untracked" && state != "untracked_hidden" {
             git(&["add", "doomed.md"]);
             if state != "staged" {
                 git(&["commit", "-q", "-m", "v1"]);
@@ -642,6 +680,10 @@ mod tests {
         }
         if state == "dirty" {
             std::fs::write(&f, "v2 — never committed\n").unwrap();
+        }
+        if state == "tracked_deleted" {
+            // Committed, then removed from the working tree only: `git status` prints ` D`.
+            std::fs::remove_file(&f).unwrap();
         }
         (tmp, f)
     }
@@ -659,6 +701,12 @@ mod tests {
             ("staged", "not_committed"),
             ("clean", "committed_clean"),
             ("dirty", "committed_with_uncommitted_edits"),
+            // Absent from disk and from the index: git prints nothing, and nothing is
+            // committed either, so there is nothing to restore.
+            ("missing", "missing"),
+            // An existing, untracked file under `status.showUntrackedFiles=no`: status prints
+            // nothing, but the file is on disk and git holds no copy.
+            ("untracked_hidden", "not_committed"),
         ] {
             let (_tmp, f) = repo_with_file(state);
             assert_eq!(super::file_git_state(&f), want, "{state}");
@@ -693,6 +741,31 @@ mod tests {
             rec.contains("NEVER COMMITTED") && !rec.contains("restore it exactly"),
             "must not reassure about a file git holds no copy of: {rec}"
         );
+    }
+    /// A path that exists nowhere (not on disk, not tracked) has nothing for git to restore, so the
+    /// sentence must say so and must not claim an exact restore.
+    #[test]
+    fn dry_run_sentence_for_a_missing_file_says_there_is_nothing_to_restore() {
+        let half = super::file_half("missing");
+        assert!(
+            half.contains("no file at this path"),
+            "names the absence: {half}"
+        );
+        assert!(
+            !half.contains("restore it exactly"),
+            "must not reassure about a file that does not exist: {half}"
+        );
+    }
+
+    /// Characterization: a TRACKED file deleted from the working tree prints ` D` in
+    /// `git status`, so the output is not empty and the state is not `missing`.
+    #[test]
+    fn a_tracked_file_deleted_from_the_working_tree_is_not_missing() {
+        let (_tmp, f) = repo_with_file("tracked_deleted");
+        assert!(!f.exists());
+        let got = super::file_git_state(&f);
+        assert_ne!(got, "missing");
+        assert_eq!(got, "committed_with_uncommitted_edits");
     }
 
     #[tokio::test]

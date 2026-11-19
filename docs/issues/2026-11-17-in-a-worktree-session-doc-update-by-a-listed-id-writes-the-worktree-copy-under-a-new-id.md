@@ -69,7 +69,9 @@ Compare the id in the answer with the id passed. After a doc write in a worktree
 
 Done in `2ab2be97d` (code, unit-tested): `doc(update)` now answers with `requested_id` (the id passed) and `abs_path` (the file written) when resolution changed the id; an update that needs no fork carries neither. Test: `an_update_by_a_main_id_names_the_worktree_row_it_wrote` (`src/librarian/tools/update_worktree_target_tests.rs`), RED first.
 
-Open: (1) check the two fields live in a worktree session; (2) `update_entry`, `append_entry`, `link`, `augment` and others also call `resolve_write_target` and probably answer the same silent way; (3) the listing still shows main-checkout ids in a worktree session (the first option of the earlier Resume); (4) the tool description and the manual do not name the new fields. The bug stays open until (1) and (2) are settled.
+Done in `16db23d52` (code, unit-tested; verified live 2026-11-19): the dispatcher's write actions `update_entry`, `augment` and `link` (and `append_entry`, which the worktree overlay refuses on a main ledger, see `get_guide("librarian")` § Worktree overlay) answer with `requested_id` when the write landed on a shadow row, beside the `abs_path` they already carried. Test: `src/librarian/tools/artifact_requested_id_tests.rs`. Live: in a worktree session, `doc(link, src_id=<main id>, dst_id=..., rel="implements")` answered `requested_id` with the main id and the worktree's path; the probe worktree was abandoned and removed afterwards.
+
+Open: (1) `rekey_prefix` and `event_create` also resolve through `resolve_write_target` and are not in `write_target_id`, so they carry neither field (`rekey_prefix` answers `artifact_id` with the shadow id); adding them changes guide routing, which `write_target_id`'s tests pin, so it needs its own decision; (2) the listing still shows main-checkout ids in a worktree session; (3) the tool description and the manual do not name `requested_id`; (4) `update_entry` was unit-tested only, not run live. The bug stays open until (1) and (2) are settled.
 
 ## References
 
