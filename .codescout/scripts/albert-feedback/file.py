@@ -6,7 +6,7 @@ Input on stdin is one JSON object:
 `status` is optional and goes through unchanged; the verb never picks `known` or `fixed`.
 
 Output: the new entry's key on the first line, then `candidates:` and up to three lines
-`- <path>: <title>` (open bugs and frictions that look like the same finding), or
+`- <path or id>: <title>` (open bugs and frictions that look like the same finding), or
 `candidates: none`. The entry is filed either way.
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
