@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: A doc call through the door leaves no row in usage.db
+closed: 2026-11-19
 created: 2026-11-18
 direction: code-mode
 entry_kind: finding
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-19 open -> done codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 source: .codescout/usage.db
-status_since: 2026-11-18
+status_since: 2026-11-19
 ---
 
 **What we learned:** a `doc` action that runs through `codescout call doc`, or through `codescout.doc.*` in a script or a verb, writes no row in the table `tool_calls` of `.codescout/usage.db`. Only a call through the MCP server writes one.
@@ -26,5 +28,7 @@ status_since: 2026-11-18
 - The skill `analyze-usage` and the dashboard read the same table, so they lose the same calls.
 
 **What the check cannot see:** it read one checkout's `usage.db` on one machine. A grep of `src/cli/call.rs` and `src/cli/mod.rs` for `usage` and `recorder` finds nothing, which agrees with the observation; the code of the door was not read beyond that grep. A row whose `client_name` is null is not a door call: such rows exist from before 2026-11-13 and from one session on 2026-11-18 (348 rows, 251 of them `delete`), and that session was not identified.
+
+**Closed (2026-11-19).** Fixed on `experiments` at `455ec3f7c` (patch-id `a72af6e2b9516c77b1e59907ea12209a282d0d12`, the diff `30c794055..455ec3f7c` over `src/usage`, `src/cli/call.rs`, `src/mcp_resources/tool_usage.rs`, `tests/cli_call.rs` and three probe scripts): the door writes one row named `call:doc` per call that reaches the tool, into the `usage.db` of its lock root. A live check with a build of that commit on this repository: `373523|call:doc|success|<the session id>|/home/marius/work/claude/codescout|34`. Two readers of the table are still to fix, and the installed binary writes no door rows until it is rebuilt: [[2026-11-19-seven-readers-of-usage-db-would-count-call-doc-rows-as-mcp]].
 
 **What would close it:** the door writes a row for each action, with a mark that tells it from an MCP call; or a decision that the script path is not recorded, with what replaces the count.
