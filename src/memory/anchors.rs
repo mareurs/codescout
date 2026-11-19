@@ -402,8 +402,10 @@ pub fn update_anchors_on_write(
 /// - otherwise kept with the hash it already has.
 ///
 /// A path the new section cites that has no anchor yet is added with a fresh hash, exactly as
-/// [`seed_anchors`] records it. A carried-over anchor that [`machine_local`] declares so, or whose
-/// file is gone, is dropped, as [`merge_anchors`] drops it. A result with no anchor removes the
+/// [`seed_anchors`] records it. A carried-over anchor that [`machine_local`] declares so is
+/// dropped, as [`merge_anchors`] drops it. A carried-over anchor the new section cites whose file
+/// is gone (or over the hashing limit) is dropped; one the new section does not cite keeps its old
+/// hash even when its file is gone. A result with no anchor removes the
 /// sidecar (a missing one is success); [`update_anchors_on_write`] instead leaves a stale sidecar
 /// in that case.
 pub(crate) fn update_anchors_on_section_write(

@@ -23,9 +23,9 @@ The `memory` tool gives the agent persistent, project-scoped storage. Notes writ
 | `limit` | integer | no | `5` | For `read` with `query` (alone, or with `box`): the number of hits |
 | `sections` | array | no | — | For `read` on a topic: only these sections |
 | `force` | boolean | no | `false` | For `write`: bypass the shrink guard |
-| `private` | boolean | no | `false` | If true, use the gitignored private store (personal notes not shared with teammates) |
-| `include_private` | boolean | no | `false` | For `list`: also return private topics — returns `{ shared, private }` instead of `{ topics }` |
-| `project_id` | string | no | — | In a workspace: the sub-project whose memory to use |
+| `private` | boolean | no | `false` | If true, use the gitignored private store (personal notes not shared with teammates). Topics only: refused with `box` |
+| `include_private` | boolean | no | `false` | For `list`: also return private topics — returns `{ shared, private }` instead of `{ topics }`. Refused with `box` |
+| `project_id` | string | no | — | In a workspace: the sub-project whose memory to use. Topics only: refused with `box` (a box is reached through the call's `workspace`) |
 
 There are five routes. Each has an example below.
 
@@ -34,8 +34,8 @@ There are five routes. Each has an example below.
 | Change one section of a topic | `add`, `edit`, `drop` with `topic` and `subject` |
 | Replace a whole topic | `write` |
 | Change a box entry | `add`, `edit`, `now`, `close` with `box` and `subject` |
-| Search by meaning | `read` with `query` |
-| Look | `read` and `list`, with `topic` or `box` |
+| Search by meaning | `read` with `query`: alone it searches the memory store, with `box` that box |
+| Look | `read` with `topic`; `list` (the topics); `list` with `box` (its live entries) |
 
 ---
 
@@ -245,11 +245,13 @@ Re-hash the code anchors of a topic to clear a staleness warning without rewriti
 
 A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box.
 
-**Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box with its readme, its kinds, its fields and its statuses. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
+**Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box: its readme text, its hot view and its verbs. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
 
 > **A box needs the librarian runtime.** Every box change goes through the `doc` tool, so the box's own checks apply, and the `doc` tool exists only when the librarian runtime starts (it does, unless `LIBRARIAN_ENABLED=0` or `[librarian] enabled = false`). Without it a box call is refused and names that cause; topic calls still work.
 
-> **An entry made through `memory` is not committed.** It is written to the working tree only. The answer says `"committed": false` and names the route that commits it: `codescout box <key> add`.
+> **An entry made through `memory` is not committed.** It is written to the working tree only. The answer says `"committed": false`, and its hint names the entry file: commit that file with git like any other file, by the repository's commit rule. `codescout box <key> add` does not commit it: that verb files a NEW entry, and the box commits the entry it files itself. Use it when you want an entry committed from the start.
+
+> **Box writes are refused in a linked git worktree.** In a worktree, the `doc` tool resolves a box and its entries to the main checkout's files and writes a copy in the worktree, which the box then no longer lists. So `add`, `edit`, `now` and `close` with `box` are refused there, and the refusal names the main checkout. Repeat the call with `workspace` set to the main checkout's path to write the entry there. `read` and `list` with `box` work in a worktree.
 
 `add` files a new entry of `kind`, titled `subject`, with `content` as its body and `fields` as its declared fields. It is refused when a live entry has the same title, and the error names that entry. A *live* entry is one that `doc(find)` returns by default: archived, superseded and retired entries are hidden. Closed entries stay visible and editable.
 
@@ -293,9 +295,9 @@ A box is a folder of entries whose `readme.md` declares its entry kinds, its fie
 { "action": "read", "box": "residuals", "query": "attribution flake", "limit": 3 }
 ```
 
-**Output of `add`, `edit`, `now` and `close`:** `{ "box": ..., "entry": { "title": ..., "path": ... }, "committed": false, "hint": ... }`.
+**Output of `add`, `edit`, `now` and `close`:** `{ "box": ..., "entry": { "title": ..., "path": ..., "id": ... }, "committed": false, "hint": ... }`. The `entry` of `add` also carries its `key`; `close` adds the `status` it set.
 
-**Output of `read` and `list` with `box`:** `{ "box": ..., "dir": ..., "count": N, "entries": [{ "title", "status", "path", "id" }, ...] }`, plus a `note` when there is no entry, and, for a query, the `query`. A query also carries `has_more`: when it is true, more entries may match than `limit` let through, and `more_hint` names a larger `limit` (twice the one used). Re-call with that `limit` or a narrower `query`.
+**Output of `read` and `list` with `box`:** `{ "box": ..., "dir": ..., "count": N, "entries": [{ "title", "status", "path", "id" }, ...] }`, plus a `note` when there is no entry, and, for a query, the `query`. A query also carries `has_more`: when it is true, more entries may match than `limit` let through, and `more_hint` says what to do: below `limit` 246 it names a larger `limit` (twice the one used, at most 246); from 246 up, the page that `doc(find)` returns is capped, and the hint says to refine `query`. Re-call with that `limit` or a narrower `query`.
 
 **Tips:** A `kind`, a `status` or a field the readme does not declare is refused, and the error lists the declared values; `close` takes a terminal status only (`done` and `wontfix` in `residuals`). A `subject` that matches no live entry is refused and names the nearest entries.
 
