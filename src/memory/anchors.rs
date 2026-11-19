@@ -1,3 +1,4 @@
+use crate::memory::intent::text::SectionChange;
 use anyhow::Result;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -383,6 +384,74 @@ pub fn update_anchors_on_write(
     // Only write sidecar if there are anchors to track
     if !merged.anchors.is_empty() {
         write_anchor_file(&sidecar_path, &merged)?;
+    }
+    Ok(())
+}
+
+/// Update a topic's anchors after a section-scoped write ([`SectionChange`]), touching only
+/// what the changed section can have affected.
+///
+/// [`update_anchors_on_write`] re-hashes every carried-over anchor, which is right when the
+/// whole topic was rewritten. After a write to one section it would silently bless a file that
+/// moved on since the sidecar was recorded and that only another, untouched section cites, so
+/// here an anchor is:
+///
+/// - re-hashed when the new section cites it;
+/// - pruned when the old section cited it, the rest of the topic no longer does, and the new
+///   section does not (its last citation left, e.g. a dropped section);
+/// - otherwise kept with the hash it already has.
+///
+/// A path the new section cites that has no anchor yet is added with a fresh hash, exactly as
+/// [`seed_anchors`] records it. A carried-over anchor that [`machine_local`] declares so, or whose
+/// file is gone, is dropped, as [`merge_anchors`] drops it. A result with no anchor removes the
+/// sidecar (a missing one is success); [`update_anchors_on_write`] instead leaves a stale sidecar
+/// in that case.
+pub(crate) fn update_anchors_on_section_write(
+    project_root: &Path,
+    memories_dir: &Path,
+    topic: &str,
+    change: &SectionChange,
+) -> Result<()> {
+    let sidecar_path = anchor_path_for_topic(memories_dir, topic);
+    let existing = read_anchor_file(&sidecar_path)?;
+    let old_cited: HashSet<String> = extract_paths(&change.old_section).into_iter().collect();
+    let topic_cited: HashSet<String> = extract_paths(&change.content).into_iter().collect();
+    // The new section's citations, already hashed (and filtered for machine-local paths).
+    let fresh = seed_anchors(project_root, &change.new_section)?;
+    let new_cited: HashSet<String> = extract_paths(&change.new_section).into_iter().collect();
+    let ignore = crate::util::gitignore::build_root_gitignore(project_root);
+
+    let mut seen = HashSet::new();
+    let mut anchors = Vec::new();
+    for a in &existing.anchors {
+        if machine_local(ignore.as_ref(), &a.path) || !seen.insert(a.path.clone()) {
+            continue;
+        }
+        if new_cited.contains(&a.path) {
+            if let Some(f) = fresh.anchors.iter().find(|f| f.path == a.path) {
+                anchors.push(f.clone());
+            }
+            // No fresh anchor: the file is gone or over the hashing limit; drop it.
+        } else if old_cited.contains(&a.path) && !topic_cited.contains(&a.path) {
+            // Its last citation left the topic.
+        } else {
+            anchors.push(a.clone());
+        }
+    }
+    for f in &fresh.anchors {
+        if seen.insert(f.path.clone()) {
+            anchors.push(f.clone());
+        }
+    }
+
+    if anchors.is_empty() {
+        match std::fs::remove_file(&sidecar_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        write_anchor_file(&sidecar_path, &AnchorFile { anchors })?;
     }
     Ok(())
 }
@@ -1219,6 +1288,228 @@ mod tests {
             reread.anchors[0].hash, "stale",
             "the surviving anchor must still be re-hashed"
         );
+    }
+
+    // ---- update_anchors_on_section_write ----
+
+    /// A project root with `src/a.rs` and `src/b.rs` on disk, and the memories directory.
+    fn section_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "a v1").unwrap();
+        std::fs::write(root.join("src/b.rs"), "b v1").unwrap();
+        let memories = root.join(".codescout/memories");
+        std::fs::create_dir_all(&memories).unwrap();
+        (dir, memories)
+    }
+
+    fn hash_of(root: &Path, rel: &str) -> String {
+        crate::memory::hash::hash_file(&root.join(rel)).unwrap()
+    }
+
+    /// Seeds the topic's sidecar from `content` and returns its path.
+    fn seed_sidecar(
+        root: &Path,
+        memories: &Path,
+        topic: &str,
+        content: &str,
+    ) -> std::path::PathBuf {
+        let sidecar = anchor_path_for_topic(memories, topic);
+        write_anchor_file(&sidecar, &seed_anchors(root, content).unwrap()).unwrap();
+        sidecar
+    }
+
+    fn stored(sidecar: &Path, rel: &str) -> Option<String> {
+        read_anchor_file(sidecar)
+            .unwrap()
+            .anchors
+            .into_iter()
+            .find(|a| a.path == rel)
+            .map(|a| a.hash)
+    }
+
+    fn change(content: &str, old_section: &str, new_section: &str) -> SectionChange {
+        SectionChange {
+            content: content.to_string(),
+            old_section: old_section.to_string(),
+            new_section: new_section.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_section_write_keeps_the_hash_of_an_anchor_cited_only_by_another_section() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## One\nSee `src/a.rs`.\n\n## Two\nPlain words.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        let old_a = stored(&sidecar, "src/a.rs").unwrap();
+
+        // The cited file moves on after the sidecar was written; a section write that does not
+        // touch the citing section must not re-hash it.
+        std::fs::write(root.join("src/a.rs"), "a v2").unwrap();
+        assert_ne!(hash_of(root, "src/a.rs"), old_a);
+
+        let after = "## One\nSee `src/a.rs`.\n\n## Two\nOther plain words.\n";
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change(
+                after,
+                "## Two\nPlain words.\n",
+                "## Two\nOther plain words.\n",
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            stored(&sidecar, "src/a.rs").as_deref(),
+            Some(old_a.as_str()),
+            "an anchor cited only by another section keeps its stored hash"
+        );
+    }
+
+    #[test]
+    fn a_section_write_rehashes_an_anchor_its_new_section_cites() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## One\nSee `src/a.rs`.\n\n## Two\nSee `src/b.rs`.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        let old_a = stored(&sidecar, "src/a.rs").unwrap();
+        let old_b = stored(&sidecar, "src/b.rs").unwrap();
+
+        std::fs::write(root.join("src/a.rs"), "a v2").unwrap();
+        std::fs::write(root.join("src/b.rs"), "b v2").unwrap();
+
+        let after = "## One\nSee `src/a.rs`.\n\n## Two\nStill `src/b.rs`.\n";
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change(
+                after,
+                "## Two\nSee `src/b.rs`.\n",
+                "## Two\nStill `src/b.rs`.\n",
+            ),
+        )
+        .unwrap();
+
+        let new_b = hash_of(root, "src/b.rs");
+        assert_ne!(new_b, old_b);
+        assert_eq!(
+            stored(&sidecar, "src/b.rs").as_deref(),
+            Some(new_b.as_str())
+        );
+        assert_eq!(
+            stored(&sidecar, "src/a.rs").as_deref(),
+            Some(old_a.as_str()),
+            "the other section's anchor is not re-hashed"
+        );
+    }
+
+    #[test]
+    fn a_section_write_adds_a_new_path_cited_by_its_new_section() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## One\nSee `src/a.rs`.\n\n## Two\nNothing yet.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        assert_eq!(stored(&sidecar, "src/b.rs"), None);
+
+        let after = "## One\nSee `src/a.rs`.\n\n## Two\nNow `src/b.rs`.\n";
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change(after, "## Two\nNothing yet.\n", "## Two\nNow `src/b.rs`.\n"),
+        )
+        .unwrap();
+
+        let b = hash_of(root, "src/b.rs");
+        assert_eq!(stored(&sidecar, "src/b.rs").as_deref(), Some(b.as_str()));
+        assert!(
+            stored(&sidecar, "src/a.rs").is_some(),
+            "the old anchor stays"
+        );
+    }
+
+    #[test]
+    fn a_drop_prunes_an_anchor_whose_only_citation_left() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## One\nSee `src/a.rs`.\n\n## Two\nSee `src/b.rs`.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        assert!(stored(&sidecar, "src/b.rs").is_some());
+
+        // Section Two is dropped: its text is gone and nothing else cites src/b.rs.
+        let after = "## One\nSee `src/a.rs`.\n\n";
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change(after, "## Two\nSee `src/b.rs`.\n", ""),
+        )
+        .unwrap();
+
+        assert_eq!(
+            stored(&sidecar, "src/b.rs"),
+            None,
+            "the orphaned anchor is pruned"
+        );
+        assert!(
+            stored(&sidecar, "src/a.rs").is_some(),
+            "the kept section's anchor stays"
+        );
+    }
+
+    #[test]
+    fn a_drop_keeps_an_anchor_another_section_still_cites() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## One\nSee `src/b.rs`.\n\n## Two\nAlso `src/b.rs`.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        let old_b = stored(&sidecar, "src/b.rs").unwrap();
+        std::fs::write(root.join("src/b.rs"), "b v2").unwrap();
+
+        let after = "## One\nSee `src/b.rs`.\n\n";
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change(after, "## Two\nAlso `src/b.rs`.\n", ""),
+        )
+        .unwrap();
+
+        assert_eq!(
+            stored(&sidecar, "src/b.rs").as_deref(),
+            Some(old_b.as_str()),
+            "still cited by section One: kept, and not re-hashed"
+        );
+    }
+
+    #[test]
+    fn a_write_that_leaves_no_anchor_removes_the_sidecar() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "## Only\nSee `src/b.rs`.\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        assert!(sidecar.exists());
+
+        update_anchors_on_section_write(
+            root,
+            &memories,
+            "t",
+            &change("", "## Only\nSee `src/b.rs`.\n", ""),
+        )
+        .unwrap();
+        assert!(
+            !sidecar.exists(),
+            "an empty result removes the sidecar file"
+        );
+
+        // A missing sidecar with nothing to track is success, not an error.
+        update_anchors_on_section_write(root, &memories, "t", &change("", "", "")).unwrap();
+        assert!(!sidecar.exists());
     }
 }
 /// An anchor names a path of the repository, and the stored sidecar is repository content too, so
