@@ -33,6 +33,7 @@ pub(super) async fn dispatch(
 ) -> Option<anyhow::Result<Value>> {
     Some(match action {
         "add" | "edit" | "now" | "close" | "drop" => verb(action, input, ctx).await,
+        "read" if reads_by_query(input) => read_by_query(input, ctx).await,
         "read" if given(input, "box") => read_box(input, ctx).await,
         "list" if given(input, "box") => list_box(input, ctx).await,
         _ => return None,
@@ -41,8 +42,30 @@ pub(super) async fn dispatch(
 
 /// True when `read` is a search of the memory topics by meaning: a `query` and neither a topic
 /// nor a box. That is the path `recall` takes.
-pub(super) fn reads_by_query(input: &Value) -> bool {
+fn reads_by_query(input: &Value) -> bool {
     given(input, "query") && !names_a_topic(input) && !given(input, "box")
+}
+
+/// `read` with a query and no topic or box: the `recall` arm, unchanged, then a zero names the
+/// store it searched (the ADR `docs/adrs/2026-08-27-negative-results-name-their-scope.md`). A hit
+/// list that is not empty carries no note.
+async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    let mut recall = input.clone();
+    recall["action"] = json!("recall");
+    let mut answer = super::Memory.call(recall, ctx).await?;
+    if answer["count"] == json!(0) {
+        let project = super::semantic_project_key(input, ctx).await?;
+        let query = input["query"].as_str().unwrap_or_default();
+        answer["note"] = json!(format!(
+            "nothing in the semantic memory store of project `{project}` (its memory topics and \
+             remembered facts) matched `{query}`"
+        ));
+        answer["hint"] = json!(
+            "rephrase the query, or list the topics with memory(action=\"list\") and read one by \
+             `topic`; a topic is searchable only if its last write reached the embedder"
+        );
+    }
+    Ok(answer)
 }
 
 /// `key` is in the input with a value other than `null`.
@@ -134,6 +157,9 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
     }
 
     let dirs = super::resolve_memory_dirs(input, ctx).await?;
+    if let Some(refusal) = held_only_by_the_other_layout(&dirs, topic)? {
+        return Err(refusal);
+    }
     if let Some(main_dir) = dirs.inherited_holder(topic)? {
         if !dirs.primary_holds(topic)? {
             // As for `delete`: a worktree never writes into the main checkout, and a section verb
@@ -161,6 +187,57 @@ async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::R
     } else {
         json!({ "status": "ok", "warnings": warnings })
     })
+}
+
+/// The refusal for a topic that the project's other layout holds and the write target does not.
+///
+/// A workspace member reached by id reads two layouts: the write target
+/// `<workspace>/.codescout/projects/<id>/memories` and the member's own
+/// `<member>/.codescout/memories` (`MemoryReadDirs::secondary`). `read` shows a topic of either,
+/// but a section verb writes the write target only, where this topic does not exist, and a `write`
+/// there would make a copy that shadows the member's file from then on. So the verb is refused.
+/// The hint names the call that reaches the member's own layout: a call pinned to the member's
+/// root makes that root its workspace, whose root project's store is `<member>/.codescout/memories`
+/// (`member_memory_dir` for relative root `.`), so the same verb runs there with its anchor step.
+/// Pinned by `a_section_verb_on_a_topic_only_the_other_layout_holds_is_refused_without_a_write_hint`.
+fn held_only_by_the_other_layout(
+    dirs: &super::MemoryReadDirs,
+    topic: &str,
+) -> anyhow::Result<Option<anyhow::Error>> {
+    let Some(secondary) = dirs.secondary.as_ref() else {
+        return Ok(None);
+    };
+    if dirs.primary_holds(topic)? {
+        return Ok(None);
+    }
+    let store = crate::memory::MemoryStore::from_dir_readonly(secondary.clone());
+    if store.read(topic)?.is_none() {
+        return Ok(None);
+    }
+    let slash = crate::util::fs::to_forward_slash;
+    let member_root = secondary
+        .parent()
+        .and_then(Path::parent)
+        .map(slash)
+        .unwrap_or_else(|| slash(secondary));
+    Ok(Some(
+        RecoverableError::with_hint(
+            format!(
+                "topic '{topic}' is held by this project's own layout ({}, file {}), not by the \
+                 write target {}",
+                slash(secondary),
+                slash(&store.topic_path(topic)),
+                slash(&dirs.primary)
+            ),
+            format!(
+                "repeat the call with workspace=\"{member_root}\" and without project_id: that pin \
+                 makes the member's own layout the write target, and the change keeps its anchor \
+                 step. Editing the file directly also works, but skips the anchor step and the \
+                 semantic re-embed."
+            ),
+        )
+        .into(),
+    ))
 }
 
 /// [`topic::apply`], with its refusals carrying the store they searched (on the error, as the ADR

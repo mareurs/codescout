@@ -429,6 +429,147 @@ async fn read_with_query_returns_what_recall_returns() {
     assert_eq!(read, recalled, "read with query is the recall path");
 }
 
+#[tokio::test]
+async fn a_zero_hit_read_with_a_query_names_the_store_it_searched() {
+    let (_dir, ctx) = test_ctx_with_project().await;
+    let project = semantic_project_key(&json!({}), &ctx).await.unwrap();
+
+    let read = Memory
+        .call(json!({ "action": "read", "query": "nothing here" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(
+        read["count"],
+        json!(0),
+        "the fixture holds no memory: {read}"
+    );
+    let note = read["note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a zero names its scope: {read}"));
+    assert!(note.contains("semantic memory store"), "{note}");
+    assert!(note.contains(&format!("`{project}`")), "{note}");
+    assert!(note.contains("`nothing here`"), "{note}");
+    assert!(
+        read["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("memory(action=\"list\")")),
+        "{read}"
+    );
+
+    // The unadvertised `recall` stays as it was: no note, and the rest of the answer is the same.
+    let recalled = Memory
+        .call(json!({ "action": "recall", "query": "nothing here" }), &ctx)
+        .await
+        .unwrap();
+    assert!(recalled.get("note").is_none(), "{recalled}");
+    assert!(recalled.get("hint").is_none(), "{recalled}");
+    let mut without_scope = read.clone();
+    without_scope.as_object_mut().unwrap().remove("note");
+    without_scope.as_object_mut().unwrap().remove("hint");
+    assert_eq!(without_scope, recalled);
+}
+
+/// A workspace member reached by id reads its own layout (`<member>/.codescout/memories`) beside
+/// the write target (`<workspace>/.codescout/projects/<id>/memories`). A section verb on a topic
+/// only the member's own layout holds is refused, naming that layout and the file, and never
+/// steering to a `write` that would shadow it. The hint's remedy, a call pinned to the member's
+/// root, is run here and changes the member's file.
+#[tokio::test]
+async fn a_section_verb_on_a_topic_only_the_other_layout_holds_is_refused_without_a_write_hint() {
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    let own = local_layout_dir(&root);
+    let target = ws_layout_dir(&root);
+    let original = "# L\n\n## S\n\nx\n";
+    seed(&own, "only-local", original);
+
+    for (action, extra) in [
+        ("add", json!({ "content": "more" })),
+        ("edit", json!({ "old_string": "x", "new_string": "y" })),
+        ("drop", json!({})),
+    ] {
+        let mut input = json!({
+            "action": action, "topic": "only-local", "subject": "S", "project_id": "svc"
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        let err = Memory.call(input, &ctx).await.unwrap_err();
+        let r = refusal(&err);
+        assert!(
+            r.message.contains(&crate::util::fs::to_forward_slash(&own)),
+            "`{action}` names the layout that holds the topic: {r}"
+        );
+        assert!(
+            r.message.contains("only-local.md"),
+            "`{action}` names the file: {r}"
+        );
+        let hint = r
+            .hint()
+            .unwrap_or_else(|| panic!("`{action}` has a hint: {r}"));
+        assert!(
+            !hint.contains("action=\"write\""),
+            "`{action}` must not steer to memory(action=\"write\"): {hint}"
+        );
+        assert!(!format!("{r}").contains("memory(action=\"write\")"), "{r}");
+        assert!(
+            !target.join("only-local.md").exists(),
+            "`{action}` made no copy in the write target"
+        );
+        assert_eq!(
+            std::fs::read_to_string(own.join("only-local.md")).unwrap(),
+            original
+        );
+    }
+
+    // The remedy the hint names: the same verb, pinned to the member's root, without project_id.
+    let member = root.join("svc");
+    let hint = {
+        let err = Memory
+            .call(
+                json!({
+                    "action": "add", "topic": "only-local", "subject": "S",
+                    "content": "more", "project_id": "svc"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        refusal(&err).hint().unwrap().to_string()
+    };
+    assert!(
+        hint.contains(&format!(
+            "workspace=\"{}\"",
+            crate::util::fs::to_forward_slash(&member)
+        )),
+        "{hint}"
+    );
+    let pinned = ToolContext {
+        agent: ctx.agent.clone(),
+        lsp: ctx.lsp.clone(),
+        output_buffer: ctx.output_buffer.clone(),
+        progress: None,
+        peer: None,
+        section_coverage: ctx.section_coverage.clone(),
+        guide_hints_emitted: ctx.guide_hints_emitted.clone(),
+        workspace_override: Some(member.clone()),
+    };
+    let added = Memory
+        .call(
+            json!({ "action": "add", "topic": "only-local", "subject": "S", "content": "more" }),
+            &pinned,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the pinned call reaches the member's layout: {e:#}"));
+    assert_memory_write_ok(&added);
+    assert!(
+        std::fs::read_to_string(own.join("only-local.md"))
+            .unwrap()
+            .contains("x\n\nmore"),
+        "the member's own file changed"
+    );
+    assert!(!target.join("only-local.md").exists(), "still no copy");
+}
+
 /// An embedder that is down: counts the attempts and fails every one.
 struct FailingEmbedder(Arc<AtomicUsize>);
 #[async_trait::async_trait]

@@ -1147,11 +1147,11 @@ impl Tool for Memory {
              close, drop, write, delete, reviewed. Topic actions take `topic`, box actions \
              take `box`; read with `query` alone searches the topics by meaning.",
         )?;
-        // `reviewed` is the `refresh_anchors` arm, and `read` with a query and no topic or box is
-        // the `recall` arm: one code path each, under the advertised and the unadvertised name.
+        // `reviewed` is the `refresh_anchors` arm: one code path under the advertised and the
+        // unadvertised name. `read` with a query and no topic or box runs the `recall` arm
+        // through `intent::dispatch`, which adds the scope of a zero.
         let action = match action {
             "reviewed" => "refresh_anchors",
-            "read" if intent::reads_by_query(&input) => "recall",
             other => other,
         };
         if let Some(answer) = intent::dispatch(action, &input, ctx).await {
