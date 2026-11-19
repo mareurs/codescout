@@ -835,15 +835,15 @@ mod tests {
     // The stamped verbs are spelled as literals here and in the `*_call` seams. Nothing
     // else ties them to `Artifact::call`'s action names, so a rename there (`move` → `mv`)
     // would leave every test above green while the CLI and the MCP tool drifted apart.
-    // This asserts each action the CLI stamps is one `doc` still advertises, read from
+    // This asserts each action the CLI stamps is one `doc` still accepts, read from
     // the schema enum `Artifact::call` dispatches on.
     #[test]
     fn every_action_the_cli_stamps_is_a_doc_action() {
-        let advertised = crate::librarian::tools::artifact::advertised_actions();
+        let callable = crate::librarian::tools::artifact::callable_actions();
         for action in ["create", "update", "move", "link", "event_create"] {
             assert!(
-                advertised.iter().any(|a| a == action),
-                "the CLI stamps `doc.{action}` but `doc` advertises no `{action}` action: {advertised:?}"
+                callable.iter().any(|a| a == action),
+                "the CLI stamps `doc.{action}` but `doc` accepts no `{action}` action: {callable:?}"
             );
         }
     }

@@ -94,9 +94,10 @@ pub(crate) fn preflight(args: &Value) -> Result<()> {
     }
 }
 
-/// The actions `doc` advertises, read once from its own schema enum.
+/// The full list of actions `doc` accepts, read once from its own schema enum: the door, the
+/// MCP call path and `codescout py` all accept every one of them.
 /// See [`super::schema_actions`] for why the enum is the source.
-pub(crate) fn advertised_actions() -> &'static [String] {
+pub(crate) fn callable_actions() -> &'static [String] {
     static ACTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     ACTIONS.get_or_init(|| super::schema_actions(&Artifact.input_schema()))
 }
@@ -106,12 +107,12 @@ pub(crate) fn advertised_actions() -> &'static [String] {
 /// See [`super::action_is_unknown`].
 /// docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
 pub(crate) fn is_unknown_action(action: &str) -> bool {
-    super::action_is_unknown(advertised_actions(), action)
+    super::action_is_unknown(callable_actions(), action)
 }
 
 /// The answer to an action `doc` does not advertise.
 fn unknown_action_error(action: &str) -> anyhow::Error {
-    super::unknown_action_error(action, advertised_actions())
+    super::unknown_action_error(action, callable_actions())
 }
 
 /// Refuse `dry_run=true`, which `doc` does not implement and would otherwise drop.
@@ -544,7 +545,7 @@ impl Tool for Artifact {
     async fn call(&self, ctx: &ToolContext, mut args: Value) -> Result<Value> {
         let action = args["action"]
             .as_str()
-            .ok_or_else(|| super::action_required_error(advertised_actions()))?
+            .ok_or_else(|| super::action_required_error(callable_actions()))?
             .to_string();
         let action = action.as_str();
         if is_unknown_action(action) {
