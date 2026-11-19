@@ -120,6 +120,8 @@ Live check of `27af4712c` (2026-11-18 16:54 to 17:00; binary `target/release/cod
 
 `call_graph` on a cold server (2026-11-18 18:03, load 58, fresh worktree, `scripts/probe-mcp-call.py`, seven calls 8 s apart, callers of `lsp_root_for`): the first call hit the 60 s tool timeout (`isError`, "Increase tool_timeout_secs"); calls 2 and 3 took 40.8 s and 37.0 s and returned 9 callers by tree-sitter; calls 4 to 7 took 5.6 s each with the same 9. A silent `0 edges` while the server loads, which I had seen once, did not reproduce, and an empty adjacency is never cached (`EdgeCache::store_resolution` returns early on an empty set). One run at high load. The cause of the 60 s is read from code and not measured: `uses_cold_start_retry_budget` in `src/lsp/client.rs` excludes only `workspace/symbol` from the long cold-start retry budget, and a comment there says that budget blows the 60 s tool limit. The early `rename` refusal is fixed separately in `fbb6365a7`.
 
+Pre-warm checked again on 2026-11-19 08:57 with the binary built at 08:55, on a quiet machine (one run; load 8 rising to 17; 41 GB free): a fresh worktree as the project, no `target/`, 45 s before the first call. The rust mux of that worktree existed 2 s after launch, and its `cargo check` ran from 3 s to somewhere before 40 s, so the server started before any call. The first `references` (`lsp_root_for`) took 7.6 s and returned 10 references in 6 files; the second took 0.2 s. `lsp_events` held one row, `rust|new_session`, `first_response_ms` 7445. Not measured: a no-delay arm on this binary (so no pair), a second symbol, and what the 7.6 s consists of.
+
 ## Tests added
 
 N/A.
