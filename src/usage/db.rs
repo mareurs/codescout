@@ -759,6 +759,13 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
 /// - in a workload with no server the log is bounded by the door's checkpoint past 4 MiB, not
 ///   emptied: the rest waits for a server's checkpoint;
 /// - a door call that finds the write lock held for more than 250 ms gives up and drops its row;
+/// - the sync mode is chosen when the connection opens, from the state of the log at that moment.
+///   When the log is empty or missing then, the door writes without sync (`OFF`). A writer that
+///   writes 1000 pages or more while the door waits for the lock can trigger a passive
+///   checkpoint of the whole log, after which the door's INSERT restarts the log with a header
+///   that is not synced, over old frames. Only an operating-system crash on top of that makes it
+///   matter, and `PRAGMA synchronous` cannot change inside a transaction, so the door does not
+///   re-check after the wait: this residual risk is accepted;
 /// - a database whose schema is older than [`insert_record`]'s statement (never opened by a
 ///   current server) takes no row, and the insert returns an error.
 pub fn open_db_door(project_root: &Path) -> Result<Connection> {
@@ -811,8 +818,12 @@ pub const DOOR_WAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 /// The checkpoint never waits. It sets the connection's busy timeout to zero first, so a reader
 /// whose snapshot blocks the backfill, or a writer that holds the lock, makes it give up at once
 /// instead of waiting the connection's 250 ms while it holds the write lock against every other
-/// writer. A log that stays over the limit is tried again by the next door call, at no cost. The
-/// connection keeps the zero timeout afterwards, so the caller drops it after this call.
+/// writer. A log that stays over the limit is tried again by the next door call. A retry costs
+/// little only when no frame can be copied (a long-lived reader holds the oldest snapshot): when
+/// frames can be copied, each retry runs the backfill under `FULL`, which syncs the log and the
+/// database (two fsyncs and the page copies) on every door call while short readers keep the
+/// truncation from finishing. The connection keeps the zero timeout afterwards, so the caller
+/// drops it after this call.
 pub(crate) fn door_checkpoint_if_wal_large(
     conn: &Connection,
     wal_path: &Path,

@@ -880,6 +880,61 @@ fn a_door_call_for_a_sub_project_writes_into_its_own_database() {
     );
 }
 
+// A nested sub-project inside a linked worktree keeps its own database: the main checkout's and the
+// worktree root's take no row.
+// mutation: use the main checkout's database whenever the project is in a linked worktree.
+#[test]
+fn a_door_call_for_a_sub_project_inside_a_linked_worktree_writes_into_its_own_database() {
+    let fx = fixture(5);
+    let main = fx.project.path();
+    with_usage_db_at(main);
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("wt");
+    let sub = wt.join("crates/foo");
+    std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        sub.join(".codescout/project.toml"),
+        "[project]\nname = \"foo\"\n",
+    )
+    .unwrap();
+    with_usage_db_at(&sub);
+
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", sub.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\nstderr: {}",
+        printed(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert_eq!(
+        usage_rows_at(&sub).len(),
+        1,
+        "the row is in the sub-project"
+    );
+    assert!(
+        usage_rows_at(main).is_empty(),
+        "the main checkout's database took no row"
+    );
+    assert!(
+        !wt.join(".codescout/usage.db").exists(),
+        "no database was made at the worktree root"
+    );
+}
+
 // mutation: pass `abs_path` (the working directory) instead of the project root to `record_call`.
 #[test]
 fn a_door_call_from_a_subdirectory_writes_one_row() {

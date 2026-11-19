@@ -60,14 +60,19 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 /// `--project` argument, which may be a subdirectory, so it names neither the database nor the
 /// row. The root is the one the door locks for writes ([`lock_root`]): the nearest directory from
 /// `abs_path` up to and including `git_root` that holds `.codescout/project.toml`, else `git_root`.
-/// That is the project the server records for when it runs there, so the door writes where the
-/// server writes:
+/// That is the server's root for a project activated at that directory, so the door writes where
+/// the server writes for such a project:
 /// - the row's `project_root` column is that root;
 /// - the database is `<root>/.codescout/usage.db`, except for a linked worktree: when the root is
 ///   the worktree's own root (`git_root`), the database lives under the main checkout (`main_root`;
 ///   the worktree's `.codescout/` is deleted with it). A project nested inside a checkout (it has
 ///   its own `.codescout/project.toml`) keeps its own database, and the root's database is never
 ///   a fallback for it.
+///
+/// A workspace member that the server finds from a manifest has no `project.toml`, so its lock
+/// root is the enclosing project's: the door (and `codescout py`, which passes the same root as
+/// its project) writes into the enclosing project's database where the server writes into the
+/// member's own, and the row's `project_root` is the enclosing project's root.
 ///
 /// Returns `Ok(false)`, having written nothing and created nothing, when the database is not a
 /// file; `Ok(true)` once the row is written. Any failure to open or write is an `Err`. The open
@@ -731,6 +736,70 @@ mod tests {
             "the checkout's database took the row"
         );
         assert!(!sub.join(".codescout").join("usage.db").exists());
+    }
+
+    /// In a linked worktree a nested sub-project has its own root (`root != git_root`) while
+    /// `main_root` is set. The sub-project keeps its own database, as the server's rule gives it
+    /// (`worktree_main_root` of the sub-project's directory is `None`): neither the main
+    /// checkout's database nor the worktree root's database takes the row.
+    /// mutation: use `main_root` whenever it is set.
+    #[test]
+    fn a_sub_project_inside_a_linked_worktree_writes_into_its_own_database() {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main");
+        let wt = base.path().join("wt");
+        let sub = wt.join("crates/foo");
+        std::fs::create_dir_all(&sub).unwrap();
+        seed_db(&main);
+        seed_db(&wt);
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+        )
+        .unwrap();
+        std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+        std::fs::write(
+            sub.join(".codescout").join("project.toml"),
+            "[project]\nname = \"foo\"\n",
+        )
+        .unwrap();
+        seed_db(&sub);
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        };
+
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(wrote);
+
+        let in_sub = rows(&sub);
+        assert_eq!(in_sub.len(), 1, "{in_sub:?}");
+        assert_eq!(
+            in_sub[0].project_root.as_deref(),
+            Some(sub.to_string_lossy().as_ref()),
+            "the row names the sub-project"
+        );
+        assert_eq!(
+            count_rows(&main),
+            0,
+            "the main checkout's database took the row"
+        );
+        assert_eq!(
+            count_rows(&wt),
+            0,
+            "the worktree root's database took the row"
+        );
     }
 
     /// `usage.db` is a symbolic link to a database in another directory: SQLite uses the
