@@ -404,6 +404,124 @@ directory of `LIBRARIAN_DB` when it is set, else the `librarian` directory of th
 local data directory. Every checkout shares it. An old codescout binary never opens
 `.codescout/derived.db`.
 
+## Reading through the derived index
+
+The MCP server reads a checkout's documents from `.codescout/derived.db` once the root
+`.gitignore` committed at `HEAD` holds the line `/.codescout/derived.db*`. The committed
+line is the switch. The same line in `info/exclude` or in a global excludes file lets
+`build` run, but it does not switch the reads. A repository without the committed line
+reads the old catalog, as before.
+
+| Call | What it reads from the derived index |
+|---|---|
+| `doc(get)` | The document, its latest event and its freshness. |
+| `doc(event_list)` | The event sections of the file. |
+| `doc(graph)` | The resolved citations; with `include_events`, the event sections of each document it visits. |
+| `doc(state_at)` | The file in the tree of the cutoff commit. |
+| `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
+| `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
+
+These read the old catalog: `doc(find)` with `semantic`, `librarian(status)`,
+`librarian(context)`, and the CLI (`codescout doc …`) until E4c.
+
+### The order of the cutover steps
+
+Commit the files that `cutover export` wrote **before** you commit the `.gitignore` line,
+or in the same commit. The line alone switches `event_list` and `get` to the event
+sections of the files. A repository that carries the line but has not committed its
+exported events shows no events on the derived path: the old catalog's events are not
+read there.
+
+### Events
+
+On the derived path the events are the event sections of the files. These are not
+shown:
+
+- events of the kinds `field_patch`, `status_change`, `superseded_by`, `worktree_fork`
+  and `worktree_merge`. The cutover writes no section for them; the report lists them
+  as skipped.
+- an event that has no section in the file, such as one that `event_create` recorded
+  with `text_twin: "skipped: …"` and that no committed export wrote.
+- the events of a document that is no longer in the tree. A call that names it is
+  refused.
+
+`mutates_artifacts` in `event_list`, and the `mutates` edges of `graph`, mix two forms.
+A form `[[key]]` (or `[[repo/key]]` with the name committed in this checkout's
+`.codescout/repo.toml`) that names exactly one document of the index shows that
+document's old id. Any other form shows its own text: a key that no document has or
+that several share, an entry `[[key:TOKEN]]`, another repository. `graph` adds no node
+for such a target.
+
+### `state_at`
+
+`state_at` reads git, not events. It parses the file at the document's current path in
+the tree of the cutoff commit. It does not follow a rename: a document with no file at
+that path in that commit is refused. `commit` is a hash prefix of at least four
+hexadecimal characters that names one commit reachable from `HEAD`. `timestamp` names
+the newest first-parent commit of `HEAD` at or before it. `as_of` is the committer time
+of that commit in milliseconds, and `as_of_commit` is its hash.
+
+For an entry document, the status is the last item of its `log` dated on or before the
+UTC date of the cutoff. The log is read from the file at `HEAD`, which keeps the history
+that a squash merge erases from git. When `HEAD` holds no file at that path, the log is
+read from the cutoff commit. `status_note` says that log dates are UTC days, or that no
+item is that early (the status is then the frontmatter status at the cutoff commit).
+
+`freshness_at_as_of` comes from the history rows the index keeps. When none can be used,
+it is `unknown`, and `freshness_note` is `history is bounded` or `no history row at or
+before the cutoff`.
+
+### `workspace_state_at`
+
+`workspace_state_at` lists the documents of the tree at the cutoff commit, not today's:
+a document deleted since is listed, a document added since is not. `kinds` and
+`include_archived` read each document's metadata at the cutoff (the frontmatter status
+in that commit). The answer keeps the first 200 by repository, then `rel_path`;
+`more_in_scope` counts the rest. `freshness_now` comes from the current index. A
+document that is gone now has `present_now: false` and `freshness_now: "unknown"`.
+
+At scope `umbrella` the cutoff is resolved in the session's own checkout first. Each
+other member reads its newest first-parent commit at or before that commit's time (or
+the `timestamp` given). `cutoffs` names the commit of each member that answered. A
+member with no commit that early is in `hints.checkouts_failed`.
+
+### Wider scopes
+
+`scope="repo"` reads the index of the whole checkout. `scope="umbrella"`, and
+`scope="all"` (an alias of it when the project has an umbrella), read the index of each
+member checkout. The members are the entries of the `[[umbrella]]` block in the global
+`workspace.toml`, not a scan of repository names (a departure from the spec that the
+operator may veto). Members with one git root are one checkout.
+
+A wider scope reads the derived index only when every member has opted in. One member
+that has not sends the whole call to the old catalog. The answer then has
+`hints.scope_store = "old_catalog"`, and `hints.not_opted_in` names those members. A
+member with no git repository is named by its directory, and `hints.not_opted_in_hint`
+tells you to run `git init` in it and commit its files. A page never mixes the two
+stores.
+
+`doc(find)` at scope `project` or `repo` adds
+`widen_to_umbrella: {"members": N, "call": "scope=\"umbrella\""}` when the project has an
+umbrella. `N` is the number of entries in the umbrella's `members`, whatever they hold.
+The call spells `scope="umbrella"`; the `expand` hint of the old catalog spells
+`scope="all"`. `more_in_umbrella`, `more_in_workspace` and `more_in_workspace_hint` are
+not given on the derived path.
+
+### Partial answers
+
+The members open at the same time, each on its own thread, against one deadline: half
+of the project's `tool_timeout_secs` (30 seconds at the default of 60). A member that is
+still opening at the deadline is left out. The answer then has `partial: true` at the
+top level, `hints.checkouts_pending` with the members' names, and `hints.partial_hint`.
+A member whose open fails is in `hints.checkouts_failed`, a list of `{repo, message}`.
+The counts cover the members that answered. The open of a pending member goes on: repeat
+the call to include it.
+
+A member with no `derived.db` yet builds it on its first open: about 6 seconds alone for
+a repository the size of codescout's own. In a measurement on one 64-thread machine, 16
+to 17 such members opened at once answered within the 30 seconds. With 18 or more, at
+most one answered: the builds share the processors and finish together.
+
 ## Exit codes
 
 | Code | Meaning |
