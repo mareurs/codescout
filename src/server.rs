@@ -904,11 +904,12 @@ impl CodeScoutServer {
 
     /// Build the exact `Tool` payloads `list_tools` advertises for `caps`.
     ///
-    /// **Four things happen between a tool's raw `input_schema()` and the wire** — the
-    /// `availability` filter, the `workspace` pin injection, the description pairing, and
-    /// the annotation attachment. Each is a place a re-implementation can fall out of
-    /// step, and the failure is silent: the surface still serialises, just differently
-    /// from what any gate measured.
+    /// **Five things happen between a tool's raw `input_schema()` and the wire** — the
+    /// `availability` filter, the schema subtraction (`advertised_schema` drops the hidden
+    /// `doc` actions from the callable schema), the `workspace` pin injection, the
+    /// description pairing, and the annotation attachment. Each is a place a
+    /// re-implementation can fall out of step, and the failure is silent: the surface still
+    /// serialises, just differently from what any gate measured.
     ///
     /// Extracted 2026-09-03 when annotations were added, because **no test called
     /// `ServerHandler::list_tools`** — every "advertised" helper re-derived the filter, so
@@ -12981,14 +12982,21 @@ mod tests {
         let lib_adv = advertised
             .iter()
             .find(|t| t.name == "librarian")
-            .map(|t| Value::Object((*t.input_schema).clone()));
-        if let (Some(lib_adv), Some(lib)) = (lib_adv, server.find_tool("librarian")) {
-            let mut expected = lib.input_schema().as_object().cloned().unwrap_or_default();
-            if lib.pinnable() {
-                CodeScoutServer::inject_workspace_param(&mut expected);
-            }
-            assert_eq!(lib_adv, Value::Object(expected));
+            .map(|t| Value::Object((*t.input_schema).clone()))
+            .expect("`librarian` is advertised");
+        let lib = server
+            .find_tool("librarian")
+            .expect("`librarian` is registered");
+        let mut expected = lib.input_schema().as_object().cloned().unwrap_or_default();
+        if lib.pinnable() {
+            CodeScoutServer::inject_workspace_param(&mut expected);
         }
+        assert_eq!(lib_adv, Value::Object(expected));
+        // The pin is injected after the subtraction, so the subtracted schema keeps it.
+        assert!(
+            advertised_schema["properties"]["workspace"].is_object(),
+            "the advertised doc schema lost its `workspace` property: {advertised_schema}"
+        );
     }
 
     /// The budget gate counts what `list_tools` sends, so the subtraction must show in the
@@ -13015,16 +13023,39 @@ mod tests {
         );
     }
 
-    /// A hidden action is not advertised and still dispatches: each of the nine, called with
-    /// only `action`, fails for ITS OWN reason (a missing argument), never with `unknown action`.
+    /// A hidden action is not advertised and still dispatches: each of the nine, called with the
+    /// arguments that get it past `LibrarianAdapter`'s preflight (`probe_required`, the one table
+    /// of an action's minimum type-valid arguments, plus `depth` for `graph`), is answered by
+    /// ITS OWN handler, never with `unknown action`. Called with `action` alone, `link`,
+    /// `rekey_prefix` and `augment` are refused by the preflight that runs ahead of the handler,
+    /// so their rows would stay green even if the action left the callable enum.
     /// Goes through `call_tool_by_name`, the path a tool call takes (`call_tool_inner`).
     #[tokio::test]
     async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
+        // What only that action's handler says for these arguments: every id is a nonexistent
+        // one, so each handler answers from its own lookup or its own argument check.
+        const OWN_ANSWER: &[(&str, &str)] = &[
+            ("graft", "unknown from_id"),
+            ("state_at", "supply exactly one of `commit` or `timestamp`"),
+            ("rekey_prefix", "durable_outbound_repointed"),
+            ("gather", "no augmentation for artifact"),
+            ("link", "src artifact `0000000000000000` not found"),
+            ("graph", "\"nodes\""),
+            ("list_stale", "No stale augmented artifacts in scope."),
+            ("event_list", "\"truncated\""),
+            ("augment", "artifact '0000000000000000' not found"),
+        ];
         let (_dir, server) = make_server().await;
         assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 9);
+        assert_eq!(OWN_ANSWER.len(), 9);
         for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
+            let mut args = crate::librarian::tools::artifact::tests::probe_required(action);
+            args.insert("action".into(), serde_json::json!(action));
+            if *action == "graph" {
+                args.insert("depth".into(), serde_json::json!(1));
+            }
             let result = server
-                .call_tool_by_name("doc", serde_json::json!({ "action": action }))
+                .call_tool_by_name("doc", serde_json::Value::Object(args))
                 .await
                 .unwrap_or_else(|e| panic!("`{action}` was refused by the server: {e:?}"));
             let body = serde_json::to_string(&result).expect("a result serialises");
@@ -13032,10 +13063,18 @@ mod tests {
                 !body.contains("unknown action"),
                 "`{action}` is callable but fell to the unknown-action arm: {body}"
             );
-            // Not vacuous: the call answered with a body of its own.
+            let (_, own) = OWN_ANSWER
+                .iter()
+                .find(|(a, _)| a == action)
+                .unwrap_or_else(|| panic!("no expected answer for `{action}`"));
+            let text = result.content[0]
+                .as_text()
+                .unwrap_or_else(|| panic!("`{action}` answered no text: {body}"))
+                .text
+                .clone();
             assert!(
-                body.contains("content"),
-                "`{action}` answered nothing: {body}"
+                text.contains(own),
+                "`{action}` was not answered by its own handler (wanted `{own}`): {text}"
             );
         }
     }

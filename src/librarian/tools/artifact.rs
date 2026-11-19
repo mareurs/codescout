@@ -591,7 +591,7 @@ impl Tool for Artifact {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::librarian::catalog::Catalog;
     use crate::librarian::tools::TestToolContextBuilder;
@@ -1233,7 +1233,8 @@ mod tests {
 
     const PROBE_NO_SUCH_ID: &str = "0000000000000000";
 
-    /// Every action the schema ADVERTISES must reach a dispatch arm.
+    /// Every action the callable schema ACCEPTS must reach a dispatch arm: the whole `action`
+    /// enum, not the shorter list `list_tools` advertises.
     ///
     /// **Nothing else in this repo checks that, in either direction.** The enum in
     /// `input_schema` and the `match` in `call` are two hand-maintained lists of the same set,
@@ -1264,7 +1265,7 @@ mod tests {
             .collect();
         assert!(
             actions.len() >= 18,
-            "anti-vacuity floor: the advertised set should not shrink; got {}",
+            "anti-vacuity floor: the callable set should not shrink; got {}",
             actions.len()
         );
 
@@ -1278,13 +1279,13 @@ mod tests {
         }
         assert!(
             fell_through.is_empty(),
-            "advertised but not dispatched — these fall to the `other =>` arm at runtime \
+            "in the callable enum but not dispatched — these fall to the `other =>` arm at runtime \
              while the whole suite stays green: {fell_through:?}"
         );
     }
     /// `is_unknown_action` is what lets `LibrarianAdapter::is_write` call an unknown verb a non-write,
-    /// so it must say "known" for every advertised action (else a write loses its guard) and
-    /// "unknown" for what is not advertised. The answer to an unknown action lists the schema's
+    /// so it must say "known" for every callable action (else a write loses its guard) and
+    /// "unknown" for what is not callable. The answer to an unknown action lists the schema's
     /// own enum, so the text cannot drift from the schema as a typed-out copy once did.
     /// docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
     #[test]
@@ -1303,11 +1304,11 @@ mod tests {
         for action in &advertised {
             assert!(
                 !is_unknown_action(action),
-                "`{action}` is advertised, so it is not unknown: it would lose its write guard"
+                "`{action}` is callable, so it is not unknown: it would lose its write guard"
             );
         }
         for action in ["read", "write", "frobnicate", ""] {
-            assert!(is_unknown_action(action), "`{action}` is not advertised");
+            assert!(is_unknown_action(action), "`{action}` is not callable");
         }
 
         let text = format!("{:#}", unknown_action_error("read"));
@@ -1356,7 +1357,7 @@ mod tests {
     /// single copy: it was previously inlined in the forward test, where it recorded
     /// `graft`'s `from_id`/`into_id` while the schema advertised neither, and supplying
     /// them out-of-band is exactly what let that defect pass.
-    fn probe_required(action: &str) -> serde_json::Map<String, Value> {
+    pub(crate) fn probe_required(action: &str) -> serde_json::Map<String, Value> {
         let mut m = serde_json::Map::new();
         match action {
             "get" | "graph" | "delete" => {

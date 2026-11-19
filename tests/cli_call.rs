@@ -485,7 +485,12 @@ fn schema_lists_all_eighteen_doc_actions_including_the_unadvertised() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let v = printed(&out);
     let actions: Vec<&str> = v["properties"]["action"]["enum"]
         .as_array()
@@ -502,16 +507,20 @@ fn schema_lists_all_eighteen_doc_actions_including_the_unadvertised() {
 fn an_unadvertised_action_still_reaches_its_arm_through_the_door() {
     let fx = fixture(1);
     let out = door(&fx, &json!({"action": "graph"}));
-    let both = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // `printed` fails unless stdout is one JSON value, so the door answered in its own shape.
+    let v = printed(&out);
+    let error = v["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the answer carries an `error`: {v}"));
     assert!(
-        !both.contains("unknown action"),
-        "`graph` is callable though not advertised: {both}"
+        !error.contains("unknown action"),
+        "`graph` is callable though not advertised: {v}"
     );
-    assert!(!both.trim().is_empty(), "the door printed an answer");
+    // The `graph` arm's own refusal of a call without `id`; only that arm says this.
+    assert!(
+        error.contains("doc(action=\"graph\") requires 'id'"),
+        "the call reached the `graph` arm: {v}"
+    );
 }
 
 /// Run `git` in `dir` with an identity and no global, system or hook configuration (an empty

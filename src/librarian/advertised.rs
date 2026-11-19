@@ -317,4 +317,45 @@ mod tests {
         let s = Librarian.input_schema();
         assert_eq!(advertised_schema("librarian", s.clone()), s);
     }
+    /// The reverse direction of `every_required_param_is_advertised`, on the schema that goes
+    /// over the wire: every parameter a VISIBLE action requires must still be advertised after
+    /// the subtraction. The check and the per-action `required` table are the callable
+    /// schema's own (`artifact::tests`); only the action list is narrowed to the visible nine.
+    #[test]
+    fn every_param_a_visible_action_requires_is_still_advertised() {
+        let adv = advertised();
+        let visible = enum_of(&adv);
+        assert_eq!(visible.len(), 9, "anti-vacuity: nine visible actions");
+        let actions: Vec<&str> = visible.iter().map(String::as_str).collect();
+        let spec = crate::tools::param_probe::Spec {
+            actions: &actions,
+            accepts_any_json: &[],
+            required: crate::librarian::tools::artifact::tests::probe_required,
+        };
+        crate::tools::param_probe::assert_required_are_advertised("doc", &adv, &spec);
+    }
+
+    /// The table's own claim, checked against the schema: a parameter in `DOC_HIDDEN` leaves
+    /// because only hidden actions read it, and the label of its description (the property's
+    /// own statement of who reads it) must say the same.
+    #[test]
+    fn every_table_parameter_is_labelled_for_hidden_actions_only() {
+        let full = callable();
+        let hidden: BTreeSet<&str> = DOC_HIDDEN.iter().map(|(a, _)| *a).collect();
+        for (action, params) in DOC_HIDDEN {
+            for p in *params {
+                let l = label(&full, p);
+                assert!(
+                    !l.is_empty(),
+                    "`{p}` (listed under `{action}`) has no label to check"
+                );
+                for t in &l {
+                    assert!(
+                        hidden.contains(t.as_str()),
+                        "`{p}` (listed under `{action}`) is labelled for `{t}`, which is not hidden: {l:?}"
+                    );
+                }
+            }
+        }
+    }
 }
