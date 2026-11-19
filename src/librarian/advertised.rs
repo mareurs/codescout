@@ -18,15 +18,74 @@ pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
     ("event_list", &["kinds", "since", "until"]),
     ("augment", &["merge"]),
 ];
+/// Text edits to the descriptions of kept properties, applied to the advertised schema only: each
+/// is (path, text to find, replacement), the path being `prop` or `prop.sub`. They remove the
+/// clauses that describe a hidden action and the references to a hidden parameter, which the
+/// advertised schema no longer has. The callable schema keeps its text, which the door and
+/// `codescout py` read. A text that is not found leaves the description as it was; a test fails
+/// then, so an edit cannot go stale unseen.
+pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
+    (
+        "limit",
+        " event_list: max events (default 50). list_stale: max documents (default 10, max 50).",
+        "",
+    ),
+    (
+        "force",
+        "delete, graft and rekey_prefix are DRY RUNS by default and return what WOULD change: delete cascades",
+        "delete is a DRY RUN by default and returns what WOULD change: it cascades",
+    ),
+    (
+        "force",
+        ", graft DELETES from_id, and rekey_prefix rewrites the ledger's markdown as well as its catalog rows.",
+        ".",
+    ),
+    (
+        "augment",
+        "augment: attach or replace a persistent prompt + params on any artifact (merge=false, default) or patch only the fields you provide (merge=true — see the top-level `merge` property). create: attach the augmentation atomically,",
+        "create: attach a persistent prompt + params to the new artifact atomically,",
+    ),
+    (
+        "augment",
+        "Fields below are augment's own — see that action's own field descriptions for what each means.",
+        "Fields below are the augmentation's own.",
+    ),
+    (
+        "augment.prompt",
+        "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params/render_template/etc. and leave the existing prompt untouched. ",
+        "",
+    ),
+    (
+        "augment.params",
+        " On merge=false (default — create/replace), fully replaces existing params. On merge=true, RFC 7396 merge-patched into existing params. NOT gather config — gather behavior is controlled by gather_from/format/max_tokens fields written into the params payload itself by callers that need them.",
+        "",
+    ),
+];
 
 /// The schema `list_tools` advertises for `tool_name`: `schema` itself, except for `doc`, which
-/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read.
+/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read, then has the text
+/// edits of [`DOC_TEXT_EDITS`] applied to the descriptions that stay.
 pub(crate) fn advertised_schema(tool_name: &str, schema: Value) -> Value {
     if tool_name == "doc" {
-        without_actions(schema, DOC_HIDDEN)
+        apply_text_edits(without_actions(schema, DOC_HIDDEN), DOC_TEXT_EDITS)
     } else {
         schema
     }
+}
+
+/// Apply each (path, find, replace) edit to the `description` at that path. A path that is
+/// absent, a description that is not a string, or a text that is not found changes nothing.
+fn apply_text_edits(mut schema: Value, edits: &[(&str, &str, &str)]) -> Value {
+    for (path, from, to) in edits {
+        let pointer = format!(
+            "/properties/{}/description",
+            path.replace('.', "/properties/")
+        );
+        if let Some(Value::String(text)) = schema.pointer_mut(&pointer) {
+            *text = text.replace(from, to);
+        }
+    }
+    schema
 }
 
 /// Remove each hidden action from `properties.action.enum`, remove the listed properties (and
@@ -231,13 +290,7 @@ mod tests {
         let all_actions: BTreeSet<String> = enum_of(&full).into_iter().collect();
         let visible: BTreeSet<String> = enum_of(&advertised()).into_iter().collect();
         let adv = advertised();
-        let gap = label_gap();
         for p in names(&adv) {
-            // A property in the pinned gap (`augment`) keeps its label whole: stripping its
-            // hidden token would empty it, and `create`, which stays advertised, reads it.
-            if gap.contains(&p) {
-                continue;
-            }
             for t in label(&adv, &p) {
                 assert!(
                     !all_actions.contains(&t) || visible.contains(&t),
@@ -245,10 +298,13 @@ mod tests {
                 );
             }
         }
-        // `scope` read `find/list_stale:` and `force` read `update/delete/graft/rekey_prefix:`.
+        // `scope` read `find/list_stale:` and `force` read `update/delete/graft/rekey_prefix:`;
+        // `augment` read `augment:`, a label that stripping would empty, and a text edit gives it
+        // the label of the action that reads it.
         assert_eq!(label(&adv, "scope"), ["find"]);
         assert_eq!(label(&adv, "force"), ["update", "delete"]);
-        // The text after the label is untouched.
+        assert_eq!(label(&adv, "augment"), ["create"]);
+        // The text after the label is untouched where no text edit applies.
         let before = full["properties"]["scope"]["description"].as_str().unwrap();
         let after = adv["properties"]["scope"]["description"].as_str().unwrap();
         assert_eq!(
@@ -264,8 +320,9 @@ mod tests {
             label_gap(),
             expected,
             "a property labelled with hidden actions only is absent from DOC_HIDDEN: read R2 \
-             (the spec's rule for which parameters leave) and add it to the table, or pin it \
-             here if a visible action reads it"
+             (the spec's rule for which parameters leave) and add it to the table, or, if a \
+             visible action reads it, give its description an entry in DOC_TEXT_EDITS that \
+             relabels it and pin it here"
         );
     }
 
@@ -311,6 +368,33 @@ mod tests {
         assert_eq!(without_actions(no_enum.clone(), hidden), no_enum);
         assert_eq!(without_actions(json!({}), hidden), json!({}));
     }
+    /// A text edit whose path is absent, whose description is not a string, or whose text is not
+    /// found changes nothing and does not panic; one that applies replaces every occurrence.
+    #[test]
+    fn text_edits_on_odd_shapes_change_nothing() {
+        use serde_json::json;
+        let schema = json!({
+            "properties": {
+                "a": {"description": "x y x", "properties": {"b": {"description": "keep me"}}},
+                "n": {"description": 7}
+            }
+        });
+        let edits: &[(&str, &str, &str)] = &[
+            ("missing", "x", "z"),
+            ("n", "7", "8"),
+            ("a.b", "absent text", "z"),
+            ("a.nested.deep", "x", "z"),
+            ("a", "x", "z"),
+        ];
+        let out = apply_text_edits(schema.clone(), edits);
+        assert_eq!(out["properties"]["a"]["description"], json!("z y z"));
+        assert_eq!(
+            out["properties"]["a"]["properties"]["b"],
+            schema["properties"]["a"]["properties"]["b"]
+        );
+        assert_eq!(out["properties"]["n"], schema["properties"]["n"]);
+        assert_eq!(apply_text_edits(json!({}), edits), json!({}));
+    }
 
     #[test]
     fn other_tools_pass_through() {
@@ -355,6 +439,102 @@ mod tests {
                         "`{p}` (listed under `{action}`) is labelled for `{t}`, which is not hidden: {l:?}"
                     );
                 }
+            }
+        }
+    }
+    /// The description at `path` (`prop` or `prop.sub`) of a `doc` schema, empty when absent.
+    fn description_at(schema: &Value, path: &str) -> String {
+        let pointer = format!(
+            "/properties/{}/description",
+            path.replace('.', "/properties/")
+        );
+        schema
+            .pointer(&pointer)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// Every string `description` in `value`, with its JSON path, at any depth.
+    fn collect_descriptions(value: &Value, path: &str, out: &mut Vec<(String, String)>) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    let here = format!("{path}/{key}");
+                    match (key.as_str(), child) {
+                        ("description", Value::String(text)) => out.push((here, text.clone())),
+                        _ => collect_descriptions(child, &here, out),
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    collect_descriptions(child, &format!("{path}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `text` names `param` as a parameter: a name with an underscore anywhere, a plain
+    /// word (`merge`, `depth`) only in backticks or written `word=`.
+    fn names_param(text: &str, param: &str) -> bool {
+        if param.contains('_') {
+            return text.contains(param);
+        }
+        let escaped = regex::escape(param);
+        let pattern = format!(r"`{escaped}`|(^|[^A-Za-z_]){escaped}=");
+        regex::Regex::new(&pattern).unwrap().is_match(text)
+    }
+
+    /// Every substitution of `DOC_TEXT_EDITS` finds its text in the callable schema and leaves
+    /// its replacement in the advertised one. A base description that someone rewords turns this
+    /// red, so an edit cannot go stale without notice.
+    #[test]
+    fn every_text_edit_applies_to_the_callable_schema() {
+        assert!(
+            !DOC_TEXT_EDITS.is_empty(),
+            "anti-vacuity: the table has entries"
+        );
+        let full = callable();
+        let adv = advertised();
+        for (path, from, to) in DOC_TEXT_EDITS {
+            let base = description_at(&full, path);
+            let shown = description_at(&adv, path);
+            assert!(
+                base.contains(from),
+                "`{path}`: the callable description no longer contains {from:?}"
+            );
+            assert!(
+                !shown.contains(from),
+                "`{path}`: the advertised description still contains {from:?}"
+            );
+            assert!(
+                shown.contains(to),
+                "`{path}`: the advertised description lacks {to:?}"
+            );
+            assert_ne!(base, shown, "`{path}` reads the same in both schemas");
+        }
+    }
+
+    /// A parameter that left the schema must not be named as a parameter by a description that
+    /// stays: the reader looks for it and finds nothing. A new description that does this is
+    /// fixed with an entry in `DOC_TEXT_EDITS`.
+    #[test]
+    fn an_advertised_description_names_no_hidden_parameter() {
+        let mut seen = Vec::new();
+        collect_descriptions(&advertised(), "", &mut seen);
+        assert!(
+            seen.len() > 20,
+            "anti-vacuity: the walk reached the descriptions, found {}",
+            seen.len()
+        );
+        for (path, text) in &seen {
+            for param in table_params() {
+                assert!(
+                    !names_param(text, &param),
+                    "{path} names the hidden parameter `{param}`: {text}"
+                );
             }
         }
     }
