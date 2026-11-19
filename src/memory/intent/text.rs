@@ -1,17 +1,18 @@
 //! Pure section functions: a document string in, a [`SectionChange`] out.
 //!
-//! A section is found through the markdown edit engine's own heading resolver
-//! (`resolve_section_range`), so its tiers and its refusal of an ambiguous heading are the
-//! engine's, not a second copy. A `subject` written without `#` names a section at the topic's
-//! section level, the shallowest heading below the title (`H2` when there is none), by turning it
-//! into `"{hashes} {subject}"`. A `subject` that already opens with `#` is passed through as given.
+//! A `subject` names a section by equality of normalised heading text (marks and case and inner
+//! whitespace ignored), never by prefix or substring: [`locate`] finds the one heading and hands
+//! the markdown edit engine that heading's exact text, so the engine's fuzzy tiers cannot bind a
+//! neighbouring section. Among equal names the topic's section level wins over deeper twins.
 
 use anyhow::{bail, Result};
 
 use crate::tools::file_summary::{
-    heading_level, parse_all_headings, resolve_section_range, SectionRange,
+    heading_level, parse_all_headings, resolve_section_range, HeadingInfo, HeadingQuery,
+    SectionRange,
 };
 use crate::tools::markdown::edit_markdown::{perform_scoped_edit, perform_section_edit_ext};
+use crate::tools::RecoverableError;
 
 /// What a section function did: the whole new document and the matched section's text before and
 /// after. A section's text runs from its heading line through the line before the next heading of
@@ -28,13 +29,12 @@ pub(crate) struct SectionChange {
 /// Appends `text` as a new paragraph at the end of the section `subject`. When no such section
 /// exists, appends `\n## {subject}\n\n{text}\n` at the end of `doc`.
 pub(crate) fn append_to_section(doc: &str, subject: &str, text: &str) -> Result<SectionChange> {
-    let query = section_query(doc, subject)?;
-    match resolve(doc, &query)? {
-        Some(range) => {
-            let content = splice_paragraph(doc, &range, text)?;
-            Ok(change(doc, content, &range))
+    match locate(doc, subject)? {
+        Located::Found(found) => {
+            let content = splice_paragraph(doc, &found.range, text)?;
+            Ok(change(doc, content, &found.range))
         }
-        None => append_new_section(doc, subject, &query, text),
+        Located::Missing { .. } => append_new_section(doc, subject, text),
     }
 }
 
@@ -42,10 +42,11 @@ pub(crate) fn append_to_section(doc: &str, subject: &str, text: &str) -> Result<
 /// [`append_to_section`] does when it does not exist. The body replaces everything under the
 /// heading, deeper subsections included.
 pub(crate) fn replace_section(doc: &str, subject: &str, text: &str) -> Result<SectionChange> {
-    let query = section_query(doc, subject)?;
-    let Some(range) = resolve(doc, &query)? else {
-        return append_new_section(doc, subject, &query, text);
+    let found = match locate(doc, subject)? {
+        Located::Found(found) => found,
+        Located::Missing { .. } => return append_new_section(doc, subject, text),
     };
+    let range = &found.range;
     let body = normalized_text(doc, text)?;
     // The engine reads a first line that is a heading of the section's own level as the section's
     // new heading, which would drop the one this function promises to keep.
@@ -63,8 +64,8 @@ pub(crate) fn replace_section(doc: &str, subject: &str, text: &str) -> Result<Se
         );
     }
     let content =
-        perform_section_edit_ext(doc, query.as_str(), "replace", Some(&body), None, false)?;
-    Ok(change(doc, content, &range))
+        perform_section_edit_ext(doc, found.query(), "replace", Some(&body), None, false)?;
+    Ok(change(doc, content, range))
 }
 
 /// Replaces `old_string` by `new_string` inside the section `subject`. `old_string` must occur
@@ -75,17 +76,16 @@ pub(crate) fn edit_in_section(
     old_string: &str,
     new_string: &str,
 ) -> Result<SectionChange> {
-    let query = section_query(doc, subject)?;
-    let range = require(doc, &query)?;
-    let content = perform_scoped_edit(doc, query.as_str(), old_string, new_string, false)?;
-    Ok(change(doc, content, &range))
+    let found = require(doc, subject)?;
+    let content = perform_scoped_edit(doc, found.query(), old_string, new_string, false)?;
+    Ok(change(doc, content, &found.range))
 }
 
 /// Removes the section `subject` with its subsections. A missing section is an error.
 pub(crate) fn drop_section(doc: &str, subject: &str) -> Result<SectionChange> {
-    let query = section_query(doc, subject)?;
-    let range = require(doc, &query)?;
-    let content = perform_section_edit_ext(doc, query.as_str(), "remove", None, None, false)?;
+    let found = require(doc, subject)?;
+    let range = &found.range;
+    let content = perform_section_edit_ext(doc, found.query(), "remove", None, None, false)?;
     // The next section moves up onto the removed heading's line, so `change` would report it as
     // this one's new text.
     Ok(SectionChange {
@@ -95,42 +95,152 @@ pub(crate) fn drop_section(doc: &str, subject: &str) -> Result<SectionChange> {
     })
 }
 
-/// The heading query for `subject`: as given when it opens with `#`, else at the topic's section
-/// level.
-fn section_query(doc: &str, subject: &str) -> Result<String> {
-    let subject = subject.trim();
-    if subject.is_empty() {
-        bail!("the section name is empty");
+/// A section found by [`locate`]: the heading the engine is handed and where it is.
+struct Found {
+    /// The heading's raw text (`"## S5"`), which the engine's exact tier matches byte for byte.
+    heading: String,
+    /// Which of the headings with this exact text it is, 1-indexed, so the engine never has to
+    /// choose between identical headings.
+    occurrence: usize,
+    range: SectionRange,
+}
+
+impl Found {
+    fn query(&self) -> HeadingQuery<'_> {
+        HeadingQuery::new(&self.heading, Some(self.occurrence))
     }
+}
+
+enum Located {
+    Found(Found),
+    /// No heading has the subject's name. `nearest` lists up to five existing heading names that
+    /// resemble it, for the error that names them.
+    Missing {
+        nearest: Vec<String>,
+    },
+}
+
+/// A heading's name for comparison: the `#` marks and surrounding whitespace removed, inner
+/// whitespace runs collapsed to one space, lowercased.
+fn normalize(name: &str) -> String {
+    name.trim_start_matches('#')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Finds the one heading whose normalised name equals the normalised `subject`. The engine's
+/// prefix and substring tiers never decide which section a verb touches: the engine is handed the
+/// matched heading's exact text.
+///
+/// When several headings share the name, the ones at the topic's section level (the shallowest
+/// level >= 2; or the level the subject spells with `#` marks) win over deeper twins. Two at that
+/// level are an error naming both lines.
+fn locate(doc: &str, subject: &str) -> Result<Located> {
+    let subject = subject.trim();
     if subject.contains(['\n', '\r']) {
         bail!("the section name {subject:?} spans more than one line");
     }
-    if heading_level(subject).is_some() {
-        return Ok(subject.to_string());
+    let wanted = normalize(subject);
+    if wanted.is_empty() {
+        bail!("the section name is empty");
     }
-    let level = parse_all_headings(doc)
+    let headings = parse_all_headings(doc);
+    let named: Vec<&HeadingInfo> = headings
+        .iter()
+        .filter(|h| normalize(&h.text) == wanted)
+        .collect();
+    let topic_level = headings
         .iter()
         .map(|h| h.level)
         .filter(|level| *level >= 2)
         .min()
         .unwrap_or(2);
-    Ok(format!("{} {subject}", "#".repeat(level)))
-}
+    let level = heading_level(subject).unwrap_or(topic_level);
+    let at_level: Vec<&HeadingInfo> = named.iter().copied().filter(|h| h.level == level).collect();
+    let candidates = if at_level.is_empty() { named } else { at_level };
 
-/// The section `query` names: `Ok(None)` when no heading matches, an error when several do.
-fn resolve(doc: &str, query: &str) -> Result<Option<SectionRange>> {
-    match resolve_section_range(doc, query) {
-        Ok(range) => Ok(Some(range)),
-        // Ambiguity is not absence: appending a second copy of a heading that is already there
-        // twice would only deepen it.
-        Err(e) if e.extra.contains_key("heading_ambiguous") => Err(e.into()),
-        Err(_) => Ok(None),
+    match candidates.as_slice() {
+        [] => Ok(Located::Missing {
+            nearest: nearest_names(&headings, &wanted),
+        }),
+        [h] => {
+            let occurrence = headings
+                .iter()
+                .take_while(|other| other.line <= h.line)
+                .filter(|other| other.text == h.text)
+                .count();
+            let found = Found {
+                heading: h.text.clone(),
+                occurrence,
+                range: resolve_section_range(doc, HeadingQuery::new(&h.text, Some(occurrence)))?,
+            };
+            Ok(Located::Found(found))
+        }
+        several => {
+            let lines: Vec<String> = several.iter().map(|h| h.line.to_string()).collect();
+            Err(RecoverableError::with_hint(
+                format!(
+                    "heading '{}' found {} times (lines {})",
+                    subject,
+                    several.len(),
+                    lines.join(", ")
+                ),
+                "Rename one of them, or address the section by a heading text that is unique.",
+            )
+            .with_extra("heading_ambiguous", serde_json::json!(true))
+            .with_extra(
+                "occurrences",
+                serde_json::json!(several.iter().map(|h| h.line).collect::<Vec<_>>()),
+            )
+            .into())
+        }
     }
 }
 
-/// The section `query` names, or the resolver's own error (which lists the available headings).
-fn require(doc: &str, query: &str) -> Result<SectionRange> {
-    Ok(resolve_section_range(doc, query)?)
+/// Up to five existing heading names that resemble `wanted` (already normalised): the ones that
+/// contain it or are contained in it first, then the ones sharing a word with it, each group in
+/// document order. When nothing resembles it, the first five headings, so the error always lists
+/// something to pick from.
+fn nearest_names(headings: &[HeadingInfo], wanted: &str) -> Vec<String> {
+    let words: Vec<&str> = wanted.split(' ').collect();
+    let mut contained = Vec::new();
+    let mut sharing = Vec::new();
+    for h in headings {
+        let name = normalize(&h.text);
+        if name.is_empty() {
+            continue;
+        }
+        let shown = h.text.trim_start_matches('#').trim().to_string();
+        if name.contains(wanted) || wanted.contains(name.as_str()) {
+            contained.push(shown);
+        } else if name.split(' ').any(|w| words.contains(&w)) {
+            sharing.push(shown);
+        }
+    }
+    let mut nearest: Vec<String> = contained.into_iter().chain(sharing).collect();
+    if nearest.is_empty() {
+        nearest = headings
+            .iter()
+            .map(|h| h.text.trim_start_matches('#').trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+    }
+    nearest.truncate(5);
+    nearest
+}
+
+/// The section `subject` names, or an error naming it and its nearest headings.
+fn require(doc: &str, subject: &str) -> Result<Found> {
+    match locate(doc, subject)? {
+        Located::Found(found) => Ok(found),
+        Located::Missing { nearest } => Err(RecoverableError::with_hint(
+            format!("section {:?} not found", subject.trim()),
+            format!("nearest headings: {}", nearest.join(", ")),
+        )
+        .into()),
+    }
 }
 
 /// `text` with surrounding newlines removed and the document's line ending, or an error when
@@ -149,7 +259,7 @@ fn normalized_text(doc: &str, text: &str) -> Result<String> {
 }
 
 /// Appends the missing section at the end of `doc`.
-fn append_new_section(doc: &str, subject: &str, query: &str, text: &str) -> Result<SectionChange> {
+fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionChange> {
     let body = normalized_text(doc, text)?;
     let eol = if doc.contains("\r\n") { "\r\n" } else { "\n" };
     let subject = subject.trim();
@@ -159,9 +269,12 @@ fn append_new_section(doc: &str, subject: &str, query: &str, text: &str) -> Resu
         format!("## {subject}")
     };
     let content = format!("{doc}{eol}{heading}{eol}{eol}{body}{eol}");
-    let new_section = resolve_section_range(&content, query)
-        .map(|range| section_text(&content, range.heading_line, range.end_line))
-        .unwrap_or_default();
+    let new_section = match locate(&content, subject)? {
+        Located::Found(found) => {
+            section_text(&content, found.range.heading_line, found.range.end_line)
+        }
+        Located::Missing { .. } => String::new(),
+    };
     Ok(SectionChange {
         content,
         old_section: String::new(),
@@ -451,5 +564,71 @@ mod tests {
         let created = append_to_section(doc, "C", "gamma").unwrap();
         assert_eq!(created.old_section, "", "a missing section has no old text");
         assert_eq!(created.new_section, "## C\n\ngamma\n");
+    }
+
+    #[test]
+    fn append_creates_s1_when_only_s10_exists_and_leaves_s10_untouched() {
+        let doc = "# T\n\n## S10\n\nten body\n\n## S2\n\ntwo body\n";
+        let change = append_to_section(doc, "S1", "one fact").unwrap();
+        assert_eq!(
+            change.content,
+            format!("{doc}\n## S1\n\none fact\n"),
+            "S1 is created at the end; S10 keeps every byte"
+        );
+        assert_eq!(change.old_section, "");
+    }
+
+    #[test]
+    fn replace_creates_s1_when_only_s10_exists() {
+        let doc = "# T\n\n## S10\n\nten body\n";
+        let change = replace_section(doc, "S1", "one state").unwrap();
+        assert_eq!(change.content, format!("{doc}\n## S1\n\none state\n"));
+        assert_eq!(change.old_section, "");
+    }
+
+    #[test]
+    fn drop_of_s1_with_only_s10_refuses_naming_s10_and_removes_nothing() {
+        let doc = "# T\n\n## S10\n\nten body\n\n## Other\n\nbody\n";
+        let err = drop_section(doc, "S1").unwrap_err().to_string();
+        assert!(err.contains("S1"), "names the subject: {err}");
+        assert!(err.contains("S10"), "lists the nearest heading: {err}");
+        // The refusal is the only effect: the function is pure, and nothing was returned to write.
+        assert!(drop_section(doc, "S1").is_err());
+    }
+
+    #[test]
+    fn edit_of_absent_subject_lists_nearest_headings_and_changes_nothing() {
+        let doc =
+            "## Build commands\n\ncargo build\n\n## Build cache\n\ncache\n\n## Unrelated\n\nzzz\n";
+        let err = edit_in_section(doc, "Build", "cargo build", "cargo check")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("\"Build\""), "names the subject: {err}");
+        assert!(
+            err.contains("Build commands"),
+            "lists a near heading: {err}"
+        );
+        assert!(err.contains("Build cache"), "lists a near heading: {err}");
+        assert!(
+            !err.contains("Unrelated"),
+            "an unrelated heading is not near: {err}"
+        );
+    }
+
+    #[test]
+    fn subject_match_ignores_case_and_inner_whitespace() {
+        let doc = "## Build   Commands\n\ncargo build\n\n## Other\n\nbody\n";
+        for subject in [
+            "build commands",
+            "BUILD COMMANDS",
+            "  Build  Commands ",
+            "## build commands",
+        ] {
+            let change = edit_in_section(doc, subject, "cargo build", "cargo check").unwrap();
+            assert_eq!(
+                change.content, "## Build   Commands\n\ncargo check\n\n## Other\n\nbody\n",
+                "subject {subject:?}"
+            );
+        }
     }
 }
