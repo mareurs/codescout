@@ -74,11 +74,11 @@ async fn run_gather(args: GatherArgs) -> Result<()> {
     let common = args.common.clone();
     let output = common.output();
     let ctx = open_ctx(&common).await?;
-    // `refresh::call` deserialises Args directly (no `action` discriminant).
+    // `doc(action="gather")` reads `id` (a key resolves there); the dispatcher adds the action.
     let tool_args = serde_json::json!({
         "id": args.id,
     });
-    let v = crate::librarian::tools::refresh::call(&ctx, tool_args).await?;
+    let v = crate::cli::doc::via_artifact(&ctx, "gather", tool_args).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
 }

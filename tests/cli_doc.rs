@@ -213,13 +213,16 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     // This test previously asserted `.success()` and carried a comment stating the
     // null return as the contract, so it went red when 9a71357e fixed the tool.
     // That is the CLI-side half of the same fix, not a separate regression.
+    // `doc get <id>`: a 16-hex id that no row holds. (A key-shaped text such as
+    // `definitely-not-a-real-id` is now resolved as a key by the dispatcher and refused with the
+    // key resolver's text; the unknown-id text below is the one a 16-hex id reaches.)
     let assert = run_cmd(&tmp)
-        .args(["doc", "get", "definitely-not-a-real-id", "--json"])
+        .args(["doc", "get", "0123456789abcdef", "--json"])
         .assert()
         .failure();
     let err = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
     assert!(
-        err.contains("definitely-not-a-real-id"),
+        err.contains("0123456789abcdef"),
         "the error must name the id it could not resolve; got: {err}"
     );
     // Both branches, deliberately. A re-keyed id and a never-indexed one need
@@ -242,7 +245,7 @@ fn doc_graph_missing_id_runs() {
     // Tool emits a graph with a single seed node and no edges for an unknown id —
     // it doesn't error. Smoke confirms clap + dispatch + JSON shape.
     let assert = run_cmd(&tmp)
-        .args(["doc", "graph", "definitely-not-a-real-id", "--json"])
+        .args(["doc", "graph", "0123456789abcdef", "--json"])
         .assert()
         .success();
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
@@ -456,10 +459,7 @@ fn doc_event_list_empty_catalog_runs() {
 }
 
 /// Observable-effect test for the `doc event create` / `doc event list`
-/// pair — IC-15 means a wrong internal JSON key (e.g. sending `id` where
-/// `event_create::Args`/`timeline::Args` require `artifact_id`, which these
-/// two functions require because the CLI calls them directly and bypasses
-/// `Artifact::call`'s key-translation layer) would be silently swallowed
+/// pair — IC-15 means a wrong internal JSON key would be silently swallowed
 /// rather than rejected, so exit-status alone proves nothing about wiring.
 /// This asserts the created event's payload marker round-trips through list.
 #[test]
@@ -528,8 +528,7 @@ fn doc_refresh_list_stale_empty_catalog_succeeds() {
 }
 
 /// Observable-effect test for `doc refresh gather` — confirms the CLI's
-/// `{"id": ...}` shape (built directly, `refresh::call` has no `action`
-/// discriminant) actually resolves the artifact rather than silently
+/// `{"id": ...}` input resolves the artifact rather than silently
 /// gathering nothing for an unrecognized key.
 #[test]
 fn doc_refresh_gather_on_augmented_artifact_returns_its_prompt() {
@@ -623,4 +622,436 @@ fn doc_augment_then_get_shows_the_prompt() {
         get_out.contains("cli-doc-augment-marker"),
         "the augmentation prompt must be readable back via `doc get`; got: {get_out}"
     );
+}
+
+// --- keys and the dispatcher ---------------------------------------------
+//
+// `codescout doc <verb>` goes through `Artifact::call` (`via_artifact` in `src/cli/doc.rs`), so a
+// document key works in every `id` field and the results carry what the dispatcher adds.
+
+/// A throwaway repository: a `.git` directory and a project file, so the CLI resolves an active
+/// project and a key has a repository to resolve in. The documents are created through the CLI.
+fn keyed_project(tmp: &TempDir) -> std::path::PathBuf {
+    let work = tmp.path().join("project");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(work.join(".codescout")).unwrap();
+    std::fs::write(
+        work.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n",
+    )
+    .unwrap();
+    work
+}
+
+/// Run `codescout doc <args> --json` in `work`; returns the finished assertion.
+fn doc_in(tmp: &TempDir, work: &std::path::Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    run_cmd(tmp)
+        .current_dir(work)
+        .arg("doc")
+        .args(args)
+        .arg("--json")
+        .assert()
+}
+
+/// Run a verb that must succeed and parse its `--json` stdout.
+fn doc_json(tmp: &TempDir, work: &std::path::Path, args: &[&str]) -> serde_json::Value {
+    let out = doc_in(tmp, work, args).success();
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "`doc {}` stdout is not JSON ({e}): {stdout}",
+            args.join(" ")
+        )
+    })
+}
+
+/// Create a note at `rel_path` through the CLI and return its `create` result.
+fn create_note(tmp: &TempDir, work: &std::path::Path, rel_path: &str) -> serde_json::Value {
+    doc_json(
+        tmp,
+        work,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            rel_path,
+            "--rel-path",
+            rel_path,
+            "--body",
+            "body",
+        ],
+    )
+}
+
+fn stderr_of(a: &assert_cmd::assert::Assert) -> String {
+    String::from_utf8_lossy(&a.get_output().stderr).into_owned()
+}
+
+#[test]
+fn doc_get_by_key_works_through_the_cli() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/conventions.md");
+    assert_eq!(created["key"], "conventions", "{created}");
+
+    for form in ["conventions", "[[conventions]]"] {
+        let got = doc_json(&tmp, &work, &["get", form]);
+        assert_eq!(got["id"], created["id"], "`doc get {form}`: {got}");
+    }
+}
+
+#[test]
+fn doc_update_by_key_works_through_the_cli() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/conventions.md");
+
+    // Refused before this change: the CLI sent the key to `update::call` as if it were an id.
+    let updated = doc_json(&tmp, &work, &["update", "conventions", "--status", "done"]);
+    assert_eq!(updated["id"], created["id"], "{updated}");
+    let got = doc_json(&tmp, &work, &["get", created["id"].as_str().unwrap()]);
+    assert_eq!(got["status"], "done", "{got}");
+}
+
+#[test]
+fn doc_move_link_augment_event_create_and_event_list_accept_a_key() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    create_note(&tmp, &work, "docs/alpha.md");
+    create_note(&tmp, &work, "docs/beta.md");
+
+    // link: both ends by key.
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "[[beta]]",
+            "--rel",
+            "implements",
+        ],
+    )
+    .success();
+    // augment, then gather (a read of the augmentation) by key.
+    doc_in(
+        &tmp,
+        &work,
+        &["augment", "alpha", "--prompt", "key-augment-marker"],
+    )
+    .success();
+    let gathered = doc_json(&tmp, &work, &["refresh", "gather", "alpha"]);
+    assert!(
+        gathered.to_string().contains("key-augment-marker"),
+        "gather by key reads the augmentation: {gathered}"
+    );
+    // event create, then event list, by key.
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            "alpha",
+            "--kind",
+            "note",
+            "--payload",
+            r#"{"text":"key-event-marker"}"#,
+        ],
+    )
+    .success();
+    let listed = doc_json(&tmp, &work, &["event", "list", "--id", "alpha"]);
+    assert!(
+        listed.to_string().contains("key-event-marker"),
+        "event list by key shows the event: {listed}"
+    );
+    // move last: it changes the key.
+    let moved = doc_json(
+        &tmp,
+        &work,
+        &["move", "alpha", "--new-rel-path", "docs/gamma.md"],
+    );
+    assert!(moved.to_string().contains("gamma.md"), "{moved}");
+    let got = doc_json(&tmp, &work, &["get", "gamma"]);
+    assert!(
+        got["abs_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("docs/gamma.md")),
+        "the moved document answers to its new key: {got}"
+    );
+}
+
+/// The CLI sends the MCP shape: `event create` an `{id, event: {..}}` object and `augment` an
+/// `{id, augment: {..}}` one, because `Artifact::call` validates nothing and the tools refuse
+/// unknown fields. Each field of the event and of the augmentation must come back out.
+#[test]
+fn doc_event_create_and_augment_send_the_mcp_shape() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let id = create_note(&tmp, &work, "docs/shape.md")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            &id,
+            "--kind",
+            "note",
+            "--author",
+            "shape-author",
+            "--payload",
+            r#"{"text":"shape-payload"}"#,
+        ],
+    )
+    .success();
+    let listed = doc_json(
+        &tmp,
+        &work,
+        &["event", "list", "--id", &id, "--kinds", "note"],
+    );
+    let listed = listed.to_string();
+    assert!(
+        listed.contains("shape-payload") && listed.contains("shape-author"),
+        "event fields round-trip: {listed}"
+    );
+
+    doc_in(
+        &tmp,
+        &work,
+        &[
+            "augment",
+            &id,
+            "--prompt",
+            "shape-prompt",
+            "--params",
+            r#"{"shape_param":7}"#,
+        ],
+    )
+    .success();
+    let got = doc_json(&tmp, &work, &["get", &id]).to_string();
+    assert!(
+        got.contains("shape-prompt") && got.contains("shape_param"),
+        "augment fields round-trip: {got}"
+    );
+}
+
+/// Two files with one key: a key naming both is refused naming both holders, on every verb that
+/// takes one; the 16-hex id of either still works.
+#[test]
+fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let a = create_note(&tmp, &work, "docs/a/notes.md");
+    create_note(&tmp, &work, "docs/b/notes.md");
+
+    for args in [
+        vec!["get", "notes"],
+        vec!["update", "notes", "--status", "done"],
+        vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
+        vec!["refresh", "gather", "notes"],
+        vec!["event", "list", "--id", "notes"],
+    ] {
+        let out = doc_in(&tmp, &work, &args).failure();
+        let err = stderr_of(&out);
+        assert!(
+            err.contains("docs/a/notes.md") && err.contains("docs/b/notes.md"),
+            "`doc {}` must name both holders; got: {err}",
+            args.join(" ")
+        );
+    }
+    // The id of one of them is not ambiguous.
+    let got = doc_json(&tmp, &work, &["get", a["id"].as_str().unwrap()]);
+    assert_eq!(got["id"], a["id"]);
+}
+
+/// `codescout doc get <not a key>`: the dispatcher's text, which names the field and what it takes.
+#[test]
+fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let out = doc_in(&tmp, &work, &["event", "list", "--id", "docs/x.md"]).failure();
+    let err = stderr_of(&out);
+    assert!(
+        err.contains("neither a document key nor a 16-hex id"),
+        "got: {err}"
+    );
+}
+
+/// `link` and `augment` answer a bare `ok`; the dispatcher names the path they landed on. The human
+/// view prints `ok` and `--json` shows the path.
+#[test]
+fn doc_link_and_augment_print_ok_in_human_mode_and_json_shows_the_landed_path() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    create_note(&tmp, &work, "docs/alpha.md");
+    create_note(&tmp, &work, "docs/beta.md");
+
+    let human = |args: &[&str]| -> String {
+        let out = run_cmd(&tmp)
+            .current_dir(&work)
+            .arg("doc")
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    assert_eq!(
+        human(&["augment", "alpha", "--prompt", "p"]),
+        "ok\n",
+        "augment, human mode"
+    );
+    assert_eq!(
+        human(&[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "beta",
+            "--rel",
+            "implements"
+        ]),
+        "ok\n",
+        "link, human mode"
+    );
+
+    let augmented = doc_json(&tmp, &work, &["augment", "beta", "--prompt", "q"]);
+    assert_eq!(augmented["status"], "ok", "{augmented}");
+    assert_eq!(augmented["rel_path"], "docs/beta.md", "{augmented}");
+    assert!(
+        augmented["abs_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("docs/beta.md")),
+        "{augmented}"
+    );
+    let linked = doc_json(
+        &tmp,
+        &work,
+        &[
+            "link", "--src", "beta", "--dst", "alpha", "--rel", "see-also",
+        ],
+    );
+    assert_eq!(linked["rel_path"], "docs/beta.md", "{linked}");
+}
+
+/// The same document and the same call give the same keys and values through the two doors,
+/// `codescout doc` and `codescout call doc`, for `get` and `find`; `create` and `update` agree on
+/// their key sets (their ids and paths differ per call).
+#[test]
+fn doc_and_call_doc_give_the_same_key_set_and_values_for_get_and_find() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let created = create_note(&tmp, &work, "docs/twin.md");
+    let id = created["id"].as_str().unwrap();
+
+    let call = |input: serde_json::Value| -> serde_json::Value {
+        let out = run_cmd(&tmp)
+            .current_dir(&work)
+            .args(["call", "doc", &input.to_string()])
+            .assert()
+            .success();
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("call doc: {e}: {stdout}"))
+    };
+    let keys =
+        |v: &serde_json::Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+
+    let via_doc = doc_json(&tmp, &work, &["get", id]);
+    let via_call = call(serde_json::json!({"action": "get", "id": id}));
+    assert_eq!(via_doc, via_call, "get: the two doors answer alike");
+
+    let via_doc = doc_json(&tmp, &work, &["find", "--kind", "note"]);
+    let via_call = call(serde_json::json!({
+        "action": "find", "filter": {"kind": {"eq": "note"}}, "scope": "project",
+        "limit": 50, "offset": 0, "include_archived": false,
+    }));
+    assert_eq!(via_doc, via_call, "find: the two doors answer alike");
+
+    // create and update: the key sets.
+    let via_call = call(serde_json::json!({
+        "action": "create", "kind": "note", "title": "t2", "rel_path": "docs/twin2.md", "body": "b",
+    }));
+    assert_eq!(
+        keys(&created)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        keys(&via_call)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "create: {created} vs {via_call}"
+    );
+    let via_doc = doc_json(&tmp, &work, &["update", id, "--status", "done"]);
+    let via_call = call(serde_json::json!({
+        "action": "update", "id": id, "patch": {"status": "active"},
+    }));
+    assert_eq!(
+        keys(&via_doc)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        keys(&via_call)
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "update: {via_doc} vs {via_call}"
+    );
+}
+
+/// Argument errors and `--semantic` without an embedder keep their exact text: they are raised
+/// before the dispatcher is reached.
+#[test]
+fn codescout_doc_flags_and_errors_are_unchanged() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+
+    let semantic = doc_in(&tmp, &work, &["find", "--semantic", "anything"]).failure();
+    let err = stderr_of(&semantic);
+    assert!(
+        err.contains(
+            "--semantic requires the embedding service. Set LIBRARIAN_EMBED_MODEL, \
+             or CODESCOUT_EMBEDDING_MODEL (the librarian now falls back to it"
+        ),
+        "{err}"
+    );
+    let depth = doc_in(&tmp, &work, &["graph", "0123456789abcdef", "--depth", "0"]).failure();
+    assert!(
+        stderr_of(&depth).contains("--depth must be in 1..=3 (got 0)"),
+        "{}",
+        stderr_of(&depth)
+    );
+    let state = doc_in(&tmp, &work, &["state-at", "0123456789abcdef"]).failure();
+    assert!(
+        stderr_of(&state)
+            .contains("state-at requires exactly one of --commit <sha> or --timestamp <ms>"),
+        "{}",
+        stderr_of(&state)
+    );
+    let filter = doc_in(&tmp, &work, &["find", "--filter", "{not-json"]).failure();
+    assert!(stderr_of(&filter).contains("--filter is not valid JSON: {not-json"));
+    let source = doc_in(
+        &tmp,
+        &work,
+        &[
+            "event",
+            "create",
+            "--id",
+            "0123456789abcdef",
+            "--kind",
+            "note",
+            "--source-uri",
+            "u",
+        ],
+    )
+    .failure();
+    assert!(stderr_of(&source).contains("--source-uri and --source-kind must be passed together"));
+    let prompt = doc_in(&tmp, &work, &["augment", "0123456789abcdef"]).failure();
+    assert!(stderr_of(&prompt)
+        .contains("--prompt (or --prompt-file) is required unless --merge is passed"));
 }

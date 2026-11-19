@@ -27,7 +27,7 @@ pub(crate) enum Shape {
 }
 
 pub(crate) fn infer_shape(v: &Value) -> Shape {
-    if v.is_string() && v.as_str() == Some("ok") {
+    if is_write_ack(v) {
         return Shape::WriteAck;
     }
     // doc(action="event_list") returns a bare JSON array — disambiguate by
@@ -74,6 +74,33 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
     Shape::Unknown
 }
 
+/// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
+/// the `link` twin note, and the location `name_the_target` puts on a bare answer.
+const ACK_KEYS: [&str; 6] = [
+    "status",
+    "ok",
+    "text_twin",
+    "abs_path",
+    "rel_path",
+    "requested_id",
+];
+
+/// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once
+/// `name_the_target` has named where the write landed (`{status:"ok", abs_path, rel_path}`), or the
+/// `{ok:true, text_twin, ..}` of a `link` whose text twin was skipped. An object that carries any
+/// other key says something more (a `superseded` block, an `id`) and is not one.
+fn is_write_ack(v: &Value) -> bool {
+    if v.as_str() == Some("ok") {
+        return true;
+    }
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    let says_ok = obj.get("status").and_then(Value::as_str) == Some("ok")
+        || obj.get("ok").and_then(Value::as_bool) == Some(true);
+    says_ok && obj.keys().all(|k| ACK_KEYS.contains(&k.as_str()))
+}
+
 /// Print to stdout — main entrypoint used by every verb after a tool call.
 pub fn print(value: &Value, opts: &OutputOpts) -> Result<()> {
     let stdout = std::io::stdout();
@@ -103,12 +130,19 @@ pub(crate) fn write_value<W: Write>(value: &Value, opts: &OutputOpts, w: &mut W)
 }
 
 fn write_ack<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
-    // "ok" string → "ok". Object with {"ok":true, "id":...} → "ok: created <id>".
+    // "ok" string → "ok". {"status":"ok", abs_path, rel_path} → "ok": the landed path is in
+    // `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
+    // written, which the answer exists to give. Object with {"ok":true, "id":...} → "ok: <id>".
     if let Some(obj) = value.as_object() {
         if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
             writeln!(w, "ok: {id}")?;
             return Ok(());
         }
+        writeln!(w, "ok")?;
+        if let Some(twin) = obj.get("text_twin").and_then(|v| v.as_str()) {
+            writeln!(w, "text twin: {twin}")?;
+        }
+        return Ok(());
     }
     writeln!(w, "ok")?;
     Ok(())
@@ -403,6 +437,85 @@ mod tests {
         let s = String::from_utf8(buf).unwrap();
         assert!(s.contains("\"items\""));
         assert!(s.ends_with('\n'));
+    }
+
+    fn human(v: &Value) -> String {
+        let mut buf = Vec::new();
+        write_value(
+            v,
+            &OutputOpts {
+                json: false,
+                no_color: true,
+            },
+            &mut buf,
+        )
+        .unwrap();
+        String::from_utf8(buf).unwrap()
+    }
+
+    // `Artifact::call` names the path a `link` or `augment` write landed on, which turns the bare
+    // `"ok"` into `{status:"ok", abs_path, rel_path}`. The human view keeps printing `ok`; the
+    // landed path is for `--json`.
+    #[test]
+    fn a_named_ok_prints_ok_in_human_mode_and_the_path_in_json() {
+        let v = json!({"status": "ok", "abs_path": "/r/docs/a.md", "rel_path": "docs/a.md"});
+        assert!(matches!(infer_shape(&v), Shape::WriteAck));
+        assert_eq!(human(&v), "ok\n");
+
+        let mut buf = Vec::new();
+        write_value(
+            &v,
+            &OutputOpts {
+                json: true,
+                no_color: true,
+            },
+            &mut buf,
+        )
+        .unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        assert!(
+            s.contains("\"rel_path\": \"docs/a.md\"") && s.contains("\"abs_path\""),
+            "{s}"
+        );
+    }
+
+    // A `link` whose text twin was skipped answers `{ok:true, text_twin}` with no `status`, and
+    // `name_the_target` adds the location. The human view prints `ok` and the reason, which the
+    // answer exists to give.
+    #[test]
+    fn an_ok_with_a_skipped_text_twin_prints_ok_and_the_reason() {
+        let bare = json!({"ok": true, "text_twin": "skipped: already present"});
+        assert!(matches!(infer_shape(&bare), Shape::WriteAck));
+        assert_eq!(human(&bare), "ok\ntext twin: skipped: already present\n");
+
+        let named = json!({
+            "ok": true,
+            "text_twin": "skipped: already present",
+            "abs_path": "/r/docs/a.md",
+            "rel_path": "docs/a.md",
+            "requested_id": "0123456789abcdef",
+        });
+        assert!(matches!(infer_shape(&named), Shape::WriteAck));
+        assert_eq!(human(&named), "ok\ntext twin: skipped: already present\n");
+    }
+
+    // The acknowledgement shapes are narrow: an answer that says more is not collapsed to `ok`.
+    #[test]
+    fn an_ok_that_carries_more_is_not_an_acknowledgement() {
+        let supersedes = json!({
+            "ok": true,
+            "superseded": {"id": "x", "status": "superseded", "previous_status": "draft"},
+            "text_twin": "written",
+        });
+        assert!(matches!(infer_shape(&supersedes), Shape::Unknown));
+        assert!(human(&supersedes).contains("superseded"));
+
+        // A document whose own status is "ok" is still a `get` result.
+        let doc = json!({"id": "x", "body": "b", "status": "ok"});
+        assert!(matches!(infer_shape(&doc), Shape::GetResult));
+        // `ok: false` and a bare `status` of another value are not acknowledgements.
+        assert!(!is_write_ack(&json!({"ok": false})));
+        assert!(!is_write_ack(&json!({"status": "done"})));
     }
 
     #[test]
