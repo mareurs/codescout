@@ -5881,17 +5881,15 @@ mod tests {
 
     // ---------- Tool surface budget (spec 2026-08-18-tool-surface-budget-design) ----------
 
-    /// Reproduce the tool surface exactly as `list_tools` advertises it.
+    /// Count the tool surface exactly as `list_tools` advertises it.
     ///
-    /// `list_tools` does three things between a tool's raw `input_schema()` and the
-    /// wire: filters on `availability(&caps)`, injects the `workspace` pin for
-    /// `pinnable()` tools, and pairs each schema with its description. A budget
-    /// computed from bare `input_schema()` would miss ~6.2 KB of injected `workspace`
-    /// prose and count tools the client never sees — measuring a string nobody
-    /// receives, which is exactly the defect
+    /// Calls `CodeScoutServer::advertised_mcp_tools`, the function `list_tools` delegates
+    /// to, so the count is of the payload the wire carries: the availability filter, the
+    /// `workspace` pin injection, the description pairing and the annotation attachment
+    /// all happen there. A budget computed from bare `input_schema()` would measure a
+    /// string nobody receives, which is the defect
     /// `prompts::redesign_invariants::production_render_fits_the_client_channel`
-    /// exists to prevent on the sibling surface. **Keep this in step with
-    /// `list_tools` or the gate is decorative.**
+    /// exists to prevent on the sibling surface.
     ///
     /// Measured against ALL capabilities true: that is the maximal advertised
     /// surface, and the only one that must be guaranteed to fit.
@@ -5906,29 +5904,22 @@ mod tests {
             shell_enabled: true,
         };
         server
-            .tools
-            .iter()
-            .filter(|t| t.availability(&caps).is_available(&caps))
+            .advertised_mcp_tools(&caps)
+            .into_iter()
             .map(|t| {
-                let schema = t.input_schema();
-                let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
-                if t.pinnable() {
-                    CodeScoutServer::inject_workspace_param(&mut schema_obj);
-                }
-                let schema_chars = Value::Object(schema_obj).to_string().chars().count();
-                // The FOURTH thing `list_tools` does between `input_schema()` and the
-                // wire. Counted here because a payload the gate cannot see is a payload
-                // that can grow without limit — exactly the failure the doc comment
-                // above warns about, and the reason annotations were added to both
-                // sites in one commit.
+                let schema_chars = Value::Object((*t.input_schema).clone())
+                    .to_string()
+                    .chars()
+                    .count();
                 let annot_chars = t
-                    .annotations()
-                    .and_then(|a| serde_json::to_string(&a).ok())
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| serde_json::to_string(a).ok())
                     .map(|s| s.chars().count())
                     .unwrap_or(0);
                 (
-                    t.name().to_string(),
-                    t.description().chars().count(),
+                    t.name.to_string(),
+                    t.description.as_deref().unwrap_or("").chars().count(),
                     schema_chars,
                     annot_chars,
                 )
