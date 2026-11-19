@@ -1265,6 +1265,30 @@ async fn a_command_that_ignores_sigterm_is_still_killed_after_the_grace() {
     let gone = becomes_true(std::time::Duration::from_secs(8), || not_running(pid)).await;
     assert!(gone, "pid {pid} ignored SIGTERM and was never killed");
 }
+/// The grace is real: a command whose SIGTERM handler needs a second to finish its cleanup gets
+/// that second. Git removes its lock files in microseconds, so the git tests above cannot tell a
+/// grace of two seconds from a grace of none; this one can. The handler runs in the shell that
+/// leads the group, which is why the leader must not be SIGKILLed ahead of the group.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm() {
+    let (dir, ctx) = project_ctx().await;
+    let marker = dir.path().join("cleaned-up");
+    let command = format!(
+        "trap 'sleep 1; touch {}; exit 143' TERM; sleep 60 & wait",
+        marker.display()
+    );
+    let result = RunCommand
+        .call(json!({ "command": command, "timeout_secs": 1 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    let finished = becomes_true(std::time::Duration::from_secs(6), || marker.exists()).await;
+    assert!(
+        finished,
+        "the SIGTERM handler needs 1 s and was killed before it finished"
+    );
+}
 
 // --- run_command progress test (T11) ---
 

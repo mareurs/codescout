@@ -785,7 +785,7 @@ pub(crate) async fn run_command_inner(
     // The `PgidKillGuard` is the cancellation lifeline: when the rmcp request is cancelled (user
     // pressed Escape), call_tool_inner drops the tool future, which drops `child_output_fut`
     // and the guard with it, and the guard stops the whole group: `SIGTERM`, then `SIGKILL` after
-    // `KILL_GRACE`. The timeout arm below asks for the same. The foreground child is NOT spawned
+    // `KILL_GRACE`. The timeout arm below sends nothing of its own. The foreground child is NOT spawned
     // with `kill_on_drop(true)`: tokio would SIGKILL the leader first, and an immediate SIGKILL
     // leaves a killed git's lock files (`.git/index.lock`) behind.
     //
@@ -798,7 +798,7 @@ pub(crate) async fn run_command_inner(
     // so a finite stream within it is captured whole. A fast endless one ends when that bound
     // is read and the pipe closes; a slow one runs to the timeout (see `inject_tee_in`).
     #[cfg(unix)]
-    let (child_output_fut, child_pgid) = {
+    let (child_output_fut, _child_pgid) = {
         // Base config (sh -c, GIT_PAGER, process_group(0), SIGPIPE reset,
         // stdin=null) comes from the shared platform builder; foreground only
         // adds piped stdio + kill_on_drop.
@@ -831,8 +831,8 @@ pub(crate) async fn run_command_inner(
         (fut, pgid)
     };
 
-    // `_child_pgid` is unused on Windows — the process-group kill in the timeout
-    // arm is `#[cfg(unix)]` only. The Unix branch above binds it as `child_pgid`.
+    // `_child_pgid` is unused on both platforms: the process group is stopped by the guard inside
+    // the future (Unix, `PgidKillGuard`) or by the job object (Windows), not by the timeout arm.
     #[cfg(windows)]
     let (child_output_fut, _child_pgid) = {
         // Capture stdout/stderr via temp files instead of pipes, and wait on the
@@ -969,15 +969,11 @@ pub(crate) async fn run_command_inner(
         }
         Ok(Err(e)) => Err(RecoverableError::new(format!("command execution error: {}", e)).into()),
         Err(_) => {
-            // Stop the entire process group so orphaned children (curl, grep, tee, etc.) are
-            // reaped rather than running to completion in the background. `SIGTERM` first and
-            // `SIGKILL` after `KILL_GRACE`: an immediate `SIGKILL` leaves a killed `git commit`'s
-            // `.git/index.lock` behind (see `terminate_group`). The guard in the child's future
-            // does the same when it drops; a second `SIGTERM` to the same group is harmless.
-            #[cfg(unix)]
-            if let Some(pgid) = child_pgid {
-                terminate_group(pgid);
-            }
+            // The group is already being stopped: the future that held the child was dropped when
+            // the timeout fired, and its `PgidKillGuard` sent `SIGTERM` (then `SIGKILL` after
+            // `KILL_GRACE`) to the whole group; on Windows the job object ends the tree. Nothing
+            // is sent from here: a mutation that removed the call that used to be here survived
+            // the lock-file tests, which is how it was shown to be redundant.
             let next_timeout = timeout_secs.saturating_mul(3).max(300);
             let hint = match classify_slow_command(original_command) {
                 Some(label) => format!(
