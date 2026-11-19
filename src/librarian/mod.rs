@@ -41,7 +41,6 @@ pub mod workspace;
 
 pub mod current_project;
 
-pub mod server;
 pub mod tools;
 pub mod tracker_migration;
 

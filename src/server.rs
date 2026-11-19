@@ -6617,8 +6617,7 @@ mod tests {
     /// are this change; the `doc` row (19_605 → 19_601) is the only one that moves.
     ///
     /// **Kept 2026-11-19, 57_574, after nine `doc` actions left the advertised list.** `doc`
-    /// advertises 9 of its 18 actions in `list_tools` now (e0f959889, branch
-    /// `feat/doc-actions-a-20261119`); the other nine and the 17 parameters only they use are
+    /// advertises 9 of its 18 actions in `list_tools` now (`1d1ceccbb`); the other nine and the 17 parameters only they use are
     /// out of the advertised schema. Measured: `tool_surface_report_lengths` reports TOTAL
     /// 57_443 (headroom 131) before and 55_008 (headroom 2_566) after, 2_435 characters
     /// freed: 2_351 are the nine enum entries (94) plus the 17 parameters (2_257), measured
@@ -6628,6 +6627,14 @@ mod tests {
     /// are identical. The constant is NOT lowered: the freed room is headroom for the next
     /// project (new parameters on other tools need it), not a ratchet to spend. The nine
     /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
+    ///
+    /// **Kept 2026-11-19, 57_574, after seven description edits on the advertised `doc`
+    /// schema.** `DOC_TEXT_EDITS` (`src/librarian/advertised.rs`) removes the references to
+    /// hidden parameters and the clauses for hidden actions from `limit`, `force`, `augment`,
+    /// `augment.prompt` and `augment.params`, on the advertised copy only. Measured:
+    /// `tool_surface_report_lengths` reports TOTAL 54_128 (headroom 3_446), 880 characters
+    /// below the entry above; the `doc` schema 15_684 → 14_804, row 17_166 → 16_286; no other
+    /// row moves. The constant is NOT lowered, for the reason given above.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 

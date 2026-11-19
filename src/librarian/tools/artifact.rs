@@ -1291,17 +1291,14 @@ pub(crate) mod tests {
     #[test]
     fn an_unknown_action_is_told_apart_from_every_advertised_one_and_the_answer_lists_them() {
         let schema = Artifact.input_schema();
-        let advertised: Vec<&str> = schema["properties"]["action"]["enum"]
+        let callable: Vec<&str> = schema["properties"]["action"]["enum"]
             .as_array()
             .expect("the action enum is this test's oracle — if that shape moved, fix this")
             .iter()
             .map(|v| v.as_str().expect("enum entries are strings"))
             .collect();
-        assert!(
-            advertised.len() >= 18,
-            "anti-vacuity floor: got {advertised:?}"
-        );
-        for action in &advertised {
+        assert!(callable.len() >= 18, "anti-vacuity floor: got {callable:?}");
+        for action in &callable {
             assert!(
                 !is_unknown_action(action),
                 "`{action}` is callable, so it is not unknown: it would lose its write guard"
@@ -1313,7 +1310,7 @@ pub(crate) mod tests {
 
         let text = format!("{:#}", unknown_action_error("read"));
         assert!(text.contains("unknown action 'read'"), "{text}");
-        for action in &advertised {
+        for action in &callable {
             assert!(
                 text.contains(action),
                 "the answer must list `{action}`: {text}"
