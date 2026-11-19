@@ -312,12 +312,12 @@ fn fields_are_declared_typed_and_never_reserved() {
         with("colour", json!("red"), &s).contains(&WriteProblem::FieldUndeclared("colour".into()))
     );
     assert!(
-        with("created", json!("x"), &s).contains(&WriteProblem::FieldUndeclared("created".into()))
+        with("created", json!("x"), &s).contains(&WriteProblem::FieldReserved("created".into()))
     );
     let mut declared = schema();
     declared.fields.insert("status".into(), FieldType::Scalar);
     assert!(with("status", json!("x"), &declared)
-        .contains(&WriteProblem::FieldUndeclared("status".into())));
+        .contains(&WriteProblem::FieldReserved("status".into())));
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn a_reserved_entry_key_is_never_a_field_even_when_the_schema_declares_it() {
         i.fields.insert(name.into(), json!("x"));
         let problems = new_entry(&declared, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
         assert!(
-            problems.contains(&WriteProblem::FieldUndeclared(name.into())),
+            problems.contains(&WriteProblem::FieldReserved(name.into())),
             "{name}: {problems:?}"
         );
     }
@@ -651,6 +651,35 @@ fn an_undeclared_field_is_refused_naming_it() {
 }
 
 #[test]
+fn a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it() {
+    // `log` is the name an agent is most likely to try to repair; `valid` and `status` are
+    // reserved too. Each call site that refuses a reserved name carries the same text.
+    for name in ["log", "valid", "status"] {
+        let mut i = input("friction", "Reserved text");
+        i.fields.insert(name.into(), json!("x"));
+        let from_new = new_entry(&schema(), DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+        let from_change =
+            change_fields(&doc("open"), &schema(), &edits(&[(name, Some(json!("x")))]))
+                .unwrap_err();
+        for problems in [from_new, from_change] {
+            let text = problems
+                .iter()
+                .find(|p| matches!(p, WriteProblem::FieldReserved(n) if n == name))
+                .unwrap_or_else(|| panic!("{name}: {problems:?}"))
+                .to_string();
+            assert!(!text.contains("declare it under fields"), "{text}");
+            for reserved in crate::librarian::frontmatter::RESERVED_KEYS
+                .iter()
+                .chain(crate::librarian::lifecycle::entry::RESERVED.iter())
+            {
+                assert!(text.contains(reserved), "{reserved} missing from {text}");
+            }
+            assert!(text.contains("doc(update)"), "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_reserved_key_is_refused_here() {
     let text = doc("fixed");
     let names = ["status", "closed", "title", "owners", "entry_kind"];
@@ -667,7 +696,7 @@ fn a_reserved_key_is_refused_here() {
             let got = change_fields(&text, schema, &edits(&[(name, edit.clone())])).unwrap_err();
             assert_eq!(
                 got,
-                vec![WriteProblem::FieldUndeclared(name.into())],
+                vec![WriteProblem::FieldReserved(name.into())],
                 "{name} {edit:?}"
             );
         }
@@ -876,6 +905,7 @@ fn every_problem_text_names_its_remedy() {
         WriteProblem::BadYaml("did not find expected ']'".into()),
         WriteProblem::NoFrontmatter,
         WriteProblem::FieldUndeclared("colour".into()),
+        WriteProblem::FieldReserved("log".into()),
         WriteProblem::RevisitNotNeeded("open".into()),
         WriteProblem::RevisitPast(d("2026-11-13")),
         WriteProblem::EmptyUpdate,
@@ -913,6 +943,7 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::BadYaml(_)
         | WriteProblem::NoFrontmatter
         | WriteProblem::FieldUndeclared(_)
+        | WriteProblem::FieldReserved(_)
         | WriteProblem::RevisitNotNeeded(_)
         | WriteProblem::RevisitPast(_)
         | WriteProblem::EmptyUpdate

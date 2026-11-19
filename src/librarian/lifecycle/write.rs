@@ -35,6 +35,8 @@ pub enum WriteProblem {
     NoFrontmatter,
     #[error("field {0:?} is not a writable field of this collection; remove it, or declare it under fields in the collection readme")]
     FieldUndeclared(String),
+    #[error("{}", field_reserved_text(.0))]
+    FieldReserved(String),
     #[error("status {0:?} takes no revisit_by date; remove revisit_by")]
     RevisitNotNeeded(String),
     #[error("revisit_by {0} is before today; pass a revisit_by of today or later")]
@@ -64,6 +66,20 @@ pub enum WriteProblem {
     KindNotRepairable(String),
     #[error("the result is not a valid entry: {}; fix each problem named", problems_text(.0))]
     Invalid(Vec<EntryProblem>),
+}
+
+/// The text of `FieldReserved`: the reserved set is read from the two lists `is_reserved_name`
+/// tests, so the text cannot drift from the check.
+fn field_reserved_text(name: &str) -> String {
+    let reserved = RESERVED_KEYS
+        .iter()
+        .chain(RESERVED.iter())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "field {name:?} is a reserved name that the write path sets itself (reserved: {reserved}); use doc(update) with status, revisit_by, title, tags or valid to change those, and leave the rest to the write path"
+    )
 }
 
 fn closed_mismatch_text(terminal: bool) -> &'static str {
@@ -352,7 +368,7 @@ fn apply_revisit(
 }
 /// Set or delete declared fields of an entry document. `Some(v)` sets a field; `None` and
 /// `Some(Value::Null)` delete it. Every refusal is collected before any edit: a reserved name
-/// (set or deleted) and an undeclared name being set are `FieldUndeclared`. An undeclared,
+/// (set or deleted) is `FieldReserved`, and an undeclared name being set is `FieldUndeclared`. An undeclared,
 /// non-reserved key the document already carries may be deleted, so a stray key can be repaired;
 /// one it does not carry is refused too, so a typo is not a silent no-op (a declared key that is
 /// absent still deletes, as a no-op).
@@ -382,16 +398,18 @@ fn apply_fields(
 ) -> Result<(), Vec<WriteProblem>> {
     let problems: Vec<WriteProblem> = edits
         .iter()
-        .filter(|(name, edit)| {
+        .filter_map(|(name, edit)| {
+            if is_reserved_name(name) {
+                return Some(WriteProblem::FieldReserved(name.clone()));
+            }
             let deleting = matches!(edit, None | Some(Value::Null));
             let known = if deleting {
-                schema.fields.contains_key(*name) || fm.extra.contains_key(*name)
+                schema.fields.contains_key(name) || fm.extra.contains_key(name)
             } else {
-                schema.fields.contains_key(*name)
+                schema.fields.contains_key(name)
             };
-            is_reserved_name(name) || !known
+            (!known).then(|| WriteProblem::FieldUndeclared(name.clone()))
         })
-        .map(|(name, _)| WriteProblem::FieldUndeclared(name.clone()))
         .collect();
     if !problems.is_empty() {
         return Err(problems);
@@ -623,7 +641,9 @@ pub fn render_entry(
         }
     };
     for name in input.fields.keys() {
-        if is_reserved_name(name) || !schema.fields.contains_key(name) {
+        if is_reserved_name(name) {
+            problems.push(WriteProblem::FieldReserved(name.clone()));
+        } else if !schema.fields.contains_key(name) {
             problems.push(WriteProblem::FieldUndeclared(name.clone()));
         }
     }
