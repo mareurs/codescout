@@ -102,7 +102,7 @@ pub(crate) fn callable_actions() -> &'static [String] {
     ACTIONS.get_or_init(|| super::schema_actions(&Artifact.input_schema()))
 }
 
-/// True when `action` is not one of the actions `doc` advertises: `call` refuses it before any
+/// True when `action` is not one of the actions `doc` accepts: `call` refuses it before any
 /// dispatch arm runs, so it cannot write, and `LibrarianAdapter::is_write` says so.
 /// See [`super::action_is_unknown`].
 /// docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
@@ -110,7 +110,7 @@ pub(crate) fn is_unknown_action(action: &str) -> bool {
     super::action_is_unknown(callable_actions(), action)
 }
 
-/// The answer to an action `doc` does not advertise.
+/// The answer to an action `doc` does not accept.
 fn unknown_action_error(action: &str) -> anyhow::Error {
     super::unknown_action_error(action, callable_actions())
 }

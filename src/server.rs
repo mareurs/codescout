@@ -6614,6 +6614,19 @@ mod tests {
     /// the change measured 57_578 (headroom 86: earlier rewordings had come out shorter without
     /// lowering this constant), so 86 of the 90 returned bytes were headroom already free and 4
     /// are this change; the `doc` row (19_605 → 19_601) is the only one that moves.
+    ///
+    /// **Kept 2026-11-19, 57_574, after nine `doc` actions left the advertised list.** `doc`
+    /// advertises 9 of its 18 actions in `list_tools` now (e0f959889, branch
+    /// `feat/doc-actions-a-20261119`); the other nine and the 17 parameters only they use are
+    /// out of the advertised schema. Measured: `tool_surface_report_lengths` reports TOTAL
+    /// 57_443 (headroom 131) before and 55_008 (headroom 2_566) after, 2_435 characters
+    /// freed: 2_351 are the nine enum entries (94) plus the 17 parameters (2_257), measured
+    /// on the callable schema before the change, and 84 are hidden action names stripped
+    /// from the labels of kept parameters. **`doc` is the only row that moves: schema
+    /// 18_119 → 15_684, row 19_601 → 17_166**; descriptions (7_003) and annotations (757)
+    /// are identical. The constant is NOT lowered: the freed room is headroom for the next
+    /// project (new parameters on other tools need it), not a ratchet to spend. The nine
+    /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 
