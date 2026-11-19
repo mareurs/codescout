@@ -19,9 +19,18 @@ use serde_json::Value;
 
 use super::{classify_error, db, extract_friction_target};
 
+/// The prefix of a door row's `tool_name`. No MCP tool carries it.
+const DOOR_PREFIX: &str = "call:";
+
 /// The `tool_calls.tool_name` of a call made through the door: `call:<tool>`.
 pub fn door_tool_name(tool: &str) -> String {
-    format!("call:{tool}")
+    format!("{DOOR_PREFIX}{tool}")
+}
+
+/// Whether a `tool_calls.tool_name` is a door row's, for a reader that reports tools: a door
+/// row is a call, not a tool, so it has no place among a registry's prune candidates.
+pub(crate) fn is_door_tool_name(name: &str) -> bool {
+    name.starts_with(DOOR_PREFIX)
 }
 
 /// Classify a failed door call. A librarian-side recoverable error is mapped to the host

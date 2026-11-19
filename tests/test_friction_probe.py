@@ -13,6 +13,27 @@ PROBE = Path(os.environ.get("FRICTION_PROBE", Path(__file__).resolve().parents[1
 FAMILY = "il3_pipe_to_trimmer"
 
 
+def add_door_rows(db):
+    """Two `codescout call` rows, an error and a success, as `src/usage/door.rs` writes them.
+
+    Each carries what a door row carries and an MCP row does not: the `call:` name, a process
+    session of its own, no client, and the CLI's own build.
+    """
+    with sqlite3.connect(db) as conn:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)")}
+        at = conn.execute("SELECT max(called_at) FROM tool_calls").fetchone()[0]
+        for i, (outcome, msg) in enumerate((("error", "boom"), ("success", None)), 901):
+            row = {"id": i, "tool_name": "call:doc", "called_at": at, "outcome": outcome,
+                   "err_family": None, "error_msg": msg, "session_id": f"door-{i}",
+                   "cc_session_id": "conversation", "codescout_sha": "doorbuild",
+                   "codescout_dirty": 0, "client_name": None}
+            row = {k: v for k, v in row.items() if k in columns}
+            conn.execute(
+                f"INSERT INTO tool_calls ({','.join(row)}) VALUES ({','.join('?' * len(row))})",
+                list(row.values()))
+
+
+
 class FrictionProbeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -128,6 +149,17 @@ class FrictionProbeTests(unittest.TestCase):
             conn.execute("DELETE FROM tool_calls WHERE outcome != 'error'")
         r = self.report()
         self.assertEqual((r["calls"], r["errors"], r["error_pct"]), (2, 2, 100.0))
+
+    def test_door_rows_stay_out_of_the_friction_population(self):
+        flags = [("--null-detail", "--calibrate"), ("--session-key", "cc"),
+                 ("--split-at", self.cut), ("--split-at", self.cut, "--clean-only")]
+        before = [self.report(*f) for f in flags]
+        add_door_rows(self.db)
+        with sqlite3.connect(self.db) as conn:  # the rows are there, or equality proves nothing
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM tool_calls WHERE tool_name = 'call:doc'").fetchone()[0], 2)
+        self.assertEqual([self.report(*f) for f in flags], before)
+
 
     def test_success_only_corpus_has_no_errors(self):
         with sqlite3.connect(self.db) as conn:
@@ -299,6 +331,13 @@ class CommandFailureTests(unittest.TestCase):
         self.assertEqual([(c["client"], c["calls"]) for c in r["clients"]],
                          [("alpha", 2), ("beta", 2), ("<null>", 1)])
         self.assertNotIn("with_output", r["clients"][0])
+
+    def test_a_door_row_is_not_a_null_client(self):
+        db = self.make_client_db(with_facts=True)
+        before = self.by_client(db)
+        add_door_rows(db)
+        self.assertEqual(self.by_client(db), before)
+
 
     def test_a_corpus_with_no_client_column_says_so(self):
         tmp = tempfile.TemporaryDirectory()
