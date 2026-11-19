@@ -40,6 +40,8 @@ Not established. Observed: an empty `.git` directory at the root of the ambient 
 
 ## Evidence
 
+- 2026-11-19, a controlled A/B (session `9ba5c9a4`): `scripts/with-slot.sh cargo nextest run --no-fail-fast -p codescout --lib -E 'test(/^librarian::tools/) | test(/^server::schema_reads/)'`. With the ambient `TMPDIR`: 13 of 1902 tests failed (the artifact link test, three in `event_create`, six in `link_dir_tests` including `door_layout_table_round6`, `link::a_supersedes_link_reports_a_skipped_twin_too`, `reindex_response_reports_reclaimed_and_kept_escaping_rows`, `read_door_site_table`); the same 13 failed on `experiments` alone (`a16ba1442`, 13 of 1900). With `TMPDIR=/dev/shm/rq-tmp-delete` (an empty directory): 1902 of 1902 passed. Same code, same command, only `TMPDIR` changed. This does not say which test reads the `.git` at the temp root.
+
 - The three failure texts above.
 - `ls -ld /home/marius/.cache/cc-tmp/.git` and `git -C` output of 2026-11-19.
 - The same tests green in `./scripts/gate.sh` (own `TMPDIR`), 2026-11-18 and 2026-11-19.

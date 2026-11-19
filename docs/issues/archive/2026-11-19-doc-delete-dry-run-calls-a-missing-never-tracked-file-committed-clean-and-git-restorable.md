@@ -1,10 +1,11 @@
 ---
-id: '501f07659df39cee'
+id: 0b6d427de1b5bd48
 kind: bug
-status: open
+status: fixed
 title: 'BUG: doc(delete) dry run calls a missing, never-tracked file committed_clean and git-restorable'
 tags:
 - cluster/unclassified
+closed: 2026-11-19
 opened: 2026-11-19
 owner: marius
 severity: medium
@@ -43,16 +44,28 @@ codescout on `experiments`, 2026-11-19, Linux. The row was a catalog row whose f
 None needed: the code path is read, and the empty status output was observed for the live path.
 
 ## Fix
-Not done. Make the function ask whether the path is tracked (for example `git ls-files --error-unmatch`, or an existence check before the status call) and return a state that says nothing is restorable for a missing, untracked path (`not_committed`, or a new `missing`). Add a test with a path that does not exist.
+
+`file_git_state` (`src/librarian/tools/delete.rs`) now returns `missing` when the status output is empty and `git ls-files --error-unmatch` says the path is untracked and the path does not exist on disk (`symlink_metadata` fails). An untracked path that exists returns `not_committed` even when `status.showUntrackedFiles=no` hides it from `git status`. A tracked clean file still returns `committed_clean`. The dry run prints for `missing`: `there is no file at this path (it is not on disk and git does not track it): this delete drops only the catalog row, and git cannot restore anything`. The sentence moved to `file_half(state)` so a test can read it.
 
 ## Tests added
-N/A: not fixed.
+
+In `src/librarian/tools/delete.rs`: the cases `missing` and `untracked_hidden` in `file_git_state_separates_untracked_committed_and_dirty`, `dry_run_sentence_for_a_missing_file_says_there_is_nothing_to_restore`, and `a_tracked_file_deleted_from_the_working_tree_is_not_missing` (pins the value `committed_with_uncommitted_edits`). The first two failed before the fix (`left: "committed_clean" right: "missing"`, then `left: "missing" right: "not_committed"`).
 
 ## Workarounds
 Before a forced delete, check `git ls-files -- <path>` and `ls <path>` yourself.
 
 ## Resume
-Add the missing-path case to `file_git_state_separates_untracked_committed_and_dirty` first and see it fail, then fix.
+
+Fixed on `experiments` (merged by fast-forward as `08ff31308`); gate green on the branch before the merge of `experiments`, targeted tests after it (`librarian::tools::delete`, `cli::doc`, 54 passed). Deferred, from the reviews: a `ls-files` exit code other than 1 (for example 128) should give `unknown`, not `missing`; glob characters in a file name are read as a pattern by both git calls (use `--literal-pathspecs`; a missing `foo*.md` with a tracked `foo1.md` still says `committed_clean`); no test calls `delete::call` with a missing path and reads `recoverable`; no test pins a tracked clean file under `status.showUntrackedFiles=no`.
+
+## Fix provenance
+
+- **SHA:** `60d387733` (`experiments`)
+- **patch-id:** `c7a2c5e5fbc1`
+- **SHA:** `b74a55898` (`experiments`)
+- **patch-id:** `c70a89398675`
+
+The second commit adds the existence check for the `status.showUntrackedFiles=no` case. Both reached `experiments` by fast-forward in `08ff31308`.
 
 ## References
 - `src/librarian/tools/delete.rs:255-282` and the test at about line 655
