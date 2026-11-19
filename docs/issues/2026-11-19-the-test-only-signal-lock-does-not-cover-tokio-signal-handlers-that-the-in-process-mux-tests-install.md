@@ -37,7 +37,12 @@ Unverified. The handler state for signals is one table per process, and two unre
 - The review of `d16fefa41`, residual note.
 
 ## Hypotheses tried
-None. Check first whether the `client.rs` tests that call `in_process_mux` run in the gate (they need rust-analyzer; they may be ignored or skipped there). If they never run beside the `cli::py` tests, this is not a real risk.
+
+Checked on 2026-11-19 by reading `src/lsp/client.rs`:
+- Two tests call `in_process_mux`: `hover_follows_a_write_made_outside_codescout_through_the_mux` (line 4510) and `two_clients_on_one_mux_follow_a_write_made_outside_codescout` (line 4742). Each starts with `if !rust_analyzer_available() { return; }`, so they run the mux in process only where rust-analyzer is installed.
+- Under `cargo nextest` (the gate) each test has its own process, so they never share a process with a `Forwarding` test. Under plain `cargo test` they share one.
+- No test in the process sends a SIGTERM or SIGINT to the test process itself (the reviewer's grep of `kill`, `killpg` and `process_group` found none), so the handler that a `Forwarding` drop leaves in place changes no test result unless a signal comes from outside, for example Ctrl-C on `cargo test`.
+- Not checked: whether tokio's registration survives a `Forwarding` drop that restores the older disposition. It matters only in the same outside-signal case.
 
 ## Fix
 None yet.
@@ -49,9 +54,8 @@ N/A: not fixed.
 None needed so far: no failure is known.
 
 ## Resume
-1. Find which tests call `in_process_mux` and whether the gate runs them (`cargo nextest list` on the lib, filter `client::`).
-2. If they run in the same process as `cli::py` tests under plain `cargo test`, try a run that mixes them with a real SIGTERM sent to the test process.
-3. If neither happens, close this as not a real risk.
+
+Candidate verdict: not a real risk for test results. It needs plain `cargo test` plus a rust-analyzer on the machine plus a real signal from outside; the effect is limited to which handler sees that signal. Close it (status to decide with the operator) or keep it as a note. No code change is proposed.
 
 ## References
 - `src/cli/py/signals.rs` (`Forwarding::install`, `SERIAL`)
