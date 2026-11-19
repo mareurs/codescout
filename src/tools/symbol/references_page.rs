@@ -54,7 +54,7 @@ pub(super) fn refuse_detail_level(input: &Value) -> anyhow::Result<()> {
 ///
 /// `file_groups` is the array [`crate::tools::file_group::groups_to_json`] builds. A group that
 /// shows all of its file's results gets no `"total"`.
-pub(super) fn stamp_file_totals(file_groups: &mut Value, totals: &BTreeMap<String, usize>) {
+pub(crate) fn stamp_file_totals(file_groups: &mut Value, totals: &BTreeMap<String, usize>) {
     let Some(groups) = file_groups.as_array_mut() else {
         return;
     };

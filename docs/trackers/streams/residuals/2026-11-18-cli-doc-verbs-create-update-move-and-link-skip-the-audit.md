@@ -15,4 +15,4 @@ status_since: 2026-11-18
 
 **What would close it:** stamp in the four verbs, or send them through the door; then a test that reads the audit shard.
 
-**Not re-checked on 2026-11-18.**
+**Re-checked on 2026-11-19:** reproduced for `create` and `update` (verb NULL in `catalog_audit`; the door gives `doc.update`); `move` and `link` were not run. Details are in the bug file.

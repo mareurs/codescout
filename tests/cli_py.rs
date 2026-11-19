@@ -2701,3 +2701,117 @@ fn build_probe_wheel(dir: &std::path::Path) -> std::path::PathBuf {
     assert!(made.success(), "building the test wheel");
     wheel
 }
+
+// --- output to a stream that is gone ------------------------------------------------------------
+//
+// A pipe whose reader has closed answers every write with EPIPE (the Rust runtime ignores SIGPIPE),
+// and `eprintln!` and `println!` panic on it: the release build aborts and the debug build exits
+// 101. A terminal that hung up does the same. The runner loses its own line and keeps its exit code.
+
+/// A stdio whose reader is gone: a pipe with its read end closed.
+fn gone() -> Stdio {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    Stdio::from(writer)
+}
+
+// mutation: print the usage line with `eprintln!` (run.rs, the parse failure).
+#[test]
+fn a_usage_error_keeps_its_exit_code_when_stderr_is_gone() {
+    let fx = fixture();
+    let out = py(&fx, &["sync", "extra"]).stderr(gone()).output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "the usage exit code, not an abort"
+    );
+}
+
+// mutation: say that a sync starts, or that it is ready, with `eprintln!` (env.rs `sync_within`,
+// run.rs `perform`). Either one alone aborts the run: each line writes to the closed stderr.
+#[test]
+fn a_sync_completes_when_stderr_is_gone() {
+    let fx = fixture();
+    let out = py(&fx, &["sync"]).stderr(gone()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    write_script(&fx, "s.py", "print(\"x\")\n");
+    let run = py(&fx, &["s.py"]).output().unwrap();
+    assert_eq!(stdout_of(&run), "x\n", "stderr: {}", stderr_of(&run));
+    assert_eq!(
+        stderr_of(&run),
+        "",
+        "the sync finished, so this run does no setup"
+    );
+}
+
+// mutation: announce the setup of a first script run with `eprintln!` (env.rs `announce_setup`).
+#[test]
+fn a_first_script_run_sets_up_and_runs_when_stderr_is_gone() {
+    let fx = fixture();
+    write_script(&fx, "s.py", "print(\"only me\")\n");
+    let out = py(&fx, &["s.py"]).stderr(gone()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    assert_eq!(stdout_of(&out), "only me\n");
+}
+
+// mutation: say that a package was added with `eprintln!` (run.rs `perform`, the `add` arm).
+#[test]
+fn an_add_completes_when_stderr_is_gone() {
+    let fx = fixture();
+    let wheel = build_probe_wheel(fx._project.path());
+    let out = py(&fx, &["add", wheel.to_str().unwrap()])
+        .stderr(gone())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    write_script(&fx, "s.py", "import csprobe_zz\nprint(csprobe_zz.VALUE)\n");
+    let run = py(&fx, &["s.py"]).output().unwrap();
+    assert_eq!(stdout_of(&run), "41\n", "stderr: {}", stderr_of(&run));
+}
+
+// mutation: print the status, as text or as JSON, with `print!` or `println!` (run.rs `perform`).
+#[test]
+fn status_exits_zero_when_stdout_is_gone() {
+    let fx = fixture();
+    for args in [&["status"][..], &["status", "--json"][..]] {
+        let out = py(&fx, args).stdout(gone()).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr_of(&out));
+    }
+}
+// mutation: drop every write error on stdout (`let _ =`), not only a reader that went away. A full
+// disk is not a reader that left: `status > file` must not report an empty file as a success.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_status_that_cannot_be_written_fails_with_70_and_says_so() {
+    let fx = fixture();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = py(&fx, &["status", "--json"])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("writing to stdout"),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+// mutation: print what `clean` removed, or that there was nothing, with `println!` (run.rs
+// `perform`, the two arms of `clean`).
+#[test]
+fn clean_exits_zero_when_stdout_is_gone() {
+    let fx = fixture();
+    let nothing = py(&fx, &["clean"]).stdout(gone()).output().unwrap();
+    assert_eq!(nothing.status.code(), Some(0), "{}", stderr_of(&nothing));
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let removed = py(&fx, &["clean"]).stdout(gone()).output().unwrap();
+    assert_eq!(removed.status.code(), Some(0), "{}", stderr_of(&removed));
+    let status = py(&fx, &["status", "--json"]).output().unwrap();
+    let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
+    assert_eq!(v["current"], false, "the environment is gone: {v}");
+}

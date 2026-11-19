@@ -1,6 +1,6 @@
 # Python script runner, the boxes and the ledger refactoring: state (rewritten 2026-11-18 late evening; read this first after a compaction)
 
-Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, registry name `codescout-99`). Everything below is merged into `experiments` (local); NOTHING is pushed. `experiments` head when this was written: `8ecad8af3`.
+Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, registry name `codescout-99`). Everything below is merged into `experiments` (local); NOTHING is pushed. `experiments` head when this was written: `d2ce04eed` (2026-11-19).
 
 ## Where the open items live: two boxes
 - Backward-looking: the stream `docs/trackers/streams/residuals/` (`codescout box residuals`): what a finished step left open. Kinds: residual, measurement, finding, script, decision. Verbs: `add`, `measure-usage`, `check`.
@@ -22,14 +22,14 @@ Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, re
 
 ## What exists (merged into `experiments`)
 - The door `codescout call doc`, the runner `codescout py` (venv outside the checkout), the link directory on PATH in `run_command` children, the guide `get_guide("scripting")`. Spec: `docs/superpowers/specs/2026-11-17-python-script-runner-design.md`, last section = current design and Known limits.
-- Residuals wave (`c204a1f66`): manifest include lines refused, SIGINT/SIGTERM/SIGHUP forwarded. `/tmp` inode leak mitigated by a sweep in `scripts/gate.sh` (`ec6b6e889`); the leak is still created by each test process. Windows lane repaired (`60cd2553d`; tracker `WIN-38`).
+- Residuals wave (`c204a1f66`): manifest include lines refused, SIGINT/SIGTERM/SIGHUP forwarded. Runner output loss (`106452a11`, merged `05a85ed15`): the runner's own lines go through `src/cli/py/out.rs`; stderr is lost whatever the error, stdout loses only `BrokenPipe` and any other error exits 70; seven tests, fifteen mutations killed; the residual is closed. `/tmp` inode leak mitigated by a sweep in `scripts/gate.sh` (`ec6b6e889`); the leak is still created by each test process. Windows lane repaired (`60cd2553d`; tracker `WIN-38`).
 - The residuals box (`1b24c2173`); the horizon ledger and its `add` verb (peer).
 
 ## Not done, and whose it is
 - Step 1 of project 2 (the peer). Step 2 plan (nobody yet). The `measure-usage` fix (me, deferred by the operator).
 - No live run on Windows; CI windows-gnu not read on a fixed head; whether `codescout box` is meant for Windows is the box owner's call (session `codescout-e9`, `9ba5c9a4`).
 - Open bugs: `3da0c4251d56a2b9` (find hints count main twins in a worktree session), the CLI doc verbs skip the audit stamp, `8c079ea350fba9a6` (`edit_code` insert before a function leaves a blank line after an attribute).
-- The non-Linux signal path was never compiled; four runner `eprintln!` calls can panic on a hung-up terminal.
+- The non-Linux signal path was never compiled. `codescout call` drops every stdout write error (`src/cli/call.rs:203-204`, residuals finding `2026-11-19-codescout-call-drops-every-error-of-its-own-stdout-write-a`); step 1 of project 2 touches that file, so it waits for it.
 - Not read in the scout: what `is_destructive` (`src/librarian/adapter.rs`) protects and whether the door has an equivalent.
 
 ## How to work here (procedures that held)
@@ -50,3 +50,5 @@ Controller session `305b2f32-c048-42f9-a16d-0fdd4ef56073` (profile `.claude`, re
 - A measurement has a unit: check it against the data before filing (`cc_session_id` has a subagent suffix; a text match counts mentions; a control that returns the same empty answer as the test case proves nothing, as with `static_targets` on a `doc` call).
 - A guard written as "keep this in step with X" is a copy waiting to drift: make the gate call X.
 - Merging `experiments` into a branch can push the tool-surface budget over: re-run the gate after every merge.
+- A worktree that a call pinned with `workspace=` starts a rust-analyzer mux, and this session's MCP server keeps a client connected to it (`ss -xp` showed my server as the only client). `scripts/worktree-remove.sh` refuses until `workspace(post_compact=true)` closes the client and the mux idles out (180 s). `scripts/mutation-probe.sh` leaves `<worktree>.worktrees/mutation-slot-0`: remove it with the same script once its status is clean.
+- Killing a gate (`kill -TERM -- -<pgid>` of the `setsid` group) leaves test orphans such as a `while [ ! -e …heartbeat…]` loop in the gate's tmp directory: find them by the directory name and stop them by pid.

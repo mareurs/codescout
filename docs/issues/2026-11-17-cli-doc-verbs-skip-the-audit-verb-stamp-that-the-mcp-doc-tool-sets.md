@@ -8,7 +8,7 @@ tags:
 opened: 2026-11-17
 owner: marius
 severity: low
-unverified: Read from code only. No CLI write was run and no audit row was inspected, so the NULL verb on a CLI write is inferred, not observed.
+unverified: move and link were not run; the same bypass is inferred from the grep. create and update were run on 2026-11-19 (see Resume).
 ---
 
 # BUG: CLI `doc` verbs skip the audit-verb stamp that the MCP `doc` tool sets
@@ -69,6 +69,8 @@ None needed for correctness. A reader of the audit log can tell a CLI write by i
 Run the reproduction first. If the verb is not NULL, close this as not a bug and say what set it.
 
 2026-11-18, observed: the generic door (`codescout call doc`, used by `codescout py`) goes through `Artifact::call` and stamps the verb. Two `doc.create` calls from a `codescout py` script left two `catalog_audit` rows with `verb = doc.create` (isolated catalog, release build of `feat/script-runner-20261117`). The door is not affected. The `codescout doc <verb>` commands are still unchecked; the reproduction above has not been run.
+
+2026-11-19, observed: the reproduction was run for `create` and `update`, in a scratch project with its own catalog (`LIBRARIAN_DB`), on the release binary built 2026-11-18 20:17. `codescout doc create --kind note --title t --rel-path docs/t.md --body x` and `codescout doc update <id> --status done` left `catalog_audit` rows with `verb` NULL (`artifact insert`, `artifact update`, `artifact update`; the table does not say which command wrote which of the first three). The same update through the door (`codescout call doc '{"action":"update",...}'`) left `doc.update`. So the bug is real for `create` and `update`: a CLI write carries no verb. `move` and `link` were not run. The fix is not started; candidate 1 has a precedent in `src/cli/doc_augment.rs:128`.
 
 ## References
 
