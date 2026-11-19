@@ -20,7 +20,9 @@ use crate::memory::intent::boxes;
 use crate::memory::intent::topic::{self, TopicVerb};
 use crate::tools::require_str_param;
 
-/// How many hits `read` with `box` and `query` returns when `limit` is not given.
+/// How many hits `read` with `box` and `query` returns when `limit` is not given. The answer says
+/// when it bit: `has_more` and a `more_hint` naming a larger `limit` (`boxes::box_query`).
+// cap-class: RESULT_CAP memory.box_query_default_limit — probed
 const DEFAULT_BOX_QUERY_LIMIT: usize = 5;
 
 /// Runs the call when `action` is an intent action or a box read: `add`, `edit`, `now`, `close`,

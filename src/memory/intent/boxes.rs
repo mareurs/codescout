@@ -41,6 +41,7 @@ pub(crate) async fn box_add(
     let wanted = normalise(subject);
     if let Some(existing) = live_entries(doc, ctx, &bx, None)
         .await?
+        .0
         .into_iter()
         .find(|e| normalise(&e.title) == wanted)
     {
@@ -207,14 +208,17 @@ fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
 }
 
 /// The live entries of the box, as `doc(find)` returns them by default (archived rows are hidden):
-/// the rows directly in the box folder, without the readme, index or statistics. With `semantic`,
-/// one page of the best matches (`limit` of them); without it, every live entry.
+/// the rows directly in the box folder, without the readme, index or statistics. Without
+/// `semantic`, every live entry, page by page. With `semantic`, one page of the best matches: up to
+/// `limit` entries plus one, so the caller can tell that more match, and the flag is true when
+/// `doc` filled the page, so rows past it were not seen (the page can hold rows that are not
+/// entries, which use up its room).
 async fn live_entries(
     doc: &dyn Tool,
     ctx: &ToolContext,
     bx: &BoxInfo,
     semantic: Option<(&str, usize)>,
-) -> Result<Vec<Entry>> {
+) -> Result<(Vec<Entry>, bool)> {
     let prefix = format!("{}/", bx.dir);
     let mut entries = Vec::new();
     let mut offset = 0;
@@ -224,14 +228,21 @@ async fn live_entries(
             "filter": { "rel_path": { "contains": prefix } },
             "offset": offset,
         });
-        match semantic {
-            // Not every hit is an entry (the readme can be one), so ask for a few more.
+        // How many rows this page can hold: what is asked, within `doc(find)`'s own cap.
+        let room = match semantic {
+            // Not every hit is an entry (the readme can be one), so ask for a few more, and one
+            // past `limit` to see whether more match.
             Some((query, limit)) => {
+                let asked = limit.saturating_add(1 + NOT_ENTRIES.len());
                 input["semantic"] = json!(query);
-                input["limit"] = json!(limit + NOT_ENTRIES.len());
+                input["limit"] = json!(asked);
+                asked.min(crate::librarian::tools::find::MAX_LIMIT)
             }
-            None => input["limit"] = json!(PAGE),
-        }
+            None => {
+                input["limit"] = json!(PAGE);
+                PAGE
+            }
+        };
         let page = doc.call(input, ctx).await?;
         let items = page["items"].as_array().ok_or_else(|| {
             anyhow::anyhow!("doc(find) answered for box `{}` without items", bx.key)
@@ -255,8 +266,11 @@ async fn live_entries(
             }
         }
         offset += items.len();
-        if semantic.is_some() || items.len() < PAGE {
-            return Ok(entries);
+        if semantic.is_some() {
+            return Ok((entries, items.len() >= room));
+        }
+        if items.len() < PAGE {
+            return Ok((entries, false));
         }
     }
 }
@@ -366,7 +380,7 @@ pub(crate) async fn box_close(
 /// Lists the live entries of the box: title, status, path and id of each.
 pub(crate) async fn box_list(doc: &dyn Tool, ctx: &ToolContext, box_key: &str) -> Result<Value> {
     let bx = open_box(doc, ctx, box_key).await?;
-    let entries = live_entries(doc, ctx, &bx, None).await?;
+    let (entries, _) = live_entries(doc, ctx, &bx, None).await?;
     Ok(listing(
         &bx,
         &entries,
@@ -396,7 +410,9 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
 }
 
 /// Searches the box by meaning: `doc(find, semantic=query)` restricted to the box folder, at most
-/// `limit` live entries. Entries of other boxes are never returned.
+/// `limit` live entries. Entries of other boxes are never returned. `has_more` says whether more
+/// entries may match than `limit` let through, and `more_hint` then names a larger `limit`: one
+/// entry past `limit` came back, or `doc` filled its page, so rows past it were not seen.
 pub(crate) async fn box_query(
     doc: &dyn Tool,
     ctx: &ToolContext,
@@ -405,7 +421,8 @@ pub(crate) async fn box_query(
     limit: usize,
 ) -> Result<Value> {
     let bx = open_box(doc, ctx, box_key).await?;
-    let mut entries = live_entries(doc, ctx, &bx, Some((query, limit))).await?;
+    let (mut entries, page_full) = live_entries(doc, ctx, &bx, Some((query, limit))).await?;
+    let has_more = entries.len() > limit || page_full;
     entries.truncate(limit);
     let mut answer = listing(
         &bx,
@@ -417,6 +434,15 @@ pub(crate) async fn box_query(
         ),
     );
     answer["query"] = json!(query);
+    answer["has_more"] = json!(has_more);
+    if has_more {
+        answer["more_hint"] = json!(format!(
+            "more entries of box `{}` may match than the {limit} shown; pass limit={} or refine \
+             `query`",
+            bx.key,
+            limit.saturating_mul(2)
+        ));
+    }
     Ok(answer)
 }
 
@@ -431,6 +457,7 @@ async fn find_entry(
     let wanted = normalise(subject);
     let (mut hits, others): (Vec<Entry>, Vec<Entry>) = live_entries(doc, ctx, bx, None)
         .await?
+        .0
         .into_iter()
         .partition(|e| normalise(&e.title) == wanted);
     match hits.len() {
@@ -1069,6 +1096,60 @@ mod tests {
             "another box's entry is not an answer: {text}"
         );
     }
+    /// The default `limit` of `memory(action="read", box=…, query=…)` (5, `DEFAULT_BOX_QUERY_LIMIT` in
+    /// `src/tools/memory/intent.rs`) bites: six matching entries, read through the real tool with no
+    /// `limit`, come back as five with `has_more` and a hint naming a larger `limit`. With room for all
+    /// six the marker is false, so it is not a constant.
+    #[tokio::test]
+    async fn a_box_query_past_its_default_limit_says_more_entries_match() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        for i in 0..6 {
+            add(&fx, "notes", &format!("Alpha {i}"), "alpha\n").await;
+        }
+        embed_all(&fx).await;
+        fx.ctx.agent.set_box_doc(fx.doc.clone());
+
+        let capped = crate::tools::memory::Memory
+            .call(
+                json!({ "action": "read", "box": "notes", "query": "alpha" }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            capped["count"],
+            json!(5),
+            "the default limit is 5: {capped}"
+        );
+        assert_eq!(
+            capped["has_more"],
+            json!(true),
+            "the cap says it bit: {capped}"
+        );
+        assert!(
+            capped["more_hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("limit=10")),
+            "the hint names a larger limit: {capped}"
+        );
+
+        let whole = crate::tools::memory::Memory
+            .call(
+                json!({ "action": "read", "box": "notes", "query": "alpha", "limit": 10 }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(whole["count"], json!(6), "{whole}");
+        assert_eq!(
+            whole["has_more"],
+            json!(false),
+            "nothing was held back: {whole}"
+        );
+        assert!(whole.get("more_hint").is_none(), "{whole}");
+    }
+
     #[tokio::test]
     async fn box_edit_replaces_one_occurrence_in_the_entry_and_refuses_an_ambiguous_one() {
         let fx = fixture().await;

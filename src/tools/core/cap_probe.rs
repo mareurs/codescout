@@ -1499,6 +1499,23 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
             cited_test: "a_read_naming_many_missing_sections_keeps_forty_and_counts_the_rest",
         },
     },
+    // -- src/tools/memory/intent.rs --
+    ProbeRow {
+        // BOUND: the cited test files six matching entries in one box, embeds them, and reads the
+        // box through the real `memory` tool with no `limit`: five come back with `has_more` true
+        // and a `more_hint` naming `limit=10`; with `limit=10` all six come back and `has_more` is
+        // false. Marker written by production in `memory::intent::boxes::box_query`, which asks
+        // `doc(find)` for one entry past `limit` and also counts a page `doc` filled as "more may
+        // match" (rows that are not entries can use up its room).
+        // MUTATION (2026-11-19): `has_more` forced to `false` in `box_query` turns the cited test
+        // red on its first `has_more` assertion; reverted.
+        id: "memory.box_query_default_limit",
+        coverage: Coverage::Probed {
+            marker: Marker::JsonPath("$.has_more"),
+            mutation: Mutation::Killed,
+            cited_test: "a_box_query_past_its_default_limit_says_more_entries_match",
+        },
+    },
     // -- src/tools/output_buffer.rs --
     ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test lowers
