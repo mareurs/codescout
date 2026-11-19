@@ -1,7 +1,7 @@
 ---
 id: '75731fd1bcd73696'
 kind: plan
-status: draft
+status: done
 title: 'The door records usage: Implementation Plan'
 ---
 
