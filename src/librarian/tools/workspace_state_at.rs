@@ -304,6 +304,7 @@ fn old_state_at(ctx: &ToolContext, a: &Args) -> Result<Value> {
 }
 
 /// The hint of a page the cap cut.
+// cap-class: NOT_A_CAP — the text of the hint a page cut at `MAX_ROWS` carries; the cap is `MAX_ROWS` (RESULT_CAP workspace_state_at.rows), and this text bounds nothing
 const CAP_HINT: &str =
     "Result capped at 200. Narrow with `kinds`, `freshness_filter`, or a tighter scope.";
 
@@ -1059,6 +1060,7 @@ mod tests {
     const T3: i64 = fdt::LATE - 100;
 
     /// The text the cap hint has had since before the derived path.
+    // cap-class: NOT_A_CAP — the tests' copy of the hint text a page cut at `MAX_ROWS` carries, to compare answers with; it bounds nothing
     const CAP_HINT: &str =
         "Result capped at 200. Narrow with `kinds`, `freshness_filter`, or a tighter scope.";
 

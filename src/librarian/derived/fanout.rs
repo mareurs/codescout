@@ -231,6 +231,7 @@ mod tests {
     use crate::librarian::derived::testkit::{committed_checkout, git, opted_in};
 
     /// The longest a gated opener waits: a test that fails before it opens its gate still ends.
+    // cap-class: NOT_A_CAP — a test's wall-clock bound on how long a gated opener waits, so a test that fails before it opens its gate still ends; it shapes no result
     const GATE_MAX_WAIT: Duration = Duration::from_secs(10);
 
     /// A gate a test opener waits at until the test opens it, or [`GATE_MAX_WAIT`] passes. One
