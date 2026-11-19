@@ -1,0 +1,100 @@
+---
+id: ab203e25e52bf8c0
+kind: bug
+status: open
+title: 'BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result'
+owners:
+- marius
+tags:
+- cluster/lazy-warmup-bills-the-first-caller
+- lsp
+- call_graph
+- worktree
+opened: 2026-11-19
+severity: medium
+unverified: The cause of call 1 is read from one debug log and from the code. Why rust-analyzer fails the first incomingCalls after about 45 s (the log does not name the error code), what calls 2 and 3 wait on in runs 1 and 2 (about 40 s each) and what call 2 of run 3 waits on during 21 s of silence are NOT shown. The three runs used two binaries and two log levels, so only call 1 is comparable across them. No fix and no test exist.
+---
+
+# BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
+
+## Summary
+
+The first `call_graph` call on a language server that is still loading its workspace ends at the 60 s tool timeout and returns no result. The sibling tool `references` bounds the same situation so that it fits inside the tool timeout. `call_graph` has no such bound. Reproduced three times on 2026-11-18 and 2026-11-19, each time on a fresh linked worktree whose server the call itself started.
+
+## Class fit
+
+The trait shown is that work deferred to first use, here the language server's workspace load, is billed to the first caller, and the bill surfaces as a tool timeout with no result. It differs from the class's other members, which mostly surface as a plausible wrong answer such as a false zero or `0 matches`: this one surfaces as an error, and the sibling tool `references` already carries the bound that this tool lacks.
+
+## Symptom (Effect)
+
+`call_graph(symbol="lsp_root_for", path="src/util/path_security.rs", direction="callers")` as the first call on a fresh worktree server answers `isError` after 60.1 s: `Tool 'call_graph' timed out after 60s. Increase tool_timeout_secs in .codescout/project.toml if needed.` No edges are returned. The calls after it take 26 to 41 s and then 0.5 to 6 s:
+
+| run | start | binary | load | log level | call 1 | call 2 | call 3 | calls 4 to 7 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-11-18 18:03 | not recorded | 58 | info | 60 s, timeout | 40.8 s | 37.0 s | 5.6 s each |
+| 2 | 2026-11-19 09:00 | built 08:55 | 34 to 48 | info | 60.1 s, timeout | 41.0 s | 40.7 s | 5.6, 6.0, 5.6, 5.6 s |
+| 3 | 2026-11-19 09:43 | built 09:41 | 28 to 47 | debug for `codescout::lsp` and `codescout::tools` | 60.1 s, timeout | 26.7 s | 0.5 s | 0.5, 0.5, 0.5, 0.6 s |
+
+Runs 1 and 2 returned 9 callers in 6 files, marked `ts` (tree-sitter). Run 3 returned 29 edges in 10 files. Only call 1 is comparable across the runs.
+
+## Reproduction
+
+1. `git worktree add --detach <path> HEAD` for a path outside the project, so the worktree has no `target/`.
+2. `python3 scripts/probe-mcp-call.py target/release/codescout <path> call_graph '{"symbol":"lsp_root_for","path":"src/util/path_security.rs","direction":"callers"}' 7 8`. The probe starts `codescout start` in the worktree and sends the call seven times, 8 s apart. Set `RUST_LOG='info,codescout::lsp=debug,codescout::tools=debug'` for the debug log; the server log is `/dev/shm/mcp_call_<pid>.stderr`.
+3. Remove the worktree with `scripts/worktree-remove.sh --stop <path>`.
+
+Each run starts a server of about 5 GB; start one only with more than 12 GB available.
+
+## Environment
+
+Linux, rust-analyzer 1.99.1 behind the codescout mux, `target/release/codescout` as above, this repository (about 6,700 files). Machine load 28 to 58 during the runs.
+
+## Root cause
+
+Established for call 1, from the debug log of run 3 and from the code:
+
+- `call_graph` asks the language server for `callHierarchy/incomingCalls`. `LspClient::request` retries a transient error up to 10 times in the cold-start window, with a delay of 3 s times the attempt number (165 s of delays alone) and up to 30 s per attempt (`src/lsp/client.rs`, comment above `MAX_RETRIES_COLD`). The default tool timeout is 60 s.
+- `references` bounds this: `FIRST_CALL_SETTLE_WAIT` 45 s, `CALL_HIERARCHY_BOUND` 5 s and `TOOL_TIMEOUT_MARGIN` 5 s (`src/tools/symbol/references.rs`), and the test `the_first_call_wait_and_the_cross_check_fit_under_the_default_tool_timeout` pins their sum under the tool timeout. A grep shows these constants are used only in `references.rs` and its tests.
+- `call_graph` (`src/tools/symbol/call_graph/` and `src/tools/symbol/call_edges/`) has no deadline tied to the tool timeout. The only budgets there count scanned files, and the one `busy_timeout` belongs to SQLite.
+
+NOT established: why rust-analyzer fails the first `incomingCalls` after about 45 s (the log line `LSP transient error, retrying` does not name the error code); what calls 2 and 3 wait on in runs 1 and 2 (about 40 s each); and what call 2 of run 3 waits on during 21 s with no log line.
+
+## Evidence
+
+Server log of run 3 (times UTC, call 1 starts 07:43:36.09):
+
+- `07:43:36.25 LSP initialized in 148ms (language: rust, reason: new_session)`: the start itself is fast.
+- `07:44:21.77` three lines `LSP transient error, retrying 1/10: callHierarchy/incomingCalls (cold_start=true)`: 45.7 s after the call started, three requests in parallel.
+- `07:44:35.43` three lines `retrying 2/10`.
+- `07:44:36.14 Tool 'call_graph' timed out after 60s`, `tool_done duration_ms=60048 ok=false`. A third attempt, after a 9 s delay, had not run.
+- Call 2, 07:44:44.17 to 07:45:10.79 (26.6 s): `documentSymbol`, six `prepareCallHierarchy` and six `incomingCalls` answered within 0.5 s, the `incomingCalls` ones with `response_bytes=2` (an empty array). Then no log line from 07:44:44.68 to 07:45:05.69, then a burst of `$/progress` notifications, then the answer.
+- Calls 3 to 7: `duration_ms` 421 to 511.
+
+Run 2's server log (info level) shows the same call 1 and calls 2 and 3 at 40 976 ms and 40 709 ms.
+
+## Hypotheses tried
+
+- A cached empty answer causes `0 edges`: refuted. `EdgeCache::store_resolution` returns early on an empty set, and the silent `0 edges` did not reproduce.
+- The retry delay alone explains calls 2 and 3 of runs 1 and 2: not shown. Their 40 s does not match the cumulative delays (3, 9, 18, 30, 45 s).
+
+## Fix
+
+None yet. A candidate, not decided: give the call-hierarchy part of `call_graph` a deadline of the tool timeout minus a margin, with the same arithmetic as `references`, and when it passes, return the tree-sitter edges that exist plus a note that the server is still loading, or a `RecoverableError` that says to ask again. This is the owner's design decision. Other sessions are changing `call_graph` at the same time. A pre-warm at activation (`27af4712c`) covers the project root only; a linked worktree's server starts on the first call that touches it.
+
+## Tests added
+
+N/A: no fix yet.
+
+## Workarounds
+
+Ask again after about a minute: a second call took 26.7 s in run 3 and gave a full answer. Or run a cheap per-file call first (`symbols` on the file) so the server has loaded before `call_graph` runs; not measured.
+
+## Resume
+
+Decide the bound and the fallback, then write a test with a fake client whose `incomingCalls` retries past the tool timeout. Re-run the reproduction above with the fix. Compare only call 1 across runs.
+
+## References
+
+- `47e51f455165c4ed`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
+- `d7072ed21959aca1` (archived, `mitigated`): the first navigation call after a post-compact flush pays the cold start. Its caveat says the 60 s timeout was never reproduced with the mux confirmed down. Here the mux was started by the call itself, so this is the same symptom under another trigger.
+- `scripts/probe-mcp-call.py`, `docs/PROBES.md`.
