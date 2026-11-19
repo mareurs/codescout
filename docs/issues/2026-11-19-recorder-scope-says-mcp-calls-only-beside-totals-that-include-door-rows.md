@@ -49,7 +49,7 @@ The surfaces that print the label beside a total: `doctor://tool-usage` (`src/mc
 
 ## Evidence
 
-The Task 3 audit, `.superpowers/sdd/2026-11-18-door-records-usage/task-3-audit.md`:
+The Task 3 audit, `docs/research/2026-11-19-door-usage-usage-db-reader-audit.md`:
 
 - Row 13 (`doctor://tool-usage`): "`scope` (`RECORDER_SCOPE`) says 'codescout MCP calls only', which is no longer true of the counts", marked not changed.
 - Row 14 (`src/dashboard/api/usage.rs` and `dashboard.js`): "the header total sums every row including door rows; `scope` says MCP calls only", class (c) (must change).
@@ -83,6 +83,6 @@ Decide direction 1 or 2 with the controller. For direction 1, start at `src/usag
 
 ## References
 
-- `.superpowers/sdd/2026-11-18-door-records-usage/task-3-audit.md` (rows 13, 14, 18; Open item 1)
+- `docs/research/2026-11-19-door-usage-usage-db-reader-audit.md` (rows 13, 14, 18; Open item 1)
 - `docs/issues/2026-09-01-tool-call-recorder-cannot-see-the-arm-under-evaluation.md` (the origin of the label)
 - `src/usage/door.rs`, `src/cli/call.rs` (the second writer)

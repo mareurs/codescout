@@ -25,7 +25,7 @@ A door call that finds the write lock held for more than 250 ms returns an `Err`
 
 ## Reproduction
 
-Measured in the Task 4 wave 3 harness (`.superpowers/sdd/2026-11-18-door-records-usage/task-4-measure-wave3-report.md`), not re-run for this file. To reproduce: in a project with an existing `.codescout/usage.db`, hold the write lock from another connection (`BEGIN IMMEDIATE;`) for longer than 250 ms, run `codescout call doc '{"action":"find","kind":"spec"}'`, then look for `.codescout/usage-dropped-rows.log`: it has no line for that call, and stderr carries the warning.
+Measured in the Task 4 wave 3 harness (`docs/research/2026-11-19-door-usage-measurement-3-the-lean-write-and-the-bounded-log.md`), not re-run for this file. To reproduce: in a project with an existing `.codescout/usage.db`, hold the write lock from another connection (`BEGIN IMMEDIATE;`) for longer than 250 ms, run `codescout call doc '{"action":"find","kind":"spec"}'`, then look for `.codescout/usage-dropped-rows.log`: it has no line for that call, and stderr carries the warning.
 
 ## Environment
 
@@ -37,7 +37,7 @@ Branch `feat/door-usage-20261118`. The server's writer is `UsageRecorder::note_d
 
 ## Evidence
 
-Task 4 wave 3 (`task-4-measure-wave3-report.md`), lean door under a lock holder, 250 ms busy timeout: a 1 s hold left 10 of 20 and 11 of 20 calls with no row (each reported as a warning on stderr), a 5 s hold left 5 of 10, and a 0.2 s hold left none (the door waited and wrote). Rows written plus rows lost equalled the calls in every series, so the loss is visible on stderr only. The second whole-branch review recorded the missing log line.
+Task 4 wave 3 (`docs/research/2026-11-19-door-usage-measurement-3-the-lean-write-and-the-bounded-log.md`), lean door under a lock holder, 250 ms busy timeout: a 1 s hold left 10 of 20 and 11 of 20 calls with no row (each reported as a warning on stderr), a 5 s hold left 5 of 10, and a 0.2 s hold left none (the door waited and wrote). Rows written plus rows lost equalled the calls in every series, so the loss is visible on stderr only. The second whole-branch review recorded the missing log line.
 
 ## Hypotheses tried
 
@@ -63,6 +63,6 @@ Start at `src/usage/mod.rs` (`note_dropped_row`, the line format), factor out th
 
 ## References
 
-- `.superpowers/sdd/2026-11-18-door-records-usage/task-4-measure-wave3-report.md` (lock holder series)
+- `docs/research/2026-11-19-door-usage-measurement-3-the-lean-write-and-the-bounded-log.md` (lock holder series)
 - `docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md` (the server's log line)
 - `src/usage/mod.rs` (`note_dropped_row`), `src/usage/door.rs`, `src/cli/call.rs`
