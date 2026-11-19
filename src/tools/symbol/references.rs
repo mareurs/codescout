@@ -581,16 +581,7 @@ impl References {
         .await?;
         // What the server will let this call run: its tool timeout, less a margin. Every wait
         // after the first attempt is bounded by it.
-        let tool_timeout = ctx
-            .agent
-            .with_project_at(ctx.workspace_override.as_deref(), |p| {
-                Ok(p.config.project.tool_timeout_secs)
-            })
-            .await
-            .map(std::time::Duration::from_secs)
-            .unwrap_or(std::time::Duration::from_secs(
-                crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
-            ));
+        let tool_timeout = ctx.tool_timeout().await;
         let tool_budget = tool_timeout.saturating_sub(TOOL_TIMEOUT_MARGIN);
         // The settle wait is bounded by the configured tool timeout too, not only by its own
         // constant: the server cuts the call at `tool_timeout_secs` (src/server.rs), the done flag
