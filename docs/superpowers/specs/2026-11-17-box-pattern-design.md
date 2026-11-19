@@ -207,7 +207,7 @@ A verb may also commit, under a narrow rule. After a verb exits 0, the dispatche
 
 1. The box's index has `commit: new-entries`. Absent means never. A machine-local setting can forbid it for a whole checkout.
 2. Every file in the commit was created by that run: it was not in the box folder before the verb started, and it is not in `HEAD`.
-3. The commit is built from a private index that holds `HEAD` plus those files only, so no other session's staged or unstaged path can ride along (the private-index technique of `scripts/commit-mine.sh`). That script commits paths that are already staged in the shared index, so it needs no index repair. A new file is not staged, so the dispatcher also writes the committed entry for exactly those paths into the shared index. Without that step git reports a staged deletion plus an untracked file.
+3. The commit is built from a private index that holds `HEAD` plus those files only, so no other session's staged or unstaged path can ride along (the private-index technique of `scripts/commit-mine.sh`). That script commits paths that are already staged in the shared index, so it needs no index repair. A new file is not staged, so the dispatcher also writes the committed entry into the shared index for each of those paths that `HEAD` holds. Without that step git reports a staged deletion plus an untracked file.
 4. The repository's hooks run. A hook failure leaves the files in the working tree, reports the hook's output and exits non-zero. There is no `--no-verify`.
 5. Nothing is pushed.
 
