@@ -615,7 +615,7 @@ fn a_failed_call_is_a_failed_row() {
     let rows = usage_rows(&fx);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, "call:doc");
-    assert_ne!(rows[0].1, "success", "{rows:?}");
+    assert_eq!(rows[0].1, "recoverable_error", "{rows:?}");
 }
 
 // mutation: read no environment (cc_session_id always NULL), or stamp the empty string.
@@ -664,7 +664,7 @@ fn a_call_refused_at_the_lock_is_a_failed_row() {
     let rows = usage_rows(&fx);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, "call:doc");
-    assert_ne!(rows[0].1, "success", "{rows:?}");
+    assert_eq!(rows[0].1, "recoverable_error", "{rows:?}");
 }
 
 // mutation: record on the early-failure paths (move the recording above the input checks).
