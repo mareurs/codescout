@@ -243,8 +243,7 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
         .flat_map(|base| {
             folders(root, base)
                 .into_iter()
-                // Bytecode folders of a verb imported by importlib are no box.
-                .filter(|n| n != "__pycache__" && !live.contains(n.as_str()))
+                .filter(|n| !live.contains(n.as_str()))
                 .map(move |n| format!("{base}/{n}"))
         })
         .collect()
@@ -379,5 +378,74 @@ mod tests {
             missing_boxes(d.path(), &live),
             [".codescout/scripts/nobox".to_string()]
         );
+    }
+    #[test]
+    fn pycache_is_skipped_in_every_listed_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let bases = [
+            SCRIPTS_DIR.to_string(),
+            STATE_DIR.to_string(),
+            format!("{TRACKERS_DIR}/ledgers"),
+            format!("{TRACKERS_DIR}/streams"),
+            format!("{TRACKERS_DIR}/temp"),
+        ];
+        for base in &bases {
+            for name in ["__pycache__", "real"] {
+                std::fs::create_dir_all(d.path().join(base).join(name)).unwrap();
+            }
+        }
+        for base in &bases {
+            assert_eq!(folders(d.path(), base), ["real".to_string()], "{base}");
+        }
+    }
+
+    /// The collections of the root listing of a checkout holding `files`, as JSON.
+    fn listed(files: &[(&str, &str)]) -> Vec<Value> {
+        let d = tempfile::tempdir().unwrap();
+        for (rel, text) in files {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let out = open_root(d.path(), Err("none"), today, true).unwrap();
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        v["collections"].as_array().unwrap().clone()
+    }
+
+    const STREAM_README: &str = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\n";
+
+    #[test]
+    fn a_stream_collection_is_listed_with_its_lifecycle_and_hot_count() {
+        let c = listed(&[("docs/trackers/streams/s/readme.md", STREAM_README)]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "s");
+        assert_eq!(c[0]["lifecycle"], "stream");
+        assert_eq!(c[0]["hot"], 0);
+        assert!(c[0]["problem"].is_null(), "{c:?}");
+    }
+
+    #[test]
+    fn a_temp_collection_is_listed_with_its_lifecycle_and_hot_count() {
+        let c = listed(&[("docs/trackers/temp/t/readme.md", STREAM_README)]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "t");
+        assert_eq!(c[0]["lifecycle"], "temp");
+        assert_eq!(c[0]["hot"], 0);
+        assert!(c[0]["problem"].is_null(), "{c:?}");
+    }
+
+    #[test]
+    fn a_broken_collection_is_listed_as_unknown_with_its_problem() {
+        let c = listed(&[(
+            "docs/trackers/ledgers/b/readme.md",
+            "---\ntitle: [unclosed\n---\n",
+        )]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "b");
+        assert_eq!(c[0]["lifecycle"], "unknown");
+        assert!(c[0]["hot"].is_null(), "{c:?}");
+        let problem = c[0]["problem"].as_str().unwrap();
+        assert!(problem.contains("readme.md"), "{problem}");
     }
 }
