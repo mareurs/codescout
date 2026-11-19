@@ -12,6 +12,7 @@
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use super::derived_read::DocNames;
 use super::doc_ref::{resolve_for_read, ReadResolution};
 use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact::ArtifactRow;
@@ -79,7 +80,6 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         .map_or(0, |d| d.as_millis() as i64);
     let mut head = json!({
         "id": target.old_id,
-        "key": document.key,
         "abs_path": abs_path.display().to_string(),
         "kind": document.kind,
         "status": document.status,
@@ -98,6 +98,10 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         "created_at": document.created_at_ms,
         "updated_at": document.updated_at_ms,
     });
+    if let Some(obj) = head.as_object_mut() {
+        // `key` (or `null`) and the git-root-relative `rel_path` (E4c1-R4).
+        DocNames::from_row(&document).put(obj);
+    }
     if document.uncommitted {
         head["uncommitted"] = json!(true);
     }

@@ -212,13 +212,175 @@ async fn committed_documents_the_old_catalog_lacks_are_listed_with_their_keys() 
         )
     );
     assert_eq!(item(&v, &root, "docs/notes.md")["key"], "notes");
-    assert!(
-        item(&v, &root, "docs/Bad_Name.md").get("key").is_none(),
-        "a document without a key carries no `key`: {v}"
+    assert_eq!(
+        item(&v, &root, "docs/Bad_Name.md").get("key"),
+        Some(&Value::Null),
+        "a document without a key shows `key: null` (E4c1-R4): {v}"
     );
     assert!(
         v["hints"].get("unindexed_files").is_none(),
         "the working-tree layer covers the tree: no unindexed-file hint (E4a-R9): {v}"
+    );
+}
+
+/// E4c1-R4: every derived item shows `key` and the git-root-relative `rel_path`, whichever
+/// directory of the checkout the session is in.
+// mutation: `put` skips `rel_path`; `rel_path` is relative to the session's project directory.
+#[tokio::test]
+async fn find_derived_items_always_carry_key_and_rel_path() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/deep/nested.md", PLAN)]);
+    std::fs::write(root.join("docs/fresh.md"), PLAN).unwrap();
+
+    for (project, scope) in [
+        (plain(&root), "project"),
+        (subdirectory(&root, "docs/deep"), "repo"),
+    ] {
+        let ctx = derived_ctx(project, &[]);
+        let v = found(&ctx, json!({"scope": scope})).await;
+        let listed = rels(&v, &root);
+        assert!(listed.contains(&"docs/deep/nested.md".to_owned()), "{v}");
+        for i in v["items"].as_array().unwrap() {
+            let rel = i["abs_path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix(&format!("{}/", root.display()))
+                .unwrap()
+                .to_owned();
+            assert_eq!(i["rel_path"], json!(rel), "{i}");
+            assert!(i.as_object().unwrap().contains_key("key"), "{i}");
+        }
+        let nested = item(&v, &root, "docs/deep/nested.md");
+        assert_eq!(
+            (&nested["key"], &nested["rel_path"]),
+            (&json!("nested"), &json!("docs/deep/nested.md")),
+            "{v}"
+        );
+        let fresh = item(&v, &root, "docs/fresh.md");
+        assert_eq!(
+            fresh["rel_path"], "docs/fresh.md",
+            "an uncommitted one too: {v}"
+        );
+    }
+}
+
+/// E4c1-R4, Review Focus 1: a file name that gives no key shows `key: null`, not an absent key.
+// mutation: omit a `None` key.
+#[tokio::test]
+async fn find_derived_item_of_a_document_without_a_key_has_a_null_key() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/Bad_Name.md", "# Bad name\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({})).await;
+    let bad = item(&v, &root, "docs/Bad_Name.md");
+    assert_eq!(bad.get("key"), Some(&Value::Null), "{v}");
+    assert_eq!(bad["rel_path"], "docs/Bad_Name.md", "{v}");
+    assert_eq!(item(&v, &root, "docs/plan.md")["key"], "plan", "{v}");
+}
+
+/// E4c1-R4: at scope `umbrella` (and `all`), an item's `rel_path` is relative to the item's own
+/// checkout (its `repo`), not to the session's root or to the umbrella.
+// mutation: `rel_path` at umbrella scope is relative to the session's root.
+#[tokio::test]
+async fn find_derived_rel_path_at_scope_umbrella_is_relative_to_the_items_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[]);
+    // Its directory is not its repo name.
+    let beta = member(&base, "beta-dir", "beta", &[]);
+    commit_at(&alpha, &[("docs/z.md", PLAN)], LATE);
+    commit_at(&beta, &[("deep/er/a.md", PLAN)], LATE);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    for scope in ["umbrella", "all"] {
+        let v = found(&ctx, json!({"scope": scope})).await;
+        let a = item(&v, &beta, "deep/er/a.md");
+        assert_eq!(
+            (&a["repo"], &a["rel_path"], &a["key"]),
+            (&json!("beta"), &json!("deep/er/a.md"), &json!("a")),
+            "{scope}: {v}"
+        );
+        let z = item(&v, &alpha, "docs/z.md");
+        assert_eq!(
+            (&z["repo"], &z["rel_path"]),
+            (&json!("alpha"), &json!("docs/z.md")),
+            "{scope}: {v}"
+        );
+    }
+}
+
+/// E4c1-Global Constraints: a project that has not opted in reads the old catalog, which shows
+/// no `key` and no `rel_path` in `get`, `find` or `workspace_state_at`: the key sets are today's.
+// mutation: put `key` or `rel_path` into an old-catalog item.
+#[tokio::test]
+async fn the_old_catalog_read_paths_gain_no_new_field() {
+    fn keys(v: &Value) -> BTreeSet<&str> {
+        v.as_object().unwrap().keys().map(String::as_str).collect()
+    }
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let row = old_row(&root, "docs/plan.md", "Old title");
+    let id = row.id.clone();
+    let ctx = old_ctx(plain(&root), &[row], "r");
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(
+        keys(&v["items"][0]),
+        BTreeSet::from(["abs_path", "id", "kind", "status", "title", "updated_at"]),
+        "{v}"
+    );
+
+    let mut args = json!({"action": "get", "id": id});
+    let got = Artifact.call(&ctx, args.take()).await.unwrap();
+    assert!(
+        !keys(&got).contains("rel_path") && !keys(&got).contains("key"),
+        "{got}"
+    );
+    assert_eq!(got["id"], json!(id), "{got}");
+    // The whole key set of today's old-catalog get.
+    assert_eq!(
+        keys(&got),
+        BTreeSet::from([
+            "abs_path",
+            "augmentation",
+            "created_at",
+            "freshness",
+            "frontmatter_lines",
+            "id",
+            "kind",
+            "latest_event",
+            "owners",
+            "preview",
+            "provenance",
+            "status",
+            "tags",
+            "time_scope",
+            "title",
+            "topic",
+            "updated_at",
+        ]),
+        "{got}"
+    );
+
+    let wsa = crate::librarian::tools::workspace_state_at::call(
+        &ctx,
+        json!({"timestamp": 1_900_000_000_000i64}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wsa["artifacts"].as_array().unwrap().len(), 1, "{wsa}");
+    assert_eq!(
+        keys(&wsa["artifacts"][0]),
+        BTreeSet::from([
+            "abs_path",
+            "freshness_at_as_of",
+            "freshness_changed",
+            "freshness_now",
+            "id",
+            "kind",
+            "latest_event_at_as_of",
+            "status_at_as_of",
+            "supersession_chain",
+        ]),
+        "{wsa}"
     );
 }
 

@@ -90,6 +90,47 @@ async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
     }
 }
 
+/// E4c1-R4: a derived `get` shows the document's `key` and its git-root-relative `rel_path`
+/// beside `id` and `abs_path`, also for a session in a subdirectory of the checkout.
+// mutation: `put` skips `rel_path`; the path is relative to the session's project directory.
+#[tokio::test]
+async fn get_derived_shows_key_and_rel_path_for_a_keyed_document() {
+    use crate::librarian::tools::find_derived::find_derived_tests as fdt;
+
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN), ("docs/deep/nested.md", PLAN)]);
+    for ctx in [
+        derived_ctx(plain(&root), &[]),
+        derived_ctx(fdt::subdirectory(&root, "docs/deep"), &[]),
+    ] {
+        let v = got(&ctx, json!({"id": "plan"})).await;
+        assert_eq!(v["key"], "plan", "{v}");
+        assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
+        assert_eq!(v["id"], json!(id_at(&root, "docs/plan.md")), "{v}");
+        assert_eq!(
+            v["abs_path"],
+            json!(root.join("docs/plan.md").display().to_string()),
+            "{v}"
+        );
+
+        let nested = got(&ctx, json!({"id": "[[nested]]"})).await;
+        assert_eq!(nested["key"], "nested", "{nested}");
+        assert_eq!(nested["rel_path"], "docs/deep/nested.md", "{nested}");
+    }
+}
+
+/// E4c1-R4, Review Focus 1: a file name that gives no key shows `key: null`, and the path.
+// mutation: omit the `key` of a document that has none; show the path only for a keyed one.
+#[tokio::test]
+async fn get_derived_shows_a_null_key_and_a_rel_path_when_the_name_gives_no_key() {
+    let (_tmp, root) = opted_in(&[("docs/Bad_Name.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = got(&ctx, json!({"id": id_at(&root, "docs/Bad_Name.md")})).await;
+    assert!(v["key"].is_null(), "{v}");
+    assert!(v.as_object().unwrap().contains_key("key"), "{v}");
+    assert_eq!(v["rel_path"], "docs/Bad_Name.md", "{v}");
+}
+
 #[tokio::test]
 async fn a_working_tree_title_edit_is_shown_and_marked_uncommitted() {
     let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);

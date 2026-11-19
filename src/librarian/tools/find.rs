@@ -1280,8 +1280,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     "updated_at": updated_at,
                 });
                 if let Some(facts) = derived {
-                    if let Some(key) = facts.key {
-                        item["key"] = json!(key);
+                    // `key` (`null` when the file name gives none) and the `rel_path` relative to
+                    // the item's own checkout (E4c1-R4).
+                    if let Some(obj) = item.as_object_mut() {
+                        super::derived_read::DocNames::new(facts.rel_path, facts.key).put(obj);
                     }
                     if facts.uncommitted {
                         item["uncommitted"] = json!(true);

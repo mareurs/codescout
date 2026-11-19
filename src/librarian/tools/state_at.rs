@@ -1870,4 +1870,59 @@ mod derived_tests {
         );
         assert!(v.get("as_of_commit").is_none(), "{v}");
     }
+
+    // E4c1-R4: `state_at` (it already has `key`) and `graph` nodes get NO `rel_path`: a top-level
+    // path would move `doc.state_at` off the librarian guide route, and E4b2 pins the node shape.
+    // mutation: `put` DocNames into the state_at result or into a graph node.
+    #[tokio::test]
+    async fn state_at_and_graph_outputs_are_unchanged() {
+        let h = History::new();
+        let a = text("title: A\nstatus: active\n", &[]).replace("# Doc", "# Doc\n\nSee [[b]].");
+        let b = text("title: B\nstatus: active\n", &[]);
+        let c1 = h.commit(T0, &[("docs/a.md", &a), ("docs/b.md", &b)]);
+        let ctx = h.ctx();
+        let keys = |v: &Value| -> std::collections::BTreeSet<String> {
+            v.as_object().unwrap().keys().cloned().collect()
+        };
+
+        let v = stated(&ctx, json!({"id": "a", "commit": prefix(c1)})).await;
+        assert_eq!(
+            keys(&v),
+            [
+                "as_of",
+                "as_of_commit",
+                "freshness_at_as_of",
+                "freshness_changed",
+                "freshness_now",
+                "frontmatter",
+                "key",
+                "latest_event_at_as_of",
+                "status_at_as_of",
+                "supersession_chain",
+                "supersession_keys",
+            ]
+            .map(String::from)
+            .into(),
+            "{v}"
+        );
+        assert_eq!(v["key"], "a", "{v}");
+
+        let g = Artifact
+            .call(&ctx, json!({"action": "graph", "id": "a", "depth": 1}))
+            .await
+            .unwrap();
+        assert_eq!(
+            keys(&g),
+            ["edges", "nodes", "unresolved"].map(String::from).into(),
+            "{g}"
+        );
+        assert_eq!(
+            g["nodes"],
+            json!([
+                {"node_type": "artifact", "id": id_at(&h.root, "docs/a.md"), "key": "a"},
+                {"node_type": "artifact", "id": id_at(&h.root, "docs/b.md"), "key": "b"},
+            ]),
+            "{g}"
+        );
+    }
 }

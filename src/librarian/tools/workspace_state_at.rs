@@ -6,6 +6,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::derived_read::DocNames;
 use super::doc_ref::{old_ids, OldIds};
 use super::find_derived::{
     mark_old_catalog, mark_partial, member_opener, subdirectory_prefix, FanoutNotes,
@@ -481,10 +482,12 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
         };
         let mut item = Map::new();
         item.insert("id".into(), json!(plan.ids.id_for(&rel_path)));
-        item.insert(
-            "key".into(),
-            json!(key_of(&rel_path).ok().map(|k| k.as_str().to_owned())),
-        );
+        // The path of the CUTOFF's tree, and the key its name gives (`null` for none).
+        DocNames::new(
+            rel_path.clone(),
+            key_of(&rel_path).ok().map(|k| k.as_str().to_owned()),
+        )
+        .put(&mut item);
         item.insert("kind".into(), json!(meta.kind));
         item.insert("status_at_as_of".into(), state.status.clone());
         item.insert("freshness_at_as_of".into(), json!(state.freshness_at_as_of));
@@ -1319,6 +1322,53 @@ mod tests {
             "an entry's status is the item of its current log dated on the cutoff's date: {v}"
         );
         assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
+    }
+
+    // E4c1-R4: an item shows `key` and the `rel_path` the document has in the CUTOFF's tree, not
+    // today's: `deleted` is gone from HEAD, and `Bad_Name` gives no key (`null`, not absent).
+    // mutation: `put` skips `rel_path`; take the `key` from today's index; omit a `None` key.
+    #[tokio::test]
+    async fn workspace_state_at_items_carry_key_and_a_rel_path_of_the_cutoff_tree() {
+        let p = past();
+        fdt::commit_at(
+            &p.root,
+            &[("docs/Bad_Name.md", &doc("spec", "active"))],
+            T3 + 10,
+        );
+        let ctx = derived(&p);
+
+        let v = state(&ctx, json!({"timestamp": (T3 + 50) * 1000})).await;
+        for rel in ["docs/a.md", "docs/entries/e.md", "docs/Bad_Name.md"] {
+            assert_eq!(artifact(&v, &p.root, rel)["rel_path"], rel, "{v}");
+        }
+        assert_eq!(
+            artifact(&v, &p.root, "docs/entries/e.md")["key"],
+            "e",
+            "{v}"
+        );
+        let bad = artifact(&v, &p.root, "docs/Bad_Name.md");
+        assert_eq!(bad.get("key"), Some(&Value::Null), "{v}");
+
+        let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
+        let deleted = artifact(&v, &p.root, "docs/deleted.md");
+        assert_eq!(
+            (
+                &deleted["key"],
+                &deleted["rel_path"],
+                &deleted["present_now"]
+            ),
+            (&json!("deleted"), &json!("docs/deleted.md"), &json!(false)),
+            "the path of the cutoff tree: {v}"
+        );
+        for a in v["artifacts"].as_array().unwrap() {
+            assert!(
+                a["abs_path"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(a["rel_path"].as_str().unwrap()),
+                "{a}"
+            );
+        }
     }
 
     // E4b2-R6, R13: `include_archived` reads the status an item REPORTS, an entry's log status at the

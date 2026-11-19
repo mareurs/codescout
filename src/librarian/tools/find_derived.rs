@@ -37,6 +37,9 @@ use crate::librarian::filter::{self, FilterNode};
 pub(super) struct DerivedFacts {
     /// The document's key; `None` for a file whose name gives none.
     pub key: Option<String>,
+    /// The document's path relative to its own checkout's git root (E4c1-R4): at scope `umbrella`
+    /// the checkout of the item's `repo`, not the session's.
+    pub rel_path: String,
     /// The document is in the working-tree layer (E4a-R15).
     pub uncommitted: bool,
     /// Milliseconds of the newest `doc_history.committed_at` of the document, `None` without
@@ -562,6 +565,7 @@ fn document_json(document: &DocumentRow, id: &str, abs_path: &Path) -> Map<Strin
 fn page_item(root: &Path, document: DocumentRow, id: String, repo: Option<String>) -> PageItem {
     let derived = DerivedFacts {
         key: document.key,
+        rel_path: document.rel_path.clone(),
         uncommitted: document.uncommitted,
         updated_at_ms: document.updated_at_ms,
         repo,

@@ -88,6 +88,32 @@ pub(super) fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Res
     }
 }
 
+/// The names a derived read shows for one document beside its old id: its `key` (`None` when the
+/// file name gives none) and its `rel_path`, relative to the document's own git root with forward
+/// slashes (E4c1-R4). `get`, `find` and `workspace_state_at` put them in their items through
+/// [`DocNames::put`], so the two fields have one shape in every derived read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DocNames {
+    pub key: Option<String>,
+    pub rel_path: String,
+}
+
+impl DocNames {
+    pub(crate) fn new(rel_path: String, key: Option<String>) -> DocNames {
+        DocNames { key, rel_path }
+    }
+
+    pub(crate) fn from_row(row: &query::DocumentRow) -> DocNames {
+        DocNames::new(row.rel_path.clone(), row.key.clone())
+    }
+
+    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`.
+    pub(crate) fn put(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("key".into(), serde_json::json!(self.key));
+        obj.insert("rel_path".into(), serde_json::json!(self.rel_path));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
