@@ -154,7 +154,8 @@ fn line_list(headings: &[&HeadingInfo]) -> String {
 ///
 /// When several headings share the name, the ones at the topic's section level (the shallowest
 /// level >= 2; or the level the subject spells with `#` marks) win over deeper twins. Two at that
-/// level are an error naming both lines.
+/// level are an error naming both lines. A level-1 heading (the document title) is never a
+/// candidate, bare or spelled.
 fn locate(doc: &str, subject: &str) -> Result<Located> {
     let subject = subject.trim();
     if subject.contains(['\n', '\r']) {
@@ -171,13 +172,33 @@ fn locate(doc: &str, subject: &str) -> Result<Located> {
         ));
     }
     let headings = parse_all_headings(doc);
+    let spelled = heading_level(subject);
+    // The `# Title` is not a section: its range runs to the end of the document, so binding it
+    // would let a verb replace, drop or append to the whole topic. No spelling reaches it.
+    if spelled == Some(1) {
+        return Err(refuse(
+            format!("the `# ...` heading is the document title, not a section ({subject:?})"),
+            "the `# ...` heading is the document title, not a section; spell a section with `##` \
+             or deeper, or choose another name",
+        ));
+    }
     let named: Vec<&HeadingInfo> = headings
         .iter()
-        .filter(|h| normalize(&h.text) == wanted)
+        .filter(|h| h.level >= 2 && normalize(&h.text) == wanted)
         .collect();
+    if named.is_empty()
+        && headings
+            .iter()
+            .any(|h| h.level == 1 && normalize(&h.text) == wanted)
+    {
+        return Err(refuse(
+            format!("{subject:?} is the document title, not a section"),
+            "that is the document title, not a section; choose another name",
+        ));
+    }
     let topic = topic_level(&headings);
 
-    let candidates: Vec<&HeadingInfo> = match heading_level(subject) {
+    let candidates: Vec<&HeadingInfo> = match spelled {
         // Spelled with `#` marks: that level only.
         Some(level) => named.iter().copied().filter(|h| h.level == level).collect(),
         None => {
@@ -653,6 +674,7 @@ mod tests {
         assert!(append_to_section(doc, "A\n## Injected", "x").is_err());
         assert!(append_to_section(doc, "A", " \n ").is_err(), "empty text");
     }
+
     #[test]
     fn a_bare_subject_at_two_levels_is_refused_naming_every_line_and_a_spelled_one_resolves() {
         // `Parent` is a `##` on line 3 and a `###` on line 7.
@@ -696,14 +718,58 @@ mod tests {
             let err = result.unwrap_err();
             let message = err.to_string();
             assert!(
-                message.contains("only as a level-1 heading (line 1)"),
-                "names the line: {message}"
+                message.contains("document title, not a section; choose another name"),
+                "says it is the title and offers no spelling: {message}"
             );
             assert!(
-                message.contains("`# Catalog SQL & Migration Hazards`"),
-                "the hint shows how to spell the level: {message}"
+                !message.contains("`# "),
+                "the hint must not offer a `#` spelling that binds the title: {message}"
             );
         }
+    }
+
+    #[test]
+    fn a_subject_spelled_with_one_hash_is_refused_for_every_verb() {
+        let doc = "# Title\n\nintro\n\n## Real\n\nbody\n";
+        for subject in ["# Title", "# Real", "# Nothing"] {
+            for result in [
+                append_to_section(doc, subject, "x"),
+                replace_section(doc, subject, "x"),
+                edit_in_section(doc, subject, "intro", "x"),
+                drop_section(doc, subject),
+            ] {
+                let message = result.unwrap_err().to_string();
+                assert!(
+                    message.contains("is the document title, not a section")
+                        && message.contains("spell a section with `##` or deeper"),
+                    "subject {subject:?}: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_title_and_a_section_with_the_same_name_resolve_to_the_section() {
+        let doc = "# Notes\n\nintro\n\n## Notes\n\nsection body\n\n## Other\n\nx\n";
+        let change = append_to_section(doc, "Notes", "added").unwrap();
+        assert_eq!(
+            change.content,
+            "# Notes\n\nintro\n\n## Notes\n\nsection body\n\nadded\n\n## Other\n\nx\n"
+        );
+        let change = replace_section(doc, "Notes", "fresh").unwrap();
+        assert_eq!(
+            change.content,
+            "# Notes\n\nintro\n\n## Notes\n\nfresh\n\n## Other\n\nx\n"
+        );
+        let change = drop_section(doc, "Notes").unwrap();
+        assert_eq!(change.content, "# Notes\n\nintro\n\n## Other\n\nx\n");
+        // The title does not count as a second level: `## Notes` + `### Notes` still refuses.
+        let doc = "# Notes\n\n## Notes\n\na\n\n### Notes\n\nb\n";
+        let message = drop_section(doc, "Notes").unwrap_err().to_string();
+        assert!(
+            message.contains("found at 2 levels (lines 3, 7)"),
+            "{message}"
+        );
     }
 
     #[test]
