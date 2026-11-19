@@ -1527,11 +1527,7 @@ fn a_revisit_a_field_a_title_or_a_tags_update_adds_no_item() {
 
 #[test]
 fn a_status_the_grammar_cannot_carry_is_refused() {
-    let odd = parse_schema(
-        Lifecycle::Ledger,
-        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, \"a -> b\": open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
-    )
-    .unwrap();
+    let odd = odd_schema("open");
     let text = new_entry(
         &odd,
         DIR,
@@ -1646,12 +1642,21 @@ fn a_status_and_a_title_in_one_update_add_one_item() {
     assert_eq!(log_of(&upd(&doc("open"), &spec).unwrap()).len(), 2);
 }
 
+/// A schema holding a status word the log grammar cannot carry. `parse_schema` refuses such a
+/// word, so the word is inserted after parsing: this builds the state the defensive
+/// `StatusNotLoggable` branches of `write` guard against.
 fn odd_schema(initial: &str) -> CollectionSchema {
-    parse_schema(
+    let mut schema = parse_schema(
         Lifecycle::Ledger,
-        &fm(&format!("title: F\nentry_kinds: [friction]\nstatuses: {{open: open, \"a -> b\": open, done: terminal}}\ninitial_status: \"{initial}\"\nkey_style: dated\n")),
+        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
     )
-    .unwrap()
+    .unwrap();
+    schema.statuses.insert(
+        "a -> b".into(),
+        crate::librarian::lifecycle::schema::StatusClass::Open,
+    );
+    schema.initial_status = initial.into();
+    schema
 }
 
 #[test]

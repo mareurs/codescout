@@ -275,6 +275,15 @@ fn parse_statuses(
     let mut known = BTreeMap::new();
     for (word, class) in map {
         declared.push(word.clone());
+        if !super::log::carryable(word) {
+            errs.push(malformed(
+                KEY_STATUSES,
+                format!(
+                    "status word {word:?} cannot be a status: {}",
+                    super::log::CARRYABLE_RULE
+                ),
+            ));
+        }
         match class.as_str() {
             Some(c) => match StatusClass::parse(c) {
                 Some(sc) => {
@@ -667,6 +676,28 @@ mod tests {
             .unwrap_err()
             .contains(&SchemaError::InitialNotOpen("done".into())));
     }
+    #[test]
+    fn a_status_word_the_entry_log_cannot_carry_is_refused_with_the_rule() {
+        let base = "title: T\nentry_kinds: [k]\ninitial_status: open\n";
+        for word in ["a -> b", "a->b", "->", " x", "x ", "x\t", "a\nb", ""] {
+            let key = serde_json::to_string(word).unwrap();
+            let readme = format!("{base}statuses: {{open: open, done: terminal, {key}: open}}\n");
+            let errs = parse_schema(Lifecycle::Ledger, &fm(&readme)).unwrap_err();
+            let named = errs.iter().any(|e| {
+                matches!(e, SchemaError::Malformed { key: "statuses", detail }
+                    if detail.contains(super::super::log::CARRYABLE_RULE) && detail.contains(&format!("{word:?}")))
+            });
+            assert!(named, "{word:?}: {errs:?}");
+        }
+        // The same words are the ones the log grammar refuses: one predicate.
+        for word in ["a -> b", "a\nb", " x"] {
+            assert!(!super::super::log::carryable(word), "{word:?}");
+        }
+        // A normal word still parses.
+        let ok = format!("{base}statuses: {{open: open, in progress: open, done: terminal}}\n");
+        assert!(parse_schema(Lifecycle::Ledger, &fm(&ok)).is_ok());
+    }
+
     #[test]
     fn a_declared_field_named_like_a_reserved_name_is_refused() {
         let base = "title: T\nentry_kinds: [k]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n";

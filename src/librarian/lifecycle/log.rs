@@ -33,11 +33,20 @@ const ARROW: &str = " -> ";
 const CREATED: &str = " created";
 const CONFIRMED: &str = " confirmed";
 
-/// A status the grammar can carry: non-empty, no `->` anywhere, and no leading or trailing
-/// whitespace. With those three rules a line has exactly one reading: ` -> ` marks a change,
-/// and a status never holds the arrow, so no status can pose as an event word or a separator.
-fn carryable(status: &str) -> bool {
-    !status.is_empty() && !status.contains("->") && status == status.trim()
+/// The rule a status word obeys to be carried by the grammar, as a schema error names it.
+pub(super) const CARRYABLE_RULE: &str =
+    "a status word is not empty, has no `->`, no leading or trailing whitespace and no newline";
+
+/// A status the grammar can carry: non-empty, no `->` anywhere, no leading or trailing
+/// whitespace and no newline. With those rules a line has exactly one reading: ` -> ` marks a
+/// change, and a status never holds the arrow, so no status can pose as an event word or a
+/// separator, and a line never spans two lines. `parse_schema` refuses a declared status word
+/// that fails this, so an entry's status is always one the log can carry.
+pub(super) fn carryable(status: &str) -> bool {
+    !status.is_empty()
+        && !status.contains("->")
+        && !status.contains('\n')
+        && status == status.trim()
 }
 
 impl LogItem {
@@ -177,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_status_the_grammar_cannot_carry_does_not_render() {
-        for status in ["", "a -> b", "a->b", "->", " x", "x ", "x\t"] {
+        for status in ["", "a -> b", "a->b", "->", " x", "x ", "x\t", "x\ny"] {
             let s = || status.to_string();
             let bad = [
                 LogEvent::Created { status: s() },

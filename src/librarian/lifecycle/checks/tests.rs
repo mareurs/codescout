@@ -425,7 +425,7 @@ fn display_is_one_line_naming_the_subject() {
 #[test]
 fn display_escapes_control_characters_from_outside_text() {
     // A quoted YAML key and class with a real newline reach `UnknownClass` as-is.
-    let readme = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, \"a\\nb\": \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
+    let readme = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, ab: \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
     let f = run(vec![doc("docs/trackers/streams/s/readme.md", readme)]);
     assert_eq!(f.len(), 1, "{f:?}");
     let Finding::CollectionInvalid {
@@ -436,11 +436,11 @@ fn display_escapes_control_characters_from_outside_text() {
         panic!("{:?}", f[0]);
     };
     // The finding keeps the raw text (JSON is unaffected) ...
-    assert_eq!((word.as_str(), class.as_str()), ("a\nb", "c\nd"));
+    assert_eq!((word.as_str(), class.as_str()), ("ab", "c\nd"));
     // ... and the one-line rendering escapes it.
     let line = f[0].to_string();
     assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
-    assert!(line.contains("a\\nb") && line.contains("c\\nd"), "{line}");
+    assert!(line.contains("c\\nd"), "{line}");
 
     let path = Finding::OrphanEntry {
         rel_path: "docs/trackers/streams/x/a\nb\t\r\u{1b}.md".into(),
