@@ -514,8 +514,11 @@ impl crate::tools::Tool for LibrarianAdapter {
                 let inner = ctx.agent.inner.read().await;
                 inner.active_project().map(|p| p.root.clone())
             };
-        let mut lib_ctx = self.derive_ctx(active_root.as_deref(), ctx.progress.clone());
-        lib_ctx.tool_timeout_secs = call_tool_timeout_secs(ctx).await;
+        let lib_ctx = self.derive_ctx(
+            active_root.as_deref(),
+            ctx.progress.clone(),
+            call_tool_timeout_secs(ctx).await,
+        );
         // Best-effort, throttled (24h) catalog GC reconcile — piggybacks on the
         // first librarian call per session/interval rather than the literal
         // `workspace(activate)` call, since the shared catalog handle only
@@ -662,12 +665,14 @@ impl crate::tools::Tool for LibrarianAdapter {
 impl LibrarianAdapter {
     /// Build a fresh `LibToolContext` for a single tool call, using the
     /// host's currently-active project to derive `current_project`. The
-    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; the caller sets the
-    /// per-call `tool_timeout_secs` (`call`), which this carries over from the boot context.
+    /// catalog/workspace/rules/embedding stay shared with the boot-time ctx; `tool_timeout_secs` is
+    /// the call's own bound ([`call_tool_timeout_secs`] in `call`), a parameter so no caller can
+    /// leave the boot context's in place.
     fn derive_ctx(
         &self,
         active: Option<&std::path::Path>,
         progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
+        tool_timeout_secs: u64,
     ) -> LibToolContext {
         let current_project = active.and_then(|p| match std::fs::canonicalize(p) {
             Ok(abs_path) => {
@@ -724,7 +729,7 @@ impl LibrarianAdapter {
             // Carried over like `temp_guard`: a per-call context rebuilt without it would read
             // the old catalog on every MCP call while every test of the constructor passed.
             derived: self.ctx.derived,
-            tool_timeout_secs: self.ctx.tool_timeout_secs,
+            tool_timeout_secs,
         }
     }
 }
@@ -1231,6 +1236,7 @@ pub(crate) fn bridge_recoverable_error(e: anyhow::Error) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS;
     use crate::tools::Tool as _;
     use serde_json::json;
 
@@ -2612,7 +2618,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None);
+        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2643,7 +2649,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(tmp.path()), None);
+        let derived = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2686,11 +2692,18 @@ mod tests {
             };
             assert_eq!(adapter.ctx.derived, expected);
             assert_eq!(
-                adapter.derive_ctx(Some(tmp.path()), None).derived,
+                adapter
+                    .derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived,
                 expected,
                 "the per-call context carries the boot context's source"
             );
-            assert_eq!(adapter.derive_ctx(None, None).derived, expected);
+            assert_eq!(
+                adapter
+                    .derive_ctx(None, None, DEFAULT_TOOL_TIMEOUT_SECS)
+                    .derived,
+                expected
+            );
         }
     }
 
@@ -2733,7 +2746,7 @@ mod tests {
             ctx,
         };
 
-        let derived = adapter.derive_ctx(Some(&wt), None);
+        let derived = adapter.derive_ctx(Some(&wt), None, DEFAULT_TOOL_TIMEOUT_SECS);
         let cp = derived
             .current_project
             .as_deref()
@@ -2796,7 +2809,8 @@ mod tests {
             Arc::new(NullSink),
             rmcp::model::NumberOrString::Number(7),
         );
-        let derived = adapter.derive_ctx(Some(tmp.path()), Some(reporter));
+        let derived =
+            adapter.derive_ctx(Some(tmp.path()), Some(reporter), DEFAULT_TOOL_TIMEOUT_SECS);
         assert!(
             derived.progress.is_some(),
             "derive_ctx must carry the caller's progress reporter onto the librarian \
@@ -2808,7 +2822,7 @@ mod tests {
         // notification, which crashed Claude Code 2.x. `None` in must stay `None` out —
         // never synthesized from the request id.
         // docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md
-        let derived_none = adapter.derive_ctx(Some(tmp.path()), None);
+        let derived_none = adapter.derive_ctx(Some(tmp.path()), None, DEFAULT_TOOL_TIMEOUT_SECS);
         assert!(
             derived_none.progress.is_none(),
             "a caller that sent no progress token must yield no reporter"
@@ -2952,6 +2966,86 @@ mod tests {
         .unwrap();
         let ctx = core_ctx_for_guard(&root).await;
         assert_eq!(call_tool_timeout_secs(&ctx).await, 7);
+    }
+
+    /// E4b2-R10 through `call`: the fan-out of an umbrella `find` waits half of the project's
+    /// `tool_timeout_secs` (2 s here, so 1 s), not half of the default: a member whose open is held
+    /// is pending in well under the 20 s it is held, where the default's 30 s would wait it out.
+    // mutation: build the per-call context with the default timeout (or 60) instead of the project's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_calls_fanout_budget_follows_the_projects_tool_timeout() {
+        use crate::librarian::derived::reader::{open_fresh, Fresh};
+        use crate::librarian::tools::find_derived::find_derived_tests as fdt;
+        use crate::librarian::tools::find_derived::MEMBER_OPENER;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static RELEASED: AtomicBool = AtomicBool::new(false);
+        struct Release;
+        impl Drop for Release {
+            fn drop(&mut self) {
+                RELEASED.store(true, Ordering::SeqCst);
+            }
+        }
+        /// `open_fresh`, held for the member at a directory named `slow` until released (at most
+        /// 20 s, so a failing test still ends).
+        fn open_slow(root: &std::path::Path) -> anyhow::Result<Fresh> {
+            if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
+                let started = std::time::Instant::now();
+                while !RELEASED.load(Ordering::SeqCst)
+                    && started.elapsed() < std::time::Duration::from_secs(20)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            open_fresh(root)
+        }
+
+        let _release = Release;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fdt::base_of(&tmp);
+        let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
+        let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", fdt::PLAN)]);
+        std::fs::write(
+            alpha.join(".codescout/project.toml"),
+            "[project]\nname = \"alpha\"\ntool_timeout_secs = 2\n",
+        )
+        .unwrap();
+        open_fresh(&alpha).unwrap();
+        let adapter = LibrarianAdapter {
+            inner: lib_all_tools()
+                .into_iter()
+                .next()
+                .expect("at least one librarian tool registered"),
+            ctx: Arc::new(
+                crate::librarian::tools::TestToolContextBuilder::new(
+                    crate::librarian::catalog::Catalog::open_in_memory().unwrap(),
+                )
+                .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
+                    name: "u".into(),
+                    members: vec![alpha.clone(), slow.clone()],
+                }])
+                .with_derived_reads()
+                .build(),
+            ),
+        };
+        let ctx = core_ctx_for_guard(&alpha).await;
+        assert_eq!(call_tool_timeout_secs(&ctx).await, 2, "precondition");
+
+        let started = std::time::Instant::now();
+        let v = MEMBER_OPENER
+            .scope(
+                open_slow,
+                adapter.call(json!({"action": "find", "scope": "umbrella"}), &ctx),
+            )
+            .await
+            .unwrap();
+        let waited = started.elapsed();
+        assert_eq!(v["partial"], true, "{v}");
+        assert_eq!(v["hints"]["checkouts_pending"], json!(["slow"]), "{v}");
+        assert!(
+            waited < std::time::Duration::from_secs(10),
+            "the call waited {waited:?}, not half of the project's 2 s"
+        );
     }
 
     /// The text of a call's outcome, whichever way the adapter reports a refusal. The worktree

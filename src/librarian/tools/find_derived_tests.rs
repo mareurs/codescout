@@ -1582,8 +1582,11 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
     let _release = ReleaseSlow;
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
-    let slow = member(&base, "slow", "slow", &[("docs/s.md", PLAN)]);
+    let alpha = member(&base, "alpha", "alpha", &[]);
+    let slow = member(&base, "slow", "slow", &[]);
+    // Fixed times, `alpha`'s the later: the merged order is the times', not the wall clock's.
+    commit_at(&alpha, &[("docs/plan.md", PLAN)], LATE);
+    commit_at(&slow, &[("docs/s.md", PLAN)], LATE - 10);
     open_fresh(&alpha).unwrap();
     // 4 s: a budget of 2 s, ample for the current index of `alpha`.
     let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], &[], true, Some(4));
@@ -1748,8 +1751,11 @@ async fn find_hidden_archived_counts_over_every_answering_member() {
 async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
-    let alpha = member(&base, "alpha", "alpha", &[("docs/plan.md", PLAN)]);
-    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    let alpha = member(&base, "alpha", "alpha", &[]);
+    let beta = member(&base, "beta", "beta", &[]);
+    // Fixed times, `alpha`'s the later: the merged order is the times', not the wall clock's.
+    commit_at(&alpha, &[("docs/plan.md", PLAN)], LATE);
+    commit_at(&beta, &[("docs/b.md", PLAN)], LATE - 10);
     let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
 
     let v = found(&ctx, json!({"scope": "all"})).await;
@@ -2098,6 +2104,35 @@ async fn widen_to_umbrella_survives_a_sibling_repository_git_cannot_read() {
         .unwrap_or_else(|e| panic!("a project-scope call must survive the sibling: {e:#}"));
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["hints"]["widen_to_umbrella"]["members"], json!(4), "{v}");
+}
+
+/// E4b2-R9: an umbrella call whose member git cannot read is refused (switching that member, or
+/// the call, to another store would mix stores), and the refusal names the member by the name the
+/// hints use, never "this checkout" (the session's own checkout reads fine) and never a path.
+/// `workspace_state_at` refuses alike (its own test).
+// mutation: say "this checkout" for a member; name it by its path; answer without the member.
+#[tokio::test]
+async fn an_umbrella_find_refusal_for_a_member_git_cannot_read_names_that_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
+    let broken = member(&base, "broken", "broken", &[("docs/x.md", PLAN)]);
+    std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &broken], &[], true);
+
+    let e = find(&ctx, json!({"scope": "umbrella"})).await.unwrap_err();
+    assert!(
+        e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .is_some(),
+        "{e:#}"
+    );
+    let msg = format!("{e:#}");
+    assert!(
+        msg.starts_with("umbrella member `broken`: git cannot "),
+        "{msg}"
+    );
+    assert!(!msg.contains("this checkout"), "{msg}");
+    assert!(!msg.contains(&*base.to_string_lossy()), "{msg}");
 }
 
 /// E4b2-R11: a call on the old catalog keeps every widening hint as it was, counted from the old

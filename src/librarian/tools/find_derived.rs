@@ -506,7 +506,7 @@ fn by_recency(a: &DocumentRow, b: &DocumentRow) -> Ordering {
 #[cfg(test)]
 tokio::task_local! {
     /// The opener a test's fan-out uses instead of `open_fresh`, for the call it scopes.
-    pub(super) static MEMBER_OPENER: fn(&Path) -> anyhow::Result<Fresh>;
+    pub(crate) static MEMBER_OPENER: fn(&Path) -> anyhow::Result<Fresh>;
 }
 
 /// `"<dir>/"` for a project that is the subdirectory `<dir>` of its git root, `None` for a project

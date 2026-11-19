@@ -17,7 +17,7 @@ use super::state_at::{
 };
 use super::{DerivedSource, ToolContext};
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::at_commit::{self, Cutoff, CutoffSpec};
+use crate::librarian::derived::at_commit::{self, Cutoff, CutoffSpec, Located};
 use crate::librarian::derived::build::EntryDoc;
 use crate::librarian::derived::fanout::{fanout_budget, read_members};
 use crate::librarian::derived::query::{self, DocumentRow};
@@ -315,7 +315,7 @@ const ARCHIVED: [&str; 2] = ["archived", "superseded"];
 #[derive(Debug, Clone)]
 enum CheckoutCutoff {
     /// Resolved before the fan-out: the session's own checkout at a wider scope.
-    Resolved(Cutoff),
+    Resolved(Located),
     /// A hash prefix, as the caller gave it.
     Commit(String),
     /// The newest first-parent commit of `HEAD` at or before this time (milliseconds).
@@ -331,15 +331,16 @@ impl CheckoutCutoff {
         }
     }
 
-    /// The commit of `repo` this cutoff names; a refusal of [`at_commit::resolve_cutoff`] as it is.
-    fn resolve(&self, repo: &git2::Repository) -> Result<Cutoff> {
+    /// The commit of `repo` this cutoff names; a refusal of [`at_commit::resolve_located`] as it
+    /// is.
+    fn resolve(&self, repo: &git2::Repository) -> Result<Located> {
         match self {
-            CheckoutCutoff::Resolved(cutoff) => Ok(*cutoff),
+            CheckoutCutoff::Resolved(located) => Ok(*located),
             CheckoutCutoff::Commit(prefix) => {
-                at_commit::resolve_cutoff(repo, CutoffSpec::Commit(prefix))
+                at_commit::resolve_located(repo, CutoffSpec::Commit(prefix))
             }
             CheckoutCutoff::TimestampMs(ms) => {
-                at_commit::resolve_cutoff(repo, CutoffSpec::TimestampMs(*ms))
+                at_commit::resolve_located(repo, CutoffSpec::TimestampMs(*ms))
             }
         }
     }
@@ -350,6 +351,8 @@ impl CheckoutCutoff {
 struct Filters {
     /// The kinds kept; empty keeps every kind (as the old path's filter reads `kinds: []`).
     kinds: Vec<String>,
+    /// `false` hides an item whose reported status at the cutoff (an entry's log status, else the
+    /// frontmatter's) is one of [`ARCHIVED`].
     include_archived: bool,
     /// The values of `freshness_at_as_of` kept; `None` keeps every value.
     freshness: Option<Vec<String>>,
@@ -390,18 +393,20 @@ struct CheckoutRead {
 
 /// Read the checkout of `plan` at its cutoff (E4b2-R6 to R8, R13): the documents of the cutoff
 /// commit's tree under its prefixes, each parsed once ([`at_commit::documents_at`]), kept when the
-/// metadata of that blob passes `kinds` and `include_archived`, its state at the cutoff from its
-/// text ([`state_from_parsed`]; an entry's log read by [`at_commit::entry_log_at`], for an entry
-/// document only), kept when `freshness_at_as_of` passes `freshness_filter`. The history and the
-/// current documents are read from `fresh` once each, not per document.
+/// metadata of that blob passes `kinds`, its state at the cutoff from its text
+/// ([`state_from_parsed`]; an entry's log read by [`at_commit::entry_log_at`], for an entry
+/// document only), kept when the status it reports there passes `include_archived` and
+/// `freshness_at_as_of` passes `freshness_filter`. The history and the current documents are read
+/// from `fresh` once each, not per document.
 ///
-/// `freshness_now` comes from the current index (`state_at`'s rule, as `get` reads it) for the
-/// first [`MAX_ROWS`] by `rel_path` only, the most of this checkout any page can show: a document
+/// `freshness_now` comes from the current index ([`state_at::freshness_now`]) for the first
+/// [`MAX_ROWS`] by `rel_path` only, the most of this checkout any page can show: a document
 /// the current index does not hold (deleted since the cutoff) is `unknown` and `present_now:
 /// false`, never a fact read from an absent row.
 fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Result<CheckoutRead> {
     let repo = at_commit::open_checkout(&fresh.root)?;
-    let cutoff = plan.cutoff.resolve(&repo)?;
+    let located = plan.cutoff.resolve(&repo)?;
+    let cutoff = located.cutoff;
     let rules = at_commit::rules_at(&repo, &cutoff)?;
     let mut documents = Vec::new();
     for prefix in &plan.prefixes {
@@ -415,7 +420,7 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
     let cutoff_pos = if bounded {
         None
     } else {
-        at_commit::cutoff_position(&repo, &cutoff)?
+        located.position(&repo)?
     };
     let histories = query::histories(&fresh.conn)?;
     let current: HashMap<String, DocumentRow> = query::documents(&fresh.conn)?
@@ -429,9 +434,6 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
     for (rel_path, parsed) in documents {
         let meta = &parsed.metadata;
         if !filters.kinds.is_empty() && !filters.kinds.contains(&meta.kind) {
-            continue;
-        }
-        if !filters.include_archived && ARCHIVED.contains(&meta.status.as_str()) {
             continue;
         }
         let entry_log = match parsed.entry_doc {
@@ -454,6 +456,15 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
             &|form| keys.resolve(form),
         );
         let state = &derived.state;
+        // The status the item reports: an entry's log status at the cutoff, else the frontmatter.
+        if !filters.include_archived
+            && state
+                .status
+                .as_str()
+                .is_some_and(|status| ARCHIVED.contains(&status))
+        {
+            continue;
+        }
         if let Some(kept) = &filters.freshness {
             let at_as_of = freshness_to_str(state.freshness_at_as_of);
             if !kept.iter().any(|f| f == at_as_of) {
@@ -625,7 +636,7 @@ async fn derived_members_state(
             .map_err(refuse_unless_recoverable)?
     };
     let others = match asked {
-        CheckoutCutoff::Commit(_) => CheckoutCutoff::TimestampMs(anchor.time_ms),
+        CheckoutCutoff::Commit(_) => CheckoutCutoff::TimestampMs(anchor.cutoff.time_ms),
         other => other,
     };
 
@@ -707,8 +718,8 @@ async fn derived_members_state(
         .collect();
 
     let mut response = json!({
-        "as_of": anchor.time_ms,
-        "as_of_commit": anchor.commit.to_string(),
+        "as_of": anchor.cutoff.time_ms,
+        "as_of_commit": anchor.cutoff.commit.to_string(),
         "scope": applied_scope(ctx, scope)?,
         "artifacts": artifacts,
         "cutoffs": cutoffs,
@@ -1310,6 +1321,73 @@ mod tests {
         assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
     }
 
+    // E4b2-R6, R13: `include_archived` reads the status an item REPORTS, an entry's log status at the
+    // cutoff before its frontmatter.
+    // mutation: filter on the frontmatter status of the cutoff blob; filter on HEAD's status; read the
+    // log of a document that is no entry.
+    #[tokio::test]
+    async fn include_archived_hides_by_the_reported_status_an_entrys_log_status_at_the_cutoff() {
+        let tmp = TempDir::new().unwrap();
+        let root = fdt::member(&fdt::base_of(&tmp), "alpha", "alpha", &[]);
+        fdt::commit_at(
+            &root,
+            &[
+                ("docs/plain.md", &doc("spec", "active")),
+                ("docs/plain-archived.md", &doc("spec", "archived")),
+                // Open in the frontmatter; the log archives it on the cutoff's date.
+                (
+                    "docs/entries/hidden.md",
+                    &entry(
+                        "open",
+                        "2030-03-16",
+                        "log:\n- 2030-03-16 open created alice\n- 2030-03-17 open -> archived bob\n",
+                    ),
+                ),
+                // Archived in the frontmatter; the log archives it only after the cutoff's date.
+                (
+                    "docs/entries/listed.md",
+                    &entry(
+                        "archived",
+                        "2030-03-18",
+                        "log:\n- 2030-03-16 open created alice\n- 2030-03-18 open -> archived bob\n",
+                    ),
+                ),
+            ],
+            T2,
+        );
+        let ctx = derived_ctx(plain(&root), &[]);
+        let at = (T2 + 50) * 1000;
+
+        let v = state(&ctx, json!({"timestamp": at})).await;
+        assert_eq!(
+            listed(&v, &root),
+            strings(&["docs/entries/listed.md", "docs/plain.md"]),
+            "{v}"
+        );
+        assert_eq!(
+            artifact(&v, &root, "docs/entries/listed.md")["status_at_as_of"],
+            "open",
+            "{v}"
+        );
+
+        let v = state(&ctx, json!({"timestamp": at, "include_archived": true})).await;
+        assert_eq!(
+            listed(&v, &root),
+            strings(&[
+                "docs/entries/hidden.md",
+                "docs/entries/listed.md",
+                "docs/plain-archived.md",
+                "docs/plain.md",
+            ]),
+            "{v}"
+        );
+        assert_eq!(
+            artifact(&v, &root, "docs/entries/hidden.md")["status_at_as_of"],
+            "archived",
+            "{v}"
+        );
+    }
+
     // mutation: drop a document deleted since the cutoff; include one added since; read the
     // `freshness_now` of a deleted document as a fact; mark a present document absent.
     #[tokio::test]
@@ -1784,6 +1862,35 @@ mod tests {
         assert_eq!(v["hints"]["not_opted_in"], json!(["beta"]), "{v}");
         assert!(v["hints"].get("not_opted_in_hint").is_none(), "{v}");
         assert!(v.get("partial").is_none(), "{v}");
+    }
+
+    // mutation: say "this checkout" for a member; name it by its path.
+    #[tokio::test]
+    async fn scope_umbrella_refusal_for_a_member_git_cannot_read_names_that_member() {
+        let tmp = TempDir::new().unwrap();
+        let base = fdt::base_of(&tmp);
+        let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
+        let broken = fdt::member(&base, "broken", "broken", &[("docs/x.md", fdt::PLAN)]);
+        std::fs::write(broken.join(".git/HEAD"), "not a reference\n").unwrap();
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &broken], &[], true);
+
+        let e = call(
+            &ctx,
+            json!({"scope": "umbrella", "timestamp": fdt::LATE * 1000}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            e.downcast_ref::<LibrarianRecoverableError>().is_some(),
+            "{e:#}"
+        );
+        let msg = format!("{e:#}");
+        assert!(
+            msg.starts_with("umbrella member `broken`: git cannot "),
+            "{msg}"
+        );
+        assert!(!msg.contains("this checkout"), "{msg}");
+        assert!(!msg.contains(&*base.to_string_lossy()), "{msg}");
     }
 
     // mutation: read the derived index from a context that does not read it.

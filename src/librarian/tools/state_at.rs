@@ -302,7 +302,8 @@ fn derived_state_at(
     spec: CutoffSpec<'_>,
 ) -> Result<Value> {
     let repo = at_commit::open_checkout(&fresh.root)?;
-    let cutoff = at_commit::resolve_cutoff(&repo, spec)?;
+    let located = at_commit::resolve_located(&repo, spec)?;
+    let cutoff = located.cutoff;
     let rel_path = target.rel_path.as_str();
     let short = &cutoff.commit.to_string()[..7];
     let row = query::document_at(&fresh.conn, rel_path)?
@@ -352,7 +353,7 @@ fn derived_state_at(
     let cutoff_pos = if bounded {
         None
     } else {
-        at_commit::cutoff_position(&repo, &cutoff)?
+        located.position(&repo)?
     };
     let history = history_at(&rows, bounded, cutoff_pos, &cutoff);
 
@@ -461,9 +462,11 @@ fn committed_at_head(
     ))
 }
 
-/// The document's freshness now, as `get` computes it on the derived path (E4b2-R5): the file's
-/// mtime and the current index's event sections, and `Superseded` when its status now is
-/// `superseded`.
+/// The document's freshness now on the derived path (E4b2-R5): `Superseded` when its status now is
+/// `superseded`, else `freshness::compute` over the current index's event sections (the latest,
+/// the latest `reviewed`) and the file's mtime on disk, with no commit distance. `get` also passes
+/// `commits_behind_head` (its provenance's distance from `HEAD`), so `get` can say `stale` where
+/// this says `fresh`.
 pub(crate) fn freshness_now(
     fresh: &Fresh,
     rel_path: &str,

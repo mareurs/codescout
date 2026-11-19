@@ -1056,12 +1056,15 @@ mod tests {
         expect_incremental(label, &refresh);
     }
     /// The timings of the readers of E4b-2 on a real repository, against the limits of E4b2-R14
-    /// (E4b-2 Task 12): `event_list`, `graph` at depth 3, `state_at` by commit and by timestamp,
+    /// (E4b-2 Task 12): `event_list`, `graph` at depth 3, `state_at` by commit and by timestamp
+    /// (at `HEAD`, `HEAD~2000` and a first-parent commit near the root; by commit also at the
+    /// commit of a merged side branch, which no first-parent walk meets),
     /// `workspace_state_at` at project scope and over an umbrella of three clones, `find` at scope
     /// `repo` and over that umbrella, each through the tool's real entry point on a current index
     /// (the first call printed apart, then `RUNS` timed calls as min / median / max); and the number
     /// of cold clones (no index yet) whose first open fits in the fan-out budget (half the default
-    /// tool timeout) before `find` at scope `umbrella` turns partial (printed, no limit). By hand, in
+    /// tool timeout) before `find` at scope `umbrella` turns partial (printed, no limit). A case
+    /// over its limit fails the test, after every case is printed. By hand, in
     /// a release build: `CODESCOUT_MEASURE_REPO=<scratch clone> TMPDIR=/dev/shm cargo test --release
     /// --lib measure_reader_timings -- --ignored --nocapture`.
     ///
@@ -1069,7 +1072,8 @@ mod tests {
     /// `/.codescout/derived.db*`. The test commits a fixture into it (under `docs/measure-e4b2/` a
     /// document with 50 event sections, one with a chain of intents and verdicts and a citation
     /// tree of depth 3 of 156 documents, and `MEASURE_ENTRIES` entry documents with a `log` under
-    /// `docs/trackers/ledgers/measure-entries/`),
+    /// `docs/trackers/ledgers/measure-entries/`), then merges a side branch that adds one document
+    /// (`--no-ff`, on a branch `measure-side`),
     /// clones it beside itself (`<clone>-u1`, `<clone>-u2`, `<clone>-cold-<round>-<i>`, which the
     /// caller removes with the clone), writes `<clone>-workspace.toml` for the umbrella of three, and
     /// refuses a path that holds this crate. `CODESCOUT_MEASURE_COLD_MAX` caps the cold clones of one
@@ -1102,6 +1106,10 @@ mod tests {
         const EVENTS: &str = "docs/measure-e4b2/measure-events-50.md";
         const VERDICTS: &str = "docs/measure-e4b2/measure-verdicts.md";
         const OLD_DOC: &str = "docs/ROADMAP.md";
+        /// The document of the merged side branch the fixture adds.
+        const SIDE_DOC: &str = "docs/measure-e4b2/measure-side.md";
+        /// The first-parent commits from the root searched for the near-root cutoff.
+        const NEAR_ROOT: usize = 50;
         const GRAPH_ROOT: &str = "measure-graph";
 
         let Some(path) = std::env::var_os("CODESCOUT_MEASURE_REPO") else {
@@ -1269,6 +1277,34 @@ mod tests {
             tree.extend(children.into_iter().map(|c| (c, depth + 1)));
         }
         commit_all(&root, "measure fixture");
+        // A merged side branch: one commit off the first-parent line, its document merged.
+        let branch = git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .trim()
+            .to_owned();
+        git(&root, &["checkout", "-q", "-b", "measure-side"]);
+        write_at(
+            &root,
+            SIDE_DOC,
+            "---\nkind: spec\nstatus: active\ntitle: Measure side\n---\n# Measure side\n\n\
+             A document of a merged side branch.\n",
+        );
+        commit_all(&root, "measure side branch");
+        git(&root, &["checkout", "-q", &branch]);
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "merge",
+                "-q",
+                "--no-ff",
+                "-m",
+                "merge the measure side branch",
+                "measure-side",
+            ],
+        );
         println!("repository: {}", root.display());
 
         // The clone's index, built and then current; the shape of what it holds.
@@ -1369,6 +1405,36 @@ mod tests {
             "cutoffs: HEAD {} ({head_ms} ms), {OLD} {} ({old_ms} ms); graph start {hub}",
             &head[..12],
             &old[..12]
+        );
+        // Near the root: the oldest first-parent commit of the first `NEAR_ROOT` that holds
+        // `OLD_DOC`, so a first-parent walk from HEAD goes almost to the root. Off the line: the
+        // side branch's commit, the merge's second parent, which a first-parent walk never meets.
+        let first_parent = git(&root, &["rev-list", "--first-parent", "--reverse", "HEAD"]);
+        let line: Vec<&str> = first_parent.lines().collect();
+        let near_root = line
+            .iter()
+            .take(NEAR_ROOT)
+            .find(|c| {
+                !git(&root, &["ls-tree", "--name-only", c, "--", OLD_DOC])
+                    .trim()
+                    .is_empty()
+            })
+            .map(|c| (*c).to_owned())
+            .unwrap_or_else(|| {
+                panic!("no first-parent commit of the first {NEAR_ROOT} holds {OLD_DOC}")
+            });
+        let near_root_ms = time_ms(&near_root);
+        let side = rev("HEAD^2");
+        assert!(
+            !line.contains(&side.as_str()),
+            "the side commit is on the first-parent line"
+        );
+        println!(
+            "cutoffs: near the root {} ({} first-parent steps from HEAD, {near_root_ms} ms), side \
+             branch {}",
+            &near_root[..12],
+            line.len() - 1 - line.iter().position(|c| *c == near_root).unwrap(),
+            &side[..12]
         );
 
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1482,7 +1548,12 @@ mod tests {
                 format!("status {}", v["status_at_as_of"])
             }
         };
-        for (label, rel, commit) in [("HEAD", EVENTS, &head), (OLD, OLD_DOC, &old)] {
+        for (label, rel, commit) in [
+            ("HEAD", EVENTS, &head),
+            (OLD, OLD_DOC, &old),
+            ("a first-parent commit near the root", OLD_DOC, &near_root),
+            ("a merged side branch's commit", SIDE_DOC, &side),
+        ] {
             measure(
                 &format!("state_at by commit, {rel} at {label}"),
                 ms(150),
@@ -1495,6 +1566,12 @@ mod tests {
         for (label, rel, commit, at_ms) in [
             ("HEAD", EVENTS, &head, head_ms),
             (OLD, OLD_DOC, &old, old_ms),
+            (
+                "a first-parent commit near the root",
+                OLD_DOC,
+                &near_root,
+                near_root_ms,
+            ),
         ] {
             measure(
                 &format!("state_at by timestamp, {rel} at {label}"),
@@ -1519,6 +1596,8 @@ mod tests {
             ("commit HEAD", json!({"commit": &head[..12]})),
             ("timestamp HEAD", json!({"timestamp": head_ms})),
             (OLD, json!({"commit": &old[..12]})),
+            ("commit near the root", json!({"commit": &near_root[..12]})),
+            ("commit of the side branch", json!({"commit": &side[..12]})),
         ] {
             measure(
                 &format!("workspace_state_at project scope, {label}"),
@@ -1596,7 +1675,18 @@ mod tests {
         let mut cold_round = |n: usize| -> usize {
             round += 1;
             let clones: Vec<PathBuf> = (0..n)
-                .map(|i| clone_of(&sibling(&format!("-cold-{round}-{i}"))))
+                .map(|i| {
+                    let clone = clone_of(&sibling(&format!("-cold-{round}-{i}")));
+                    // A name of its own, so a pending or failed clone is told from the current
+                    // one (whose name every clone would otherwise share).
+                    write_at(
+                        &clone,
+                        ".codescout/repo.toml",
+                        &format!("name = \"cold-{round}-{i}\"\n"),
+                    );
+                    commit_all(&clone, "name the cold clone");
+                    clone
+                })
                 .collect();
             let mut cold_members = vec![root.clone()];
             cold_members.extend(clones.iter().cloned());
@@ -1606,12 +1696,29 @@ mod tests {
             }]);
             let args = json!({"scope": "umbrella"});
             let (elapsed, v) = call(&ctx, "find", &args);
+            assert!(v["hints"].get("scope_store").is_none(), "old catalog: {v}");
             let names = |v: &Value, key: &str| v["hints"][key].as_array().map_or(0, Vec::len);
+            let named: Vec<String> = ["checkouts_pending", "checkouts_failed"]
+                .iter()
+                .flat_map(|key| v["hints"][key].as_array().cloned().unwrap_or_default())
+                .map(|item| {
+                    item.as_str()
+                        .or_else(|| item["repo"].as_str())
+                        .unwrap_or_else(|| panic!("a member named by no repo: {v}"))
+                        .to_owned()
+                })
+                .collect();
+            assert!(
+                named.iter().all(|name| name.starts_with("cold-")),
+                "the current clone did not answer: {v}"
+            );
             let (pending, failed) = (
                 names(&v, "checkouts_pending"),
                 names(&v, "checkouts_failed"),
             );
-            let answered = n - pending - failed;
+            let answered = n
+                .checked_sub(named.len())
+                .unwrap_or_else(|| panic!("more cold clones named than opened: {v}"));
             println!(
                 "cold round {round}: {n} clones (+ the current clone), one find at scope umbrella: \
                  {answered} answered, {pending} pending, {failed} failed, in {elapsed:?} (budget \
@@ -1677,5 +1784,10 @@ mod tests {
         }
         println!("limits missed: {:?}", misses.borrow());
         rt.shutdown_background();
+        assert!(
+            misses.borrow().is_empty(),
+            "limits missed: {:?}",
+            misses.borrow()
+        );
     }
 }

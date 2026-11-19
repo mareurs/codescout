@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::librarian::current_project::{lookup_git_root, CurrentProject};
 use crate::librarian::derived::fanout::{checkout_name, dir_name};
-use crate::librarian::derived::guard::opted_in;
+use crate::librarian::derived::guard::{member_opted_in, opted_in};
 use crate::librarian::filter::FilterNode;
 use crate::librarian::workspace::{Umbrella, WorkspaceConfig};
 use std::path::{Path, PathBuf};
@@ -335,7 +335,8 @@ pub(crate) struct Members {
 /// checkout with the union of their prefixes. The umbrella refusals are [`apply_scope`]'s.
 ///
 /// The caller has already checked that its context reads derived ([`derived_members`] does).
-/// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal.
+/// Each checkout's opt-in is read from git ([`opted_in`]); a git failure there is its refusal, which
+/// at an umbrella scope names the member by [`checkout_name`] ([`member_opted_in`]).
 pub(crate) fn members_of(
     ws: &WorkspaceConfig,
     current: Option<&CurrentProject>,
@@ -390,6 +391,16 @@ pub(crate) fn members_of(
             }
         }
     }
+    // At an umbrella scope a refusal names the member (E4b2-R9): the session's own checkout may
+    // read fine.
+    let umbrella = matches!(scope, Scope::Umbrella | Scope::All);
+    let read_opt_in = |git_root: &Path| {
+        if umbrella {
+            member_opted_in(git_root, || checkout_name(git_root))
+        } else {
+            opted_in(git_root)
+        }
+    };
     let mut members = Members {
         checkouts: Vec::new(),
         not_opted_in: Vec::new(),
@@ -397,7 +408,7 @@ pub(crate) fn members_of(
     };
     for f in found {
         let name = match f {
-            Found::Checkout(git_root, prefixes) if opted_in(&git_root)? => {
+            Found::Checkout(git_root, prefixes) if read_opt_in(&git_root)? => {
                 members.checkouts.push(Member {
                     git_root,
                     prefixes: covering(prefixes),

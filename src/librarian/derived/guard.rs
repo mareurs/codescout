@@ -28,13 +28,29 @@ pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
 /// git2's message (in a linked worktree the repository opens through the main checkout's `.git`,
 /// so the message can name a path outside the git root).
 pub(crate) fn opted_in(git_root: &Path) -> Result<bool> {
+    opted_in_as(git_root, String::new, "this checkout")
+}
+
+/// [`opted_in`] for a member of an umbrella: a refusal starts `umbrella member `<name>`: ` (`name`
+/// is called for a refusal only) and says "its checkout", where the session's own reads "this
+/// checkout".
+pub(crate) fn member_opted_in(git_root: &Path, name: impl Fn() -> String) -> Result<bool> {
+    opted_in_as(
+        git_root,
+        || format!("umbrella member `{}`: ", name()),
+        "its checkout",
+    )
+}
+
+fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Result<bool> {
     use crate::librarian::tools::LibrarianRecoverableError;
 
     let refusal = |what: &str, e: &git2::Error| {
         LibrarianRecoverableError::new(format!(
-            "git cannot {what} of this checkout (git2 error class {:?}, code {:?}), so it is not \
+            "{}git cannot {what} of {whose} (git2 error class {:?}, code {:?}), so it is not \
              known whether its documents are read from the derived index; repair the repository, \
              then retry",
+            lead(),
             e.class(),
             e.code()
         ))

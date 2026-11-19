@@ -45,10 +45,40 @@ pub enum AtCommit {
 /// characters that names one commit reachable from `HEAD`, or the newest first-parent commit of
 /// `HEAD` at or before a time. Every refusal is a recoverable one that names no path.
 pub fn resolve_cutoff(repo: &git2::Repository, spec: CutoffSpec<'_>) -> anyhow::Result<Cutoff> {
+    resolve_located(repo, spec).map(|located| located.cutoff)
+}
+
+/// [`resolve_cutoff`], with the first-parent position of the cutoff when the resolution walked
+/// the line to it (a time), so [`Located::position`] does not walk it again.
+pub fn resolve_located(repo: &git2::Repository, spec: CutoffSpec<'_>) -> anyhow::Result<Located> {
     let head = head_commit(repo)?;
     match spec {
-        CutoffSpec::Commit(prefix) => cutoff_by_prefix(repo, &head, prefix),
+        CutoffSpec::Commit(prefix) => Ok(Located {
+            cutoff: cutoff_by_prefix(repo, &head, prefix)?,
+            walked_pos: None,
+        }),
         CutoffSpec::TimestampMs(ms) => cutoff_by_time(head, ms),
+    }
+}
+
+/// A resolved cutoff, and its first-parent position from `HEAD` when the resolution already
+/// walked the line to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Located {
+    pub cutoff: Cutoff,
+    /// The position the time walk found the cutoff at; `None` for a hash prefix, which walks
+    /// no line.
+    walked_pos: Option<i64>,
+}
+
+impl Located {
+    /// The cutoff's [`cutoff_position`], walking the first-parent line only when the resolution
+    /// did not.
+    pub fn position(&self, repo: &git2::Repository) -> anyhow::Result<Option<i64>> {
+        match self.walked_pos {
+            Some(pos) => Ok(Some(pos)),
+            None => cutoff_position(repo, &self.cutoff),
+        }
     }
 }
 
@@ -126,23 +156,37 @@ fn cutoff_by_prefix(
         .filter_map(|b| (b as char).to_digit(16).map(|d| d as u8))
         .collect();
     // `revparse_single` names no candidate of an ambiguous prefix and takes ref names: the object
-    // database is enumerated instead. Objects that are no commit do not count.
+    // database answers instead. A prefix that starts one object takes one lookup; one that starts
+    // several lists the objects, to keep the commits and name two of them. Objects that are no
+    // commit do not count.
     let odb = repo
         .odb()
         .map_err(|e| git_refusal("open the object database", &e))?;
-    let mut found: Vec<git2::Oid> = Vec::new();
-    odb.foreach(|oid| {
-        if oid_starts_with(oid, &nibbles)
-            && matches!(odb.read_header(*oid), Ok((_, git2::ObjectType::Commit)))
-        {
-            found.push(*oid);
+    let short =
+        git2::Oid::from_str(&prefix).map_err(|e| git_refusal("read the hash prefix", &e))?;
+    let is_commit =
+        |oid: &git2::Oid| matches!(odb.read_header(*oid), Ok((_, git2::ObjectType::Commit)));
+    let found: Vec<git2::Oid> = match odb.exists_prefix(short, prefix.len()) {
+        Ok(oid) => [oid].into_iter().filter(is_commit).collect(),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Vec::new(),
+        Err(e) if e.code() == git2::ErrorCode::Ambiguous => {
+            #[cfg(test)]
+            tests::PREFIX_SCANS.with(|n| n.set(n.get() + 1));
+            let mut found: Vec<git2::Oid> = Vec::new();
+            odb.foreach(|oid| {
+                if oid_starts_with(oid, &nibbles) && is_commit(oid) {
+                    found.push(*oid);
+                }
+                true
+            })
+            .map_err(|e| git_refusal("list the commits", &e))?;
+            // A commit held loose and packed (or by an alternate) is listed once per place.
+            found.sort();
+            found.dedup();
+            found
         }
-        true
-    })
-    .map_err(|e| git_refusal("list the commits", &e))?;
-    // A commit held loose and packed (or by an alternate) is listed once per place.
-    found.sort();
-    found.dedup();
+        Err(e) => return Err(git_refusal("look up the hash prefix", &e)),
+    };
     match found.as_slice() {
         [] => Err(LibrarianRecoverableError::new(format!(
             "no commit starts with {prefix}; pass the hash prefix of a commit in the history of \
@@ -171,12 +215,15 @@ fn cutoff_by_prefix(
     }
 }
 
-fn cutoff_by_time(head: git2::Commit, ms: i64) -> anyhow::Result<Cutoff> {
-    let found = first_parent_find(head, |commit, _| {
+fn cutoff_by_time(head: git2::Commit, ms: i64) -> anyhow::Result<Located> {
+    let found = first_parent_find(head, |commit, pos| {
         let time_ms = commit.time().seconds() * 1000;
-        (time_ms <= ms).then_some(Cutoff {
-            commit: commit.id(),
-            time_ms,
+        (time_ms <= ms).then_some(Located {
+            cutoff: Cutoff {
+                commit: commit.id(),
+                time_ms,
+            },
+            walked_pos: Some(pos),
         })
     })?;
     found.map_err(|oldest_ms| {
@@ -410,6 +457,14 @@ mod tests {
 
     /// The author time of `testkit::fixed_sig`: the first commit of a fixture.
     const T0: i64 = 1_700_000_000;
+    thread_local! {
+        /// How many times `cutoff_by_prefix` listed the object database on this thread.
+        pub(super) static PREFIX_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn prefix_scans() -> usize {
+        PREFIX_SCANS.with(std::cell::Cell::get)
+    }
 
     fn sig_at(seconds: i64) -> git2::Signature<'static> {
         git2::Signature::new("Test", "test@example.invalid", &git2::Time::new(seconds, 0)).unwrap()
@@ -510,6 +565,30 @@ mod tests {
             assert!(!msg.contains(&id.to_string()[..8]), "short ids only: {msg}");
         }
         assert!(!msg.contains(dir.path().to_str().unwrap()), "{msg}");
+    }
+    // mutation: list the object database for every prefix (the lookup of one object skipped), or
+    // count an object that is no commit; or never list it (the ambiguity test above).
+    #[test]
+    fn a_prefix_that_starts_one_object_resolves_without_listing_the_objects() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, [c1, c2, c3]) = straight_history(dir.path());
+        let before = prefix_scans();
+        for (oid, len) in [(c1, 12), (c2, 40), (c3, 9)] {
+            let cutoff =
+                resolve_cutoff(&repo, CutoffSpec::Commit(&oid.to_string()[..len])).unwrap();
+            assert_eq!(cutoff.commit, oid);
+        }
+        assert_eq!(prefix_scans(), before, "a unique prefix lists no object");
+
+        // A prefix that starts one blob and no commit: no commit starts with it.
+        let blob = repo.blob(b"# a blob no commit holds\n").unwrap();
+        let prefix = &blob.to_string()[..12];
+        let msg = refusal(resolve_cutoff(&repo, CutoffSpec::Commit(prefix)).unwrap_err());
+        assert!(
+            msg.contains(&format!("no commit starts with {prefix}")),
+            "{msg}"
+        );
+        assert_eq!(prefix_scans(), before);
     }
 
     // mutation: accept fewer than four characters, a ref name, a tag, `HEAD~2`, or a non-hex
@@ -1298,6 +1377,20 @@ mod tests {
             [Some(0), Some(1), Some(2), Some(3)]
         );
         assert_eq!(position(side), None, "a side-branch commit is off the line");
+
+        // A time's cutoff carries the position its walk found, the same one.
+        for (oid, secs) in [(merge, T0 + 300), (c3, T0 + 299), (c2, T0 + 100), (c1, T0)] {
+            let located = resolve_located(&repo, CutoffSpec::TimestampMs(secs * 1000)).unwrap();
+            assert_eq!(located.cutoff.commit, oid);
+            assert_eq!(located.walked_pos, position(oid), "{oid}");
+            assert_eq!(located.position(&repo).unwrap(), position(oid));
+        }
+        // A hash prefix walks no line: the position is walked for it, None off the line.
+        let by_side = resolve_located(&repo, CutoffSpec::Commit(&side.to_string())).unwrap();
+        assert_eq!(by_side.walked_pos, None);
+        assert_eq!(by_side.position(&repo).unwrap(), None);
+        let by_c2 = resolve_located(&repo, CutoffSpec::Commit(&c2.to_string())).unwrap();
+        assert_eq!(by_c2.position(&repo).unwrap(), Some(2));
 
         // The history the index stores for `a.md` gives the same positions.
         let commit = open_commit(&repo, "HEAD").unwrap();
