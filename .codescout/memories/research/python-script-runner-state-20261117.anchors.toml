@@ -31,7 +31,7 @@ hash = "43dfb25b42385b3132350c9d9e224d1a2a8b8a19f96adec83f1b5b08b6397a42"
 
 [[anchors]]
 path = "src/librarian/tools/artifact.rs"
-hash = "e1e66926cf495bcd9ba983272a872130d0b22216a9f0404a6e8499076bf468ae"
+hash = "db1439dd2eba55b6e626f8aa2f2ec29241ccf52e60adaf166730726ef7a76e50"
 
 [[anchors]]
 path = "src/cli/doc.rs"
@@ -39,7 +39,7 @@ hash = "0878775709c8014448701c6d76284bf3d5dddcf93e34bfc506df9893a7e31d71"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "a57d524d3e2c0453c552d839f58e3d10887c913ae385b1edcdce663c6bb54e24"
+hash = "ef458a1614b975f773bb8fded1e7296e10a29663c2eed9d675a120a52065c296"
 
 [[anchors]]
 path = "docs/superpowers/specs/2026-11-17-python-script-runner-design.md"
@@ -55,7 +55,11 @@ hash = "02c1b3049ccd337afa5818db61e56635a3ddfacd69a29e7cf5132834fdf9359a"
 
 [[anchors]]
 path = "src/tools/run_command/inner.rs"
-hash = "f1468fd6d7f056c207d69f281d10b9055914a7dfadb5264ae69a2922261e32f2"
+hash = "419ff22d63ecd50296ea3b59ff44097b26cb7afccbe2e2bda7edcc6d66681ad5"
+
+[[anchors]]
+path = "src/tools/run_command/tests.rs"
+hash = "d231b3dc52180853a2e14fa9f566599b810b82eab0580fe0e6ceb0d3b90e1ce1"
 
 [[anchors]]
 path = "src/librarian/adapter.rs"
