@@ -12,7 +12,7 @@ tags:
 - worktree
 opened: 2026-11-19
 severity: medium
-unverified: The cause of call 1 is read from one debug log and from the code. Why rust-analyzer fails the first incomingCalls after about 45 s (the log does not name the error code), what calls 2 and 3 wait on in runs 1 and 2 (about 40 s each) and what call 2 of run 3 waits on during 21 s of silence are NOT shown. The three runs used two binaries and two log levels, so only call 1 is comparable across them. No fix and no test exist.
+unverified: The fix is covered by two tests with a mock language server and has no live check on a rebuilt binary. The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s, what calls 2 and 3 waited on in runs 1 and 2, and what call 2 of run 3 waited on during 21 s of silence are NOT shown.
 ---
 
 # BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
@@ -57,14 +57,17 @@ Established for call 1, from the debug log of run 3 and from the code:
 - `references` bounds this: `FIRST_CALL_SETTLE_WAIT` 45 s, `CALL_HIERARCHY_BOUND` 5 s and `TOOL_TIMEOUT_MARGIN` 5 s (`src/tools/symbol/references.rs`), and the test `the_first_call_wait_and_the_cross_check_fit_under_the_default_tool_timeout` pins their sum under the tool timeout. A grep shows these constants are used only in `references.rs` and its tests.
 - `call_graph` (`src/tools/symbol/call_graph/` and `src/tools/symbol/call_edges/`) has no deadline tied to the tool timeout. The only budgets there count scanned files, and the one `busy_timeout` belongs to SQLite.
 
-NOT established: why rust-analyzer fails the first `incomingCalls` after about 45 s (the log line `LSP transient error, retrying` does not name the error code); what calls 2 and 3 wait on in runs 1 and 2 (about 40 s each); and what call 2 of run 3 waits on during 21 s with no log line.
+Corrected 2026-11-19 after reading the whole debug log (the first version of this section said the error code was not in the log, and it is): the failed requests got `LSP error (code -32801): content modified` at 07:44:18.77, 42.7 s after the call started. That is rust-analyzer cancelling requests in flight; the `retrying` lines come 3 s later, after the retry delay. The walk had made real progress before that: `documentSymbol` answered with symbols at 6.3 s, and `incomingCalls` answered with data (4186 and 5060 bytes) at 07:44:02 and 07:44:03. The tool timeout discarded all of it.
+
+NOT established: why rust-analyzer cancelled the requests at 42.7 s (a workspace reload is likely, not checked); what calls 2 and 3 wait on in runs 1 and 2 (about 40 s each; `PROGRESS_CEILING` in `src/lsp/progress.rs` is 40 s, which matches in size: the tree-sitter fallback calls `references`, which re-asks a `null` answer while the server reports progress, up to that ceiling; not shown to be the cause); and what call 2 of run 3 waits on during 21 s with no log line.
 
 ## Evidence
 
 Server log of run 3 (times UTC, call 1 starts 07:43:36.09):
 
 - `07:43:36.25 LSP initialized in 148ms (language: rust, reason: new_session)`: the start itself is fast.
-- `07:44:21.77` three lines `LSP transient error, retrying 1/10: callHierarchy/incomingCalls (cold_start=true)`: 45.7 s after the call started, three requests in parallel.
+- `07:44:18.77` three lines `lsp response error error=LSP error (code -32801): content modified` for `callHierarchy/incomingCalls`, 42.7 s after the call started: three requests in parallel.
+- `07:44:21.77` three lines `LSP transient error, retrying 1/10: callHierarchy/incomingCalls (cold_start=true)`, after the 3 s retry delay.
 - `07:44:35.43` three lines `retrying 2/10`.
 - `07:44:36.14 Tool 'call_graph' timed out after 60s`, `tool_done duration_ms=60048 ok=false`. A third attempt, after a 9 s delay, had not run.
 - Call 2, 07:44:44.17 to 07:45:10.79 (26.6 s): `documentSymbol`, six `prepareCallHierarchy` and six `incomingCalls` answered within 0.5 s, the `incomingCalls` ones with `response_bytes=2` (an empty array). Then no log line from 07:44:44.68 to 07:45:05.69, then a burst of `$/progress` notifications, then the answer.
@@ -79,11 +82,18 @@ Run 2's server log (info level) shows the same call 1 and calls 2 and 3 at 40 97
 
 ## Fix
 
-None yet. A candidate, not decided: give the call-hierarchy part of `call_graph` a deadline of the tool timeout minus a margin, with the same arithmetic as `references`, and when it passes, return the tree-sitter edges that exist plus a note that the server is still loading, or a `RecoverableError` that says to ask again. This is the owner's design decision. Other sessions are changing `call_graph` at the same time. A pre-warm at activation (`27af4712c`) covers the project root only; a linked worktree's server starts on the first call that touches it.
+Committed in `4bd546161` (`experiments`), 2026-11-19. `CachedResolver` has a `deadline`: the call's start plus the tool timeout less `TOOL_TIMEOUT_MARGIN` (the same 5 s margin `references` uses), as a tokio instant. `one_hop_at` runs `resolve_one_hop` under `timeout_at(deadline, ...)`. On expiry it returns the `RecoverableError` that `analysis_failures` already records, so the result's warning names the hop (`call_graph could not analyze N hop(s) — `seed` direction=callers: the call ran out of time waiting for the language server — hint: ...`), the levels already resolved are kept, and nothing empty is cached. `ToolContext::tool_timeout` reads `tool_timeout_secs` once, for `call_graph` and `references`.
+
+Why this shape: `bfs` runs one level at a time and the hops of a level in parallel, so a deadline inside the hop keeps every finished level and needs no change to `bfs`. A hop that ends this way adds no edges, so the answer can be partial: its warning says so.
+
+Not done: the seed `document_symbols` wait at the start of `call` has no bound of its own beyond the language server's 40 s ceiling; and the tree-sitter fallback is not tried for a hop that ran out of time. A pre-warm at activation (`27af4712c`) covers the project root only; a linked worktree's server starts on the first call that touches it.
 
 ## Tests added
 
-N/A: no fix yet.
+- `a_hop_still_waiting_at_the_call_deadline_is_ended_and_reported` (`src/tools/symbol/call_graph/mod.rs`, paused clock): a mock whose call hierarchy answers after an hour, a deadline of 55 s; the hop must end by 56 s with no edges and the reason in `analysis_failures`. Before the fix it failed with `the hop ran on to 3600s, past the call's deadline of 55 s`.
+- `call_graph_ends_at_its_budget_and_says_why_when_the_language_server_is_slow` (same file, real clock, project `tool_timeout_secs = 6`): the call must end inside 10 s with `completeness_warning` naming `seed` and the language server. Before the fix it failed with `the call outlived its budget`.
+
+Gate on the fix, 2026-11-19: format, clippy and Python green; default lane 11784 passed in the second run (the first run had one red, `cli::cutover::tests::build_from_a_project_below_the_git_root_builds_the_git_roots_catalog`, a refusal after 0.5 s from a 250 ms write-lock budget, which passed alone); lean lane 11688 passed on disk after a linker `Bus error` in the RAM-backed build tier.
 
 ## Workarounds
 
@@ -91,7 +101,7 @@ Ask again after about a minute: a second call took 26.7 s in run 3 and gave a fu
 
 ## Resume
 
-Decide the bound and the fallback, then write a test with a fake client whose `incomingCalls` retries past the tool timeout. Re-run the reproduction above with the fix. Compare only call 1 across runs.
+Rebuild (`./scripts/rb.sh`), restart, and repeat the reproduction above on a fresh worktree: call 1 should end near 55 s with the partial result and the warning, not at the 60 s tool timeout. Compare only call 1 across runs. Then decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change.
 
 ## References
 
