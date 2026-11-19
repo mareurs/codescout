@@ -92,6 +92,7 @@ pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
+/// A `__pycache__` folder (the bytecode of an imported verb) is no box and is left out.
 pub fn folders(root: &Path, base: &str) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(root.join(base)) else {
         return Vec::new();
@@ -100,7 +101,7 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
         .flatten()
         .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()))
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .filter(|n| plain_name(n).is_ok())
+        .filter(|n| n != "__pycache__" && plain_name(n).is_ok())
         .collect();
     out.sort();
     out
@@ -108,8 +109,9 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
 
 /// The first line of the module docstring of `text`: the first non-empty line after an opening
 /// `"""` or `'''` that is the first statement of the file (comment lines and blank lines come
-/// before it, as Python reads them), trimmed, with the closing quotes removed. Empty when the file
-/// has no docstring first. This reads text and starts no Python.
+/// before it, as Python reads them), trimmed, with the closing quotes removed. A one-quote
+/// docstring (`"text"` or `'text'`) that closes on its own line gives
+/// its text. Empty when the file has no docstring first. This reads text and starts no Python.
 pub fn docstring_line(text: &str) -> String {
     let mut lines = text.lines();
     // The first statement line: Python reads a comment (a shebang, an encoding declaration, a
@@ -131,7 +133,7 @@ pub fn docstring_line(text: &str) -> String {
     } else if body.starts_with("'''") {
         "'''"
     } else {
-        return String::new();
+        return one_quote_docstring(first);
     };
     let mut rest = &body[3..];
     loop {
@@ -147,6 +149,30 @@ pub fn docstring_line(text: &str) -> String {
             None => return String::new(),
         }
     }
+}
+
+/// The text of `first` when it is one complete `"..."` or `'...'` literal (nothing but a comment
+/// after it), trimmed; empty otherwise. A prefixed literal gives no line.
+fn one_quote_docstring(first: &str) -> String {
+    let Some(quote) = first.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        return String::new();
+    };
+    let mut escaped = false;
+    for (i, c) in first.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == quote {
+            let after = first[i + 1..].trim();
+            return if after.is_empty() || after.starts_with('#') {
+                first[1..i].trim().to_string()
+            } else {
+                String::new()
+            };
+        }
+    }
+    String::new()
 }
 
 #[cfg(test)]
@@ -177,6 +203,18 @@ mod tests {
         );
         assert_eq!(docstring_line("\"\"\"One line.\"\"\"\n"), "One line.");
         assert_eq!(docstring_line("r\"\"\"Raw.\n\"\"\"\n"), "Raw.");
+    }
+    #[test]
+    fn docstring_line_reads_a_one_quote_docstring() {
+        assert_eq!(docstring_line("\"One line.\"\n"), "One line.");
+        assert_eq!(docstring_line("'One line.'\n"), "One line.");
+        assert_eq!(docstring_line("\"  Padded.  \"\nimport os\n"), "Padded.");
+        // A prefixed or f-string, and a literal that does not close on its line, give no line.
+        assert_eq!(docstring_line("f\"x\"\n"), "");
+        assert_eq!(docstring_line("\"open\n"), "");
+        assert_eq!(docstring_line("r\"x\"\n"), "");
+        assert_eq!(docstring_line("u\"x\"\n"), "");
+        assert_eq!(docstring_line("R'x'\n"), "");
     }
 
     #[test]

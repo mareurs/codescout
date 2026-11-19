@@ -427,19 +427,23 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     }
     .unwrap_or_else(|| parent[..parent.len().min(12)].to_string());
     // `-z` keeps odd names unquoted; `--no-renames` lists a rename as a delete plus an add, so the
-    // old path our commit re-added is named.
-    let diff = ["diff", "-z", "--name-only", "--no-renames", "--relative"];
-    let listed: Option<Vec<String>> = match git.run(&[&diff[..], &[base, parent]].concat(), None) {
-        Ok(out) if out.status.success() => Some(
-            String::from_utf8_lossy(&out.stdout)
-                .split('\0')
-                .filter(|p| !p.is_empty())
-                .map(str::to_string)
-                .collect(),
-        ),
-        _ => None,
+    // old path our commit re-added is named. The output is read as bytes: a name that is not UTF-8
+    // cannot be written into a command, so the whole list is refused and none is named in part.
+    let diff = ["diff", "-z", "--name-only", "--no-renames"];
+    let list = |relative: bool| -> Option<Vec<String>> {
+        let mut args: Vec<&str> = diff.to_vec();
+        if relative {
+            args.push("--relative");
+        }
+        args.extend([base, parent]);
+        let out = git.run(&args, None).ok().filter(|o| o.status.success())?;
+        out.stdout
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| String::from_utf8(p.to_vec()).ok())
+            .collect()
     };
-    let Some(listed) = listed else {
+    let Some(listed) = list(true) else {
         return format!(
             "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. the paths \
              of that commit could not be listed: run git diff --name-only {base} {parent}"
@@ -449,9 +453,26 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
         // The diff ran and found nothing: the peer commits changed no path.
         return format!(
             "NOT undone ({why}); commit {sha} sits on top of {peers}, which changed no path, so it \
-             reverts nothing; then commit is not needed"
+             reverts nothing; a commit is not needed"
         );
     }
+    // A box root below the repository top lists only the paths under it; the rest is counted.
+    // The names are only counted, so a name that is not UTF-8 counts as one like any other.
+    let full = {
+        let mut args: Vec<&str> = diff.to_vec();
+        args.push("--no-relative");
+        args.extend([base, parent]);
+        git.run(&args, None)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                o.stdout
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .count()
+            })
+    };
+    let outside = full.map(|all| all.saturating_sub(listed.len()));
     // A path the peer commit deleted is not in `parent`: `git restore --source` would fail on it.
     let (present, deleted): (Vec<String>, Vec<String>) = listed.into_iter().partition(|p| {
         git.succeeds(&["cat-file", "-e", &format!("{parent}:./{p}")], None)
@@ -463,26 +484,53 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let mut text =
-        format!("NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. ");
-    // The commit comes last: a deletion staged by `git rm` is committed with the restored files.
+    // The commit comes last and names every path, so a deletion staged by `git rm` is committed with
+    // the restored files and a peer's other staged files stay out.
     let mut steps = Vec::new();
     if !present.is_empty() {
         steps.push(format!(
-            "git restore --source {parent} --staged --worktree -- {} (this replaces your \
-             working-tree copy of those paths with the peer's)",
+            "git --literal-pathspecs restore --source {parent} --staged --worktree -- {}",
             quoted(&present)
         ));
     }
     if !deleted.is_empty() {
         steps.push(format!(
-            "git rm -q --ignore-unmatch -- {} (the peer deleted them)",
+            "git --literal-pathspecs rm -q --ignore-unmatch -- {}",
             quoted(&deleted)
         ));
     }
-    steps.push("then commit".to_string());
-    text.push_str(&format!("Repair: {}", steps.join("; ")));
-    text
+    let all: Vec<String> = present.iter().chain(&deleted).cloned().collect();
+    steps.push(format!(
+        "git --literal-pathspecs commit -m \"restore the changes of {peers}\" -- {}",
+        quoted(&all)
+    ));
+    let mut notes = Vec::new();
+    if !present.is_empty() {
+        notes.push(
+            "The restore replaces your working-tree copy of the restored paths with the copy in \
+             the peer commit."
+                .to_string(),
+        );
+    }
+    if !deleted.is_empty() {
+        notes.push("The peer deleted the paths of the git rm step.".to_string());
+    }
+    match outside {
+        Some(0) => {}
+        Some(n) => notes.push(format!(
+            "{n} more changed paths are outside this folder; list them with git diff \
+             --name-only {base} {parent}."
+        )),
+        None => notes.push(format!(
+            "paths outside this folder could not be counted; list them with git diff \
+             --name-only {base} {parent}."
+        )),
+    }
+    format!(
+        "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. Repair: {}. {}",
+        steps.join("; "),
+        notes.join(" ")
+    )
 }
 
 const SHARED_INDEX_TRIES: u32 = 5;
@@ -1018,7 +1066,7 @@ mod tests {
         );
         assert!(
             reason.contains(&format!(
-                "git restore --source {parent} --staged --worktree -- 'peer.txt' (this replaces your working-tree copy of those paths with the peer's); then commit"
+                "git --literal-pathspecs restore --source {parent} --staged --worktree -- 'peer.txt'; git --literal-pathspecs commit -m \"restore the changes of {short}\" -- 'peer.txt'. The restore replaces your working-tree copy of the restored paths with the copy in the peer commit."
             )),
             "{reason}"
         );
@@ -1105,8 +1153,9 @@ mod tests {
         };
         assert!(reason.contains("NOT undone"), "{reason}");
         let parent = t.g(&["rev-parse", "HEAD~2"]);
-        let restore = format!("git restore --source {parent} --staged --worktree -- ");
-        let rm = "git rm -q --ignore-unmatch -- ";
+        let restore =
+            format!("git --literal-pathspecs restore --source {parent} --staged --worktree -- ");
+        let rm = "git --literal-pathspecs rm -q --ignore-unmatch -- ";
         let at = |needle: &str| {
             reason
                 .find(needle)
@@ -1116,10 +1165,11 @@ mod tests {
         let rm_at = at(rm);
         // The commit is the last step, after the restore and after the removals.
         assert!(
-            restore_at < rm_at && rm_at < at("; then commit"),
+            restore_at < rm_at && rm_at < at("git --literal-pathspecs commit -m"),
             "{reason}"
         );
-        assert!(reason.ends_with("; then commit"), "{reason}");
+        assert!(!reason.contains("then commit"), "{reason}");
+        assert!(!reason.contains("peer's"), "{reason}");
         let restored = &reason[restore_at..rm_at];
         for p in [
             "'my peer'\\''s file.txt'",
@@ -1133,7 +1183,10 @@ mod tests {
         let removed = &reason[rm_at..];
         assert!(removed.contains("'ren.txt'"), "{reason}");
         assert!(removed.contains(&format!("'{gone}'")), "{reason}");
-        assert!(removed.contains("(the peer deleted them)"), "{reason}");
+        assert!(
+            removed.contains("The peer deleted the paths of the git rm step."),
+            "{reason}"
+        );
         assert!(!reason.contains("\\303"), "{reason}");
     }
 
@@ -1311,15 +1364,22 @@ mod tests {
             },
         );
         assert!(
-            reason.contains("git rm -q --ignore-unmatch -- "),
+            reason.contains("git --literal-pathspecs rm -q --ignore-unmatch -- "),
             "{reason}"
         );
-        assert!(reason.ends_with("; then commit"), "{reason}");
+        assert!(!reason.contains("then commit"), "{reason}");
         assert!(
-            reason.contains(&format!("'{gone}' (the peer deleted them)")),
+            reason.contains("git --literal-pathspecs commit -m \"restore the changes of "),
             "{reason}"
         );
-        assert!(!reason.contains("git restore"), "{reason}");
+        assert!(
+            reason.contains("The peer deleted the paths of the git rm step."),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains("git --literal-pathspecs restore"),
+            "{reason}"
+        );
     }
 
     #[test]
@@ -1347,6 +1407,249 @@ mod tests {
         );
         assert!(!reason.contains("could not be listed"), "{reason}");
         assert!(reason.contains("changed no path"), "{reason}");
+    }
+    /// The peer's first commit adds `peer.txt`, a second one lands on top of ours.
+    fn peer_adds_peer_txt(t: &T) -> String {
+        t.write("peer.txt", "peer\n");
+        t.write("peer2.txt", "peer2\n");
+        not_undone_after(
+            t,
+            &|| {
+                t.g(&["add", "peer.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
+            },
+            &|| {
+                t.g(&["add", "peer2.txt"]);
+                t.g(&["commit", "-q", "-m", "peer two", "--", "peer2.txt"]);
+            },
+        )
+    }
+
+    #[test]
+    fn repair_text_has_no_apostrophe_or_parenthesis_in_the_commands() {
+        let t = repo(true);
+        let reason = peer_adds_peer_txt(&t);
+        assert!(!reason.contains("peer's"), "{reason}");
+        assert!(
+            reason.contains("git --literal-pathspecs commit -m \"restore the changes of "),
+            "{reason}"
+        );
+        let after = reason.split("Repair: ").nth(1).expect(&reason);
+        let commands = after.split(". ").next().unwrap();
+        assert!(!commands.contains('('), "{reason}");
+        // Outside the single quotes of a path there is no `'`.
+        let mut open = false;
+        for c in commands.chars() {
+            if c == '\'' {
+                open = !open;
+            }
+        }
+        assert!(!open, "{reason}");
+        assert!(
+            !commands.replace("'peer.txt'", "").contains('\''),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("replaces your working-tree copy"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn repair_text_commits_by_pathspec() {
+        let t = repo(true);
+        let reason = peer_adds_peer_txt(&t);
+        let at = reason
+            .find("git --literal-pathspecs commit -m")
+            .expect(&reason);
+        assert!(reason[at..].contains(" -- 'peer.txt'"), "{reason}");
+        assert!(!reason.contains("then commit"), "{reason}");
+    }
+
+    #[cfg(unix)] // a file name with a raw byte needs the unix `OsStrExt`
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "APFS refuses a non-UTF-8 file name (EILSEQ); see FS_KEEPS_NON_UTF8_NAMES"
+    )]
+    fn repair_text_with_a_non_utf8_path_says_could_not_be_listed() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+        std::fs::write(t.repo.path().join(name), "x\n").unwrap();
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "peer non-utf8"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        let text = not_undone(&t.git(), &base, &parent, "abc", "why");
+        assert!(text.contains("could not be listed"), "{text}");
+        assert!(!text.contains("git --literal-pathspecs restore"), "{text}");
+        assert!(
+            text.contains(&format!("git diff --name-only {base} {parent}")),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn repair_text_names_paths_outside_a_subdirectory_root() {
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        t.write("other/b.txt", "b\n");
+        t.g(&["add", "sub/a.txt", "other/b.txt"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(
+            text.contains("1 more changed paths are outside this folder"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("git diff --name-only {base} {parent}")),
+            "{text}"
+        );
+        assert!(text.contains("'a.txt'"), "{text}");
+        assert!(!text.contains("b.txt"), "{text}");
+    }
+    #[test]
+    fn repair_commands_read_paths_literally_and_leave_other_files_alone() {
+        let t = repo(true);
+        t.write("i.txt", "base\n");
+        t.g(&["add", "i.txt"]);
+        t.g(&["commit", "-q", "-m", "i"]);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        // The peer adds a name that is a glob pattern matching `i.txt`.
+        t.write("[id].txt", "peer\n");
+        t.g(&["add", "[id].txt"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        // Our own unstaged edit, and another session's staged file.
+        t.write("i.txt", "mine\n");
+        t.write("x.txt", "x\n");
+        t.g(&["add", "x.txt"]);
+        let text = not_undone(&t.git(), &base, &parent, "abc", "why");
+        for c in ["restore", "commit"] {
+            assert!(
+                text.contains(&format!("git --literal-pathspecs {c}")),
+                "{text}"
+            );
+        }
+        let commands = text
+            .split("Repair: ")
+            .nth(1)
+            .and_then(|s| s.split(". The ").next())
+            .expect(&text);
+        let mut sh = Command::new("sh");
+        sh.args(["-c", commands]).current_dir(t.repo.path());
+        for (k, v) in &t.git().set {
+            sh.env(k, v);
+        }
+        let _ = sh.output().unwrap();
+        // The glob did not reach `i.txt`: it keeps our edit, is not committed, and `x.txt` stays staged.
+        assert_eq!(
+            std::fs::read_to_string(t.repo.path().join("i.txt")).unwrap(),
+            "mine\n"
+        );
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), parent);
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "x.txt");
+    }
+
+    #[test]
+    fn the_outside_count_does_not_follow_a_diff_relative_setting() {
+        let t = repo(true);
+        t.g(&["config", "diff.relative", "true"]);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        t.write("other/b.txt", "b\n");
+        t.g(&["add", "sub/a.txt", "other/b.txt"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(
+            text.contains("1 more changed paths are outside this folder"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)] // a file name with a raw byte needs the unix `OsStrExt`
+    #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "APFS refuses a non-UTF-8 file name (EILSEQ); see FS_KEEPS_NON_UTF8_NAMES"
+    )]
+    fn a_non_utf8_path_outside_a_subdirectory_root_is_counted() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        std::fs::create_dir_all(t.repo.path().join("other")).unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"bad\xff.txt");
+        std::fs::write(t.repo.path().join("other").join(name), "x\n").unwrap();
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(text.contains("git --literal-pathspecs restore"), "{text}");
+        assert!(text.contains("'a.txt'"), "{text}");
+        assert!(
+            text.contains("1 more changed paths are outside this folder"),
+            "{text}"
+        );
+    }
+
+    #[cfg(unix)] // the git wrapper is made executable with a unix mode
+    #[test]
+    fn a_full_diff_that_fails_says_the_outside_paths_could_not_be_counted() {
+        let t = repo(true);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        t.write("sub/a.txt", "a\n");
+        t.g(&["add", "-A"]);
+        t.g(&["commit", "-q", "-m", "peer"]);
+        let parent = t.g(&["rev-parse", "HEAD"]);
+        // `git` on the child's PATH is a wrapper of the real one that fails a `diff` without
+        // `--relative`, which is the run that counts the paths outside the root.
+        let real = Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
+        let bin = tempfile::tempdir().unwrap();
+        let wrapper = bin.path().join("git");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\ncase \" $* \" in\n*\" --relative \"*) ;;\n*\" diff \"*) exit 1 ;;\nesac\nexec {real} \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sub = t.repo.path().join("sub");
+        let mut git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        git.set.push(("PATH".into(), bin.path().into()));
+        let text = not_undone(&git, &base, &parent, "abc", "why");
+        assert!(text.contains("git --literal-pathspecs restore"), "{text}");
+        assert!(
+            text.contains("paths outside this folder could not be counted"),
+            "{text}"
+        );
     }
 
     #[cfg(unix)] // a symbolic link needs the unix `symlink` call

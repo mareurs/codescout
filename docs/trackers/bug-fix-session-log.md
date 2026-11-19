@@ -305,7 +305,7 @@ entry_high_water_W: 162
 | F-217 | 2026-11-07 | med | architectural | promoted-to-bug-tracker | **Single-use runtime installer reused across author sessions** — second install nested wrappers and failed before the executor; caught before paid launch, corrected with fresh processes and actual regression/mutation evidence. MAIN e5cf80dbc72c9c5e. |
 | F-216 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **Running was mistaken for MCP initialization** — the CLI discovery probe became the immutable owner; sampled timing could hide the startup defect. |
 | F-215 | 2026-11-07 | med | measurement | promoted-to-bug-tracker | **A copied function-prefix selector counted a helper as an executable test** — real four-versus-three calibration before spending; one applied mutant killed. |
-| F-249 | 2026-11-18 | med | measurement | open | **A targeted cargo test of `server::guide_hint_tests` failed seven times where the gate passed them; the cause is not isolated** — `with-slot.sh` sets no private `TMPDIR`; four attempts to test it were killed by `earlyoom`. |
+| F-249 | 2026-11-18 | med | measurement | open | **A targeted cargo test of `server::guide_hint_tests` failed seven times where the gate passed them; the cause is not isolated** — 2026-11-19: not reproduced in nine runs (private, shared and debris-laden `TMPDIR`, `nextest`, the original two-filter command); the shared `TMPDIR` hypothesis is refuted; the leak itself is real (same file names in `/tmp/docs` and `cc-tmp/docs`). |
 | F-248 | 2026-11-18 | low | self-friction | fixed-verified | **A comment on the cost of an unused warm-up said 3 minutes, copied from a note; the code says 30 minutes plus 180 s** — read the constant before the first commit. |
 | F-247 | 2026-11-18 | med | measurement | fixed-verified | **Wrote a cause for a timing residual ("the first query itself") from one pair of runs, before listing the phases of the wait** — the server was still loading at 45 s; corrected in `ad5a679d4`, bug `47e51f455165c4ed`. |
 | F-246 | 2026-11-18 | med | self-friction | fixed-verified | **A chained add-and-commit outran the tool's 30 s limit; the unattributed staged rows made the foreign-index guard refuse my own commit** — separate calls and `timeout_secs=300` fixed it. |
@@ -18651,7 +18651,17 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Lesson:** A red in a targeted `cargo test` of a test that writes files is not a red until the gate agrees. Do not start another 5 GB compile while `earlyoom` is firing: check `journalctl -q --since -15min` for `earlyoom` first.
 
-**Open:** The cause is not isolated. Whether the shared `TMPDIR` or nextest's process isolation matters is unknown, and so is whether these tests write outside their own temporary directory, which would make them flaky across sessions. No bug is filed.
+**Re-run 2026-11-19:** the reds did NOT reproduce in nine runs of the lib test binary (HEAD `fd5ed737e`, later `1a6721df9`). Each run below is `server::guide_hint_tests` unless noted, and every one passed:
+
+- `cargo test`, fresh private `TMPDIR`: 114 passed.
+- The same again on the same directory, with the files of the first run present: 114 passed.
+- `nextest`, fresh `TMPDIR`: 114 passed.
+- Fresh `TMPDIR` that held an empty `docs/`: 114 passed.
+- The real shared `TMPDIR` with the old debris: 114 passed.
+- Fresh `TMPDIR` with a copy of the debris: 114 passed.
+- The ORIGINAL command, `server::guide_hint_tests prewarm_tests` in one process: 118 passed with a fresh `TMPDIR`, 118 passed with `--test-threads=1`, 118 passed with the shared `TMPDIR`.
+
+No new file appeared under any `TMPDIR/docs`. So the runner, a private `TMPDIR`, a pre-existing `docs/` directory, old debris and the second filter are each refuted as the cause. **The leak itself did happen:** the same file names (`seq-a2.md`, `par-a2.md`, `archive-probe.md`, ...) sit in `/tmp/docs` (written 2026-11-16 10:43, by another session) and in `/home/marius/.cache/cc-tmp/docs` (2026-11-18 15:52 to 15:56, by my runs), so tests of this group wrote outside their own tempdir on two days. `git log` over `src/server.rs`, `src/tools/librarian`, `src/librarian/tools/move_doc.rs` and `src/librarian/current_project.rs` shows no commit since 2026-11-18 10:00. NOT excluded: an uncommitted edit of a peer in the shared tree during the red runs, and a race under load. **Open:** the cause. If a red comes again, keep the failing run's `TMPDIR` and `git status --short` before anything else.
 
 **Status:** open.
 

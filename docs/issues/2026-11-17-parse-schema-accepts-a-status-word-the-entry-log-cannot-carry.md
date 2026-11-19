@@ -1,10 +1,11 @@
 ---
 id: ab1812958958d04b
 kind: bug
-status: open
+status: taken
 title: 'BUG: parse_schema accepts a status word that the entry log cannot carry, so an entry in it can never be moved'
 tags:
 - cluster/unclassified
+claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-11-17
 owner: marius
 severity: low
