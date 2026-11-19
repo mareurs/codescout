@@ -12,7 +12,7 @@ tags:
 - worktree
 opened: 2026-11-19
 severity: medium
-unverified: The fix is covered by two tests with a mock language server and has no live check on a rebuilt binary. The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s, what calls 2 and 3 waited on in runs 1 and 2, and what call 2 of run 3 waited on during 21 s of silence are NOT shown.
+unverified: 'The live check is one run on one machine at load 8.45; call 1 ended at the budget in that run, and the text of call 1 was cut at 400 characters by the probe, so the third hop in its warning and the edges it kept are not read. The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s, what calls 2 and 3 waited on in runs 1 and 2, and what call 2 of run 3 waited on during 21 s of silence are NOT shown. The cost is moved, not removed: call 2 of the live check still took 40.6 s.'
 ---
 
 # BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
@@ -101,7 +101,18 @@ Ask again after about a minute: a second call took 26.7 s in run 3 and gave a fu
 
 ## Resume
 
-Rebuild (`./scripts/rb.sh`), restart, and repeat the reproduction above on a fresh worktree: call 1 should end near 55 s with the partial result and the warning, not at the 60 s tool timeout. Compare only call 1 across runs. Then decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change.
+Live check, 2026-11-19, rebuilt binary (built 19:55:23, after `4bd546161`), fresh detached worktree, `scripts/probe-mcp-call.py` with `call_graph` `lsp_root_for` `callers`, 7 calls, script `run_cg_fixcheck_20261119.sh`:
+
+| call | took | result |
+|---|---|---|
+| 1 | 55.1 s | `isError: false`; warning `call_graph could not analyze 3 hop(s)` naming `get_lsp_client` and `list_overview` (and a third hop cut off by the probe's 400-character limit): `the call ran out of time waiting for the language server` + hint |
+| 2 | 40.6 s | 9 edges across 6 files |
+| 3 | 14.6 s | 9 edges across 6 files |
+| 4-7 | 5.5 to 7.4 s | 9 edges across 6 files |
+
+Call 1 ended at the 55 s budget with a warning and no tool timeout, so the fix does what the tests say on a real server. It does not remove the cold cost: call 2 still waited 40.6 s. Server log: `call-graph-fixcheck-20261119.server.log` (3592 lines, scratchpad of the session, not kept).
+
+Still open: decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change; find what call 2 waits on.
 
 ## References
 
