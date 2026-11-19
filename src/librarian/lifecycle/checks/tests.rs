@@ -424,23 +424,58 @@ fn display_is_one_line_naming_the_subject() {
 
 #[test]
 fn display_escapes_control_characters_from_outside_text() {
-    // A quoted YAML key and class with a real newline reach `UnknownClass` as-is.
-    let readme = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, ab: \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
+    // A quoted YAML key and class with a real newline reach the findings as-is. The key "a\nb" is
+    // an unknown-class word and also a status word the entry log cannot carry, so the readme
+    // gives two findings: `UnknownClass` and `Malformed { statuses }`.
+    let readme = "---\ntitle: S\nentry_kinds: [f]\nstatuses: {open: open, done: terminal, \"a\\nb\": \"c\\nd\"}\ninitial_status: open\nexit_when: it ships\n---\n";
     let f = run(vec![doc("docs/trackers/streams/s/readme.md", readme)]);
-    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f.len(), 2, "{f:?}");
+    let unknown = f
+        .iter()
+        .find(|x| {
+            matches!(
+                x,
+                Finding::CollectionInvalid {
+                    problem: CollectionProblem::Schema(SchemaError::UnknownClass { .. }),
+                    ..
+                }
+            )
+        })
+        .unwrap_or_else(|| panic!("no UnknownClass in {f:?}"));
     let Finding::CollectionInvalid {
         problem: CollectionProblem::Schema(SchemaError::UnknownClass { word, class }),
         ..
-    } = &f[0]
+    } = unknown
     else {
-        panic!("{:?}", f[0]);
+        unreachable!()
     };
     // The finding keeps the raw text (JSON is unaffected) ...
-    assert_eq!((word.as_str(), class.as_str()), ("ab", "c\nd"));
-    // ... and the one-line rendering escapes it.
-    let line = f[0].to_string();
+    assert_eq!((word.as_str(), class.as_str()), ("a\nb", "c\nd"));
+    // ... and the one-line rendering holds no line end. For these two findings the word and
+    // class are already escaped by the `{word:?}` Debug quoting in the `SchemaError` text, so
+    // this proves a one-line rendering, not that `Finding`'s own escape ran: the `OrphanEntry`
+    // case below is what exercises that escape.
+    let line = unknown.to_string();
     assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
-    assert!(line.contains("c\\nd"), "{line}");
+    assert!(line.contains("a\\nb") && line.contains("c\\nd"), "{line}");
+    let malformed = f
+        .iter()
+        .find(|x| {
+            matches!(
+                x,
+                Finding::CollectionInvalid {
+                    problem: CollectionProblem::Schema(SchemaError::Malformed {
+                        key: "statuses",
+                        ..
+                    }),
+                    ..
+                }
+            )
+        })
+        .unwrap_or_else(|| panic!("no Malformed{{statuses}} in {f:?}"));
+    let line = malformed.to_string();
+    assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
+    assert!(line.contains("a\\nb"), "{line}");
 
     let path = Finding::OrphanEntry {
         rel_path: "docs/trackers/streams/x/a\nb\t\r\u{1b}.md".into(),
