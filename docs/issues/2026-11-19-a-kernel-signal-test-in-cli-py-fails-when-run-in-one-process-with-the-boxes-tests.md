@@ -30,11 +30,15 @@ The test fails in one test environment (one shared `cargo test` process with a c
 Linux, Rust test profile, slot-leased `CARGO_TARGET_DIR`, 2026-11-19.
 
 ## Root cause
-Unknown. Narrowed on 2026-11-19, in `experiments` at `1affb263d`:
-- The ambient `TMPDIR` is not the cause: the failure also occurs with an empty `TMPDIR=/dev/shm/...` (the same bug family as `171ecb0b8c6ffdf8` does not explain this test).
-- Not a logic error in the test alone: with `--test-threads=1` all 172 tests of `boxes:: cli::py` pass, including this one.
-- Not one `boxes::` group alone: this test run together with `boxes::commit`, `boxes::run_verb`, `boxes::open`, `boxes::names`, `boxes::check` or `boxes::mod` passes (one run each, default threads).
-- It fails only in the full combination `boxes:: cli::py` with default threads (4 runs of 4), and passes with `cli::py` alone (82 tests). The test uses process-wide state (`PENDING`, `Forwarding::install`) and a 1 s `sleep` child, so timing or load under parallel tests is a candidate; this is not tested.
+
+Mechanism read from the code; the interleaving itself was not observed. Narrowed on 2026-11-19 in `experiments`:
+
+- The ambient `TMPDIR` is not the cause: the failure also occurs with an empty `TMPDIR=/dev/shm/...`.
+- Concurrency is the trigger: `--test-threads=1` passes all 172 tests of `boxes:: cli::py`; `--test-threads=2`, `4` and `8` each fail this test (2 threads: 171 passed, 1 failed; 8 threads also failed `cli::py::env::tests::two_syncs_at_once_leave_one_good_env`).
+- The other tests that matter are in `cli::py::env`: 10 runs of 10 with `-- cli::py::signals cli::py::env --test-threads=4` failed this test every time; 10 runs of `cli::py::signals boxes::run_verb` and 10 of `cli::py::signals cli::py::run` all passed.
+- Shared state: `MASK`, `LAST`, `CHILD`, `PENDING` and `LEADER` are process-wide statics (`src/cli/py/signals.rs:146-159`). `Forwarding::install()` resets all of them to zero, and it runs in every `Watch::start()`. `Watch::start()` is called by `run_script` (`src/cli/py/run.rs:205`) and by `run` in `src/cli/py/env.rs:1386`, which every installer step of `sync` goes through.
+- Probable sequence: this test calls `forward(SIGTERM)` (sets `MASK`), spawns `sleep`, then reads `MASK` in `wait()`. A concurrent `env` test that reaches `Watch::start()` in that window zeroes `MASK`, so `received.contains(SIGTERM)` is false. The earlier assertions pass because they read the child's exit status, not `MASK`.
+- Not explained: `cli::py` alone (82 tests) passed on 2026-11-19 earlier, while `cli::py::signals` + `cli::py::env` fails every time; the window depends on scheduling.
 
 ## Evidence
 - Runs on 2026-11-19: three runs with the combined filter failed in the same way; the single-test run and the `cli::py` run passed.
@@ -53,7 +57,8 @@ N/A: not fixed.
 Run the test alone, or run the suite through `./scripts/gate.sh` (nextest).
 
 ## Resume
-Test the timing candidate: run `-- boxes:: cli::py` with `--test-threads=2`, `4` and `8`, and the signal test in a loop under artificial CPU load. State the mechanism (which other test and which shared state) before changing the test. Workaround for now: run the test alone, or run the suite through `./scripts/gate.sh` (nextest, one process per test).
+
+Prove the sequence before fixing: print `MASK` after `install()` in a scratch copy, or run the signal test with exactly one `env` test that calls `run` (for example `every_installer_step_runs_in_the_container`) 10 times. Then choose the fix with the operator: (a) a process-wide test lock held by every test that calls `Watch::start()` (or `Forwarding::install()`), or (b) read `MASK` per `Forwarding` instance and not from statics. Option (b) changes production code; option (a) is test-only. Workaround for now: run the test alone, or run the suite through `./scripts/gate.sh` (nextest, one process per test).
 
 ## References
 - `src/cli/py/signals.rs:354-386`
