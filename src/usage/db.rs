@@ -1,6 +1,6 @@
 use anyhow::Result;
 use rusqlite::{params, Connection};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn open_db(project_root: &Path) -> Result<Connection> {
     let path = project_root.join(".codescout").join("usage.db");
@@ -730,20 +730,30 @@ pub fn write_record<'a, B: Into<BuildProvenance<'a>>>(
 ///
 /// Four settings, and nothing else:
 /// - `busy_timeout` 250 ms;
-/// - `synchronous = OFF`: a commit costs no fsync;
+/// - `synchronous`, chosen from the state of the log when the connection opens: `NORMAL` when
+///   `usage.db-wal` (beside the database file, found through the connection's own database path, so
+///   a symbolic link to the database is followed) exists and is larger than 0 bytes, `OFF`
+///   otherwise. In WAL mode `NORMAL` does not sync a commit; it syncs a restarted log header and a
+///   checkpoint. A log that holds frames already copied into the database but is not truncated gets
+///   restarted by the next writer from offset 0 with new salts, and a restarted header that was not
+///   synced can survive an operating-system crash beside old frames that are partly overwritten, so
+///   recovery would replay an old prefix over newer pages. A new or empty log has no old frames to
+///   bring back, so the door writes into it without sync: a commit costs no fsync;
 /// - no checkpoint when the connection closes (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`): a close
 ///   costs no WAL or database fsync when the door is the last connection;
-/// - `wal_autocheckpoint = 0`: the door never checkpoints when the log grows either. With
-///   `synchronous = OFF` such a checkpoint would sync neither the log nor the database, and
-///   after an operating-system crash it could damage rows the server wrote earlier. The
-///   server's own synced checkpoint does that work, and so does the door's single synced,
-///   truncating checkpoint when the log passes [`DOOR_WAL_CHECKPOINT_BYTES`]
-///   ([`door_checkpoint_if_wal_large`]), which keeps the log bounded when only doors run.
+/// - `wal_autocheckpoint = 0`: the door never auto-checkpoints, neither at close nor when the log
+///   grows. Such a checkpoint would run under the connection's `synchronous` setting, which is
+///   `OFF` for a new log. The server's own synced checkpoint does that work, and so does the door's
+///   single synced, truncating, never-waiting checkpoint after its INSERT when the log passes
+///   [`DOOR_WAL_CHECKPOINT_BYTES`] ([`door_checkpoint_if_wal_large`]), which keeps the log bounded
+///   when only doors run.
+///
+/// These settings describe a database in WAL mode, which every server open of [`open_db`] sets. In
+/// rollback-journal mode (an old file no server has opened since) they do not apply as described.
 ///
 /// Costs of that, accepted:
 /// - after an operating-system crash or power loss the door rows written after the server's last
-///   synced commit may be lost, and SQLite does not promise the database stays intact with
-///   `synchronous = OFF` (a killed process loses nothing);
+///   synced commit may be lost (a killed process loses nothing);
 /// - `usage.db-wal` and `usage.db-shm` stay on disk after a door call, and the next opener
 ///   replays the log; a tool that copies only `usage.db` misses the newest rows;
 /// - in a workload with no server the log is bounded by the door's checkpoint past 4 MiB, not
@@ -762,7 +772,12 @@ pub fn open_db_door(project_root: &Path) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(std::time::Duration::from_millis(250))?;
-    conn.pragma_update(None, "synchronous", "OFF")?;
+    let live_log = match door_wal_path(&conn) {
+        Some(wal) => std::fs::metadata(wal).is_ok_and(|meta| meta.len() > 0),
+        // No path to look at: sync, the safe side.
+        None => true,
+    };
+    conn.pragma_update(None, "synchronous", if live_log { "NORMAL" } else { "OFF" })?;
     conn.pragma_update(None, "wal_autocheckpoint", 0)?;
     conn.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
@@ -771,18 +786,33 @@ pub fn open_db_door(project_root: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// The log file of the database `conn` has open: `<database file>-wal`, built from the path SQLite
+/// reports for the connection (the resolved file, so a symbolic link to the database gives the
+/// target's log, which is the file SQLite really uses). `None` for a connection with no file.
+pub(crate) fn door_wal_path(conn: &Connection) -> Option<PathBuf> {
+    let db_file = conn.path().filter(|p| !p.is_empty())?;
+    Some(PathBuf::from(format!("{db_file}-wal")))
+}
+
 /// The door runs one checkpoint when its log (`usage.db-wal`) is larger than this: about 230 door
 /// rows at the measured 18 KB of log per row.
 pub const DOOR_WAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// After the door's INSERT: when the log at `wal_path` is larger than `limit_bytes`, run a synced,
-/// truncating checkpoint on the door's connection. Returns `true` when the checkpoint finished.
+/// truncating checkpoint on the door's connection. Returns `true` when the checkpoint finished
+/// the whole log and truncated it; `false` for a log at or under the limit, a missing log, a
+/// database that is not in WAL mode, a checkpoint that could not finish, or an SQLite error.
 ///
-/// A door never checkpoints on its own ([`open_db_door`]), so with only doors running and no
-/// server the log would grow with every call and every open would replay more of it. This keeps
-/// it bounded. The row is already written, so every failure here (no log file, a busy checkpoint,
-/// an SQLite error) is swallowed and returns `false`: it never fails the call. A truncating
-/// checkpoint takes the write lock and waits at most the connection's 250 ms busy timeout.
+/// The door never auto-checkpoints ([`open_db_door`]), so with only doors running and no server
+/// the log would grow with every call and every open would replay more of it. This one checkpoint
+/// keeps it bounded. The row is already written, so every failure here is swallowed and returns
+/// `false`: it never fails the call.
+///
+/// The checkpoint never waits. It sets the connection's busy timeout to zero first, so a reader
+/// whose snapshot blocks the backfill, or a writer that holds the lock, makes it give up at once
+/// instead of waiting the connection's 250 ms while it holds the write lock against every other
+/// writer. A log that stays over the limit is tried again by the next door call, at no cost. The
+/// connection keeps the zero timeout afterwards, so the caller drops it after this call.
 pub(crate) fn door_checkpoint_if_wal_large(
     conn: &Connection,
     wal_path: &Path,
@@ -795,15 +825,18 @@ pub(crate) fn door_checkpoint_if_wal_large(
         return false;
     }
     let run = || -> rusqlite::Result<bool> {
-        // `OFF` (the door's setting) would sync neither the log nor the database here.
+        // No busy handler: the checkpoint takes the write lock first and, with a handler, would
+        // wait for every reader that blocks the backfill or the restart while holding it.
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+        // `OFF` (the door's setting for a new log) would sync neither the log nor the database here.
         conn.pragma_update(None, "synchronous", "FULL")?;
         // The three columns are `busy`, `log` and `checkpointed`; `busy` is 1 when the
-        // checkpoint could not finish.
-        let (busy, _log, _checkpointed): (i64, i64, i64) =
+        // checkpoint could not finish, and `log` is -1 for a database that is not in WAL mode.
+        let (busy, log, _checkpointed): (i64, i64, i64) =
             conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
-        Ok(busy == 0)
+        Ok(busy == 0 && log >= 0)
     };
     match run() {
         Ok(finished) => finished,
@@ -3089,9 +3122,10 @@ mod tests {
         assert_eq!(index, 0, "the door created an index: it migrated");
     }
 
-    /// The door never checkpoints, neither at close nor when the log grows: SQLite's automatic
-    /// checkpoint (every 1000 pages by default) would sync neither the log nor the database under
-    /// `synchronous = OFF`. The control: a connection from the heavy `open_db` has the default.
+    /// The door never auto-checkpoints, neither at close nor when the log grows: SQLite's automatic
+    /// checkpoint (every 1000 pages by default) would run under the connection's `synchronous`
+    /// setting, which is `OFF` for a new log. The control: a connection from the heavy `open_db`
+    /// has the default. (The door's one explicit checkpoint past 4 MiB is a separate call.)
     #[test]
     fn the_door_connection_never_auto_checkpoints() {
         let (dir, heavy) = tmp();
@@ -3182,6 +3216,8 @@ mod tests {
 
     /// The checkpoint runs under `synchronous = FULL`: under `OFF` it would sync neither the log
     /// nor the database.
+    /// Limit: it reads the pragma after the call, so it shows the connection ends on FULL but
+    /// cannot see the order of the two statements (that the pragma ran before the checkpoint).
     #[test]
     fn the_checkpoint_runs_with_full_sync() {
         let (dir, door, _rows) = door_with_a_log_over(8 * 1024);
@@ -3227,6 +3263,123 @@ mod tests {
         other.execute_batch("ROLLBACK;").unwrap();
 
         assert_eq!(count_tool(&other, "door_tool"), rows, "a row is unreadable");
+    }
+
+    /// A checkpoint that finds a reader in its way gives up at once instead of waiting the
+    /// connection's 250 ms with the write lock held: it returns `false` in well under that, the
+    /// rows stay readable, and another connection that never waits (`busy_timeout(0)`) can write
+    /// right after. The log is over the limit, so the checkpoint really runs, and the reader
+    /// holds a snapshot from before the first door row, so it really cannot finish.
+    /// Limit: it cannot observe a writer that arrives during the checkpoint, only that the
+    /// call is short and leaves no lock behind.
+    #[test]
+    fn a_checkpoint_under_a_reader_does_not_wait() {
+        let dir = TempDir::new().unwrap();
+        drop(open_db(dir.path()).unwrap());
+        let path = dir.path().join(".codescout").join("usage.db");
+        let reader = Connection::open(&path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT COUNT(*) FROM tool_calls;")
+            .unwrap();
+        let door = open_db_door(dir.path()).unwrap();
+        let mut rows = 0;
+        while wal_len(&dir) <= 8 * 1024 {
+            insert_one_row(&door, "door_tool");
+            rows += 1;
+            assert!(rows < 200, "the log never passed 8 KiB");
+        }
+
+        let started = std::time::Instant::now();
+        let finished = door_checkpoint_if_wal_large(&door, &wal_path(&dir), 8 * 1024);
+        let elapsed = started.elapsed();
+        assert!(!finished, "a checkpoint cannot finish under a reader");
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "the checkpoint waited {elapsed:?} for the reader"
+        );
+
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .busy_timeout(std::time::Duration::from_millis(0))
+            .unwrap();
+        insert_one_row(&writer, "second_writer");
+        reader.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(
+            count_tool(&writer, "door_tool"),
+            rows,
+            "a row is unreadable"
+        );
+        assert_eq!(count_tool(&writer, "second_writer"), 1);
+    }
+
+    /// A writer that holds the lock makes the checkpoint give up at once as well.
+    #[test]
+    fn a_checkpoint_under_a_writer_does_not_wait() {
+        let (dir, door, _rows) = door_with_a_log_over(8 * 1024);
+        let other = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let started = std::time::Instant::now();
+        let finished = door_checkpoint_if_wal_large(&door, &wal_path(&dir), 8 * 1024);
+        let elapsed = started.elapsed();
+        other.execute_batch("ROLLBACK;").unwrap();
+        assert!(!finished, "a checkpoint cannot finish under a writer");
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "the checkpoint waited {elapsed:?} for the writer"
+        );
+    }
+
+    /// A database that is not in WAL mode has no log to checkpoint: `PRAGMA wal_checkpoint`
+    /// answers `busy = 0` with `log = -1`, which is not a finished checkpoint. A stray file at the
+    /// log path gets the function past the size test, so the pragma really runs.
+    #[test]
+    fn a_database_without_a_log_mode_is_not_a_finished_checkpoint() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("rollback.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1);")
+            .unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete", "precondition: not in WAL mode");
+        let stray = dir.path().join("rollback.db-wal");
+        std::fs::write(&stray, vec![0u8; 64]).unwrap();
+        assert!(!door_checkpoint_if_wal_large(&conn, &stray, 0));
+    }
+
+    fn synchronous(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// The door syncs a restarted log header whenever a log with content exists (`NORMAL` is 1) and
+    /// writes without sync (`OFF` is 0) only into a new or empty log. The first open here has no
+    /// log; its row makes one; the next open finds it. An emptied log is a new log again.
+    #[test]
+    fn the_door_connection_uses_normal_sync_over_a_live_log() {
+        let dir = TempDir::new().unwrap();
+        drop(open_db(dir.path()).unwrap());
+        assert_eq!(
+            wal_len(&dir),
+            0,
+            "precondition: no log after the heavy close"
+        );
+
+        let first = open_db_door(dir.path()).unwrap();
+        assert_eq!(synchronous(&first), 0, "no log: OFF");
+        insert_one_row(&first, "door_tool");
+        assert!(wal_len(&dir) > 0, "precondition: the row made a log");
+
+        let second = open_db_door(dir.path()).unwrap();
+        assert_eq!(synchronous(&second), 1, "a log with frames: NORMAL");
+        drop(second);
+        drop(first);
+        assert!(wal_len(&dir) > 0, "the door left the log");
+
+        std::fs::write(wal_path(&dir), b"").unwrap();
+        let third = open_db_door(dir.path()).unwrap();
+        assert_eq!(synchronous(&third), 0, "an empty log: OFF");
     }
 
     /// No log file means nothing to checkpoint: `false`, no error.

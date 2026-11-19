@@ -710,8 +710,8 @@ fn a_broken_usage_db_does_not_change_the_answer() {
     );
     let stderr = String::from_utf8_lossy(&broken.stderr);
     assert!(
-        stderr.contains("usage"),
-        "stderr names the usage db: {stderr}"
+        stderr.contains("the usage record of this call was not written"),
+        "stderr says the record was not written: {stderr}"
     );
 }
 
@@ -762,7 +762,8 @@ fn eight_doors_at_once_answer_and_every_row_is_written_or_reported() {
     );
 }
 
-// mutation: open the usage database under the worktree's own `.codescout/` (no worktree_main_root).
+// mutation: write into the worktree's own root (map the lock root onto `main_root` only for the
+// main checkout, or not at all): the main checkout's database then takes no row.
 #[test]
 fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
     let fx = fixture(5);
@@ -819,6 +820,63 @@ fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
         std::fs::canonicalize(&root).unwrap(),
         std::fs::canonicalize(&wt).unwrap(),
         "project_root is the worktree's own path"
+    );
+}
+
+// A project nested in a checkout has its own `.codescout/project.toml` and its own `usage.db`, as
+// `crates/*/.codescout/usage.db` in this repository: the server records for it there, so the door
+// does too, with the nested root in `project_root`. The checkout's database stays empty.
+// mutation: take the database root from the git root again (the row then lands in the checkout's).
+#[test]
+fn a_door_call_for_a_sub_project_writes_into_its_own_database() {
+    let fx = fixture(5);
+    let root = fx.project.path();
+    with_usage_db_at(root);
+    let sub = root.join("crates/foo");
+    std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+    std::fs::write(
+        sub.join(".codescout/project.toml"),
+        "[project]\nname = \"foo\"\n",
+    )
+    .unwrap();
+    with_usage_db_at(&sub);
+
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", sub.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\nstderr: {}",
+        printed(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert_eq!(
+        usage_rows_at(&sub).len(),
+        1,
+        "the row is in the sub-project"
+    );
+    assert!(
+        usage_rows_at(root).is_empty(),
+        "the checkout's database took no row"
+    );
+    let conn = rusqlite::Connection::open_with_flags(
+        sub.join(".codescout/usage.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let project_root: String = conn
+        .query_row("SELECT project_root FROM tool_calls", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&project_root).unwrap(),
+        std::fs::canonicalize(&sub).unwrap(),
+        "project_root is the sub-project"
     );
 }
 
@@ -935,6 +993,14 @@ fn a_project_without_a_usage_db_gets_none() {
         .filter(|n| n.starts_with("usage.db"))
         .collect();
     assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
+    // No database is not a failure: nothing is attempted, so nothing is reported.
+    for out in [&ok, &bad] {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("the usage record of this call was not written"),
+            "a project with no usage database gets no warning: {stderr}"
+        );
+    }
 }
 
 // mutation: set the door's busy timeout to 5 s, or let a lost row change the answer.
