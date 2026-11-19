@@ -9,7 +9,7 @@ closed: 2026-11-19
 opened: 2026-11-17
 owner: marius
 severity: low
-unverified: the table columns key, class, archived and fields still get FieldUndeclared with the declare-it-under-fields advice (residual, filed as its own bug)
+unverified: TRACKED e9a20e79fd93390d — the table columns key, class, archived and fields still get FieldUndeclared with the declare-it-under-fields advice.
 ---
 
 # BUG: the refusal for a reserved field name tells the agent to declare it under fields, which cannot work
