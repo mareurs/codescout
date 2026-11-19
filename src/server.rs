@@ -6628,13 +6628,15 @@ mod tests {
     /// project (new parameters on other tools need it), not a ratchet to spend. The nine
     /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
     ///
-    /// **Kept 2026-11-19, 57_574, after seven description edits on the advertised `doc`
-    /// schema.** `DOC_TEXT_EDITS` (`src/librarian/advertised.rs`) removes the references to
-    /// hidden parameters and the clauses for hidden actions from `limit`, `force`, `augment`,
-    /// `augment.prompt` and `augment.params`, on the advertised copy only. Measured:
-    /// `tool_surface_report_lengths` reports TOTAL 54_128 (headroom 3_446), 880 characters
-    /// below the entry above; the `doc` schema 15_684 → 14_804, row 17_166 → 16_286; no other
-    /// row moves. The constant is NOT lowered, for the reason given above.
+    /// **Kept 2026-11-19, 57_574, after seven description edits and one nested property left
+    /// the advertised `doc` schema.** `DOC_TEXT_EDITS` (`src/librarian/advertised.rs`) removes
+    /// the references to hidden parameters and the clauses for hidden actions from `limit`,
+    /// `force`, `augment`, `augment.prompt` and `augment.params`, and `DOC_HIDDEN_NESTED`
+    /// removes `augment.params_path`, which `create` always refuses; all on the advertised copy
+    /// only. Measured: `tool_surface_report_lengths` reports TOTAL 53_843 (headroom 3_731),
+    /// 1_165 characters below the entry above; the `doc` schema 15_684 → 14_519, row
+    /// 17_166 → 16_001; no other row moves. The constant is NOT lowered, for the reason given
+    /// above.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 

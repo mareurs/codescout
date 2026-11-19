@@ -1318,6 +1318,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// A string where the schema says boolean is refused with an error that names a type, so the
+    /// caller can see which kind of value was wrong.
+    #[tokio::test]
+    async fn a_string_where_a_boolean_is_expected_is_refused_naming_the_type() {
+        use crate::librarian::tools::Tool;
+        let ctx = mk_ctx();
+        let err = Artifact
+            .call(
+                &ctx,
+                json!({
+                    "action": "get",
+                    "id": "0123456789abcdef",
+                    "include_links": "true"
+                }),
+            )
+            .await
+            .unwrap_err();
+        let s = err.to_string().to_lowercase();
+        assert!(
+            s.contains("bool") || s.contains("string"),
+            "expected a type hint in the error, got: {s}"
+        );
+    }
+
     const PROBE_ACTIONS: [&str; 18] = [
         "find",
         "get",

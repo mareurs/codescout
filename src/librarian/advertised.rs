@@ -53,7 +53,7 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     (
         "augment.prompt",
         "Required when merge=false (create/replace). Not required when merge=true — a merge call may patch only params/render_template/etc. and leave the existing prompt untouched. ",
-        "",
+        "Required. ",
     ),
     (
         "augment.params",
@@ -62,15 +62,37 @@ pub(crate) const DOC_TEXT_EDITS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Properties inside an object property that only a hidden action honours, each as (parent,
+/// child). `augment` is an object that `create` reads, and `create` refuses its `params_path`
+/// (it is "only honored by doc(action=augment)"), so the advertised object does not offer it.
+/// The callable schema keeps it for the `augment` action.
+pub(crate) const DOC_HIDDEN_NESTED: &[(&str, &str)] = &[("augment", "params_path")];
+
 /// The schema `list_tools` advertises for `tool_name`: `schema` itself, except for `doc`, which
-/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read, then has the text
-/// edits of [`DOC_TEXT_EDITS`] applied to the descriptions that stay.
+/// loses the actions of [`DOC_HIDDEN`] and the parameters only they read, then the nested
+/// properties of [`DOC_HIDDEN_NESTED`], and has the text edits of [`DOC_TEXT_EDITS`] applied to
+/// the descriptions that stay.
 pub(crate) fn advertised_schema(tool_name: &str, schema: Value) -> Value {
     if tool_name == "doc" {
-        apply_text_edits(without_actions(schema, DOC_HIDDEN), DOC_TEXT_EDITS)
+        let schema = without_nested(without_actions(schema, DOC_HIDDEN), DOC_HIDDEN_NESTED);
+        apply_text_edits(schema, DOC_TEXT_EDITS)
     } else {
         schema
     }
+}
+
+/// Remove each (parent, child) property from the `properties` of the object property `parent`.
+/// An absent parent, or a parent with no `properties`, changes nothing.
+fn without_nested(mut schema: Value, hidden: &[(&str, &str)]) -> Value {
+    for (parent, child) in hidden {
+        if let Some(props) = schema
+            .pointer_mut(&format!("/properties/{parent}/properties"))
+            .and_then(Value::as_object_mut)
+        {
+            props.remove(*child);
+        }
+    }
+    schema
 }
 
 /// Apply each (path, find, replace) edit to the `description` at that path. A path that is
@@ -396,6 +418,46 @@ mod tests {
         assert_eq!(apply_text_edits(json!({}), edits), json!({}));
     }
 
+    /// A nested property that only a hidden action honours is in the callable schema and not in
+    /// the advertised one, and the rest of its object stays. Odd shapes change nothing.
+    #[test]
+    fn a_nested_property_only_a_hidden_action_honours_is_not_advertised() {
+        use serde_json::json;
+        assert!(
+            !DOC_HIDDEN_NESTED.is_empty(),
+            "anti-vacuity: the table has entries"
+        );
+        let full = callable();
+        let adv = advertised();
+        for (parent, child) in DOC_HIDDEN_NESTED {
+            let at = format!("/properties/{parent}/properties/{child}");
+            assert!(
+                full.pointer(&at).is_some(),
+                "`{parent}.{child}` is read by a hidden action, so the callable schema keeps it"
+            );
+            assert!(
+                adv.pointer(&at).is_none(),
+                "`{parent}.{child}` must not be advertised"
+            );
+            let siblings = adv
+                .pointer(&format!("/properties/{parent}/properties"))
+                .and_then(Value::as_object)
+                .map_or(0, |m| m.len());
+            assert!(
+                siblings > 3,
+                "`{parent}` keeps its other fields, found {siblings}"
+            );
+        }
+        let hidden: &[(&str, &str)] = &[("p", "c"), ("absent", "c")];
+        let schema = json!({"properties": {"p": {"properties": {"c": {}, "k": {}}}, "q": {}}});
+        let out = without_nested(schema, hidden);
+        assert_eq!(
+            out,
+            json!({"properties": {"p": {"properties": {"k": {}}}, "q": {}}})
+        );
+        assert_eq!(without_nested(json!({}), hidden), json!({}));
+    }
+
     #[test]
     fn other_tools_pass_through() {
         let s = Librarian.input_schema();
@@ -517,11 +579,15 @@ mod tests {
         }
     }
 
-    /// A parameter that left the schema must not be named as a parameter by a description that
-    /// stays: the reader looks for it and finds nothing. A new description that does this is
-    /// fixed with an entry in `DOC_TEXT_EDITS`.
+    /// A parameter that left the schema must not be named as a parameter by a property
+    /// description that stays: the reader looks for it and finds nothing. A new description that
+    /// does this is fixed with an entry in `DOC_TEXT_EDITS`. The scope is the property
+    /// descriptions of the input schema. The tool-level description names every action, hidden
+    /// ones included, on purpose (`tool_descriptions_name_every_action_they_claim_to_enumerate`
+    /// in `src/server.rs`), and hidden action names in property prose are allowed: they say
+    /// where a callable action is.
     #[test]
-    fn an_advertised_description_names_no_hidden_parameter() {
+    fn an_advertised_property_description_names_no_hidden_parameter() {
         let mut seen = Vec::new();
         collect_descriptions(&advertised(), "", &mut seen);
         assert!(
