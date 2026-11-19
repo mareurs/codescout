@@ -1,13 +1,13 @@
 ---
 id: '171ecb0b8c6ffdf8'
 kind: bug
-status: open
+status: investigating
 title: 'BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR'
 tags:
 - cluster/unclassified
 opened: 2026-11-19
 severity: low
-unverified: 'Root cause not established: which tests read the `.git` at the temp root, and who creates it, were not measured. The 2026-11-19 failure (`a_link_names_the_row_whose_file_it_wrote_...`) was not tied to the `.git` directory.'
+unverified: The cause is shown for one test (the artifact link test) by an A/B on the presence of an empty `.git` at the temp root. The other 12 failures of the earlier A/B and the creator of `/home/marius/.cache/cc-tmp/.git` are not established.
 ---
 
 # BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR
@@ -36,7 +36,7 @@ Linux, `TMPDIR=/home/marius/.cache/cc-tmp` (set for the Claude Code session), a 
 
 ## Root cause
 
-Not established. Observed: an empty `.git` directory at the root of the ambient `TMPDIR`, and a modification time of today, so something creates or touches it. A grep of `src`, `tests`, `scripts` and `crates` for a join of the temp directory with `.git` found nothing. For the 2026-11-19 test the failing step is a link-text read of `[[t]]`, which is not obviously about `.git`.
+Established for one test, not for the other twelve (2026-11-19). `lookup_git_root` (`src/librarian/current_project.rs:55-63`) walks up the ancestors and returns the first one where `.git` `exists()`, an empty directory included. `plan_relation_line` (`src/librarian/tools/link.rs`, near the call to `lookup_git_root`) skips the relation line when no git root is found, and otherwise reads the source document. The test `a_link_names_the_row_whose_file_it_wrote_for_each_rel_in_and_out_of_a_worktree` (`src/librarian/tools/artifact.rs:782`) never creates its source file `docs/trackers/t.md`, so it passes only when no `.git` lies above its tempdir. Under the ambient `TMPDIR`, `/home/marius/.cache/cc-tmp/.git` (an empty directory, so `git` does not call it a repository but `exists()` does) is found, the source is read and `cannot read [[t]]: No such file or directory` follows. Who creates that `.git` is not known.
 
 ## Evidence
 
@@ -48,7 +48,7 @@ Not established. Observed: an empty `.git` directory at the root of the ambient 
 
 ## Hypotheses tried
 
-None beyond the grep above.
+A/B on one variable, 2026-11-19 (session `9ba5c9a4`), same command and code: `TMPDIR=/dev/shm/gitab-clean scripts/with-slot.sh cargo test -p codescout --lib -- a_link_names_the_row_whose_file_it_wrote` gave 1 passed; the same command with `TMPDIR=/dev/shm/gitab-marked`, a directory that holds an empty `.git`, gave 1 failed with the error above. The ambient `TMPDIR` gave the same failure. This ties the failure of that one test to the `.git` at the temp root. It does not show that the other 12 failures of the earlier A/B have this cause.
 
 ## Fix
 
@@ -64,7 +64,7 @@ Run targeted tests with a clean `TMPDIR`: `TMPDIR=/dev/shm/<dir> scripts/with-sl
 
 ## Resume
 
-Find who creates `/home/marius/.cache/cc-tmp/.git` (watch it with `inotifywait`, or bisect by running test groups and checking its mtime). Then decide between fixing the tests and giving `with-slot.sh` a clean `TMPDIR`. The same decision may cover the `tools::grep` "outside a git repo" tests.
+Decide the fix with the operator. Options: (a) the test creates its source file, or the tests that need "no git repository" put a `.git`-free root under their own control; (b) `scripts/with-slot.sh` sets a clean `TMPDIR` as `scripts/gate.sh` does, which fixes every test of this kind at once and makes a targeted run match the gate. Before fixing, run the other 12 failing tests of the earlier A/B under `gitab-marked` to see if they have the same cause. Who creates `/home/marius/.cache/cc-tmp/.git` is still open (`inotifywait` on it).
 
 ## References
 
