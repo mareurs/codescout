@@ -13,7 +13,7 @@ unverified: Not fixed and no test exists; the loss rate at a 250 ms busy timeout
 
 ## Summary
 
-When the MCP server's recorder cannot write a row, it appends one tab-separated line to `<home project>/.codescout/usage-dropped-rows.log`. When `codescout call` cannot write its row it prints one `WARN` line on stderr and nothing else, and `codescout py` discards stderr when the script succeeds. A door drop therefore leaves no trace that a probe reading the log can count, and with the door's 250 ms busy timeout the drops are common whenever a writer holds the lock.
+When the MCP server's recorder cannot write a row, it appends one tab-separated line to `<home project>/.codescout/usage-dropped-rows.log`. When `codescout call` cannot write its row it prints one `WARN` line on stderr and nothing else, and `codescout py` discards stderr when the script succeeds. A door drop therefore leaves no trace that a probe reading the log can count, and drops happen whenever a writer holds the lock for more than 250 ms (the door's busy timeout).
 
 ## Class fit
 
