@@ -339,7 +339,7 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
 - **Memories** — reference material read on demand via `memory(action: "read", topic: ...)`. Update
   with `memory(action: "write", topic: ..., content: ...)`.
 - **Growing a memory** — `memory(action: "add", topic: ..., subject: "<section>", content: "...")` appends to one
-  section of a topic (creating it when missing); `memory(action: "edit", topic: ..., subject: ..., old_string: ..., new_string: ...)`
+  section of an existing topic (creating the section when missing); `memory(action: "edit", topic: ..., subject: ..., old_string: ..., new_string: ...)`
   changes a passage inside a section.
   Search by meaning with `memory(action: "read", query: "...")` when the topic name isn't known.
 - **Extended docs & project context** are available as MCP resources:
@@ -401,10 +401,12 @@ context. This is optional; skip if nothing personal applies yet.
 ## Optional: Growing a Memory
 
 For knowledge learned during work — personal preferences, recurring patterns,
-project-specific findings — add it to the topic that holds it instead of rewriting the topic:
+project-specific findings — add it to the topic that holds it instead of rewriting the topic.
+A topic that does not exist is refused by every section call, so create it first with
+`memory(action: "write", topic: ..., content: ...)`:
 
-- `memory(action: "add", topic: "conventions", subject: "Testing", content: "Always run integration tests with --release flag")` — append to the section `Testing`, creating it when missing
-- `memory(action: "add", topic: "notes", subject: "Local setup", content: "...", private: true)` — keep a machine-specific note out of shared memories
+- `memory(action: "add", topic: "conventions", subject: "Testing", content: "Always run integration tests with --release flag")` — append to the section `Testing`, creating the section when missing
+- `memory(action: "add", topic: "<private topic>", subject: "Local setup", content: "...", private: true)` — keep a machine-specific note out of shared memories, in a private topic created first with `memory(action: "write", topic: ..., content: ..., private: true)`
 - `memory(action: "edit", topic: "conventions", subject: "Testing", old_string: "...", new_string: "...")` — change one passage
 - `memory(action: "read", query: "testing preferences")` — search by meaning later
 <!-- @end -->

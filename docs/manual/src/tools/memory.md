@@ -19,8 +19,8 @@ The `memory` tool gives the agent persistent, project-scoped storage. Notes writ
 | `old_string`, `new_string` | string | for `edit` | — | The passage to replace (it must occur once in the section or entry) and its replacement |
 | `status` | string | for `close` | — | A terminal status the box's readme declares |
 | `fields` | object | no | — | For `add` on a box: the entry's declared fields |
-| `query` | string | for a search | — | Natural-language query |
-| `limit` | integer | no | `5` | For `read` with `box` and `query`: the number of hits |
+| `query` | string | for a search | — | Natural-language query. `read` with `box` needs one: without it the call is refused |
+| `limit` | integer | no | `5` | For `read` with `query` (alone, or with `box`): the number of hits |
 | `sections` | array | no | — | For `read` on a topic: only these sections |
 | `force` | boolean | no | `false` | For `write`: bypass the shrink guard |
 | `private` | boolean | no | `false` | If true, use the gitignored private store (personal notes not shared with teammates) |
@@ -74,7 +74,7 @@ A topic is stable reference knowledge, so most changes touch one section. These 
 
 **Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the anchor step has something to say.
 
-**Tips:** A `subject` that matches no section, or two sections, is refused and the error lists the nearest section names. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
+**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section; for `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
 
 ---
 
@@ -245,6 +245,8 @@ Re-hash the code anchors of a topic to clear a staleness warning without rewriti
 
 A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box.
 
+**Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box with its readme, its kinds, its fields and its statuses. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
+
 > **A box needs the librarian runtime.** Every box change goes through the `doc` tool, so the box's own checks apply, and the `doc` tool exists only when the librarian runtime starts (it does, unless `LIBRARIAN_ENABLED=0` or `[librarian] enabled = false`). Without it a box call is refused and names that cause; topic calls still work.
 
 > **An entry made through `memory` is not committed.** It is written to the working tree only. The answer says `"committed": false` and names the route that commits it: `codescout box <key> add`.
@@ -258,7 +260,7 @@ A box is a folder of entries whose `readme.md` declares its entry kinds, its fie
   "kind": "residual",
   "subject": "Timeout flake in the attribution gate",
   "content": "Seen twice on the shared checkout.",
-  "fields": { "area": "gate" }
+  "fields": { "direction": "box" }
 }
 ```
 
@@ -280,20 +282,22 @@ A box is a folder of entries whose `readme.md` declares its entry kinds, its fie
   "action": "close",
   "box": "residuals",
   "subject": "Timeout flake in the attribution gate",
-  "status": "fixed",
+  "status": "done",
   "content": "The lock timeout was raised in the fix commit."
 }
 ```
 
-`edit` with `box` replaces `old_string` by `new_string` inside the entry `subject`. `read` with `box` and `query` searches that box only; `list` with `box` lists its live entries:
+`edit` with `box` replaces `old_string` by `new_string` inside the entry `subject`. `read` with `box` and `query` searches that box only (without a `query` it is refused); `list` with `box` lists its live entries:
 
 ```json
 { "action": "read", "box": "residuals", "query": "attribution flake", "limit": 3 }
 ```
 
-**Output:** `{ "box": ..., "entry": { "title": ..., "path": ... }, "committed": false, "hint": ... }`
+**Output of `add`, `edit`, `now` and `close`:** `{ "box": ..., "entry": { "title": ..., "path": ... }, "committed": false, "hint": ... }`.
 
-**Tips:** A `kind`, a `status` or a field the readme does not declare is refused, and the error lists the declared values. A `subject` that matches no live entry is refused and names the nearest entries.
+**Output of `read` and `list` with `box`:** `{ "box": ..., "dir": ..., "count": N, "entries": [{ "title", "status", "path", "id" }, ...] }`, plus a `note` when there is no entry, and, for a query, the `query`. A query also carries `has_more`: when it is true, more entries may match than `limit` let through, and `more_hint` names a larger `limit` (twice the one used). Re-call with that `limit` or a narrower `query`.
+
+**Tips:** A `kind`, a `status` or a field the readme does not declare is refused, and the error lists the declared values; `close` takes a terminal status only (`done` and `wontfix` in `residuals`). A `subject` that matches no live entry is refused and names the nearest entries.
 
 ---
 
