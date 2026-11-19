@@ -1,10 +1,6 @@
 //! The `doc` schema as `list_tools` advertises it: the full callable schema minus the actions
 //! that stay callable but are not listed, and minus the parameters only those actions read.
 
-// Nothing outside the tests calls this yet; `list_tools` wires it in the next task, which removes
-// this attribute.
-#![allow(dead_code)]
-
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -101,7 +97,7 @@ mod tests {
     }
 
     fn advertised() -> Value {
-        advertised_schema("doc", callable())
+        advertised_schema(Artifact.name(), callable())
     }
 
     fn enum_of(schema: &Value) -> Vec<String> {
@@ -280,6 +276,40 @@ mod tests {
         for (action, _) in DOC_HIDDEN {
             assert!(all.contains(*action), "`{action}` is not a callable action");
         }
+    }
+
+    /// Odd shapes on a synthetic schema: a hidden property that is also `required` leaves
+    /// `required` with it, and a schema with no `properties`, no `action.enum`, or a
+    /// non-string description passes through without a panic and unchanged where nothing applies.
+    #[test]
+    fn odd_schema_shapes_do_not_panic() {
+        use serde_json::json;
+        let hidden: &[(&str, &[&str])] = &[("graft", &["from_id"])];
+
+        let out = without_actions(
+            json!({
+                "required": ["action", "from_id"],
+                "properties": {
+                    "action": {"enum": ["find", "graft"]},
+                    "from_id": {"description": "graft: source"},
+                    "note": {"description": 7}
+                }
+            }),
+            hidden,
+        );
+        assert_eq!(out["required"], json!(["action"]));
+        assert_eq!(out["properties"]["action"]["enum"], json!(["find"]));
+        assert!(out["properties"].get("from_id").is_none());
+        assert_eq!(out["properties"]["note"]["description"], json!(7));
+
+        let no_props = json!({"type": "object", "required": ["from_id"]});
+        assert_eq!(
+            without_actions(no_props, hidden),
+            json!({"type": "object", "required": []})
+        );
+        let no_enum = json!({"properties": {"action": {"type": "string"}}});
+        assert_eq!(without_actions(no_enum.clone(), hidden), no_enum);
+        assert_eq!(without_actions(json!({}), hidden), json!({}));
     }
 
     #[test]

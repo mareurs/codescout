@@ -467,6 +467,52 @@ fn schema_prints_the_input_schema_without_a_project() {
         "--schema opened no catalog"
     );
 }
+// The MCP `list_tools` advertises nine of the eighteen `doc` actions; the door answers with the
+// callable schema, so a script still sees every action (`src/librarian/advertised.rs`).
+// mutation: make `--schema` print the advertised schema (`advertised_schema("doc", ..)`).
+#[test]
+fn schema_lists_all_eighteen_doc_actions_including_the_unadvertised() {
+    let empty = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(state.path().join("no-startup.env"), "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .args(["call", "doc", "--schema"])
+        .current_dir(empty.path())
+        .env("XDG_STATE_HOME", state.path())
+        .env("LIBRARIAN_WORKSPACE", state.path().join("workspace.toml"))
+        .env("LIBRARIAN_DB", state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", state.path().join("no-startup.env"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v = printed(&out);
+    let actions: Vec<&str> = v["properties"]["action"]["enum"]
+        .as_array()
+        .expect("the action enum")
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    assert_eq!(actions.len(), 18, "{actions:?}");
+    assert!(actions.contains(&"graft"), "{actions:?}");
+}
+
+// mutation: make the door refuse an action `list_tools` does not advertise.
+#[test]
+fn an_unadvertised_action_still_reaches_its_arm_through_the_door() {
+    let fx = fixture(1);
+    let out = door(&fx, &json!({"action": "graph"}));
+    let both = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !both.contains("unknown action"),
+        "`graph` is callable though not advertised: {both}"
+    );
+    assert!(!both.trim().is_empty(), "the door printed an answer");
+}
 
 /// Run `git` in `dir` with an identity and no global, system or hook configuration (an empty
 /// global config file, `GIT_CONFIG_NOSYSTEM`, and a `core.hooksPath` that holds no hook), so the
