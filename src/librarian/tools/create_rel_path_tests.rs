@@ -1,8 +1,8 @@
 //! `create` results and the routed writes name the document by location (E4c-1 Task 2).
 //!
-//! `create` answers `{id, abs_path, rel_path, key?}` on every path: `rel_path` is relative to the
+//! `create` answers `{id, abs_path, rel_path, key}` on every path: `rel_path` is relative to the
 //! git root of the session (forward slashes), `key` is `identity::key::key_of` over that path and
-//! is absent when the file name gives none or the key space puts the path outside it. `update`
+//! is `null` when the file name gives none or the key space puts the path outside it. `update`
 //! answers exactly what it answered before. `name_the_target` adds `rel_path` beside the
 //! `abs_path` it adds.
 
@@ -69,7 +69,7 @@ async fn create_result_carries_rel_path_and_a_key_when_the_name_gives_one() {
 }
 
 #[tokio::test]
-async fn create_result_of_a_file_without_a_key_has_no_key_and_has_rel_path() {
+async fn create_result_of_a_file_without_a_key_has_a_null_key_and_has_rel_path() {
     let tmp = tempfile::TempDir::new().unwrap();
     let ctx = ctx_for(tmp.path(), tmp.path(), None);
 
@@ -77,14 +77,24 @@ async fn create_result_of_a_file_without_a_key_has_no_key_and_has_rel_path() {
     let v = create::call(&ctx, spec("docs/Spec Notes.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["abs_path", "id", "rel_path"], "{v}");
+    assert_eq!(
+        sorted_keys(&v),
+        ["abs_path", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["key"], Value::Null, "{v}");
     assert_eq!(v["rel_path"], json!("docs/Spec Notes.md"));
 
     // A hex16-shaped name is refused as a key too.
     let v = create::call(&ctx, spec("docs/0123456789abcdef.md"))
         .await
         .unwrap();
-    assert_eq!(sorted_keys(&v), ["abs_path", "id", "rel_path"], "{v}");
+    assert_eq!(
+        sorted_keys(&v),
+        ["abs_path", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["key"], Value::Null, "{v}");
 }
 
 #[tokio::test]
@@ -113,7 +123,7 @@ async fn create_in_a_subproject_reports_the_git_root_relative_path() {
 }
 
 #[tokio::test]
-async fn create_outside_the_key_space_reports_no_key() {
+async fn create_outside_the_key_space_reports_a_null_key() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::create_dir_all(tmp.path().join(".codescout")).unwrap();
     std::fs::write(
@@ -124,7 +134,12 @@ async fn create_outside_the_key_space_reports_no_key() {
     let ctx = ctx_for(tmp.path(), tmp.path(), None);
 
     let v = create::call(&ctx, spec("contrib/x.md")).await.unwrap();
-    assert_eq!(sorted_keys(&v), ["abs_path", "id", "rel_path"], "{v}");
+    assert_eq!(
+        sorted_keys(&v),
+        ["abs_path", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["key"], Value::Null, "{v}");
     assert_eq!(v["rel_path"], json!("contrib/x.md"));
 
     // The control: the same name outside the excluded folder has a key, so the answer above
