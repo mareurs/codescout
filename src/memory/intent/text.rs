@@ -1,15 +1,21 @@
 //! Pure section functions: a document string in, a [`SectionChange`] out.
 //!
-//! A `subject` names a section by equality of normalised heading text (marks and case and inner
-//! whitespace ignored), never by prefix or substring: [`locate`] finds the one heading and hands
-//! the markdown edit engine that heading's exact text, so the engine's fuzzy tiers cannot bind a
-//! neighbouring section. Among equal names the topic's section level wins over deeper twins.
+//! A `subject` names a section by equality of normalised heading text (case, inner whitespace and
+//! inline formatting ignored), never by prefix or substring: [`locate`] finds the one heading and
+//! hands the markdown edit engine that heading's exact text, so the engine's fuzzy tiers cannot
+//! bind a neighbouring section.
+//!
+//! A bare subject names a section at the topic's section level (the shallowest level from `##`
+//! down, `##` when there is none), so it never binds the document's `# Title` nor a nested
+//! subsection; a name that exists only at another level, or at several, is refused and the agent is
+//! told to spell the level (`### Notes`). A subject spelled with `#` marks names that level only.
+//! A section that does not exist is created at the topic's level (or the spelled one).
 
 use anyhow::{bail, Result};
 
 use crate::tools::file_summary::{
-    heading_level, parse_all_headings, resolve_section_range, HeadingInfo, HeadingQuery,
-    SectionRange,
+    heading_level, parse_all_headings, resolve_section_range, strip_inline_formatting, HeadingInfo,
+    HeadingQuery, SectionRange,
 };
 use crate::tools::markdown::edit_markdown::{perform_scoped_edit, perform_section_edit_ext};
 use crate::tools::RecoverableError;
@@ -27,7 +33,8 @@ pub(crate) struct SectionChange {
 }
 
 /// Appends `text` as a new paragraph at the end of the section `subject`. When no such section
-/// exists, appends `\n## {subject}\n\n{text}\n` at the end of `doc`.
+/// exists, appends `\n{hashes} {subject}\n\n{text}\n` at the end of `doc`, where `hashes` is the
+/// topic's section level (`##` unless the document's sections are deeper).
 pub(crate) fn append_to_section(doc: &str, subject: &str, text: &str) -> Result<SectionChange> {
     match locate(doc, subject)? {
         Located::Found(found) => {
@@ -46,26 +53,8 @@ pub(crate) fn replace_section(doc: &str, subject: &str, text: &str) -> Result<Se
         Located::Found(found) => found,
         Located::Missing { .. } => return append_new_section(doc, subject, text),
     };
-    let range = &found.range;
-    let body = normalized_text(doc, text)?;
-    // The engine reads a first line that is a heading of the section's own level as the section's
-    // new heading, which would drop the one this function promises to keep.
-    if body
-        .lines()
-        .next()
-        .and_then(|l| heading_level(l.trim_end()))
-        == Some(range.level)
-    {
-        bail!(
-            "the new body of section {:?} opens with a level-{} heading, which would replace the \
-             section heading; start the body with text, or with a deeper heading",
-            range.heading_text,
-            range.level
-        );
-    }
-    let content =
-        perform_section_edit_ext(doc, found.query(), "replace", Some(&body), None, false)?;
-    Ok(change(doc, content, range))
+    let content = splice_body(doc, &found.range, text)?;
+    Ok(change(doc, content, &found.range))
 }
 
 /// Replaces `old_string` by `new_string` inside the section `subject`. `old_string` must occur
@@ -123,11 +112,40 @@ enum Located {
 /// A heading's name for comparison: the `#` marks and surrounding whitespace removed, inner
 /// whitespace runs collapsed to one space, lowercased.
 fn normalize(name: &str) -> String {
-    name.trim_start_matches('#')
-        .split_whitespace()
+    let name = name.trim();
+    // Only a real marker (1-6 `#` and a space) is a level; `#1 priority` is a name.
+    let name = if heading_level(name).is_some() {
+        name.trim_start_matches('#')
+    } else {
+        name
+    };
+    strip_inline_formatting(name).to_lowercase()
+}
+
+/// The topic's section level: the shallowest heading level from `##` down, `##` when there is no
+/// such heading. This is the boundary `memory/filter.rs` splits a topic on, so a section created at
+/// this level stays addressable by `sections=`.
+fn topic_level(headings: &[HeadingInfo]) -> usize {
+    headings
+        .iter()
+        .map(|h| h.level)
+        .filter(|level| *level >= 2)
+        .min()
+        .unwrap_or(2)
+}
+
+/// A refusal of the caller's input: `RecoverableError`, so the agent gets the hint and retries.
+fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
+    RecoverableError::with_hint(message, hint).into()
+}
+
+/// The lines of `headings` as `"3, 7"`.
+fn line_list(headings: &[&HeadingInfo]) -> String {
+    headings
+        .iter()
+        .map(|h| h.line.to_string())
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+        .join(", ")
 }
 
 /// Finds the one heading whose normalised name equals the normalised `subject`. The engine's
@@ -140,26 +158,63 @@ fn normalize(name: &str) -> String {
 fn locate(doc: &str, subject: &str) -> Result<Located> {
     let subject = subject.trim();
     if subject.contains(['\n', '\r']) {
-        bail!("the section name {subject:?} spans more than one line");
+        return Err(refuse(
+            format!("the section name {subject:?} spans more than one line"),
+            "pass the section name as one line of text, without line breaks",
+        ));
     }
     let wanted = normalize(subject);
-    if wanted.is_empty() {
-        bail!("the section name is empty");
+    if wanted.is_empty() || subject.chars().all(|c| c == '#') {
+        return Err(refuse(
+            "the section name is empty",
+            "pass the name of the section, e.g. \"Build commands\"",
+        ));
     }
     let headings = parse_all_headings(doc);
     let named: Vec<&HeadingInfo> = headings
         .iter()
         .filter(|h| normalize(&h.text) == wanted)
         .collect();
-    let topic_level = headings
-        .iter()
-        .map(|h| h.level)
-        .filter(|level| *level >= 2)
-        .min()
-        .unwrap_or(2);
-    let level = heading_level(subject).unwrap_or(topic_level);
-    let at_level: Vec<&HeadingInfo> = named.iter().copied().filter(|h| h.level == level).collect();
-    let candidates = if at_level.is_empty() { named } else { at_level };
+    let topic = topic_level(&headings);
+
+    let candidates: Vec<&HeadingInfo> = match heading_level(subject) {
+        // Spelled with `#` marks: that level only.
+        Some(level) => named.iter().copied().filter(|h| h.level == level).collect(),
+        None => {
+            let mut levels: Vec<usize> = named.iter().map(|h| h.level).collect();
+            levels.sort_unstable();
+            levels.dedup();
+            match levels.as_slice() {
+                [] => Vec::new(),
+                [level] if *level == topic => named,
+                [level] => {
+                    let spelled = format!("{} {subject}", "#".repeat(*level));
+                    return Err(refuse(
+                        format!(
+                            "section {subject:?} exists only as a level-{level} heading (line {}), \
+                             not at this topic's section level {topic}",
+                            line_list(&named)
+                        ),
+                        format!("spell the level, e.g. `{spelled}`, or choose another name"),
+                    ));
+                }
+                _ => {
+                    return Err(refuse(
+                        format!(
+                            "heading '{subject}' found at {} levels (lines {})",
+                            levels.len(),
+                            line_list(&named)
+                        ),
+                        format!(
+                            "spell the level with # marks, e.g. `{} {subject}`, or rename one of \
+                             the headings",
+                            "#".repeat(topic)
+                        ),
+                    ));
+                }
+            }
+        }
+    };
 
     match candidates.as_slice() {
         [] => Ok(Located::Missing {
@@ -178,24 +233,22 @@ fn locate(doc: &str, subject: &str) -> Result<Located> {
             };
             Ok(Located::Found(found))
         }
-        several => {
-            let lines: Vec<String> = several.iter().map(|h| h.line.to_string()).collect();
-            Err(RecoverableError::with_hint(
-                format!(
-                    "heading '{}' found {} times (lines {})",
-                    subject,
-                    several.len(),
-                    lines.join(", ")
-                ),
-                "Rename one of them, or address the section by a heading text that is unique.",
-            )
-            .with_extra("heading_ambiguous", serde_json::json!(true))
-            .with_extra(
-                "occurrences",
-                serde_json::json!(several.iter().map(|h| h.line).collect::<Vec<_>>()),
-            )
-            .into())
-        }
+        several => Err(RecoverableError::with_hint(
+            format!(
+                "heading '{}' found {} times (lines {})",
+                subject,
+                several.len(),
+                line_list(several)
+            ),
+            "Headings compare without regard to case, extra whitespace or inline formatting; \
+             rename one of them so the name is unique.",
+        )
+        .with_extra("heading_ambiguous", serde_json::json!(true))
+        .with_extra(
+            "occurrences",
+            serde_json::json!(several.iter().map(|h| h.line).collect::<Vec<_>>()),
+        )
+        .into()),
     }
 }
 
@@ -235,11 +288,22 @@ fn nearest_names(headings: &[HeadingInfo], wanted: &str) -> Vec<String> {
 fn require(doc: &str, subject: &str) -> Result<Found> {
     match locate(doc, subject)? {
         Located::Found(found) => Ok(found),
-        Located::Missing { nearest } => Err(RecoverableError::with_hint(
-            format!("section {:?} not found", subject.trim()),
-            format!("nearest headings: {}", nearest.join(", ")),
-        )
-        .into()),
+        Located::Missing { nearest } => {
+            let hint = if nearest.is_empty() {
+                "this document has no headings, so there is no section to change; `add` creates \
+                 the section"
+                    .to_string()
+            } else {
+                format!(
+                    "nearest headings: {}; use one of these, or `add` creates the section",
+                    nearest.join(", ")
+                )
+            };
+            Err(refuse(
+                format!("section {:?} not found", subject.trim()),
+                hint,
+            ))
+        }
     }
 }
 
@@ -248,7 +312,10 @@ fn require(doc: &str, subject: &str) -> Result<Found> {
 fn normalized_text(doc: &str, text: &str) -> Result<String> {
     let trimmed = text.trim_matches(['\r', '\n']);
     if trimmed.trim().is_empty() {
-        bail!("the text is empty");
+        return Err(refuse(
+            "the text is empty",
+            "pass the text to write; it must hold more than whitespace",
+        ));
     }
     let lf = trimmed.replace("\r\n", "\n");
     Ok(if doc.contains("\r\n") {
@@ -258,22 +325,34 @@ fn normalized_text(doc: &str, text: &str) -> Result<String> {
     })
 }
 
+/// The line ending `doc` is written with: CRLF when it holds one, else LF.
+fn eol_of(doc: &str) -> &'static str {
+    if doc.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
 /// Appends the missing section at the end of `doc`.
 fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionChange> {
     let body = normalized_text(doc, text)?;
-    let eol = if doc.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = eol_of(doc);
     let subject = subject.trim();
     let heading = if heading_level(subject).is_some() {
         subject.to_string()
     } else {
-        format!("## {subject}")
+        let level = topic_level(&parse_all_headings(doc));
+        format!("{} {subject}", "#".repeat(level))
     };
     let content = format!("{doc}{eol}{heading}{eol}{eol}{body}{eol}");
     let new_section = match locate(&content, subject)? {
         Located::Found(found) => {
             section_text(&content, found.range.heading_line, found.range.end_line)
         }
-        Located::Missing { .. } => String::new(),
+        Located::Missing { .. } => {
+            bail!("section {subject:?} was appended but cannot be found in the result")
+        }
     };
     Ok(SectionChange {
         content,
@@ -286,13 +365,9 @@ fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionCha
 /// lines that followed it where they were.
 fn splice_paragraph(doc: &str, range: &SectionRange, text: &str) -> Result<String> {
     let body = normalized_text(doc, text)?;
-    let eol = if doc.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = eol_of(doc);
     let lines: Vec<&str> = doc.split_inclusive('\n').collect();
-    let heading_idx = range.heading_line - 1;
-    let mut tail = range.end_line.min(lines.len());
-    while tail > heading_idx + 1 && lines[tail - 1].trim().is_empty() {
-        tail -= 1;
-    }
+    let tail = section_tail(&lines, range);
     let mut out = lines[..tail].concat();
     if !out.ends_with('\n') {
         out.push_str(eol);
@@ -301,6 +376,56 @@ fn splice_paragraph(doc: &str, range: &SectionRange, text: &str) -> Result<Strin
     out.push_str(&body);
     out.push_str(eol);
     // Text that sat directly under the next heading keeps a blank line between them.
+    if lines.get(tail).is_some_and(|next| !next.trim().is_empty()) {
+        out.push_str(eol);
+    }
+    out.push_str(&lines[tail..].concat());
+    Ok(out)
+}
+
+/// The index just past the last non-blank line of the section `range` in `lines`, never before the
+/// line after its heading.
+fn section_tail(lines: &[&str], range: &SectionRange) -> usize {
+    let heading_idx = range.heading_line - 1;
+    let mut tail = range.end_line.min(lines.len());
+    while tail > heading_idx + 1 && lines[tail - 1].trim().is_empty() {
+        tail -= 1;
+    }
+    tail
+}
+
+/// Replaces everything between the section's heading and its trailing blank lines (subsections
+/// included) by `text`, written with the document's line ending.
+fn splice_body(doc: &str, range: &SectionRange, text: &str) -> Result<String> {
+    let body = normalized_text(doc, text)?;
+    // A first line that is a heading of the section's own level would sit beside the heading this
+    // function promises to keep and cut the section in two.
+    if body
+        .lines()
+        .next()
+        .and_then(|l| heading_level(l.trim_end()))
+        == Some(range.level)
+    {
+        return Err(refuse(
+            format!(
+                "the new body of section {:?} opens with a level-{} heading, which would split \
+                 the section",
+                range.heading_text, range.level
+            ),
+            "start the body with text, or with a deeper heading",
+        ));
+    }
+    let eol = eol_of(doc);
+    let lines: Vec<&str> = doc.split_inclusive('\n').collect();
+    let heading_idx = range.heading_line - 1;
+    let tail = section_tail(&lines, range);
+    let mut out = lines[..=heading_idx].concat();
+    if !out.ends_with('\n') {
+        out.push_str(eol);
+    }
+    out.push_str(eol);
+    out.push_str(&body);
+    out.push_str(eol);
     if lines.get(tail).is_some_and(|next| !next.trim().is_empty()) {
         out.push_str(eol);
     }
@@ -491,10 +616,15 @@ mod tests {
             edit_in_section(doc, "Dup", "first", "x"),
             drop_section(doc, "Dup"),
         ] {
-            let message = result.unwrap_err().to_string();
+            let err = result.unwrap_err();
+            let message = err.to_string();
             assert!(
-                message.contains('1') && message.contains('9') && message.contains("2 times"),
+                message.contains("found 2 times (lines 1, 9)"),
                 "the refusal names both heading lines: {message}"
+            );
+            assert!(
+                message.contains("rename one of them"),
+                "the hint says what to do: {message}"
             );
         }
     }
@@ -517,24 +647,192 @@ mod tests {
     }
 
     #[test]
-    fn a_subject_is_matched_at_the_topics_section_level() {
-        // The topic's sections are `##`; `Child` is a `###` inside Parent. A bare subject names
-        // the `##` level, so `Parent` resolves to the `##` heading and ignores the `###`.
-        let doc = "# T\n\n## Parent\n\nparent body\n\n### Parent\n\nnested twin\n";
-        let change = append_to_section(doc, "Parent", "added").unwrap();
-        assert!(
-            change.content.contains("nested twin\n\nadded\n"),
-            "appended at the end of the `##` section, which includes its `###` child: {:?}",
-            change.content
-        );
-    }
-
-    #[test]
     fn a_subject_that_is_empty_or_spans_lines_is_refused() {
         let doc = "## A\n\nbody\n";
         assert!(append_to_section(doc, "  ", "x").is_err());
         assert!(append_to_section(doc, "A\n## Injected", "x").is_err());
         assert!(append_to_section(doc, "A", " \n ").is_err(), "empty text");
+    }
+    #[test]
+    fn a_bare_subject_at_two_levels_is_refused_naming_every_line_and_a_spelled_one_resolves() {
+        // `Parent` is a `##` on line 3 and a `###` on line 7.
+        let doc = "# T\n\n## Parent\n\nparent body\n\n### Parent\n\nnested twin\n";
+        for result in [
+            append_to_section(doc, "Parent", "x"),
+            replace_section(doc, "Parent", "x"),
+            edit_in_section(doc, "Parent", "parent body", "x"),
+            drop_section(doc, "Parent"),
+        ] {
+            let message = result.unwrap_err().to_string();
+            assert!(
+                message.contains("found at 2 levels (lines 3, 7)"),
+                "names both lines: {message}"
+            );
+            assert!(
+                message.contains("spell the level"),
+                "the hint says to spell the level: {message}"
+            );
+        }
+        // Spelled, each resolves to its own level.
+        let change = append_to_section(doc, "### Parent", "added").unwrap();
+        assert_eq!(
+            change.content,
+            "# T\n\n## Parent\n\nparent body\n\n### Parent\n\nnested twin\n\nadded\n"
+        );
+        let change = edit_in_section(doc, "## Parent", "parent body", "changed").unwrap();
+        assert!(change.content.contains("changed"));
+    }
+
+    #[test]
+    fn a_bare_subject_never_binds_the_document_title() {
+        let doc = "# Catalog SQL & Migration Hazards\n\nintro\n\n## Real\n\nbody\n";
+        let subject = "Catalog SQL & Migration Hazards";
+        for result in [
+            append_to_section(doc, subject, "x"),
+            replace_section(doc, subject, "x"),
+            edit_in_section(doc, subject, "intro", "x"),
+            drop_section(doc, subject),
+        ] {
+            let err = result.unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains("only as a level-1 heading (line 1)"),
+                "names the line: {message}"
+            );
+            assert!(
+                message.contains("`# Catalog SQL & Migration Hazards`"),
+                "the hint shows how to spell the level: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_that_exists_only_as_a_subsection_is_refused_for_add_and_drop() {
+        // `Notes` is a `###` on line 5; the topic's sections are `##`.
+        let doc = "## A\n\nx\n\n### Notes\n\nn\n";
+        for result in [
+            append_to_section(doc, "Notes", "more"),
+            replace_section(doc, "Notes", "more"),
+            drop_section(doc, "Notes"),
+        ] {
+            let err = result.unwrap_err();
+            let message = err.to_string();
+            assert!(
+                message.contains("level-3 heading (line 5)"),
+                "names the line: {message}"
+            );
+            assert!(
+                message.contains("`### Notes`"),
+                "the hint spells the level: {message}"
+            );
+        }
+        // Spelled, the subsection is addressable.
+        let change = drop_section(doc, "### Notes").unwrap();
+        assert!(!change.content.contains("Notes") && change.content.starts_with("## A\n\nx\n"));
+    }
+
+    #[test]
+    fn a_heading_with_inline_formatting_is_matched_by_the_plain_subject() {
+        let doc = "## `symbols(path)` Routes to **LSP**\n\nbody\n\n## Other\n\nx\n";
+        let change = append_to_section(doc, "symbols(path) routes to LSP", "more").unwrap();
+        assert_eq!(
+            change.content,
+            "## `symbols(path)` Routes to **LSP**\n\nbody\n\nmore\n\n## Other\n\nx\n",
+            "the existing section grew; no near-duplicate was created"
+        );
+        let change = replace_section(doc, "symbols(path) routes to LSP", "fresh").unwrap();
+        assert_eq!(change.content.matches("Routes to").count(), 1);
+    }
+
+    #[test]
+    fn a_hash_sectioned_document_keeps_its_level_when_a_section_is_created() {
+        let doc = "# T\n\n### A\n\nx\n";
+        let change = append_to_section(doc, "B", "fact").unwrap();
+        assert_eq!(change.content, format!("{doc}\n### B\n\nfact\n"));
+        assert_eq!(change.new_section, "### B\n\nfact\n");
+        let change = replace_section(doc, "B", "state").unwrap();
+        assert_eq!(change.content, format!("{doc}\n### B\n\nstate\n"));
+        // A document with no section heading starts its sections at `##`.
+        let change = append_to_section("# T\n\nintro\n", "B", "fact").unwrap();
+        assert_eq!(change.content, "# T\n\nintro\n\n## B\n\nfact\n");
+    }
+
+    #[test]
+    fn a_leading_hash_that_is_not_a_marker_is_part_of_the_name() {
+        let doc = "## #1 priority\n\nship it\n\n## Other\n\nx\n";
+        let change = edit_in_section(doc, "#1 priority", "ship it", "ship it now").unwrap();
+        assert_eq!(
+            change.content,
+            "## #1 priority\n\nship it now\n\n## Other\n\nx\n"
+        );
+    }
+
+    #[test]
+    fn crlf_documents_stay_crlf_for_append_replace_drop_and_create() {
+        let doc = "# T\r\n\r\n## A\r\n\r\nold\r\n\r\n## B\r\n\r\nbeta\r\n";
+        let no_lone_lf = |s: &str| !s.replace("\r\n", "").contains('\n');
+
+        let appended = append_to_section(doc, "A", "new").unwrap();
+        assert_eq!(
+            appended.content,
+            "# T\r\n\r\n## A\r\n\r\nold\r\n\r\nnew\r\n\r\n## B\r\n\r\nbeta\r\n"
+        );
+        assert!(
+            no_lone_lf(&appended.new_section),
+            "{:?}",
+            appended.new_section
+        );
+
+        let replaced = replace_section(doc, "A", "fresh\nsecond line").unwrap();
+        assert_eq!(
+            replaced.content,
+            "# T\r\n\r\n## A\r\n\r\nfresh\r\nsecond line\r\n\r\n## B\r\n\r\nbeta\r\n"
+        );
+        assert_eq!(
+            replaced.new_section,
+            "## A\r\n\r\nfresh\r\nsecond line\r\n\r\n"
+        );
+
+        let dropped = drop_section(doc, "A").unwrap();
+        assert_eq!(dropped.content, "# T\r\n\r\n## B\r\n\r\nbeta\r\n");
+        assert!(
+            no_lone_lf(&dropped.old_section),
+            "{:?}",
+            dropped.old_section
+        );
+
+        let created = append_to_section(doc, "C", "gamma").unwrap();
+        assert_eq!(created.content, format!("{doc}\r\n## C\r\n\r\ngamma\r\n"));
+        assert_eq!(created.new_section, "## C\r\n\r\ngamma\r\n");
+
+        let replaced_last = replace_section(doc, "B", "fresh").unwrap();
+        assert_eq!(
+            replaced_last.content,
+            "# T\r\n\r\n## A\r\n\r\nold\r\n\r\n## B\r\n\r\nfresh\r\n"
+        );
+    }
+
+    #[test]
+    fn input_mistakes_are_recoverable_errors_that_carry_a_hint() {
+        let doc = "## A\n\nbody\n";
+        let hint_of = |result: Result<SectionChange>| -> String {
+            let err = result.unwrap_err();
+            let recoverable = err
+                .downcast_ref::<RecoverableError>()
+                .unwrap_or_else(|| panic!("not a RecoverableError: {err:#}"));
+            recoverable.hint().expect("a hint").to_string()
+        };
+        assert!(hint_of(append_to_section(doc, "  ", "x")).contains("pass the name"));
+        assert!(hint_of(append_to_section(doc, "A\nB", "x")).contains("one line"));
+        assert!(hint_of(append_to_section(doc, "A", " \n ")).contains("pass the text"));
+        assert!(
+            hint_of(replace_section(doc, "A", "## A\n\nbody")).contains("start the body with text")
+        );
+        assert!(hint_of(drop_section(doc, "Nope")).contains("`add` creates the section"));
+        assert!(
+            hint_of(drop_section("no headings here\n", "Nope")).contains("no headings"),
+            "a document without headings says so"
+        );
     }
 
     #[test]
