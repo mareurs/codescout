@@ -603,7 +603,7 @@ fn a_door_call_leaves_one_call_doc_row() {
     );
 }
 
-// mutation: skip the `Err` arm of `outcome_of_result` for the row (record every call as success).
+// mutation: skip the `Err` arm of `record_call`'s outcome (record every call as success).
 #[test]
 fn a_failed_call_is_a_failed_row() {
     let fx = fixture(1);
@@ -795,6 +795,103 @@ fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
         std::fs::canonicalize(&root).unwrap(),
         std::fs::canonicalize(&wt).unwrap(),
         "project_root is the worktree's own path"
+    );
+}
+
+// mutation: pass `abs_path` (the working directory) instead of the project root to `record_call`.
+#[test]
+fn a_door_call_from_a_subdirectory_writes_one_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let sub = fx.project.path().join("docs/sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", sub.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\nstderr: {}",
+        printed(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows = usage_rows(&fx);
+    assert_eq!(
+        rows.len(),
+        1,
+        "a subdirectory is inside the project: {rows:?}"
+    );
+    assert!(
+        !sub.join(".codescout").exists(),
+        "and nothing is made in the subdirectory"
+    );
+}
+
+// mutation: derive the database root from the working directory, or write `main_root` into the
+// `project_root` column.
+#[test]
+fn a_door_call_from_a_worktree_subdirectory_lands_in_the_main_checkout() {
+    let fx = fixture(5);
+    let main = fx.project.path();
+    with_usage_db_at(main);
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("wt");
+    let sub = wt.join("docs");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        wt.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n",
+    )
+    .unwrap();
+
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", sub.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\nstderr: {}",
+        printed(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert_eq!(
+        usage_rows_at(main).len(),
+        1,
+        "the row is in the main checkout"
+    );
+    assert!(!sub.join(".codescout").exists(), "none in the subdirectory");
+    assert!(
+        !wt.join(".codescout/usage.db").exists(),
+        "none in the worktree"
+    );
+    let conn = rusqlite::Connection::open_with_flags(
+        main.join(".codescout/usage.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let root: String = conn
+        .query_row("SELECT project_root FROM tool_calls", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&root).unwrap(),
+        std::fs::canonicalize(&wt).unwrap(),
+        "project_root is the worktree root, not the subdirectory"
     );
 }
 

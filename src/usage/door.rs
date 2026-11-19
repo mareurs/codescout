@@ -13,11 +13,10 @@
 //! * A failure to record is returned, not swallowed: the caller decides what a lost row
 //!   costs. This function never panics on one.
 
-use std::path::Path;
-
 use serde_json::Value;
 
 use super::{classify_error, db, extract_friction_target};
+use crate::librarian::current_project::CurrentProject;
 
 /// The prefix of a door row's `tool_name`. No MCP tool carries it.
 const DOOR_PREFIX: &str = "call:";
@@ -56,9 +55,12 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 
 /// Write one `call:<tool>` row for a door call, when the project already has a `usage.db`.
 ///
-/// `project_root` is the project's `abs_path`. The database lives in the main checkout
-/// when `project_root` is a linked worktree (the worktree's own `.codescout/` is deleted
-/// with it), and the row's `project_root` column keeps the worktree's own path.
+/// `project` is the door's resolved project. Its `abs_path` is the working directory or the
+/// `--project` argument, which may be a subdirectory, so it names neither the database nor the
+/// row: the database lives under the main checkout when the project's `git_root` is a linked
+/// worktree (`main_root`; the worktree's own `.codescout/` is deleted with it), else under
+/// `git_root`, and the row's `project_root` column is `git_root` (the worktree's own root, as the
+/// server writes it).
 ///
 /// Returns `Ok(false)`, having written nothing and created nothing, when
 /// `<db root>/.codescout/usage.db` is not a file; `Ok(true)` once the row is written.
@@ -67,7 +69,7 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 /// The existence check and the open are two steps: a database removed between them is
 /// created by the open. That is the one window in which this function creates one.
 pub fn record_call(
-    project_root: &Path,
+    project: &CurrentProject,
     tool: &str,
     input: &Value,
     started_at: &str,
@@ -75,12 +77,11 @@ pub fn record_call(
     cc_session_id: Option<&str>,
     result: &anyhow::Result<Value>,
 ) -> anyhow::Result<bool> {
-    let db_root = crate::util::path_security::worktree_main_root(project_root)
-        .unwrap_or_else(|| project_root.to_path_buf());
+    let db_root = project.main_root.as_deref().unwrap_or(&project.git_root);
     if !db_root.join(".codescout").join("usage.db").is_file() {
         return Ok(false);
     }
-    let conn = db::open_db(&db_root)?;
+    let conn = db::open_db(db_root)?;
 
     let (outcome, error_msg) = match result {
         Ok(_) => ("success", None),
@@ -100,7 +101,7 @@ pub fn record_call(
         .as_deref()
         .and_then(|m| db::normalize_err_family(tool, m));
     let input_json = serde_json::to_string(input).ok();
-    let project_root_str = project_root.to_string_lossy().to_string();
+    let project_root_str = project.git_root.to_string_lossy().to_string();
     let session_id = format!("door-{}", std::process::id());
 
     db::write_record(
@@ -137,7 +138,7 @@ mod tests {
     use crate::tools::RecoverableError;
     use rusqlite::{Connection, OpenFlags};
     use serde_json::json;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[derive(Debug)]
     struct Row {
@@ -201,9 +202,18 @@ mod tests {
         .collect()
     }
 
+    fn project_at(root: &Path) -> CurrentProject {
+        CurrentProject {
+            abs_path: root.to_path_buf(),
+            git_root: root.to_path_buf(),
+            main_root: None,
+            umbrella: None,
+        }
+    }
+
     fn call(root: &Path, session: Option<&str>, result: anyhow::Result<Value>) -> bool {
         record_call(
-            root,
+            &project_at(root),
             "doc",
             &json!({"action": "get", "id": "x"}),
             "2026-11-18 10:00:00.000",
@@ -219,7 +229,7 @@ mod tests {
         let dir = fixture();
         let input = json!({"action": "get", "id": "x"});
         let wrote = record_call(
-            dir.path(),
+            &project_at(dir.path()),
             "doc",
             &input,
             "2026-11-18 10:00:00.000",
@@ -320,7 +330,7 @@ mod tests {
         )
         .unwrap();
         let out = record_call(
-            dir.path(),
+            &project_at(dir.path()),
             "doc",
             &json!({}),
             "2026-11-18 10:00:00.000",
@@ -335,7 +345,7 @@ mod tests {
     fn no_database_means_no_row_and_no_file() {
         let dir = tempfile::tempdir().unwrap();
         let wrote = record_call(
-            dir.path(),
+            &project_at(dir.path()),
             "doc",
             &json!({}),
             "2026-11-18 10:00:00.000",
@@ -357,26 +367,70 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let main = base.path().join("main");
         let wt: PathBuf = base.path().join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
+        let sub = wt.join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
         seed_db(&main);
-        std::fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+        // What `current_project::resolve` makes of a door run from `<wt>/docs`.
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        };
+
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            Some("s1"),
+            &Ok(json!({"id": "x"})),
         )
         .unwrap();
-
-        assert!(call(&wt, Some("s1"), Ok(json!({"id": "x"}))));
+        assert!(wrote);
 
         let in_main = rows(&main);
         assert_eq!(in_main.len(), 1, "{in_main:?}");
         assert_eq!(
             in_main[0].project_root.as_deref(),
             Some(wt.to_string_lossy().as_ref()),
-            "the row names the worktree, not the main checkout"
+            "the row names the worktree root, not the main checkout or the subdirectory"
         );
         assert!(
-            !wt.join(".codescout").exists(),
+            !wt.join(".codescout").exists() && !sub.join(".codescout").exists(),
             "nothing is written in the worktree"
         );
+    }
+
+    #[test]
+    fn a_subdirectory_of_a_checkout_writes_into_the_checkout_root() {
+        let dir = fixture();
+        let sub = dir.path().join("docs/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: dir.path().to_path_buf(),
+            main_root: None,
+            umbrella: None,
+        };
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            rows[0].project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert!(!sub.join(".codescout").exists());
     }
 }

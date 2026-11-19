@@ -139,7 +139,7 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
     if let Some(project) = ctx.current_project.as_ref() {
         let cc_session_id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
         if let Err(e) = crate::usage::door::record_call(
-            &project.abs_path,
+            project,
             tool,
             &input,
             &started_at,
