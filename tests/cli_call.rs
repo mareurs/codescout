@@ -540,3 +540,278 @@ fn a_write_from_a_linked_worktree_lands_in_that_worktree() {
         "and not under the main checkout: {v}"
     );
 }
+
+// ---- usage recording (the door writes one `call:doc` row per call that reaches the tool) ----
+
+/// Give the project an (empty) `usage.db`. The door records only into a database that already
+/// exists and never creates one (ruling R9), so a test that expects a row calls this first.
+fn with_usage_db(fx: &Fixture) {
+    with_usage_db_at(fx.project.path());
+}
+
+fn with_usage_db_at(root: &Path) {
+    std::fs::write(root.join(".codescout/usage.db"), b"").unwrap();
+}
+
+/// Every `usage.db` row of the project at `root`, oldest first: `(tool_name, outcome,
+/// cc_session_id, input_json)`. A database that holds no table yet (still the empty file
+/// `with_usage_db` wrote) has no rows.
+fn usage_rows_at(root: &Path) -> Vec<(String, String, Option<String>, String)> {
+    let path = root.join(".codescout/usage.db");
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) == 0 {
+        return Vec::new();
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare("SELECT tool_name, outcome, cc_session_id, COALESCE(input_json, '') FROM tool_calls ORDER BY id")
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    rows
+}
+
+fn usage_rows(fx: &Fixture) -> Vec<(String, String, Option<String>, String)> {
+    usage_rows_at(fx.project.path())
+}
+
+// mutation: skip the `record_call` call in `call_tool`, or record under the bare tool name `doc`.
+#[test]
+fn a_door_call_leaves_one_call_doc_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let id = create_spec(&fx, "docs/usage.md", "Usage");
+    let out = door(&fx, &json!({"action": "get", "id": id}));
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 2, "one row per call: {rows:?}");
+    for (name, outcome, _, _) in &rows {
+        assert_eq!(name, "call:doc", "{rows:?}");
+        assert_eq!(outcome, "success", "{rows:?}");
+    }
+    assert!(
+        rows[1].3.contains("\"action\":\"get\""),
+        "the row keeps the input the tool saw: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|r| r.0 != "doc"),
+        "no row under the bare name"
+    );
+}
+
+// mutation: skip the `Err` arm of `outcome_of_result` for the row (record every call as success).
+#[test]
+fn a_failed_call_is_a_failed_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let out = door(&fx, &json!({"action": "get", "id": "no-such-id"}));
+    assert_eq!(out.status.code(), Some(1));
+    let v = printed(&out);
+    assert_eq!(v["ok"], false, "stdout is the unchanged failure body: {v}");
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+}
+
+// mutation: read no environment (cc_session_id always NULL), or stamp the empty string.
+#[test]
+fn the_session_id_comes_from_the_environment() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+        .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let out = codescout(&fx, &["call", "doc", &input, "--project", &dir])
+        .env("CLAUDE_CODE_SESSION_ID", "")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].2.as_deref(), Some("sess-9"), "{rows:?}");
+    assert_eq!(rows[1].2, None, "unset is NULL: {rows:?}");
+    assert_eq!(rows[2].2, None, "empty is NULL: {rows:?}");
+}
+
+// mutation: call `record_call` before the lock is taken, so a refusal leaves no row.
+#[test]
+fn a_call_refused_at_the_lock_is_a_failed_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let lock = hold_the_lock(fx.project.path(), "codescout:sid-beta append_entry");
+    let out = door(
+        &fx,
+        &json!({"action": "create", "kind": "spec", "title": "T",
+                "rel_path": "docs/t.md", "body": "b"}),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    drop(lock);
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+}
+
+// mutation: record on the early-failure paths (move the recording above the input checks).
+#[test]
+fn calls_refused_before_the_tool_leave_no_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+
+    let out = codescout(&fx, &["call", "doc", "--schema", "--project", &dir])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let out = codescout(&fx, &["call", "nope", "{}", "--project", &dir])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let out = door_raw(&fx, "[1]");
+    assert_eq!(out.status.code(), Some(1));
+    let out = door(&fx, &json!({"action": "find", "workspace": "other"}));
+    assert_eq!(out.status.code(), Some(1));
+
+    let rows = usage_rows(&fx);
+    assert!(rows.is_empty(), "no row for a refused call: {rows:?}");
+}
+
+// mutation: make a recording error panic, or let it change stdout or the exit code.
+#[test]
+fn a_broken_usage_db_does_not_change_the_answer() {
+    let fx = fixture(1);
+    let input = json!({"action": "find", "kind": "spec"});
+    let usage = fx.project.path().join(".codescout/usage.db");
+
+    std::fs::write(&usage, b"not a sqlite file").unwrap();
+    let broken = door(&fx, &input);
+    std::fs::remove_file(&usage).unwrap();
+    let clean = door(&fx, &input);
+
+    assert_eq!(broken.status.code(), Some(0), "{}", printed(&broken));
+    assert_eq!(clean.status.code(), Some(0));
+    assert_eq!(
+        printed(&broken),
+        printed(&clean),
+        "stdout is the same one JSON value"
+    );
+    let stderr = String::from_utf8_lossy(&broken.stderr);
+    assert!(
+        stderr.contains("usage"),
+        "stderr names the usage db: {stderr}"
+    );
+}
+
+// mutation: record under a lock that serialises the doors, or share one connection; or lose a
+// row to a busy database.
+#[test]
+fn eight_doors_at_once_leave_eight_rows() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let id = create_spec(&fx, "docs/many.md", "Many");
+    let codes: Vec<Option<i32>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| s.spawn(|| door(&fx, &json!({"action": "get", "id": id})).status.code()))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(codes, vec![Some(0); 8]);
+    let gets = usage_rows(&fx)
+        .into_iter()
+        .filter(|r| r.3.contains("\"action\":\"get\""))
+        .count();
+    assert_eq!(gets, 8);
+}
+
+// mutation: open the usage database under the worktree's own `.codescout/` (no worktree_main_root).
+#[test]
+fn a_door_call_from_a_linked_worktree_writes_into_the_main_checkout() {
+    let fx = fixture(5);
+    let main = fx.project.path();
+    with_usage_db_at(main);
+
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("wt");
+    std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+    std::fs::write(
+        wt.join(".git"),
+        format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        wt.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n",
+    )
+    .unwrap();
+
+    let input = json!({"action": "find", "kind": "spec"}).to_string();
+    let out = codescout(
+        &fx,
+        &["call", "doc", &input, "--project", wt.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\nstderr: {}",
+        printed(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert_eq!(
+        usage_rows_at(main).len(),
+        1,
+        "the row is in the main checkout"
+    );
+    assert!(
+        !wt.join(".codescout/usage.db").exists(),
+        "and none was made in the worktree"
+    );
+    let conn = rusqlite::Connection::open_with_flags(
+        main.join(".codescout/usage.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let root: String = conn
+        .query_row("SELECT project_root FROM tool_calls", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&root).unwrap(),
+        std::fs::canonicalize(&wt).unwrap(),
+        "project_root is the worktree's own path"
+    );
+}
+
+// mutation: create the database when it is missing (open without the `is_file` gate).
+#[test]
+fn a_project_without_a_usage_db_gets_none() {
+    let fx = fixture(1);
+    let id = create_spec(&fx, "docs/none.md", "None");
+    let ok = door(&fx, &json!({"action": "get", "id": id}));
+    assert_eq!(ok.status.code(), Some(0));
+    let bad = door(&fx, &json!({"action": "get", "id": "no-such-id"}));
+    assert_eq!(bad.status.code(), Some(1));
+    assert_eq!(printed(&bad)["ok"], false);
+    let leaked: Vec<String> = std::fs::read_dir(fx.project.path().join(".codescout"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("usage.db"))
+        .collect();
+    assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
+}

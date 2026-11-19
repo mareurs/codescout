@@ -1,7 +1,7 @@
 pub(crate) mod attribution_outcome;
 pub mod db;
 pub(crate) mod deliveries;
-pub mod door;
+pub(crate) mod door;
 pub(crate) mod observed;
 
 /// What every `tool_calls` reader must say beside a count or a zero.
