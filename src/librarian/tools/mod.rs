@@ -131,7 +131,7 @@ pub struct ToolContext {
     pub progress: Option<Arc<crate::tools::progress::ProgressReporter>>,
     /// Whether a read may come from the checkout's derived index (E4a-R4). Chosen by
     /// construction, never by a fallback after a failure: `Checkout` in every production
-    /// context of the MCP server, `Absent` in the CLI's (E4a-R16) and by default in tests.
+    /// context, the MCP server's and the CLI's (E4c1-R7), `Absent` by default in tests.
     /// [`derived_checkout`] says whether a call reads the derived index.
     pub derived: DerivedSource,
     /// The `tool_timeout_secs` of the project this call resolves to (`config/project.rs`), the

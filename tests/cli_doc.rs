@@ -142,6 +142,11 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // entirely and could never catch the bug again.
     // docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md
     cmd.env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
+    // Run in the test's own directory unless a test says otherwise. The CLI reads the derived
+    // index of the repository it runs in (E4c1-R7): a process left in the cargo test's cwd would
+    // build and write `<this checkout>/.codescout/derived.db`, and three of them at once lock each
+    // other out. The directory is a plain tempdir, no repository, so the old catalog is read.
+    cmd.current_dir(tmp.path());
     cmd
 }
 
@@ -1054,4 +1059,435 @@ fn codescout_doc_flags_and_errors_are_unchanged() {
     let prompt = doc_in(&tmp, &work, &["augment", "0123456789abcdef"]).failure();
     assert!(stderr_of(&prompt)
         .contains("--prompt (or --prompt-file) is required unless --merge is passed"));
+}
+
+// --- the CLI reads the derived index (E4c1-R7) ----------------------------
+//
+// An opted-in repository is one whose root `.gitignore` carries the derived index's ignore line
+// at `HEAD` (`derived_checkout`). The CLI then reads `<git root>/.codescout/derived.db`, building
+// it on the first read, like the server. A repository that has not opted in, or has no git, reads
+// the old catalog and writes no `derived.db`.
+
+/// The ignore line a repository commits to opt in (`IGNORE_LINE` in `derived::guard`, which is
+/// crate-private). If it drifts, every test below that expects the derived index fails: the
+/// repository reads the old catalog and writes no `derived.db`.
+const OPT_IN_LINE: &str = "/.codescout/derived.db*";
+
+/// A committed document with the frontmatter the derived items show.
+const PLAN: &str = "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\nbody\n";
+
+/// `git` with the machine's own configuration out of the way.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A git repository at `<tmp>/<name>` (canonical), `files` committed in one commit, and the
+/// ignore line committed too when `opted_in`.
+fn repo_in(
+    tmp: &TempDir,
+    name: &str,
+    opted_in: bool,
+    files: &[(&str, &str)],
+) -> std::path::PathBuf {
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join(name);
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "--quiet"]);
+    git(&root, &["config", "core.autocrlf", "false"]);
+    git(&root, &["config", "core.excludesFile", "/dev/null"]);
+    let ignore = format!("{OPT_IN_LINE}\n");
+    let mut all: Vec<(&str, &str)> = files.to_vec();
+    if opted_in {
+        all.push((".gitignore", &ignore));
+    }
+    // A repository must have something to commit.
+    if all.is_empty() {
+        all.push(("README.md", "# r\n"));
+    }
+    for (rel, text) in &all {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(&root, &["add", "-A"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    );
+    root
+}
+
+fn opted_in_repo(tmp: &TempDir, files: &[(&str, &str)]) -> std::path::PathBuf {
+    repo_in(tmp, "checkout", true, files)
+}
+
+fn derived_db(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(".codescout/derived.db")
+}
+
+fn items_of(v: &serde_json::Value) -> &Vec<serde_json::Value> {
+    v["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {v}"))
+}
+
+/// The `rel_path` of every item, in page order.
+fn rel_paths(v: &serde_json::Value) -> Vec<String> {
+    items_of(v)
+        .iter()
+        .map(|i| {
+            i["rel_path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no rel_path: {i}"))
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    assert!(!derived_db(&root).exists(), "precondition: no index yet");
+
+    let found = doc_json(&tmp, &root, &["find"]);
+    assert_eq!(rel_paths(&found), ["docs/plan.md"], "{found}");
+    assert_eq!(found["items"][0]["key"], "plan", "{found}");
+    assert!(
+        derived_db(&root).is_file(),
+        "a derived read writes <git root>/.codescout/derived.db"
+    );
+
+    let by_key = doc_json(&tmp, &root, &["get", "plan"]);
+    assert_eq!(by_key["key"], "plan", "{by_key}");
+    assert_eq!(by_key["rel_path"], "docs/plan.md", "{by_key}");
+    assert_eq!(by_key["id"], found["items"][0]["id"], "{by_key}");
+    let by_form = doc_json(&tmp, &root, &["get", "[[plan]]"]);
+    assert_eq!(by_form["id"], by_key["id"], "{by_form}");
+}
+
+#[test]
+fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no_derived_db() {
+    let tmp = TempDir::new().unwrap();
+    // A real git repository that never committed the ignore line, and one with no git at all.
+    let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
+    let no_git = keyed_project(&tmp);
+    for work in [&plain_repo, &no_git] {
+        let created = create_note(&tmp, work, "docs/old.md");
+        let found = doc_json(&tmp, work, &["find"]);
+        let item = &items_of(&found)[0];
+        assert_eq!(item["id"], created["id"], "{found}");
+        // The old catalog's `find` item: today's key set, no `key`, no `rel_path`.
+        let keys: std::collections::BTreeSet<&str> = item
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            std::collections::BTreeSet::from([
+                "abs_path",
+                "id",
+                "kind",
+                "status",
+                "title",
+                "updated_at"
+            ]),
+            "{found}"
+        );
+        let got = doc_json(&tmp, work, &["get", created["id"].as_str().unwrap()]);
+        assert!(
+            got.get("rel_path").is_none() && got.get("key").is_none(),
+            "{got}"
+        );
+        assert!(
+            !derived_db(work).exists(),
+            "{} is not opted in: no derived.db",
+            work.display()
+        );
+    }
+}
+
+#[test]
+fn cli_in_a_subdirectory_scopes_find_to_the_subdirectory() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(
+        &tmp,
+        &[
+            ("docs/top.md", PLAN),
+            ("sub/docs/inner.md", PLAN),
+            ("sub-x/other.md", PLAN),
+        ],
+    );
+
+    let from_root = doc_json(&tmp, &root, &["find"]);
+    let mut all = rel_paths(&from_root);
+    all.sort();
+    assert_eq!(
+        all,
+        ["docs/top.md", "sub-x/other.md", "sub/docs/inner.md"],
+        "{from_root}"
+    );
+
+    let sub = root.join("sub");
+    let from_sub = doc_json(&tmp, &sub, &["find"]);
+    // Scoped to the subdirectory, and `rel_path` still relative to the git root.
+    assert_eq!(rel_paths(&from_sub), ["sub/docs/inner.md"], "{from_sub}");
+    assert_eq!(from_sub["items"][0]["key"], "inner", "{from_sub}");
+    // The index belongs to the repository, not to the directory the CLI ran in.
+    assert!(derived_db(&root).is_file());
+    assert!(!derived_db(&sub).exists());
+}
+
+#[tokio::test]
+async fn cli_in_a_linked_worktree_gives_the_ids_the_server_context_gives() {
+    use codescout::librarian::tools::{artifact::Artifact, Tool};
+
+    let tmp = TempDir::new().unwrap();
+    let main = opted_in_repo(&tmp, &[("docs/plan.md", PLAN), ("docs/gone.md", PLAN)]);
+    let wt = main.join(".worktrees/feat");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let wt = std::fs::canonicalize(&wt).unwrap();
+    // The worktree's own state: an edit and a deletion the main checkout does not have.
+    std::fs::write(wt.join("docs/new.md"), PLAN).unwrap();
+    std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
+
+    let cli_find = doc_json(&tmp, &wt, &["find"]);
+    let cli_get = doc_json(&tmp, &wt, &["get", "plan"]);
+
+    // The server's context, built by the shared bootstrap from this process's environment: the
+    // CLI's own `LIBRARIAN_DB`, `LIBRARIAN_WORKSPACE` and cwd.
+    let env = codescout::librarian::LibrarianEnv {
+        workspace: Some(tmp.path().join("workspace.toml")),
+        db: Some(tmp.path().join("cat.db")),
+        cwd: Some(wt.clone()),
+        ..Default::default()
+    };
+    let ctx =
+        codescout::librarian::build_tool_context_with(codescout::lsp::LspManager::new_arc(), &env)
+            .await
+            .unwrap();
+    let server_find = Artifact
+        .call(&ctx, serde_json::json!({"action": "find"}))
+        .await
+        .unwrap();
+    let server_get = Artifact
+        .call(&ctx, serde_json::json!({"action": "get", "id": "plan"}))
+        .await
+        .unwrap();
+
+    let ids = |v: &serde_json::Value| -> Vec<(String, String, String)> {
+        items_of(v)
+            .iter()
+            .map(|i| {
+                (
+                    i["id"].as_str().unwrap().to_owned(),
+                    i["key"].as_str().unwrap().to_owned(),
+                    i["rel_path"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let cli_ids = ids(&cli_find);
+    assert_eq!(
+        cli_ids.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
+        ["docs/new.md", "docs/plan.md"],
+        "the worktree's own files: {cli_find}"
+    );
+    assert_eq!(
+        cli_ids,
+        ids(&server_find),
+        "find: CLI {cli_find} vs server {server_find}"
+    );
+    assert_eq!(cli_get["id"], server_get["id"], "{cli_get} vs {server_get}");
+    assert_eq!(cli_get["rel_path"], server_get["rel_path"]);
+    // A worktree document is addressed by the main checkout's id (E4a-R8): the CLI run in the
+    // main checkout gives plan the same id.
+    let main_get = doc_json(&tmp, &main, &["get", "plan"]);
+    assert_eq!(cli_get["id"], main_get["id"], "{cli_get} vs {main_get}");
+}
+
+#[test]
+fn cli_with_project_naming_another_repository_reads_that_repository() {
+    let tmp = TempDir::new().unwrap();
+    let here = repo_in(&tmp, "here", true, &[("docs/here.md", PLAN)]);
+    let there = repo_in(&tmp, "there", true, &[("docs/there.md", PLAN)]);
+
+    let found = doc_json(&tmp, &here, &["find", "--project", there.to_str().unwrap()]);
+    assert_eq!(rel_paths(&found), ["docs/there.md"], "{found}");
+    assert!(derived_db(&there).is_file(), "the named repository's index");
+    assert!(
+        !derived_db(&here).exists(),
+        "the repository the CLI ran in is not read"
+    );
+}
+
+#[test]
+fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_says_nothing_extra() {
+    // What every CLI process logs to stderr, derived read or not: the startup env-file notice (this
+    // harness points `CODESCOUT_ENV_FILE` at a file that does not exist) and the project line. A
+    // derived read adds one more, the reader's own `derived index refreshed` INFO line (it has
+    // `refresh_ms` in it), the same line the server logs; anything else would be new.
+    fn beyond_the_usual(stderr: &str) -> Vec<&str> {
+        stderr
+            .lines()
+            .filter(|l| !l.contains("CODESCOUT_ENV_FILE set to"))
+            .filter(|l| !l.contains("current project resolved"))
+            .filter(|l| !(l.contains("INFO") && l.contains("derived index refreshed")))
+            .collect()
+    }
+
+    let tmp = TempDir::new().unwrap();
+    // The control: the old catalog's read has nothing beyond the usual, so the filter hides nothing.
+    let plain_repo = repo_in(&tmp, "plain", false, &[("README.md", "# r\n")]);
+    let control = doc_in(&tmp, &plain_repo, &["find"]).success();
+    assert_eq!(
+        beyond_the_usual(&stderr_of(&control)),
+        Vec::<&str>::new(),
+        "{}",
+        stderr_of(&control)
+    );
+
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    for (round, verb) in [
+        ["find"].as_slice(),
+        ["get", "plan"].as_slice(),
+        ["find"].as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = doc_in(&tmp, &root, verb).success();
+        let stderr = stderr_of(&out);
+        assert_eq!(
+            beyond_the_usual(&stderr),
+            Vec::<&str>::new(),
+            "round {round} (`doc {}`; the first builds the index): {stderr}",
+            verb.join(" ")
+        );
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str::<serde_json::Value>(&stdout)
+            .unwrap_or_else(|e| panic!("stdout is the JSON and nothing else ({e}): {stdout}"));
+    }
+    assert!(derived_db(&root).is_file());
+}
+
+#[test]
+fn cli_audit_doc_refs_on_an_opted_in_repository_finds_its_tracker() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/spec.md", "See `gone/missing.py`.\n")]);
+    let audit = || -> serde_json::Value {
+        let out = run_cmd(&tmp)
+            .current_dir(&root)
+            .args(["audit-doc-refs", "--paths", "docs/**/*.md", "--json"])
+            .assert()
+            .success();
+        let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("audit-doc-refs: {e}: {stdout}"))
+    };
+
+    let first = audit();
+    let id = first["tracker_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the first audit created a tracker: {first}"))
+        .to_owned();
+    assert!(root.join("docs/trackers/doc-ref-audit.md").is_file());
+    assert!(
+        derived_db(&root).is_file(),
+        "the audit read the derived index"
+    );
+
+    // The second audit finds the tracker through the derived index (an uncommitted file) and
+    // updates it: the same id, and no refusal.
+    let second = audit();
+    assert_eq!(second["tracker_id"], id.as_str(), "{second}");
+}
+
+#[test]
+fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    // A single-writer document takes a note's text twin. `create` writes the file and the old
+    // catalog's row (the event needs it); the derived index lists the file.
+    let created = doc_json(
+        &tmp,
+        &root,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "evt",
+            "--rel-path",
+            "docs/evt.md",
+            "--body",
+            "body",
+            "--extra",
+            r#"{"single_writer": true}"#,
+        ],
+    );
+    assert_eq!(created["key"], "evt", "{created}");
+
+    let event = doc_json(
+        &tmp,
+        &root,
+        &[
+            "event",
+            "create",
+            "--id",
+            "evt",
+            "--kind",
+            "note",
+            "--payload",
+            r#"{"text":"dual-marker"}"#,
+        ],
+    );
+    assert_eq!(event["text_twin"], "written", "{event}");
+    // Dual-written: the text is in the document's event section ...
+    let file = std::fs::read_to_string(root.join("docs/evt.md")).unwrap();
+    assert!(file.contains("dual-marker"), "the section holds it: {file}");
+    // ... and `event list` reads it back through the derived index.
+    let list = doc_json(&tmp, &root, &["event", "list", "--id", "evt"]);
+    assert!(list.to_string().contains("dual-marker"), "{list}");
+    assert!(
+        derived_db(&root).is_file(),
+        "`event list` reads the checkout's event sections"
+    );
 }
