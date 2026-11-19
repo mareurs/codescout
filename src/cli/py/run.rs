@@ -6,13 +6,13 @@
 //! stdout.
 
 use std::ffi::OsString;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use anyhow::{anyhow, bail, Context, Result};
 
 use super::env::{self, Installer, PyEnv};
+use super::out::{eprintln_or_lose, stdout_line, stdout_text};
 use super::signals::{self, StoppedBySignal, Watch};
 use super::PyArgs;
 use crate::util::self_exe::self_exe;
@@ -83,7 +83,7 @@ pub(super) fn execute(args: &PyArgs) -> i32 {
     let request = match parse(&args.rest) {
         Ok(request) => request,
         Err(problem) => {
-            eprintln!("codescout py: {problem}\n{USAGE}");
+            eprintln_or_lose(format_args!("codescout py: {problem}\n{USAGE}"));
             return USAGE_EXIT;
         }
     };
@@ -103,11 +103,6 @@ pub(super) fn execute(args: &PyArgs) -> i32 {
         }
     }
 }
-/// One line on stderr, lost when stderr cannot take it (a terminal that hung up): `eprintln!`
-/// would panic there, and the run would exit 101 instead of with its own code.
-fn eprintln_or_lose(line: std::fmt::Arguments<'_>) {
-    let _ = writeln!(std::io::stderr(), "{line}");
-}
 
 /// The request, run against the project's environment. `Ok` is the exit code.
 fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
@@ -124,31 +119,37 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         Request::Status { json } => {
             let report = env::status(&env, installer().ok().as_ref());
             if json {
-                println!("{}", serde_json::to_string(&report)?);
+                stdout_line(format_args!("{}", serde_json::to_string(&report)?))
+                    .context("writing to stdout")?;
             } else {
-                print!("{}", render_status(&report));
+                stdout_text(&render_status(&report)).context("writing to stdout")?;
             }
             Ok(0)
         }
         Request::Sync => {
             let installer = installer()?;
             env::sync(&env, &installer)?;
-            eprintln!("codescout py: the environment is ready");
+            eprintln_or_lose(format_args!("codescout py: the environment is ready"));
             Ok(0)
         }
         Request::Clean => {
             match env::clean(&env)? {
-                env::Cleaned::Removed(path) => println!("removed {}", path.display()),
-                env::Cleaned::Nothing(path) => {
-                    println!("nothing to remove: {} does not exist", path.display())
+                env::Cleaned::Removed(path) => {
+                    stdout_line(format_args!("removed {}", path.display()))
+                        .context("writing to stdout")?
                 }
+                env::Cleaned::Nothing(path) => stdout_line(format_args!(
+                    "nothing to remove: {} does not exist",
+                    path.display()
+                ))
+                .context("writing to stdout")?,
             }
             Ok(0)
         }
         Request::Add(packages) => {
             let installer = installer()?;
             env::add(&env, &installer, packages)?;
-            eprintln!("codescout py: added {}", packages.join(" "));
+            eprintln_or_lose(format_args!("codescout py: added {}", packages.join(" ")));
             Ok(0)
         }
         Request::Script { path: script, args } => {

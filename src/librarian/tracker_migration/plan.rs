@@ -1369,6 +1369,9 @@ fn write_problem_text(n: &str, p: &WriteProblem) -> String {
         WriteProblem::FieldUndeclared(field) => format!(
             "{n}: field \"{field}\" is not declared by the collection. Remove it from columns."
         ),
+        WriteProblem::FieldReserved(field) => format!(
+            "{n}: field \"{field}\" is a reserved name. Remove it from columns."
+        ),
         WriteProblem::RevisitNotNeeded(status) => format!(
             "{n}: status \"{status}\" takes no revisit_by. Remove overrides.{n}.revisit_by."
         ),

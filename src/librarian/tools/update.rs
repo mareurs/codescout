@@ -574,6 +574,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
 
+    let requested_id = a.id.clone();
     let mut a = {
         let mut cat = ctx.catalog.lock();
         let id = super::worktree::resolve_write_target(&mut cat, ctx, &a.id)?;
@@ -1014,6 +1015,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     };
 
     let mut out = json!({"id": a.id, "updated": true});
+    // A worktree session's write to a main-checkout id lands in the worktree's own copy under
+    // the shadow row's id: say which id was passed and which file changed.
+    if requested_id != a.id {
+        out["requested_id"] = json!(requested_id);
+        out["abs_path"] = json!(full.to_string_lossy());
+    }
     if let Some(t) = fix_anchor_advisory {
         out["fix_anchor_advisory"] = json!(t);
     }

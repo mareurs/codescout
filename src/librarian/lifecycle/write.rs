@@ -35,6 +35,8 @@ pub enum WriteProblem {
     NoFrontmatter,
     #[error("field {0:?} is not a writable field of this collection; remove it, or declare it under fields in the collection readme")]
     FieldUndeclared(String),
+    #[error("{}", field_reserved_text(.0))]
+    FieldReserved(String),
     #[error("status {0:?} takes no revisit_by date; remove revisit_by")]
     RevisitNotNeeded(String),
     #[error("revisit_by {0} is before today; pass a revisit_by of today or later")]
@@ -52,9 +54,9 @@ pub enum WriteProblem {
     },
     #[error("{}", closed_mismatch_text(*.terminal))]
     ClosedMismatch { terminal: bool },
-    #[error("status {0:?} cannot be written to the entry log; use a status word without \"->\" and without leading or trailing whitespace")]
+    #[error("{}", status_not_loggable_text(.0))]
     StatusNotLoggable(String),
-    #[error("the entry's own status {0:?} cannot be written to the entry log; edit the entry file by hand to a status word without \"->\" and without leading or trailing whitespace, then update it")]
+    #[error("{}", stored_status_not_loggable_text(.0))]
     StoredStatusNotLoggable(String),
     #[error("the update changes nothing; pass at least one of status, revisit_by, title, tags, valid or fields")]
     EmptyUpdate,
@@ -64,6 +66,37 @@ pub enum WriteProblem {
     KindNotRepairable(String),
     #[error("the result is not a valid entry: {}; fix each problem named", problems_text(.0))]
     Invalid(Vec<EntryProblem>),
+}
+
+/// The text of `FieldReserved`. It names no tool: a reserved name is refused on the create path
+/// and on the field-edit path alike, and the same words are true on both. The reserved set is
+/// read from the two lists `is_reserved_name` reads.
+fn field_reserved_text(name: &str) -> String {
+    let reserved = RESERVED_KEYS
+        .iter()
+        .chain(RESERVED.iter())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "field {name:?} is a reserved name and cannot be set as a field (reserved: {reserved}); use another name for a field, because status, revisit_by, title, tags, valid are written by the write path and the other reserved names are kept by it"
+    )
+}
+
+/// The text of `StatusNotLoggable`: the rule is the log grammar's own (`log::CARRYABLE_RULE`).
+fn status_not_loggable_text(status: &str) -> String {
+    format!(
+        "status {status:?} cannot be written to the entry log; use a status the log can carry ({})",
+        super::log::CARRYABLE_RULE
+    )
+}
+
+/// The text of `StoredStatusNotLoggable`.
+fn stored_status_not_loggable_text(status: &str) -> String {
+    format!(
+        "the entry's own status {status:?} cannot be written to the entry log; edit the entry file by hand to a status the log can carry ({}), then update it",
+        super::log::CARRYABLE_RULE
+    )
 }
 
 fn closed_mismatch_text(terminal: bool) -> &'static str {
@@ -352,7 +385,7 @@ fn apply_revisit(
 }
 /// Set or delete declared fields of an entry document. `Some(v)` sets a field; `None` and
 /// `Some(Value::Null)` delete it. Every refusal is collected before any edit: a reserved name
-/// (set or deleted) and an undeclared name being set are `FieldUndeclared`. An undeclared,
+/// (set or deleted) is `FieldReserved`, and an undeclared name being set is `FieldUndeclared`. An undeclared,
 /// non-reserved key the document already carries may be deleted, so a stray key can be repaired;
 /// one it does not carry is refused too, so a typo is not a silent no-op (a declared key that is
 /// absent still deletes, as a no-op).
@@ -382,16 +415,18 @@ fn apply_fields(
 ) -> Result<(), Vec<WriteProblem>> {
     let problems: Vec<WriteProblem> = edits
         .iter()
-        .filter(|(name, edit)| {
+        .filter_map(|(name, edit)| {
+            if is_reserved_name(name) {
+                return Some(WriteProblem::FieldReserved(name.clone()));
+            }
             let deleting = matches!(edit, None | Some(Value::Null));
             let known = if deleting {
-                schema.fields.contains_key(*name) || fm.extra.contains_key(*name)
+                schema.fields.contains_key(name) || fm.extra.contains_key(name)
             } else {
-                schema.fields.contains_key(*name)
+                schema.fields.contains_key(name)
             };
-            is_reserved_name(name) || !known
+            (!known).then(|| WriteProblem::FieldUndeclared(name.clone()))
         })
-        .map(|(name, _)| WriteProblem::FieldUndeclared(name.clone()))
         .collect();
     if !problems.is_empty() {
         return Err(problems);
@@ -623,7 +658,9 @@ pub fn render_entry(
         }
     };
     for name in input.fields.keys() {
-        if is_reserved_name(name) || !schema.fields.contains_key(name) {
+        if is_reserved_name(name) {
+            problems.push(WriteProblem::FieldReserved(name.clone()));
+        } else if !schema.fields.contains_key(name) {
             problems.push(WriteProblem::FieldUndeclared(name.clone()));
         }
     }

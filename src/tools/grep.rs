@@ -588,15 +588,29 @@ impl Tool for Grep {
             // and never named the file holding 20. Every figure in the hint was wrong
             // and so was the selection.
             // docs/issues/archive/2026-08-17-grep-narrowing-hint-ranks-by-capped-display-count.md
-            let precap_top: Vec<(String, usize)> = group_by_file(&matches)
+            let precap_groups = group_by_file(&matches);
+            let precap_top: Vec<(String, usize)> = precap_groups
                 .iter()
                 .take(3)
                 .map(|g| (g.file.to_string(), g.items.len()))
                 .collect();
+            let file_totals: std::collections::BTreeMap<String, usize> = precap_groups
+                .iter()
+                .map(|g| (g.file.to_string(), g.items.len()))
+                .collect();
+            drop(precap_groups);
             let (visible, total, files) = cap_grouped(matches, max_matches);
             let truncated = hit_cap || total > visible.len();
             let groups = group_by_file(&visible);
-            let file_groups = groups_to_json(&groups);
+            let mut file_groups = groups_to_json(&groups);
+            // A per-file count is exact only when collection finished. After an early stop
+            // it is a floor, and `(7 of 49)` would print a denominator nobody counted.
+            if !hit_cap {
+                crate::tools::symbol::references_page::stamp_file_totals(
+                    &mut file_groups,
+                    &file_totals,
+                );
+            }
             let mut r = json!({
                 "file_groups": file_groups,
                 "total": total,
@@ -4183,6 +4197,10 @@ mod route_path_tests;
 #[cfg(test)]
 #[path = "grep_hidden_note_tests.rs"]
 mod hidden_note_tests;
+
+#[cfg(test)]
+#[path = "grep_file_totals_tests.rs"]
+mod file_totals_tests;
 
 #[path = "grep_hidden_note.rs"]
 mod hidden_note;

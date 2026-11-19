@@ -8,7 +8,7 @@ mod display;
 mod edit_code;
 mod list_overview;
 mod references;
-mod references_page;
+pub(crate) mod references_page;
 mod scan_budget;
 mod symbol_at;
 mod symbols;

@@ -142,7 +142,7 @@ pub async fn resolve_write_or_capture(
                 "pending_ack": handle,
                 "reason": format!("'{}' is outside the project root", raw_path),
                 "hint": format!(
-                    "{}(path=\"{}\") to write it and approve {} for this session",
+                    "{}(path=\"{}\") to write it and approve {} until this project is next activated",
                     tool_name,
                     handle,
                     dir.display()
@@ -356,3 +356,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "write_ack_hint_tests.rs"]
+mod hint_tests;

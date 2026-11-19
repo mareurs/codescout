@@ -978,6 +978,23 @@ impl ToolContext {
     pub fn client_can_spawn_subagents(&self) -> bool {
         client_name_can_spawn_subagents(self.client_name().as_deref())
     }
+    /// The wall-clock bound the server puts on one call of a tool in this project: its
+    /// `tool_timeout_secs`, or the default when the project is not readable.
+    ///
+    /// The server enforces it from `call_tool_inner` (`src/server.rs`). A tool that waits on
+    /// something slow, such as a language server that is still loading, reads it here so that its
+    /// own wait ends before the server cuts the call and discards the whole answer.
+    pub(crate) async fn tool_timeout(&self) -> std::time::Duration {
+        self.agent
+            .with_project_at(self.workspace_override.as_deref(), |p| {
+                Ok(p.config.project.tool_timeout_secs)
+            })
+            .await
+            .map(std::time::Duration::from_secs)
+            .unwrap_or(std::time::Duration::from_secs(
+                crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            ))
+    }
 }
 
 impl ToolContext {

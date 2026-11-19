@@ -494,6 +494,20 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
     Ok(Value::Object(tool_args))
 }
 
+/// Stamp `doc.<action>` into `audit_ctx`, as `Artifact::call` does for the MCP tool
+/// and the door. The CLI write verbs call the tool functions directly and would
+/// otherwise leave the audit row's verb NULL: one operation under two names.
+///
+/// The verb must equal `Artifact::call`'s `format!("doc.{action}")` exactly, so `action`
+/// is the MCP action name (`event_create`, not `event-create`). Best-effort, like the
+/// MCP path: a failed stamp degrades the row to NULL and never fails the write.
+/// `doc_augment.rs` stamps `doc.augment` the same way.
+pub(crate) fn stamp_audit_verb(ctx: &crate::librarian::tools::ToolContext, action: &str) {
+    if let Err(e) = ctx.catalog.lock().set_audit_verb(&format!("doc.{action}")) {
+        tracing::warn!("audit verb stamp failed: {e}");
+    }
+}
+
 pub(crate) async fn run_create(args: CreateArgs) -> Result<()> {
     let common = args.common();
     let output = common.output();
@@ -502,9 +516,19 @@ pub(crate) async fn run_create(args: CreateArgs) -> Result<()> {
     let tool_args = build_create_tool_args(&args)?;
 
     let _lock = crate::cli::write_lock::take(&ctx, "doc create").await?;
-    let v = crate::librarian::tools::create::call(&ctx, tool_args).await?;
+    let v = create_call(&ctx, tool_args).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
+}
+
+/// The write itself, after the lock: stamps `doc.create`, then calls `create::call`. A seam so a
+/// test can run it against an in-memory catalog (`run_create` opens an on-disk one).
+async fn create_call(
+    ctx: &crate::librarian::tools::ToolContext,
+    tool_args: Value,
+) -> Result<Value> {
+    stamp_audit_verb(ctx, "create");
+    crate::librarian::tools::create::call(ctx, tool_args).await
 }
 
 #[derive(Debug, clap::Args)]
@@ -640,9 +664,18 @@ pub(crate) async fn run_update(args: UpdateArgs) -> Result<()> {
     let tool_args = build_update_tool_args(&args)?;
 
     let _lock = crate::cli::write_lock::take(&ctx, "doc update").await?;
-    let v = crate::librarian::tools::update::call(&ctx, tool_args).await?;
+    let v = update_call(&ctx, tool_args).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
+}
+
+/// The write itself, after the lock. See [`create_call`].
+async fn update_call(
+    ctx: &crate::librarian::tools::ToolContext,
+    tool_args: Value,
+) -> Result<Value> {
+    stamp_audit_verb(ctx, "update");
+    crate::librarian::tools::update::call(ctx, tool_args).await
 }
 
 #[derive(Debug, clap::Args)]
@@ -671,9 +704,15 @@ pub(crate) async fn run_move(args: MoveArgs) -> Result<()> {
         "new_rel_path": args.new_rel_path,
     });
     let _lock = crate::cli::write_lock::take(&ctx, "doc move").await?;
-    let v = crate::librarian::tools::mv::call(&ctx, tool_args).await?;
+    let v = move_call(&ctx, tool_args).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
+}
+
+/// The write itself, after the lock. See [`create_call`].
+async fn move_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
+    stamp_audit_verb(ctx, "move");
+    crate::librarian::tools::mv::call(ctx, tool_args).await
 }
 
 #[derive(Debug, clap::Args)]
@@ -707,14 +746,107 @@ pub(crate) async fn run_link(args: LinkArgs) -> Result<()> {
         "rel": args.rel,
     });
     let _lock = crate::cli::write_lock::take(&ctx, "doc link").await?;
-    let v = crate::librarian::tools::link::call(&ctx, tool_args).await?;
+    let v = link_call(&ctx, tool_args).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
+}
+
+/// The write itself, after the lock. See [`create_call`].
+async fn link_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
+    stamp_audit_verb(ctx, "link");
+    crate::librarian::tools::link::call(ctx, tool_args).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The CLI write verbs call the tool functions directly, bypassing `Artifact::call`
+    // (`src/librarian/tools/artifact.rs`), which stamps `doc.<action>` into `audit_ctx`
+    // before dispatch. Without a stamp of their own, a `codescout doc create` write is
+    // recorded with a NULL verb — the same operation under no name from the CLI and
+    // `doc.create` from the MCP tool and the door. The exact VALUE is the assertion,
+    // not non-nullness: it must equal what `Artifact::call` stamps for the action.
+    // `docs/issues/2026-11-17-cli-doc-verbs-skip-the-audit-verb-stamp-that-the-mcp-doc-tool-sets.md`
+    //
+    // The target does not need to exist: the stamp lands at dispatch, before the tool
+    // looks anything up, so a failure below it does not hide the bug.
+    fn audit_ctx_verb(ctx: &crate::librarian::tools::ToolContext) -> Option<String> {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn mk_ctx() -> crate::librarian::tools::ToolContext {
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        crate::librarian::tools::TestToolContextBuilder::new(cat).build()
+    }
+
+    #[tokio::test]
+    async fn create_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = mk_ctx();
+        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
+        let _ = create_call(
+            &ctx,
+            json!({"kind": "note", "title": "t", "rel_path": "docs/t.md", "body": ""}),
+        )
+        .await;
+        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.create"));
+    }
+
+    #[tokio::test]
+    async fn update_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = mk_ctx();
+        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
+        let _ = update_call(
+            &ctx,
+            json!({"id": "nonexistent", "patch": {"status": "done"}}),
+        )
+        .await;
+        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.update"));
+    }
+
+    #[tokio::test]
+    async fn move_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = mk_ctx();
+        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
+        let _ = move_call(
+            &ctx,
+            json!({"id": "nonexistent", "new_rel_path": "docs/moved.md"}),
+        )
+        .await;
+        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.move"));
+    }
+
+    #[tokio::test]
+    async fn link_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let ctx = mk_ctx();
+        assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
+        let _ = link_call(
+            &ctx,
+            json!({"src_id": "a", "dst_id": "b", "rel": "supersedes"}),
+        )
+        .await;
+        assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.link"));
+    }
+
+    // The stamped verbs are spelled as literals here and in the `*_call` seams. Nothing
+    // else ties them to `Artifact::call`'s action names, so a rename there (`move` → `mv`)
+    // would leave every test above green while the CLI and the MCP tool drifted apart.
+    // This asserts each action the CLI stamps is one `doc` still advertises, read from
+    // the schema enum `Artifact::call` dispatches on.
+    #[test]
+    fn every_action_the_cli_stamps_is_a_doc_action() {
+        let advertised = crate::librarian::tools::artifact::advertised_actions();
+        for action in ["create", "update", "move", "link", "event_create"] {
+            assert!(
+                advertised.iter().any(|a| a == action),
+                "the CLI stamps `doc.{action}` but `doc` advertises no `{action}` action: {advertised:?}"
+            );
+        }
+    }
 
     fn args_with_tag(tags: &[&str]) -> FindArgs {
         FindArgs {

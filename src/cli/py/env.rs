@@ -48,6 +48,7 @@ use anyhow::{bail, Context, Result};
 use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 
+use super::out::eprintln_or_lose;
 use super::signals::{self, Watch};
 use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
@@ -782,10 +783,10 @@ fn ensure_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> 
 
 /// The stderr line that says a setup starts.
 fn announce_setup(env: &PyEnv) {
-    eprintln!(
+    eprintln_or_lose(format_args!(
         "codescout py: setting up the Python environment in {}",
         env.venv.display()
-    );
+    ));
 }
 
 /// Builds the environment from scratch, whether or not it is current: an explicit sync is how a
@@ -801,10 +802,10 @@ fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Re
     read_manifest(env)?;
     let _lock = lock_setup(env, lock_timeout)?;
     setup_key(env)?;
-    eprintln!(
+    eprintln_or_lose(format_args!(
         "codescout py: building the environment in {}",
         env.venv.display()
-    );
+    ));
     rebuild(env, installer)
 }
 

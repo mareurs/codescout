@@ -1,10 +1,11 @@
 ---
 id: ab1812958958d04b
 kind: bug
-status: open
+status: fixed
 title: 'BUG: parse_schema accepts a status word that the entry log cannot carry, so an entry in it can never be moved'
 tags:
 - cluster/unclassified
+closed: 2026-11-19
 opened: 2026-11-17
 owner: marius
 severity: low
@@ -38,10 +39,27 @@ Branch `feat/entry-log-20261117`. No readme in this repository declares such a w
 N/A. Read at the code.
 
 ## Fix
-Not done. Candidate: refuse such a status word in `parse_statuses` with a `SchemaError` that names the rule ("a status word has no `->`, no leading or trailing whitespace and no newline"), sharing one predicate with `carryable`. The newline case and the "both statuses unloggable" case of the entry-log branch then cannot be reached.
+
+Fixed on `experiments` in `95990cf61` (patch-id `3b9c213e1409`), with a text follow-up `927396faa` (`6d7c668dc3bd`) and a test follow-up `2be6c8e30` (`a9206aed2180`); gate green on the exact tree `2be6c8e30` (FMT, CLIPPY, LEAN, DEFAULT all 0), nothing pushed.
+
+`parse_statuses` refuses every status word that fails `log::carryable`, with `SchemaError::Malformed { key: "statuses" }` naming the rule (`CARRYABLE_RULE`): not empty, no `->`, no leading or trailing whitespace, no newline. One predicate serves the schema and the log grammar; `carryable` now also refuses an interior newline (before, only the ends were trimmed). `StatusNotLoggable` and `StoredStatusNotLoggable` stay as defence: `StoredStatusNotLoggable` is still reachable for a hand-edited stored status, and both texts now name the whole rule.
+
+Consequence, read in the code at review: a readme on disk that declares such a word now fails the whole collection (`collection_invalid` from the checks, every write to every entry refused), not only the entries in that status. After the word is renamed, entries that hold the old word become `StatusUndeclared` and need a hand edit. None of the four lifecycle readmes in this repo declares an affected word.
+
+Not covered: an interior `\r`, `\t` or U+2028 in a status word still passes; the bug names only the newline.
 
 ## Tests added
-N/A. No fix yet.
+
+- `schema::tests::a_status_word_the_entry_log_cannot_carry_is_refused_with_the_rule`: red first (an accepted schema made `unwrap_err` panic); each forbidden shape names the word and the rule.
+- `write::tests::the_not_loggable_texts_name_the_whole_rule_including_the_newline`: red first (the texts lacked the rule).
+- `checks::tests::display_escapes_control_characters_from_outside_text` keeps the word `a\nb` and expects two findings (`UnknownClass` and the new `Malformed`).
+- Three write tests that built an odd schema through `parse_schema` now insert the word by hand, so the defensive branches stay covered.
+
+
+## Fix provenance
+
+- **SHA:** `95990cf61` (`experiments`)
+- **patch-id:** `3b9c213e1409`
 
 ## Workarounds
 Do not declare such a word. For a stuck entry, edit the entry file by hand to a carryable status.

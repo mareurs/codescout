@@ -3,8 +3,8 @@
 //! Pure string logic. A line reads `<date> <event> <actor>`, where the event is
 //! `<status> created`, `<from> -> <to>` or `<status> confirmed`. [`LogItem::parse`] is the
 //! inverse of [`LogItem::render`]: it returns an item only when rendering it gives the same
-//! text back. A status holds no `->` and no leading or trailing whitespace, so ` -> ` is
-//! always the change marker and `render` is injective.
+//! text back. A status is not empty and holds no `->`, no newline and no leading or trailing
+//! whitespace, so ` -> ` is always the change marker and `render` is injective.
 
 use chrono::{Datelike, NaiveDate};
 
@@ -33,16 +33,25 @@ const ARROW: &str = " -> ";
 const CREATED: &str = " created";
 const CONFIRMED: &str = " confirmed";
 
-/// A status the grammar can carry: non-empty, no `->` anywhere, and no leading or trailing
-/// whitespace. With those three rules a line has exactly one reading: ` -> ` marks a change,
-/// and a status never holds the arrow, so no status can pose as an event word or a separator.
-fn carryable(status: &str) -> bool {
-    !status.is_empty() && !status.contains("->") && status == status.trim()
+/// The rule a status word obeys to be carried by the grammar, as a schema error names it.
+pub(super) const CARRYABLE_RULE: &str =
+    "a status word is not empty, has no `->`, no leading or trailing whitespace and no newline";
+
+/// A status the grammar can carry: non-empty, no `->` anywhere, no leading or trailing
+/// whitespace and no newline. With those rules a line has exactly one reading: ` -> ` marks a
+/// change, and a status never holds the arrow, so no status can pose as an event word or a
+/// separator, and a line never spans two lines. `parse_schema` refuses a declared status word
+/// that fails this, so an entry's status is always one the log can carry.
+pub(super) fn carryable(status: &str) -> bool {
+    !status.is_empty()
+        && !status.contains("->")
+        && !status.contains('\n')
+        && status == status.trim()
 }
 
 impl LogItem {
-    /// The one-line text form. `None` when a status is empty, contains "->", or has leading
-    /// or trailing whitespace; when the actor is empty or holds whitespace; or when the
+    /// The one-line text form. `None` when a status is empty, contains "->" or a newline, or has
+    /// leading or trailing whitespace; when the actor is empty or holds whitespace; or when the
     /// date's year is outside 0..=9999: the grammar cannot carry them.
     pub fn render(&self) -> Option<String> {
         if self.actor.is_empty()
@@ -177,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_status_the_grammar_cannot_carry_does_not_render() {
-        for status in ["", "a -> b", "a->b", "->", " x", "x ", "x\t"] {
+        for status in ["", "a -> b", "a->b", "->", " x", "x ", "x\t", "x\ny"] {
             let s = || status.to_string();
             let bad = [
                 LogEvent::Created { status: s() },

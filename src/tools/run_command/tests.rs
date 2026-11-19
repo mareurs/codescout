@@ -1099,6 +1099,213 @@ async fn execute_shell_command_timeout_is_enforced() {
     assert!(hint.contains("higher timeout_secs"), "{hint}");
 }
 
+// --- a killed command gets to clean up (bug e1b52000eed05c05) ---
+//
+// A `git commit -- <path>` that is still running its pre-commit hook holds `.git/index.lock` and
+// `.git/next-index-<pid>.lock`. Measured with git 2.56.1: SIGKILL leaves both, and the next git
+// write fails with `Unable to create '.../.git/index.lock': File exists`; SIGTERM removes both.
+// So a command that outlives its timeout, or whose call is cancelled, must get SIGTERM first.
+
+/// The commit under test. The environment prefix shuts the machine's git configuration out of the
+/// command itself (`commit.gpgsign` would call gpg), as `repo_with_a_slow_commit` does for its own
+/// git calls.
+#[cfg(unix)]
+const SLOW_COMMIT: &str =
+    "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git commit -q -m slow -- a.txt";
+
+/// A repository whose `pre-commit` hook records that it started and then sleeps `hook_secs`, with
+/// a staged change to `a.txt`: `git commit -- a.txt` in it holds the lock files for that long.
+#[cfg(unix)]
+fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&repo)
+            // Shut the machine's git configuration out (this machine signs commits, which would
+            // call gpg from a test); the idiom of `hermetic` in `librarian/lifecycle/scan.rs`.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            // A missing git is a loud failure, not a skip: a skipped test would report green for
+            // a fix it never exercised.
+            .expect("git is installed");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    git(&["init", "-q", "."]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "seed"]);
+    let hook = repo.join(".git/hooks/pre-commit");
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\ntouch hook-started\nsleep {hook_secs}\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(repo.join("a.txt"), "a\nb\n").unwrap();
+    git(&["add", "a.txt"]);
+    repo
+}
+
+/// The lock files a killed commit can leave behind in `repo/.git`.
+#[cfg(unix)]
+fn git_lock_files(repo: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(repo.join(".git"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n == "index.lock" || (n.starts_with("next-index-") && n.ends_with(".lock")))
+        .collect()
+}
+
+/// Poll `done` every 50 ms for up to `within`. A killed process cleans up in ANOTHER process, so
+/// the state is reached shortly after the call returns, not at the instant it does.
+#[cfg(unix)]
+async fn becomes_true(within: std::time::Duration, done: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if done() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_timed_out_git_commit_leaves_no_lock_file() {
+    let (dir, ctx) = project_ctx().await;
+    let repo = repo_with_a_slow_commit(dir.path(), 30);
+    let result = RunCommand
+        .call(
+            json!({ "command": SLOW_COMMIT, "cwd": "repo", "timeout_secs": 3 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    // Control: git reached the hook, so it held the lock files when the timeout fired.
+    assert!(
+        repo.join("hook-started").exists(),
+        "the commit never reached its hook, so this test proved nothing"
+    );
+    let clean = becomes_true(std::time::Duration::from_secs(5), || {
+        git_lock_files(&repo).is_empty()
+    })
+    .await;
+    assert!(
+        clean,
+        "the timed-out commit left {:?} in .git; the next git write fails on it",
+        git_lock_files(&repo)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cancelled_git_commit_leaves_no_lock_file() {
+    let (dir, ctx) = project_ctx().await;
+    let repo = repo_with_a_slow_commit(dir.path(), 30);
+    // Dropping the call's future is what a cancelled MCP request does.
+    let cancelled = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        RunCommand.call(
+            json!({ "command": SLOW_COMMIT, "cwd": "repo", "timeout_secs": 60 }),
+            &ctx,
+        ),
+    )
+    .await;
+    assert!(
+        cancelled.is_err(),
+        "the commit must still be running when it is cancelled"
+    );
+    assert!(
+        repo.join("hook-started").exists(),
+        "the commit never reached its hook, so this test proved nothing"
+    );
+    let clean = becomes_true(std::time::Duration::from_secs(5), || {
+        git_lock_files(&repo).is_empty()
+    })
+    .await;
+    assert!(
+        clean,
+        "the cancelled commit left {:?} in .git; the next git write fails on it",
+        git_lock_files(&repo)
+    );
+}
+
+/// The grace must not become a way to survive: a command that ignores SIGTERM (an ignored signal
+/// is inherited, so the `sleep` ignores it too) is still killed once the grace has run out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_ignores_sigterm_is_still_killed_after_the_grace() {
+    let (dir, ctx) = project_ctx().await;
+    let pidfile = dir.path().join("sleeper.pid");
+    let command = format!(
+        "trap '' TERM; sleep 60 & echo $! > {}; wait",
+        pidfile.display()
+    );
+    let result = RunCommand
+        .call(json!({ "command": command, "timeout_secs": 3 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .expect("the command wrote its sleeper's pid")
+        .trim()
+        .parse()
+        .unwrap();
+    // Gone, or a zombie nobody has reaped yet: either way it is not running.
+    let not_running = |pid: i32| {
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| {
+                s.rsplit(')')
+                    .next()
+                    .and_then(|rest| rest.trim().chars().next())
+            });
+        match state {
+            Some(s) => s == 'Z',
+            // SAFETY: signal 0 only checks that the process exists.
+            None => (unsafe { libc::kill(pid, 0) }) != 0,
+        }
+    };
+    let gone = becomes_true(std::time::Duration::from_secs(8), || not_running(pid)).await;
+    assert!(gone, "pid {pid} ignored SIGTERM and was never killed");
+}
+/// The grace is real: a command whose SIGTERM handler needs a second to finish its cleanup gets
+/// that second. Git removes its lock files in microseconds, so the git tests above cannot tell a
+/// grace of two seconds from a grace of none; this one can. The handler runs in the shell that
+/// leads the group, which is why the leader must not be SIGKILLed ahead of the group.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm() {
+    let (dir, ctx) = project_ctx().await;
+    let marker = dir.path().join("cleaned-up");
+    let command = format!(
+        "trap 'sleep 1; touch {}; exit 143' TERM; sleep 60 & wait",
+        marker.display()
+    );
+    let result = RunCommand
+        .call(json!({ "command": command, "timeout_secs": 3 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    let finished = becomes_true(std::time::Duration::from_secs(6), || marker.exists()).await;
+    assert!(
+        finished,
+        "the SIGTERM handler needs 1 s and was killed before it finished"
+    );
+}
+
 // --- run_command progress test (T11) ---
 
 #[cfg(unix)]

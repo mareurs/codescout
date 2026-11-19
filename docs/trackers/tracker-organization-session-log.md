@@ -9,7 +9,7 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 10
+entry_high_water_F: 11
 entry_high_water_W: 9
 ---
 # Session Log — Tracker Organization
@@ -120,6 +120,7 @@ entry_high_water_W: 9
 | F-8 | 2026-11-17 | med | process-gap | mitigated | **An implementer's `edit_code` without the workspace pin wrote into the shared main checkout** — the briefs named `activate` and pinning but not that pinning covers the write tools; a `git checkout --` in a shared checkout is the unsafe repair |
 | F-9 | 2026-11-18 | low | process-gap | open | **The merge target moved four times during one plan, and each move cost a merge and a 10-minute gate** — a green gate covers only the tree it ran on; no rule says when to stop merging the target in |
 | F-10 | 2026-11-18 | low | process-gap | open | **Implementer reports claimed mutation kills that were only reasoned** — the brief said "name the mutation", not "run it or write `reasoned, not run`"; where it said "run REAL mutations" both ran and were caught |
+| F-11 | 2026-11-18 | med | process-gap | mitigated | **A plan had the door create `usage.db` in any project** — the file is ignored here but not in a project where the server never ran, and no test of the plan looked at what the door leaves behind |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
 ## Wins Index
@@ -607,6 +608,24 @@ be reshaped after the plan was written.
 **Cause (read, not tested):** the brief said "name the mutation"; it did not say "run it and paste the failing line, or write `reasoned, not run`". In the wave-1 brief, where it did say "run REAL mutations for I-1 and I-2", both ran and both were caught.
 
 **Rests on:** the reports `task-5-report.md`, `task-6-report.md` and `fix-wave-report.md` of the plan's workspace (removed with the worktree); the re-review of Task 5 (`a71907b87073fb541`) that found the false claim.
+
+## F-11 — A plan had the door create usage.db in any project, and no test looked at what the door leaves behind
+
+**Status:** mitigated. The plan has R9; the code is not written.
+
+**Valid:** dated 2026-11-18
+
+**Observed (2026-11-18, scouting the plan [[2026-11-18-door-records-usage]] before dispatch):** the plan had the door write its row through `usage::db::open_db`. That function creates `.codescout/` and `usage.db` when they are missing. The door is the one caller that can run in a project where the server never ran.
+
+**Reality:** this repository ignores `/.codescout/usage.db` and its `-wal` and `-shm` files in its `.gitignore`. In another project, the first activation by the server writes a `.gitignore` for them (named in the doc of the pin fix in `src/agent/mod.rs`). The door writes none. In a project with no such ignore, the first door call would leave three untracked files. The runner spec and the box spec both list "a regenerable file shows as untracked" as an anti-goal.
+
+**Why no test would have said so:** every test of the plan runs in a fixture and checks rows. None checked what the door leaves in a project that had no database. The existing tests stay green for the same reason: `tests/cli_py.rs` (the listing of `.codescout` is `project.toml`) and `tests/cli_box.rs` (`git status --porcelain` is empty) run no door call in those cases. That was read in the code, not run.
+
+**Cost:** a command that looks read-only would add untracked files to a user's repository. Not shipped; found before dispatch.
+
+**Fix:** the plan gains R9. The door writes a row only when `<db_root>/.codescout/usage.db` is already a file, and never creates it. `record_call` returns `Ok(false)` in the other case. A test pins that a project with no database gets no file. What the fix costs: a project where the server never ran has no door rows.
+
+**Counterfactual:** without the scout, Task 2 would have passed its own tests and landed.
 
 ## Template for new entries
 

@@ -11,7 +11,7 @@ tags:
 - librarian
 opened: 2026-11-17
 severity: medium
-unverified: Root cause not read. Seen in one session on one build. Whether the update is meant to resolve an id through the worktree's shadow row was not established.
+unverified: 'CLEARED 2026-11-19 for the root cause: the shadow-row write is the worktree overlay working as designed (see Root cause). Still unverified: the new `requested_id` and `abs_path` fields were checked by a unit test only, not live in a worktree session; `update_entry`, `append_entry`, `link` and `augment` were not checked.'
 ---
 
 # BUG: in a worktree session, doc(find) lists the main checkout's ids and doc(update) with those ids writes to the worktree's copy under a new id
@@ -49,7 +49,7 @@ Linux, Claude Code, the codescout repository, an active project that is a git wo
 
 ## Root cause
 
-Not investigated. A worktree has shadow rows of the main rows with their own ids (an id is the hash of the absolute path), and `merge_worktree` reconciles them. Whether `update` resolves an id through the shadow row by design is not established. The listing and the write disagree about which row the id names.
+Read on 2026-11-19 (commit `2ab2be97d`). `update::call` in `src/librarian/tools/update.rs` runs `resolve_write_target` (`src/librarian/tools/worktree.rs`, about lines 239-315). It forks a main-checkout row into a shadow row at the worktree path and returns the shadow's id, so the write goes to the worktree copy. This is the worktree overlay working as designed. The defect was only that the answer carried the swapped id and said nothing about the swap or the file written.
 
 ## Evidence
 
@@ -67,7 +67,11 @@ Compare the id in the answer with the id passed. After a doc write in a worktree
 
 ## Resume
 
-Make the listing and the write agree: either list the worktree's own rows in a worktree session, or answer an update with the id and the `abs_path` of the row that it changed. A write whose target is another row than the one listed should say so. Add a test with a worktree that holds a modified twin of a main row.
+Done in `2ab2be97d` (code, unit-tested): `doc(update)` now answers with `requested_id` (the id passed) and `abs_path` (the file written) when resolution changed the id; an update that needs no fork carries neither. Test: `an_update_by_a_main_id_names_the_worktree_row_it_wrote` (`src/librarian/tools/update_worktree_target_tests.rs`), RED first.
+
+Done in `16db23d52` (code, unit-tested; verified live 2026-11-19): the dispatcher's write actions `update_entry`, `augment` and `link` (and `append_entry`, which the worktree overlay refuses on a main ledger, see `get_guide("librarian")` § Worktree overlay) answer with `requested_id` when the write landed on a shadow row, beside the `abs_path` they already carried. Test: `src/librarian/tools/artifact_requested_id_tests.rs`. Live: in a worktree session, `doc(link, src_id=<main id>, dst_id=..., rel="implements")` answered `requested_id` with the main id and the worktree's path; the probe worktree was abandoned and removed afterwards.
+
+Open: (1) `rekey_prefix` and `event_create` also resolve through `resolve_write_target` and are not in `write_target_id`, so they carry neither field (`rekey_prefix` answers `artifact_id` with the shadow id); adding them changes guide routing, which `write_target_id`'s tests pin, so it needs its own decision; (2) the listing still shows main-checkout ids in a worktree session; (3) the tool description and the manual do not name `requested_id`; (4) `update_entry` was unit-tested only, not run live. The bug stays open until (1) and (2) are settled.
 
 ## References
 
