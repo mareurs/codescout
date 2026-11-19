@@ -91,7 +91,7 @@ For git history and diffs, use `run_command` with shell git commands (e.g. `run_
 Agents are stateless across sessions by default. codescout provides a
 lightweight key-value store backed by markdown files in `.codescout/memories/`.
 
-- `memory` — unified dispatch tool: `action: "read"` / `"write"` / `"list"` / `"delete"` for the file store; `"remember"` / `"recall"` / `"forget"` for natural-language semantic memory
+- `memory` — unified dispatch tool over two stores: memory topics (`action: "read"` / `"list"` / `"add"` / `"edit"` / `"drop"` / `"write"` / `"delete"` / `"reviewed"`) and boxes (`"add"` / `"edit"` / `"now"` / `"close"` with `box`); `"read"` with `query` searches the memories by meaning
 
 Use this to record decisions, gotchas, and conventions so the agent picks them
 up on the next session without re-discovery.

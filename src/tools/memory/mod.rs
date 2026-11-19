@@ -178,10 +178,10 @@ fn shrink_guard_error(topic: &str, r: &crate::memory::ShrinkReport) -> Recoverab
     RecoverableError::with_hint(
         format!("memory-shrink guard: write to '{topic}' {}", r.describe()),
         "memory(action=\"write\") REPLACES the topic wholesale — it does not append. \
-         To add or change one section, read the topic first and write the whole document \
-         back with your edit folded in, or edit the file under .codescout/memories/ with \
-         edit_file. If the shrinkage is intentional (a deliberate rewrite or prune), \
-         re-call with force=true.",
+             To change one section, pass topic and subject (the section) to memory(action=\"add\") \
+             to append to it, memory(action=\"edit\") to replace text inside it, or \
+             memory(action=\"drop\") to remove it. If the shrinkage is intentional (a deliberate \
+             rewrite or prune), re-call write with force=true.",
     )
     .with_extra(
         "shrink",
@@ -1549,13 +1549,13 @@ impl Tool for Memory {
                 let id_str = input["id"].as_str().ok_or_else(|| {
                     super::RecoverableError::with_hint(
                         "Missing required parameter 'id'",
-                        "Pass the UUID string id from a recall result",
+                        "Pass the UUID string id from a memory(action=\"read\", query=...) result",
                     )
                 })?;
                 let id = uuid::Uuid::parse_str(id_str).map_err(|_| {
                     super::RecoverableError::with_hint(
                         format!("invalid memory id '{id_str}': not a UUID"),
-                        "Pass the UUID string id from a recall result, e.g. \"3f2a...\"",
+                        "Pass the UUID string id from a memory(action=\"read\", query=...) result, e.g. \"3f2a...\"",
                     )
                 })?;
 

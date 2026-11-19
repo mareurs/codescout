@@ -226,13 +226,13 @@ A lightweight key-value store backed by markdown files in
 `.codescout/memories/`. Topics are path-like strings (e.g.,
 `debugging/async-patterns`) that map to files on disk.
 
-The file store supports four operations: write, read, list, and delete.
+The file store supports these operations on a topic: read, list, add, edit and drop (one section), write (the whole topic), delete, and reviewed (re-hash its anchors).
 
 A second tier — **semantic memory** — stores entries as vector embeddings in
-the same `.codescout/embeddings.db`. This enables natural-language recall
-(`action: "remember"` / `"recall"` / `"forget"`) in addition to the
-key-based file store. Each write also cross-embeds into the semantic store
-(best-effort, non-fatal). Memories auto-classify into buckets: `code`,
+the same `.codescout/embeddings.db`. This enables natural-language search
+(`action: "read"` with `query`) in addition to the key-based file store.
+Each write also cross-embeds into the semantic store (best-effort,
+non-fatal). Memories auto-classify into buckets: `code`,
 `system`, `preferences`, `unstructured`.
 
 ---

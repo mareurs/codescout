@@ -337,7 +337,7 @@ This section is always included. It categorises memory topics by anchor health:
 | `fresh` | Topics whose anchored files match the stored hashes — memory is current |
 | `untracked` | Topics with no anchor sidecars — staleness cannot be determined |
 
-When topics appear in `stale`, review them and either rewrite the memory (`action: "write"`) or confirm it is still accurate and call `memory(action: "refresh_anchors", topic: ...)` to clear the warning.
+When topics appear in `stale`, review them and either change the memory (`action: "add"`, `"edit"` or `"write"`) or confirm it is still accurate and call `memory(action: "reviewed", topic: ...)` to clear the warning.
 
 **Tips:**
 

@@ -48,25 +48,27 @@ existed).
 
 A stale topic isn't automatically wrong — the anchored file may have changed
 in a way that doesn't affect the fact the memory records. That's why there are
-two ways to clear it: `refresh_anchors` re-hashes without touching content,
-for a reviewed-and-still-accurate memory; `write` replaces the content and
-re-anchors from scratch, for a memory that needs updating. See
-[Memory Tools](../tools/memory.md) for the full `refresh_anchors` vs `write`
-procedure — it isn't repeated here.
+two ways to clear it: `reviewed` re-hashes without touching content,
+for a reviewed-and-still-accurate memory; `add`, `edit` and `write` change the
+content and re-anchor it, for a memory that needs updating (`add` and `edit`
+re-anchor the section they change; `write` re-anchors the whole topic). See
+[Memory Tools](../tools/memory.md) for the full `reviewed` procedure — it isn't
+repeated here.
 
 ## Typical Workflow
 
 At the start of a session:
 1. Call `onboarding` — it lists existing memories and skips heavy discovery if
    memories are already written
-2. Call `memory(action: "read", topic: ...)` for topics relevant to the current task
+2. Call `memory(action: "read", topic: ...)` for topics relevant to the current task,
+   or `memory(action: "read", query: ...)` when you do not know the topic name
 
 During a session:
-3. Call `memory(action: "write", topic: ..., content: ...)` when you discover something worth remembering — a
-   naming convention, an architectural decision, a gotcha
+3. Call `memory(action: "add", topic: ..., subject: ..., content: ...)` when you discover something worth
+   remembering — a naming convention, an architectural decision, a gotcha
 
 At the end of a session:
-4. Call `memory(action: "write", ...)` to update entries if your understanding changed
+4. Call `memory(action: "edit", ...)` to correct a section if your understanding changed
 
 ## What Makes a Good Memory Entry
 
@@ -92,7 +94,7 @@ write it manually.
 
 ## Further Reading
 
-- [Memory Tools](../tools/memory.md) — full reference for `memory(action: "read/write/list/delete/remember/recall/forget/refresh_anchors")`
+- [Memory Tools](../tools/memory.md) — full reference for `memory(action: "read/list/add/edit/now/close/drop/write/delete/reviewed")`
 - [Dashboard](dashboard.md) — the Memories page lets you browse and edit topics
   in a browser UI
 - [Workflow & Config Tools](../tools/workflow-and-config.md) — `onboarding`
