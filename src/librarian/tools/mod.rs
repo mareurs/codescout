@@ -567,6 +567,32 @@ fn rel_path_below(root: &str, full: &str, windows: bool) -> Option<String> {
     (!rel.is_empty()).then(|| rel.to_string())
 }
 
+/// Where the document at `full` sits, as a write result names it: the root that holds it and its
+/// path below that root (git-root-relative, `/`-separated; E4c1-R4), read as every other write
+/// reads it (`root_and_rel_path` over `managed_roots`). `None` when no managed root holds the
+/// path or its spelling is not UTF-8 (the answer is advisory: a write that has already happened
+/// is never refused for it).
+pub(crate) fn written_location(
+    ctx: &ToolContext,
+    full: &std::path::Path,
+) -> Option<(std::path::PathBuf, String)> {
+    root_and_rel_path(&managed_roots(ctx), full).ok().flatten()
+}
+
+/// The key of the document at `rel_path` below the git root `root`, `None` when its file name
+/// gives none or the repository's key-space file puts it outside the key space (the scanner
+/// skips such a file, so no read could answer with a key). The grammar is
+/// `identity::key::key_of`'s alone. An unreadable key-space file leaves the key out: this
+/// answer follows a write that has happened and cannot refuse it.
+pub(crate) fn key_below(root: &std::path::Path, rel_path: &str) -> Option<String> {
+    use crate::librarian::identity::{key::key_of, key_space};
+    let space = key_space::load(root).ok()?;
+    if space.is_outside(rel_path) {
+        return None;
+    }
+    key_of(rel_path).ok().map(|k| k.as_str().to_owned())
+}
+
 /// The actions a tool's schema advertises: its `action` enum.
 ///
 /// The enum is the one list of valid actions that a test already holds against each tool's
@@ -781,6 +807,10 @@ pub(crate) mod testfixture;
 /// Entry mode of `create` (see `create_lifecycle`).
 #[cfg(test)]
 mod create_lifecycle_tests;
+
+/// `create` results and the routed writes name the document by location (E4c-1 Task 2).
+#[cfg(test)]
+mod create_rel_path_tests;
 #[cfg(test)]
 mod readme_extra_key_tests;
 

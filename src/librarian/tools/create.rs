@@ -548,7 +548,8 @@ fn finalize_in_tx(
 /// Write one new document and its catalog row: the one write path of `doc(action="create")`,
 /// entry create and collection create, so every guard below applies to all three.
 ///
-/// Returns `{"id", "abs_path"}`.
+/// Returns `{"id", "abs_path", "rel_path", "key"?}`: `rel_path` is git-root-relative and `key`
+/// is the file's key when its name and the key space give one.
 pub(super) async fn write_new(
     ctx: &ToolContext,
     repo: Option<&str>,
@@ -729,7 +730,17 @@ pub(super) async fn write_new(
         }
     }
 
-    Ok(json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)}))
+    let mut out = json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)});
+    // The location a reader needs once `abs_path` is gone (E4c1-R3, R5): git-root-relative, as every
+    // derived read names it, with the key the scanner will give the file. A write that has landed
+    // is never refused for either, so an unreadable location leaves them out.
+    if let Some((root, rel)) = super::written_location(ctx, &full) {
+        if let Some(key) = super::key_below(&root, &rel) {
+            out["key"] = json!(key);
+        }
+        out["rel_path"] = json!(rel);
+    }
+    Ok(out)
 }
 
 /// Shape an exclusive create's failure for the caller. A clash with an existing row, or a file
