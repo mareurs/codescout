@@ -350,7 +350,7 @@ When topics appear in `stale`, review them and either rewrite the memory (`actio
 
 ## `approve_write`
 
-Grant write access to a directory **outside the project root** for this session.
+Grant write access to a directory **outside the project root** until the project is next activated.
 
 Write tools (`edit_file`, `edit_code`, `create_file`) reject paths outside the active project root by default. `approve_write` lifts that restriction for a specific directory.
 

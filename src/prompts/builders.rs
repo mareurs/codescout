@@ -631,14 +631,17 @@ pub(crate) fn build_buffered_refresh_instructions(
             "\
 System prompt outdated ({stored_str} → v{current}) — a lightweight refresh is needed.
 
-Spawn a general-purpose subagent with model=sonnet to regenerate the system prompt. \
-The subagent must:
-  read_file(\"{prompt_path}\")  — read the full refresh prompt (it's short)
+Do the refresh inline, or spawn a general-purpose subagent with model=sonnet if you want the reads \
+kept out of your own context. A subagent is optional: the prompt file is short and the refresh \
+needs only a few memories.
 
-The subagent will re-read memories and regenerate system-prompt.md without \
+Either way, read the refresh prompt first:
+  read_file(\"{prompt_path}\")
+
+The refresh re-reads memories and regenerates system-prompt.md without \
 re-exploring the codebase.
 
-When the subagent completes, continue with the user's original task."
+When it is done, continue with the user's original task."
         )
     } else {
         format!(
@@ -658,12 +661,7 @@ Follow it to re-read memories and regenerate system-prompt.md."
 /// The subagent will re-read memories and regenerate system-prompt.md without
 /// re-exploring the codebase — memory already captured all the relevant knowledge.
 pub(crate) fn build_prompt_refresh_subagent_prompt(memory_topics: &[String]) -> String {
-    let memory_reads = memory_topics
-        .iter()
-        .filter(|t| t.as_str() != "system-prompt")
-        .map(|t| format!("  - memory(action=\"read\", topic=\"{t}\")"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let memory_reads = refresh_reads::memory_read_lines(memory_topics);
 
     format!(
         "\
@@ -1216,3 +1214,10 @@ mod preferences_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "builders_refresh_tests.rs"]
+mod refresh_tests;
+
+#[path = "refresh_reads.rs"]
+mod refresh_reads;
