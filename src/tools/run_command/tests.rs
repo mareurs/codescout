@@ -1098,12 +1098,20 @@ async fn execute_shell_command_timeout_is_enforced() {
     assert!(result.get("capture_incomplete").is_none(), "{result}");
     assert!(hint.contains("higher timeout_secs"), "{hint}");
 }
+
 // --- a killed command gets to clean up (bug e1b52000eed05c05) ---
 //
 // A `git commit -- <path>` that is still running its pre-commit hook holds `.git/index.lock` and
 // `.git/next-index-<pid>.lock`. Measured with git 2.56.1: SIGKILL leaves both, and the next git
 // write fails with `Unable to create '.../.git/index.lock': File exists`; SIGTERM removes both.
 // So a command that outlives its timeout, or whose call is cancelled, must get SIGTERM first.
+
+/// The commit under test. The environment prefix shuts the machine's git configuration out of the
+/// command itself (`commit.gpgsign` would call gpg), as `repo_with_a_slow_commit` does for its own
+/// git calls.
+#[cfg(unix)]
+const SLOW_COMMIT: &str =
+    "GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git commit -q -m slow -- a.txt";
 
 /// A repository whose `pre-commit` hook records that it started and then sleeps `hook_secs`, with
 /// a staged change to `a.txt`: `git commit -- a.txt` in it holds the lock files for that long.
@@ -1117,11 +1125,19 @@ fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path:
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .current_dir(&repo)
+            // Shut the machine's git configuration out (this machine signs commits, which would
+            // call gpg from a test); the idiom of `hermetic` in `librarian/lifecycle/scan.rs`.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
+            // A missing git is a loud failure, not a skip: a skipped test would report green for
+            // a fix it never exercised.
             .expect("git is installed");
         assert!(out.status.success(), "git {args:?}: {out:?}");
     };
     git(&["init", "-q", "."]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
     std::fs::write(repo.join("a.txt"), "a\n").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "seed"]);
@@ -1171,7 +1187,7 @@ async fn a_timed_out_git_commit_leaves_no_lock_file() {
     let repo = repo_with_a_slow_commit(dir.path(), 30);
     let result = RunCommand
         .call(
-            json!({ "command": "git commit -q -m slow -- a.txt", "cwd": "repo", "timeout_secs": 1 }),
+            json!({ "command": SLOW_COMMIT, "cwd": "repo", "timeout_secs": 3 }),
             &ctx,
         )
         .await
@@ -1202,7 +1218,7 @@ async fn a_cancelled_git_commit_leaves_no_lock_file() {
     let cancelled = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         RunCommand.call(
-            json!({ "command": "git commit -q -m slow -- a.txt", "cwd": "repo", "timeout_secs": 60 }),
+            json!({ "command": SLOW_COMMIT, "cwd": "repo", "timeout_secs": 60 }),
             &ctx,
         ),
     )
@@ -1238,7 +1254,7 @@ async fn a_command_that_ignores_sigterm_is_still_killed_after_the_grace() {
         pidfile.display()
     );
     let result = RunCommand
-        .call(json!({ "command": command, "timeout_secs": 1 }), &ctx)
+        .call(json!({ "command": command, "timeout_secs": 3 }), &ctx)
         .await
         .unwrap();
     assert_eq!(result["timed_out"], true, "{result}");
@@ -1279,7 +1295,7 @@ async fn a_command_gets_its_grace_to_finish_cleaning_up_after_sigterm() {
         marker.display()
     );
     let result = RunCommand
-        .call(json!({ "command": command, "timeout_secs": 1 }), &ctx)
+        .call(json!({ "command": command, "timeout_secs": 3 }), &ctx)
         .await
         .unwrap();
     assert_eq!(result["timed_out"], true, "{result}");
