@@ -1522,7 +1522,7 @@ the reconnaissance skill's substrate rule.
 
 **Why it is worth building.** Every session is told to keep durable facts in codescout memory, so every session pays this cost on every update. Measured above: one topic, nine rewrites in three days. The earlier incident (2026-08-28) lost fifteen of seventeen sections once.
 
-**Step 2 open items.** The `preferences` bucket has no taught writer: `append_preferences_section` (`src/prompts/builders.rs:437`) reads it into the stored system prompt, and only the unadvertised `remember` fills it, so step 2 decides whether it gets an advertised route or leaves the prompt. The question of which `memory` actions the CLI door carries (and the box commit) is the other open item.
+**Step 2 open items.** The `preferences` bucket has no taught writer: `append_preferences_section` (`src/prompts/builders.rs:437`) reads it into the stored system prompt, and only the unadvertised `remember` fills it, so step 2 decides whether it gets an advertised route or leaves the prompt. The other item is decided by the spec, not open: step 2 adds the CLI verbs that call the same core, and the box commit (`commit: new-entries`) comes with that CLI route (spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, § The interface, § Approaches C and Open question 3). What step 2 still has to settle is recorded in the spec's "Amended 2026-11-19" note under § The architecture: the box route's MCP types and re-embedding outside the core, and a box route that works from a linked worktree.
 
 **Rests on:** `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`; related to CAP-11 (a doctor check that reconciles memory files with memory points).
 

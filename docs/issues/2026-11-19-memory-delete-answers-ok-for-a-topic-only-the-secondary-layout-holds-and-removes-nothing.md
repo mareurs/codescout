@@ -16,7 +16,7 @@ unverified: 'Not established: the probe of 2026-11-19 was a temporary test that 
 
 ## Summary
 
-In a workspace, `memory(action="delete", project_id=<member>, topic=<t>)` answers `"ok"` when the topic `<t>` exists only in the member's own layout (`<member>/.codescout/memories`). The file is not removed: the next `list` still shows the topic and the file is still on disk (measured). The caller is told a delete happened that did not.
+In a workspace, `memory(action="delete", project_id=<member>, topic=<t>)` answers `"ok"` when the topic `<t>` exists only in the member's own layout (`<member>/.codescout/memories`). The file is not removed: the next `list` still shows the topic and the file is still on disk (measured). The caller is told a delete happened that did not happen to the file.
 
 Read from the code, not measured: the same call then deletes the topic's semantic point (its searchable copy) without condition, so the file can stay while `read` with a `query` stops finding it.
 

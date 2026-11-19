@@ -72,9 +72,9 @@ Fixed on the branch `feat/memory-intent-core-20261119` as step 1 of `CAP-14` (sp
 - **Pure section functions** (`src/memory/intent/text.rs`): append to a section, replace one, edit one occurrence inside one, drop one with its subsections. A subject matches by normalised equality, never by prefix; the match is level-aware; the document title is never a section; CRLF documents stay CRLF; every input mistake is a `RecoverableError` with a hint and the nearest names.
 - **Section-scoped anchors** (`src/memory/anchors.rs`): a section write re-hashes only the paths its section cites, keeps the hash of a path another section still cites, and a drop prunes an anchor whose last citation left.
 - **Guarded section write** (`src/memory/guarded.rs`): read, change and write under one lease. A section write has no shrink check; the whole-topic `write` keeps it. One function serves both modes, so no caller can get the write without the anchor step.
-- **Box route** (`src/memory/intent/boxes.rs`): `add`, `edit`, `now`, `close`, `read` with a query and `list` on a box go through the registered `doc` tool, so the box's own checks apply. An entry made this way is not committed, and the answer says so.
+- **Box route** (`src/memory/intent/boxes.rs`): `add`, `edit`, `now`, `close`, `read` with a query and `list` on a box go through the registered `doc` tool, so the box's own checks apply. An entry made this way is not committed; the answer says so, names the entry file and says it is committed with git (the box's own `add` verb files a new entry and cannot commit it). In a linked git worktree the box write verbs are refused and name the main checkout, because `doc` would read the main checkout's entry and write a fork of it in the worktree; box reads work there. `project_id`, `private` and `include_private` are refused by name on a box action.
 - **The `memory` tool** (`src/tools/memory/mod.rs`, `src/tools/memory/intent.rs`): the advertised actions are `read`, `list`, `add`, `edit`, `now`, `close`, `drop`, `write`, `delete`, `reviewed`. `read` with a `query` is the semantic search `recall` was, and a zero-hit answer names the store it searched. `remember`, `recall`, `forget` and `refresh_anchors` still dispatch and are not advertised. A topic held only by the main checkout, or only by a workspace member's own layout, is refused for a section action without a write hint. The `memory` row of the tool surface went from 2206 to 2185 characters.
-- **Prompt surfaces and docs** (`src/prompts/builders.rs`, `src/prompts/source.md`, `src/tools/onboarding.rs`, `src/tools/semantic/semantic_search.rs`, two fixtures, `docs/manual/src/tools/memory.md` and eight other manual pages (`architecture`, `introduction`, `tools/workflow-and-config`, and the concept pages `memory`, `cross-process-write-serialization`, `memory-sections-filter`, `output-modes`, `retrieval-stack`)): they teach `read` with `query`, `add` and `reviewed`. The refusal of the shrink guard names `add`, `edit` and `drop` for a one-section change instead of `edit_file`. `ONBOARDING_VERSION` went from 34 to 35 because the stored system prompt and the onboarding slice changed.
+- **Prompt surfaces and docs** (`src/prompts/builders.rs`, `src/prompts/source.md`, `src/tools/onboarding.rs`, `src/tools/semantic/semantic_search.rs`, two fixtures, `docs/manual/src/tools/memory.md` and nine other manual pages (`architecture`, `introduction`, `tools/workflow-and-config`, and the concept pages `memory`, `cross-process-write-serialization`, `local-embedding-offline`, `memory-sections-filter`, `output-modes`, `retrieval-stack`)): they teach `read` with `query`, `add` and `reviewed`. The refusal of the shrink guard names `add`, `edit` and `drop` for a one-section change instead of `edit_file`. `ONBOARDING_VERSION` went from 34 to 35 because the stored system prompt and the onboarding slice changed.
 
 Two defects found on the way are filed as their own bugs: `memory(delete)` on a topic held only by the secondary layout, and empty `.git` directories under the default `TMPDIR`.
 
@@ -121,6 +121,12 @@ Branch `feat/memory-intent-core-20261119`, in commit order. SHAs are the branch'
 - **patch-id:** `b72f9eb273f0e825d8242467a349e894dfcb85bf`
 - **SHA:** `0cb294d7a` (`feat/memory-intent-core-20261119`)
 - **patch-id:** `0ed709dc0319c6f09d953b6b71925d782f4e0fd4`
+- **SHA:** `e69f6a6cf` (`feat/memory-intent-core-20261119`)
+- **patch-id:** `84c9ca325ea7eee2db9b6635178ca976b49c7cd0`
+- **SHA:** `724226548` (`feat/memory-intent-core-20261119`)
+- **patch-id:** `4d7ba4984e33d8431f6eed1fffe899850828e6a4`
+- **SHA:** `9fbe2c632` (`feat/memory-intent-core-20261119`)
+- **patch-id:** `7a56eccd7bdd67870f432d98296e4137ac8b4a56`
 
 ## Workarounds
 

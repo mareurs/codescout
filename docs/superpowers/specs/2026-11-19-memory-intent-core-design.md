@@ -94,7 +94,7 @@ Memory has three shapes. Each shape has one home.
 The agent classifies a write with three values:
 
 - **`topic` or `box`**: a memory topic key, or a box key (a collection key, for example `residuals`). A call passes exactly one. (The first draft named this one parameter `where`; the built tool takes the two names, plan decision "Decisions this plan makes".)
-- **`kind`**: for a box, one of the box's `entry_kinds`. For a topic it is optional and defaults to `fact`, the only topic kind.
+- **`kind`**: for a box, one of the box's `entry_kinds`. A topic takes no `kind`: the topic route does not read it.
 - **`subject`**: a short title. For a topic it names the section. For a box it names the entry.
 
 ## The interface
@@ -147,6 +147,24 @@ The tool returns an error only for these cases:
 Everything else is decided in code. A missing section is created. Anchors are re-stamped. A state replaces only `## Now`.
 
 ## The architecture
+> **Amended 2026-11-19, after step 1 was built.** The built tool departs from this section in two places. Both follow the plan's decision (`docs/superpowers/plans/2026-11-19-memory-intent-core-step-1.md`, "Recon findings" 2 and 6, and the decision "The `doc` handle lives on `Agent`", approved by the operator): the box route uses the registered `doc` tool, and re-embedding needs the MCP `ToolContext`. Step 2 must settle both before a CLI entry point calls the core (Goal 6):
+>
+> - **The core has MCP types in its signatures.** The box route (`src/memory/intent/boxes.rs`) takes `&dyn crate::tools::Tool` (the `doc` tool) and `crate::tools::ToolContext`, and returns `serde_json::Value`. The paragraph below says the core "has no MCP types in its signatures" and "returns a typed result"; only the topic route (`src/memory/intent/topic.rs`, `text.rs`) does. So a CLI caller of the box route today needs a full codescout `ToolContext` (an `Agent` and an LSP manager), not the librarian context that `codescout call` builds. Step 2 must give the box route a typed request and result over the librarian's own create, get and update code, or decide to build that `ToolContext` in the CLI, and record which.
+> - **Re-embedding is not a core function.** It is `reembed` in the MCP tool (`src/tools/memory/intent.rs`), through `cross_embed_memory(ctx, ...)`, with no explicit store handle. § Semantic store below says the core exposes it with one. Step 2 must move it behind a function that takes a store handle, so that the CLI path calls the same code and says so in its answer when it cannot reach the store.
+>
+> Task 6 of the plan also changed behaviour text in this spec, not only parameter names, to match the built tool. Each change is a decision of the build:
+>
+> - § The model, the classification bullet: the one parameter `where` became two, `topic` and `box`, and a call passes exactly one.
+> - § The model, the `kind` bullet (changed by this amendment): a topic takes no `kind`. Before, it said that `kind` is optional for a topic and defaults to `fact`.
+> - § The interface, `read` row: a topic read takes `sections` (some sections) instead of an optional `subject` (one section), and `box` with `query` searches one box.
+> - § The interface, `add` row: `kind` is taken for a box only.
+> - § The interface, `close` row: `content` is written as a `## Closed` section, which replaces one that is there, instead of being appended.
+> - § The interface: the definition of a live entry was added (what `doc(find)` returns by default; closed entries stay visible and editable).
+> - § Exceptions, exception 1: "neither `topic` nor `box` is given, or both are", instead of "`where` names no topic and no box, or both".
+> - § The architecture, the Search paragraph: `read` with `query` and a `box`, instead of a box `where`.
+> - § Tests that decide it: "`read` with `query` and a `box` returns entries of that box only", instead of a box `where`.
+>
+> One exception was added in the final fix wave: in a linked git worktree, `add`, `edit`, `now` and `close` with `box` are refused and name the main checkout, because the `doc` tool resolves the box and its entries to the main checkout's files and writes a fork of the entry in the worktree, which the box then no longer lists (whole-branch review finding C1). Box reads work there. A worktree-aware box route is a step-2 item.
 
 One new module, `src/memory/intent.rs` (name is the builder's call), holds the core. It has no MCP types in its signatures. It takes a resolved project root, the memory directory and a typed request, and returns a typed result.
 
