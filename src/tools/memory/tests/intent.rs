@@ -469,6 +469,41 @@ async fn a_zero_hit_read_with_a_query_names_the_store_it_searched() {
     assert_eq!(without_scope, recalled);
 }
 
+/// A zero that `limit: 0` made is not an absence: recall answers `count: 0, has_more: true` when
+/// a memory matches, and the read then carries no note that says nothing matched.
+#[tokio::test]
+async fn a_read_with_a_query_and_limit_zero_that_has_more_carries_no_zero_hit_note() {
+    let (_dir, ctx) = test_ctx_with_project().await;
+    Memory
+        .call(
+            json!({
+                "action": "remember", "content": "migration default path", "title": "one",
+                "bucket": "code"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let read = Memory
+        .call(
+            json!({ "action": "read", "query": "migration default path", "limit": 0 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(read["count"], json!(0), "{read}");
+    assert_eq!(
+        read["has_more"],
+        json!(true),
+        "the fixture is not vacuous: {read}"
+    );
+    assert!(
+        read.get("note").is_none(),
+        "a capped zero is not reported as no match: {read}"
+    );
+    assert!(read.get("hint").is_none(), "{read}");
+}
+
 /// A workspace member reached by id reads its own layout (`<member>/.codescout/memories`) beside
 /// the write target (`<workspace>/.codescout/projects/<id>/memories`). A section verb on a topic
 /// only the member's own layout holds is refused, naming that layout and the file, and never
@@ -693,29 +728,10 @@ mod with_a_doc_tool {
         }
     }
 
-    /// A git checkout with the `doc` tool in the agent's slot, and the tool context of a call.
-    async fn fixture() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
-        let tmp = tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
-        std::fs::create_dir_all(root.join(".codescout")).unwrap();
-        git2::Repository::init(&root).unwrap();
-        let lib = Arc::new(
-            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-                .with_root(Root {
-                    name: "r".into(),
-                    path: root.clone(),
-                })
-                .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-                .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
-                .build(),
-        );
-        let doc = adapters_for(lib)
-            .into_iter()
-            .find(|t| t.name() == "doc")
-            .expect("the `doc` tool must be registered");
-        let agent = Agent::new(Some(root.clone())).await.unwrap();
-        agent.set_box_doc(doc);
-        let ctx = ToolContext {
+    /// The tool context of a call made by `agent`, pinned to `pin` when one is given (the
+    /// `workspace` parameter of a call lands there).
+    fn call_ctx(agent: Agent, pin: Option<std::path::PathBuf>) -> ToolContext {
+        ToolContext {
             agent,
             lsp: lsp(),
             output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
@@ -725,8 +741,30 @@ mod with_a_doc_tool {
                 crate::tools::section_coverage::SectionCoverage::new(),
             )),
             guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
-            workspace_override: None,
-        };
+            workspace_override: pin,
+        }
+    }
+
+    /// The `doc` tool over an in-memory catalog whose one root is `root`.
+    fn doc_over(root: &std::path::Path) -> Arc<dyn Tool> {
+        let lib = Arc::new(
+            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+                .with_root(Root {
+                    name: "r".into(),
+                    path: root.to_path_buf(),
+                })
+                .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+                .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+                .build(),
+        );
+        adapters_for(lib)
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .expect("the `doc` tool must be registered")
+    }
+
+    /// The box `notes` (kind `finding`, statuses `open` and terminal `done`), made through `doc`.
+    async fn make_notes_box(ctx: &ToolContext) {
         let created = ctx
             .agent
             .box_doc()
@@ -744,10 +782,22 @@ mod with_a_doc_tool {
                     },
                     "body": "A box.\n"
                 }),
-                &ctx,
+                ctx,
             )
             .await;
         created.unwrap_or_else(|e| panic!("making the box: {e:#}"));
+    }
+
+    /// A git checkout with the `doc` tool in the agent's slot, and the tool context of a call.
+    async fn fixture() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+        let tmp = tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        git2::Repository::init(&root).unwrap();
+        let agent = Agent::new(Some(root.clone())).await.unwrap();
+        agent.set_box_doc(doc_over(&root));
+        let ctx = call_ctx(agent, None);
+        make_notes_box(&ctx).await;
         (tmp, root, ctx)
     }
 
@@ -839,5 +889,259 @@ mod with_a_doc_tool {
             .unwrap_err();
         let r = refusal(&err);
         assert!(r.message.contains("limit"), "{r}");
+    }
+
+    /// `project_id`, `private` and `include_private` scope a memory topic; on a box action they
+    /// would be ignored, so each is refused by name, before anything is written. A `false` flag
+    /// asks for what happens anyway and passes.
+    #[tokio::test]
+    async fn topic_scope_parameters_on_a_box_action_are_refused_by_name() {
+        let (_tmp, root, ctx) = fixture().await;
+        let calls = [
+            json!({ "action": "add", "box": "notes", "kind": "finding", "subject": "S", "content": "c\n" }),
+            json!({ "action": "edit", "box": "notes", "subject": "S", "old_string": "c", "new_string": "d" }),
+            json!({ "action": "now", "box": "notes", "subject": "S", "content": "c" }),
+            json!({ "action": "close", "box": "notes", "subject": "S", "status": "done", "content": "c" }),
+            json!({ "action": "list", "box": "notes" }),
+            json!({ "action": "read", "box": "notes", "query": "q" }),
+        ];
+        for call in &calls {
+            for (param, value) in [
+                ("project_id", json!("svc")),
+                ("private", json!(true)),
+                ("include_private", json!(true)),
+            ] {
+                let mut input = call.clone();
+                input[param] = value;
+                let err = Memory.call(input.clone(), &ctx).await.unwrap_err();
+                let r = refusal(&err);
+                assert!(
+                    r.message.contains(&format!("`{param}`"))
+                        && r.message.contains("box=\"notes\""),
+                    "{input}: the refusal names the parameter and the box: {r}"
+                );
+                assert!(
+                    r.hint()
+                        .is_some_and(|h| h.contains(&format!("omit {param}"))),
+                    "{input}: {r}"
+                );
+            }
+        }
+        let dir = root.join("docs/trackers/ledgers/notes");
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(files.len(), 1, "only the readme: nothing was written");
+
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding", "subject": "S",
+                    "content": "c\n", "private": false
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("a false flag passes: {e:#}"));
+        assert_eq!(added["committed"], json!(false), "{added}");
+    }
+
+    /// A session whose project is a linked git worktree of a main checkout that holds the box
+    /// `notes`, as `git worktree add` makes it. Returns the temp dir, the main checkout, the
+    /// worktree (both canonical), the worktree session's context and a context of the same
+    /// session pinned to the main checkout.
+    async fn worktree_fixture() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        ToolContext,
+        ToolContext,
+    ) {
+        let (tmp, main, wt) = crate::librarian::tools::testfixture::repo_with_worktree();
+        let main = std::fs::canonicalize(main).unwrap();
+        let wt = std::fs::canonicalize(wt).unwrap();
+        for root in [&main, &wt] {
+            std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        }
+        let agent = Agent::new(Some(wt.clone())).await.unwrap();
+        agent.set_box_doc(doc_over(&main));
+        let session = call_ctx(agent.clone(), None);
+        let pinned = call_ctx(agent, Some(main.clone()));
+        make_notes_box(&pinned).await;
+        // The box is committed on the branch too: the worktree holds the same readme.
+        let readme = "docs/trackers/ledgers/notes/readme.md";
+        std::fs::create_dir_all(wt.join(readme).parent().unwrap()).unwrap();
+        std::fs::copy(main.join(readme), wt.join(readme)).unwrap();
+        (tmp, main, wt, session, pinned)
+    }
+
+    /// The files of the box folder under `root`, sorted.
+    fn box_files(root: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(root.join("docs/trackers/ledgers/notes"))
+            .map(|dir| {
+                dir.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// Asserts that `result` is the worktree refusal of box writes for `action`: it names the
+    /// tool, the verb, the box and the main checkout, and its hint pins the call to the main
+    /// checkout.
+    fn assert_worktree_refusal(
+        action: &str,
+        main: &std::path::Path,
+        result: anyhow::Result<Value>,
+    ) {
+        let err = match result {
+            Ok(answer) => panic!("`{action}` on a box wrote from a linked worktree: {answer}"),
+            Err(e) => e,
+        };
+        let r = refusal(&err);
+        let main = main.display().to_string();
+        assert!(
+            r.message
+                .contains(&format!("memory(action=\"{action}\", box=\"notes\")")),
+            "`{action}`: the refusal names the tool, the verb and the box: {r}"
+        );
+        assert!(
+            r.message.contains(&main),
+            "`{action}` names the main checkout: {r}"
+        );
+        assert!(
+            r.hint()
+                .is_some_and(|h| h.contains(&format!("workspace=\"{main}\""))),
+            "`{action}`: the hint pins the call to the main checkout: {r}"
+        );
+    }
+
+    /// In a linked worktree, `doc` reads an entry the main checkout holds and writes the
+    /// worktree's copy, so a box write there would replace the branch's text with the main body.
+    /// Every box write is refused before it reads or writes anything; box reads still answer; the
+    /// remedy the hint names, a call pinned to the main checkout, writes the main entry.
+    #[tokio::test]
+    async fn box_writes_in_a_linked_worktree_are_refused_and_name_the_main_checkout() {
+        let (_tmp, main, wt, session, pinned) = worktree_fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "main body\n"
+                }),
+                &pinned,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add pinned to the main checkout: {e:#}"));
+        let main_entry = std::path::PathBuf::from(added["entry"]["path"].as_str().unwrap());
+        assert!(main_entry.starts_with(&main), "{added}");
+        // The branch holds its own committed copy of the entry, with a line main does not have.
+        let wt_entry = wt.join(main_entry.strip_prefix(&main).unwrap());
+        let main_text = std::fs::read_to_string(&main_entry).unwrap();
+        let branch_text = format!("{main_text}branch-only line\n");
+        std::fs::write(&wt_entry, &branch_text).unwrap();
+
+        for input in [
+            json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "measuring" }),
+            json!({
+                "action": "edit", "box": "notes", "subject": "Lock wait",
+                "old_string": "main body", "new_string": "changed"
+            }),
+            json!({
+                "action": "close", "box": "notes", "subject": "Lock wait",
+                "status": "done", "content": "measured"
+            }),
+            json!({
+                "action": "add", "box": "notes", "kind": "finding",
+                "subject": "Born here", "content": "x\n"
+            }),
+        ] {
+            let action = input["action"].as_str().unwrap().to_string();
+            let result = Memory.call(input, &session).await;
+            assert_eq!(
+                std::fs::read_to_string(&wt_entry).unwrap(),
+                branch_text,
+                "`{action}` left the worktree's copy of the entry as the branch has it ({result:?})"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&main_entry).unwrap(),
+                main_text,
+                "`{action}` left the main checkout's entry untouched"
+            );
+            assert_worktree_refusal(&action, &main, result);
+        }
+        let entry_file = main_entry
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut expected = vec![entry_file, "readme.md".to_string()];
+        expected.sort();
+        assert_eq!(
+            box_files(&wt),
+            expected,
+            "no entry was born in the worktree"
+        );
+        assert_eq!(box_files(&main), expected, "no entry was born in main");
+
+        // Box reads still answer from the worktree.
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &session)
+            .await
+            .unwrap_or_else(|e| panic!("list from the worktree: {e:#}"));
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        Memory
+            .call(
+                json!({ "action": "read", "box": "notes", "query": "lock" }),
+                &session,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("read from the worktree: {e:#}"));
+
+        // The hint's remedy: the same call pinned to the main checkout writes the main entry.
+        Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "measuring" }),
+                &pinned,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now pinned to the main checkout: {e:#}"));
+        assert!(
+            std::fs::read_to_string(&main_entry)
+                .unwrap()
+                .contains("## Now\n\nmeasuring"),
+            "the pinned call wrote the main entry"
+        );
+        assert_eq!(std::fs::read_to_string(&wt_entry).unwrap(), branch_text);
+    }
+
+    /// An entry `add` would file from a worktree lands under the worktree, where the box route,
+    /// which lists the main checkout's folder, never sees it, so the next `now` on it would fail.
+    /// `add` is refused before it writes, and so is the `now`.
+    #[tokio::test]
+    async fn add_then_now_in_a_linked_worktree_writes_nothing() {
+        let (_tmp, main, wt, session, _pinned) = worktree_fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Born here", "content": "x\n"
+                }),
+                &session,
+            )
+            .await;
+        assert_eq!(
+            box_files(&wt),
+            ["readme.md"],
+            "add wrote nothing in the worktree ({added:?})"
+        );
+        assert_eq!(box_files(&main), ["readme.md"], "add wrote nothing in main");
+        assert_worktree_refusal("add", &main, added);
+        let now = Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Born here", "content": "y" }),
+                &session,
+            )
+            .await;
+        assert_worktree_refusal("now", &main, now);
     }
 }

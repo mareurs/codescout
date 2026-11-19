@@ -4,7 +4,9 @@
 //! A box is a lifecycle collection: a folder whose `readme.md` declares `entry_kinds`, `fields`,
 //! `statuses` and `initial_status`. Every write here goes through `doc`, the one write door of the
 //! collection, so each guard `doc` has applies unchanged; a `kind`, field or status the readme does
-//! not declare is refused by `doc` and the refusal passes through as it is. This module opens no
+//! not declare is refused by `doc`, and the refusal passes through with the declared values added
+//! to its message ([`naming_the_declared`]). One check is this module's own: `close` takes only a
+//! status the readme declares terminal, which `doc(update)` does not check. This module opens no
 //! file. It never touches a `LibToolContext`: it takes the registered `doc` tool and the caller's
 //! [`ToolContext`].
 //!
@@ -27,7 +29,9 @@ use crate::tools::{RecoverableError, Tool, ToolContext};
 /// and the key against the readme and refuses what it does not declare.
 ///
 /// The answer says the entry is not committed: an entry made through MCP is written to the working
-/// tree only, and the box's own commit is the CLI route.
+/// tree only, and is committed with git like any other file. The box's own `add` verb
+/// (`codescout box <key> add`) commits only the files its run creates, so it cannot commit this
+/// one; it files a new entry.
 pub(crate) async fn box_add(
     doc: &dyn Tool,
     ctx: &ToolContext,
@@ -78,8 +82,8 @@ pub(crate) async fn box_add(
         "entry": { "title": subject, "path": path, "id": created["id"], "key": created["key"] },
         "committed": false,
         "hint": format!(
-            "the entry is in the working tree and is not committed; \
-             `codescout box {box_key} add` is the route that commits it"
+            "the entry file {path} is in the working tree and is not committed; commit it with \
+             git like any other file, by this repository's commit rule"
         ),
     }))
 }
@@ -425,8 +429,9 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
 
 /// Searches the box by meaning: `doc(find, semantic=query)` restricted to the box folder, at most
 /// `limit` live entries. Entries of other boxes are never returned. `has_more` says whether more
-/// entries may match than `limit` let through, and `more_hint` then names a larger `limit`: one
-/// entry past `limit` came back, or `doc` filled its page, so rows past it were not seen.
+/// entries may match than `limit` let through: one entry past `limit` came back, or `doc` filled
+/// its page, so rows past it were not seen. `more_hint` then says what to do: a larger `limit`
+/// below the top one, a narrower `query` at the top (see [`more_hint`]).
 pub(crate) async fn box_query(
     doc: &dyn Tool,
     ctx: &ToolContext,
@@ -454,15 +459,18 @@ pub(crate) async fn box_query(
     }
     Ok(answer)
 }
-/// The largest `limit` a box query can serve: past it, the rows it asks of `doc(find)` exceed
-/// `doc(find)`'s own cap, so a larger `limit` returns the same page.
+/// The largest `limit` whose page of `doc(find)` rows has room for that many entries at their most
+/// hits: past it, the rows a box query asks of `doc(find)` exceed `doc(find)`'s own cap, so
+/// `doc(find)` returns the same capped page. A larger `limit` can still show more entries of that
+/// page (the query truncates after the dedupe), but no row past it.
 fn largest_useful_limit() -> usize {
     (crate::librarian::tools::find::MAX_LIMIT / HITS_PER_ARTIFACT)
         .saturating_sub(1 + NOT_ENTRIES.len())
 }
 
-/// What to do when more entries of box `key` may match than `limit` let through. It names a larger
-/// `limit` only while one can see more; at the top, refining the query is the only route.
+/// What to do when more entries of box `key` may match than `limit` let through. Below the top it
+/// names a larger `limit`, never one past the top; at the top it says the page is capped and names
+/// `query`.
 fn more_hint(key: &str, limit: usize) -> String {
     let top = largest_useful_limit();
     if limit < top {
@@ -473,8 +481,9 @@ fn more_hint(key: &str, limit: usize) -> String {
         )
     } else {
         format!(
-            "more entries of box `{key}` may match than the {limit} shown, and a larger limit \
-             returns no more; refine `query`"
+            "more entries of box `{key}` may match than the {limit} shown; past limit={top} the \
+             page `doc(find)` returns is capped, so a larger limit reaches no row past that page; \
+             refine `query`"
         )
     }
 }
@@ -580,7 +589,12 @@ async fn rewrite(
                  rewritten here",
                 entry.path
             ),
-            "change it with edit_file on the section, or split the entry",
+            format!(
+                "change one section of it with doc(action=\"update\", id=\"{}\", \
+                 patch={{body_edits:[{{heading:\"Now\", action:\"edit\", old_string:\"…\", \
+                 new_string:\"…\"}}]}}) (any heading of the entry), or split the entry",
+                entry.id
+            ),
         ));
     }
     let Some(body) = got["body"].as_str() else {
@@ -842,14 +856,16 @@ mod tests {
         let answer = add(&fx, "notes", "Cache policy", SECTIONS).await;
 
         assert_eq!(answer["committed"], json!(false), "{answer}");
-        assert!(
-            answer["hint"]
-                .as_str()
-                .unwrap()
-                .contains("codescout box notes add"),
-            "the answer names the committing route: {answer}"
-        );
         let path = path_of(&answer);
+        let hint = answer["hint"].as_str().unwrap();
+        assert!(
+            hint.contains(&path) && hint.contains("commit it with git"),
+            "the answer names the uncommitted file and a commit route that works: {answer}"
+        );
+        assert!(
+            !hint.contains("codescout box"),
+            "the box's own `add` files a new entry and cannot commit this one: {answer}"
+        );
         let text = read(&path);
         assert!(text.contains(SECTIONS), "the body is the entry's: {text}");
         let (fm, _) = crate::librarian::frontmatter::parse(&text).unwrap();
@@ -1346,19 +1362,71 @@ mod tests {
         );
     }
 
-    /// The hint never advises a `limit` that `doc(find)`'s own cap would cut.
+    /// The hint never advises a `limit` that `doc(find)`'s own cap would cut. At the top it says
+    /// the page is capped and names `query`; it never claims a larger limit returns no more (the
+    /// box query truncates after the dedupe, so a larger limit can show more of the same page).
     #[test]
     fn more_hint_never_advises_a_limit_past_what_doc_find_can_return() {
         let top = largest_useful_limit();
         assert!(top > 5, "{top}");
         assert!(more_hint("b", 5).contains("limit=10"));
         let near = more_hint("b", top - 1);
-        assert!(near.contains(&format!("limit={top}")), "{near}");
+        assert!(near.contains(&format!("pass limit={top}")), "{near}");
         for limit in [top, top + 1, 10_000] {
             let h = more_hint("b", limit);
-            assert!(!h.contains("limit="), "{limit}: {h}");
+            assert!(!h.contains("pass limit="), "{limit}: {h}");
             assert!(h.contains("refine `query`"), "{limit}: {h}");
+            assert!(
+                h.contains(&format!(
+                    "past limit={top} the page `doc(find)` returns is capped"
+                )),
+                "{limit}: {h}"
+            );
+            assert!(!h.contains("returns no more"), "{limit}: {h}");
         }
+    }
+
+    /// An entry longer than one `doc(get)` read is never rewritten from a cut body; the refusal
+    /// names the `doc` section edit that works on it, and that call, run as the hint spells it,
+    /// changes the section.
+    #[tokio::test]
+    async fn a_box_write_on_an_entry_longer_than_one_read_names_the_doc_section_edit() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let mut body = String::from("## Now\n\nold state\n\n## Log\n\n");
+        for n in 0..600 {
+            body.push_str(&format!("line {n}\n"));
+        }
+        let answer = add(&fx, "notes", "Long entry", &body).await;
+        let path = path_of(&answer);
+        let id = answer["entry"]["id"].as_str().unwrap().to_string();
+        let before = read(&path);
+
+        let err = err_text(box_now(&*fx.doc, &fx.ctx, "notes", "Long entry", "new state").await);
+        assert!(
+            err.contains(&format!("doc(action=\"update\", id=\"{id}\""))
+                && err.contains("body_edits"),
+            "the hint names the `doc` section edit of this entry: {err}"
+        );
+        assert!(!err.contains("edit_file"), "{err}");
+        assert_eq!(read(&path), before, "nothing was written");
+
+        fx.doc
+            .call(
+                json!({
+                    "action": "update", "id": id,
+                    "patch": { "body_edits": [{
+                        "heading": "Now", "action": "edit",
+                        "old_string": "old state", "new_string": "new state"
+                    }] }
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("the named remedy: {e:#}"));
+        let after = read(&path);
+        assert!(after.contains("## Now\n\nnew state"), "{after}");
+        assert!(after.contains("line 599"), "the rest of the entry is kept");
     }
 
     #[tokio::test]

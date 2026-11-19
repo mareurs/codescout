@@ -6,7 +6,8 @@
 //! [`crate::memory::intent`]. A topic verb runs [`topic::apply`] on the write target, then
 //! re-embeds the topic as `write` does. A box verb calls the registered `doc` tool, which the
 //! server puts on [`crate::agent::Agent::box_doc`]; without it (the librarian runtime did not start)
-//! every box action refuses and every topic action still works.
+//! every box action refuses and every topic action still works. A box write in a linked git
+//! worktree refuses and names the main checkout; box reads work there.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -50,12 +51,13 @@ fn reads_by_query(input: &Value) -> bool {
 
 /// `read` with a query and no topic or box: the `recall` arm, unchanged, then a zero names the
 /// store it searched (the ADR `docs/adrs/2026-08-27-negative-results-name-their-scope.md`). A hit
-/// list that is not empty carries no note.
+/// list that is not empty carries no note, and neither does a zero with `has_more` (a `limit` of 0
+/// let no hit through while some match).
 async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let mut recall = input.clone();
     recall["action"] = json!("recall");
     let mut answer = super::Memory.call(recall, ctx).await?;
-    if answer["count"] == json!(0) {
+    if answer["count"] == json!(0) && answer["has_more"] != json!(true) {
         let project = super::semantic_project_key(input, ctx).await?;
         let query = input["query"].as_str().unwrap_or_default();
         answer["note"] = json!(format!(
@@ -316,8 +318,10 @@ fn box_doc(ctx: &ToolContext, key: &str) -> anyhow::Result<Arc<dyn Tool>> {
 /// `add`, `edit`, `now` or `close` on the live entry `subject` of the box `box`.
 async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let key = require_str_param(input, "box")?;
+    refuse_topic_scope_params(action, key, input)?;
     let doc = box_doc(ctx, key)?;
     let doc = &*doc;
+    refuse_box_write_in_a_worktree(action, key, ctx).await?;
     let subject = require_str_param(input, "subject")?;
     match action {
         "add" => {
@@ -359,6 +363,84 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
         other => anyhow::bail!("`{other}` is not a box verb"),
     }
 }
+/// Refuses the parameters that scope a memory topic when the call names a box: `project_id`
+/// picks a project's topic store, `private` and `include_private` the private one, and a box is
+/// reached through the `doc` catalog of the call's workspace whatever they say. A `false` flag
+/// asks for what happens anyway, so only a true one is refused.
+fn refuse_topic_scope_params(action: &str, key: &str, input: &Value) -> anyhow::Result<()> {
+    let call = format!("memory(action=\"{action}\", box=\"{key}\")");
+    if given(input, "project_id") {
+        return Err(refuse(
+            format!(
+                "{call} got `project_id`, which picks the memory topics of a project; a box is \
+                 reached through the `doc` catalog of the call's workspace, so it does not apply"
+            ),
+            "omit project_id; to reach a box of another checkout, pass workspace=\"<its root>\"",
+        ));
+    }
+    for flag in ["private", "include_private"] {
+        if parse_bool_param(&input[flag]) {
+            return Err(refuse(
+                format!(
+                    "{call} got `{flag}`, which applies to the private memory topics; a box has \
+                     no private store"
+                ),
+                format!("omit {flag}, or pass `topic` for a private memory topic"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a box write when the call resolves to a linked git worktree, naming the main checkout.
+///
+/// The `doc` tool resolves a box key to the main checkout's readme and an entry id to the main
+/// checkout's file, and its `update` writes a fork of that file into the worktree: the worktree's
+/// own copy is replaced by the main body, and the box, listed from the main checkout's folder,
+/// no longer shows the entry, as it never shows one `add` files under the worktree. So no box
+/// write runs there, as a topic section verb never writes a topic the main checkout holds.
+///
+/// The root is the one the nested `doc` call resolves against (`LibrarianAdapter::call`): the
+/// call's `workspace` pin, else the active project; the worktree test is the adapter's
+/// (`LibrarianAdapter::derive_ctx`). A call pinned to the main checkout resolves there and writes
+/// the main entry, which is the remedy the hint names.
+async fn refuse_box_write_in_a_worktree(
+    action: &str,
+    key: &str,
+    ctx: &ToolContext,
+) -> anyhow::Result<()> {
+    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
+    let root = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await?;
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let checkout =
+        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
+    if !is_linked_worktree(&checkout) {
+        return Ok(());
+    }
+    let Some(main) = worktree_main_root(&checkout) else {
+        return Ok(());
+    };
+    let main = std::fs::canonicalize(&main).unwrap_or(main);
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&checkout), slash(&main));
+    Err(refuse(
+        format!(
+            "memory(action=\"{action}\", box=\"{key}\") writes a box entry, and this call's \
+             checkout {checkout} is a linked worktree of the main checkout {main}: a box entry \
+             written from a worktree is not reachable from the next call, so box writes are \
+             refused here"
+        ),
+        format!(
+            "repeat the call with workspace=\"{main}\": the pin makes the main checkout the \
+             call's workspace, and the entry is written there. Box reads work from this worktree: \
+             memory(action=\"list\", box=\"{key}\") and memory(action=\"read\", box=\"{key}\", \
+             query=…)."
+        ),
+    ))
+}
 
 /// `read` with `box`: a search of that box by meaning. It needs `query`; an entry itself is a
 /// file, read at the path `list` gives.
@@ -396,7 +478,8 @@ async fn list_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     boxes::box_list(&*doc, ctx, key).await
 }
 
-/// The `box` of a `read` or `list`, refused when a topic is named too.
+/// The `box` of a `read` or `list`, refused when a topic is named too, or a parameter that
+/// scopes a memory topic (`project_id`, `private`, `include_private`).
 fn box_and_no_topic<'a>(action: &str, input: &'a Value) -> anyhow::Result<&'a str> {
     if names_a_topic(input) {
         return Err(refuse(
@@ -404,5 +487,7 @@ fn box_and_no_topic<'a>(action: &str, input: &'a Value) -> anyhow::Result<&'a st
             "pass `topic` for a memory topic, or `box` for a box",
         ));
     }
-    require_str_param(input, "box")
+    let key = require_str_param(input, "box")?;
+    refuse_topic_scope_params(action, key, input)?;
+    Ok(key)
 }

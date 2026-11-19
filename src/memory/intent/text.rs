@@ -186,7 +186,8 @@ fn locate(doc: &str, subject: &str) -> Result<Located> {
         .iter()
         .filter(|h| h.level >= 2 && normalize(&h.text) == wanted)
         .collect();
-    if named.is_empty()
+    if spelled.is_none()
+        && named.is_empty()
         && headings
             .iter()
             .any(|h| h.level == 1 && normalize(&h.text) == wanted)
@@ -768,6 +769,23 @@ mod tests {
         let message = drop_section(doc, "Notes").unwrap_err().to_string();
         assert!(
             message.contains("found at 2 levels (lines 3, 7)"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_spelled_subject_named_like_the_title_creates_the_section() {
+        let doc = "# Catalog\n\nintro\n\n## Other\n\nx\n";
+        let change = append_to_section(doc, "## Catalog", "added").unwrap();
+        assert_eq!(change.content, format!("{doc}\n## Catalog\n\nadded\n"));
+        let change = replace_section(doc, "### Catalog", "fresh").unwrap();
+        assert_eq!(change.content, format!("{doc}\n### Catalog\n\nfresh\n"));
+        // A bare subject still never binds the title, and is still refused as the title.
+        let message = append_to_section(doc, "Catalog", "x")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("is the document title, not a section"),
             "{message}"
         );
     }
