@@ -1571,11 +1571,11 @@ pub trait Tool: Send + Sync {
 
     /// Short description shown to the LLM.
     ///
-    /// **Hard cap: 300 chars** — enforced by
-    /// `server::tests::tool_descriptions_stay_under_budget`
-    /// (`src/server.rs:1493-1508`). Test fails the build if any tool's
-    /// description exceeds the cap. Librarian tools are exempt because
-    /// they expose feature-rich CRUD surfaces with multiple actions.
+    /// **Default cap: 300 chars** — enforced per tool by
+    /// `server::tests::every_tool_description_is_under_its_cap`, against
+    /// [`Tool::description_cap`]. Test fails the build if any tool's
+    /// description exceeds its cap. Only the two multi-action dispatchers, `doc`
+    /// and `librarian`, raise it; `only_the_two_dispatchers_raise_the_description_cap` pins that set.
     ///
     /// Rationale: Claude Code (the primary consumer) silently truncates
     /// per-tool `description` fields at ~2000 bytes / ~500 tokens per
@@ -1602,8 +1602,9 @@ pub trait Tool: Send + Sync {
 
     /// Extended usage documentation for `doc://codescout-tool-guide`.
     ///
-    /// The short `description()` (capped at 300 chars) goes in the MCP tool list
-    /// and is re-sent every turn. Long examples and "when to use this vs. that"
+    /// The short `description()` (capped at 300 chars by default) goes in the MCP
+    /// tool list. In Claude Code 2.1.328 its bytes travel once `ToolSearch` loads
+    /// the tool. Long examples and "when to use this vs. that"
     /// prose live here and are only paid for when the agent explicitly reads the
     /// tool-guide resource.
     fn long_docs(&self) -> Option<&str> {

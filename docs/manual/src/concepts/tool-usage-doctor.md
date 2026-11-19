@@ -6,10 +6,12 @@ prompt-surface review.
 
 ## Background
 
-From `docs/trackers/mcp-integration-ideas-2026-04.md` idea #7: every tool
-description is re-sent to the LLM on every turn. Tools that almost never get
-called are pure context-window tax. Before pruning a tool we want to verify —
-with data — that it's actually unused across sessions.
+From `docs/trackers/mcp-integration-ideas-2026-04.md` idea #7: every loaded tool
+description costs context-window tokens (Claude Code 2.1.328 defers MCP tools
+until `ToolSearch` loads them; see
+`docs/trackers/claude-code-tool-schema-wire-measurements.md`). Tools that almost
+never get called are pure context-window tax. Before pruning a tool we want to
+verify — with data — that it's actually unused across sessions.
 
 ## Reading the resource
 
