@@ -9,7 +9,7 @@ tags:
 - cluster/unclassified
 opened: 2026-11-19
 severity: high
-unverified: 'Not established: whether an edit made with edit_file leaves the topic''s .anchors.toml stale and needs memory(refresh_anchors); whether edit_file behaves the same on nested topics and on the private store; how many tokens one rewrite costs (only bytes and changed lines were measured); how much of the tool surface the memory tool takes.'
+unverified: 'Not established: whether edit_file behaves the same on nested topics and on the private store; how many tokens one rewrite costs (only bytes and changed lines were measured); whether the anchor behaviour read from the code (see Evidence) holds in a live run.'
 ---
 
 # BUG: the `memory` tool cannot append to or edit a topic: every change resends the whole file, and the cheaper route is shown only in a refusal
@@ -52,6 +52,10 @@ Measured 2026-11-19 on the topic `research/python-script-runner-state-20261117`:
 ## Evidence
 
 The measurements above; the code lines above, read on 2026-11-19; the probe above. The incident of 2026-08-28 is the archived bug named in Symptom.
+
+Measured 2026-11-19 (`scripts/with-slot.sh cargo test --lib tool_surface_report_lengths -- --nocapture`, main checkout): the `memory` tool takes 2206 of 57443 characters (185 description, 2021 schema), 3.8% of the surface. Headroom is 131. `doc` takes 19601 and `librarian` 10178. So `memory` is small, and one added action costs a share of the 131 characters that remain.
+
+Read from the code, not run: the anchor sidecar (`<topic>.anchors.toml`) holds hashes of the code paths the topic names, not of the topic text. `update_anchors_on_write` (`src/memory/anchors.rs:367`) seeds it from the paths in the content on `write` and merges with the existing anchors. `refresh_anchors` only re-hashes the anchors that exist (`:400`). So an `edit_file` edit cannot make the sidecar stale by changing text. It can add a path reference that no anchor tracks until a later `write`.
 
 ## Hypotheses tried
 
