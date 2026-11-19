@@ -8,6 +8,7 @@ mod display;
 mod edit_code;
 mod list_overview;
 mod references;
+pub(crate) mod references_page;
 mod scan_budget;
 mod symbol_at;
 mod symbols;
@@ -22,10 +23,16 @@ mod kotlin_lsp_tests;
 mod route_path_tests;
 
 #[cfg(test)]
+mod sweep_root_tests;
+
+#[cfg(test)]
 mod worktree_routing_tests;
 
 #[cfg(test)]
 mod references_settle_tests;
+
+#[cfg(test)]
+mod references_page_tests;
 
 pub use call_graph::CallGraph;
 pub use edit_code::EditCode;

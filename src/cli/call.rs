@@ -128,18 +128,52 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
     };
     normalize_params(&mut input, librarian_param_aliases(tool));
 
-    // Held until the tool body returns. A read takes no lock.
+    // From here the call reaches the tool: a refusal at the lock is a failed call and is recorded
+    // with it. The recording sits after the tool returns and before the answer is built, so it
+    // never changes what is printed (a failure of its own goes to stderr).
+    let started_at = crate::usage::db::now_timestamp();
+    let timer = std::time::Instant::now();
+    let result = run_tool(ctx, tool, &*inner, input.clone()).await;
+    let latency_ms = i64::try_from(timer.elapsed().as_millis()).unwrap_or(i64::MAX);
+
+    if let Some(project) = ctx.current_project.as_ref() {
+        let cc_session_id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+        if let Err(e) = crate::usage::door::record_call(
+            project,
+            tool,
+            &input,
+            &started_at,
+            latency_ms,
+            cc_session_id.as_deref().filter(|s| !s.is_empty()),
+            &result,
+        ) {
+            tracing::warn!("the usage record of this call was not written: {e:#}");
+        }
+    }
+    outcome_of_result(result)
+}
+
+/// The write lock for a call the server would also treat as a write (held until the tool body
+/// returns; a read takes none), then the tool's own `call`.
+async fn run_tool(
+    ctx: &ToolContext,
+    tool: &str,
+    inner: &dyn crate::librarian::tools::Tool,
+    input: Value,
+) -> anyhow::Result<Value> {
     let _lock = if librarian_call_is_write(tool, &input) {
         let action = input.get("action").and_then(Value::as_str).unwrap_or("");
-        match write_lock::take(ctx, &format!("call {tool}.{action}")).await {
-            Ok(guard) => Some(guard),
-            Err(e) => return failure_of(e),
-        }
+        Some(write_lock::take(ctx, &format!("call {tool}.{action}")).await?)
     } else {
         None
     };
+    inner.call(ctx, input).await
+}
 
-    match inner.call(ctx, input).await {
+/// The door's answer for a finished call: the tool's value on stdout for `Ok`, the failure body
+/// [`failure_of`] renders for `Err`.
+fn outcome_of_result(result: anyhow::Result<Value>) -> Outcome {
+    match result {
         Ok(v) => Outcome {
             code: 0,
             stdout: v.to_string(),

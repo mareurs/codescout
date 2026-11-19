@@ -1,7 +1,11 @@
 //! Semantic search and indexing tools.
 
+mod detail_level;
 mod index;
 mod limit;
+mod offset;
+mod score;
+mod search_error;
 mod semantic_search;
 
 pub use index::{Index, IndexProject, IndexStatus};

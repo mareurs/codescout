@@ -223,16 +223,23 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
             return out;
         };
         match crate::librarian::catalog::artifact::get(&cat, &landed_id) {
-            Ok(Some(row)) => row.abs_path,
+            Ok(Some(row)) => (landed_id, row.abs_path),
             _ => return out,
         }
     };
+    let (landed_id, landed) = landed;
     if let Some(status) = out.as_str() {
         out = json!({ "status": status });
     }
     let Some(obj) = out.as_object_mut() else {
         return out;
     };
+    // A worktree session's write to a main-checkout id lands on the overlay shadow, a row with
+    // another id: say which id the caller passed, so the id some answers carry
+    // (`artifact_id`, `id`) is not read as the one that was asked for.
+    if landed_id != target.id && !obj.contains_key("requested_id") {
+        obj.insert("requested_id".to_string(), json!(target.id));
+    }
     if !(obj.contains_key("abs_path") || obj.contains_key("rel_path")) {
         obj.insert(
             "abs_path".to_string(),

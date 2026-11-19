@@ -19442,6 +19442,10 @@ mod overwrite_ack_tests;
 mod exit_rows_tests;
 
 #[cfg(test)]
+#[path = "server/schema_reads_tests.rs"]
+mod schema_reads_tests;
+
+#[cfg(test)]
 mod resilient_stdin_tests {
     use super::*;
 

@@ -9,8 +9,8 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 8
-entry_high_water_W: 8
+entry_high_water_F: 11
+entry_high_water_W: 9
 ---
 # Session Log — Tracker Organization
 
@@ -118,6 +118,9 @@ entry_high_water_W: 8
 | F-6 | 2026-11-15 | med | process-gap | mitigated | **A second gate-only test missed by six green task reviews** — `result_caps` wants a `cap-class` line on `KEY_HOT_CAP`; per-task reviews run no suite (see F-4) |
 | F-7 | 2026-11-17 | med | process-gap | open | **A fix for a race that the server's write guard already prevents** — the reproduction called the tool body below the guard; three gate runs and a review did not ask what runs above `call` |
 | F-8 | 2026-11-17 | med | process-gap | mitigated | **An implementer's `edit_code` without the workspace pin wrote into the shared main checkout** — the briefs named `activate` and pinning but not that pinning covers the write tools; a `git checkout --` in a shared checkout is the unsafe repair |
+| F-9 | 2026-11-18 | low | process-gap | open | **The merge target moved four times during one plan, and each move cost a merge and a 10-minute gate** — a green gate covers only the tree it ran on; no rule says when to stop merging the target in |
+| F-10 | 2026-11-18 | low | process-gap | open | **Implementer reports claimed mutation kills that were only reasoned** — the brief said "name the mutation", not "run it or write `reasoned, not run`"; where it said "run REAL mutations" both ran and were caught |
+| F-11 | 2026-11-18 | med | process-gap | mitigated | **A plan had the door create `usage.db` in any project** — the file is ignored here but not in a project where the server never ran, and no test of the plan looked at what the door leaves behind |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
 ## Wins Index
@@ -132,6 +135,7 @@ entry_high_water_W: 8
 | W-6 | 2026-11-15 | high | an Opus plan review with the code open before the first dispatch, and ranking fixtures whose two dates are set independently | the cap would have hidden the stale entries, three tests would have passed against a sort by `created`, and a huge `stale_after` would have panicked the hook's command | validated |
 | W-7 | 2026-11-17 | med | read the write path, its two callers and its tests before writing a plan against an approved spec | a red pre-existing test with no ruling, and duplicate log items on a same-day re-confirmation | validated |
 | W-8 | 2026-11-17 | high | a per-task Opus review that must name, for each test, the production mutation that turns it red, plus the controller checking each Important claim at the bytes | five defects (non-injective grammar, null log ignored, an unpinned production path, a test that did not pin what it claimed, two tools that bypassed the write path) would have merged behind green suites | validated |
+| W-9 | 2026-11-18 | high | a whole-branch Opus review that proves each git-safety invariant with an experiment in a throwaway repo, and fills a per-outcome table of HEAD, index and working tree | a silent revert of a peer's commit on the tip, a lying "not committed" and an entry recorded as deleted by a peer's next commit would have merged behind a green gate and nine approved task reviews | validated |
 | W-<n> | YYYY-MM-DD | low/med/high | <pattern> | <what-would-have-happened> | open |
 
 ---
@@ -568,6 +572,60 @@ be reshaped after the plan was written.
 **Counterfactual:** with green suites as the only signal, all five would have merged: each suite was green before the review. The mutation question is what exposed them. One suggestion of mine (remove `log` from `RESERVED` as the mutation) was itself wrong: it reddened 14 tests for the wrong reason, and the implementer found the right mutation.
 
 **Rests on:** the plan `docs/superpowers/plans/2026-11-17-entry-log.md` and the commits `9462b54e1` to `7c5ff722b` on `experiments`.
+
+## W-9 — A whole-branch Opus review that ran git experiments in a throwaway repo found the commit-path hazards that three green gates and nine task reviews hid
+
+**Valid:** dated 2026-11-18
+
+**Pattern:** the box command's commit path (a private git index, a pinned base, a compare-and-swap undo) was reviewed per task, then once for the whole branch by an Opus reviewer who was told to re-derive the safety invariants and to prove each with an experiment in a throwaway repository, not by reading. The scoped re-reviews of the two fix waves got the same instruction and a table to fill: for each outcome of the commit function, what HEAD, the shared index and the working tree hold.
+
+**Found (all fixed before the merge unless noted):** a lookup of our own commit by tree and subject could name a peer's commit or print a false "not among the last 50" (fixed by a nonce trailer); the undo's compare-and-swap had no test (an unconditional `update-ref` passed every test); a peer commit landing between `read-tree HEAD` and `git commit` was reverted on the tip with exit 0 (reproduced; fixed by a pinned base and a parent check); every outcome where the commit stands but a later step failed printed `not committed`, which tells a session to re-run the verb and file duplicates; and, found only by the second re-review, those same outcomes returned before the shared-index update, so the entry showed as a staged deletion and a peer's next plain `git commit` recorded the deletion (reproduced). One residual window of milliseconds (N-4) was accepted by the operator.
+
+**Counterfactual:** the gate was green on the merged tree before the final review (Python 1919, Rust 11526 and 11624 passed) and every task review had approved. Without the experiments the race and the lost entry would have merged behind those results: each needs two git processes to interleave, which no unit test of one function sees.
+
+**Rests on:** the plan `docs/superpowers/plans/2026-11-17-box-command.md`, the commits `5a7e8e446`, `09ffb475c` and `b48d21604`, merged to `experiments` at `b5b63213a`; memory `box-pattern-state`.
+
+## F-9 — The merge target moved four times during one plan, and each move cost a merge and a gate
+
+**Valid:** dated 2026-11-18
+
+**Observed:** during the box command plan (nine tasks, executed 2026-11-17 and 2026-11-18 in `.worktrees/box-command-20261117`) the shared branch `experiments` moved four times: 50, 12, 10 and 2 commits ahead of the feature branch at four checks. Each move needed a merge into the branch, and a new gate (about 10 minutes) on the merged tree, because the earlier green result covers only the tree it ran on. The last move, 2 commits that touched `src/tools/semantic/`, arrived after a green gate and before the merge.
+
+**Cost:** four gate runs, about 40 minutes of wall-clock; none turned red. The risk is the other direction: a merge done on a stale green result would have carried unverified code to the shared branch.
+
+**Cause (read, not tested):** `experiments` is the integration branch of about eight live sessions, and a long plan keeps a branch open for hours. Nothing in the process says when to stop merging the target in; the rule "re-run the gate on the merged tree" is in the controller's notes only.
+
+**Rests on:** the ledger of the plan (removed with the worktree); `git rev-list --left-right --count experiments...<branch>` at each check; memory `box-pattern-state`.
+
+## F-10 — Implementer reports claimed mutation kills that were only reasoned, and one claim was false
+
+**Valid:** dated 2026-11-18
+
+**Observed:** three implementer reports stated test-to-mutation results that were reasoned from the code, not run. Task 5's report said its race test kills the `read-tree HEAD` mutation: the reviewer showed it does not (the mutation is benign because the pre-check and post-check still catch the move). Task 6's fix report said the exit-code arm swap and the archived-filter restore were "killed by reasoning". The wave-1 report said its new tests had no RED run. The briefs asked for "which test kills which mutation", and the implementers answered with the map, not with a run.
+
+**Cost:** none that reached the branch, because the task reviewers and the re-reviewers checked the claims. A claim like that, taken at its word, tells the controller a test is load-bearing when it is not.
+
+**Cause (read, not tested):** the brief said "name the mutation"; it did not say "run it and paste the failing line, or write `reasoned, not run`". In the wave-1 brief, where it did say "run REAL mutations for I-1 and I-2", both ran and both were caught.
+
+**Rests on:** the reports `task-5-report.md`, `task-6-report.md` and `fix-wave-report.md` of the plan's workspace (removed with the worktree); the re-review of Task 5 (`a71907b87073fb541`) that found the false claim.
+
+## F-11 — A plan had the door create usage.db in any project, and no test looked at what the door leaves behind
+
+**Status:** mitigated. The plan has R9; the code is not written.
+
+**Valid:** dated 2026-11-18
+
+**Observed (2026-11-18, scouting the plan [[2026-11-18-door-records-usage]] before dispatch):** the plan had the door write its row through `usage::db::open_db`. That function creates `.codescout/` and `usage.db` when they are missing. The door is the one caller that can run in a project where the server never ran.
+
+**Reality:** this repository ignores `/.codescout/usage.db` and its `-wal` and `-shm` files in its `.gitignore`. In another project, the first activation by the server writes a `.gitignore` for them (named in the doc of the pin fix in `src/agent/mod.rs`). The door writes none. In a project with no such ignore, the first door call would leave three untracked files. The runner spec and the box spec both list "a regenerable file shows as untracked" as an anti-goal.
+
+**Why no test would have said so:** every test of the plan runs in a fixture and checks rows. None checked what the door leaves in a project that had no database. The existing tests stay green for the same reason: `tests/cli_py.rs` (the listing of `.codescout` is `project.toml`) and `tests/cli_box.rs` (`git status --porcelain` is empty) run no door call in those cases. That was read in the code, not run.
+
+**Cost:** a command that looks read-only would add untracked files to a user's repository. Not shipped; found before dispatch.
+
+**Fix:** the plan gains R9. The door writes a row only when `<db_root>/.codescout/usage.db` is already a file, and never creates it. `record_call` returns `Ok(false)` in the other case. A test pins that a project with no database gets no file. What the fix costs: a project where the server never ran has no door rows.
+
+**Counterfactual:** without the scout, Task 2 would have passed its own tests and landed.
 
 ## Template for new entries
 

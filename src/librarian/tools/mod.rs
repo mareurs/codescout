@@ -788,6 +788,14 @@ mod readme_extra_key_tests;
 #[cfg(test)]
 mod lifecycle_update_tests;
 
+/// `update` by a main-checkout id in a worktree session names the row it wrote.
+#[cfg(test)]
+mod update_worktree_target_tests;
+
+/// The dispatcher's write actions, by a main-checkout id in a worktree session, name the id passed.
+#[cfg(test)]
+mod artifact_requested_id_tests;
+
 /// `get` on a lifecycle collection readme: the entry table (see `get_table`).
 #[cfg(test)]
 mod get_table_tests;

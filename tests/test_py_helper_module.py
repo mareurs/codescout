@@ -340,3 +340,74 @@ def test_every_doc_method_is_named_after_its_action(module, stub):
         getattr(module.doc, name)()
     sent = [json.loads(call["stdin"])["action"] for call in stub.calls()]
     assert sent == names
+
+
+BOX_VARIABLES = {
+    "CODESCOUT_BOX_KEY": "frictions",
+    "CODESCOUT_BOX_DIR": "docs/trackers/ledgers/frictions",
+    "CODESCOUT_BOX_STATE": "/repo/.codescout/state/frictions",
+}
+
+
+def test_box_reads_its_three_variables(module, monkeypatch):
+    for name, value in BOX_VARIABLES.items():
+        monkeypatch.setenv(name, value)
+    assert module.box.key() == "frictions"
+    assert module.box.dir() == "docs/trackers/ledgers/frictions"
+    assert module.box.state_dir() == "/repo/.codescout/state/frictions"
+    assert "box" in module.__all__
+
+
+@pytest.mark.parametrize("name", sorted(BOX_VARIABLES))
+def test_box_without_its_variable_says_to_use_codescout_box(module, monkeypatch, name):
+    for other, value in BOX_VARIABLES.items():
+        monkeypatch.setenv(other, value)
+    monkeypatch.delenv(name)
+    method = {"CODESCOUT_BOX_KEY": module.box.key, "CODESCOUT_BOX_DIR": module.box.dir,
+              "CODESCOUT_BOX_STATE": module.box.state_dir}[name]
+    with pytest.raises(module.CodescoutError) as caught:
+        method()
+    assert name in str(caught.value)
+    assert "codescout" in str(caught.value)
+
+
+def _created(path):
+    return {"stdout": json.dumps({"abs_path": str(path), "id": "x", "key": "k"})}
+
+
+def test_create_appends_the_relative_path_when_the_channel_is_set(module, stub, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply(
+        _created(project / "docs" / "a.md"),
+        _created(project / "docs" / "sub" / "b.md"),
+    )
+    module.doc.create(collection="c", title="a")
+    module.doc.create(collection="c", title="b")
+    assert channel.read_text() == "docs/a.md\ndocs/sub/b.md\n"
+
+
+def test_create_writes_nothing_when_the_channel_is_unset(module, stub, tmp_path, monkeypatch):
+    monkeypatch.delenv("CODESCOUT_BOX_CREATED", raising=False)
+    stub.reply(_created(tmp_path / "project" / "docs" / "a.md"))
+    assert module.doc.create(collection="c", title="a")["key"] == "k"
+    assert list(tmp_path.glob("**/created*")) == []
+
+
+def test_a_failed_create_records_nothing(module, stub, tmp_path, monkeypatch):
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply({"stdout": json.dumps({"error": "no"}), "exit": 1})
+    with pytest.raises(module.CodescoutError):
+        module.doc.create(collection="c", title="a")
+    assert not channel.exists()
+
+
+def test_only_create_records_created_files(module, stub, tmp_path, monkeypatch):
+    channel = tmp_path / "created.txt"
+    monkeypatch.setenv("CODESCOUT_BOX_CREATED", str(channel))
+    stub.reply(_created(tmp_path / "project" / "docs" / "a.md"))
+    module.doc.update(id="x", patch={})
+    module.doc.get(id="x")
+    assert not channel.exists()

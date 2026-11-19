@@ -357,6 +357,32 @@ tokio::task_local! {
     pub(crate) static PEER_SERVE_DISPATCH: bool;
 }
 
+/// How many linked worktrees a read notice names before it counts the rest.
+///
+/// The notice repeats on every unpinned call (and `run_command` carries it in two
+/// channels), so an unbounded list costs a checkout with many worktrees kilobytes per
+/// result.
+// cap-class: NOT_A_CAP — the notice states `and N more; `git worktree list` names all`, so elided worktrees are announced and never presented as complete; it is advice about the checkout, not a tool result payload
+const NOTICE_WORKTREE_CAP: usize = 3;
+
+/// The worktree list a read notice embeds between its brackets: paths sorted as
+/// strings, at most [`NOTICE_WORKTREE_CAP`] of them, then the count of the rest.
+/// `list_git_worktrees` yields `read_dir` order, so the sort keeps the shown paths
+/// stable from call to call.
+pub(super) fn worktree_list_for_notice(worktrees: &[std::path::PathBuf]) -> String {
+    let mut paths: Vec<String> = worktrees.iter().map(|p| p.display().to_string()).collect();
+    paths.sort();
+    let hidden = paths.len().saturating_sub(NOTICE_WORKTREE_CAP);
+    paths.truncate(NOTICE_WORKTREE_CAP);
+    let mut out = paths.join(", ");
+    if hidden > 0 {
+        out.push_str(&format!(
+            " and {hidden} more; `git worktree list` names all"
+        ));
+    }
+    out
+}
+
 /// Notice that reads are resolving against a tree the caller never chose.
 ///
 /// `guard_worktree_write` refuses WRITES on exactly these two facts. Reads had
@@ -441,7 +467,7 @@ pub(super) async fn worktree_read_notice(
     if worktrees.is_empty() {
         return None;
     }
-    let list: Vec<String> = worktrees.iter().map(|p| p.display().to_string()).collect();
+    let list = worktree_list_for_notice(&worktrees);
 
     // Bug 184258b6a22ecfb5: the two remedies below (`workspace(action='activate', ...)`
     // and a per-call `workspace=` pin) are both unavailable to a peer-serve client —
@@ -462,7 +488,7 @@ pub(super) async fn worktree_read_notice(
              cannot be repinned from here -- the root named above is the tree every \
              call on this connection resolves against.",
             root.display(),
-            list.join(", "),
+            list,
         ));
     }
 
@@ -470,8 +496,9 @@ pub(super) async fn worktree_read_notice(
     // `list_git_worktrees` pushes in `read_dir` order with no sort, so `list[0]`
     // prescribed a path the FILESYSTEM chose — in a repo with a permanent
     // mutation-probe pool that is a detached-HEAD probe slot, and activating it makes
-    // that tree the session's home project. The full list is already in the message
-    // for a caller who genuinely wants one of them. Same repair as
+    // that tree the session's home project. The message names at most
+    // `NOTICE_WORKTREE_CAP` worktrees, then points at `git worktree list`, for a
+    // caller who genuinely wants one of them. Same repair as
     // `guard_worktree_write` (fc6f5bb7); this was the second site of the defect.
     // docs/issues/archive/2026-09-30-the-worktree-read-notice-still-names-list-0-as-the-tree-to-activate.md
     Some(format!(
@@ -482,7 +509,7 @@ pub(super) async fn worktree_read_notice(
          workspace=\"<abs path>\" on a single call to pin the tree you mean. To work \
          in a linked worktree instead, activate the one you mean from the list above.",
         root.display(),
-        list.join(", "),
+        list,
         super::guards::activate_main_repo_call(root),
     ))
 }
@@ -950,6 +977,23 @@ impl ToolContext {
     /// a parent's carries neither, measured 2026-09-14.
     pub fn client_can_spawn_subagents(&self) -> bool {
         client_name_can_spawn_subagents(self.client_name().as_deref())
+    }
+    /// The wall-clock bound the server puts on one call of a tool in this project: its
+    /// `tool_timeout_secs`, or the default when the project is not readable.
+    ///
+    /// The server enforces it from `call_tool_inner` (`src/server.rs`). A tool that waits on
+    /// something slow, such as a language server that is still loading, reads it here so that its
+    /// own wait ends before the server cuts the call and discards the whole answer.
+    pub(crate) async fn tool_timeout(&self) -> std::time::Duration {
+        self.agent
+            .with_project_at(self.workspace_override.as_deref(), |p| {
+                Ok(p.config.project.tool_timeout_secs)
+            })
+            .await
+            .map(std::time::Duration::from_secs)
+            .unwrap_or(std::time::Duration::from_secs(
+                crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
+            ))
     }
 }
 

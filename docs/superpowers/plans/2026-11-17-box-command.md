@@ -21,7 +21,7 @@
 - `check` is a reserved verb name. A file `check.py` is the box's own check, run after the lifecycle findings.
 - No command of this plan pushes. No command passes `--no-verify`.
 - The gate stays offline.
-- `CLAUDE.md` stays within `CLAUDE_MD_BYTE_BUDGET` (5,900 bytes; the file is 5,895 bytes on 2026-11-17).
+- `CLAUDE.md` stays within `CLAUDE_MD_BYTE_BUDGET` (6,000 bytes, raised from 5,900 on 2026-11-18 for the "Boxes" section; the file is 5,969 bytes after Task 8).
 - `SCHEMA_KEYS` becomes 12 keys. `TABLE_COLUMNS` and the eight pinned check names do not change.
 
 ## Review Focus
@@ -36,7 +36,14 @@
 
 - Settled by peers on 2026-11-17 (answers by socket): no other session builds any part of this plan, and no operator decision changes it (`codescout-47`, `codescout-ff`, the lifecycle session `31731474`).
 - `parse_schema` reads only its named keys, so a hand-written `commit:` is ignored today; `collection_readme` refuses any key outside `SCHEMA_KEYS` (verified in `src/librarian/lifecycle/schema.rs` and `collection.rs`).
-- The runner keeps its environment outside the checkout (`<state dir>/codescout/venvs/<hash>/`, `src/cli/py/mod.rs` on the runner branch). It sets `CODESCOUT_BIN` and `CODESCOUT_PROJECT` for the script (`run_script`, `src/cli/py/run.rs` on the runner branch).
+- The runner is merged into `experiments` (`f5f6dc19b`) and re-scouted on that tree. It keeps its environment outside the checkout (`<state dir>/codescout/venvs/<hash>/`, `src/cli/py/mod.rs`). It sets `CODESCOUT_BIN`, `CODESCOUT_PROJECT` and `PYTHONPATH` (the helper directory first) for the script (`run_script`, `src/cli/py/run.rs`). `--project <dir>` goes before the script path. Exit 70 is a runner failure and exit 2 a usage problem; a script's own exit code passes through.
+- Ruling P-6 (scout, 2026-11-18): the runner starts the script's interpreter with `-P` (Python 3.11 and later) and never sets `PYTHONSAFEPATH`, because every child would inherit it and the repository hooks (`python3 scripts/publish-identity.py`) would fail to import their sibling modules. `codescout box` must not export `PYTHONSAFEPATH`, a changed `PYTHONPATH` or any other interpreter variable to a verb or to `git`. Task 5 starts `git` with `GIT_INDEX_FILE` and nothing else added.
+- Ruling P-7 (scout, 2026-11-18): a test that spawns `codescout py` takes the runner's own offline recipe (`tests/cli_py.rs`): `CODESCOUT_PY_INSTALLER=pip`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to scratch directories, all through `Command::env`, never on the test process. No test installs a package from the network.
+- Ruling P-8 (scout, 2026-11-18): the helper module has `call(tool, **args)` and a `_Doc` class with one method per `doc` action, each `def <action>(self, **args)`. A step-lock test (`src/cli/py/mod.rs`) keeps that list equal to `doc`'s advertised actions. Task 4 changes only `_Doc.create`, and adds no other `def <name>(self, **args):` method to `_Doc`.
+- Ruling P-9 (pre-flight, 2026-11-18): inside a `--lib` test `self_exe()` is the test binary, not `codescout`, so a unit test that spawns `self_exe() py ...` would start the test harness. Therefore `run_verb` and the `py status` line take the binary as a parameter (`exe: &Path`; production passes `self_exe()?`). Every test that runs Python or the real `codescout` binary (Task 3 `opening_the_root_creates_no_python_environment`, Task 4 `the_verb_exit_code_passes_through`, `arguments_and_stdin_reach_the_verb`, `the_verb_sees_its_box`, `state_written_by_a_verb_leaves_git_status_clean`, `doc_create_records_the_created_file`, `the_log_holds_through_the_door`, Task 6 `check_py_runs_after_the_findings`) is an integration test in `tests/cli_box.rs`, built on `env!("CARGO_BIN_EXE_codescout")` with the fixture shape of `tests/cli_py.rs` and `tests/cli_call.rs` (P-7 environment). Run it with `scripts/with-slot.sh cargo test --no-default-features --test cli_box`. Tests of pure logic (names, docstring line, verb discovery, `NOT SHOWN` and `NOT DONE` lines, Task 5 git tests, Task 6 findings) stay `--lib`.
+- Ruling P-10 (pre-flight): Task 4's `check_is_reserved` test reads: `codescout box <key> check`, with a `check.py` present and no Task 6 yet, prints `NOT DONE — check is reserved: it is run by codescout box <key> check` and exits 2, and never runs `check.py` as an ordinary verb. `run_verb` itself accepts any verb stem, including `check`, because Task 6 calls it for `check.py`; the reservation is in the dispatcher (`mod.rs`). Task 6 replaces that arm and its test.
+- Ruling P-11 (pre-flight): Task 5's "call it after exit 0" is `pub fn run_and_commit(exe, root, key, verb, args) -> Result<i32>` in `run_verb.rs`: it loads the collection schema, calls `run_verb`, and on code 0 calls `commit_new_entries`. The dispatcher in `mod.rs` calls `run_and_commit` from Task 5 on; before that it calls `run_verb`.
+- Ruling P-12 (pre-flight): the Python tests of the helper module are in `tests/test_py_helper_module.py`. Task 4 adds its `box` object tests and the `CODESCOUT_BOX_CREATED` append test there (light lane), and keeps that file green.
 - Ruling P-1: the module is `src/cli/boxes/`, because `box` is a Rust keyword; the subcommand is still named `box`.
 - Ruling P-2: the switch is stored as `CollectionSchema.commit_new_entries: bool`. The only accepted readme value is the string `new-entries`; absent means `false`. A one-variant enum would add a type and decide nothing.
 - Ruling P-3: the machine-local veto is the git config value `codescout.boxCommit`. The value `false` forbids every verb commit in that checkout. It lives in `.git/config`, so it is never committed.
@@ -94,7 +101,7 @@
 
 ## Part B — starts after the runner is merged into `experiments`
 
-Before Task 3, the controller re-scouts, on the merged tree: `src/cli/py/{mod,run}.rs` (the `codescout py` argument shape and exit codes), `src/cli/py/codescout.py` (`call`, `_Doc.create`), `src/util/self_exe.rs` (`self_exe()`), and how the runner's own tests run a script offline. Any difference from this plan is a ruling in the ledger before dispatch.
+Before Task 3, the controller re-scouts, on the merged tree: `src/cli/py/{mod,run}.rs` (the `codescout py` argument shape and exit codes), `src/cli/py/codescout.py` (`call`, `_Doc.create`), `src/util/self_exe.rs` (`self_exe()`), and how the runner's own tests run a script offline. Any difference from this plan is a ruling in the ledger before dispatch. Done 2026-11-18 on `f5f6dc19b`: the differences are rulings P-6 to P-8 above.
 
 ### Task 3: `codescout box` opens a box
 
@@ -121,7 +128,7 @@ What it prints:
   - `opening_the_root_creates_no_python_environment`: run with `XDG_STATE_HOME` set to an empty temp dir; after the call that dir holds no `codescout/venvs` entry, and the exit is 0.
   - `json_shapes`: `--json` on the root and on a key each emit one object with `"shown": true`; a failure emits `{"shown": false, "not_shown": ...}`.
 - [ ] **Step 2: Run them:** `scripts/with-slot.sh cargo test --no-default-features --lib cli::boxes`. Expected: FAIL (no module).
-- [ ] **Step 3: Implement.** The docstring line: the first non-empty line after an opening `"""` or `'''` that is the first statement of the file (skip a shebang, an encoding comment and blank lines), trimmed, closing quotes removed. The `py status` line comes from spawning `self_exe() py --project <root> status`; on any spawn failure print `python environment: unknown (<reason>)` and keep exit 0.
+- [ ] **Step 3: Implement.** The docstring line: the first non-empty line after an opening `"""` or `'''` that is the first statement of the file (skip a shebang, an encoding comment, any other `#` comment line and blank lines, as Python does: a comment is not a statement), trimmed, closing quotes removed. The `py status` line comes from spawning `self_exe() py --project <root> status`; on any spawn failure print `python environment: unknown (<reason>)` and keep exit 0.
 - [ ] **Step 4: Run them.** Expected: PASS.
 - [ ] **Step 5: Commit:** `feat(cli): codescout box opens the root box and a collection box`.
 

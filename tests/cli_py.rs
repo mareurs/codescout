@@ -342,6 +342,693 @@ fn a_failed_install_exits_70_and_shows_the_installers_error() {
     );
     assert_eq!(stdout_of(&out), "", "the script did not run");
 }
+// --- a manifest cannot include files (m-a, m-new-1) --------------------------------------------
+
+/// Writes `text` as the fixture's manifest, and `extra.txt` beside it (the file its include lines
+/// name) with a line that would install.
+fn write_including_manifest(fx: &Fixture, text: &str) -> std::path::PathBuf {
+    let dir = fx.root.join(".codescout/py");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("extra.txt"), "six\n").unwrap();
+    let manifest = dir.join("requirements.txt");
+    std::fs::write(&manifest, text).unwrap();
+    manifest
+}
+
+/// The refusal of `-r extra.txt` on line 2: exit 70, the line named by number and text, the rule
+/// and the remedy, nothing on stdout and no setup started.
+fn assert_refused_include(out: &Output, what: &str) {
+    let stderr = stderr_of(out);
+    assert_eq!(out.status.code(), Some(70), "{what}: {stderr}");
+    assert!(stderr.starts_with("codescout py:"), "{what}: {stderr}");
+    assert!(
+        stderr.contains("line 2: `-r extra.txt`"),
+        "{what}: {stderr}"
+    );
+    assert!(stderr.contains("cannot include files"), "{what}: {stderr}");
+    assert!(
+        stderr.contains("`.codescout/py/requirements.txt` itself"),
+        "{what}: names the remedy: {stderr}"
+    );
+    assert!(
+        !stderr.contains("setting up") && !stderr.contains("building"),
+        "{what}: refused before any setup: {stderr}"
+    );
+    assert_eq!(stdout_of(out), "", "{what}: nothing ran");
+}
+
+// mutation: refuse the include only when the setup reads the manifest (after the setup line and
+// after the container is made); check `run` only; accept the line.
+#[test]
+fn a_manifest_that_includes_a_file_is_refused_by_run_add_and_sync() {
+    let text = "rich\n-r extra.txt\n";
+    for (what, args) in [
+        ("run", &["-"][..]),
+        ("add", &["add", "zz-pkg"][..]),
+        ("sync", &["sync"][..]),
+    ] {
+        let fx = fixture();
+        let manifest = write_including_manifest(&fx, text);
+        let out = output_with_stdin(py(&fx, args), "print(\"ran\")\n");
+        assert_refused_include(&out, what);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text, "{what}");
+        assert!(
+            !container(&fx).exists(),
+            "{what}: nothing is made for a refused manifest"
+        );
+    }
+}
+
+// An include line added to the manifest of a built environment: the environment is not current,
+// and `status` says why the next run fails, as for its other refusals, and exits 0.
+// mutation: leave the manifest out of the refusal `status` reports.
+#[test]
+fn status_reports_a_manifest_that_includes_a_file_as_refused() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_including_manifest(&fx, "rich\n-r extra.txt\n");
+
+    let text = py(&fx, &["status"]).output().unwrap();
+    let json = py(&fx, &["status", "--json"]).output().unwrap();
+
+    assert_eq!(text.status.code(), Some(0), "{}", stderr_of(&text));
+    assert_eq!(json.status.code(), Some(0), "{}", stderr_of(&json));
+    let text = stdout_of(&text);
+    assert!(text.contains("current:   no"), "{text}");
+    assert!(text.contains("cannot be used"), "{text}");
+    assert!(text.contains("line 2: `-r extra.txt`"), "{text}");
+    assert!(!text.contains("the next script run"), "{text}");
+    let v: Value = serde_json::from_str(stdout_of(&json).trim()).unwrap();
+    assert_eq!(v["current"], false, "{v}");
+    assert_eq!(v["declared"], 2, "the lines are still counted: {v}");
+    assert!(
+        v["refused"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("cannot include files")),
+        "{v}"
+    );
+}
+
+// The whole path: a manifest that includes the file listing a package is refused, and once that
+// line is in the manifest itself the package installs and the script imports it.
+// mutation: accept the include line (pip installs the included wheel and the first run passes).
+#[test]
+fn a_package_an_included_file_names_installs_once_its_line_is_in_the_manifest() {
+    let fx = fixture();
+    let wheel = build_probe_wheel(fx._project.path());
+    let manifest = write_including_manifest(&fx, "# packages\n-r extra.txt\n");
+    std::fs::write(
+        manifest.with_file_name("extra.txt"),
+        format!("{}\n", wheel.display()),
+    )
+    .unwrap();
+    let script = "import csprobe_zz; print(csprobe_zz.VALUE)\n";
+
+    let refused = output_with_stdin(py(&fx, &["-"]), script);
+    std::fs::write(&manifest, format!("# packages\n{}\n", wheel.display())).unwrap();
+    let ran = output_with_stdin(py(&fx, &["-"]), script);
+
+    assert_refused_include(&refused, "the include");
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    assert_eq!(stdout_of(&ran), "41\n");
+}
+// --- signals sent to the runner (M-8) --------------------------------------------------------
+
+/// A process a test started, killed when the guard drops if it still runs: a script or an
+/// installer the runner failed to stop must not outlive the test.
+struct Reap(i32);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        if alive(self.0) {
+            // SAFETY: `kill` takes plain integers; the pid is one this test started.
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Whether a process with this pid exists (a zombie counts).
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 checks for the process and sends nothing.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn send(pid: u32, signal: i32) {
+    // SAFETY: `kill` takes plain integers; the pid is the runner this test started.
+    assert_eq!(
+        unsafe { libc::kill(pid as i32, signal) },
+        0,
+        "kill {signal}"
+    );
+}
+
+/// `cmd` with SIGINT, SIGTERM and SIGHUP at their defaults in the child, then each of `ignored`
+/// ignored: a test runner can inherit SIGINT ignored (a shell starts a background job so) or
+/// SIGHUP ignored (`nohup`), and the runner leaves a signal it was started ignoring ignored.
+fn with_signals(mut cmd: Command, ignored: &'static [i32]) -> Command {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `signal` is async-signal-safe and changes only the child's own dispositions.
+    unsafe {
+        cmd.pre_exec(move || {
+            for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            for signal in ignored {
+                libc::signal(*signal, libc::SIG_IGN);
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
+/// The pid that the process under test writes to `path`, waited for up to 30 s (a first setup
+/// runs before the script).
+fn wait_for_pid(path: &std::path::Path) -> i32 {
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(pid) = text.trim().parse() {
+                return pid;
+            }
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "no pid in {}",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Waits for `path` to exist, up to 10 s.
+fn wait_for_file(path: &std::path::Path) {
+    let start = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{} did not appear",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The exit of `child`, waited for up to 10 s; `None` when it still runs (it is then killed).
+fn wait_bounded(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(10) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// A script that writes its pid to the file `argv[1]` names, then sleeps; `PRELUDE` runs first.
+fn sleeper(prelude: &str) -> String {
+    format!(
+        "import os, signal, sys, time\n{prelude}\n\
+         with open(sys.argv[1] + '.tmp', 'w') as f:\n    f.write(str(os.getpid()))\n\
+         os.replace(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(30)\n"
+    )
+}
+
+/// The runner on `script` in a built environment, started with `ignored` signals ignored, its
+/// stderr in a file. Returns the runner, the script's pid and the stderr file.
+fn start_sleeper(
+    fx: &Fixture,
+    script: &str,
+    ignored: &'static [i32],
+) -> (std::process::Child, Reap, std::path::PathBuf) {
+    let sync = py(fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_script(fx, "sleeper.py", script);
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    let runner = with_signals(py(fx, &["sleeper.py", pid_file.to_str().unwrap()]), ignored)
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let script = Reap(wait_for_pid(&pid_file));
+    (runner, script, stderr)
+}
+
+// M-8: SIGINT, SIGTERM or SIGHUP sent to the runner alone reaches the script, and the runner
+// exits as the script did, `128 + signal`, saying so on stderr. Before, the runner died and the
+// script ran on.
+// mutation: drop the forwarding; exit 0 (or 70) instead of `128 + signal`; drop the stderr line.
+#[test]
+fn a_signal_sent_to_the_runner_alone_stops_the_script_and_the_runner_exits_128_plus_it() {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let fx = fixture();
+        let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(""), &[]);
+
+        send(runner.id(), signal);
+        let status = wait_bounded(&mut runner);
+
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(128 + signal),
+            "signal {signal}: {status:?}: {stderr}"
+        );
+        assert!(!alive(script.0), "signal {signal}: the script still runs");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line == format!("codescout py: stopped by signal {signal}")),
+            "signal {signal}: {stderr}"
+        );
+    }
+}
+
+// A script that handles the signal decides how it ends: the runner waits for it and exits with
+// its code, and says nothing about a signal.
+// mutation: end the runner on the first signal instead of waiting for the script.
+#[test]
+fn a_script_that_handles_sigterm_and_exits_3_gives_the_runner_exit_3() {
+    let fx = fixture();
+    let prelude =
+        "def stop(*_):\n    time.sleep(0.3)\n    sys.exit(3)\nsignal.signal(signal.SIGTERM, stop)";
+    let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(prelude), &[]);
+
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(3),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+    assert!(!stderr.contains("stopped by signal"), "{stderr}");
+}
+
+// A second signal while the runner waits is forwarded again, and the runner is still there to
+// forward it.
+// mutation: forward the first signal only; let the second end the runner (a handler that resets).
+#[test]
+fn a_second_signal_is_forwarded_again_and_does_not_end_the_runner_first() {
+    let fx = fixture();
+    let first = fx.state.path().join("first-signal");
+    let prelude = format!(
+        "def stop(*_):\n    if not os.path.exists({first:?}):\n        open({first:?}, 'w').close()\n        return\n    signal.signal(signal.SIGTERM, signal.SIG_DFL)\n    os.kill(os.getpid(), signal.SIGTERM)\nsignal.signal(signal.SIGTERM, stop)",
+        first = first.display().to_string()
+    );
+    let (mut runner, script, stderr) = start_sleeper(&fx, &sleeper(&prelude), &[]);
+
+    send(runner.id(), libc::SIGTERM);
+    wait_for_file(&first);
+    assert!(runner.try_wait().unwrap().is_none(), "the runner waits on");
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(143),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+}
+
+// `nohup codescout py ...`: a signal the runner was started ignoring stays ignored, for the
+// runner and for the script, as a shell leaves it.
+// mutation: forward every one of the three signals whatever its disposition at start.
+#[test]
+fn a_signal_the_runner_was_started_ignoring_stays_ignored() {
+    let fx = fixture();
+    let (mut runner, script, _stderr) = start_sleeper(&fx, &sleeper(""), &[libc::SIGHUP]);
+
+    send(runner.id(), libc::SIGHUP);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let after_hup = runner.try_wait().unwrap();
+    let script_after_hup = alive(script.0);
+    send(runner.id(), libc::SIGTERM);
+    let status = wait_bounded(&mut runner);
+
+    assert_eq!(after_hup, None, "SIGHUP ended the runner");
+    assert!(script_after_hup, "SIGHUP reached the script");
+    assert_eq!(status.and_then(|s| s.code()), Some(143), "{status:?}");
+    assert!(!alive(script.0));
+}
+/// `cmd` started as the leader of a new session whose controlling terminal is a new pty, with the
+/// pty as its stdin. Returns the master side: writing `\x03` to it makes the kernel send SIGINT
+/// to the terminal's foreground process group, the runner and its script, as a terminal's
+/// Ctrl-C does.
+#[cfg(target_os = "linux")]
+fn on_a_terminal(mut cmd: Command) -> (Command, std::fs::File) {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    // SAFETY: plain libc calls on a descriptor this test owns; the slave name is a C string the
+    // kernel wrote into `name`.
+    let (master, slave) = unsafe {
+        let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(master >= 0, "posix_openpt");
+        // Not inherited: the master must close when the test drops it, which hangs the
+        // terminal up.
+        assert_eq!(
+            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC),
+            0,
+            "FD_CLOEXEC"
+        );
+        assert_eq!(libc::grantpt(master), 0, "grantpt");
+        assert_eq!(libc::unlockpt(master), 0, "unlockpt");
+        let mut name = [0 as libc::c_char; 128];
+        assert_eq!(
+            libc::ptsname_r(master, name.as_mut_ptr(), name.len()),
+            0,
+            "ptsname_r"
+        );
+        (
+            std::fs::File::from_raw_fd(master),
+            std::ffi::CStr::from_ptr(name.as_ptr()).to_owned(),
+        )
+    };
+    // SAFETY: `setsid`, `open`, `ioctl` and `dup2` are async-signal-safe and act on the child only.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let fd = libc::open(slave.as_ptr(), libc::O_RDWR);
+            if fd < 0 || libc::ioctl(fd, libc::TIOCSCTTY, 0) < 0 || libc::dup2(fd, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    (cmd, master)
+}
+
+// F2 (re-review I-2): a terminal's Ctrl-C reaches the script once. The kernel sends it to the
+// whole foreground group, the script included, so the runner must not send the script a second
+// one. It still knows it was stopped: a script the Ctrl-C ends gives 130 and the stderr line.
+// Ten trials: before the fix 6 of 8 saw two (the second can merge into the first while it is
+// pending, so one trial alone proves little).
+// mutation: forward a signal whatever sent it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_ctrl_c_reaches_the_script_once() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let count_file = fx.state.path().join("count");
+    let counting = format!(
+        "count = []\ndef seen(*_):\n    count.append(1)\nsignal.signal(signal.SIGINT, seen)\n\
+         import threading\ndef report():\n    while not count:\n        time.sleep(0.01)\n    \
+         time.sleep(0.4)\n    open({count:?}, 'w').write(str(len(count)))\n    os._exit(0)\n\
+         threading.Thread(target=report, daemon=True).start()",
+        count = count_file.display().to_string()
+    );
+    write_script(&fx, "counting.py", &sleeper(&counting));
+    write_script(&fx, "plain.py", &sleeper(""));
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    let run = |script: &str| {
+        let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(&count_file);
+        let (cmd, master) = on_a_terminal(with_signals(
+            py(&fx, &[script, pid_file.to_str().unwrap()]),
+            &[],
+        ));
+        let mut cmd = cmd;
+        let runner = cmd
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&stderr).unwrap())
+            .spawn()
+            .unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
+        (runner, script, master)
+    };
+
+    let mut counts = Vec::new();
+    for _ in 0..10 {
+        let (mut runner, script, mut master) = run("counting.py");
+        master.write_all(b"\x03").unwrap();
+        let status = wait_bounded(&mut runner);
+        assert_eq!(status.and_then(|s| s.code()), Some(0), "{status:?}");
+        assert!(!alive(script.0));
+        counts.push(std::fs::read_to_string(&count_file).unwrap());
+    }
+    let (mut runner, script, mut master) = run("plain.py");
+    master.write_all(b"\x03").unwrap();
+    let status = wait_bounded(&mut runner);
+    let stderr = std::fs::read_to_string(&stderr).unwrap();
+
+    assert!(
+        counts.iter().all(|c| c == "1"),
+        "SIGINTs the script saw: {counts:?}"
+    );
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(130),
+        "{status:?}: {stderr}"
+    );
+    assert!(!alive(script.0));
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == "codescout py: stopped by signal 2"),
+        "{stderr}"
+    );
+}
+// W2-1 (re-review 2 I-1): when the runner leads its session (`sh -c` and `bash -c` exec one
+// command, so `ssh -t host codescout py x.py` gives this shape), a hangup's SIGHUP goes from the
+// kernel to the session leader alone. The runner must send it on, or the script runs on after the
+// terminal is gone. `on_a_terminal` makes the runner the leader of a session whose controlling
+// terminal is the pty; closing the master hangs that terminal up. The second trial has the
+// runner's stderr on that terminal too, as under `ssh -t`: the stopped line then cannot be
+// written, and the runner must still exit 129, not panic.
+// mutation: never forward a kernel-sent signal, whether or not the runner leads its session;
+// print the stopped line with `eprintln!` (which panics on a hung-up terminal: exit 101).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hangup_reaches_the_script_when_the_runner_leads_its_session() {
+    use std::os::unix::process::CommandExt;
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    write_script(&fx, "plain.py", &sleeper(""));
+    let pid_file = fx.state.path().join("script.pid");
+    let stderr = fx.state.path().join("runner.stderr");
+    for stderr_on_the_terminal in [false, true] {
+        let _ = std::fs::remove_file(&pid_file);
+        let (mut cmd, master) = on_a_terminal(with_signals(
+            py(&fx, &["plain.py", pid_file.to_str().unwrap()]),
+            &[],
+        ));
+        cmd.stdout(Stdio::null())
+            .stderr(std::fs::File::create(&stderr).unwrap());
+        if stderr_on_the_terminal {
+            // SAFETY: `dup2` is async-signal-safe; fd 0 is the terminal (`on_a_terminal`).
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::dup2(0, 2) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let mut runner = cmd.spawn().unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
+
+        drop(master);
+        let status = wait_bounded(&mut runner);
+
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        let what = if stderr_on_the_terminal {
+            "stderr on the terminal"
+        } else {
+            "stderr in a file"
+        };
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(129),
+            "{what}: {status:?}: {stderr}"
+        );
+        assert!(
+            !alive(script.0),
+            "{what}: the script runs on after the hangup"
+        );
+        if !stderr_on_the_terminal {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|l| l == "codescout py: stopped by signal 1"),
+                "{stderr}"
+            );
+        }
+    }
+}
+/// `cmd` (the runner) run as a child of `sh`, in the shell's process group: the shell, not the
+/// runner, leads the session that `on_a_terminal` makes.
+#[cfg(target_os = "linux")]
+fn under_a_shell(cmd: &Command) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "\"$0\" \"$@\"; :"])
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    if let Some(dir) = cmd.get_current_dir() {
+        shell.current_dir(dir);
+    }
+    for (name, value) in cmd.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    shell
+}
+
+// W2-1, the other half: when the session leader exits, the kernel sends SIGHUP to the
+// terminal's foreground process group, the runner and its script both. A runner that does not
+// lead its session must not send the script a second one.
+// mutation: send a kernel-sent SIGHUP on whether or not the runner leads its session.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_hangup_the_kernel_sends_the_group_reaches_the_script_once() {
+    let fx = fixture();
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let count_file = fx.state.path().join("count");
+    // Each delivery writes one byte to the wakeup fd, even when Python runs its handler once for
+    // two deliveries.
+    let counting = format!(
+        "wake_r, wake_w = os.pipe()\nos.set_blocking(wake_w, False)\nsignal.set_wakeup_fd(wake_w)\n\
+         signal.signal(signal.SIGHUP, lambda *_: None)\n\
+         import threading\ndef report():\n    seen = os.read(wake_r, 64)\n    time.sleep(0.4)\n    \
+         os.set_blocking(wake_r, False)\n    try:\n        seen += os.read(wake_r, 64)\n    \
+         except BlockingIOError:\n        pass\n    \
+         open({count:?}, 'w').write(str(seen.count(bytes([signal.SIGHUP]))))\n    os._exit(0)\n\
+         threading.Thread(target=report, daemon=True).start()",
+        count = count_file.display().to_string()
+    );
+    write_script(&fx, "counting.py", &sleeper(&counting));
+    let pid_file = fx.state.path().join("script.pid");
+    let mut counts = Vec::new();
+    for _ in 0..6 {
+        let _ = std::fs::remove_file(&pid_file);
+        let _ = std::fs::remove_file(&count_file);
+        let runner = py(&fx, &["counting.py", pid_file.to_str().unwrap()]);
+        let (mut cmd, _master) = on_a_terminal(with_signals(under_a_shell(&runner), &[]));
+        let mut leader = cmd
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let script = Reap(wait_for_pid(&pid_file));
+
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        wait_for_file(&count_file);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        counts.push(std::fs::read_to_string(&count_file).unwrap());
+        drop(script);
+    }
+    assert!(
+        counts.iter().all(|c| c == "1"),
+        "SIGHUPs the script saw: {counts:?}"
+    );
+}
+
+/// A fake `uv` that writes its pid to `pid_file` and sleeps: an installer step that runs long.
+fn sleeping_uv(pid_file: &std::path::Path) -> tempfile::TempDir {
+    let bin = tempfile::tempdir().unwrap();
+    let uv = bin.path().join("uv");
+    std::fs::write(
+        &uv,
+        format!(
+            "#!/bin/sh\necho $$ > '{pid}.tmp' && mv '{pid}.tmp' '{pid}'\nexec sleep 30\n",
+            pid = pid_file.display()
+        ),
+    )
+    .unwrap();
+    set_mode(&uv, 0o755);
+    bin
+}
+
+// M-8: an installer child is stopped with the runner. The setup leaves no stamp, its lock is
+// released, and the next run builds the environment. Checked for `sync`, a first run, and `add`.
+// mutation: drop the forwarding (the installer outlives the runner); keep going with the setup
+// after a stopped step; exit 70 instead of `128 + signal`.
+#[test]
+fn an_installer_stopped_by_a_signal_to_the_runner_leaves_no_stamp_and_no_process() {
+    for what in ["sync", "first run", "add"] {
+        let fx = fixture();
+        if what == "add" {
+            let sync = py(&fx, &["sync"]).output().unwrap();
+            assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+            assert!(container(&fx).join("stamp").is_file());
+        }
+        let pid_file = fx.state.path().join("uv.pid");
+        let bin = sleeping_uv(&pid_file);
+        let mut path = vec![bin.path().to_path_buf()];
+        path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let args: &[&str] = match what {
+            "sync" => &["sync"],
+            "first run" => &["-"],
+            _ => &["add", "zz-pkg"],
+        };
+        let stderr = fx.state.path().join("runner.stderr");
+        let mut cmd = with_signals(py(&fx, args), &[]);
+        cmd.env("CODESCOUT_PY_INSTALLER", "uv")
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(&stderr).unwrap());
+        let mut runner = cmd.spawn().unwrap();
+        let installer = Reap(wait_for_pid(&pid_file));
+
+        send(runner.id(), libc::SIGTERM);
+        let status = wait_bounded(&mut runner);
+
+        let stderr = std::fs::read_to_string(&stderr).unwrap();
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(143),
+            "{what}: {status:?}: {stderr}"
+        );
+        assert!(!alive(installer.0), "{what}: the installer still runs");
+        assert!(
+            stderr.contains("codescout py: stopped by signal 15"),
+            "{what}: {stderr}"
+        );
+        assert!(
+            !container(&fx).join("stamp").exists(),
+            "{what}: a stopped setup leaves no stamp"
+        );
+        let mut stdout = String::new();
+        std::io::Read::read_to_string(&mut runner.stdout.take().unwrap(), &mut stdout).unwrap();
+        assert_eq!(stdout, "", "{what}: no script ran");
+        if what == "add" {
+            let manifest = fx.root.join(".codescout/py/requirements.txt");
+            assert!(
+                !std::fs::read_to_string(manifest)
+                    .unwrap_or_default()
+                    .contains("zz-pkg"),
+                "{what}: the manifest is unchanged"
+            );
+        }
+        let next = output_with_stdin(py(&fx, &["-"]), "print(\"ran\")\n");
+        assert_eq!(next.status.code(), Some(0), "{what}: {}", stderr_of(&next));
+        assert_eq!(
+            stdout_of(&next),
+            "ran\n",
+            "{what}: the next run builds and runs"
+        );
+    }
+}
 
 // mutation: drop one key, add one, or print the report as text under `--json`.
 #[test]
@@ -2013,4 +2700,118 @@ fn build_probe_wheel(dir: &std::path::Path) -> std::path::PathBuf {
         .unwrap();
     assert!(made.success(), "building the test wheel");
     wheel
+}
+
+// --- output to a stream that is gone ------------------------------------------------------------
+//
+// A pipe whose reader has closed answers every write with EPIPE (the Rust runtime ignores SIGPIPE),
+// and `eprintln!` and `println!` panic on it: the release build aborts and the debug build exits
+// 101. A terminal that hung up does the same. The runner loses its own line and keeps its exit code.
+
+/// A stdio whose reader is gone: a pipe with its read end closed.
+fn gone() -> Stdio {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    Stdio::from(writer)
+}
+
+// mutation: print the usage line with `eprintln!` (run.rs, the parse failure).
+#[test]
+fn a_usage_error_keeps_its_exit_code_when_stderr_is_gone() {
+    let fx = fixture();
+    let out = py(&fx, &["sync", "extra"]).stderr(gone()).output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "the usage exit code, not an abort"
+    );
+}
+
+// mutation: say that a sync starts, or that it is ready, with `eprintln!` (env.rs `sync_within`,
+// run.rs `perform`). Either one alone aborts the run: each line writes to the closed stderr.
+#[test]
+fn a_sync_completes_when_stderr_is_gone() {
+    let fx = fixture();
+    let out = py(&fx, &["sync"]).stderr(gone()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    write_script(&fx, "s.py", "print(\"x\")\n");
+    let run = py(&fx, &["s.py"]).output().unwrap();
+    assert_eq!(stdout_of(&run), "x\n", "stderr: {}", stderr_of(&run));
+    assert_eq!(
+        stderr_of(&run),
+        "",
+        "the sync finished, so this run does no setup"
+    );
+}
+
+// mutation: announce the setup of a first script run with `eprintln!` (env.rs `announce_setup`).
+#[test]
+fn a_first_script_run_sets_up_and_runs_when_stderr_is_gone() {
+    let fx = fixture();
+    write_script(&fx, "s.py", "print(\"only me\")\n");
+    let out = py(&fx, &["s.py"]).stderr(gone()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    assert_eq!(stdout_of(&out), "only me\n");
+}
+
+// mutation: say that a package was added with `eprintln!` (run.rs `perform`, the `add` arm).
+#[test]
+fn an_add_completes_when_stderr_is_gone() {
+    let fx = fixture();
+    let wheel = build_probe_wheel(fx._project.path());
+    let out = py(&fx, &["add", wheel.to_str().unwrap()])
+        .stderr(gone())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stdout: {}", stdout_of(&out));
+    write_script(&fx, "s.py", "import csprobe_zz\nprint(csprobe_zz.VALUE)\n");
+    let run = py(&fx, &["s.py"]).output().unwrap();
+    assert_eq!(stdout_of(&run), "41\n", "stderr: {}", stderr_of(&run));
+}
+
+// mutation: print the status, as text or as JSON, with `print!` or `println!` (run.rs `perform`).
+#[test]
+fn status_exits_zero_when_stdout_is_gone() {
+    let fx = fixture();
+    for args in [&["status"][..], &["status", "--json"][..]] {
+        let out = py(&fx, args).stdout(gone()).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr_of(&out));
+    }
+}
+// mutation: drop every write error on stdout (`let _ =`), not only a reader that went away. A full
+// disk is not a reader that left: `status > file` must not report an empty file as a success.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_status_that_cannot_be_written_fails_with_70_and_says_so() {
+    let fx = fixture();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = py(&fx, &["status", "--json"])
+        .stdout(Stdio::from(full))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(70), "stderr: {}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("writing to stdout"),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+// mutation: print what `clean` removed, or that there was nothing, with `println!` (run.rs
+// `perform`, the two arms of `clean`).
+#[test]
+fn clean_exits_zero_when_stdout_is_gone() {
+    let fx = fixture();
+    let nothing = py(&fx, &["clean"]).stdout(gone()).output().unwrap();
+    assert_eq!(nothing.status.code(), Some(0), "{}", stderr_of(&nothing));
+    let sync = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(sync.status.code(), Some(0), "{}", stderr_of(&sync));
+    let removed = py(&fx, &["clean"]).stdout(gone()).output().unwrap();
+    assert_eq!(removed.status.code(), Some(0), "{}", stderr_of(&removed));
+    let status = py(&fx, &["status", "--json"]).output().unwrap();
+    let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
+    assert_eq!(v["current"], false, "the environment is gone: {v}");
 }

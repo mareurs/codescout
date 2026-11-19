@@ -218,6 +218,43 @@ class Q4Headline(unittest.TestCase):
         self.assertEqual(head["count"], 1)
 
 
+class DoorRows(unittest.TestCase):
+    """`codescout call` rows (`call:<tool>`) are not MCP sessions: they stay out of every count."""
+
+    def test_load_leaves_door_rows_out_of_rows_span_and_direct_counts(self):
+        import sqlite3
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "usage.db"
+            conn = sqlite3.connect(db)
+            conn.execute(
+                "CREATE TABLE tool_calls (id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT, "
+                "latency_ms INTEGER, outcome TEXT, overflowed INTEGER, session_id TEXT, "
+                "project_root TEXT, input_json TEXT, output_json TEXT, "
+                "emitted_output_id TEXT, read_output_ids TEXT)"
+            )
+            for tool, at, outcome, sid in [
+                ("call:doc", "2026-10-01T00:00:00", "error", "door-1"),
+                ("doc", "2026-10-01T00:00:05", "success", "s1"),
+                ("grep", "2026-10-01T00:00:06", "success", "s1"),
+                ("call:doc", "2026-10-01T00:00:09", "success", "door-2"),
+            ]:
+                conn.execute(
+                    "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed, "
+                    "session_id, project_root, input_json) VALUES (?, ?, 1, ?, 0, ?, '/p', '{}')",
+                    (tool, at, outcome, sid),
+                )
+            conn.commit()
+            conn.close()
+            rows, _max_id, span, _cols, direct = probe.load(db, no_alias=False)
+        self.assertEqual([r["tool_name"] for r in rows], ["doc", "grep"])
+        self.assertEqual(tuple(span), ("2026-10-01T00:00:05", "2026-10-01T00:00:06"))
+        self.assertEqual(direct[0], 2, "COUNT(*) of the calibration query")
+        self.assertEqual(direct[2], 0, "no non-success row: the door's error is not counted")
+
+
+
 class Q2Redundancy(unittest.TestCase):
     def test_reread_after_an_edit_of_the_same_path_is_not_a_no_edit_repeat(self):
         rows = [

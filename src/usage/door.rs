@@ -1,0 +1,856 @@
+//! The door's row in `usage.db`.
+//!
+//! `codescout call doc` (`src/cli/call.rs`) runs a tool without the MCP server, so the
+//! server's recorder ([`super::UsageRecorder`]) never sees it. This module writes the
+//! one row such a call leaves, under the tool name `call:doc`, so a query over
+//! `tool_calls` can tell a door call from an MCP `doc` call (`call:` is a prefix no MCP
+//! tool carries).
+//!
+//! Two rules shape it:
+//!
+//! * It never creates the database. A project with no `usage.db` has not been served
+//!   by codescout, and a script's call must not leave a `.codescout/` behind in it.
+//! * A failure to record is returned, not swallowed: the caller decides what a lost row
+//!   costs. This function never panics on one.
+
+use serde_json::Value;
+
+use super::{classify_error, db, extract_friction_target};
+use crate::cli::write_lock::lock_root;
+use crate::librarian::current_project::CurrentProject;
+
+/// The prefix of a door row's `tool_name`. No MCP tool carries it.
+const DOOR_PREFIX: &str = "call:";
+
+/// The `tool_calls.tool_name` of a call made through the door: `call:<tool>`.
+pub fn door_tool_name(tool: &str) -> String {
+    format!("{DOOR_PREFIX}{tool}")
+}
+
+/// Whether a `tool_calls.tool_name` is a door row's, for a reader that reports tools: a door
+/// row is a call, not a tool, so it has no place among a registry's prune candidates.
+pub(crate) fn is_door_tool_name(name: &str) -> bool {
+    name.starts_with(DOOR_PREFIX)
+}
+
+/// Classify a failed door call. A librarian-side recoverable error is mapped to the host
+/// [`RecoverableError`](crate::tools::RecoverableError) first, exactly as
+/// `bridge_recoverable_error` does, so the row says what the MCP server's row would say.
+///
+/// The bridge takes its error by value and the caller here only holds a borrow, so the
+/// mapping is rebuilt from the borrowed fields, for classification only.
+fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
+    match e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>() {
+        Some(lib) => {
+            let host = match &lib.hint {
+                Some(h) => {
+                    crate::tools::RecoverableError::with_hint(lib.message.clone(), h.clone())
+                }
+                None => crate::tools::RecoverableError::new(lib.message.clone()),
+            };
+            classify_error(&host.into())
+        }
+        None => classify_error(e),
+    }
+}
+
+/// Write one `call:<tool>` row for a door call, when the project already has a `usage.db`.
+///
+/// `project` is the door's resolved project. Its `abs_path` is the working directory or the
+/// `--project` argument, which may be a subdirectory, so it names neither the database nor the
+/// row. The root is the one the door locks for writes ([`lock_root`]): the nearest directory from
+/// `abs_path` up to and including `git_root` that holds `.codescout/project.toml`, else `git_root`.
+/// That is the server's root for a project activated at that directory, so the door writes where
+/// the server writes for such a project:
+/// - the row's `project_root` column is that root;
+/// - the database is `<root>/.codescout/usage.db`, except for a linked worktree: when the root is
+///   the worktree's own root (`git_root`), the database lives under the main checkout (`main_root`;
+///   the worktree's `.codescout/` is deleted with it). A project nested inside a checkout (it has
+///   its own `.codescout/project.toml`) keeps its own database, and the root's database is never
+///   a fallback for it.
+///
+/// A workspace member that the server finds from a manifest has no `project.toml`, so its lock
+/// root is the enclosing project's: the door (and `codescout py`, which passes the same root as
+/// its project) writes into the enclosing project's database where the server writes into the
+/// member's own, and the row's `project_root` is the enclosing project's root.
+///
+/// Returns `Ok(false)`, having written nothing and created nothing, when the database is not a
+/// file; `Ok(true)` once the row is written. Any failure to open or write is an `Err`. The open
+/// never creates the file, so a database removed after the existence check is an `Err` too, and
+/// still not created.
+///
+/// The write is lean ([`db::open_db_door`]): the database is opened without schema work, one row
+/// is inserted through [`db::insert_record`], and there is no retention sweep. The server's
+/// `open_db` owns the schema and the sweep. Costs accepted for the door's speed, in plain words:
+/// - the door syncs a restarted log header (`synchronous = NORMAL`) whenever a log
+///   (`usage.db-wal`, found through the connection's own database path) exists and is larger than
+///   0 bytes, and writes without sync only into a new or empty log, which has no old frames to
+///   bring back. After an operating-system crash the door rows written after the server's last
+///   synced commit may be lost;
+/// - `usage.db-wal` and `usage.db-shm` stay on disk after a call, and a tool that copies only
+///   `usage.db` misses the newest rows;
+/// - the door never auto-checkpoints, neither at close nor when the log grows. It runs one synced,
+///   truncating checkpoint after its INSERT when the log passes 4 MiB, so the log stays bounded
+///   when only doors run (no server); that checkpoint never waits for a reader or a writer;
+/// - a call that finds the write lock held for more than 250 ms returns an `Err` and drops its
+///   row (the caller's answer does not change);
+/// - a database whose schema is older than the INSERT (never opened by a current server) takes no
+///   row, and the call returns an `Err`.
+///
+/// A database still in rollback-journal mode (an old file no server has opened since) does not
+/// follow the settings above as described; every server open of `open_db` sets WAL again.
+pub fn record_call(
+    project: &CurrentProject,
+    tool: &str,
+    input: &Value,
+    started_at: &str,
+    latency_ms: i64,
+    cc_session_id: Option<&str>,
+    result: &anyhow::Result<Value>,
+) -> anyhow::Result<bool> {
+    let root = lock_root(project);
+    let db_root = if root == project.git_root {
+        project.main_root.as_deref().unwrap_or(&root)
+    } else {
+        &root
+    };
+    if !db_root.join(".codescout").join("usage.db").is_file() {
+        return Ok(false);
+    }
+    let conn = db::open_db_door(db_root)?;
+
+    let (outcome, error_msg) = match result {
+        Ok(_) => ("success", None),
+        Err(e) => {
+            let (outcome, msg) = classify_door_error(e);
+            (outcome, Some(msg))
+        }
+    };
+    let friction_target = if outcome == "success" {
+        None
+    } else {
+        extract_friction_target(input)
+    };
+    // The underlying tool's name, not the row's `call:doc`: the families are keyed on the
+    // tool whose message it is.
+    let err_family = error_msg
+        .as_deref()
+        .and_then(|m| db::normalize_err_family(tool, m));
+    let input_json = serde_json::to_string(input).ok();
+    let project_root_str = root.to_string_lossy().to_string();
+    let session_id = format!("door-{}", std::process::id());
+
+    db::insert_record(
+        &conn,
+        &door_tool_name(tool),
+        latency_ms,
+        outcome,
+        false,
+        error_msg.as_deref(),
+        // The sha and its dirty bit as one value, measured, never assumed.
+        db::BuildProvenance::current(),
+        None,
+        &session_id,
+        input_json.as_deref(),
+        None,
+        cc_session_id.filter(|s| !s.is_empty()),
+        friction_target.as_deref(),
+        None,
+        err_family,
+        Some(project_root_str.as_str()),
+        Some(started_at),
+        None,
+        db::BufferLinkage::default(),
+        None,
+        db::MeasurementLinkage::default(),
+    )?;
+    // Best effort: the row is written, so nothing here fails the call. The log is the one the
+    // connection has open, so a symbolic link to the database gives the target's log; a
+    // connection that reports no path falls back to the log beside the database.
+    let wal =
+        db::door_wal_path(&conn).unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
+    db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::tools::LibrarianRecoverableError;
+    use crate::tools::RecoverableError;
+    use rusqlite::{Connection, OpenFlags};
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Debug)]
+    struct Row {
+        tool_name: String,
+        outcome: String,
+        error_msg: Option<String>,
+        err_family: Option<String>,
+        input_json: Option<String>,
+        cc_session_id: Option<String>,
+        session_id: Option<String>,
+        project_root: Option<String>,
+        latency_ms: i64,
+        started_at: Option<String>,
+        client_name: Option<String>,
+        overflowed: i64,
+    }
+
+    /// A root with a real `.codescout/usage.db` in it: the door writes only into a database a
+    /// server has already created and migrated, so the fixture has one made the way the server
+    /// makes it (`open_db`).
+    fn fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        seed_db(dir.path());
+        dir
+    }
+
+    /// The database exists because a server created it: `open_db` makes the directory, the
+    /// tables and the migrations, then the connection is dropped.
+    fn seed_db(root: &Path) {
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        drop(db::open_db(root).unwrap());
+    }
+
+    fn rows(root: &Path) -> Vec<Row> {
+        let conn = Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT tool_name, outcome, error_msg, err_family, input_json, cc_session_id, \
+                 session_id, project_root, latency_ms, started_at, client_name, overflowed \
+                 FROM tool_calls ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok(Row {
+                tool_name: r.get(0)?,
+                outcome: r.get(1)?,
+                error_msg: r.get(2)?,
+                err_family: r.get(3)?,
+                input_json: r.get(4)?,
+                cc_session_id: r.get(5)?,
+                session_id: r.get(6)?,
+                project_root: r.get(7)?,
+                latency_ms: r.get(8)?,
+                started_at: r.get(9)?,
+                client_name: r.get(10)?,
+                overflowed: r.get(11)?,
+            })
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    }
+
+    fn project_at(root: &Path) -> CurrentProject {
+        CurrentProject {
+            abs_path: root.to_path_buf(),
+            git_root: root.to_path_buf(),
+            main_root: None,
+            umbrella: None,
+        }
+    }
+
+    fn call(root: &Path, session: Option<&str>, result: anyhow::Result<Value>) -> bool {
+        record_call(
+            &project_at(root),
+            "doc",
+            &json!({"action": "get", "id": "x"}),
+            "2026-11-18 10:00:00.000",
+            7,
+            session,
+            &result,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_success_writes_one_call_doc_row() {
+        let dir = fixture();
+        let input = json!({"action": "get", "id": "x"});
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &input,
+            "2026-11-18 10:00:00.000",
+            7,
+            Some("s1"),
+            &Ok(json!({"id": "x"})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!(r.tool_name, "call:doc");
+        assert_eq!(r.outcome, "success");
+        assert_eq!(r.error_msg, None);
+        let stored: Value = serde_json::from_str(r.input_json.as_deref().unwrap()).unwrap();
+        assert_eq!(stored, input);
+        assert_eq!(r.cc_session_id.as_deref(), Some("s1"));
+        assert!(
+            r.session_id.as_deref().unwrap().starts_with("door-"),
+            "{r:?}"
+        );
+        assert_eq!(
+            r.project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert_eq!(r.latency_ms, 7);
+        assert_eq!(r.started_at.as_deref(), Some("2026-11-18 10:00:00.000"));
+        assert_eq!(r.client_name, None, "the door has no MCP client");
+        assert_eq!(r.overflowed, 0);
+    }
+
+    #[test]
+    fn a_recoverable_error_is_told_from_a_plain_error() {
+        let dir = fixture();
+        call(
+            dir.path(),
+            None,
+            Err(RecoverableError::with_hint("m", "h").into()),
+        );
+        call(dir.path(), None, Err(anyhow::anyhow!("boom")));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].outcome, "recoverable_error");
+        assert_eq!(rows[1].outcome, "error");
+        // `RecoverableError`'s Display appends the hint; the message is its prefix.
+        assert!(
+            rows[0].error_msg.as_deref().unwrap().starts_with('m'),
+            "{rows:?}"
+        );
+        assert_eq!(rows[1].error_msg.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn a_librarian_recoverable_error_counts_as_recoverable() {
+        // Passed unbridged: `record_call` bridges, so this does not depend on the caller.
+        let dir = fixture();
+        call(dir.path(), None, Err(LibrarianRecoverableError::new("m")));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].outcome, "recoverable_error");
+        assert_eq!(rows[0].error_msg.as_deref(), Some("m"));
+    }
+
+    /// Limit: no rule of `normalize_err_family` reads the tool name for this message, so
+    /// replacing `"doc"` by `"call:doc"` in `record_call` survives this test. It pins that the
+    /// family is derived at all, and equals the one derived for the underlying tool.
+    #[test]
+    fn the_err_family_is_derived_with_the_underlying_tool_name() {
+        let dir = fixture();
+        let msg =
+            "File writes are disabled for this project. To write somewhere else, pass workspace=x";
+        call(dir.path(), None, Err(anyhow::anyhow!(msg)));
+        let rows = rows(dir.path());
+        let expected = db::normalize_err_family("doc", msg);
+        assert!(expected.is_some(), "the message must name a known family");
+        assert_eq!(rows[0].err_family.as_deref(), expected, "{rows:?}");
+    }
+
+    #[test]
+    fn an_empty_session_id_is_null() {
+        let dir = fixture();
+        call(dir.path(), Some(""), Ok(json!({})));
+        call(dir.path(), None, Ok(json!({})));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].cc_session_id, None, "Some(\"\") must be NULL");
+        assert_eq!(rows[1].cc_session_id, None);
+    }
+
+    #[test]
+    fn a_failure_to_write_is_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join(".codescout").join("usage.db"),
+            b"not a sqlite file",
+        )
+        .unwrap();
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        assert!(out.is_err(), "a database that cannot be written is an Err");
+    }
+
+    #[test]
+    fn no_database_means_no_row_and_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            Some("s1"),
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(!wrote);
+        assert!(!dir.path().join(".codescout").join("usage.db").exists());
+        assert!(
+            !dir.path().join(".codescout").exists(),
+            "the door must not create .codescout/"
+        );
+    }
+
+    #[test]
+    fn a_linked_worktree_writes_into_the_main_checkout() {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main");
+        let wt: PathBuf = base.path().join("wt");
+        let sub = wt.join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        seed_db(&main);
+        // What `current_project::resolve` makes of a door run from `<wt>/docs`.
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        };
+
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            Some("s1"),
+            &Ok(json!({"id": "x"})),
+        )
+        .unwrap();
+        assert!(wrote);
+
+        let in_main = rows(&main);
+        assert_eq!(in_main.len(), 1, "{in_main:?}");
+        assert_eq!(
+            in_main[0].project_root.as_deref(),
+            Some(wt.to_string_lossy().as_ref()),
+            "the row names the worktree root, not the main checkout or the subdirectory"
+        );
+        assert!(
+            !wt.join(".codescout").exists() && !sub.join(".codescout").exists(),
+            "nothing is written in the worktree"
+        );
+    }
+
+    #[test]
+    fn a_subdirectory_of_a_checkout_writes_into_the_checkout_root() {
+        let dir = fixture();
+        let sub = dir.path().join("docs/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: dir.path().to_path_buf(),
+            main_root: None,
+            umbrella: None,
+        };
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            rows[0].project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+        assert!(!sub.join(".codescout").exists());
+    }
+
+    fn count_rows(root: &Path) -> i64 {
+        Connection::open_with_flags(
+            root.join(".codescout").join("usage.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
+        .unwrap()
+    }
+
+    /// A database the INSERT does not fit (a column it names is missing) is an `Err` and takes no
+    /// row. The door does not add the column back: that is the server's `open_db`.
+    #[test]
+    fn an_older_schema_is_returned_as_an_error_and_writes_nothing() {
+        let dir = fixture();
+        let path = dir.path().join(".codescout").join("usage.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE tool_calls DROP COLUMN client_name;")
+            .unwrap();
+        drop(conn);
+
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let err = out.expect_err("the INSERT names a column the table lacks");
+        assert!(
+            format!("{err:#}").contains("client_name"),
+            "the error names the missing column: {err:#}"
+        );
+
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(count_rows(dir.path()), 0, "no row");
+        assert!(
+            conn.prepare("SELECT client_name FROM tool_calls LIMIT 0")
+                .is_err(),
+            "the door added the column back"
+        );
+    }
+
+    /// A writer that holds the lock longer than the door's 250 ms busy timeout makes the door
+    /// give up: an `Err` well before 5 s, and no row afterwards.
+    #[test]
+    fn a_held_write_lock_drops_the_row_within_the_timeout() {
+        let dir = fixture();
+        let holder = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let started = std::time::Instant::now();
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let elapsed = started.elapsed();
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+
+        let err = out.expect_err("a held lock is an Err");
+        assert!(
+            format!("{err:#}").contains("locked"),
+            "the error says the database is locked: {err:#}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "the door waited {elapsed:?}"
+        );
+        assert_eq!(count_rows(dir.path()), 0, "no row after the lock is gone");
+    }
+
+    /// The door does not run the retention sweep: a row older than 30 days is still there after
+    /// a door call.
+    #[test]
+    fn a_door_call_does_not_sweep() {
+        let dir = fixture();
+        let path = dir.path().join(".codescout").join("usage.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+             VALUES ('old_tool', datetime('now', '-40 days'), 10, 'success', 0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        assert!(call(dir.path(), None, Ok(json!({}))));
+        assert_eq!(count_rows(dir.path()), 2, "the old row and the door's row");
+    }
+
+    fn wal_len(root: &Path) -> u64 {
+        std::fs::metadata(root.join(".codescout").join("usage.db-wal"))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    /// With no other connection, door calls in a row keep the log bounded. Without the checkpoint
+    /// every call leaves its frames in the log (about 18 KB per row, so about 27 MB after 1500
+    /// calls); with it the log never passes the limit by more than one call's frames.
+    #[test]
+    fn the_wal_stays_bounded_over_many_door_rows() {
+        let dir = fixture();
+        let bound = db::DOOR_WAL_CHECKPOINT_BYTES + 128 * 1024;
+        let mut largest = 0;
+        for i in 0..1500 {
+            assert!(call(dir.path(), None, Ok(json!({}))));
+            let len = wal_len(dir.path());
+            largest = largest.max(len);
+            assert!(
+                len <= bound,
+                "call {i}: the log is {len} bytes, bound {bound}"
+            );
+        }
+        assert!(
+            largest > db::DOOR_WAL_CHECKPOINT_BYTES / 2,
+            "the log never grew ({largest} bytes): the test proves nothing"
+        );
+        assert_eq!(count_rows(dir.path()), 1500, "a row was lost");
+    }
+
+    /// A checkpoint that cannot finish (a reader holds a snapshot from before the first door row)
+    /// does not fail the call: the row is written, the answer is `Ok(true)`, and the call returns
+    /// within the busy timeout plus a margin.
+    #[test]
+    fn a_checkpoint_that_cannot_finish_does_not_fail_the_call() {
+        let dir = fixture();
+        let reader = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT COUNT(*) FROM tool_calls;")
+            .unwrap();
+        let mut calls = 0;
+        while wal_len(dir.path()) <= db::DOOR_WAL_CHECKPOINT_BYTES {
+            assert!(call(dir.path(), None, Ok(json!({}))));
+            calls += 1;
+            assert!(calls < 2000, "the log never passed the limit");
+        }
+        let started = std::time::Instant::now();
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let elapsed = started.elapsed();
+        reader.execute_batch("ROLLBACK;").unwrap();
+        drop(reader);
+        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "{elapsed:?}"
+        );
+        assert_eq!(count_rows(dir.path()), calls + 1);
+    }
+
+    /// A project nested in a checkout (it has its own `.codescout/project.toml` and its own
+    /// database, as `crates/*/.codescout/usage.db` in this repository) records in its own
+    /// database, with its own root in `project_root`: the server records for it there. The
+    /// checkout's database takes no row.
+    /// mutation: take the database root and the `project_root` from `git_root` again.
+    #[test]
+    fn a_sub_project_writes_into_its_own_database() {
+        let root = fixture();
+        let sub = root.path().join("crates/foo");
+        std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+        std::fs::write(
+            sub.join(".codescout").join("project.toml"),
+            "[project]\nname = \"foo\"\n",
+        )
+        .unwrap();
+        seed_db(&sub);
+        let deep = sub.join("src");
+        std::fs::create_dir_all(&deep).unwrap();
+
+        // `--project <root>/crates/foo` and a working directory inside it resolve alike.
+        for start in [&sub, &deep] {
+            let project = CurrentProject {
+                abs_path: start.clone(),
+                git_root: root.path().to_path_buf(),
+                main_root: None,
+                umbrella: None,
+            };
+            let wrote = record_call(
+                &project,
+                "doc",
+                &json!({}),
+                "2026-11-18 10:00:00.000",
+                1,
+                None,
+                &Ok(json!({})),
+            )
+            .unwrap();
+            assert!(wrote);
+        }
+
+        let in_sub = rows(&sub);
+        assert_eq!(in_sub.len(), 2, "{in_sub:?}");
+        for row in &in_sub {
+            assert_eq!(
+                row.project_root.as_deref(),
+                Some(sub.to_string_lossy().as_ref()),
+                "the row names the sub-project"
+            );
+        }
+        assert_eq!(
+            count_rows(root.path()),
+            0,
+            "the checkout's database is untouched"
+        );
+    }
+
+    /// A sub-project that has not been served has no database of its own: the call writes
+    /// nothing, and the checkout's database does not take the row in its place.
+    #[test]
+    fn a_sub_project_without_a_database_leaves_the_root_database_alone() {
+        let root = fixture();
+        let sub = root.path().join("crates/foo");
+        std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+        std::fs::write(
+            sub.join(".codescout").join("project.toml"),
+            "[project]\nname = \"foo\"\n",
+        )
+        .unwrap();
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: root.path().to_path_buf(),
+            main_root: None,
+            umbrella: None,
+        };
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(!wrote);
+        assert_eq!(
+            count_rows(root.path()),
+            0,
+            "the checkout's database took the row"
+        );
+        assert!(!sub.join(".codescout").join("usage.db").exists());
+    }
+
+    /// In a linked worktree a nested sub-project has its own root (`root != git_root`) while
+    /// `main_root` is set. The sub-project keeps its own database, as the server's rule gives it
+    /// (`worktree_main_root` of the sub-project's directory is `None`): neither the main
+    /// checkout's database nor the worktree root's database takes the row.
+    /// mutation: use `main_root` whenever it is set.
+    #[test]
+    fn a_sub_project_inside_a_linked_worktree_writes_into_its_own_database() {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main");
+        let wt = base.path().join("wt");
+        let sub = wt.join("crates/foo");
+        std::fs::create_dir_all(&sub).unwrap();
+        seed_db(&main);
+        seed_db(&wt);
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/wt\n", main.display()),
+        )
+        .unwrap();
+        std::fs::create_dir_all(sub.join(".codescout")).unwrap();
+        std::fs::write(
+            sub.join(".codescout").join("project.toml"),
+            "[project]\nname = \"foo\"\n",
+        )
+        .unwrap();
+        seed_db(&sub);
+        let project = CurrentProject {
+            abs_path: sub.clone(),
+            git_root: wt.clone(),
+            main_root: Some(main.clone()),
+            umbrella: None,
+        };
+
+        let wrote = record_call(
+            &project,
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        )
+        .unwrap();
+        assert!(wrote);
+
+        let in_sub = rows(&sub);
+        assert_eq!(in_sub.len(), 1, "{in_sub:?}");
+        assert_eq!(
+            in_sub[0].project_root.as_deref(),
+            Some(sub.to_string_lossy().as_ref()),
+            "the row names the sub-project"
+        );
+        assert_eq!(
+            count_rows(&main),
+            0,
+            "the main checkout's database took the row"
+        );
+        assert_eq!(
+            count_rows(&wt),
+            0,
+            "the worktree root's database took the row"
+        );
+    }
+
+    /// `usage.db` is a symbolic link to a database in another directory: SQLite uses the
+    /// target's log (`<target>-wal`), so the door looks at that file, both for the sync mode of the
+    /// next open and for its own checkpoint. A path built from the link's name would stat a log
+    /// that does not exist, and the target's log would grow without bound.
+    /// mutation: build the log path from the `usage.db` name beside the project instead of the
+    /// connection's path.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_database_uses_the_targets_log() {
+        let target_root = fixture();
+        let project_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project_dir.path().join(".codescout")).unwrap();
+        std::os::unix::fs::symlink(
+            target_root.path().join(".codescout").join("usage.db"),
+            project_dir.path().join(".codescout").join("usage.db"),
+        )
+        .unwrap();
+
+        let bound = db::DOOR_WAL_CHECKPOINT_BYTES + 128 * 1024;
+        let mut largest = 0;
+        for i in 0..400 {
+            assert!(call(project_dir.path(), None, Ok(json!({}))));
+            let len = wal_len(target_root.path());
+            largest = largest.max(len);
+            assert!(
+                len <= bound,
+                "call {i}: the target's log is {len} bytes, bound {bound}"
+            );
+        }
+        assert!(
+            largest > db::DOOR_WAL_CHECKPOINT_BYTES / 2,
+            "the log never grew ({largest} bytes): the test proves nothing"
+        );
+        assert!(
+            !project_dir
+                .path()
+                .join(".codescout")
+                .join("usage.db-wal")
+                .exists(),
+            "a log beside the link would be a second log"
+        );
+        assert!(wal_len(target_root.path()) > 0, "precondition: a live log");
+        let conn = db::open_db_door(project_dir.path()).unwrap();
+        let sync: i64 = conn
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            sync, 1,
+            "the target's live log makes the door sync a header"
+        );
+    }
+}

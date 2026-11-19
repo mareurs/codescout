@@ -12,6 +12,8 @@ use std::process::{Command, ExitStatus};
 use anyhow::{anyhow, bail, Context, Result};
 
 use super::env::{self, Installer, PyEnv};
+use super::out::{eprintln_or_lose, stdout_line, stdout_text};
+use super::signals::{self, StoppedBySignal, Watch};
 use super::PyArgs;
 use crate::util::self_exe::self_exe;
 
@@ -75,19 +77,28 @@ fn parse(rest: &[String]) -> Result<Request<'_>, String> {
     }
 }
 
-/// Runs the command and returns the process exit code.
+/// Runs the command and returns the process exit code. A run that a signal stopped
+/// ([`StoppedBySignal`]) exits `128 + signal` and says so in one stderr line.
 pub(super) fn execute(args: &PyArgs) -> i32 {
     let request = match parse(&args.rest) {
         Ok(request) => request,
         Err(problem) => {
-            eprintln!("codescout py: {problem}\n{USAGE}");
+            eprintln_or_lose(format_args!("codescout py: {problem}\n{USAGE}"));
             return USAGE_EXIT;
         }
     };
     match perform(args.project.as_deref(), request) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("codescout py: {error:#}");
+            if let Some(StoppedBySignal(signal)) = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<StoppedBySignal>())
+                .copied()
+            {
+                eprintln_or_lose(format_args!("codescout py: stopped by signal {signal}"));
+                return 128 + signal;
+            }
+            eprintln_or_lose(format_args!("codescout py: {error:#}"));
             RUNNER_FAILURE_EXIT
         }
     }
@@ -108,31 +119,37 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
         Request::Status { json } => {
             let report = env::status(&env, installer().ok().as_ref());
             if json {
-                println!("{}", serde_json::to_string(&report)?);
+                stdout_line(format_args!("{}", serde_json::to_string(&report)?))
+                    .context("writing to stdout")?;
             } else {
-                print!("{}", render_status(&report));
+                stdout_text(&render_status(&report)).context("writing to stdout")?;
             }
             Ok(0)
         }
         Request::Sync => {
             let installer = installer()?;
             env::sync(&env, &installer)?;
-            eprintln!("codescout py: the environment is ready");
+            eprintln_or_lose(format_args!("codescout py: the environment is ready"));
             Ok(0)
         }
         Request::Clean => {
             match env::clean(&env)? {
-                env::Cleaned::Removed(path) => println!("removed {}", path.display()),
-                env::Cleaned::Nothing(path) => {
-                    println!("nothing to remove: {} does not exist", path.display())
+                env::Cleaned::Removed(path) => {
+                    stdout_line(format_args!("removed {}", path.display()))
+                        .context("writing to stdout")?
                 }
+                env::Cleaned::Nothing(path) => stdout_line(format_args!(
+                    "nothing to remove: {} does not exist",
+                    path.display()
+                ))
+                .context("writing to stdout")?,
             }
             Ok(0)
         }
         Request::Add(packages) => {
             let installer = installer()?;
             env::add(&env, &installer, packages)?;
-            eprintln!("codescout py: added {}", packages.join(" "));
+            eprintln_or_lose(format_args!("codescout py: added {}", packages.join(" ")));
             Ok(0)
         }
         Request::Script { path: script, args } => {
@@ -169,24 +186,36 @@ fn forced_installer(value: Option<OsString>) -> Result<Option<String>> {
 /// a `python3 scripts/hook.py` that a `git commit` runs still imports its sibling modules. The
 /// environment variable `PYTHONSAFEPATH` would be inherited, and the runner never sets it; a
 /// value the caller set passes through unchanged.
+///
+/// On unix SIGINT, SIGTERM and SIGHUP that reach the runner go on to the script ([`signals`]),
+/// in the runner's own process group; when one of them ends the script, the run is
+/// [`StoppedBySignal`].
 fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
     let exe = self_exe().context("locating the codescout binary for the script")?;
     let python_path = python_path(&env.lib, std::env::var_os("PYTHONPATH"))?;
     let python = env.python();
-    let status = Command::new(&python)
+    let mut command = Command::new(&python);
+    command
         .args(safe_path_flag(env::python_version(env)?))
         .arg(script)
         .args(args)
         .env("CODESCOUT_BIN", exe)
         .env("CODESCOUT_PROJECT", &env.root)
-        .env("PYTHONPATH", python_path)
-        .status()
-        .with_context(|| {
-            format!(
-                "starting {}; run `codescout py sync` to rebuild the environment",
-                python.display()
-            )
-        })?;
+        .env("PYTHONPATH", python_path);
+    let watch = Watch::start();
+    let mut child = command.spawn().with_context(|| {
+        format!(
+            "starting {}; run `codescout py sync` to rebuild the environment",
+            python.display()
+        )
+    })?;
+    watch.child(&child);
+    let (status, received) = watch
+        .wait(&mut child)
+        .with_context(|| format!("waiting for {}", python.display()))?;
+    if let Some(stopped) = signals::script_stopped(status, received) {
+        return Err(stopped.into());
+    }
     Ok(exit_code_of(status))
 }
 

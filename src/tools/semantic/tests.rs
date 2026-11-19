@@ -11,7 +11,10 @@ use crate::tools::{Tool, ToolContext};
 use serde_json::json;
 use tempfile::tempdir;
 
+mod detail_level;
 mod limit_wiring;
+mod offset_wiring;
+mod score_format;
 
 fn sr(file: &str, score: f32) -> crate::embed::schema::SearchResult {
     crate::embed::schema::SearchResult {
@@ -235,20 +238,6 @@ async fn tools_error_without_project() {
         .is_err());
     assert!(IndexProject.call(json!({}), &ctx).await.is_err());
     assert!(IndexStatus.call(json!({}), &ctx).await.is_err());
-}
-
-#[tokio::test]
-async fn semantic_search_schema_has_detail_level() {
-    let schema = SemanticSearch.input_schema();
-    let props = schema["properties"].as_object().unwrap();
-    assert!(
-        props.contains_key("detail_level"),
-        "should accept detail_level parameter"
-    );
-    assert!(
-        props.contains_key("offset"),
-        "should accept offset parameter"
-    );
 }
 
 #[test]
@@ -760,7 +749,8 @@ fn format_index_status_skipped_outranks_a_vector_hole() {
 #[test]
 fn search_result_item_content_is_last_field() {
     // Regression: content must be last — it is the bulk payload.
-    // Score is excluded from output; ranking is communicated by result order.
+    // The item formatter emits no score; `score::stamp_scores` adds one, before `content`,
+    // when the score measures relevance.
     let item =
         format_search_result_item("src/foo.rs", 10, 20, "project", "fn hello() {}".to_string());
     let keys: Vec<&str> = item

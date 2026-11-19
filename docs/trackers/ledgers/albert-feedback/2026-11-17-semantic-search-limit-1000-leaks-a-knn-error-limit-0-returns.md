@@ -39,7 +39,7 @@ The error in 1 says 8000 although the request said 1000: the backend asks for mo
 
 **Repro:** 3/3. Case 3 does not depend on the stale index: the missing score is in the response shape.
 
-**Re-check 2026-11-17 (server build `325a43f86`):** the missing score reproduces. The backend changed since Albert's build (SQLite to the Qdrant stack), so the other two cases differ: `limit=1000` returned 1000 results with no clamp notice (784 KB buffered), and `limit=0` failed with `stack search failed: hybrid_query`. Filed as `docs/issues/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** the missing score reproduces. The backend changed since Albert's build (SQLite to the Qdrant stack), so the other two cases differ: `limit=1000` returned 1000 results with no clamp notice (784 KB buffered), and `limit=0` failed with `stack search failed: hybrid_query`. Filed as `docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`.
 
 **Cost:** An agent cannot tell a good hit from filler. The first two cases cost a confusing detour into embedder configuration.
 

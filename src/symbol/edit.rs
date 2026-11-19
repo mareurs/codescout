@@ -762,13 +762,14 @@ fn classify_sort_key(kind: &str) -> u8 {
     }
 }
 
-/// Post-rename text sweep: finds remaining textual occurrences of `old_name`
-/// that the LSP rename didn't touch.
-///
-/// Per-file size cap: files larger than `MAX_FILE_BYTES` are skipped (with a
-/// trace log) so a single multi-MB generated file doesn't stall the sweep.
-pub fn text_sweep(
-    project_root: &Path,
+/// [`text_sweep`] over the tree `walk_root`, with the paths of the matches shown relative to
+/// `display_root`. The two differ when the edited file lies in a linked worktree of the project:
+/// the walk then covers that worktree, which `.worktrees` hides from a walk of the project (and
+/// whose files are the ones the edit may have missed), while the paths stay relative to the
+/// project, so a path copied from a reply names the worktree's file and not the main checkout's.
+pub fn text_sweep_in_tree(
+    display_root: &Path,
+    walk_root: &Path,
     old_name: &str,
     lsp_modified_files: &std::collections::HashSet<PathBuf>,
     max_matches: usize,
@@ -781,7 +782,7 @@ pub fn text_sweep(
 
     let mut file_matches: Vec<TextualMatch> = Vec::new();
 
-    let walker = ignore::WalkBuilder::new(project_root)
+    let walker = ignore::WalkBuilder::new(walk_root)
         .hidden(true)
         .git_ignore(true)
         .build();
@@ -810,7 +811,7 @@ pub fn text_sweep(
             }
         }
 
-        if let Some(found) = scan_file_for_matches(path, &re, project_root, max_previews_per_file) {
+        if let Some(found) = scan_file_for_matches(path, &re, display_root, max_previews_per_file) {
             file_matches.push(found);
         }
     }
@@ -825,6 +826,28 @@ pub fn text_sweep(
     file_matches.truncate(max_matches);
 
     Ok((file_matches, total_files))
+}
+
+/// Post-rename text sweep: finds remaining textual occurrences of `old_name`
+/// that the LSP rename didn't touch.
+///
+/// Per-file size cap: files larger than `MAX_FILE_BYTES` are skipped (with a
+/// trace log) so a single multi-MB generated file doesn't stall the sweep.
+pub fn text_sweep(
+    project_root: &Path,
+    old_name: &str,
+    lsp_modified_files: &std::collections::HashSet<PathBuf>,
+    max_matches: usize,
+    max_previews_per_file: usize,
+) -> anyhow::Result<(Vec<TextualMatch>, usize)> {
+    text_sweep_in_tree(
+        project_root,
+        project_root,
+        old_name,
+        lsp_modified_files,
+        max_matches,
+        max_previews_per_file,
+    )
 }
 
 /// The textual mentions of `old_name` left in exactly the `files` named, which a rename or a

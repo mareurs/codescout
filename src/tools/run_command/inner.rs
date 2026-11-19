@@ -27,9 +27,61 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// RAII guard: SIGKILLs a whole process group when dropped, unless disarmed by setting it to
-/// `None` once the child was waited on to completion. `kill_on_drop` kills only the shell; this is
-/// what reaps its pipeline when a future holding the wait is dropped (cancellation, a timeout).
+/// How long the processes of a group have to end after `SIGTERM` before they get `SIGKILL`.
+///
+/// Why not `SIGKILL` at once: git removes its lock files from a `SIGTERM` handler and cannot from
+/// `SIGKILL`. A `git commit` killed while its pre-commit hook runs leaves `.git/index.lock`, and
+/// every later git write in the checkout then fails until someone deletes it. Measured with git
+/// 2.56.1: `SIGTERM` leaves no lock file, `SIGKILL` leaves two
+/// (`docs/issues/2026-11-19-a-run-command-timeout-sigkills-a-git-commit-and-leaves-index-lock-that-blocks-every-later-git-write.md`).
+/// Two seconds is long enough for a handler and short enough that a process which ignores
+/// `SIGTERM` does not outlive its call by much. The escalation runs on a thread of this process:
+/// if the server exits inside the grace, a group that ignores `SIGTERM` is not killed.
+#[cfg(unix)]
+const KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Stop a whole process group: `SIGTERM` now, `SIGKILL` after [`KILL_GRACE`] to whatever is still
+/// there. Returns at once; the escalation runs on its own thread, because the caller is a `Drop`
+/// that must not block an executor thread for the grace.
+///
+/// The thread polls `killpg(pgid, 0)` and ends as soon as the group is gone, so `SIGKILL` is sent
+/// only while a member is alive. A process group id is not reused while a member exists, so that
+/// `SIGKILL` cannot reach another group.
+#[cfg(unix)]
+fn terminate_group(pgid: i32) {
+    // SAFETY: pgid was created with process_group(0), so it names a group this server started;
+    // signalling it is safe, and a group that is already gone makes killpg return ESRCH.
+    unsafe { libc::killpg(pgid, libc::SIGTERM) };
+    // `thread::spawn` panics when the OS refuses a thread (task limit), and a release build aborts
+    // on panic: a `Drop` must not use it. Built with `Builder`, a refusal falls back to the old
+    // behaviour, `SIGKILL` now, which gives up the grace but never takes the server down.
+    let escalate = move || {
+        let deadline = std::time::Instant::now() + KILL_GRACE;
+        while std::time::Instant::now() < deadline {
+            // SAFETY: signal 0 only tests that the group exists.
+            if unsafe { libc::killpg(pgid, 0) } != 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // SAFETY: as above; this is the escalation for a group that ignored SIGTERM.
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    };
+    if std::thread::Builder::new()
+        .name("kill-grace".into())
+        .spawn(escalate)
+        .is_err()
+    {
+        // SAFETY: as above.
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
+}
+
+/// RAII guard: stops a whole process group when dropped ([`terminate_group`]: `SIGTERM`, then
+/// `SIGKILL` after a grace), unless disarmed by setting it to `None` once the child was waited on
+/// to completion. It is the only thing that stops the child on cancellation or timeout: the
+/// foreground child is spawned without `kill_on_drop`, which would SIGKILL the leader ahead of the
+/// group's SIGTERM, and it reaps the pipeline as well as the shell.
 #[cfg(unix)]
 struct PgidKillGuard(Option<i32>);
 
@@ -37,9 +89,7 @@ struct PgidKillGuard(Option<i32>);
 impl Drop for PgidKillGuard {
     fn drop(&mut self) {
         if let Some(pgid) = self.0 {
-            // SAFETY: pgid was created with process_group(0); SIGKILL is
-            // safe to send to our own group. No-op if already reaped.
-            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+            terminate_group(pgid);
         }
     }
 }
@@ -426,7 +476,8 @@ pub(super) fn inject_tee_in(
 pub(super) const TIMEOUT_FILTER_GRACE_SECS: u64 = 5;
 
 /// Run `filter` once through the platform shell with the capture file at `capture_path` as its
-/// stdin. The timeout path calls this after it killed the producer, and only for a filter
+/// stdin. The timeout path calls this after it stopped the producer (`SIGTERM`: the group may live
+/// up to `KILL_GRACE` more), and only for a filter
 /// `command_summary::filter_is_replayable` passed, so a timed-out filtered command returns what its
 /// filter makes of the partial capture.
 ///
@@ -745,12 +796,12 @@ pub(crate) async fn run_command_inner(
     // so killpg() can reap the entire tree on timeout.  Without this, dropping the tokio
     // future orphans curl/grep/tee/head and they keep running until the download finishes.
     //
-    // `kill_on_drop(true)` is the cancellation lifeline: when the rmcp request is
-    // cancelled (user pressed Escape), call_tool_inner drops the tool future, which
-    // drops `child_output_fut`, which drops the `Child` — and tokio then SIGKILLs the
-    // immediate child.  We *also* keep the timeout-path killpg() below for the case
-    // where the future isn't dropped: SIGKILL on the lone shell wouldn't propagate to
-    // the pipeline (curl, grep, tee, etc.), but killpg() reaps the whole group.
+    // The `PgidKillGuard` is the cancellation lifeline: when the rmcp request is cancelled (user
+    // pressed Escape), call_tool_inner drops the tool future, which drops `child_output_fut`
+    // and the guard with it, and the guard stops the whole group: `SIGTERM`, then `SIGKILL` after
+    // `KILL_GRACE`. The timeout arm below sends nothing of its own. The foreground child is NOT spawned
+    // with `kill_on_drop(true)`: tokio would SIGKILL the leader first, and an immediate SIGKILL
+    // leaves a killed git's lock files (`.git/index.lock`) behind.
     //
     // We also reset SIGPIPE to SIG_DFL in pre_exec.  Claude Code's Node.js parent sets
     // SIGPIPE=SIG_IGN; every spawned process inherits it, so with SIG_IGN a pipeline whose
@@ -761,40 +812,44 @@ pub(crate) async fn run_command_inner(
     // so a finite stream within it is captured whole. A fast endless one ends when that bound
     // is read and the pipe closes; a slow one runs to the timeout (see `inject_tee_in`).
     #[cfg(unix)]
-    let (child_output_fut, child_pgid) = {
+    let child_output_fut = {
         // Base config (sh -c, GIT_PAGER, process_group(0), SIGPIPE reset,
         // stdin=null) comes from the shared platform builder; foreground only
-        // adds piped stdio + kill_on_drop.
+        // adds piped stdio (and no kill_on_drop, see below).
         let mut cmd = crate::platform::shell_command_configured(&effective_command);
         crate::tools::invocation_context::apply_to_shell(&mut cmd)?;
         cmd.current_dir(&work_dir)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true); // SIGKILL on Drop — reaps shell on cancel
+            // NOT `kill_on_drop(true)`: tokio would SIGKILL the leader at once, before the guard's
+            // SIGTERM. For `sh -c "git commit ..."` the leader IS git (the shell execs its last
+            // command), and a git that dies by SIGKILL leaves `.git/index.lock` behind (measured).
+            // The guard below stops the whole group, leader included, SIGTERM first.
+            .kill_on_drop(false);
         let child = cmd.spawn()?;
         let pgid: Option<i32> = child.id().map(|id| id as i32);
-        // Drop guard: if the future is cancelled, we want the *entire pipeline*
-        // killed — not just the shell. tokio's kill_on_drop only SIGKILLs the
-        // immediate child; killpg() walks the whole process group. We attach
-        // the guard to the future so its Drop runs on cancellation.
-        let pgid_for_guard = pgid;
+        // Drop guard: if the future is cancelled, we want the *entire pipeline* stopped — leader
+        // and all — not just the shell. Armed here, at spawn, not on the future's first poll, so a
+        // future dropped before it ever ran still stops the group it started.
+        let guard = PgidKillGuard(pgid);
         let fut: std::pin::Pin<
             Box<dyn std::future::Future<Output = std::io::Result<std::process::Output>> + Send>,
         > = Box::pin(async move {
-            let mut guard = PgidKillGuard(pgid_for_guard);
+            let mut guard = guard;
             let result = child.wait_with_output().await;
-            // Successful completion: disarm the guard by clearing the pgid so
-            // the Drop impl sees None and skips the SIGKILL.
-            guard.0 = None;
+            // Completion: disarm, so the Drop impl sees None and sends no signal. Not on `Err`:
+            // a failed wait has not shown the group gone, and the child is no longer killed on
+            // drop, so the guard must still stop it.
+            if result.is_ok() {
+                guard.0 = None;
+            }
             result
         });
-        (fut, pgid)
+        fut
     };
 
-    // `_child_pgid` is unused on Windows — the process-group kill in the timeout
-    // arm is `#[cfg(unix)]` only. The Unix branch above binds it as `child_pgid`.
     #[cfg(windows)]
-    let (child_output_fut, _child_pgid) = {
+    let child_output_fut = {
         // Capture stdout/stderr via temp files instead of pipes, and wait on the
         // *process* rather than on pipe EOF.
         //
@@ -859,7 +914,7 @@ pub(crate) async fn run_command_inner(
                 stderr,
             })
         });
-        (fut, None::<i32>)
+        fut
     };
 
     // Heartbeat: send elapsed-seconds progress every 3s while the command runs.
@@ -929,15 +984,11 @@ pub(crate) async fn run_command_inner(
         }
         Ok(Err(e)) => Err(RecoverableError::new(format!("command execution error: {}", e)).into()),
         Err(_) => {
-            // Kill the entire process group so orphaned children (curl, grep, tee, etc.)
-            // are reaped immediately rather than running to completion in the background.
-            #[cfg(unix)]
-            if let Some(pgid) = child_pgid {
-                // SAFETY: pgid is the process group we created with process_group(0) above.
-                // killpg with SIGKILL is the only reliable way to stop the whole pipeline
-                // tree (sh + curl + grep + tee + head) in one shot.
-                unsafe { libc::killpg(pgid, libc::SIGKILL) };
-            }
+            // The group is already being stopped. `.await` consumed the `Timeout`, so the future
+            // that held the child, and the `PgidKillGuard` inside it, was dropped when the await
+            // completed, before this arm runs; the guard sent `SIGTERM` (then `SIGKILL` after
+            // `KILL_GRACE`) to the whole group. On Windows the job object ends the tree. Nothing
+            // is sent from here.
             let next_timeout = timeout_secs.saturating_mul(3).max(300);
             let hint = match classify_slow_command(original_command) {
                 Some(label) => format!(

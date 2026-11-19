@@ -891,7 +891,7 @@ mod tests {
         let mut conn = open_in_memory().unwrap();
         update(&mut conn, &c.path).unwrap();
 
-        #[allow(unused_mut)]
+        #[allow(unused_mut, clippy::useless_vec)] // the unix block below pushes; Windows does not
         let mut expected_skips = vec![
             ("contrib/c.md", "outside_key_space"),
             ("contrib/new.md", "outside_key_space"),

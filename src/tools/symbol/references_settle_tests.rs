@@ -861,3 +861,78 @@ async fn a_deterministic_error_on_a_later_attempt_keeps_the_partial_answer() {
     assert!(elapsed < SLACK, "{elapsed:?}");
     assert!(fx.client.references_warmup_done());
 }
+/// A repository with a linked worktree, as `git worktree add .worktrees/feat` leaves it: `helper` is
+/// declared in `src/lib.rs` of the main checkout AND in `.worktrees/feat/src/lib.rs`. The language
+/// server knows the symbol in the worktree file and answers `references` with its declaration only.
+/// `wt_other_uses_helper` decides whether the worktree's own `src/other.rs` uses `helper`.
+async fn worktree_fixture(wt_other_uses_helper: bool) -> (tempfile::TempDir, ToolContext) {
+    let dir = tempdir().unwrap();
+    let repo = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(repo.join(".codescout")).unwrap();
+    let wt = repo.join(".worktrees").join("feat");
+    for root in [&repo, &wt] {
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn helper() {}\n").unwrap();
+    }
+    if wt_other_uses_helper {
+        std::fs::write(wt.join("src/other.rs"), "fn caller() { helper(); }\n").unwrap();
+    }
+    let entry = repo.join(".git").join("worktrees").join("feat");
+    std::fs::create_dir_all(&entry).unwrap();
+    std::fs::write(entry.join("gitdir"), format!("{}/.git\n", wt.display())).unwrap();
+
+    let wt_lib = wt.join("src/lib.rs");
+    let helper = SymbolInfo {
+        name: "helper".to_string(),
+        name_path: "helper".to_string(),
+        kind: SymbolKind::Function,
+        file: wt_lib.clone(),
+        start_line: 0,
+        end_line: 0,
+        start_col: 3,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+    let client = Arc::new(
+        MockLspClient::new()
+            .with_symbols(&wt_lib, vec![helper])
+            .with_references_script(vec![Ok(vec![location(&wt_lib, 0)]); 10_000])
+            .with_references_warmup_pending(),
+    );
+    let ctx = context_over(&repo, vec![client]).await;
+    (dir, ctx)
+}
+
+async fn call_in_worktree(ctx: &ToolContext) -> Value {
+    References
+        .call_with_settle(
+            json!({ "symbol": "helper", "path": ".worktrees/feat/src/lib.rs" }),
+            ctx,
+            Duration::from_millis(200),
+            POLL,
+        )
+        .await
+        .unwrap()
+}
+
+/// The main checkout's `src/lib.rs` names `helper` too, but it is the same file in another tree and
+/// not a use of the worktree's symbol: the corroboration scan must not offer it as one.
+/// docs/issues/2026-11-18-rename-and-references-sweep-the-project-root-so-an-edit-in-a-linked-worktree-meets-the-main-checkouts-copy-of-the-file.md
+#[tokio::test]
+async fn the_main_checkouts_copy_of_a_worktree_file_is_not_offered_as_a_use_in_another_file() {
+    let (_dir, ctx) = worktree_fixture(false).await;
+    let w = warning(&call_in_worktree(&ctx).await);
+    assert!(!w.contains("appears as a whole word"), "{w}");
+}
+
+/// The worktree's own `src/other.rs` uses `helper`: that is the corroboration the scan exists to
+/// give, and `.worktrees` hid it from a walk of the project. The path is relative to the project, so
+/// it names the worktree's file.
+#[tokio::test]
+async fn a_use_in_another_file_of_the_worktree_is_named_by_its_project_relative_path() {
+    let (_dir, ctx) = worktree_fixture(true).await;
+    let w = warning(&call_in_worktree(&ctx).await);
+    assert!(w.contains("appears as a whole word"), "{w}");
+    assert!(w.contains("e.g. .worktrees/feat/src/other.rs"), "{w}");
+}

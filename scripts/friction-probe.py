@@ -34,6 +34,8 @@ WHAT THE PREDICATES LITERALLY COUNT (read before quoting a number):
                    time; `started_at` does, and is NULL before that migration.
   * the corpus   = whatever survives the 30-day retention sweep in `write_record`. Any
                    count here is a floor on all-time, never a total.
+  * the rows     = MCP server rows. `call:<tool>` rows (`codescout call`, the door) are left out
+                   of every count here: see MCP_ROWS.
 
 CALIBRATION: `--calibrate` compares this probe's immediate-repeat rates against the
 figures TU-7 published on 2026-08-15 for the families it measured. A ratio near 1 on the
@@ -57,6 +59,13 @@ from pathlib import Path
 
 ERROR_OUTCOMES = ("error", "recoverable_error")
 
+# `codescout call` (the door) writes its rows under `call:<tool>`, with a session_id of its own
+# per process (`door-<pid>`), no `client_name`, and the CLI's build in `codescout_sha`. This probe
+# measures MCP server friction, so those rows stay out of every population below: counted in, a
+# door call would be a session of one (no repeat, no run), a `<null>` client, and a build/process
+# of its own. A door-only view is a different question.
+MCP_ROWS = "tool_name NOT LIKE 'call:%'"
+
 DEFAULT_DB = Path(".codescout/usage.db")
 
 # TU-7, docs/trackers/2026-08-15-tool-usage-investigation.md, measured 2026-08-15 over a
@@ -71,7 +80,7 @@ TU7_IMMEDIATE_REPEAT = {
 
 def load_rows(db: Path, days: int | None, session_key: str):
     key_col = "session_id" if session_key == "sid" else "cc_session_id"
-    where = "WHERE 1=1"
+    where = f"WHERE {MCP_ROWS}"
     params: list = []
     if days is not None:
         where += " AND called_at >= datetime('now', ?)"
@@ -379,7 +388,7 @@ def by_client(db: Path, days: int | None):
         if "client_name" not in cols:
             return {"available": False, "reason": "tool_calls has no client_name column"}
         facts = {"output_bytes", "command_exit", "command_timed_out", "output_json"} <= cols
-        where = "1=1"
+        where = MCP_ROWS
         params: list = []
         if days is not None:
             where += " AND called_at >= datetime('now', ?)"
@@ -456,7 +465,7 @@ def compare_split(db: Path, cut: str, clean_only: bool):
     reporting a delta: at a ~3.9% baseline, detecting a 0.86pp change needs ~8,000 calls
     per arm, and a 24h window held 1,740 clean ones.
     """
-    key = "(codescout_dirty IS NULL OR codescout_dirty=0)" if clean_only else "1=1"
+    key = f"{MCP_ROWS} AND (codescout_dirty IS NULL OR codescout_dirty=0)" if clean_only else MCP_ROWS
 
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -482,7 +491,7 @@ def compare_split(db: Path, cut: str, clean_only: bool):
             (cut,),
         ).fetchone()
         d = conn.execute(
-            f"SELECT COUNT(*) n FROM tool_calls WHERE called_at {op} ? AND codescout_dirty=1",
+            f"SELECT COUNT(*) n FROM tool_calls WHERE called_at {op} ? AND {MCP_ROWS} AND codescout_dirty=1",
             (cut,),
         ).fetchone()
         out = dict(r)

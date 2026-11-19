@@ -28,7 +28,14 @@ use serde_json::Value;
 /// delivered the *wrong* guide instead of erroring — measured under wine,
 /// 2026-08-26, once Git Bash was available there to separate this from the
 /// no-POSIX-shell failures it had been hiding behind.
+///
+/// A response that carries a top-level `collection` names an entry made in a lifecycle
+/// collection. That entry lives under `docs/trackers/`, but the flat-tracker sections declared
+/// with `path~docs/trackers/` do not describe it, so it matches no path.
 pub fn names_path_containing(result: &Value, needle: &str) -> bool {
+    if result.get("collection").is_some_and(Value::is_string) {
+        return false;
+    }
     fn hit(v: Option<&Value>, needle: &str) -> bool {
         v.and_then(Value::as_str)
             .is_some_and(|p| p.replace('\\', "/").contains(needle))

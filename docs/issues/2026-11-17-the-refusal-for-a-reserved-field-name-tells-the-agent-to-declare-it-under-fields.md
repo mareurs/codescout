@@ -1,13 +1,15 @@
 ---
 id: '0c3f2e6c9392410e'
 kind: bug
-status: open
+status: fixed
 title: 'BUG: the refusal for a reserved field name tells the agent to declare it under fields, which cannot work'
 tags:
 - cluster/hint-composed-without-the-request
+closed: 2026-11-19
 opened: 2026-11-17
 owner: marius
 severity: low
+unverified: TRACKED e9a20e79fd93390d — the table columns key, class, archived and fields still get FieldUndeclared with the declare-it-under-fields advice.
 ---
 
 # BUG: the refusal for a reserved field name tells the agent to declare it under fields, which cannot work
@@ -38,10 +40,24 @@ Branch `feat/entry-log-20261117` (the entry log). The six older reserved names (
 N/A. The cause is read at the code.
 
 ## Fix
-Not done. Candidate: a separate `WriteProblem::FieldReserved(String)` with a remedy that names the reserved set ("a reserved name is written by the write path; use doc(update) status, revisit_by or title"), used where `is_reserved_name(name)` is true, with a test per call site.
+
+Fixed for the names this bug describes (the reserved entry names, `log` and the frontmatter keys) on `experiments` in `488573762` (patch-id `b20622162de9`) and `927396faa` (`6d7c668dc3bd`); gate green on the exact tree `2be6c8e30` (FMT, CLIPPY, LEAN, DEFAULT all 0), nothing pushed.
+
+A new `WriteProblem::FieldReserved(String)` carries a text built by `field_reserved_text` from the two lists `is_reserved_name` reads (`frontmatter::RESERVED_KEYS` and `entry::RESERVED`). It is used at both sites where `is_reserved_name` fires (`apply_fields` and `render_entry`). The text names no tool, so it is true on the create path and for `log`: a reserved name is written by the write path (status, revisit_by, title, tags, valid) and cannot be set as a field.
+
+Residual, not fixed here: `write::is_reserved_name` omits the table columns `key`, `class`, `archived` and `fields`, which `schema::is_reserved_field_name` also reserves. For those four names the write path still says `FieldUndeclared` with the declare-it-under-fields advice. Widening `is_reserved_name` to the schema predicate is not a safe drop-in: it would remove the only tool route that deletes a stray carried key, and it changes `tools/event_create.rs:269`. It is filed as its own bug.
 
 ## Tests added
-N/A. No fix yet.
+
+- `a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it`: both call sites, for `log`, `valid` and `status`; red first (the variant did not exist, then the old advice); it also requires that the text names no `doc(` tool call.
+- The per-site tests (`a_reserved_key_is_refused_here` and its siblings) now expect `FieldReserved`.
+- `every_problem_text_names_its_remedy` includes the new variant.
+
+
+## Fix provenance
+
+- **SHA:** `488573762` (`experiments`)
+- **patch-id:** `b20622162de9`
 
 ## Workarounds
 Do not follow the remedy for a reserved name. A bad `log` is repaired by editing the entry file by hand.

@@ -91,6 +91,27 @@ fn decode_rename_answer(answer: Value) -> Result<lsp_types::WorkspaceEdit> {
     Ok(serde_json::from_value(answer)?)
 }
 
+/// Explain the refusal rust-analyzer gives to `textDocument/rename` while it loads.
+///
+/// For the first seconds after a start it answers `-32602 "No references found at position"` within
+/// 0.01 s, and a request sent a little later is held until the workspace has loaded (probe
+/// `scripts/probe-ra-rename.py`, 2026-11-18, bug 47e51f455165c4ed). The raw error does not say that, so
+/// the position looks wrong to the caller. The same error also answers a position that is on no
+/// symbol, so the hint names both causes. Every other error is returned as it came.
+fn explain_rename_refusal(err: anyhow::Error) -> anyhow::Error {
+    let text = err.to_string();
+    if text.contains("code -32602") && text.contains("No references found") {
+        return RecoverableError::with_hint(
+            text,
+            "If the language server is still loading the workspace, it refuses a rename it cannot \
+             yet resolve. Ask again in a moment. If it keeps refusing, check that the position is \
+             on the symbol to rename.",
+        )
+        .into();
+    }
+    err
+}
+
 /// Convert a filesystem path to an LSP `file://` URI.
 ///
 /// Delegates to [`crate::util::file_address::FileAddress::as_lsp_uri`].
@@ -1853,7 +1874,8 @@ impl LspClient {
 
         let result = self
             .request("textDocument/rename", serde_json::to_value(params)?)
-            .await?;
+            .await
+            .map_err(explain_rename_refusal)?;
 
         decode_rename_answer(result)
     }
@@ -4258,6 +4280,7 @@ struct Point {
     }
     /// Ask until the call answers without an error. Used for `connect`, where the first tries can
     /// fail while the mux finishes its handshake.
+    #[cfg(unix)] // its only callers use `LspClient::connect`, which exists on unix only
     async fn retrying_on_error<T, F, Fut>(mut ask: F) -> T
     where
         F: FnMut() -> Fut,
@@ -5255,6 +5278,115 @@ struct Point {
             }
         });
         (dir, sock, served)
+    }
+
+    /// A peer whose answer to `method` is a JSON-RPC ERROR response; every other request gets
+    /// `null`. Returns the tempdir and the socket path.
+    #[cfg(unix)]
+    async fn scripted_error_peer(
+        method: &'static str,
+        code: i64,
+        message: &'static str,
+    ) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempdir().unwrap();
+        let sock = dir.path().join("peer.sock");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            transport::write_message(
+                &mut write_half,
+                &json!({"jsonrpc": "2.0", "id": 0, "result": {"capabilities": {}}}),
+            )
+            .await
+            .unwrap();
+            while let Ok(msg) = transport::read_message(&mut reader).await {
+                let Some(id) = msg.get("id").cloned() else {
+                    continue;
+                };
+                let reply = if msg["method"] == method {
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+                } else {
+                    json!({"jsonrpc": "2.0", "id": id, "result": null})
+                };
+                if transport::write_message(&mut write_half, &reply)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        (dir, sock)
+    }
+
+    /// For the first seconds after a start, rust-analyzer answers `textDocument/rename` with
+    /// `-32602 "No references found at position"` within 0.01 s, and holds a later request until the
+    /// workspace has loaded (probe `scripts/probe-ra-rename.py`, 2026-11-18, bug
+    /// 47e51f455165c4ed). The raw error told the caller nothing about that, so the position looked
+    /// wrong. It must say the server may still be loading, and stay a `RecoverableError` so sibling
+    /// tool calls survive.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rename_refused_for_want_of_references_says_the_server_may_still_be_loading() {
+        let (dir, sock) = scripted_error_peer(
+            "textDocument/rename",
+            -32602,
+            "No references found at position",
+        )
+        .await;
+        let file = dir.path().join("lib.rs");
+        std::fs::write(&file, "fn alpha() {}\n").unwrap();
+        let client = LspClient::connect(&sock, dir.path().to_path_buf())
+            .await
+            .unwrap();
+
+        let err = client
+            .rename(&file, 0, 3, "beta", "rust")
+            .await
+            .unwrap_err();
+
+        let recoverable = err
+            .downcast_ref::<RecoverableError>()
+            .expect("a RecoverableError: the caller reads a hint and sibling calls survive");
+        assert!(
+            recoverable
+                .message
+                .contains("No references found at position"),
+            "the server's own words stay in the message: {}",
+            recoverable.message
+        );
+        let hint = recoverable.hint().unwrap_or_default();
+        assert!(
+            hint.contains("still loading") && hint.contains("position"),
+            "the hint names both causes, a loading server and a wrong position: {hint}"
+        );
+    }
+
+    /// The hint is for that one refusal. An error with another code is not a loading server, and
+    /// stays the plain error it was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rename_error_with_another_code_gets_no_loading_hint() {
+        let (dir, sock) =
+            scripted_error_peer("textDocument/rename", -32603, "internal error").await;
+        let file = dir.path().join("lib.rs");
+        std::fs::write(&file, "fn alpha() {}\n").unwrap();
+        let client = LspClient::connect(&sock, dir.path().to_path_buf())
+            .await
+            .unwrap();
+
+        let err = client
+            .rename(&file, 0, 3, "beta", "rust")
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.downcast_ref::<RecoverableError>().is_none(),
+            "an unrelated server error is not reclassified: {err:#}"
+        );
+        assert!(err.to_string().contains("-32603"), "{err:#}");
     }
 
     #[cfg(unix)]

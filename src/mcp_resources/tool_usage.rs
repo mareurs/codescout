@@ -125,6 +125,8 @@ impl<S: UsageSource + 'static> ResourceProvider for ToolUsageProvider<S> {
             .by_tool
             .iter()
             .filter(|t| t.calls > 0 && t.calls < LOW_CALL_THRESHOLD)
+            // A `codescout call` row is a call, not a tool: nothing registers `call:doc`.
+            .filter(|t| !crate::usage::door::is_door_tool_name(&t.tool))
             .map(|t| t.tool.as_str())
             .collect();
 
@@ -379,6 +381,42 @@ mod tests {
         // And no prune candidate either (10 >= threshold).
         assert_eq!(parsed["prune_candidates"], serde_json::json!([]));
     }
+    /// `codescout call` rows (`call:<tool>`) are in the snapshot, because the report counts every
+    /// row of `tool_calls`; but `call:doc` is not a tool a prompt-surface review can prune, and
+    /// listing it beside the registered tools would send the reader to a name nothing registers.
+    #[tokio::test]
+    async fn a_door_row_is_listed_in_tools_but_is_not_a_prune_candidate() {
+        let provider = ToolUsageProvider::new(FakeSource {
+            snap: UsageSnapshot {
+                total_calls: 201,
+                by_tool: vec![
+                    make_stats("symbols", 197),
+                    make_stats("call:doc", 2), // below threshold, but not a tool
+                    make_stats("edit_code", 2),
+                ],
+            },
+            registered: vec!["symbols".into(), "edit_code".into(), "doc".into()],
+        });
+        let ResourceBytes::Text(json) = provider.read(URI).await.unwrap() else {
+            panic!()
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["prune_candidates"], serde_json::json!(["edit_code"]));
+        let names: Vec<&str> = parsed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"call:doc"),
+            "the door's row stays visible: {names:?}"
+        );
+        // `doc` itself was never called over MCP in this window, so it is unused: the door's
+        // row must not mask that.
+        assert_eq!(parsed["unused_tools"], serde_json::json!(["doc"]));
+    }
+
     /// The recorder is mounted on the MCP server boundary, so every count in this
     /// report is a count over codescout MCP calls only. A zero for a native tool
     /// would otherwise read as "never used" rather than "never recorded".

@@ -9,6 +9,7 @@ pub mod observations;
 
 pub mod audit_doc_refs;
 pub mod backfill_chunks;
+pub mod boxes;
 pub mod call;
 pub mod constitution_check;
 pub mod cutover;

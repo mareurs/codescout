@@ -50,7 +50,7 @@ pub struct Outcome {
 }
 
 /// The reason on one line: a path in the text may hold a newline.
-fn one_line(e: &anyhow::Error) -> String {
+pub(crate) fn one_line(e: &anyhow::Error) -> String {
     format!("{e:#}")
         .lines()
         .map(str::trim)
@@ -59,7 +59,7 @@ fn one_line(e: &anyhow::Error) -> String {
         .join(" ")
 }
 
-fn not_shown(json: bool, reason: &str) -> Outcome {
+pub(crate) fn not_shown(json: bool, reason: &str) -> Outcome {
     let stdout = if json {
         format!("{}\n", json!({"shown": false, "not_shown": reason}))
     } else {

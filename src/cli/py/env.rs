@@ -22,7 +22,8 @@
 //! The stamp is keyed with a per-user secret ([`stamp_key`]), so a stamp written anywhere but by
 //! this user's setup never matches.
 //!
-//! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty. It is
+//! The manifest is `<root>/.codescout/py/requirements.txt`, committed; absent means empty. A
+//! line in it that includes another file is refused ([`manifest_refusal`]). It is
 //! the one file the runner reads from the checkout, and `add` the one it writes there. A
 //! `<root>/.codescout/venv/` that an older build left in the checkout ([`PyEnv::legacy`]) is never
 //! read, run or removed; `status` reports it. `<root>` is the write-lock root of the project
@@ -47,6 +48,8 @@ use anyhow::{bail, Context, Result};
 use fs4::fs_std::FileExt;
 use sha2::{Digest, Sha256};
 
+use super::out::eprintln_or_lose;
+use super::signals::{self, Watch};
 use super::stamp_key::{self, KEY_LEN};
 use super::MODULE_TEXT;
 use crate::cli::write_lock::lock_root_for;
@@ -203,32 +206,53 @@ enum ChainRule {
 /// `XDG_STATE_HOME` that name it. The checks of [`PyEnv::chain`] then apply to the directory it
 /// resolves to; `codescout` and everything below it are never resolved, so a link there is
 /// refused. A part of `state` that does not exist yet is kept as given under its resolved
-/// parent, and the setup makes it a real directory. A link that points to nothing is an error.
+/// parent, and the setup makes it a real directory. A link that points to nothing, `state` or a
+/// parent of it, is an error that names that link and its target.
 ///
 /// Unix only: on Windows `fs::canonicalize` gives a verbatim `\\?\C:\...` path, which every
 /// message and `status` would then show, and a state directory there is `%LOCALAPPDATA%`, which
 /// a dotfile manager does not link. There `state` is used as given, and a link at it is refused.
 #[cfg(unix)]
 fn resolve_state(state: &Path) -> Result<PathBuf> {
-    match fs::canonicalize(state) {
+    resolve_state_part(state, state)
+}
+
+/// [`resolve_state`] of `path`, which is `state` or a parent of it; a message names `path` as
+/// what it is.
+#[cfg(unix)]
+fn resolve_state_part(path: &Path, state: &Path) -> Result<PathBuf> {
+    let named = || {
+        if path == state {
+            format!("the state directory {}", state.display())
+        } else {
+            format!(
+                "{}, a parent of the state directory {}",
+                path.display(),
+                state.display()
+            )
+        }
+    };
+    match fs::canonicalize(path) {
         Ok(resolved) => Ok(resolved),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if fs::symlink_metadata(state).is_ok() {
+            if fs::symlink_metadata(path).is_ok() {
+                let target = fs::read_link(path)
+                    .map(|target| target.display().to_string())
+                    .unwrap_or_else(|e| format!("unreadable: {e}"));
+                let comma = if path == state { "" } else { "," };
                 bail!(
-                    "the state directory {} is a symbolic link that points to nothing: \
-                     `codescout py` keeps each project's environment under it. Point it at a \
-                     directory, or remove it",
-                    state.display()
+                    "{}{comma} is a symbolic link that points to nothing (its target {target} \
+                     does not resolve): `codescout py` keeps each project's environment under the \
+                     state directory. Point the link at a directory, or remove it",
+                    named()
                 );
             }
-            match (state.parent(), state.file_name()) {
-                (Some(parent), Some(name)) => Ok(resolve_state(parent)?.join(name)),
-                _ => Ok(state.to_path_buf()),
+            match (path.parent(), path.file_name()) {
+                (Some(parent), Some(name)) => Ok(resolve_state_part(parent, state)?.join(name)),
+                _ => Ok(path.to_path_buf()),
             }
         }
-        Err(e) => {
-            Err(e).with_context(|| format!("resolving the state directory {}", state.display()))
-        }
+        Err(e) => Err(e).with_context(|| format!("resolving {}", named())),
     }
 }
 
@@ -344,8 +368,22 @@ fn setup_key(env: &PyEnv) -> Result<[u8; KEY_LEN]> {
     stamp_key::load_or_create(key_dir(env)?)
 }
 
-/// The manifest bytes; an absent manifest is an empty one.
+/// The manifest bytes; an absent manifest is an empty one. Every read of the manifest for a
+/// setup, a currency check or `status` goes through here, so a manifest with a line that includes
+/// another file ([`manifest_refusal`]) is refused wherever it is read.
 fn read_manifest(env: &PyEnv) -> Result<Vec<u8>> {
+    let bytes = read_manifest_unchecked(env)?;
+    if let Some(reason) = manifest_refusal(&bytes) {
+        bail!(
+            "the manifest {} cannot be used: {reason}",
+            env.manifest.display()
+        );
+    }
+    Ok(bytes)
+}
+
+/// The manifest bytes as they stand, refused or not; only `status` counts lines in them.
+fn read_manifest_unchecked(env: &PyEnv) -> Result<Vec<u8>> {
     match fs::read(&env.manifest) {
         Ok(bytes) => Ok(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -361,6 +399,297 @@ fn declared_lines(manifest: &[u8]) -> Vec<String> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(str::to_string)
         .collect()
+}
+/// Why `manifest` cannot be used, when that is so: one of its lines includes another file
+/// ([`includes_a_file`]), or it declares an encoding under which that check could not see its
+/// lines. The environment's stamp covers the manifest's own bytes only, so an included file that
+/// changed would never rebuild the environment, and its path can lead outside `.codescout/py/`.
+///
+/// The lines are judged as pip reads them, which covers how uv reads them (checked against
+/// uv 0.9.18 and pip 26.2.2): decoded by a byte order mark ([`decodings`]) or as
+/// [`bom_less_texts`] says (every text either installer can read is judged; a manifest whose
+/// text the runner cannot know is refused), split as Python's
+/// `str.splitlines` splits ([`python_lines`]), and joined, cleared of comments and stripped
+/// ([`logical_lines`]).
+fn manifest_refusal(manifest: &[u8]) -> Option<String> {
+    let texts = match decodings(manifest) {
+        Some(texts) => texts,
+        None => match bom_less_texts(manifest) {
+            Ok(texts) => texts,
+            Err(reason) => return Some(reason),
+        },
+    };
+    if texts.is_empty() {
+        return Some(NOT_UTF8.to_string());
+    }
+    let (number, line) = texts.iter().find_map(|text| {
+        logical_lines(text)
+            .into_iter()
+            .find(|(_, line)| includes_a_file(line))
+    })?;
+    Some(format!(
+        "line {number}: `{line}` includes another file, and a manifest cannot include files: the \
+         environment's stamp covers the manifest's own bytes only, so a change to the included \
+         file would never rebuild the environment, and its path can lead outside \
+         `.codescout/py/`. Put the requirement lines in `.codescout/py/requirements.txt` itself"
+    ))
+}
+
+/// The texts a manifest that starts with a byte order mark decodes to, as pip (UTF-8, UTF-16,
+/// UTF-32) and uv (UTF-8, UTF-16) decode it; `None` without one. `FF FE 00 00` is the UTF-32LE
+/// mark and also the UTF-16LE mark followed by a NUL, so both texts are returned for it.
+fn decodings(bytes: &[u8]) -> Option<Vec<String>> {
+    fn utf16(bytes: &[u8], word: fn([u8; 2]) -> u16) -> String {
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| word(*pair));
+        char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    }
+    fn utf32(bytes: &[u8], word: fn([u8; 4]) -> u32) -> String {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|quad| char::from_u32(word(*quad)).unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+        return Some(
+            std::str::from_utf8(rest)
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        );
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xff\xfe\x00\x00") {
+        return Some(vec![
+            utf32(rest, u32::from_le_bytes),
+            utf16(&bytes[2..], u16::from_le_bytes),
+        ]);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\x00\x00\xfe\xff") {
+        return Some(vec![utf32(rest, u32::from_be_bytes)]);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xff\xfe") {
+        return Some(vec![utf16(rest, u16::from_le_bytes)]);
+    }
+    if let Some(rest) = bytes.strip_prefix(b"\xfe\xff") {
+        return Some(vec![utf16(rest, u16::from_be_bytes)]);
+    }
+    None
+}
+
+/// The encodings a manifest may declare, each with how it is decoded to judge it, as pip decodes
+/// it: the UTF-8 family strictly, ASCII strictly, Latin-1 one char per byte. Compared lower case,
+/// with `_` read as `-`. Any other declaration is refused.
+const DECLARABLE_ENCODINGS: &[(&str, Declared)] = &[
+    ("utf-8", Declared::Utf8),
+    ("utf8", Declared::Utf8),
+    ("utf-8-sig", Declared::Utf8),
+    ("ascii", Declared::Ascii),
+    ("us-ascii", Declared::Ascii),
+    ("latin-1", Declared::Latin1),
+    ("latin1", Declared::Latin1),
+    ("iso-8859-1", Declared::Latin1),
+    ("iso8859-1", Declared::Latin1),
+];
+
+/// Why a manifest that no installer reads as text, or that pip reads by the locale's encoding,
+/// is refused.
+const NOT_UTF8: &str = "the manifest is not UTF-8, nor valid in an encoding it declares, so pip \
+     would decode it by the locale's encoding (or fail) and `codescout py` cannot check its lines. \
+     Save `.codescout/py/requirements.txt` as UTF-8";
+
+/// How a declared encoding of [`DECLARABLE_ENCODINGS`] decodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Declared {
+    Utf8,
+    Ascii,
+    Latin1,
+}
+
+/// The texts that pip and uv read from a manifest with no byte order mark, or why the runner
+/// cannot know them.
+///
+/// - A declaration (PEP 263) makes pip decode by it; uv ignores it and reads UTF-8. So both texts
+///   are judged: the declared decoding and, when the bytes are UTF-8, the UTF-8 one. A
+///   declaration outside [`DECLARABLE_ENCODINGS`] is refused.
+/// - With no declaration both read UTF-8. A manifest that is not UTF-8 is refused: pip then
+///   decodes it by the locale's encoding, which the runner cannot know (under EUC-JP `\xa1\xa1`
+///   is U+3000, whitespace that `strip` removes in front of an `-r`).
+/// - Bytes that the declared decoding rejects make pip fail; such a manifest is refused too, with
+///   the same reason, rather than judged by a reading that no installer makes.
+fn bom_less_texts(manifest: &[u8]) -> Result<Vec<String>, String> {
+    let utf8 = std::str::from_utf8(manifest).ok().map(str::to_string);
+    let not_utf8 = || NOT_UTF8.to_string();
+    let Some((number, name)) = declared_encoding(manifest) else {
+        return utf8.map(|text| vec![text]).ok_or_else(not_utf8);
+    };
+    let normalized = name.to_ascii_lowercase().replace('_', "-");
+    let Some(&(_, declared)) = DECLARABLE_ENCODINGS
+        .iter()
+        .find(|(known, _)| *known == normalized)
+    else {
+        return Err(format!(
+            "line {number} declares the encoding `{name}`, and pip then decodes the manifest by \
+             it, so `codescout py` cannot check its lines. Remove the declaration and save \
+             `.codescout/py/requirements.txt` as UTF-8"
+        ));
+    };
+    let by_declaration = match declared {
+        Declared::Utf8 => utf8.clone(),
+        Declared::Ascii => manifest.is_ascii().then(|| utf8.clone()).flatten(),
+        Declared::Latin1 => Some(manifest.iter().map(|&b| char::from(b)).collect()),
+    };
+    let texts: Vec<String> = by_declaration.into_iter().chain(utf8).collect();
+    if texts.is_empty() {
+        return Err(not_utf8());
+    }
+    Ok(texts)
+}
+
+/// The line number and name of the encoding that one of the first two lines declares, as pip
+/// finds it (the first line that starts with `#` and holds `coding[:=]\s*([-\w.]+)`, PEP 263).
+fn declared_encoding(bytes: &[u8]) -> Option<(usize, String)> {
+    fn declared_on(line: &[u8]) -> Option<String> {
+        if line.first() != Some(&b'#') {
+            return None;
+        }
+        (0..line.len()).find_map(|at| {
+            let rest = line[at..].strip_prefix(b"coding")?;
+            let rest = rest
+                .strip_prefix(b":")
+                .or_else(|| rest.strip_prefix(b"="))?;
+            let start = rest
+                .iter()
+                .position(|b| !b" \t\n\r\x0b\x0c".contains(b))
+                .unwrap_or(rest.len());
+            let name: Vec<u8> = rest[start..]
+                .iter()
+                .copied()
+                .take_while(|b| b.is_ascii_alphanumeric() || b"-_.".contains(b))
+                .collect();
+            (!name.is_empty()).then(|| String::from_utf8_lossy(&name).into_owned())
+        })
+    }
+    bytes
+        .split(|b| *b == b'\n')
+        .take(2)
+        .enumerate()
+        .find_map(|(index, line)| Some((index + 1, declared_on(line)?)))
+}
+
+/// Whitespace as Python's `str.isspace` has it: Unicode whitespace and `\x1c`-`\x1f`.
+fn is_python_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// The lines of `text` as Python's `str.splitlines` splits them: at `\n`, `\r`, `\r\n`, `\x0b`,
+/// `\x0c`, `\x1c`, `\x1d`, `\x1e`, `\u{85}`, `\u{2028}` and `\u{2029}`.
+fn python_lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let breaks = matches!(
+            c,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
+        if !breaks {
+            continue;
+        }
+        lines.push(&text[start..at]);
+        start = at + c.len_utf8();
+        if c == '\r' && chars.peek().is_some_and(|(_, next)| *next == '\n') {
+            chars.next();
+            start += 1;
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// The lines of `text` as pip judges them, each with the number of its first physical line: a
+/// line that ends in `\` joined with the next (a comment line ends a join and is never joined
+/// itself), the comment removed (`#` at the start or after whitespace), and the rest stripped.
+/// Blank lines are left out.
+fn logical_lines(text: &str) -> Vec<(usize, String)> {
+    fn judged(lines: &mut Vec<(usize, String)>, number: usize, line: &str) {
+        let cut = line
+            .char_indices()
+            .find(|&(at, c)| c == '#' && line[..at].chars().next_back().is_none_or(is_python_space))
+            .map_or(line.len(), |(at, _)| at);
+        let line = line[..cut].trim_matches(is_python_space);
+        if !line.is_empty() {
+            lines.push((number, line.to_string()));
+        }
+    }
+    let mut lines = Vec::new();
+    let mut joined: Option<(usize, String)> = None;
+    for (index, line) in python_lines(text).into_iter().enumerate() {
+        let comment = line.trim_start_matches(is_python_space).starts_with('#');
+        if line.ends_with('\\') && !comment {
+            let part = line.trim_matches('\\');
+            match &mut joined {
+                Some((_, so_far)) => so_far.push_str(part),
+                None => joined = Some((index + 1, part.to_string())),
+            }
+            continue;
+        }
+        match joined.take() {
+            Some((first, mut so_far)) => {
+                if comment {
+                    so_far.push(' ');
+                }
+                so_far.push_str(line);
+                judged(&mut lines, first, &so_far);
+            }
+            None => judged(&mut lines, index + 1, line),
+        }
+    }
+    if let Some((first, so_far)) = joined {
+        judged(&mut lines, first, &so_far);
+    }
+    lines
+}
+
+/// Whether a judged manifest line makes pip or uv read another file's lines: an options line
+/// (one that starts with `-`; on a requirement line both ignore them) with an `-r`/`-c` option
+/// in any spelling they take. A word is read without its quotes and backslashes, as the shell
+/// split that pip runs on an options line reads it.
+fn includes_a_file(line: &str) -> bool {
+    if !line.starts_with('-') {
+        return false;
+    }
+    line.split(is_python_space)
+        .map(|word| word.replace(['"', '\'', '\\'], ""))
+        .any(|word| reads_a_file(&word))
+}
+
+/// Whether one option word is `-r`/`-c` (with its value attached or not), `--requirement` or
+/// `--constraint`, or a prefix of either long name (pip takes any prefix that is not ambiguous,
+/// and refuses one that is, so refusing every prefix refuses nothing that installs).
+fn reads_a_file(word: &str) -> bool {
+    match word.strip_prefix("--") {
+        Some(long) => {
+            let name = long.split('=').next().unwrap_or_default();
+            !name.is_empty()
+                && ["requirement", "constraint"]
+                    .iter()
+                    .any(|full| full.starts_with(name))
+        }
+        None => word.starts_with("-r") || word.starts_with("-c"),
+    }
 }
 
 /// The major and minor version of the environment's interpreter, read from `<venv>/pyvenv.cfg`
@@ -429,11 +758,13 @@ pub(crate) fn is_current(env: &PyEnv) -> bool {
         && env.lib.join("codescout.py").is_file()
 }
 
-/// Does nothing when the environment is current; otherwise sets it up.
+/// Does nothing when the environment is current; otherwise sets it up. A refused manifest stops
+/// it before anything is made or announced.
 pub(crate) fn ensure(env: &PyEnv, installer: &Installer) -> Result<()> {
     if is_current(env) {
         return Ok(());
     }
+    read_manifest(env)?;
     ensure_within(env, installer, SETUP_LOCK_TIMEOUT)
 }
 
@@ -452,27 +783,29 @@ fn ensure_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> 
 
 /// The stderr line that says a setup starts.
 fn announce_setup(env: &PyEnv) {
-    eprintln!(
+    eprintln_or_lose(format_args!(
         "codescout py: setting up the Python environment in {}",
         env.venv.display()
-    );
+    ));
 }
 
 /// Builds the environment from scratch, whether or not it is current: an explicit sync is how a
 /// broken environment under a matching stamp gets repaired. Holds the setup lock for the whole
-/// run. A setup that fails leaves no stamp, so the next run repeats it.
+/// run. A setup that fails leaves no stamp, so the next run repeats it. A refused manifest stops
+/// it before anything is made.
 pub(crate) fn sync(env: &PyEnv, installer: &Installer) -> Result<()> {
     sync_within(env, installer, SETUP_LOCK_TIMEOUT)
 }
 
 /// [`sync`] with its own wait for the setup lock.
 fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Result<()> {
+    read_manifest(env)?;
     let _lock = lock_setup(env, lock_timeout)?;
     setup_key(env)?;
-    eprintln!(
+    eprintln_or_lose(format_args!(
         "codescout py: building the environment in {}",
         env.venv.display()
-    );
+    ));
     rebuild(env, installer)
 }
 
@@ -480,7 +813,8 @@ fn sync_within(env: &PyEnv, installer: &Installer, lock_timeout: Duration) -> Re
 /// line that is already there) and rewrites the stamp. The stamp is removed before the install,
 /// so an `add` that fails or is killed leaves the environment not current, and the next run
 /// rebuilds it from nothing. When the install fails the manifest is unchanged. Sets the
-/// environment up first when it is not current.
+/// environment up first when it is not current. A refused manifest stops it before anything is
+/// made.
 pub(crate) fn add(env: &PyEnv, installer: &Installer, packages: &[String]) -> Result<()> {
     add_within(env, installer, packages, SETUP_LOCK_TIMEOUT)
 }
@@ -504,6 +838,7 @@ fn add_within(
             );
         }
     }
+    read_manifest(env)?;
     let _lock = lock_setup(env, lock_timeout)?;
     if !is_current(env) {
         setup_key(env)?;
@@ -589,7 +924,7 @@ pub(crate) fn status(env: &PyEnv, installer: Option<&Installer>) -> Status {
         .to_string(),
         python,
         current,
-        declared: read_manifest(env)
+        declared: read_manifest_unchecked(env)
             .map(|manifest| declared_lines(&manifest).len())
             .unwrap_or(0),
         legacy_venv: fs::symlink_metadata(&env.legacy)
@@ -807,8 +1142,9 @@ fn verify_chain_dir(dir: &Path, rule: ChainRule, uid: Uid) -> Result<(), DirRefu
 }
 
 /// Why the environment cannot be used as it stands, when that is so: a link in the layout, a
-/// directory of the chain that fails its rule, or a stamp key that is refused. A directory or a
-/// key that does not exist yet is not a refusal: the next setup makes it.
+/// directory of the chain that fails its rule, a manifest that is refused ([`read_manifest`]), or
+/// a stamp key that is refused. A directory or a key that does not exist yet is not a refusal:
+/// the next setup makes it.
 pub(crate) fn refusal(env: &PyEnv) -> Option<String> {
     if let Err(e) = refuse_links(env) {
         return Some(format!("{e:#}"));
@@ -820,6 +1156,9 @@ pub(crate) fn refusal(env: &PyEnv) -> Option<String> {
         if verify_chain_dir(&dir, rule, effective_uid()).is_err() {
             return verify_chain(env).err().map(|e| format!("{e:#}"));
         }
+    }
+    if let Err(e) = read_manifest(env) {
+        return Some(format!("{e:#}"));
     }
     match env.key_dir.as_deref() {
         None => key_dir(env).err().map(|e| format!("{e:#}")),
@@ -1036,12 +1375,17 @@ fn add_install_args(cmd: &mut Command, env: &PyEnv, target: &InstallTarget<'_>) 
 }
 
 /// Runs `cmd` to the end. Its output goes to stderr as it arrives; when it fails, the error
-/// carries the end of that output.
+/// carries the end of that output. A signal that reaches the runner meanwhile goes on to the
+/// step ([`signals`]), and the step's end is then a
+/// [`StoppedBySignal`](signals::StoppedBySignal) whatever its result, so
+/// the setup goes no further and writes no stamp.
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let watch = Watch::start();
     let mut child = cmd.spawn().with_context(|| format!("starting {what}"))?;
+    watch.child(&child);
     let stdout = child.stdout.take().context("no stdout pipe")?;
     let stderr = child.stderr.take().context("no stderr pipe")?;
     let (out_tail, err_tail) = std::thread::scope(|scope| {
@@ -1052,9 +1396,12 @@ fn run(cmd: &mut Command, what: &str) -> Result<()> {
             err.join().unwrap_or_default(),
         )
     });
-    let status = child
-        .wait()
+    let (status, received) = watch
+        .wait(&mut child)
         .with_context(|| format!("waiting for {what}"))?;
+    if let Some(stopped) = signals::step_stopped(status, received) {
+        return Err(stopped.into());
+    }
     if status.success() {
         return Ok(());
     }
@@ -2012,6 +2359,255 @@ mod tests {
         assert_eq!(parse_venv_version("home = /usr/bin\n"), None);
         assert_eq!(parse_venv_version("version = three\n"), None);
     }
+    // m-a: a manifest line that makes pip or uv read another file's lines is refused. Each refused
+    // form was run against uv 0.9.18 and pip 26.2.2 (`--dry-run`, an included file that does not
+    // parse): each one read the included file, in at least one of the two.
+    // mutation: refuse only `-r`; drop the long forms, the attached forms or the abbreviations;
+    // judge only the first token of an options line; split lines on `\n` alone; drop the BOM
+    // decoding.
+    #[test]
+    fn every_spelling_of_an_include_line_is_refused_with_its_line_number() {
+        let refused: &[(&str, &[u8], usize)] = &[
+            ("-r <file>", b"-r extra.txt\n", 1),
+            ("-r<file>", b"-rextra.txt\n", 1),
+            ("-r=<file>", b"-r=extra.txt\n", 1),
+            ("-r<tab><file>", b"-r\textra.txt\n", 1),
+            ("--requirement <file>", b"--requirement extra.txt\n", 1),
+            ("--requirement=<file>", b"--requirement=extra.txt\n", 1),
+            ("-c <file>", b"-c extra.txt\n", 1),
+            ("-c<file>", b"-cextra.txt\n", 1),
+            ("-c=<file>", b"-c=extra.txt\n", 1),
+            ("--constraint <file>", b"--constraint extra.txt\n", 1),
+            ("--constraint=<file>", b"--constraint=extra.txt\n", 1),
+            // pip takes an unambiguous prefix of a long option.
+            ("--requireme <file>", b"--requireme extra.txt\n", 1),
+            ("--cons <file>", b"--cons extra.txt\n", 1),
+            // An options line reads every option on it.
+            ("--no-index -r <file>", b"--no-index -r extra.txt\n", 1),
+            (
+                "--pre --requirement=<file>",
+                b"--pre --requirement=extra.txt\n",
+                1,
+            ),
+            ("--pre \"-r\" <file>", b"--pre \"-r\" extra.txt\n", 1),
+            ("--pre '-'r <file>", b"--pre '-'r extra.txt\n", 1),
+            ("-r <file>#x", b"--no-index -r extra.txt#x\n", 1),
+            // pip joins a line that ends in `\` with the next.
+            ("-\\ then r <file>", b"-\\\nr extra.txt\n", 1),
+            ("--no-index \\ then -r", b"--no-index \\\n-r extra.txt\n", 1),
+            ("-r <file> # comment", b"-r extra.txt # c\n", 1),
+            ("indented", b"  \t-r extra.txt  \n", 1),
+            ("CRLF", b"-r extra.txt\r\n", 1),
+            ("no final newline", b"-r extra.txt", 1),
+            // pip splits lines as Python's `str.splitlines` does.
+            ("after a CR", b"six\r-r extra.txt\n", 2),
+            ("after a form feed", b"six\x0c-r extra.txt\n", 2),
+            ("after a vertical tab", b"six\x0b-r extra.txt\n", 2),
+            ("after a file separator", b"six\x1c-r extra.txt\n", 2),
+            ("after a NEL", "six\u{85}-r extra.txt\n".as_bytes(), 2),
+            (
+                "after a line separator",
+                "six\u{2028}-r extra.txt\n".as_bytes(),
+                2,
+            ),
+            // pip's `strip` takes these as whitespace too.
+            (
+                "after a no-break space",
+                "\u{a0}-r extra.txt\n".as_bytes(),
+                1,
+            ),
+            ("after a unit separator", b"\x1f-r extra.txt\n", 1),
+            ("UTF-8 BOM", b"\xef\xbb\xbf-r extra.txt\n", 1),
+        ];
+        for (form, manifest, line) in refused {
+            let reason = manifest_refusal(manifest)
+                .unwrap_or_else(|| panic!("{form}: {manifest:?} was not refused"));
+            assert!(
+                reason.contains(&format!("line {line}:")),
+                "{form}: {reason}"
+            );
+            assert!(reason.contains("cannot include files"), "{form}: {reason}");
+            assert!(
+                reason.contains(".codescout/py/requirements.txt` itself"),
+                "{form}: names the remedy: {reason}"
+            );
+        }
+        let second = manifest_refusal(b"six\n-r extra.txt  # more\n").unwrap();
+        assert!(
+            second.contains("line 2: `-r extra.txt`"),
+            "the line number and the judged text: {second}"
+        );
+        let after_comment = manifest_refusal(b"# c \\\n-r extra.txt\n").unwrap();
+        assert!(
+            after_comment.contains("line 2: `-r extra.txt`"),
+            "a comment that ends in `\\` does not continue: {after_comment}"
+        );
+        let joined = manifest_refusal(b"six\n--no-index \\\n-r extra.txt\n").unwrap();
+        assert!(
+            joined.contains("line 2: `--no-index -r extra.txt`"),
+            "a joined line is named by its first line: {joined}"
+        );
+        // UTF-16 and UTF-32 with a BOM: uv and pip decode UTF-16, pip UTF-32.
+        let utf16le: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain("-r extra.txt\n".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let utf16be: Vec<u8> = [0xfe, 0xff]
+            .into_iter()
+            .chain("-r extra.txt\n".encode_utf16().flat_map(u16::to_be_bytes))
+            .collect();
+        let utf32le: Vec<u8> = [0xff, 0xfe, 0, 0]
+            .into_iter()
+            .chain(
+                "-r extra.txt\n"
+                    .chars()
+                    .flat_map(|c| (c as u32).to_le_bytes()),
+            )
+            .collect();
+        let utf32be: Vec<u8> = [0, 0, 0xfe, 0xff]
+            .into_iter()
+            .chain(
+                "-r extra.txt\n"
+                    .chars()
+                    .flat_map(|c| (c as u32).to_be_bytes()),
+            )
+            .collect();
+        for (form, manifest) in [
+            ("UTF-16LE", utf16le),
+            ("UTF-16BE", utf16be),
+            ("UTF-32LE", utf32le),
+            ("UTF-32BE", utf32be),
+        ] {
+            assert!(
+                manifest_refusal(&manifest).is_some_and(|r| r.contains("line 1:")),
+                "{form} was not refused"
+            );
+        }
+    }
+
+    // pip decodes a manifest by the encoding its first two lines declare (PEP 263), which can hide
+    // an `-r` from a check that reads the bytes as UTF-8: under `# coding=utf-7`, pip 26.2.2 read
+    // the file that `+AC0-r extra.txt` names. Such a declaration is refused unless it names an
+    // encoding in which every ASCII character is its own byte.
+    // mutation: ignore the declaration; refuse `utf-8` too.
+    #[test]
+    fn a_manifest_that_declares_an_encoding_other_than_utf_8_or_latin_1_is_refused() {
+        let mut hidden = b"# -*- coding: utf-16-le -*-\n".to_vec();
+        hidden.extend("\n-r extra.txt\n".encode_utf16().flat_map(u16::to_le_bytes));
+        for manifest in [hidden, b"six\n# coding=utf-7\n+AC0-r extra.txt\n".to_vec()] {
+            let reason = manifest_refusal(&manifest)
+                .unwrap_or_else(|| panic!("{manifest:?} was not refused"));
+            assert!(reason.contains("declares the encoding"), "{reason}");
+        }
+        for fine in [
+            &b"# -*- coding: utf-8 -*-\nsix\n"[..],
+            b"# vim: set fileencoding=UTF_8 :\nsix\n",
+            b"# coding: latin-1\nsix\n",
+            b"# coding: ascii\nsix\n",
+            b"six\nrich\n# coding: utf-16\n",
+        ] {
+            assert_eq!(manifest_refusal(fine), None, "{fine:?}");
+        }
+    }
+
+    // Lines that read no other file: requirements, comments, blank lines and the other options.
+    // mutation: refuse every line that starts with `-`; take `--requirements` (uv's command-line
+    // spelling, which neither reads in a manifest) for `--requirement`.
+    #[test]
+    fn requirements_comments_blank_lines_and_other_options_are_not_refused() {
+        let manifest = "\
+# the packages the scripts need
+\n\
+   \n\
+requests==2.32.3\n\
+rich>=13  # a comment\n\
+six -r extra.txt\n\
+# -r extra.txt\n\
+  # -c extra.txt\n\
+--no-index # -r extra.txt\n\
+--index-url https://example.invalid/simple\n\
+--extra-index-url https://example.invalid/extra\n\
+-i https://example.invalid/simple\n\
+--pre\n\
+--prefer-binary\n\
+--only-binary :all:\n\
+--require-hashes\n\
+--requirements extra.txt\n\
+--constraints extra.txt\n\
+-e ./pkg\n\
+-f ./wheels\n\
+--find-links ./wheels\n\
+-R extra.txt\n\
+--REQUIREMENT extra.txt\n\
+\"-r\" extra.txt\n\
+\u{feff}-r extra.txt\n\
+";
+        assert_eq!(manifest_refusal(manifest.as_bytes()), None);
+        assert_eq!(manifest_refusal(b""), None);
+    }
+    // F1 (re-review I-1): pip decodes a manifest that declares Latin-1 as Latin-1, where `0x85` is a
+    // line break (NEL) and `0xA0` whitespace (NBSP); pip 26.2.2 read the included file in each of
+    // these. The check must judge the text pip reads, not a lossy UTF-8 reading of the bytes.
+    // mutation: judge a declared manifest by a lossy UTF-8 reading again; judge only the declared
+    // decoding and not uv's UTF-8 one.
+    #[test]
+    fn a_manifest_that_declares_latin_1_is_judged_as_latin_1() {
+        for (manifest, line) in [
+            (&b"# -*- coding: latin-1 -*-\n\xa0-r extra.txt\n"[..], 2),
+            (b"# -*- coding: latin-1 -*-\nsix\x85-r extra.txt\n", 3),
+            (b"# coding: iso-8859-1\n\xa0-r extra.txt\n", 2),
+            (b"#!x\n# coding: latin-1\n\xa0-r extra.txt\n", 3),
+        ] {
+            let reason = manifest_refusal(manifest)
+                .unwrap_or_else(|| panic!("{manifest:?} was not refused"));
+            assert!(
+                reason.contains(&format!("line {line}:"))
+                    && reason.contains("cannot include files"),
+                "{manifest:?}: {reason}"
+            );
+        }
+        // uv ignores the declaration and reads UTF-8: a line that UTF-8 shows is judged too.
+        let reason = manifest_refusal("# coding: latin-1\n\u{a0}-r extra.txt\n".as_bytes());
+        assert!(reason.is_some_and(|r| r.contains("line 2:")));
+    }
+
+    // With no BOM and no declaration, pip tries UTF-8 and then the locale's encoding, which the
+    // runner cannot know: under EUC-JP `\xa1\xa1` is U+3000, which `strip` removes, so
+    // `\xa1\xa1-r extra.txt` would read the file. Such a manifest is refused whatever it holds.
+    // mutation: judge it as Latin-1 only (misses the EUC-JP case); judge it by a lossy UTF-8
+    // reading.
+    #[test]
+    fn an_undeclared_manifest_that_is_not_utf_8_is_refused() {
+        for manifest in [
+            &b"\xa0-r extra.txt\n"[..],
+            b"\xa1\xa1-r extra.txt\n",
+            b"six\n# caf\xe9\n",
+            b"\xef\xbb\xbfsix\n\xff\n",
+        ] {
+            let reason = manifest_refusal(manifest)
+                .unwrap_or_else(|| panic!("{manifest:?} was not refused"));
+            assert!(reason.contains("is not UTF-8"), "{manifest:?}: {reason}");
+        }
+    }
+
+    // No false refusal: accented comments in UTF-8, or in Latin-1 under a declaration, with
+    // ordinary pins.
+    // mutation: refuse every manifest with a byte above 0x7F.
+    #[test]
+    fn accented_comments_in_utf_8_or_declared_latin_1_are_not_refused() {
+        let utf8 = "# les paquets du caf\u{e9}, \u{c5}sa et \u{e0} faire\nrequests==2.32.3\nrich>=13  # \u{e9}t\u{e9}\n";
+        assert_eq!(manifest_refusal(utf8.as_bytes()), None);
+        assert_eq!(
+            manifest_refusal(
+                b"# -*- coding: latin-1 -*-\n# caf\xe9 \xe0 faire\nrequests==2.32.3\n"
+            ),
+            None
+        );
+        assert_eq!(
+            manifest_refusal("\u{feff}# caf\u{e9}\nsix\n".as_bytes()),
+            None
+        );
+    }
 
     // A state directory that does not exist yet, under a linked parent (`~/.local` linked by a
     // dotfile manager, `state` not made yet), resolves through the parent's link.
@@ -2037,6 +2633,43 @@ mod tests {
         std::os::unix::fs::symlink(holder.path().join("gone"), &dangling).unwrap();
         let err = resolve_state(&dangling.join("state")).unwrap_err();
         assert!(format!("{err:#}").contains("points to nothing"), "{err:#}");
+    }
+    // m-new-2: a dangling link above the state directory is named as the link it is, with what it
+    // points to, not as "the state directory".
+    // mutation: name the parent as the state directory again; leave the target out.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_above_the_state_directory_is_named_with_its_target() {
+        let holder = tempfile::tempdir().unwrap();
+        let link = holder.path().join("local");
+        let target = holder.path().join("gone");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let state = link.join("state");
+
+        let parent = format!("{:#}", resolve_state(&state).unwrap_err());
+        let itself = format!("{:#}", resolve_state(&link).unwrap_err());
+
+        let (link, target, state) = (
+            link.display().to_string(),
+            target.display().to_string(),
+            state.display().to_string(),
+        );
+        assert!(
+            parent.contains(&format!(
+                "{link}, a parent of the state directory {state}, is a symbolic link that points to nothing (its target {target} does not resolve)"
+            )),
+            "{parent}"
+        );
+        assert!(
+            !parent.contains(&format!("the state directory {link} ")),
+            "{parent}"
+        );
+        assert!(
+            itself.contains(&format!(
+                "the state directory {link} is a symbolic link that points to nothing (its target {target} does not resolve)"
+            )),
+            "{itself}"
+        );
     }
 
     // I-2: `venvs` and the container are private; `<state>` and `<state>/codescout` are shared

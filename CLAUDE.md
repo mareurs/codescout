@@ -8,7 +8,7 @@ You are a proficient Rust developer. You follow all known good/scalable patterns
 
 A line earns residency here only if a session that never opens another doc would act wrongly without it. Measurements, incident history, derivations and attributions belong in `docs/conventions/<topic>.md` or the tracker that holds them; leave a one-line pointer under the same heading, because scripts and other docs cite this file's sections by name. Tracker promotion paths end in `docs/conventions/`, not here.
 
-`claude_md_stays_within_its_byte_budget` (`src/prompts/mod.rs`) caps this file. Red: move text out; only harness changes raise it (src/prompts/README.md § Caps follow the harness).
+`claude_md_stays_within_its_byte_budget` (`src/prompts/mod.rs`) caps this file; its red names the remedy.
 
 ## Development Commands
 
@@ -58,10 +58,13 @@ The prompt surfaces (the `src/prompts/` ones and `.codescout/system-prompt.md`),
 
 See codescout memory `gotchas` (LSP section) when a language server misbehaves.
 
+## Boxes
+
+A box is a folder that teaches its own use. Run `codescout box` for the state, and `codescout box <key>` before working in a box. The harness index: [`.codescout/harness.md`](.codescout/harness.md).
+
 ## Docs
 
 - [`docs/PROBES.md`](docs/PROBES.md) — every measurement instrument and its blind spot; check it before answering with a number.
 - [`docs/conventions/cross-machine-catalog-resume.md`](docs/conventions/cross-machine-catalog-resume.md) — run after pulling onto a machine that has not been building codescout.
 - `docs/manual/src/architecture.md` — components, tech stack, design principles.
 - `docs/ROADMAP.md` — status overview.
-- `CONTRIBUTING.md` — contributor setup and PR checklist.

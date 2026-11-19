@@ -312,12 +312,12 @@ fn fields_are_declared_typed_and_never_reserved() {
         with("colour", json!("red"), &s).contains(&WriteProblem::FieldUndeclared("colour".into()))
     );
     assert!(
-        with("created", json!("x"), &s).contains(&WriteProblem::FieldUndeclared("created".into()))
+        with("created", json!("x"), &s).contains(&WriteProblem::FieldReserved("created".into()))
     );
     let mut declared = schema();
     declared.fields.insert("status".into(), FieldType::Scalar);
     assert!(with("status", json!("x"), &declared)
-        .contains(&WriteProblem::FieldUndeclared("status".into())));
+        .contains(&WriteProblem::FieldReserved("status".into())));
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn a_reserved_entry_key_is_never_a_field_even_when_the_schema_declares_it() {
         i.fields.insert(name.into(), json!("x"));
         let problems = new_entry(&declared, DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
         assert!(
-            problems.contains(&WriteProblem::FieldUndeclared(name.into())),
+            problems.contains(&WriteProblem::FieldReserved(name.into())),
             "{name}: {problems:?}"
         );
     }
@@ -651,6 +651,54 @@ fn an_undeclared_field_is_refused_naming_it() {
 }
 
 #[test]
+fn a_reserved_name_refusal_names_the_reserved_set_and_never_advises_declaring_it() {
+    // `log` is the name an agent is most likely to try to repair; `valid` and `status` are
+    // reserved too. Each call site that refuses a reserved name carries the same text.
+    for name in ["log", "valid", "status"] {
+        let mut i = input("friction", "Reserved text");
+        i.fields.insert(name.into(), json!("x"));
+        let from_new = new_entry(&schema(), DIR, None, &i, d("2026-11-14"), ACTOR).unwrap_err();
+        let from_change =
+            change_fields(&doc("open"), &schema(), &edits(&[(name, Some(json!("x")))]))
+                .unwrap_err();
+        for problems in [from_new, from_change] {
+            let text = problems
+                .iter()
+                .find(|p| matches!(p, WriteProblem::FieldReserved(n) if n == name))
+                .unwrap_or_else(|| panic!("{name}: {problems:?}"))
+                .to_string();
+            assert!(!text.contains("declare it under fields"), "{text}");
+            for reserved in crate::librarian::frontmatter::RESERVED_KEYS
+                .iter()
+                .chain(crate::librarian::lifecycle::entry::RESERVED.iter())
+            {
+                assert!(text.contains(reserved), "{reserved} missing from {text}");
+            }
+            assert!(!text.contains("doc("), "no tool named: {text}");
+            assert!(
+                text.contains("written by the write path")
+                    && text.contains("status, revisit_by, title, tags, valid")
+                    && text.contains("cannot be set as a field"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_not_loggable_texts_name_the_whole_rule_including_the_newline() {
+    let rule = crate::librarian::lifecycle::log::CARRYABLE_RULE;
+    assert!(rule.contains("newline"), "{rule}");
+    for problem in [
+        WriteProblem::StatusNotLoggable("a\nb".into()),
+        WriteProblem::StoredStatusNotLoggable("a\nb".into()),
+    ] {
+        let text = problem.to_string();
+        assert!(text.contains(rule), "{text}");
+    }
+}
+
+#[test]
 fn a_reserved_key_is_refused_here() {
     let text = doc("fixed");
     let names = ["status", "closed", "title", "owners", "entry_kind"];
@@ -667,7 +715,7 @@ fn a_reserved_key_is_refused_here() {
             let got = change_fields(&text, schema, &edits(&[(name, edit.clone())])).unwrap_err();
             assert_eq!(
                 got,
-                vec![WriteProblem::FieldUndeclared(name.into())],
+                vec![WriteProblem::FieldReserved(name.into())],
                 "{name} {edit:?}"
             );
         }
@@ -876,6 +924,7 @@ fn every_problem_text_names_its_remedy() {
         WriteProblem::BadYaml("did not find expected ']'".into()),
         WriteProblem::NoFrontmatter,
         WriteProblem::FieldUndeclared("colour".into()),
+        WriteProblem::FieldReserved("log".into()),
         WriteProblem::RevisitNotNeeded("open".into()),
         WriteProblem::RevisitPast(d("2026-11-13")),
         WriteProblem::EmptyUpdate,
@@ -913,6 +962,7 @@ fn every_problem_text_names_its_remedy() {
         | WriteProblem::BadYaml(_)
         | WriteProblem::NoFrontmatter
         | WriteProblem::FieldUndeclared(_)
+        | WriteProblem::FieldReserved(_)
         | WriteProblem::RevisitNotNeeded(_)
         | WriteProblem::RevisitPast(_)
         | WriteProblem::EmptyUpdate
@@ -1527,11 +1577,7 @@ fn a_revisit_a_field_a_title_or_a_tags_update_adds_no_item() {
 
 #[test]
 fn a_status_the_grammar_cannot_carry_is_refused() {
-    let odd = parse_schema(
-        Lifecycle::Ledger,
-        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, \"a -> b\": open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
-    )
-    .unwrap();
+    let odd = odd_schema("open");
     let text = new_entry(
         &odd,
         DIR,
@@ -1646,12 +1692,21 @@ fn a_status_and_a_title_in_one_update_add_one_item() {
     assert_eq!(log_of(&upd(&doc("open"), &spec).unwrap()).len(), 2);
 }
 
+/// A schema holding a status word the log grammar cannot carry. `parse_schema` refuses such a
+/// word, so the word is inserted after parsing: this builds the state the defensive
+/// `StatusNotLoggable` branches of `write` guard against.
 fn odd_schema(initial: &str) -> CollectionSchema {
-    parse_schema(
+    let mut schema = parse_schema(
         Lifecycle::Ledger,
-        &fm(&format!("title: F\nentry_kinds: [friction]\nstatuses: {{open: open, \"a -> b\": open, done: terminal}}\ninitial_status: \"{initial}\"\nkey_style: dated\n")),
+        &fm("title: F\nentry_kinds: [friction]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n"),
     )
-    .unwrap()
+    .unwrap();
+    schema.statuses.insert(
+        "a -> b".into(),
+        crate::librarian::lifecycle::schema::StatusClass::Open,
+    );
+    schema.initial_status = initial.into();
+    schema
 }
 
 #[test]
