@@ -1072,21 +1072,28 @@ mod tests {
 
     /// An active spec with one `reviewed` event section created at `reviewed_ms`.
     fn reviewed(reviewed_ms: i64) -> String {
+        reviews(&[("ev-review", reviewed_ms)])
+    }
+
+    /// An active spec with a `reviewed` event section `(id, created_at_ms)` for each of `events`.
+    fn reviews(events: &[(&str, i64)]) -> String {
         let mut out = doc("spec", "active");
         out.push_str("\n## Events\n\n");
-        out.push_str(&render_event_section(&EventText {
-            id: "ev-review".to_owned(),
-            kind: "reviewed".to_owned(),
-            created_at_ms: reviewed_ms,
-            author: None,
-            anchor_commit: None,
-            head_commit: None,
-            parent: None,
-            resolves: None,
-            source: None,
-            mutates: Vec::new(),
-            payload: json!({"text": "reviewed"}),
-        }));
+        for (id, created_at_ms) in events {
+            out.push_str(&render_event_section(&EventText {
+                id: (*id).to_owned(),
+                kind: "reviewed".to_owned(),
+                created_at_ms: *created_at_ms,
+                author: None,
+                anchor_commit: None,
+                head_commit: None,
+                parent: None,
+                resolves: None,
+                source: None,
+                mutates: Vec::new(),
+                payload: json!({"text": "reviewed"}),
+            }));
+        }
         out
     }
 
@@ -1112,16 +1119,23 @@ mod tests {
     ///
     /// - `c0` (clock time): no document.
     /// - `c1` (`T1`): `a` (active), `arch` (archived), `changes` (active), `deleted` (active), the
-    ///   entry `entries/e` (`open`, no log), `kindchg` (a spec), `rev` (reviewed at `T1`), `sup`
-    ///   (superseded).
+    ///   entry `entries/e` (`open`, no log), `kindchg` (a spec), `newplan` (a spec whose
+    ///   `**Supersedes:**` cites `sup`), `rev` (reviewed at `T1`), `same` (reviewed at `T1`, never
+    ///   changed again), `stale` (reviewed before `T1`, so stale at `c1`), `sup` (superseded).
     /// - `c2` (`T2`): `arch` active, `changes` archived, the entry `closed` with a log whose item
-    ///   of 2030-03-17 says `fixed`, `kindchg` an adr, `rev` with no review, `sup` active.
+    ///   of 2030-03-17 says `fixed`, `kindchg` an adr, `rev` with no review, `stale` reviewed again
+    ///   at `T2`, `sup` active.
     /// - `c3` (`T3`, `HEAD`): `deleted` deleted, `added` added.
+    ///
+    /// Every review is dated in 2030, after the clock time the working tree's files are written
+    /// at, so a review in today's text makes `freshness_now` `fresh` (the file's mtime is older).
     fn past() -> Past {
         let tmp = TempDir::new().unwrap();
         let root = fdt::member(&fdt::base_of(&tmp), "alpha", "alpha", &[]);
         let c0 = head_of(&root);
         let (spec, archived) = (doc("spec", "active"), doc("spec", "archived"));
+        let newplan = format!("{spec}\n## Relations\n\n**Supersedes:** [[sup]]\n");
+        let stale_at_c1 = ("ev-old", (T1 - 1000) * 1000);
         fdt::commit_at(
             &root,
             &[
@@ -1131,7 +1145,10 @@ mod tests {
                 ("docs/deleted.md", &spec),
                 ("docs/entries/e.md", &entry("open", "2030-03-16", "")),
                 ("docs/kindchg.md", &spec),
+                ("docs/newplan.md", &newplan),
                 ("docs/rev.md", &reviewed(T1 * 1000)),
+                ("docs/same.md", &reviewed(T1 * 1000)),
+                ("docs/stale.md", &reviews(&[stale_at_c1])),
                 ("docs/sup.md", &doc("spec", "superseded")),
             ],
             T1,
@@ -1153,6 +1170,10 @@ mod tests {
                 ),
                 ("docs/kindchg.md", &doc("adr", "active")),
                 ("docs/rev.md", &spec),
+                (
+                    "docs/stale.md",
+                    &reviews(&[stale_at_c1, ("ev-new", T2 * 1000)]),
+                ),
                 ("docs/sup.md", &spec),
             ],
             T2,
@@ -1252,7 +1273,10 @@ mod tests {
                 "docs/deleted.md",
                 "docs/entries/e.md",
                 "docs/kindchg.md",
+                "docs/newplan.md",
                 "docs/rev.md",
+                "docs/same.md",
+                "docs/stale.md",
                 "docs/sup.md",
             ]),
             "the documents of the cutoff commit's tree, by rel_path: {v}"
@@ -1386,7 +1410,7 @@ mod tests {
         let fresh = state(&ctx, json!({"commit": c1, "freshness_filter": ["fresh"]})).await;
         assert_eq!(
             listed(&fresh, &p.root),
-            strings(&["docs/rev.md"]),
+            strings(&["docs/rev.md", "docs/same.md"]),
             "{fresh}"
         );
         let rev = &fresh["artifacts"][0];
@@ -1411,6 +1435,56 @@ mod tests {
         assert_eq!(
             superseded["artifacts"][0]["freshness_now"], "unknown",
             "active today, with no review: {superseded}"
+        );
+    }
+
+    // mutation: never read the current index (`freshness_now` always `unknown`); take
+    // `freshness_now` from the cutoff; give `freshness_changed` a constant.
+    #[tokio::test]
+    async fn freshness_now_is_read_from_the_current_index() {
+        let p = past();
+        let ctx = derived(&p);
+
+        let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
+        let same = artifact(&v, &p.root, "docs/same.md");
+        assert_eq!(same["freshness_at_as_of"], "fresh", "{v}");
+        assert_eq!(
+            same["freshness_now"], "fresh",
+            "today's text holds the review, newer than the file: {v}"
+        );
+        assert_eq!(same["freshness_changed"], false, "{v}");
+        assert!(same.get("present_now").is_none(), "{v}");
+
+        let stale = artifact(&v, &p.root, "docs/stale.md");
+        assert_eq!(
+            stale["freshness_at_as_of"], "stale",
+            "at the cutoff its only review is older than the commit that wrote it: {v}"
+        );
+        assert_eq!(
+            stale["freshness_now"], "fresh",
+            "the current index holds the review of `T2`: {v}"
+        );
+        assert_eq!(stale["freshness_changed"], true, "{v}");
+        assert!(stale.get("present_now").is_none(), "present now: {v}");
+    }
+
+    // mutation: resolve no supersedes key (`&|_| None`), or give the target's path or key
+    // instead of its old id.
+    #[tokio::test]
+    async fn supersession_chain_names_the_old_id_of_the_superseded_document() {
+        let p = past();
+        let ctx = derived(&p);
+
+        let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
+        assert_eq!(
+            artifact(&v, &p.root, "docs/newplan.md")["supersession_chain"],
+            json!([id_at(&p.root, "docs/sup.md")]),
+            "{v}"
+        );
+        assert_eq!(
+            artifact(&v, &p.root, "docs/a.md")["supersession_chain"],
+            json!([]),
+            "a document that cites nothing: {v}"
         );
     }
 
