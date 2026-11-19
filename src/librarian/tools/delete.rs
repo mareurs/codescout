@@ -294,6 +294,10 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
         };
         return if tracked.status.success() {
             "committed_clean"
+        } else if path.symlink_metadata().is_ok() {
+            // Untracked but on disk, and status stayed silent (for example
+            // `status.showUntrackedFiles=no`): git holds no copy of it.
+            "not_committed"
         } else {
             "missing"
         };
@@ -657,13 +661,18 @@ mod tests {
             assert!(ok, "git {args:?}");
         };
         git(&["init", "-q"]);
+        if state == "untracked_hidden" {
+            // Config that makes `git status` omit untracked files: an existing, untracked file
+            // then produces empty status output.
+            git(&["config", "status.showUntrackedFiles", "no"]);
+        }
         let f = tmp.path().join("doomed.md");
         if state == "missing" {
             // Never created, never tracked: the path exists nowhere.
             return (tmp, f);
         }
         std::fs::write(&f, "v1\n").unwrap();
-        if state != "untracked" {
+        if state != "untracked" && state != "untracked_hidden" {
             git(&["add", "doomed.md"]);
             if state != "staged" {
                 git(&["commit", "-q", "-m", "v1"]);
@@ -695,6 +704,9 @@ mod tests {
             // Absent from disk and from the index: git prints nothing, and nothing is
             // committed either, so there is nothing to restore.
             ("missing", "missing"),
+            // An existing, untracked file under `status.showUntrackedFiles=no`: status prints
+            // nothing, but the file is on disk and git holds no copy.
+            ("untracked_hidden", "not_committed"),
         ] {
             let (_tmp, f) = repo_with_file(state);
             assert_eq!(super::file_git_state(&f), want, "{state}");
