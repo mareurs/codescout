@@ -268,14 +268,37 @@ pub fn history_of(conn: &Connection, rel_path: &str) -> rusqlite::Result<Vec<His
         "SELECT walk_pos, commit_sha, committed_at FROM doc_history WHERE rel_path = ?1 \
          ORDER BY walk_pos ASC",
     )?
-    .query_map(params![rel_path], |r| {
-        Ok(HistoryRow {
-            walk_pos: r.get(0)?,
-            commit_sha: r.get(1)?,
-            committed_at_s: r.get(2)?,
-        })
-    })?
+    .query_map(params![rel_path], history_row)?
     .collect()
+}
+
+/// The history rows of every path `doc_history` holds, in one read: each path's rows ascending by
+/// `walk_pos` (newest commit first), as [`history_of`] gives them. For a caller that reads the
+/// history of many documents (`workspace_state_at`), so the index is not queried per document.
+pub fn histories(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::HashMap<String, Vec<HistoryRow>>> {
+    let mut out: std::collections::HashMap<String, Vec<HistoryRow>> =
+        std::collections::HashMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT walk_pos, commit_sha, committed_at, rel_path FROM doc_history \
+         ORDER BY rel_path, walk_pos ASC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(3)?, history_row(r)?)))?;
+    for row in rows {
+        let (rel_path, row) = row?;
+        out.entry(rel_path).or_default().push(row);
+    }
+    Ok(out)
+}
+
+/// The columns `walk_pos, commit_sha, committed_at` (the first three) of a `doc_history` row.
+fn history_row(r: &Row) -> rusqlite::Result<HistoryRow> {
+    Ok(HistoryRow {
+        walk_pos: r.get(0)?,
+        commit_sha: r.get(1)?,
+        committed_at_s: r.get(2)?,
+    })
 }
 
 /// Whether the history is bounded (`history_meta.shallow = 1`): a shallow clone, or a partial one

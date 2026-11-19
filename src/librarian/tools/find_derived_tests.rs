@@ -28,12 +28,12 @@ use crate::librarian::workspace::Root;
 use crate::tools::RecoverableError;
 
 /// A committed document with every frontmatter field the items show.
-const PLAN: &str =
+pub(crate) const PLAN: &str =
     "---\nkind: spec\nstatus: active\ntitle: Plan A\n---\n# Plan A\n\ncommitted line\n";
 
 /// A document of `kind`, `status` and `title`, with `extra` frontmatter lines (each ending in a
 /// newline).
-fn md(kind: &str, status: &str, title: &str, extra: &str) -> String {
+pub(crate) fn md(kind: &str, status: &str, title: &str, extra: &str) -> String {
     format!("---\nkind: {kind}\nstatus: {status}\ntitle: {title}\n{extra}---\n# {title}\n\nbody\n")
 }
 
@@ -80,7 +80,7 @@ fn item<'a>(v: &'a Value, root: &Path, rel: &str) -> &'a Value {
 
 /// An old-catalog row at `root/rel` with the id E3's rule gives it and a title only the old
 /// catalog holds.
-fn old_row(root: &Path, rel: &str, title: &str) -> ArtifactRow {
+pub(crate) fn old_row(root: &Path, rel: &str, title: &str) -> ArtifactRow {
     TestArtifactRowBuilder::new(&id_at(root, rel))
         .with_abs_path(root.join(rel))
         .with_title(title)
@@ -113,7 +113,7 @@ fn augment(ctx: &ToolContext, id: &str) {
 
 /// A context on the OLD catalog (`DerivedSource::Absent`) for `project`, its catalog holding
 /// `rows`, with the git root as the catalog root `name`.
-fn old_ctx(project: CurrentProject, rows: &[ArtifactRow], name: &str) -> ToolContext {
+pub(crate) fn old_ctx(project: CurrentProject, rows: &[ArtifactRow], name: &str) -> ToolContext {
     let cat = Catalog::open_in_memory().unwrap();
     for row in rows {
         artifact::upsert(&cat, row).unwrap();
@@ -160,7 +160,7 @@ fn parse(v: Value) -> FilterNode {
 
 /// Commit `files` (written into the working tree and staged) on `HEAD` at `seconds` since the
 /// epoch, author and committer alike, so the commit's time is the test's and not the clock's.
-fn commit_at(root: &Path, files: &[(&str, &str)], seconds: i64) {
+pub(crate) fn commit_at(root: &Path, files: &[(&str, &str)], seconds: i64) {
     let repo = git2::Repository::open(root).unwrap();
     let mut index = repo.index().unwrap();
     for (rel, text) in files {
@@ -749,7 +749,7 @@ async fn more_in_scope_counts_the_derived_total() {
 }
 
 /// A project that is the subdirectory `dir` of the plain checkout at `root`.
-fn subdirectory(root: &Path, dir: &str) -> CurrentProject {
+pub(crate) fn subdirectory(root: &Path, dir: &str) -> CurrentProject {
     CurrentProject {
         abs_path: root.join(dir),
         git_root: root.to_path_buf(),
@@ -1258,16 +1258,21 @@ async fn filters_agree_with_the_sql_path_where_parity_is_intended() {
 
 /// A commit time later than any clock time a fixture commit gets (2030-03-17), so a document
 /// committed at it, or a few seconds before it, is ordered by the test's times alone.
-const LATE: i64 = 1_900_000_000;
+pub(crate) const LATE: i64 = 1_900_000_000;
 
 /// The temp dir's canonical path, the parent of a test's member checkouts.
-fn base_of(tmp: &tempfile::TempDir) -> std::path::PathBuf {
+pub(crate) fn base_of(tmp: &tempfile::TempDir) -> std::path::PathBuf {
     std::fs::canonicalize(tmp.path()).unwrap()
 }
 
 /// A member checkout at `base/dir` that has opted in to the derived read, its committed
 /// `.codescout/repo.toml` naming it `name`, with `files` committed too.
-fn member(base: &Path, dir: &str, name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+pub(crate) fn member(
+    base: &Path,
+    dir: &str,
+    name: &str,
+    files: &[(&str, &str)],
+) -> std::path::PathBuf {
     let ignore = format!("{}\n", crate::librarian::derived::guard::IGNORE_LINE);
     let toml = format!("name = \"{name}\"\n");
     let mut all = vec![
@@ -1282,7 +1287,7 @@ fn member(base: &Path, dir: &str, name: &str, files: &[(&str, &str)]) -> std::pa
 
 /// A member checkout at `base/dir` named `name` that has NOT opted in: its committed
 /// `.gitignore` lacks the catalog's ignore line.
-fn member_not_opted_in(base: &Path, dir: &str, name: &str) -> std::path::PathBuf {
+pub(crate) fn member_not_opted_in(base: &Path, dir: &str, name: &str) -> std::path::PathBuf {
     let toml = format!("name = \"{name}\"\n");
     let root = base.join(dir);
     crate::librarian::derived::testkit::committed_checkout(
@@ -1297,7 +1302,7 @@ fn member_not_opted_in(base: &Path, dir: &str, name: &str) -> std::path::PathBuf
 }
 
 /// The session's project at the root of `root`, a member of the umbrella `u`.
-fn in_umbrella(root: &Path) -> CurrentProject {
+pub(crate) fn in_umbrella(root: &Path) -> CurrentProject {
     CurrentProject {
         umbrella: Some("u".into()),
         ..plain(root)
@@ -1306,7 +1311,7 @@ fn in_umbrella(root: &Path) -> CurrentProject {
 
 /// A context for `project` whose workspace declares the umbrella `u` of `members` (each also a
 /// catalog root), its old catalog holding `rows`; it reads derived when `derived` is set.
-fn umbrella_ctx(
+pub(crate) fn umbrella_ctx(
     project: CurrentProject,
     members: &[&Path],
     rows: &[ArtifactRow],
@@ -1316,7 +1321,7 @@ fn umbrella_ctx(
 }
 
 /// [`umbrella_ctx`] with the project's `tool_timeout_secs` set (`None`: the default).
-fn umbrella_ctx_with(
+pub(crate) fn umbrella_ctx_with(
     project: CurrentProject,
     members: &[&Path],
     rows: &[ArtifactRow],

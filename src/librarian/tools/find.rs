@@ -1502,29 +1502,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // so, and names those members by repo name (a member with no git by its directory name). A
     // member with no git repository at all is told to run `git init`.
     if let Some((names, no_git)) = not_opted_in {
-        response["hints"]["scope_store"] = json!("old_catalog");
-        response["hints"]["not_opted_in"] = json!(names);
-        if !no_git.is_empty() {
-            let listed = no_git
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            response["hints"]["not_opted_in_hint"] = json!(format!(
-                "these umbrella members have no git repository, so they cannot opt in to the \
-                 derived read and this umbrella is answered from the old catalog: {listed}. Run \
-                 `git init` in each and commit its files to make it a git checkout."
-            ));
-        }
+        super::find_derived::mark_old_catalog(&mut response, &names, &no_git);
     }
     // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
     // partial, and the hints name those members and the scope the counts cover (negative results
     // name their scope, ADR 2026-08-27). Silent when every member answered.
     if let Some(partial) = fanout_notes.as_ref().and_then(|n| n.partial_hints()) {
-        response["partial"] = json!(true);
-        for (key, value) in partial {
-            response["hints"][key] = value;
-        }
+        super::find_derived::mark_partial(&mut response, partial);
     }
     // `augmented=true` matched nothing, but the catalog DOES hold augmentations —
     // they are simply outside the filter or the scope. Say the count out loud: it is

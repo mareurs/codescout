@@ -211,10 +211,19 @@ pub(super) struct FanoutNotes {
     pub members: usize,
 }
 impl FanoutNotes {
-    /// The hints of a partial answer (E4b2-R10): `checkouts_pending`, `checkouts_failed` (each
-    /// `{repo, message}`) and `partial_hint`, which says how much of the scope the counts cover;
-    /// `None` when every member answered, so a complete answer carries none of them.
+    /// The hints of a partial `find` page (E4b2-R10): [`FanoutNotes::partial_hints_covering`] the
+    /// counts `find` gives.
     pub(super) fn partial_hints(&self) -> Option<Map<String, Value>> {
+        self.partial_hints_covering(
+            "`count`, the items, `more_in_scope`, `hidden_archived` and `catalog`",
+        )
+    }
+
+    /// The hints of a partial answer (E4b2-R10): `checkouts_pending`, `checkouts_failed` (each
+    /// `{repo, message}`) and `partial_hint`, which says how much of the scope `covered` (the
+    /// caller's fields, as text) covers; `None` when every member answered, so a complete answer
+    /// carries none of them.
+    pub(super) fn partial_hints_covering(&self, covered: &str) -> Option<Map<String, Value>> {
         if self.pending.is_empty() && self.failed.is_empty() {
             return None;
         }
@@ -222,8 +231,7 @@ impl FanoutNotes {
             .members
             .saturating_sub(self.pending.len() + self.failed.len());
         let mut text = format!(
-            "{answered} of {} member checkouts answered: `count`, the items, `more_in_scope`, \
-             `hidden_archived` and `catalog` cover those only.",
+            "{answered} of {} member checkouts answered: {covered} cover those only.",
             self.members
         );
         let mut hints = Map::new();
@@ -247,6 +255,37 @@ impl FanoutNotes {
         }
         hints.insert("partial_hint".into(), json!(text));
         Some(hints)
+    }
+}
+
+/// Mark `response` as answered by the old catalog because members of its scope have not opted in
+/// to the derived read (E4b2-R9): `hints.scope_store = "old_catalog"`, `hints.not_opted_in` naming
+/// those members (`names`, by repo name; a member with no git by its directory name), and, when
+/// some of them have no git repository at all (`no_git`), `hints.not_opted_in_hint` telling them
+/// to run `git init`. `find` and `workspace_state_at` say it alike.
+pub(super) fn mark_old_catalog(response: &mut Value, names: &[String], no_git: &[String]) {
+    response["hints"]["scope_store"] = json!("old_catalog");
+    response["hints"]["not_opted_in"] = json!(names);
+    if !no_git.is_empty() {
+        let listed = no_git
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        response["hints"]["not_opted_in_hint"] = json!(format!(
+            "these umbrella members have no git repository, so they cannot opt in to the \
+             derived read and this umbrella is answered from the old catalog: {listed}. Run \
+             `git init` in each and commit its files to make it a git checkout."
+        ));
+    }
+}
+
+/// Mark `response` as partial (E4b2-R10): top-level `partial: true` and the `partial` hints
+/// ([`FanoutNotes::partial_hints_covering`]) merged into `hints`.
+pub(super) fn mark_partial(response: &mut Value, partial: Map<String, Value>) {
+    response["partial"] = json!(true);
+    for (key, value) in partial {
+        response["hints"][key] = value;
     }
 }
 
@@ -394,7 +433,7 @@ pub(super) async fn derived_page_scoped(
 
 /// The opener of a scoped page's fan-out: [`open_fresh`], or in a test the opener the test scoped
 /// with [`MEMBER_OPENER`].
-fn member_opener() -> fn(&Path) -> Result<Fresh> {
+pub(super) fn member_opener() -> fn(&Path) -> Result<Fresh> {
     #[cfg(test)]
     if let Ok(opener) = MEMBER_OPENER.try_with(|opener| *opener) {
         return opener;
@@ -472,7 +511,7 @@ tokio::task_local! {
 
 /// `"<dir>/"` for a project that is the subdirectory `<dir>` of its git root, `None` for a project
 /// that is its git root.
-fn subdirectory_prefix(project: &CurrentProject) -> Result<Option<String>> {
+pub(super) fn subdirectory_prefix(project: &CurrentProject) -> Result<Option<String>> {
     let Some(prefix) = super::scope::rel_prefix(&project.git_root, &project.abs_path) else {
         anyhow::bail!("internal: the current project is not inside its git root");
     };
@@ -553,4 +592,4 @@ fn page_item(root: &Path, document: DocumentRow, id: String, repo: Option<String
 
 #[cfg(test)]
 #[path = "find_derived_tests.rs"]
-mod find_derived_tests;
+pub(crate) mod find_derived_tests;

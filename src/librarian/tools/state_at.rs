@@ -356,34 +356,16 @@ fn derived_state_at(
     };
     let history = history_at(&rows, bounded, cutoff_pos, &cutoff);
 
-    let (name, name_source) = query::checkout_name(&fresh.conn)?;
-    // `keys` answers `Option` (the shared interface of `state_from_parsed`): the first error of a
-    // lookup is kept here and returned once the state is built, so a failing index is a refusal
-    // and never a key that does not resolve.
-    let key_error: std::cell::RefCell<Option<rusqlite::Error>> = std::cell::RefCell::new(None);
-    let keys = |form: &str| -> Option<String> {
-        let Reference::File { repo, key } = parse_target(form) else {
-            return None;
-        };
-        if repo.is_some_and(|q| name_source != NAME_COMMITTED || q.as_str() != name) {
-            return None;
-        }
-        match query::documents_with_key(&fresh.conn, key.as_str()) {
-            Ok(paths) => match paths.as_slice() {
-                [rel_path] => Some(rel_path.clone()),
-                _ => None,
-            },
-            Err(e) => {
-                key_error.borrow_mut().get_or_insert(e);
-                None
-            }
-        }
-    };
-    let derived = state_from_parsed(&parsed, entry_log.as_deref(), &cutoff, &history, ids, &keys);
-    if let Some(e) = key_error.into_inner() {
-        return Err(anyhow::Error::new(e)
-            .context("looking up the key of a supersedes citation in the derived index failed"));
-    }
+    let keys = SupersedesKeys::new(&fresh.conn)?;
+    let derived = state_from_parsed(
+        &parsed,
+        entry_log.as_deref(),
+        &cutoff,
+        &history,
+        ids,
+        &|form| keys.resolve(form),
+    );
+    keys.finish()?;
     let state = &derived.state;
 
     let freshness_now = freshness_now(fresh, rel_path, &row)?;
@@ -409,6 +391,61 @@ fn derived_state_at(
     Ok(out)
 }
 
+/// The lookup [`state_from_parsed`] resolves a `supersedes` citation's key with, over the derived
+/// index `conn`: the path of the one document of that key, `None` when none or several hold it,
+/// or when the citation names a repository other than this checkout's committed name. The answer
+/// is an `Option` (the shared interface of `state_from_parsed`), so the first error of a lookup is
+/// kept and returned by [`SupersedesKeys::finish`] once the state is built: a failing index is a
+/// refusal, never a key that does not resolve.
+pub(crate) struct SupersedesKeys<'c> {
+    conn: &'c rusqlite::Connection,
+    name: String,
+    name_source: String,
+    error: std::cell::RefCell<Option<rusqlite::Error>>,
+}
+
+impl<'c> SupersedesKeys<'c> {
+    pub(crate) fn new(conn: &'c rusqlite::Connection) -> Result<Self> {
+        let (name, name_source) = query::checkout_name(conn)?;
+        Ok(SupersedesKeys {
+            conn,
+            name,
+            name_source,
+            error: std::cell::RefCell::new(None),
+        })
+    }
+
+    /// The path of the document the key `form` (`key` or `repo/key`) names.
+    pub(crate) fn resolve(&self, form: &str) -> Option<String> {
+        let Reference::File { repo, key } = parse_target(form) else {
+            return None;
+        };
+        if repo.is_some_and(|q| self.name_source != NAME_COMMITTED || q.as_str() != self.name) {
+            return None;
+        }
+        match query::documents_with_key(self.conn, key.as_str()) {
+            Ok(paths) => match paths.as_slice() {
+                [rel_path] => Some(rel_path.clone()),
+                _ => None,
+            },
+            Err(e) => {
+                self.error.borrow_mut().get_or_insert(e);
+                None
+            }
+        }
+    }
+
+    /// The first error a lookup met, if any.
+    pub(crate) fn finish(self) -> Result<()> {
+        match self.error.into_inner() {
+            Some(e) => Err(anyhow::Error::new(e).context(
+                "looking up the key of a supersedes citation in the derived index failed",
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Whether `HEAD`'s tree holds a document at `rel_path`: a document absent at the cutoff that
 /// `HEAD` lacks too exists in the working tree only.
 fn committed_at_head(
@@ -427,7 +464,11 @@ fn committed_at_head(
 /// The document's freshness now, as `get` computes it on the derived path (E4b2-R5): the file's
 /// mtime and the current index's event sections, and `Superseded` when its status now is
 /// `superseded`.
-fn freshness_now(fresh: &Fresh, rel_path: &str, row: &query::DocumentRow) -> Result<Freshness> {
+pub(crate) fn freshness_now(
+    fresh: &Fresh,
+    rel_path: &str,
+    row: &query::DocumentRow,
+) -> Result<Freshness> {
     if row.status == "superseded" {
         return Ok(Freshness::Superseded);
     }

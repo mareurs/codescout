@@ -29,14 +29,6 @@ const COULD_NOT_READ: &str = "the derived index of this checkout could not be re
 /// `read` returned.
 #[derive(Debug)]
 pub(crate) struct Answered<T> {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "doc(find) names its items by the index's `checkout` row; read by \
-                      workspace_state_at in E4b-2 Task 11"
-        )
-    )]
     pub repo: String,
     pub root: PathBuf,
     pub value: T,
