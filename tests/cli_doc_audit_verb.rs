@@ -3,8 +3,10 @@
 //! `codescout doc create|update|move|link|event create` call the tool functions directly and
 //! bypass `Artifact::call`, which stamps `doc.<action>` into `audit_ctx`. Without a stamp of
 //! their own the audit rows carry `verb` NULL. The unit tests in `src/cli/doc.rs` pin each
-//! `*_call` seam; this test pins the part they cannot reach: that each `run_*` goes through its
-//! seam. It spawns the real binary against a throwaway project and reads `catalog_audit` back.
+//! `*_call` seam; this test pins what they cannot reach: that each `run_*` goes through its
+//! seam, and that the stamp lands BEFORE the write (the unit tests read `audit_ctx` after the
+//! call, so a stamp placed after the write would pass them while the rows carry NULL). It spawns
+//! the real binary against a throwaway project and reads `catalog_audit` back, row by row.
 //!
 //! mutation: make `run_create` (or `run_update`, `run_move`, `run_link`, and `run_create` in
 //! `doc_event.rs`) call the tool function directly; its row below then has no `doc.<action>` verb.
@@ -39,8 +41,8 @@ fn fixture() -> Fixture {
 /// fixture, assert it succeeded, and return its stdout.
 fn doc(fx: &Fixture, args: &[&str]) -> String {
     let dir = fx.project.path().to_str().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_codescout"))
-        .arg("doc")
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("doc")
         .args(args)
         .args(["--project", dir])
         .env("XDG_STATE_HOME", fx.state.path())
@@ -50,9 +52,20 @@ fn doc(fx: &Fixture, args: &[&str]) -> String {
         )
         .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
         .env_remove("CLAUDE_CODE_SESSION_ID")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+        .env_remove("CODESCOUT_SESSION_ID")
+        .stdin(Stdio::null());
+    // The same hermeticity `tests/cli_doc.rs::run_cmd` documents: no embedder from the
+    // machine's shell or its global `~/.config/codescout/.env`, and an unreachable Qdrant, so
+    // the child behaves the same on every machine.
+    for name in codescout::config::embedding_env::all_names() {
+        cmd.env_remove(name);
+    }
+    cmd.env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
+    let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
         "`codescout doc {}` failed: {}\nstderr:\n{}",

@@ -175,7 +175,8 @@ async fn run_create(args: CreateArgs) -> Result<()> {
     crate::cli::format::print(&v, &output)?;
     Ok(())
 }
-/// The write itself, after the lock. A seam so a test can run it against an
+
+/// The write itself, after the lock: stamps `doc.event_create`, then calls the tool. A seam so a test can run it against an
 /// in-memory catalog (`run_create` opens an on-disk one).
 async fn event_create_call(
     ctx: &crate::librarian::tools::ToolContext,
@@ -184,6 +185,7 @@ async fn event_create_call(
     crate::cli::doc::stamp_audit_verb(ctx, "event_create");
     crate::librarian::tools::event_create::call(ctx, tool_args).await
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

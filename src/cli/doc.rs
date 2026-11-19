@@ -521,7 +521,7 @@ pub(crate) async fn run_create(args: CreateArgs) -> Result<()> {
     Ok(())
 }
 
-/// The write itself, after the lock: `create::call` and nothing else. A seam so a
+/// The write itself, after the lock: stamps `doc.create`, then calls `create::call`. A seam so a
 /// test can run it against an in-memory catalog (`run_create` opens an on-disk one).
 async fn create_call(
     ctx: &crate::librarian::tools::ToolContext,
@@ -830,6 +830,22 @@ mod tests {
         )
         .await;
         assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.link"));
+    }
+
+    // The stamped verbs are spelled as literals here and in the `*_call` seams. Nothing
+    // else ties them to `Artifact::call`'s action names, so a rename there (`move` → `mv`)
+    // would leave every test above green while the CLI and the MCP tool drifted apart.
+    // This asserts each action the CLI stamps is one `doc` still advertises, read from
+    // the schema enum `Artifact::call` dispatches on.
+    #[test]
+    fn every_action_the_cli_stamps_is_a_doc_action() {
+        let advertised = crate::librarian::tools::artifact::advertised_actions();
+        for action in ["create", "update", "move", "link", "event_create"] {
+            assert!(
+                advertised.iter().any(|a| a == action),
+                "the CLI stamps `doc.{action}` but `doc` advertises no `{action}` action: {advertised:?}"
+            );
+        }
     }
 
     fn args_with_tag(tags: &[&str]) -> FindArgs {
