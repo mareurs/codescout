@@ -40,7 +40,7 @@ further down, holds its blind spots. Read it before you quote a number.
 | Is the semantic index complete? | `index(action="verify")` |
 | Which running servers execute a deleted binary? | `scripts/stale-servers.sh` |
 | What did a past session cost or do? | the `claude-traces` and `analyze-usage` skills |
-| What did agents do with native Read, Grep, Glob, Write, Edit and Bash instead of codescout's tools: where, as main agent or subagent, and was it blocked? | `scripts/probe-native-tool-usage.py`. `usage.db` cannot answer it: it records MCP calls only, and since the door records usage the table also holds `call:doc` rows, written by `codescout call`: a rate "over all tools" includes them unless it filters |
+| What did agents do with native Read, Grep, Glob, Write, Edit and Bash instead of codescout's tools: where, as main agent or subagent, and was it blocked? | `scripts/probe-native-tool-usage.py`. `usage.db` cannot answer it: it records codescout's own calls only, MCP calls plus the `call:doc` rows that `codescout call` writes, and no native tool |
 | Is retrieval quality holding? | `scripts/run-tc-benchmark.py` |
 | Can a background-job result wake Codex or Copilot after idle? | [Dated live-host and synthetic-provider measurements](research/2026-10-29-background-wake-codex-copilot.md), with historical source snapshots and their limits |
 
@@ -264,7 +264,7 @@ Read-only by default. These are the probes you already have without leaving the 
 
 | Skill | Measures | Note |
 |---|---|---|
-| `analyze-usage` | Nine canonical SQL queries over `usage.db`: tool popularity, error breakdown, overflow, latency buckets, slow commands, per-session summary, LSP starts and failures | **No error-taxonomy query keyed on `err_family`** — a gap worth knowing when you are asked to "measure frictions"; use `friction-probe.py` for that axis |
+| `analyze-usage` | Nine canonical SQL queries over `usage.db`: tool popularity, error breakdown, overflow, latency buckets, slow commands, per-session summary, LSP starts and failures | **No error-taxonomy query keyed on `err_family`** — a gap worth knowing when you are asked to "measure frictions"; use `friction-probe.py` for that axis. **Query A (total calls, error %, distinct sessions) is a rate over ALL rows, and since the door records usage the table also holds `call:doc` rows, written by `codescout call`, so it includes them unless you add `WHERE tool_name NOT LIKE 'call:%'`.** The by-tool and by-session queries show `call:doc` and the `door-<pid>` sessions as rows of their own |
 | `claude-traces` | Session cost, message timeline, tool sequences (`cc.py`, JSONL) and token/profile/per-call detail (`lf.py`, Langfuse) | `cc.py` **honours `CLAUDE_CONFIG_DIR`** (`:23`) — the earlier caveat here, that it read only `~/.claude`, described a defect that has since been fixed and was still being cited as live on 2026-09-22. Residual limit: **one config dir per invocation**, so on a multi-profile machine enumerate the profiles and invoke per profile; a single run silently covers one of them. Two byte-identical copies exist (codescout and `llm-proxy`); which is canonical is unresolved |
 
 ## Cross-repo

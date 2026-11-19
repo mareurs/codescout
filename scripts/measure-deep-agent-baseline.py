@@ -30,7 +30,11 @@ def rate(n, d):
 
 
 def where_window(start, end, max_id):
-    return ("called_at >= ? AND called_at < ? AND id <= ?", (start, end, max_id))
+    # `codescout call` rows (`call:<tool>`, the door) are not MCP calls: each has a process
+    # session of its own, so counted in they move every rate, the latency percentiles, the
+    # session counts and the sequence proxy. All three queries and both proxies read this filter.
+    return ("called_at >= ? AND called_at < ? AND id <= ? AND tool_name NOT LIKE 'call:%'",
+            (start, end, max_id))
 
 
 def summarize(rows):
@@ -203,9 +207,9 @@ def main():
             "max_tool_calls_id_in_snapshot": max_id,
             "max_id_source": "argument" if args.max_id is not None else "max(id) observed in transaction",
             "observed_max_tool_calls_id": observed_max_id,
-            "row_filter": "called_at >= start AND called_at < end AND id <= snapshot max id",
+            "row_filter": "called_at >= start AND called_at < end AND id <= snapshot max id AND tool_name NOT LIKE 'call:%'",
             "raw_sensitive_content_persisted": False,
-            "scope": "all tool_calls rows in this one usage.db matching the UTC window and id cutoff; not all machine usage and not a single project root",
+            "scope": "all MCP tool_calls rows (not the `call:<tool>` rows of `codescout call`) in this one usage.db matching the UTC window and id cutoff; not all machine usage and not a single project root",
         },
         "schema_columns": columns,
         "window": summary,
