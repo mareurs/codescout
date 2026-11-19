@@ -30,7 +30,11 @@ The test fails in one test environment (one shared `cargo test` process with a c
 Linux, Rust test profile, slot-leased `CARGO_TARGET_DIR`, 2026-11-19.
 
 ## Root cause
-Unknown, not investigated. The test installs a process-wide signal handler and reads a process-wide `PENDING` value (`forward`, `Forwarding::install`). What in the `boxes::` tests changes the outcome has not been found.
+Unknown. Narrowed on 2026-11-19, in `experiments` at `1affb263d`:
+- The ambient `TMPDIR` is not the cause: the failure also occurs with an empty `TMPDIR=/dev/shm/...` (the same bug family as `171ecb0b8c6ffdf8` does not explain this test).
+- Not a logic error in the test alone: with `--test-threads=1` all 172 tests of `boxes:: cli::py` pass, including this one.
+- Not one `boxes::` group alone: this test run together with `boxes::commit`, `boxes::run_verb`, `boxes::open`, `boxes::names`, `boxes::check` or `boxes::mod` passes (one run each, default threads).
+- It fails only in the full combination `boxes:: cli::py` with default threads (4 runs of 4), and passes with `cli::py` alone (82 tests). The test uses process-wide state (`PENDING`, `Forwarding::install`) and a 1 s `sleep` child, so timing or load under parallel tests is a candidate; this is not tested.
 
 ## Evidence
 - Runs on 2026-11-19: three runs with the combined filter failed in the same way; the single-test run and the `cli::py` run passed.
@@ -49,7 +53,7 @@ N/A: not fixed.
 Run the test alone, or run the suite through `./scripts/gate.sh` (nextest).
 
 ## Resume
-Find which `boxes::` test changes the outcome, by running the combined filter with `--test-threads=1` and with single `boxes::` modules. State the mechanism before fixing.
+Test the timing candidate: run `-- boxes:: cli::py` with `--test-threads=2`, `4` and `8`, and the signal test in a loop under artificial CPU load. State the mechanism (which other test and which shared state) before changing the test. Workaround for now: run the test alone, or run the suite through `./scripts/gate.sh` (nextest, one process per test).
 
 ## References
 - `src/cli/py/signals.rs:354-386`
