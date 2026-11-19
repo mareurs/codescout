@@ -4,7 +4,7 @@ and on the old catalog.
 
 Usage:
   probe-cli-derived-timing.py --binary PATH --key KEY [--source REPO] [--workdir DIR]
-                              [-n N] [--cold-n N] [--edit-file REL] [--json]
+                              [-n N] [--cold-n N] [--edit-file REL] [--keep] [--json]
 
 It clones `--source` (default: the repository this script is in) twice into `--workdir`
 (default `/dev/shm/cli-derived-timing`; a tmpfs, so the disk is out of the figures):
@@ -22,7 +22,12 @@ WHAT EACH ROW LITERALLY COUNTS (seconds from `subprocess.run` start to its retur
   old catalog    `plain`, with five documents made by `codescout doc create`.
   box sequence   three `codescout call doc` processes in a row: create, then find, then update
                  by key (by id on the old catalog). The find refreshes after the create's file;
-                 the update runs on a refreshed index. The total is the sum of the three.
+                         the update runs on a refreshed index. The total is the sum of the three.
+  concurrent cold  2 and then 5 `doc find` processes started together on `tip` with no
+                 `derived.db`: the wall time until the last one ended, and how many of the
+                 processes exited non-zero (every cold process builds the whole index itself,
+                 then waits for the write lock; one that waits longer than the 5 s busy timeout
+                 exits 1 with `database is locked`).
 
 BLIND SPOTS. Each is a reason a figure here is a floor, not a forecast:
   * Warm cache: the clones were just written and the index files just read. A cold page cache
@@ -38,7 +43,9 @@ BLIND SPOTS. Each is a reason a figure here is a floor, not a forecast:
   * Qdrant is pointed at a closed port and no embedder is configured, so a call that waits for
     either is not shown.
 
-The script EDITS the clones, never the source. It exits 1 when any process fails.
+The script EDITS the clones, never the source, and removes both clones when it ends unless
+`--keep` is given. It exits 1 when a timed process fails (the concurrent rows count failures
+instead).
 """
 import argparse
 import json
@@ -156,6 +163,41 @@ class Probe:
             self.row(f"old: {label}   after one edit", xs)
         self.restore("plain")
 
+    def concurrent_cold(self, n):
+        """`n` processes start together on `tip` with no `derived.db`. Each builds the index on its
+        own and then asks for the write lock; a process that waits for it longer than the 5 s
+        busy timeout exits 1 with `database is locked`. Reports the wall time until the last
+        process ended and how many of the processes failed."""
+        walls, failed, total = [], 0, 0
+        for _ in range(self.a.cold_n):
+            self.drop_index("tip")
+            t0 = time.perf_counter()
+            procs = [
+                subprocess.Popen(
+                    [self.a.binary, "doc", "find", "--limit", "5", "--json"],
+                    cwd=f"{self.work}/tip",
+                    env=env_for(self.work, f"conc{i}"),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                for i in range(n)
+            ]
+            for p in procs:
+                p.wait()
+            walls.append(time.perf_counter() - t0)
+            failed += sum(1 for p in procs if p.returncode != 0)
+            total += n
+        self.row(f"derived: {n} concurrent cold `doc find` (wall of the last)", walls)
+        print(f"    processes that failed: {failed} of {total}")
+        self.rows[-1]["failed"] = failed
+        self.rows[-1]["processes"] = total
+
+    def cleanup(self):
+        if not self.a.keep:
+            shutil.rmtree(self.work, ignore_errors=True)
+
+
     def box(self):
         n = self.a.n
 
@@ -188,14 +230,18 @@ def main():
     ap.add_argument("--cold-n", type=int, default=5, help="runs per cold row (default 5)")
     ap.add_argument("--edit-file", default="docs/ROADMAP.md", help="a tracked file of the source to append a line to")
     ap.add_argument("--json", action="store_true", help="print the rows as JSON at the end")
+    ap.add_argument("--keep", action="store_true", help="keep the two clones (each holds a 180 MB index in RAM on a tmpfs)")
     a = ap.parse_args()
     p = Probe(a)
     p.prepare()
     p.derived()
     p.old()
     p.box()
+    for n in (2, 5):
+        p.concurrent_cold(n)
     if a.json:
         print(json.dumps(p.rows, indent=1))
+    p.cleanup()
 
 
 main()
