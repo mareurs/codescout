@@ -231,7 +231,7 @@ mod unix {
     /// The dispositions [`Forwarding::install`] replaced, put back on drop.
     pub(super) struct Forwarding {
         previous: Vec<(libc::c_int, libc::sigaction)>,
-        /// Declared last, so it drops after [`Drop::drop`] has put the dispositions back.
+        /// Fields drop after [`Drop::drop`], so the lock is held until the dispositions are back.
         #[cfg(test)]
         _serial: std::sync::MutexGuard<'static, ()>,
     }
