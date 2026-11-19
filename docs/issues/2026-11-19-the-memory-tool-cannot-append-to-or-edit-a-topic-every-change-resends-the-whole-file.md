@@ -10,7 +10,7 @@ tags:
 closed: 2026-11-19
 opened: 2026-11-19
 severity: high
-unverified: 'Not established: whether the section actions behave the same on the private store and on every nested topic layout (the tests cover the private store and a workspace member, not a deep nesting); how many tokens one rewrite costs (only bytes and changed lines were measured); the full gate (`./scripts/gate.sh`) has not run on the branch; the fix is not integrated, so the SHAs in `## Fix provenance` are the branch''s and may change on integration (the patch-ids stay); no live run on a rebuilt binary after `/mcp`, the tests drive `Memory.call`.'
+unverified: 'Not established: whether the section actions behave the same on the private store and on every nested topic layout (the tests cover the private store and a workspace member, not a deep nesting); how many tokens one rewrite costs (only bytes and changed lines were measured); the fix is not integrated, so the SHAs in `## Fix provenance` are the branch''s and may change on integration (the patch-ids stay); no live run on a rebuilt binary after `/mcp`, the tests drive `Memory.call`. CLEARED 2026-11-19: the full gate (`./scripts/gate.sh`) ran green on an integration of the branch @ 502a45131 with `experiments` @ 0aaea880e (exits FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0; Python light 1976 passed). The gate does not cover the heavy Python suites, server-stack and the local ONNX path (CI jobs python-heavy, test-server-stack, local-embed).'
 ---
 
 # BUG: the `memory` tool cannot append to or edit a topic: every change resends the whole file, and the cheaper route is shown only in a refusal
@@ -91,7 +91,7 @@ Two defects found on the way are filed as their own bugs: `memory(delete)` on a 
 - `src/server.rs`: `the_server_hands_the_registered_doc_tool_to_the_memory_box_route`.
 - Changed because the schema or the text changed: `tests/doc_tool_refs.rs`, `src/tools/run_command/tests.rs` (the `ONBOARDING_VERSION` pin), the two prompt-surface fixtures.
 
-The red run for the tool step (`scripts/with-slot.sh cargo nextest run --workspace --no-default-features --lib -E 'test(/tools::memory::tests::intent::/) | test(the_server_hands_the_registered_doc_tool_to_the_memory_box_route)'`): 16 run, 2 passed, 14 failed with `unknown action 'add'` and its kin. Green on the branch: the full lean suite after the tool step (`42e7713a8`), 11816 run and 11816 passed (`TMPDIR=/var/tmp/<clean dir>`); the memory, budget and `doc_tool_refs` tests after the fix of `9669e7080`, 181 run and 181 passed; the prompt-surface, memory, onboarding, `doc_tool_refs` and budget tests after the prompt-surface commit `afcb4099f`, 675 and 33 run, all passed. The full gate has not run on the branch.
+The red run for the tool step (`scripts/with-slot.sh cargo nextest run --workspace --no-default-features --lib -E 'test(/tools::memory::tests::intent::/) | test(the_server_hands_the_registered_doc_tool_to_the_memory_box_route)'`): 16 run, 2 passed, 14 failed with `unknown action 'add'` and its kin. Green on the branch: the full lean suite after the tool step (`42e7713a8`), 11816 run and 11816 passed (`TMPDIR=/var/tmp/<clean dir>`); the memory, budget and `doc_tool_refs` tests after the fix of `9669e7080`, 181 run and 181 passed; the prompt-surface, memory, onboarding, `doc_tool_refs` and budget tests after the prompt-surface commit `afcb4099f`, 675 and 33 run, all passed. The full gate ran green on 2026-11-19 on an integration of the branch @ 502a45131 with `experiments` @ 0aaea880e (FMT, both clippy lanes, lean and default nextest all exit 0; Python light 1976 passed, 7 skipped). It does not cover the heavy Python suites, server-stack and the local ONNX path (CI).
 
 ## Fix provenance
 
@@ -136,7 +136,7 @@ None needed after the fix: `memory(action="add" | "edit" | "drop", topic=..., su
 
 > **CLOSED 2026-11-19 on the branch `feat/memory-intent-core-20261119`; not integrated yet.** Step 1 of `CAP-14` is done. Read `docs/trackers/capability-proposals.md` `CAP-14` and the spec for what follows: step 2 adds the CLI verbs (and the box commit) once the door records usage, and the eight live `-state` topics move to a stream box at migration.
 
-Open on this bug: the full gate on the branch and the integration, after which the SHAs here need no change if the patch-ids are used. Nothing else is owed.
+Open on this bug: the integration (the full gate already ran green on an integration, 2026-11-19), after which the SHAs here need no change if the patch-ids are used. Nothing else is owed.
 
 ## References
 
