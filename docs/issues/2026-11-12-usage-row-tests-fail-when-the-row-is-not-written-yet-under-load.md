@@ -1,15 +1,13 @@
 ---
 id: '6767d5eaafa320c7'
 kind: bug
-status: taken
+status: open
 title: 'BUG: tests that read a usage.db row after a refused call fail when the row is not there yet, 5 tests in 2 files'
 owners:
 - marius
 tags:
 - cluster/repro-env-diverges-from-gate-env
 - testing
-claimed_at: 2026-11-19
-claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-11-12
 related:
 - '20927ccfe293c34e'

@@ -984,6 +984,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "APFS refuses a non-UTF-8 file name (EILSEQ)"
+    )]
     fn a_non_utf8_path_is_skipped_and_counted_not_fatal() {
         use std::os::unix::ffi::OsStrExt;
         let r = Repo::new();

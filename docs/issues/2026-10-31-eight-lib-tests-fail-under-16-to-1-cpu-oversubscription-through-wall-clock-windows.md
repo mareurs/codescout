@@ -1,12 +1,10 @@
 ---
 id: '20927ccfe293c34e'
 kind: bug
-status: taken
+status: open
 title: 'BUG: eight lib tests fail when the suite runs on cores oversubscribed 16 to 1, each through a wall-clock window or a subprocess deadline'
 tags:
 - cluster/repro-env-diverges-from-gate-env
-claimed_at: 2026-11-19
-claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-10-31
 owner: marius
 severity: low
