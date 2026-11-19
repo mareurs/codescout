@@ -1,15 +1,16 @@
 ---
 id: a90527442fa36089
 kind: bug
-status: taken
+status: fixed
 title: CLI `doc` verbs skip the audit-verb stamp that the MCP `doc` tool sets
 tags:
 - cluster/declared-not-wired
 claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
+closed: 2026-11-19
 opened: 2026-11-17
 owner: marius
 severity: low
-unverified: move and link were not run; the same bypass is inferred from the grep. create and update were run on 2026-11-19 (see Resume).
+unverified: 'Not addressed by this fix and not checked: the CLI verbs still skip `name_the_target` and, probably, `resolve_doc_refs` (a `[[key]]` in place of an id). Both were read in Artifact::call, not run on the CLI.'
 ---
 
 # BUG: CLI `doc` verbs skip the audit-verb stamp that the MCP `doc` tool sets
@@ -52,14 +53,28 @@ N/A. Found while writing a design, not while debugging.
 
 ## Fix
 
-Not started. Two candidates:
+Candidate 1, as built: each CLI write verb (`create`, `update`, `move`, `link`, and `event create`, which had the same gap) goes through a `*_call` seam in `src/cli/doc.rs` and `src/cli/doc_event.rs`. The seam calls `stamp_audit_verb(ctx, "<action>")` (`doc.<action>`, the string `Artifact::call` stamps) after the write lock and before the tool function. `doc augment` already stamped (`src/cli/doc_augment.rs:128`) and is unchanged.
 
-1. Each CLI verb calls `set_audit_verb` as `doc_augment.rs` does.
-2. The CLI verbs dispatch through `Artifact::call`. The design `docs/superpowers/specs/2026-11-17-python-script-runner-design.md` adds a generic door (`codescout call doc`) that does this for scripts; the verbs could use the same path.
+Not part of this fix: the same unstamped write in `codescout audit-doc-refs` and `codescout doctor --fix` (bug `dc9264faa2ac6fc7`), and the CLI skipping `name_the_target` and key resolution (see `unverified`).
+
+## Fix provenance
+
+- **SHA:** `1cd40e1ce` (`experiments`)
+- **patch-id:** `e1b9beed7b73`
+- **SHA:** `8555991d3` (`experiments`)
+- **patch-id:** `1d78518d791d`
+- **SHA:** `e3f007079` (`experiments`)
+- **patch-id:** `1d72e317726e`
+
+The merge `c4743208b` carried them into `experiments`; it is not cited (a merge has no usable patch-id).
 
 ## Tests added
 
-None. The bug is open.
+- `src/cli/doc.rs` `tests`: `create_stamps_the_same_audit_verb_as_the_mcp_path`, `update_…`, `move_…`, `link_…` and `every_action_the_cli_stamps_is_a_doc_action` (ties the five action names to the MCP `action` enum).
+- `src/cli/doc_event.rs` `tests`: `event_create_stamps_the_same_audit_verb_as_the_mcp_path`.
+- `tests/cli_doc_audit_verb.rs`: `every_cli_doc_write_verb_leaves_its_doc_action_in_the_audit_trail` runs the real binary and reads `catalog_audit` (this also covers `move` and `link`, which were not reproduced before).
+
+Each unit test asserts the verb is NULL before the call, then the exact `doc.<action>`. Red before the stamp: all five failed with `left: None`. Mutation probes: 14, all KILLED (stamp deleted per verb, verb spelled wrong, prefix dropped, `run_*` bypassing its seam, stamp placed after the write).
 
 ## Workarounds
 
@@ -67,11 +82,7 @@ None needed for correctness. A reader of the audit log can tell a CLI write by i
 
 ## Resume
 
-Run the reproduction first. If the verb is not NULL, close this as not a bug and say what set it.
-
-2026-11-18, observed: the generic door (`codescout call doc`, used by `codescout py`) goes through `Artifact::call` and stamps the verb. Two `doc.create` calls from a `codescout py` script left two `catalog_audit` rows with `verb = doc.create` (isolated catalog, release build of `feat/script-runner-20261117`). The door is not affected. The `codescout doc <verb>` commands are still unchecked; the reproduction above has not been run.
-
-2026-11-19, observed: the reproduction was run for `create` and `update`, in a scratch project with its own catalog (`LIBRARIAN_DB`), on the release binary built 2026-11-18 20:17. `codescout doc create --kind note --title t --rel-path docs/t.md --body x` and `codescout doc update <id> --status done` left `catalog_audit` rows with `verb` NULL (`artifact insert`, `artifact update`, `artifact update`; the table does not say which command wrote which of the first three). The same update through the door (`codescout call doc '{"action":"update",...}'`) left `doc.update`. So the bug is real for `create` and `update`: a CLI write carries no verb. `move` and `link` were not run. The fix is not started; candidate 1 has a precedent in `src/cli/doc_augment.rs:128`.
+N/A. Fixed. Open follow-ups are separate bugs: `dc9264faa2ac6fc7` (`audit-doc-refs`, `doctor --fix`).
 
 ## References
 
