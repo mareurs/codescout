@@ -75,8 +75,9 @@ fn classify_door_error(e: &anyhow::Error) -> (&'static str, String) {
 ///   `synchronous = OFF`;
 /// - `usage.db-wal` and `usage.db-shm` stay on disk after a call, and a tool that copies only
 ///   `usage.db` misses the newest rows;
-/// - the door never checkpoints, so in a workload with no server the log grows until a server
-///   opens the database;
+/// - the door never checkpoints at close or when the log grows, and runs one synced, truncating
+///   checkpoint after its INSERT when the log passes 4 MiB, so the log stays bounded when only
+///   doors run (no server);
 /// - a call that finds the write lock held for more than 250 ms returns an `Err` and drops its
 ///   row (the caller's answer does not change);
 /// - a database whose schema is older than the INSERT (never opened by a current server) takes no
@@ -141,6 +142,12 @@ pub fn record_call(
         None,
         db::MeasurementLinkage::default(),
     )?;
+    // Best effort: the row is written, so nothing here fails the call.
+    db::door_checkpoint_if_wal_large(
+        &conn,
+        &db_root.join(".codescout").join("usage.db-wal"),
+        db::DOOR_WAL_CHECKPOINT_BYTES,
+    );
     Ok(true)
 }
 
@@ -547,5 +554,72 @@ mod tests {
 
         assert!(call(dir.path(), None, Ok(json!({}))));
         assert_eq!(count_rows(dir.path()), 2, "the old row and the door's row");
+    }
+
+    fn wal_len(root: &Path) -> u64 {
+        std::fs::metadata(root.join(".codescout").join("usage.db-wal"))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    /// With no other connection, door calls in a row keep the log bounded. Without the checkpoint
+    /// every call leaves its frames in the log (about 18 KB per row, so about 27 MB after 1500
+    /// calls); with it the log never passes the limit by more than one call's frames.
+    #[test]
+    fn the_wal_stays_bounded_over_many_door_rows() {
+        let dir = fixture();
+        let bound = db::DOOR_WAL_CHECKPOINT_BYTES + 128 * 1024;
+        let mut largest = 0;
+        for i in 0..1500 {
+            assert!(call(dir.path(), None, Ok(json!({}))));
+            let len = wal_len(dir.path());
+            largest = largest.max(len);
+            assert!(
+                len <= bound,
+                "call {i}: the log is {len} bytes, bound {bound}"
+            );
+        }
+        assert!(
+            largest > db::DOOR_WAL_CHECKPOINT_BYTES / 2,
+            "the log never grew ({largest} bytes): the test proves nothing"
+        );
+        assert_eq!(count_rows(dir.path()), 1500, "a row was lost");
+    }
+
+    /// A checkpoint that cannot finish (a reader holds a snapshot from before the first door row)
+    /// does not fail the call: the row is written, the answer is `Ok(true)`, and the call returns
+    /// within the busy timeout plus a margin.
+    #[test]
+    fn a_checkpoint_that_cannot_finish_does_not_fail_the_call() {
+        let dir = fixture();
+        let reader = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT COUNT(*) FROM tool_calls;")
+            .unwrap();
+        let mut calls = 0;
+        while wal_len(dir.path()) <= db::DOOR_WAL_CHECKPOINT_BYTES {
+            assert!(call(dir.path(), None, Ok(json!({}))));
+            calls += 1;
+            assert!(calls < 2000, "the log never passed the limit");
+        }
+        let started = std::time::Instant::now();
+        let wrote = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-18 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        let elapsed = started.elapsed();
+        reader.execute_batch("ROLLBACK;").unwrap();
+        drop(reader);
+        assert!(matches!(wrote, Ok(true)), "{wrote:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "{elapsed:?}"
+        );
+        assert_eq!(count_rows(dir.path()), calls + 1);
     }
 }
