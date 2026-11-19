@@ -446,7 +446,16 @@ impl CodeScoutServer {
                 // The write-side twin: a direct frontmatter edit moves catalog-indexed
                 // columns, and nothing else brings the row back into step. BL-48.
                 crate::librarian::install_catalog_frontmatter_sync(&lib_ctx);
-                tools.extend(crate::librarian::adapters_for(lib_ctx));
+                let adapters = crate::librarian::adapters_for(lib_ctx);
+                // The box route of `memory` calls `doc` in-process, so it gets the registered
+                // tool itself. Without the runtime the slot stays empty and box actions refuse.
+                match adapters.iter().find(|t| t.name() == "doc") {
+                    Some(doc) => agent.set_box_doc(Arc::clone(doc)),
+                    None => tracing::warn!(
+                        "the librarian adapters hold no `doc` tool; memory box actions will refuse"
+                    ),
+                }
+                tools.extend(adapters);
             }
         }
         let output_buffer = Arc::new(server_output_buffer());
@@ -6706,6 +6715,27 @@ mod tests {
             "  budget {}, headroom {}",
             TOOL_SURFACE_CHAR_BUDGET,
             TOOL_SURFACE_CHAR_BUDGET.saturating_sub(total)
+        );
+    }
+    /// The box route of `memory` calls the registered `doc` tool in-process, through the slot on
+    /// `Agent` the server fills after it registers the librarian adapters. The slot must hold that
+    /// same tool, not a second instance over another context.
+    #[tokio::test]
+    async fn the_server_hands_the_registered_doc_tool_to_the_memory_box_route() {
+        let (_dir, server) = make_server().await;
+        let registered = server
+            .tools
+            .iter()
+            .find(|t| t.name() == "doc")
+            .expect("make_server starts the librarian runtime");
+        let slot = server
+            .agent
+            .box_doc()
+            .expect("the server filled the box_doc slot");
+        assert_eq!(
+            Arc::as_ptr(registered) as *const (),
+            Arc::as_ptr(&slot) as *const (),
+            "the slot holds the registered `doc` tool"
         );
     }
 

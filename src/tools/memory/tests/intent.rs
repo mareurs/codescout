@@ -1,0 +1,702 @@
+//! The intent actions of the `memory` tool: `add`, `edit`, `drop` on a topic section, `add`,
+//! `edit`, `now`, `close` on a box entry, `read` with `query`, `list` with `box`, and `reviewed`.
+//! The section functions and the box route have their own tests (`src/memory/intent/`); these pin
+//! what the tool adds on top: the dispatch, the write lock, the `topic`/`box` rule, the worktree
+//! refusal, the re-embed warning, and the absent librarian runtime.
+
+use super::*;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+use crate::memory::semantic_store::SemanticMemoryStore;
+use crate::retrieval::embedder::DenseEmbedder;
+
+/// The actions the schema advertises, in its order.
+fn advertised() -> Vec<String> {
+    Memory.input_schema()["properties"]["action"]["enum"]
+        .as_array()
+        .expect("the schema carries an action enum")
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
+}
+
+fn memories(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    dir.path().join(".codescout").join("memories")
+}
+
+/// The `RecoverableError` an expected refusal must be; a plain error would reach the client as
+/// `isError: true` and abort sibling calls.
+fn refusal(err: &anyhow::Error) -> &RecoverableError {
+    err.downcast_ref::<RecoverableError>()
+        .unwrap_or_else(|| panic!("expected a RecoverableError, got a plain error: {err:#}"))
+}
+
+#[test]
+fn the_schema_advertises_the_ten_intent_actions_in_order() {
+    assert_eq!(
+        advertised(),
+        ["read", "list", "add", "edit", "now", "close", "drop", "write", "delete", "reviewed"]
+    );
+    let schema = Memory.input_schema();
+    let mut props: Vec<&str> = schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    props.sort_unstable();
+    let mut want = vec![
+        "action",
+        "topic",
+        "box",
+        "subject",
+        "kind",
+        "content",
+        "old_string",
+        "new_string",
+        "status",
+        "fields",
+        "query",
+        "limit",
+        "sections",
+        "force",
+        "private",
+        "include_private",
+        "project_id",
+    ];
+    want.sort_unstable();
+    assert_eq!(props, want, "title, bucket and id leave the schema");
+}
+
+#[test]
+fn every_advertised_mutating_action_is_a_write_and_reads_are_not() {
+    let actions = advertised();
+    assert_eq!(actions.len(), 10, "{actions:?}");
+    for action in &actions {
+        let reads = matches!(action.as_str(), "read" | "list");
+        assert_eq!(
+            Memory.is_write(&json!({ "action": action })),
+            !reads,
+            "`{action}`: only read and list bypass the write lock"
+        );
+        // The same action on a box route keeps its answer: the lock follows the verb.
+        assert_eq!(
+            Memory.is_write(&json!({ "action": action, "box": "b", "query": "q" })),
+            !reads,
+            "`{action}` with a box"
+        );
+    }
+    assert!(!Memory.is_write(&json!({ "action": "recall" })));
+    assert!(
+        !Memory.is_write(&json!({})),
+        "a missing action is not a write"
+    );
+}
+
+#[tokio::test]
+async fn the_unadvertised_actions_stay_writes_and_stay_dispatched() {
+    let actions = advertised();
+    for action in ["remember", "recall", "forget", "refresh_anchors"] {
+        assert!(
+            !actions.iter().any(|a| a == action),
+            "`{action}` is not advertised"
+        );
+    }
+    for action in ["remember", "forget", "refresh_anchors"] {
+        assert!(
+            Memory.is_write(&json!({ "action": action })),
+            "`{action}` still takes the write lock"
+        );
+    }
+
+    let (dir, ctx) = test_ctx_with_project().await;
+    let remembered = Memory
+        .call(
+            json!({ "action": "remember", "content": "a fact", "title": "t", "bucket": "code" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(remembered, json!("ok"));
+    let recalled = Memory
+        .call(json!({ "action": "recall", "query": "a fact" }), &ctx)
+        .await
+        .unwrap();
+    let id = recalled["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("recall found the remembered fact: {recalled}"))
+        .to_string();
+    assert_eq!(recalled["results"][0]["bucket"], json!("code"));
+    let forgotten = Memory
+        .call(json!({ "action": "forget", "id": id }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(forgotten, json!("ok"));
+    let after = Memory
+        .call(json!({ "action": "recall", "query": "a fact" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(after["count"], json!(0), "forget removed it: {after}");
+
+    seed(&memories(&dir), "kept", "# Kept\n");
+    let refreshed = Memory
+        .call(
+            json!({ "action": "refresh_anchors", "topic": "kept" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(refreshed, json!("ok"));
+}
+
+#[tokio::test]
+async fn reviewed_clears_staleness_as_refresh_anchors_does() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let memories_dir = memories(&dir);
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "v1").unwrap();
+    Memory
+        .call(
+            json!({ "action": "write", "topic": "t", "content": "References `src/a.rs`." }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "v2").unwrap();
+    let sidecar = memories_dir.join("t.anchors.toml");
+    let af = crate::memory::anchors::read_anchor_file(&sidecar).unwrap();
+    assert!(
+        !crate::memory::anchors::check_path_staleness(dir.path(), &af)
+            .unwrap()
+            .is_fresh()
+    );
+
+    let result = Memory
+        .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result, json!("ok"));
+    let af = crate::memory::anchors::read_anchor_file(&sidecar).unwrap();
+    assert!(
+        crate::memory::anchors::check_path_staleness(dir.path(), &af)
+            .unwrap()
+            .is_fresh()
+    );
+    assert_eq!(
+        std::fs::read_to_string(memories_dir.join("t.md")).unwrap(),
+        "References `src/a.rs`.",
+        "reviewed leaves the text as it is"
+    );
+}
+
+#[tokio::test]
+async fn add_with_neither_topic_nor_box_names_both() {
+    let (_dir, ctx) = test_ctx_with_project().await;
+    for action in ["add", "edit", "now", "close", "drop"] {
+        let err = Memory
+            .call(
+                json!({ "action": action, "subject": "S", "content": "c" }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        let r = refusal(&err);
+        assert!(
+            r.message.contains("`topic`") && r.message.contains("`box`"),
+            "`{action}`: {r}"
+        );
+        assert!(r.hint().is_some(), "`{action}` carries a hint: {r}");
+    }
+}
+
+#[tokio::test]
+async fn add_with_both_topic_and_box_is_refused() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    seed(&memories(&dir), "notes", "# Notes\n");
+    let err = Memory
+        .call(
+            json!({
+                "action": "add", "topic": "notes", "box": "residuals",
+                "subject": "S", "content": "c", "kind": "finding"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+    let r = refusal(&err);
+    assert!(
+        r.message.contains("`topic`") && r.message.contains("`box`"),
+        "{r}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(memories(&dir).join("notes.md")).unwrap(),
+        "# Notes\n",
+        "a refused call writes nothing"
+    );
+}
+
+#[tokio::test]
+async fn drop_on_a_box_and_now_on_a_topic_are_refused_by_name() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    seed(&memories(&dir), "notes", "# Notes\n\n## S\n\nx\n");
+    let err = Memory
+        .call(
+            json!({ "action": "drop", "box": "residuals", "subject": "S" }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+    let r = refusal(&err);
+    assert!(r.message.contains("topic"), "{r}");
+    for action in ["now", "close"] {
+        let err = Memory
+            .call(
+                json!({ "action": action, "topic": "notes", "subject": "S", "content": "c", "status": "done" }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        let r = refusal(&err);
+        assert!(r.message.contains("box"), "`{action}`: {r}");
+        assert!(r.hint().is_some(), "`{action}`: {r}");
+    }
+}
+
+/// A linked worktree sees the main checkout's topics, but a section verb never writes there and
+/// never makes a shadow copy here: it refuses, naming the main checkout.
+#[tokio::test]
+async fn add_to_a_topic_held_only_by_main_refuses_and_names_main() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let main = tempdir().unwrap();
+    let main_memories = main.path().join(".codescout").join("memories");
+    let wt_memories = memories(&dir);
+    seed(&main_memories, "only-in-main", "# M\n\n## S\n\nx\n");
+    make_linked_worktree_of(dir.path(), main.path());
+
+    for (action, extra) in [
+        ("add", json!({ "content": "more" })),
+        ("edit", json!({ "old_string": "x", "new_string": "y" })),
+        ("drop", json!({})),
+    ] {
+        let mut input = json!({ "action": action, "topic": "only-in-main", "subject": "S" });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        let err = Memory.call(input, &ctx).await.unwrap_err();
+        let r = refusal(&err);
+        assert!(
+            r.message.contains(&main_memories.display().to_string()),
+            "`{action}` names the main checkout: {r}"
+        );
+        assert!(r.hint().is_some(), "`{action}`: {r}");
+        assert!(
+            !wt_memories.join("only-in-main.md").exists(),
+            "`{action}` made no shadow copy in the worktree"
+        );
+        assert_eq!(
+            std::fs::read_to_string(main_memories.join("only-in-main.md")).unwrap(),
+            "# M\n\n## S\n\nx\n",
+            "`{action}` left the main checkout untouched"
+        );
+    }
+}
+
+#[tokio::test]
+async fn box_actions_without_a_doc_tool_say_the_librarian_runtime_is_absent() {
+    let (_dir, ctx) = test_ctx_with_project().await;
+    assert!(
+        ctx.agent.box_doc().is_none(),
+        "precondition: the slot is empty"
+    );
+    for input in [
+        json!({ "action": "add", "box": "b", "kind": "finding", "subject": "S", "content": "c" }),
+        json!({ "action": "edit", "box": "b", "subject": "S", "old_string": "a", "new_string": "b" }),
+        json!({ "action": "now", "box": "b", "subject": "S", "content": "c" }),
+        json!({ "action": "close", "box": "b", "subject": "S", "status": "done", "content": "c" }),
+        json!({ "action": "list", "box": "b" }),
+        json!({ "action": "read", "box": "b", "query": "q" }),
+    ] {
+        let err = Memory.call(input.clone(), &ctx).await.unwrap_err();
+        let r = refusal(&err);
+        assert!(r.message.contains("librarian runtime"), "{input}: {r}");
+        assert!(
+            r.hint().is_some_and(|h| h.contains("topic")),
+            "{input}: the hint names the topic route that still works: {r}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn topic_actions_work_without_a_doc_tool() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    assert!(
+        ctx.agent.box_doc().is_none(),
+        "precondition: the slot is empty"
+    );
+    let file = memories(&dir).join("notes.md");
+    seed(&memories(&dir), "notes", "# Notes\n\n## Keep\n\nkept\n");
+
+    let added = Memory
+        .call(
+            json!({ "action": "add", "topic": "notes", "subject": "New", "content": "first" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_memory_write_ok(&added);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("## New\n\nfirst"),
+        "add created the section"
+    );
+
+    let edited = Memory
+        .call(
+            json!({
+                "action": "edit", "topic": "notes", "subject": "New",
+                "old_string": "first", "new_string": "second"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_memory_write_ok(&edited);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("## New\n\nsecond") && !text.contains("first"),
+        "{text}"
+    );
+
+    let dropped = Memory
+        .call(
+            json!({ "action": "drop", "topic": "notes", "subject": "New" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_memory_write_ok(&dropped);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("## New"), "{text}");
+    assert!(text.contains("## Keep\n\nkept"), "{text}");
+
+    let read = Memory
+        .call(json!({ "action": "read", "topic": "notes" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(read["content"], json!(text));
+    let list = Memory
+        .call(json!({ "action": "list" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(list["topics"], json!(["notes"]));
+}
+
+#[tokio::test]
+async fn read_with_query_returns_what_recall_returns() {
+    let (_dir, ctx) = test_ctx_with_project().await;
+    for (title, content) in [("one", "migration default path"), ("two", "lock timeout")] {
+        Memory
+            .call(
+                json!({ "action": "remember", "content": content, "title": title, "bucket": "code" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+    }
+    let query = json!({ "query": "migration default path", "limit": 5 });
+    let mut recall = query.clone();
+    recall["action"] = json!("recall");
+    let mut read = query;
+    read["action"] = json!("read");
+
+    let recalled = Memory.call(recall, &ctx).await.unwrap();
+    let read = Memory.call(read, &ctx).await.unwrap();
+    let mut titles: Vec<&str> = recalled["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["title"].as_str().unwrap())
+        .collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        ["one", "two"],
+        "the fixture is not vacuous: {recalled}"
+    );
+    assert_eq!(read, recalled, "read with query is the recall path");
+}
+
+/// An embedder that is down: counts the attempts and fails every one.
+struct FailingEmbedder(Arc<AtomicUsize>);
+#[async_trait::async_trait]
+impl DenseEmbedder for FailingEmbedder {
+    async fn embed(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        self.embed_document(text).await
+    }
+    async fn embed_document(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(anyhow::anyhow!("embedder is down"))
+    }
+    #[cfg(test)]
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[tokio::test]
+async fn add_reports_a_failed_reembed_in_warnings() {
+    let (dir, ctx) = test_ctx_with_project_raw().await;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    ctx.agent
+        .set_memory_embedder_for_test(
+            Arc::new(FailingEmbedder(attempts.clone())) as Arc<dyn DenseEmbedder>
+        )
+        .map_err(|_| ())
+        .expect("set embedder");
+    ctx.agent
+        .set_semantic_memory_store_for_test(
+            Arc::new(InMemorySemanticMemoryStore::new()) as Arc<dyn SemanticMemoryStore>
+        )
+        .map_err(|_| ())
+        .expect("set store");
+    seed(&memories(&dir), "notes", "# Notes\n");
+
+    let r = Memory
+        .call(
+            json!({ "action": "add", "topic": "notes", "subject": "S", "content": "fact" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["status"], json!("ok"), "the file write succeeds: {r}");
+    let warnings = r["warnings"].as_array().expect("a warnings array");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.as_str().unwrap_or("").contains("cross-embed failed"))
+            .count(),
+        1,
+        "the failed re-embed is reported once: {r}"
+    );
+    assert_eq!(attempts.load(Ordering::SeqCst), 1, "one re-embed attempt");
+    assert!(std::fs::read_to_string(memories(&dir).join("notes.md"))
+        .unwrap()
+        .contains("## S\n\nfact"));
+}
+
+#[tokio::test]
+async fn edit_with_an_absent_old_string_names_the_dirs_it_searched() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let original = "# Notes\n\n## S\n\nthe text\n";
+    seed(&memories(&dir), "notes", original);
+
+    let err = Memory
+        .call(
+            json!({
+                "action": "edit", "topic": "notes", "subject": "S",
+                "old_string": "absent", "new_string": "x"
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+    let r = refusal(&err);
+    assert!(r.message.contains("topic `notes`"), "{r}");
+    assert_eq!(
+        r.message.matches("in topic").count(),
+        1,
+        "the scope is put on the message once: {r}"
+    );
+    let searched = r.extra["searched"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the refusal names the dirs it searched: {}", r.to_body()));
+    let primary = resolve_memory_dir(&json!({}), &ctx).await.unwrap();
+    assert_eq!(
+        searched,
+        &vec![json!(crate::util::fs::to_forward_slash(&primary))],
+        "{}",
+        r.to_body()
+    );
+    assert!(r.hint().is_some(), "{r}");
+    assert_eq!(
+        std::fs::read_to_string(memories(&dir).join("notes.md")).unwrap(),
+        original
+    );
+}
+
+/// The box route, end to end through the tool: the slot on `Agent` holds a real `doc` adapter over
+/// a catalog rooted at the project, built as the box route's own tests build it.
+mod with_a_doc_tool {
+    use super::*;
+
+    use crate::librarian::adapter::adapters_for;
+    use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::embedding::EmbeddingService;
+    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::workspace::Root;
+
+    const VECTOR: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+    struct UnitEmbedder;
+    #[async_trait::async_trait]
+    impl codescout_embed::Embedder for UnitEmbedder {
+        fn dimensions(&self) -> usize {
+            VECTOR.len()
+        }
+        async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts.iter().map(|_| VECTOR.to_vec()).collect())
+        }
+    }
+
+    /// A git checkout with the `doc` tool in the agent's slot, and the tool context of a call.
+    async fn fixture() -> (tempfile::TempDir, std::path::PathBuf, ToolContext) {
+        let tmp = tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        git2::Repository::init(&root).unwrap();
+        let lib = Arc::new(
+            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+                .with_root(Root {
+                    name: "r".into(),
+                    path: root.clone(),
+                })
+                .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+                .with_artifact_store(Arc::new(InMemoryArtifactStore::default()))
+                .build(),
+        );
+        let doc = adapters_for(lib)
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .expect("the `doc` tool must be registered");
+        let agent = Agent::new(Some(root.clone())).await.unwrap();
+        agent.set_box_doc(doc);
+        let ctx = ToolContext {
+            agent,
+            lsp: lsp(),
+            output_buffer: Arc::new(crate::tools::output_buffer::OutputBuffer::new(20)),
+            progress: None,
+            peer: None,
+            section_coverage: Arc::new(std::sync::Mutex::new(
+                crate::tools::section_coverage::SectionCoverage::new(),
+            )),
+            guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
+            workspace_override: None,
+        };
+        let created = ctx
+            .agent
+            .box_doc()
+            .unwrap()
+            .call(
+                json!({
+                    "action": "create",
+                    "kind": "collection",
+                    "rel_path": "docs/trackers/ledgers/notes/readme.md",
+                    "title": "Box notes",
+                    "extra": {
+                        "entry_kinds": ["finding"],
+                        "statuses": { "open": "open", "done": "terminal" },
+                        "initial_status": "open"
+                    },
+                    "body": "A box.\n"
+                }),
+                &ctx,
+            )
+            .await;
+        created.unwrap_or_else(|e| panic!("making the box: {e:#}"));
+        (tmp, root, ctx)
+    }
+
+    #[tokio::test]
+    async fn box_actions_reach_the_registered_doc_tool() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        assert_eq!(added["committed"], json!(false), "{added}");
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        assert_eq!(listed["entries"][0]["title"], json!("Lock wait"));
+
+        Memory
+            .call(
+                json!({
+                    "action": "edit", "box": "notes", "subject": "Lock wait",
+                    "old_string": "five", "new_string": "5"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("edit: {e:#}"));
+        Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Lock wait", "content": "measuring" }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now: {e:#}"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("waits 5 seconds"), "{text}");
+        assert!(text.contains("## Now\n\nmeasuring"), "{text}");
+
+        let found = Memory
+            .call(
+                json!({ "action": "read", "box": "notes", "query": "lock" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        // No row is embedded in this fixture, so the search finds nothing; the answer still shows
+        // it went to that box's query (box_query's own tests pin its hits).
+        assert_eq!(found["box"], json!("notes"), "{found}");
+        assert_eq!(found["query"], json!("lock"), "{found}");
+        assert!(
+            found["note"].as_str().is_some_and(|n| n.contains("notes")),
+            "{found}"
+        );
+
+        let closed = Memory
+            .call(
+                json!({
+                    "action": "close", "box": "notes", "subject": "Lock wait",
+                    "status": "done", "content": "measured"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("close: {e:#}"));
+        assert_eq!(closed["status"], json!("done"), "{closed}");
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("## Closed\n\nmeasured"));
+    }
+
+    #[tokio::test]
+    async fn read_with_a_box_and_a_zero_limit_is_refused() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let err = Memory
+            .call(
+                json!({ "action": "read", "box": "notes", "query": "q", "limit": 0 }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        let r = refusal(&err);
+        assert!(r.message.contains("limit"), "{r}");
+    }
+}

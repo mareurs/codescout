@@ -3,6 +3,7 @@ use crate::agent::Agent;
 use std::sync::Arc;
 use tempfile::tempdir;
 
+mod intent;
 mod read_miss;
 
 fn lsp() -> Arc<dyn crate::lsp::LspProvider> {
@@ -2776,25 +2777,6 @@ async fn memory_forget_requires_id() {
     let tool = Memory;
     let result = tool.call(json!({ "action": "forget" }), &ctx).await;
     assert!(result.is_err(), "should error without id");
-}
-
-#[test]
-fn memory_schema_has_new_actions() {
-    let schema = Memory.input_schema();
-    let actions = schema["properties"]["action"]["enum"].as_array().unwrap();
-    assert!(actions.contains(&json!("remember")));
-    assert!(actions.contains(&json!("recall")));
-    assert!(actions.contains(&json!("forget")));
-}
-
-#[test]
-fn memory_schema_has_new_properties() {
-    let schema = Memory.input_schema();
-    assert!(schema["properties"]["query"].is_object());
-    assert!(schema["properties"]["bucket"].is_object());
-    assert!(schema["properties"]["title"].is_object());
-    assert!(schema["properties"]["id"].is_object());
-    assert!(schema["properties"]["limit"].is_object());
 }
 
 #[test]

@@ -14,6 +14,8 @@ pub mod semantic_store;
 pub mod sqlite_semantic_store;
 mod write_transaction;
 
+pub(crate) use write_transaction::LOCK_TIMED_OUT;
+
 use crate::tools::RecoverableError;
 use anyhow::Result;
 use std::path::{Path, PathBuf};

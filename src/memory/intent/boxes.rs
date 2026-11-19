@@ -51,7 +51,7 @@ pub(crate) async fn box_add(
             ),
             format!(
                 "do not file it again; change it with memory(action=\"edit\"), \
-                 memory(action=\"now\") or memory(action=\"close\", where=\"{box_key}\", \
+                 memory(action=\"now\") or memory(action=\"close\", box=\"{box_key}\", \
                  subject=\"{}\")",
                 existing.title
             ),
@@ -448,9 +448,9 @@ async fn find_entry(
                     bx.key
                 ),
                 format!(
-                    "use a title as memory(action=\"list\", where=\"{}\") shows it, or create the \
-                     entry with memory(action=\"add\", where=\"{}\", kind=…, subject=\"{subject}\", \
-                     text=…)",
+                    "use a title as memory(action=\"list\", box=\"{}\") shows it, or create the \
+                     entry with memory(action=\"add\", box=\"{}\", kind=…, subject=\"{subject}\", \
+                     content=…)",
                     bx.key, bx.key
                 ),
             ))

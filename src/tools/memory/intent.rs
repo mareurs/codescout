@@ -1,0 +1,329 @@
+//! The intent actions of the `memory` tool: `add`, `edit` and `drop` change one section of a
+//! topic, `add`, `edit`, `now` and `close` change one entry of a box, `read` with `box` and `query`
+//! searches a box, and `list` with `box` lists its live entries.
+//!
+//! This module parses the call and formats the answer; the work is in
+//! [`crate::memory::intent`]. A topic verb runs [`topic::apply`] on the write target, then
+//! re-embeds the topic as `write` does. A box verb calls the registered `doc` tool, which the
+//! server puts on [`crate::agent::Agent::box_doc`]; without it (the librarian runtime did not start)
+//! every box action refuses and every topic action still works.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::{parse_bool_param, RecoverableError, Tool, ToolContext};
+use crate::memory::guarded::GuardedWriteError;
+use crate::memory::intent::boxes;
+use crate::memory::intent::topic::{self, TopicVerb};
+use crate::tools::require_str_param;
+
+/// How many hits `read` with `box` and `query` returns when `limit` is not given.
+const DEFAULT_BOX_QUERY_LIMIT: usize = 5;
+
+/// Runs the call when `action` is an intent action or a box read: `add`, `edit`, `now`, `close`,
+/// `drop`, and `read` or `list` with `box`. `None` hands every other call back to the tool's own
+/// arms.
+pub(super) async fn dispatch(
+    action: &str,
+    input: &Value,
+    ctx: &ToolContext,
+) -> Option<anyhow::Result<Value>> {
+    Some(match action {
+        "add" | "edit" | "now" | "close" | "drop" => verb(action, input, ctx).await,
+        "read" if given(input, "box") => read_box(input, ctx).await,
+        "list" if given(input, "box") => list_box(input, ctx).await,
+        _ => return None,
+    })
+}
+
+/// True when `read` is a search of the memory topics by meaning: a `query` and neither a topic
+/// nor a box. That is the path `recall` takes.
+pub(super) fn reads_by_query(input: &Value) -> bool {
+    given(input, "query") && !names_a_topic(input) && !given(input, "box")
+}
+
+/// `key` is in the input with a value other than `null`.
+fn given(input: &Value, key: &str) -> bool {
+    input.get(key).is_some_and(|v| !v.is_null())
+}
+
+/// A topic is named by `topic`, or by the `name` and `key` aliases that
+/// [`super::require_topic_param`] accepts.
+fn names_a_topic(input: &Value) -> bool {
+    ["topic", "name", "key"].iter().any(|k| given(input, k))
+}
+
+fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
+    RecoverableError::with_hint(message, hint).into()
+}
+
+/// Which store a verb changes: a memory topic, or a box. The input names exactly one.
+enum Route {
+    Topic,
+    Box,
+}
+
+fn route(action: &str, input: &Value) -> anyhow::Result<Route> {
+    match (names_a_topic(input), given(input, "box")) {
+        (true, true) => Err(refuse(
+            format!("`{action}` got both `topic` and `box`; it changes one store, so pass one"),
+            "pass `topic` for a section of a memory topic, or `box` for an entry of a box",
+        )),
+        (false, false) => Err(refuse(
+            format!("`{action}` needs `topic` or `box`, and got neither"),
+            match action {
+                "drop" => "pass `topic`: drop removes a section of a memory topic",
+                "now" | "close" => "pass `box`: now and close change an entry of a box",
+                _ => {
+                    "pass `topic` for a section of a memory topic (memory(action=\"list\") lists \
+                      them), or `box` for an entry of a box"
+                }
+            },
+        )),
+        (true, false) if matches!(action, "now" | "close") => Err(refuse(
+            format!("`{action}` changes an entry of a box, not a memory topic"),
+            "pass `box` and `subject` for a box entry; for a topic section use \
+             memory(action=\"add\") or memory(action=\"edit\") with `topic`",
+        )),
+        (false, true) if action == "drop" => Err(refuse(
+            "`drop` removes a section of a memory topic, not an entry of a box",
+            "pass `topic` and `subject`; to end a box entry use memory(action=\"close\", box=…, \
+             subject=…, status=…, content=…)",
+        )),
+        (true, false) => Ok(Route::Topic),
+        (false, true) => Ok(Route::Box),
+    }
+}
+
+async fn verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    match route(action, input)? {
+        Route::Topic => topic_verb(action, input, ctx).await,
+        Route::Box => box_verb(action, input, ctx).await,
+    }
+}
+
+/// `add`, `edit` or `drop` on the section `subject` of a topic, in the store `write` writes to.
+async fn topic_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    let topic = super::require_topic_param(input)?;
+    let subject = require_str_param(input, "subject")?;
+    let verb = match action {
+        "add" => TopicVerb::Add {
+            subject,
+            content: require_str_param(input, "content")?,
+        },
+        "edit" => TopicVerb::Edit {
+            subject,
+            old_string: require_str_param(input, "old_string")?,
+            new_string: require_str_param(input, "new_string")?,
+        },
+        "drop" => TopicVerb::Drop { subject },
+        other => anyhow::bail!("`{other}` is not a topic verb"),
+    };
+
+    if parse_bool_param(&input["private"]) {
+        // The private store has no anchors and no semantic copy, as for `write`.
+        ctx.agent
+            .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                applied(&p.private_memory, None, topic, verb).map(|_| ())
+            })
+            .await?;
+        return Ok(json!("ok"));
+    }
+
+    let dirs = super::resolve_memory_dirs(input, ctx).await?;
+    if let Some(main_dir) = dirs.inherited_holder(topic)? {
+        if !dirs.primary_holds(topic)? {
+            // As for `delete`: a worktree never writes into the main checkout, and a section verb
+            // does not fork the topic into a shadow copy here.
+            return Err(refuse(
+                format!(
+                    "topic '{topic}' is held by the main checkout ({}), not by this worktree",
+                    main_dir.display()
+                ),
+                "A worktree never writes into the main checkout. Change the topic there, or \
+                 memory(action=\"write\") a copy of it here and change that.",
+            ));
+        }
+    }
+    let anchor_root = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await
+        .ok();
+    let store = crate::memory::MemoryStore::from_dir(dirs.primary.clone())?;
+    let (content, mut warnings) = applied(&store, anchor_root.as_deref(), topic, verb)?;
+    reembed(ctx, input, topic, &content, &dirs.primary, &mut warnings).await;
+    Ok(if warnings.is_empty() {
+        json!("ok")
+    } else {
+        json!({ "status": "ok", "warnings": warnings })
+    })
+}
+
+/// [`topic::apply`], with its refusals carrying the store they searched (on the error, as the ADR
+/// `docs/adrs/2026-08-27-negative-results-name-their-scope.md` mechanism 3 says), and the lock
+/// timeout turned into a refusal that says to retry. Returns the new topic text and the warnings
+/// of the anchor step.
+fn applied(
+    store: &crate::memory::MemoryStore,
+    anchor_root: Option<&Path>,
+    topic: &str,
+    verb: TopicVerb,
+) -> anyhow::Result<(String, Vec<String>)> {
+    match topic::apply(store, anchor_root, topic, verb) {
+        Ok((change, warnings)) => Ok((change.content, warnings)),
+        Err(GuardedWriteError::Shrink(r)) => Err(super::shrink_guard_error(topic, &r).into()),
+        Err(GuardedWriteError::Failed(mut e)) => {
+            if let Some(r) = e.downcast_mut::<RecoverableError>() {
+                // `apply` already put the topic on the message; the directory goes beside it.
+                r.extra.insert(
+                    "searched".into(),
+                    json!([crate::util::fs::to_forward_slash(store.dir())]),
+                );
+                return Err(e);
+            }
+            if e.to_string() == crate::memory::LOCK_TIMED_OUT {
+                return Err(refuse(
+                    format!("topic `{topic}` was not changed: {e}"),
+                    "another process is writing this memory store; retry the call",
+                ));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Re-embeds the changed topic as `write` does, anchors included. A failure is a warning: the file
+/// is written, and the answer says that its semantic copy is not.
+async fn reembed(
+    ctx: &ToolContext,
+    input: &Value,
+    topic: &str,
+    content: &str,
+    memories_dir: &Path,
+    warnings: &mut Vec<String>,
+) {
+    let sidecar = memories_dir.join(format!("{topic}.anchors.toml"));
+    let path_files: HashSet<String> = crate::memory::anchors::read_anchor_file(&sidecar)
+        .map(|af| af.anchors.into_iter().map(|a| a.path).collect())
+        .unwrap_or_default();
+    match super::cross_embed_memory(ctx, input, topic, content, &path_files).await {
+        Ok(w) => warnings.extend(w),
+        Err(e) => {
+            tracing::warn!("cross-embed memory failed (non-fatal): {e}");
+            warnings.push(format!("cross-embed failed: {e}"));
+        }
+    }
+}
+
+/// The registered `doc` tool, or the refusal that says the librarian runtime is absent.
+fn box_doc(ctx: &ToolContext, key: &str) -> anyhow::Result<Arc<dyn Tool>> {
+    ctx.agent.box_doc().ok_or_else(|| {
+        refuse(
+            format!(
+                "box `{key}` cannot be reached: the librarian runtime is absent in this server, \
+                 and box actions go through its `doc` tool"
+            ),
+            "memory topics still work: pass `topic` instead of `box`. Boxes need the librarian, \
+             which starts unless LIBRARIAN_ENABLED=0 or `[librarian] enabled = false` in \
+             .codescout/project.toml; a failed start is in the server log.",
+        )
+    })
+}
+
+/// `add`, `edit`, `now` or `close` on the live entry `subject` of the box `box`.
+async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    let key = require_str_param(input, "box")?;
+    let doc = box_doc(ctx, key)?;
+    let doc = &*doc;
+    let subject = require_str_param(input, "subject")?;
+    match action {
+        "add" => {
+            let fields = input.get("fields").filter(|v| !v.is_null());
+            boxes::box_add(
+                doc,
+                ctx,
+                key,
+                require_str_param(input, "kind")?,
+                subject,
+                require_str_param(input, "content")?,
+                fields,
+            )
+            .await
+        }
+        "edit" => {
+            boxes::box_edit(
+                doc,
+                ctx,
+                key,
+                subject,
+                require_str_param(input, "old_string")?,
+                require_str_param(input, "new_string")?,
+            )
+            .await
+        }
+        "now" => boxes::box_now(doc, ctx, key, subject, require_str_param(input, "content")?).await,
+        "close" => {
+            boxes::box_close(
+                doc,
+                ctx,
+                key,
+                subject,
+                require_str_param(input, "status")?,
+                require_str_param(input, "content")?,
+            )
+            .await
+        }
+        other => anyhow::bail!("`{other}` is not a box verb"),
+    }
+}
+
+/// `read` with `box`: a search of that box by meaning. It needs `query`; an entry itself is a
+/// file, read at the path `list` gives.
+async fn read_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    let key = box_and_no_topic("read", input)?;
+    let doc = box_doc(ctx, key)?;
+    let Some(query) = input.get("query").and_then(Value::as_str) else {
+        return Err(refuse(
+            format!("`read` with `box` searches box `{key}` and needs `query`"),
+            format!(
+                "pass query=…, or list the entries with memory(action=\"list\", box=\"{key}\") \
+                 and read one at its path"
+            ),
+        ));
+    };
+    let limit = match input.get("limit").filter(|v| !v.is_null()) {
+        None => DEFAULT_BOX_QUERY_LIMIT,
+        Some(v) => match v.as_u64().filter(|n| *n >= 1) {
+            Some(n) => usize::try_from(n).unwrap_or(usize::MAX),
+            None => {
+                return Err(refuse(
+                    format!("`limit` must be a whole number of at least 1, got {v}"),
+                    format!("pass limit={DEFAULT_BOX_QUERY_LIMIT}, or omit it"),
+                ))
+            }
+        },
+    };
+    boxes::box_query(&*doc, ctx, key, query, limit).await
+}
+
+/// `list` with `box`: the live entries of that box.
+async fn list_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+    let key = box_and_no_topic("list", input)?;
+    let doc = box_doc(ctx, key)?;
+    boxes::box_list(&*doc, ctx, key).await
+}
+
+/// The `box` of a `read` or `list`, refused when a topic is named too.
+fn box_and_no_topic<'a>(action: &str, input: &'a Value) -> anyhow::Result<&'a str> {
+    if names_a_topic(input) {
+        return Err(refuse(
+            format!("`{action}` got both `topic` and `box`; pass one"),
+            "pass `topic` for a memory topic, or `box` for a box",
+        ));
+    }
+    require_str_param(input, "box")
+}

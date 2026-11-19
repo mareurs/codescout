@@ -90,6 +90,11 @@ pub struct Agent {
     /// retrieval stack.
     pub(crate) memory_embedder:
         Arc<tokio::sync::OnceCell<Arc<dyn crate::retrieval::embedder::DenseEmbedder>>>,
+    /// The registered `doc` tool, which the box route of `memory` calls in-process
+    /// (`crate::memory::intent::boxes`). The server fills it once, after it registers the
+    /// librarian adapters. It stays empty when the librarian runtime did not start, and in a test
+    /// that never sets it; the box actions then refuse and the topic actions still work.
+    box_doc: Arc<std::sync::OnceLock<Arc<dyn crate::tools::Tool>>>,
     /// Memory embedders by the config that identifies them (url, model, dimension pin, key),
     /// for [`Agent::memory_embedder_for`]. Holds one entry per distinct embedding config the
     /// session's memory calls resolved to, normally one.
@@ -1130,6 +1135,7 @@ impl Agent {
             )),
             semantic_memory: Arc::new(tokio::sync::OnceCell::new()),
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
+            box_doc: Arc::new(std::sync::OnceLock::new()),
             memory_embedders_by_config: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(test)]
             memory_pin_log: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -3131,6 +3137,20 @@ impl Agent {
             .memory_embedder_build_error
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(message.to_string());
+    }
+
+    /// Hands the box route of `memory` the registered `doc` tool. The slot is set once: the server
+    /// fills it at startup, and a second call keeps the first tool and logs a warning.
+    pub fn set_box_doc(&self, doc: Arc<dyn crate::tools::Tool>) {
+        if self.box_doc.set(doc).is_err() {
+            tracing::warn!("Agent::set_box_doc called twice; the first `doc` tool is kept");
+        }
+    }
+
+    /// The `doc` tool the box route of `memory` calls, or `None` when the librarian runtime did not
+    /// start (see [`Agent::set_box_doc`]).
+    pub fn box_doc(&self) -> Option<Arc<dyn crate::tools::Tool>> {
+        self.box_doc.get().cloned()
     }
 
     /// Resolve the code-chunk search used by memory anchor creation.
