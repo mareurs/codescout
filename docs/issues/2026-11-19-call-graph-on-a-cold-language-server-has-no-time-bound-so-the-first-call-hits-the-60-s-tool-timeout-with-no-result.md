@@ -114,6 +114,21 @@ Call 1 ended at the 55 s budget with a warning and no tool timeout, so the fix d
 
 Still open: decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change; find what call 2 waits on.
 
+## What calls 2 to 4 of the live check waited on
+
+Read from the debug server log of the live check (`call-graph-fixcheck-20261119.server.log`, scratchpad, not kept):
+
+- Call 2 (40.6 s): after its first second the log holds only `textDocument/references` requests. 600 answers, every one `response_bytes=4` (`null`), at a steady 15 per second. 15 per second is 3 hops that each ask again every 200 ms.
+- Call 3 (14.6 s): the same, 15 per second, all `null`. The call ended at 17:59:08.7, one second after 2 `$/progress` notifications at 17:59:07, which fits the 1 s `PROGRESS_DEBOUNCE`.
+- Call 4 (5.4 s): the same 3 hops ask `references` every 200 ms, all `null`, for 5 s. That is the 5 s `not_answered_budget` of `request_until_answered`, so those hops wait 5 s on every call even when the server is ready (calls 4 to 7 took 5.4 to 7.4 s).
+- In each call 8 hops ran `prepareCallHierarchy`; 3 answered `[]` (2 bytes). A hop with no hierarchy item goes to `resolve_via_ts`, which calls `references()`. That is where the repeated asks come from.
+- Call 2 ended at 40.6 s, which is `PROGRESS_CEILING`. `keep_waiting` extends a `null` wait past 5 s only while `progress.busy` is true, so a progress token was open from before 17:58:10 on; the log shows `$/progress` only at 17:58:15 to 17:58:16 (67 notifications) in call 2, and does not print token names.
+- Call 2 and call 4 returned the same 9 edges (all depth 1): the extra 35 s of call 2 added no edge that call 4 lacks.
+
+NOT shown: which 3 symbols are the hops that wait (a guess, the `#[test]` functions of `path_security.rs`, is not confirmed: `references` on one of them from the main checkout answered with its own definition, not `null`); which progress token stayed open; why the server answers `null` to `references` at those positions; whether the answer ever turns into data for them (it did not in 54 s of this run). The log does not name the hop's symbol, so the next step is a debug line in `one_hop_at` with the symbol, the `prepareCallHierarchy` answer and the time each hop took.
+
+One run on the warm main checkout (not the probe) gave 53 edges, all `lsp`, and one hop `call` direction=callers: `LSP request timed out after 30s: callHierarchy/incomingCalls`, reported in the warning.
+
 ## References
 
 - `47e51f455165c4ed`: the cost of the language server of a linked worktree (this bug is a symptom of the same cold start; its Fix section holds the first two runs).
