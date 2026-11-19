@@ -116,6 +116,8 @@ The `memory` tool keeps its name. Its actions become:
 
 `remember` and `forget` leave the surface; `recall` becomes `read` with `query`.
 
+A live entry is one that `doc(find)` returns by default (archived, superseded and retired entries are hidden); closed entries stay visible and editable.
+
 **Box entries made through MCP are not committed.** The answer says so and names the entry path. The box commit (`commit: new-entries`) comes with the CLI route in step 2.
 
 **Write lock.** `is_write` (`src/tools/memory/mod.rs:1018`) lists the actions that take the project write lock, and any other action counts as a read. `add`, `edit`, `now`, `close` and `drop` are read-modify-write and must be in that list, or two parallel edits of one topic lose one. A test pins the list against the advertised actions, as the `doc` adapter test `an_unadvertised_or_missing_doc_action_is_not_a_write_and_every_advertised_one_keeps_its_answer` does (named by a peer review, not re-read here).

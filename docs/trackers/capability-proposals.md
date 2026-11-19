@@ -55,7 +55,7 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-11 | 2026-08-26 | proposed | small–medium | Reconcile memory files against memory points — a doctor check, because only doctor can see both projects |
 | CAP-12 | 2026-09-02 | **rejected** 2026-09-02 | small — measured, not built | Detect a stale `Resume` — an append-only document strands its oldest instruction at the bottom |
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
-| CAP-14 | 2026-11-19 | proposed | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
+| CAP-14 | 2026-11-19 | step 1 built on a branch 2026-11-19, step 2 open | step 1 done | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 
 **Open: 10 of 13** — all but CAP-5, CAP-7 and CAP-12. CAP-13 was added 2026-10-04 as `proposed`; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
@@ -1497,7 +1497,7 @@ the reconnaissance skill's substrate rule.
 
 **Valid:** dated 2026-11-19
 
-**Status:** proposed (2026-11-19).
+**Status:** step 1 built on the branch `feat/memory-intent-core-20261119` (2026-11-19), not integrated: `memory` advertises `add`, `edit`, `now`, `close`, `drop` and `reviewed`, and `read` with `query` is the semantic search; spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, plan `docs/superpowers/plans/2026-11-19-memory-intent-core-step-1.md`. Step 2 (the CLI verbs and the box commit) is open. The bug of this ask is `fixed` on the branch.
 
 **Ask.** The operator, 2026-11-19, after a rewrite of a 64-line topic memory to change a few lines: rewriting a whole memory to change one thing is madness; memories need an append or similar; the memory surface must be simpler, with add, delete and so on. Recorded as a serious friction in `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`. This entry holds the capability; it is not a design.
 
