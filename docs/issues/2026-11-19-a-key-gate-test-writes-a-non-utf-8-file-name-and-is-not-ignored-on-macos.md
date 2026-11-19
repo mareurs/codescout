@@ -1,16 +1,15 @@
 ---
 id: effc030a49055443
 kind: bug
-status: taken
+status: fixed
 title: 'BUG: a key_gate test writes a non-UTF-8 file name and is not ignored on macOS'
 tags:
 - cluster/repro-env-diverges-from-gate-env
-claimed_at: 2026-11-19
-claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
+closed: 2026-11-19
 opened: 2026-11-19
 owner: marius
 severity: low
-unverified: 'Not run on macOS: the failure is inferred from the test body and from the repository''s record of the same class; no macOS run has shown it.'
+unverified: STANDING the ignore was not run on macOS; the failure on macOS was inferred from the test body and the repository's record of the same class, and the skip is not observed in a macOS CI lane.
 ---
 
 # BUG: a key_gate test writes a non-UTF-8 file name and is not ignored on macOS
@@ -41,10 +40,18 @@ Unconfirmed. The test body (read 2026-11-19) writes the name with `std::fs::crea
 None.
 
 ## Fix
-Add the `cfg_attr` ignore of the house form to this test, or build the name without touching the file system.
+
+Fixed on `experiments` in `6f84a80ee` (patch-id `8143df5fe322`); gate green on that exact tree (FMT, CLIPPY, LEAN, DEFAULT all 0; 11693 and 11791 tests passed), nothing pushed. The test now carries `#[cfg_attr(target_os = "macos", ignore = "APFS refuses a non-UTF-8 file name (EILSEQ)")]`, the house form of `src/librarian/lifecycle/scan.rs:587-590`. The reason text omits the `see FS_KEEPS_NON_UTF8_NAMES` pointer that the `scan.rs` text carries, because that name exists nowhere else in the code (grep, 2026-11-19).
 
 ## Tests added
-N/A: not fixed.
+
+N/A, with a reason: the change is an `ignore` attribute that applies only on macOS, so no Linux test can prove it and none was added. The gate shows only that the Linux run is unchanged. Whether the test is skipped on macOS CI is not observed.
+
+
+## Fix provenance
+
+- **SHA:** `6f84a80ee` (`experiments`)
+- **patch-id:** `8143df5fe322`
 
 ## Workarounds
 None needed on Linux.
