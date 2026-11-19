@@ -1,10 +1,11 @@
 ---
-id: '7d2b4aa9f1bce56a'
+id: 989933ef811d5fe9
 kind: bug
-status: open
+status: wontfix
 title: 'BUG: the test-only signal lock does not cover the tokio signal handlers that the in-process mux tests install'
 tags:
 - cluster/unclassified
+closed: 2026-11-19
 opened: 2026-11-19
 ---
 
@@ -45,7 +46,8 @@ Checked on 2026-11-19 by reading `src/lsp/client.rs`:
 - Not checked: whether tokio's registration survives a `Forwarding` drop that restores the older disposition. It matters only in the same outside-signal case.
 
 ## Fix
-None yet.
+
+Not fixing, by the operator's decision on 2026-11-19. Reason: it needs plain `cargo test`, a rust-analyzer on the machine and a real signal from outside the process; the effect is limited to which handler sees that signal, and no test result changes (see `## Hypotheses tried`). Reopen if a test ever sends a signal to its own process while a `Forwarding` and an in-process mux are both alive.
 
 ## Tests added
 N/A: not fixed.
@@ -55,7 +57,7 @@ None needed so far: no failure is known.
 
 ## Resume
 
-Candidate verdict: not a real risk for test results. It needs plain `cargo test` plus a rust-analyzer on the machine plus a real signal from outside; the effect is limited to which handler sees that signal. Close it (status to decide with the operator) or keep it as a note. No code change is proposed.
+Closed as `wontfix`; the reopen trigger is in `## Fix`.
 
 ## References
 - `src/cli/py/signals.rs` (`Forwarding::install`, `SERIAL`)
