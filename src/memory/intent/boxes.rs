@@ -109,6 +109,12 @@ const NOT_ENTRIES: [&str; 3] = ["readme.md", "index.md", "statistics.md"];
 /// How many rows one `doc(find)` page asks for (the tool's own cap is 500).
 const PAGE: usize = 200;
 
+/// How many chunk hits of one artifact a `doc(find, semantic=…)` page can hold: `doc(find)` keeps
+/// the best two chunks per artifact (the `2` passed to `semantic_find` in
+/// `src/librarian/tools/find.rs`). A box query sizes its page by it, so that entries counted once
+/// can still fill `limit`.
+const HITS_PER_ARTIFACT: usize = 2;
+
 /// A refusal of the caller's input: `RecoverableError`, so the agent gets the hint and retries.
 fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
     RecoverableError::with_hint(message, hint).into()
@@ -208,11 +214,11 @@ fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
 }
 
 /// The live entries of the box, as `doc(find)` returns them by default (archived rows are hidden):
-/// the rows directly in the box folder, without the readme, index or statistics. Without
-/// `semantic`, every live entry, page by page. With `semantic`, one page of the best matches: up to
-/// `limit` entries plus one, so the caller can tell that more match, and the flag is true when
-/// `doc` filled the page, so rows past it were not seen (the page can hold rows that are not
-/// entries, which use up its room).
+/// the rows directly in the box folder, without the readme, index or statistics, each entry once.
+/// Without `semantic`, every live entry, page by page. With `semantic`, one page of the best
+/// matches, in rank order: room for `limit` entries plus one, so the caller can tell that more
+/// match, and the flag is true when `doc` filled the page, so rows past it were not seen (rows that
+/// are not entries, such as files in a nested folder, can use up its room).
 async fn live_entries(
     doc: &dyn Tool,
     ctx: &ToolContext,
@@ -221,6 +227,7 @@ async fn live_entries(
 ) -> Result<(Vec<Entry>, bool)> {
     let prefix = format!("{}/", bx.dir);
     let mut entries = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut offset = 0;
     loop {
         let mut input = json!({
@@ -230,10 +237,12 @@ async fn live_entries(
         });
         // How many rows this page can hold: what is asked, within `doc(find)`'s own cap.
         let room = match semantic {
-            // Not every hit is an entry (the readme can be one), so ask for a few more, and one
-            // past `limit` to see whether more match.
+            // A semantic page holds chunk hits, up to `HITS_PER_ARTIFACT` of one artifact, and not
+            // every artifact is an entry (the readme can be one). So ask for room for `limit`
+            // entries plus one (to see whether more match) plus the files that are not entries,
+            // each at its most hits: then a page that is not full has shown every entry it ranks.
             Some((query, limit)) => {
-                let asked = limit.saturating_add(1 + NOT_ENTRIES.len());
+                let asked = rows_asked(limit);
                 input["semantic"] = json!(query);
                 input["limit"] = json!(asked);
                 asked.min(crate::librarian::tools::find::MAX_LIMIT)
@@ -251,6 +260,11 @@ async fn live_entries(
             let (Some(id), Some(path)) = (item["id"].as_str(), item["abs_path"].as_str()) else {
                 continue;
             };
+            // A semantic page can hold two chunk hits of one artifact; the first is the better
+            // ranked, and the entry is listed once, at that rank.
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
             let p = Path::new(path);
             let is_entry = p.parent() == Some(Path::new(&bx.dir))
                 && p.file_name()
@@ -436,14 +450,41 @@ pub(crate) async fn box_query(
     answer["query"] = json!(query);
     answer["has_more"] = json!(has_more);
     if has_more {
-        answer["more_hint"] = json!(format!(
-            "more entries of box `{}` may match than the {limit} shown; pass limit={} or refine \
-             `query`",
-            bx.key,
-            limit.saturating_mul(2)
-        ));
+        answer["more_hint"] = json!(more_hint(&bx.key, limit));
     }
     Ok(answer)
+}
+/// The largest `limit` a box query can serve: past it, the rows it asks of `doc(find)` exceed
+/// `doc(find)`'s own cap, so a larger `limit` returns the same page.
+fn largest_useful_limit() -> usize {
+    (crate::librarian::tools::find::MAX_LIMIT / HITS_PER_ARTIFACT)
+        .saturating_sub(1 + NOT_ENTRIES.len())
+}
+
+/// What to do when more entries of box `key` may match than `limit` let through. It names a larger
+/// `limit` only while one can see more; at the top, refining the query is the only route.
+fn more_hint(key: &str, limit: usize) -> String {
+    let top = largest_useful_limit();
+    if limit < top {
+        format!(
+            "more entries of box `{key}` may match than the {limit} shown; pass limit={} or refine \
+             `query`",
+            limit.saturating_mul(2).min(top)
+        )
+    } else {
+        format!(
+            "more entries of box `{key}` may match than the {limit} shown, and a larger limit \
+             returns no more; refine `query`"
+        )
+    }
+}
+
+/// How many rows a semantic page asks of `doc(find)` to show `limit` entries and see one more:
+/// every entry and every file that is not an entry may take `HITS_PER_ARTIFACT` rows.
+fn rows_asked(limit: usize) -> usize {
+    limit
+        .saturating_add(1 + NOT_ENTRIES.len())
+        .saturating_mul(HITS_PER_ARTIFACT)
 }
 
 /// The one live entry whose normalised title equals the normalised `subject`. No match is refused
@@ -1148,6 +1189,176 @@ mod tests {
             "nothing was held back: {whole}"
         );
         assert!(whole.get("more_hint").is_none(), "{whole}");
+    }
+    /// A body with two sections, so the default chunking splits the entry into two chunks and
+    /// `doc(find, semantic=…)` can return the entry twice (it keeps up to two hits per artifact).
+    const TWO_SECTIONS: &str = "## Part one\n\nalpha first\n\n## Part two\n\nalpha second\n";
+
+    /// Three two-chunk entries, embedded, with the precondition checked: the raw semantic page holds
+    /// some entry twice. Without it the dedupe tests below would pass on a page that never repeats.
+    async fn three_two_chunk_entries(fx: &Fixture) -> Vec<String> {
+        make_box(fx, "notes").await;
+        let mut paths = Vec::new();
+        for i in 0..3 {
+            paths.push(path_of(
+                &add(fx, "notes", &format!("Alpha {i}"), TWO_SECTIONS).await,
+            ));
+        }
+        embed_all(fx).await;
+        let raw = fx
+            .doc
+            .call(
+                json!({
+                    "action": "find", "semantic": "alpha", "limit": 50,
+                    "filter": { "rel_path": { "contains": format!("{}/", box_dir(fx, "notes")) } }
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap();
+        let ids: Vec<&str> = raw["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["id"].as_str())
+            .collect();
+        let distinct: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert!(
+            ids.len() > distinct.len(),
+            "precondition: some artifact comes back as two chunk hits: {raw}"
+        );
+        paths
+    }
+
+    /// Every returned entry is a distinct artifact, and `count` counts entries, not chunk hits.
+    #[tokio::test]
+    async fn box_query_returns_each_entry_once_when_its_chunks_hit_twice() {
+        let fx = fixture().await;
+        let paths = three_two_chunk_entries(&fx).await;
+
+        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 5)
+            .await
+            .unwrap();
+
+        let mut got: Vec<&str> = answer["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].as_str().unwrap())
+            .collect();
+        got.sort_unstable();
+        let mut want: Vec<&str> = paths.iter().map(String::as_str).collect();
+        want.sort_unstable();
+        assert_eq!(got, want, "each entry once: {answer}");
+        assert_eq!(answer["count"], json!(3), "{answer}");
+        assert_eq!(answer["has_more"], json!(false), "{answer}");
+    }
+
+    /// `has_more` counts distinct entries: a `limit` equal to the number of entries holds them all,
+    /// although their chunk hits outnumber it.
+    #[tokio::test]
+    async fn box_query_has_no_more_when_limit_equals_the_distinct_entries() {
+        let fx = fixture().await;
+        three_two_chunk_entries(&fx).await;
+
+        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 3)
+            .await
+            .unwrap();
+
+        assert_eq!(answer["count"], json!(3), "{answer}");
+        assert_eq!(
+            answer["has_more"],
+            json!(false),
+            "nothing was held back: {answer}"
+        );
+        assert!(answer.get("more_hint").is_none(), "{answer}");
+    }
+
+    /// The second half of the marker: rows of the box folder that are not entries (here, readmes of
+    /// nested folders) fill the page `doc` returns, so entries past it are unseen. `has_more` is then
+    /// true however few entries made the page.
+    #[tokio::test]
+    async fn box_query_says_more_may_match_when_rows_that_are_not_entries_fill_the_page() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha entry", "alpha\n").await;
+        // Files in a nested folder of the box are rows of the box folder that are not entries.
+        // `doc(create)` refuses to make one, so they are written on disk and indexed as a reindex
+        // would index them.
+        for i in 0..12 {
+            let dir = fx.root.join(format!("docs/trackers/ledgers/notes/sub{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("page.md"),
+                format!("# Nested {i}\n\nalpha nested\n"),
+            )
+            .unwrap();
+        }
+        {
+            let cat = fx.lib.catalog.lock();
+            crate::librarian::indexer::index_repo_sync(
+                &cat,
+                &crate::librarian::classify::default_rules().unwrap(),
+                &fx.root,
+                &globset::GlobSet::empty(),
+                false,
+                false,
+                false,
+            )
+            .unwrap();
+        }
+        embed_all(&fx).await;
+        let raw = fx
+            .doc
+            .call(
+                json!({
+                    "action": "find", "semantic": "alpha", "limit": 50,
+                    "filter": { "rel_path": { "contains": format!("{}/", box_dir(&fx, "notes")) } }
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap();
+        let nested = raw["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| {
+                i["abs_path"]
+                    .as_str()
+                    .is_some_and(|p| p.ends_with("page.md"))
+            })
+            .count();
+        assert!(
+            nested >= 12,
+            "precondition: the nested files are rows of the box folder: {raw}"
+        );
+
+        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 1)
+            .await
+            .unwrap();
+
+        assert!(answer["count"].as_u64().unwrap() <= 1, "{answer}");
+        assert_eq!(
+            answer["has_more"],
+            json!(true),
+            "a full page of rows that are not entries hides what is past it: {answer}"
+        );
+    }
+
+    /// The hint never advises a `limit` that `doc(find)`'s own cap would cut.
+    #[test]
+    fn more_hint_never_advises_a_limit_past_what_doc_find_can_return() {
+        let top = largest_useful_limit();
+        assert!(top > 5, "{top}");
+        assert!(more_hint("b", 5).contains("limit=10"));
+        let near = more_hint("b", top - 1);
+        assert!(near.contains(&format!("limit={top}")), "{near}");
+        for limit in [top, top + 1, 10_000] {
+            let h = more_hint("b", limit);
+            assert!(!h.contains("limit="), "{limit}: {h}");
+            assert!(h.contains("refine `query`"), "{limit}: {h}");
+        }
     }
 
     #[tokio::test]
