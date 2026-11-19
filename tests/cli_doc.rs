@@ -1359,8 +1359,34 @@ fn cli_with_project_naming_another_repository_reads_that_repository() {
     );
 }
 
+/// R7: the CLI's project takes umbrellas from the global registry only. A project that declares
+/// an umbrella in its own `.codescout/workspace.toml` has one in a server call (the lib test
+/// `a_project_local_umbrella_is_the_servers_and_not_the_clis` pins that side) and none here, so
+/// scope `umbrella` is refused.
 #[test]
-fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_says_nothing_extra() {
+fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        root.join(".codescout/workspace.toml"),
+        format!(
+            "[[umbrella]]\nname = \"local\"\nmembers = [\"{}\"]\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+
+    let out = doc_in(&tmp, &root, &["find", "--scope", "umbrella"]).failure();
+    let err = stderr_of(&out);
+    assert!(
+        err.contains("scope=umbrella but no umbrella declared"),
+        "{err}"
+    );
+}
+
+#[test]
+fn cli_first_read_of_an_opted_in_repository_builds_the_index_and_logs_only_the_refresh_line() {
     // What every CLI process logs to stderr, derived read or not: the startup env-file notice (this
     // harness points `CODESCOUT_ENV_FILE` at a file that does not exist) and the project line. A
     // derived read adds one more, the reader's own `derived index refreshed` INFO line (it has
@@ -1483,7 +1509,14 @@ fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     // Dual-written: the text is in the document's event section ...
     let file = std::fs::read_to_string(root.join("docs/evt.md")).unwrap();
     assert!(file.contains("dual-marker"), "the section holds it: {file}");
-    // ... and `event list` reads it back through the derived index.
+    // ... and `event list` reads it back from the event sections, not from the catalog: the old
+    // catalog and the index are both removed, so only the file can answer, and the read rebuilds the
+    // index.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(tmp.path().join(format!("cat.db{suffix}")));
+        let _ = std::fs::remove_file(root.join(format!(".codescout/derived.db{suffix}")));
+    }
+    assert!(!derived_db(&root).exists(), "precondition: no index");
     let list = doc_json(&tmp, &root, &["event", "list", "--id", "evt"]);
     assert!(list.to_string().contains("dual-marker"), "{list}");
     assert!(

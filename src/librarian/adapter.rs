@@ -2758,6 +2758,56 @@ mod tests {
         );
     }
 
+    /// R7: the CLI's `current_project` takes umbrellas from the global registry only, while the
+    /// server's `derive_ctx` also reads the project's own `.codescout/workspace.toml`
+    /// (`load_project_umbrellas`). A project that declares an umbrella only locally therefore has
+    /// one in a server call and none in a CLI call. Both are pinned so that changing either is a
+    /// decision.
+    #[tokio::test]
+    async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
+        use crate::librarian::derived::testkit::opted_in;
+
+        let (tmp, root) = opted_in(&[]);
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/workspace.toml"),
+            format!(
+                "[[umbrella]]\nname = \"local\"\nmembers = [\"{}\"]\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        let workspace = tmp.path().join("workspace.toml");
+        std::fs::write(&workspace, "").unwrap();
+
+        let adapter = adapter_for_test();
+        let server = adapter.derive_ctx(Some(&root), None, DEFAULT_TOOL_TIMEOUT_SECS);
+        assert_eq!(
+            server
+                .current_project
+                .as_deref()
+                .unwrap()
+                .umbrella
+                .as_deref(),
+            Some("local"),
+            "precondition: the server reads the project's own umbrella"
+        );
+
+        let env = crate::librarian::LibrarianEnv {
+            workspace: Some(workspace),
+            db: Some(tmp.path().join("catalog.db")),
+            cwd: Some(root.clone()),
+            ..Default::default()
+        };
+        let cli = crate::cli::open_ctx_with(&env).await.unwrap();
+        let project = cli.current_project.as_deref().unwrap();
+        assert_eq!(project.git_root, root);
+        assert_eq!(
+            project.umbrella, None,
+            "the CLI reads umbrellas from the global registry only"
+        );
+    }
+
     /// Builds the first registered librarian tool (`artifact::Artifact`, per
     /// `all_tools()`'s ordering) wrapped in a `LibrarianAdapter`, for tests that only
     /// need `Tool` methods and not real catalog behaviour. There is no

@@ -79,7 +79,7 @@ pub async fn open_ctx(opts: &CommonOpts) -> Result<crate::librarian::tools::Tool
 /// resolved from the process's canonicalised `cwd` (or `--project`) rather than the host's active
 /// project, with umbrellas from the global registry only (the server also reads the project's own
 /// `.codescout/workspace.toml`), and `tool_timeout_secs` is the default.
-async fn open_ctx_with(
+pub(crate) async fn open_ctx_with(
     env: &crate::librarian::LibrarianEnv,
 ) -> Result<crate::librarian::tools::ToolContext> {
     let lsp = crate::lsp::LspManager::new_arc();

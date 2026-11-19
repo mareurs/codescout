@@ -1944,7 +1944,8 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     );
 }
 
-/// A context that does not read derived (`DerivedSource::Absent`, the CLI's) answers scope
+/// A context that does not read derived (`DerivedSource::Absent`, the default of a test context)
+/// answers scope
 /// `umbrella` from the old catalog exactly as before: no `repo`, no store hint.
 // mutation: read the members' indexes whatever the context's source.
 #[tokio::test]
