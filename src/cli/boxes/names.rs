@@ -110,7 +110,7 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
 /// The first line of the module docstring of `text`: the first non-empty line after an opening
 /// `"""` or `'''` that is the first statement of the file (comment lines and blank lines come
 /// before it, as Python reads them), trimmed, with the closing quotes removed. A one-quote
-/// docstring (`"text"` or `'text'`, an optional `r` before it) that closes on its own line gives
+/// docstring (`"text"` or `'text'`) that closes on its own line gives
 /// its text. Empty when the file has no docstring first. This reads text and starts no Python.
 pub fn docstring_line(text: &str) -> String {
     let mut lines = text.lines();
@@ -151,26 +151,22 @@ pub fn docstring_line(text: &str) -> String {
     }
 }
 
-/// The text of `first` when it is one complete `"..."` or `'...'` literal (an optional `r` before
-/// it, nothing but a comment after it), trimmed; empty otherwise.
+/// The text of `first` when it is one complete `"..."` or `'...'` literal (nothing but a comment
+/// after it), trimmed; empty otherwise. A prefixed literal gives no line.
 fn one_quote_docstring(first: &str) -> String {
-    let (raw, lit) = match first.strip_prefix(['r', 'R']) {
-        Some(rest) => (true, rest),
-        None => (false, first),
-    };
-    let Some(quote) = lit.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+    let Some(quote) = first.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
         return String::new();
     };
     let mut escaped = false;
-    for (i, c) in lit.char_indices().skip(1) {
+    for (i, c) in first.char_indices().skip(1) {
         if escaped {
             escaped = false;
-        } else if c == '\\' && !raw {
+        } else if c == '\\' {
             escaped = true;
         } else if c == quote {
-            let after = lit[i + 1..].trim();
+            let after = first[i + 1..].trim();
             return if after.is_empty() || after.starts_with('#') {
-                lit[1..i].trim().to_string()
+                first[1..i].trim().to_string()
             } else {
                 String::new()
             };
@@ -216,6 +212,9 @@ mod tests {
         // A prefixed or f-string, and a literal that does not close on its line, give no line.
         assert_eq!(docstring_line("f\"x\"\n"), "");
         assert_eq!(docstring_line("\"open\n"), "");
+        assert_eq!(docstring_line("r\"x\"\n"), "");
+        assert_eq!(docstring_line("u\"x\"\n"), "");
+        assert_eq!(docstring_line("R'x'\n"), "");
     }
 
     #[test]
