@@ -58,6 +58,10 @@ relocate_tmp() {
     new="$base/codescout-targeted-tmp-$(id -u)"
     if [ -z "$base" ] || [ "$base" = off ]; then
         why="the redirect is switched off (CODESCOUT_WITH_SLOT_TMP_BASE is empty or off)"
+    elif [ "${base#/}" = "$base" ]; then
+        # A relative base would resolve against the caller's cwd: it would create a directory there and
+        # could export a relative TMPDIR.
+        why="$base is not an absolute path"
     elif [ ! -d "$base" ] || [ ! -w "$base" ]; then
         why="$base is absent or not writable"
     else
@@ -70,8 +74,8 @@ relocate_tmp() {
             why="$new is not a directory and cannot be created"
         elif [ ! -O "$new" ]; then
             why="$new is not owned by this user"
-        elif mode=$(stat -c %a -- "$new" 2>/dev/null) || mode=unknown; [ "$mode" != 700 ]; then
-            why="$new has mode $mode, not 700"
+        elif mode=$(stat -c %a -- "$new" 2>/dev/null) || mode=; [ "$mode" != 700 ]; then
+            if [ -n "$mode" ]; then why="$new has mode $mode, not 700"; else why="$new has a mode that stat could not read"; fi
         elif again=$(tmp_marker_above "$new"); then
             why="$new has a .git or .jj above it too ($again)"
         fi
