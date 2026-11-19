@@ -142,8 +142,8 @@ The tools are in the llm-proxy project, not in this repository. Read them before
 ## Next steps
 
 1. Done on 2026-11-19 for two tools (`tree` and `doc`): see the section "Loaded MCP tool on the wire". The other 19 tools are not captured.
-2. Decide whether the `doc` schema (about 18,000 chars) should be the next target of the budget ratchet.
-3. Done on 2026-11-19, not yet gated and not committed: the manual pages `mcp-resources.md`, `tool-description-diet.md` and `tool-usage-doctor.md`, and the comments in `src/tools/core/types.rs`, now match the deferred-tool capture and the real test name `every_tool_description_is_under_its_cap`. The tool count in the manual is 21, as in `src/server.rs`. One claim stays unchecked: that the default cap is 300 characters for every tool except `doc` and `librarian`. The code shows it, but no run confirmed it.
+2. Answered by existing direction, as of 2026-11-19: the plan `docs/superpowers/plans/2026-11-19-nine-doc-actions-leave-the-mcp-list.md` (id `323cb52d9b593b2f`, status draft) hides 9 of the 18 `doc` actions from the MCP list and frees at least 2,351 chars. It keeps `TOOL_SURFACE_CHAR_BUDGET` at 57,574 on purpose (its ruling R3), so the ratchet does not tighten. Its ruling R7 is unverified: whether a client accepts an action that the advertised enum lacks. The wire captures here show that the schema on the wire is the advertised one, so Task 7 of that plan can use the same recipe.
+3. Done on 2026-11-19 and committed in `95f7852af` (gate green): the manual pages `mcp-resources.md`, `tool-description-diet.md` and `tool-usage-doctor.md`, and the comments in `src/tools/core/types.rs`, now match the deferred-tool capture and the real test name `every_tool_description_is_under_its_cap`. The tool count in the manual is 21, as in `src/server.rs`. One claim stays unchecked: that the default cap is 300 characters for every tool except `doc` and `librarian`. The code shows it, but no run confirmed it.
 4. Decide whether a read-only mode should advertise a smaller tool set.
 
 ## Reproduce
