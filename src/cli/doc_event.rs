@@ -171,7 +171,43 @@ async fn run_create(args: CreateArgs) -> Result<()> {
         }
     }
     let _lock = crate::cli::write_lock::take(&ctx, "doc event create").await?;
-    let v = crate::librarian::tools::event_create::call(&ctx, Value::Object(tool_args)).await?;
+    let v = event_create_call(&ctx, Value::Object(tool_args)).await?;
     crate::cli::format::print(&v, &output)?;
     Ok(())
+}
+/// The write itself, after the lock. A seam so a test can run it against an
+/// in-memory catalog (`run_create` opens an on-disk one).
+async fn event_create_call(
+    ctx: &crate::librarian::tools::ToolContext,
+    tool_args: Value,
+) -> Result<Value> {
+    crate::cli::doc::stamp_audit_verb(ctx, "event_create");
+    crate::librarian::tools::event_create::call(ctx, tool_args).await
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `event_create_call` bypasses `Artifact::call`, which stamps `doc.<action>` into
+    // `audit_ctx`; the MCP action is `event_create`, so the exact verb is
+    // `doc.event_create`. See the same test family in `src/cli/doc.rs`.
+    #[tokio::test]
+    async fn event_create_stamps_the_same_audit_verb_as_the_mcp_path() {
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat).build();
+        let verb = |ctx: &crate::librarian::tools::ToolContext| -> Option<String> {
+            ctx.catalog
+                .lock()
+                .conn
+                .query_row("SELECT verb FROM audit_ctx", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(verb(&ctx), None, "control: nothing stamped yet");
+        let _ = event_create_call(
+            &ctx,
+            serde_json::json!({"artifact_id": "nonexistent", "kind": "note", "payload": {}}),
+        )
+        .await;
+        assert_eq!(verb(&ctx).as_deref(), Some("doc.event_create"));
+    }
 }
