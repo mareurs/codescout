@@ -77,6 +77,7 @@ cleanup() {
     # spinning mutant once filled /tmp with ~500k lock files after its wrapper was killed.
     for f in "$WORK"/gatepid-*; do [ -e "$f" ] && kill -9 "$(cat "$f")" 2>/dev/null; done
     for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+    [ -n "${CLEAN_TMP:-}" ] && rm -rf "$CLEAN_TMP"
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -346,8 +347,11 @@ WITH="$(dirname "$GATE")/with-slot.sh"
 run_with() { # run_with <tag> [VAR=value ...] bash "$WITH" <command...>
     local tag="$1"; shift
     scrub_ram_env
+    # CODESCOUT_GATE_TMP_PREFLIGHT=off for every case but K2: $WORK lies below the ambient TMPDIR, which may
+    # have a `.git` above it on a machine that has the hazard (bug 171ecb0b8c6ffdf8), and with-slot.sh would
+    # then move TMPDIR and add a line to the output these cases read. K2 passes =on after it, which wins.
     ( cd "${WITH_CWD:-$WORK/repo}" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
-        CODESCOUT_GATE_POOL="$POOL" "$@" ) > "$WORK/out-$tag" 2>&1
+        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off "$@" ) > "$WORK/out-$tag" 2>&1
 }
 POOL="$WORK/pool-k"
 run_with k1 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-k1"
@@ -374,6 +378,62 @@ eq "the ceiling applies to a with-slot.sh lease too" "$(state "$POOL/slot-0/stal
 run_with k7 CODESCOUT_GATE_POOL_KEEP=x bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-k7"
 eq "a failed lease exits 2" "$?" "2"
 eq "and never runs the command" "$(state "$WORK/ran-k7")" "gone"
+
+echo "K2. with-slot.sh moves TMPDIR off a root that has a .git or .jj above it (bug 171ecb0b8c6ffdf8)"
+# The command records the TMPDIR it sees. Each marker is an EMPTY directory, as on the machine that has
+# the hazard: the code under test tests `.git` with exists(), so an empty one counts.
+TMPK="/dev/shm/codescout-targeted-tmp-$(id -u)"
+CLEAN_TMP="$(mktemp -d -p /dev/shm gate-slot-clean-XXXXXX 2>/dev/null || true)"
+# The marked bases sit under the marker-free /dev/shm base, so the marker they hold is the only one above them:
+# below $WORK a pass could come from a .git at the ambient TMPDIR and hide a broken .jj half.
+K2_BASE="${CLEAN_TMP:-$WORK}"
+MARKED="$K2_BASE/tmp-marked"; mkdir -p "$MARKED/.git" "$MARKED/tmp"; MARKED_REAL="$(cd "$MARKED" && pwd -P)"
+JJTMP="$K2_BASE/tmp-jj"; mkdir -p "$JJTMP/.jj" "$JJTMP/tmp"; JJ_REAL="$(cd "$JJTMP" && pwd -P)"
+SEE_TMP='printf "%s\n" "${TMPDIR-<unset>}" > "$1"'
+k2_run() { # k2_run <tag> [VAR=value ...] — one command through with-slot.sh that records its TMPDIR (tmpseen-<tag>)
+    local tag="$1"; shift
+    rm -f "$WORK/tmpseen-$tag"
+    run_with "$tag" "$@" bash "$WITH" sh -c "$SEE_TMP" _ "$WORK/tmpseen-$tag"
+}
+k2_seen() { cat "$WORK/tmpseen-$1" 2>/dev/null; }
+k2_lines() { grep -c 'holds a .git or .jj above TMPDIR' "$WORK/out-$1"; }
+# The clean base must really have no marker above it, or case b would blame the script for the machine.
+k2_marker_free() { local d; d=$(cd "$1" 2>/dev/null && pwd -P) || { echo unresolvable; return; }
+    while :; do { [ -e "$d/.git" ] || [ -e "$d/.jj" ]; } && { echo "marker at $d"; return; }; [ "$d" = / ] && break; d=$(dirname -- "$d"); done; echo yes; }
+eq "the marker-free base has no .git or .jj at or above it" "$([ -n "$CLEAN_TMP" ] && k2_marker_free "$CLEAN_TMP" || echo "no /dev/shm base")" "yes"
+
+k2_run k8 CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp"
+eq "a) below an empty .git, the command runs with the per-user /dev/shm TMPDIR" "$(k2_seen k8)" "$TMPK"
+eq "a) the one line names the marker directory, the old and the new TMPDIR and the bug" \
+    "$(grep -cF "with-slot.sh: $MARKED_REAL holds a .git or .jj above TMPDIR ($MARKED/tmp), which fails the tests that expect no repository above their temp dir; TMPDIR is now $TMPK for this command (bug 171ecb0b8c6ffdf8)." "$WORK/out-k8")" "1"
+eq "a) and it is the only such line" "$(k2_lines k8)" "1"
+eq "a) the directory is mode 700 and owned by this user" "$(stat -c '%a %u' "$TMPK" 2>/dev/null)" "700 $(id -u)"
+k2_run k8b CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp"
+eq "a) a second run reuses the directory the same way" "$(k2_seen k8b)" "$TMPK"
+k2_run k8c CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$JJTMP/tmp"
+eq "a) a .jj alone moves TMPDIR too" "$(k2_seen k8c)" "$TMPK"
+eq "a) and the line names the .jj directory" "$(grep -cF "with-slot.sh: $JJ_REAL holds a .git or .jj above TMPDIR" "$WORK/out-k8c")" "1"
+k2_run k8d CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" CARGO_TARGET_DIR="$WORK/mine-k2"
+eq "a) a preset CARGO_TARGET_DIR (the early exec) gets it too" "$(k2_seen k8d)" "$TMPK"
+eq "a) and prints the line once" "$(k2_lines k8d)" "1"
+run_with k8e CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'exit 7'
+eq "a) the command's exit status still passes through" "$?" "7"
+{ run_with k8f CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$MARKED/tmp" bash "$WITH" sh -c 'kill -TERM $$'; } 2>/dev/null
+eq "a) and so does its death by signal (143)" "$?" "143"
+
+k2_run k9 CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$CLEAN_TMP"
+eq "b) with no marker above it, TMPDIR is untouched" "$(k2_seen k9)" "$CLEAN_TMP"
+eq "b) and no such line is printed" "$(k2_lines k9)" "0"
+k2_run k9b CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$CLEAN_TMP" CARGO_TARGET_DIR="$WORK/mine-k2"
+eq "b) the same on the preset CARGO_TARGET_DIR path" "$(k2_seen k9b)|$(k2_lines k9b)" "$CLEAN_TMP|0"
+k2_run k9c CODESCOUT_GATE_TMP_PREFLIGHT=on TMPDIR="$WORK/no-such-tmp-dir"
+eq "b) a TMPDIR that cannot be resolved is left alone" "$(k2_seen k9c)|$(k2_lines k9c)" "$WORK/no-such-tmp-dir|0"
+
+k2_run k10 CODESCOUT_GATE_TMP_PREFLIGHT=off TMPDIR="$MARKED/tmp"
+eq "c) CODESCOUT_GATE_TMP_PREFLIGHT=off leaves TMPDIR untouched even with a marker" "$(k2_seen k10)" "$MARKED/tmp"
+eq "c) and prints no such line" "$(k2_lines k10)" "0"
+k2_run k10b CODESCOUT_GATE_TMP_PREFLIGHT=off TMPDIR="$MARKED/tmp" CARGO_TARGET_DIR="$WORK/mine-k2"
+eq "c) the same on the preset CARGO_TARGET_DIR path" "$(k2_seen k10b)|$(k2_lines k10b)" "$MARKED/tmp|0"
 
 echo "O. with-slot.sh --slot N leases exactly that slot, or refuses"
 # bug f1162428494d0ad1: a repair meant for one tree was run in whichever slot happened to be

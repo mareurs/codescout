@@ -16,8 +16,60 @@
 # command does, and the command's exit status is this script's.
 #
 # A preset CARGO_TARGET_DIR is honoured untouched, as in gate.sh: whoever set it chose.
+#
+# TMPDIR. Test code that takes any `.git` it finds for a repository root fails when the temp
+# dir lies below an empty `.git` (or `.jj`) that nobody removed: 13 librarian::tools tests
+# failed that way under the ambient TMPDIR and passed in the gate, whose TMPDIR is a tmpfs
+# directory (bug 171ecb0b8c6ffdf8; the gate's own look is in scripts/gate.sh). So before the
+# command runs, this walks from ${TMPDIR:-/tmp} up to / for a `.git` or `.jj`. If it finds
+# one, TMPDIR becomes /dev/shm/codescout-targeted-tmp-<uid> (mode 700, kept between runs) for
+# this command only, and one line on stderr names the marker directory and both values. It
+# only warns, and leaves TMPDIR alone, when /dev/shm is absent or unwritable, when that
+# directory is not a real directory owned by this user, or when it has a marker above it
+# too. It never refuses and never changes the exit status. With no marker nothing changes
+# and nothing is printed. CODESCOUT_GATE_TMP_PREFLIGHT=off skips all of it, as in gate.sh.
 
 set -u
+
+# tmp_marker_above <dir> — print the nearest directory at or above <dir> that holds a `.git` or
+# `.jj` (tested with -e, as the code under test does, so an empty directory counts) and return 0.
+# Return 1 when there is none, 2 when <dir> cannot be resolved.
+tmp_marker_above() {
+    local d
+    d=$(cd "$1" 2>/dev/null && pwd -P) || return 2
+    while [ -n "$d" ]; do
+        if [ -e "$d/.git" ] || [ -e "$d/.jj" ]; then printf '%s\n' "$d"; return 0; fi
+        [ "$d" = / ] && break
+        d=$(dirname -- "$d")
+    done
+    return 1
+}
+
+# relocate_tmp — see the TMPDIR paragraph in the header. Always returns 0.
+relocate_tmp() {
+    [ "${CODESCOUT_GATE_TMP_PREFLIGHT:-on}" = off ] && return 0
+    local old="${TMPDIR:-/tmp}" marker new why="" again
+    marker=$(tmp_marker_above "$old") || return 0
+    new="/dev/shm/codescout-targeted-tmp-$(id -u)"
+    if [ ! -d /dev/shm ] || [ ! -w /dev/shm ]; then
+        why="/dev/shm is absent or not writable"
+    elif ! mkdir -p -- "$new" 2>/dev/null; then
+        why="$new cannot be created"
+    elif [ -L "$new" ] || [ ! -d "$new" ] || [ ! -O "$new" ]; then
+        why="$new is not a directory owned by this user"
+    elif ! chmod 700 -- "$new" 2>/dev/null; then
+        why="$new cannot be made mode 700"
+    elif again=$(tmp_marker_above "$new"); then
+        why="$new has a .git or .jj above it too ($again)"
+    fi
+    if [ -n "$why" ]; then
+        echo "with-slot.sh: $marker holds a .git or .jj above TMPDIR ($old), which fails the tests that expect no repository above their temp dir; TMPDIR stays as it is: $why (bug 171ecb0b8c6ffdf8). CODESCOUT_GATE_TMP_PREFLIGHT=off silences this." >&2
+        return 0
+    fi
+    export TMPDIR="$new"
+    echo "with-slot.sh: $marker holds a .git or .jj above TMPDIR ($old), which fails the tests that expect no repository above their temp dir; TMPDIR is now $new for this command (bug 171ecb0b8c6ffdf8). CODESCOUT_GATE_TMP_PREFLIGHT=off keeps the ambient TMPDIR." >&2
+    return 0
+}
 
 if [ $# -eq 0 ]; then
     cat >&2 <<'EOF'
@@ -43,9 +95,10 @@ if [ "$1" = "--slot" ]; then
     [ -z "${CARGO_TARGET_DIR:-}" ] || { echo "with-slot.sh: --slot contradicts the preset CARGO_TARGET_DIR" >&2; exit 2; }
 fi
 
-[ -n "${CARGO_TARGET_DIR:-}" ] && exec "$@"
+[ -n "${CARGO_TARGET_DIR:-}" ] && { relocate_tmp; exec "$@"; }
 
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
+relocate_tmp
 exec "$@"
