@@ -17,6 +17,7 @@ use crate::tools::symbol::call_graph::traversal::{
 use crate::tools::symbol::scan_budget::{is_compiled_twin, scan_walk, ScanBudget, ScanCoverage};
 use crate::tools::{OutputForm, Tool, ToolContext};
 
+mod detail_level;
 mod identity;
 mod rust_lexical;
 mod rust_target;
@@ -711,7 +712,7 @@ impl Tool for CallGraph {
         let rel_path = require_path_param(&input)?;
         let direction_str = input["direction"].as_str().unwrap_or("callers");
         let max_depth = input["max_depth"].as_u64().unwrap_or(3).min(10) as u32;
-        let detail_full = input["detail_level"].as_str() == Some("full");
+        let detail_full = detail_level::read_detail_level(&input)?;
 
         let directions: Vec<Direction> = match direction_str {
             "callers" => vec![Direction::Callers],

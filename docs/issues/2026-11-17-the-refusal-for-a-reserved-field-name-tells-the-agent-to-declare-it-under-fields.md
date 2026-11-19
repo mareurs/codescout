@@ -1,10 +1,11 @@
 ---
 id: '0c3f2e6c9392410e'
 kind: bug
-status: open
+status: taken
 title: 'BUG: the refusal for a reserved field name tells the agent to declare it under fields, which cannot work'
 tags:
 - cluster/hint-composed-without-the-request
+claimed_by: 4bbde027-1431-49b4-b1f0-30a54064c53c
 opened: 2026-11-17
 owner: marius
 severity: low
