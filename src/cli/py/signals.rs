@@ -157,6 +157,11 @@ mod unix {
     /// Whether the runner leads its session (`getsid(0) == getpid()`), read when the handlers are
     /// installed: then a hangup's SIGHUP from the kernel reaches the runner alone.
     static LEADER: AtomicBool = AtomicBool::new(false);
+    /// Held by every [`Forwarding`] while it lives, in test builds. The handler state above is
+    /// process-wide and [`Forwarding::install`] resets it, so tests that install forwarding must
+    /// not overlap: one that did would zero another's [`MASK`] between its signal and its read.
+    #[cfg(test)]
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The handler: records the signal and sends it on to the child, or leaves it pending when
     /// there is no child yet. Async-signal-safe: atomics, a read of `info` and `kill` only.
@@ -226,6 +231,9 @@ mod unix {
     /// The dispositions [`Forwarding::install`] replaced, put back on drop.
     pub(super) struct Forwarding {
         previous: Vec<(libc::c_int, libc::sigaction)>,
+        /// Declared last, so it drops after [`Drop::drop`] has put the dispositions back.
+        #[cfg(test)]
+        _serial: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Forwarding {
@@ -235,6 +243,8 @@ mod unix {
         /// handler never interrupts another between its store of [`PENDING`] and its read of
         /// [`CHILD`], where the outer signal would be lost.
         pub(super) fn install() -> Self {
+            #[cfg(test)]
+            let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
             CHILD.store(0, SeqCst);
             PENDING.store(0, SeqCst);
             MASK.store(0, SeqCst);
@@ -267,7 +277,11 @@ mod unix {
                     }
                 }
             }
-            Forwarding { previous }
+            Forwarding {
+                previous,
+                #[cfg(test)]
+                _serial: serial,
+            }
         }
 
         /// From now on the signals go to `pid`; one that came before is sent now.
