@@ -198,6 +198,64 @@ async fn a_lifecycle_entry_create_on_the_derived_path_lists_nothing_and_drops_id
     assert_eq!(row.status, "open");
     assert_eq!(row.title.as_deref(), Some("Pick X"));
 }
+/// A lifecycle create into a folder git ignores: nothing refuses it (`load_collection` walks the
+/// folder, `check_key` compares listed paths only), and the new file is not listed, so its key
+/// addresses nothing and the result keeps `id`. The ignore rules are asked in process, so the
+/// create still lists nothing. Entries are ignored by a name pattern here (the readme is listed),
+/// the collection by its folder.
+#[tokio::test]
+async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing() {
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::lifecycle::scan::{key_listings_of, list_checkout_paths};
+    use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+    let sorted_keys = |v: &Value| {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    };
+
+    let readme = ledger();
+    let (_tmp, root) = opted_in(&[
+        (README, readme.as_str()),
+        ("docs/trackers/ledgers/d/.gitignore", "2*.md\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+    let v = call(&ctx, pick_x(json!({}))).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root).unwrap().contains(&pick_x_rel()),
+        "precondition: git does not list the entry"
+    );
+    assert_eq!(
+        sorted_keys(&v),
+        ["collection", "id", "key", "rel_path"],
+        "{v}"
+    );
+    assert_eq!(v["id"], json!(id_at(&root, &pick_x_rel())), "{v}");
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "an entry create lists nothing"
+    );
+
+    let (_tmp, root) = opted_in(&[("docs/trackers/ledgers/.gitignore", "frictions/\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+    let v = call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root)
+            .unwrap()
+            .contains(&NEW_README.to_owned()),
+        "precondition: git does not list the readme"
+    );
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, NEW_README)), "{v}");
+    assert_eq!(
+        key_listings_of(&root),
+        listed,
+        "a collection create lists nothing"
+    );
+}
 
 #[tokio::test]
 async fn rel_path_and_collection_together_are_refused() {

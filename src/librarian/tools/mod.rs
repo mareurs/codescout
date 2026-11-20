@@ -613,14 +613,18 @@ pub(crate) fn derived_checkout_for_result(
 /// `full` (E4c2-R3, R6): its `rel_path` below the first managed root that holds it
 /// ([`written_location`]), the key the scanner gives it ([`key_below`]), and whether the result
 /// keeps `id`. It does when the key is null (a); when the file lies outside the session's git root,
-/// so it belongs to another repository (c); and otherwise by one count of the key's holders over
+/// so it belongs to another repository (c); and otherwise by one listing of the key's holders over
 /// `project.git_root` ([`key_holders_in_checkout`], never the project folder, which git refuses to
-/// list from): another holder (b), a count that fails, or a count of none (the file is not listed,
-/// so no read finds it by its key) (d).
+/// list from). The result drops `id` only when the written file, by its path below the git root,
+/// is the one holder: another holder (b), a listing that fails, or a listing the written file is
+/// not in (git ignores it, or it lies in a nested repository, so no read finds it by its key and
+/// the key names another document or none) keeps it (d).
 ///
-/// `key_is_unique`: the caller has already refused every other holder of the key (the lifecycle
-/// entry and collection creates, `check_key`), so nothing is counted. `None` when no managed root
-/// holds `full`; the result then keeps its old names.
+/// `key_is_unique`: the caller has already refused every other listed holder of the key (the
+/// lifecycle entry and collection creates, `check_key`), so nothing is listed; the one question
+/// left, whether git lists the new file at all, is asked of the ignore rules in process
+/// ([`git_ignores`]), and an ignored file keeps `id`. `None` when no managed root holds `full`; the
+/// result then keeps its old names.
 ///
 /// [`key_holders_in_checkout`]: crate::librarian::lifecycle::scan::key_holders_in_checkout
 pub(crate) fn written_names(
@@ -629,28 +633,55 @@ pub(crate) fn written_names(
     full: &std::path::Path,
     key_is_unique: bool,
 ) -> Option<derived_read::DocNames> {
-    use crate::librarian::identity::key::Key;
+    use crate::librarian::identity::key::{components, Key};
     use crate::librarian::lifecycle::scan::key_holders_in_checkout;
     let (root, rel_path) = written_location(ctx, full)?;
     let key = key_below(&root, &rel_path);
     let names =
         derived_read::DocNames::new(rel_path, key).foreign(!full.starts_with(&project.git_root));
-    if names.needs_id || key_is_unique {
+    if names.needs_id {
         return Some(names);
     }
     let Some(key) = names.key.as_deref().and_then(|k| Key::parse(k).ok()) else {
         return Some(names.unsure());
     };
+    // The path git lists the written file under: relative to the git root, `/`-separated. The
+    // managed-root-relative `rel_path` is not it when a workspace root sits below the git root.
+    let Some(own) = full
+        .strip_prefix(&project.git_root)
+        .ok()
+        .and_then(std::path::Path::to_str)
+        .map(|rel| components(rel).join("/"))
+    else {
+        return Some(names.unsure());
+    };
+    if key_is_unique {
+        return Some(match git_ignores(&project.git_root, &own) {
+            Some(false) => names,
+            _ => names.unsure(),
+        });
+    }
     Some(match key_holders_in_checkout(&project.git_root, &key) {
-        Ok(0) => names.unsure(),
-        Ok(holders) => names.shared(holders),
+        Ok(holders) if holders.contains(&own) => names.shared(holders.len()),
+        Ok(_) => names.unsure(),
         Err(e) => {
             tracing::warn!(
-                "a write result keeps `id`: the holders of the key `{key}` cannot be counted: {e:#}"
+                "a write result keeps `id`: the holders of the key `{key}` cannot be listed: {e:#}"
             );
             names.unsure()
         }
     })
+}
+
+/// Whether the repository at `git_root` ignores the untracked file at `rel_path` (below the git
+/// root, `/`-separated), by libgit2's ignore rules: the `.gitignore` files, `info/exclude` and the
+/// configured excludes file, as `git ls-files --exclude-standard` reads them. In process: no git
+/// child and no listing. `None` when the repository cannot be opened or the rules cannot be read.
+/// For a file a write has just created (so untracked), "not ignored" is "git lists it", except
+/// inside a nested repository, which git does not descend into and this does not see.
+fn git_ignores(git_root: &std::path::Path, rel_path: &str) -> Option<bool> {
+    let repo = git2::Repository::open(git_root).ok()?;
+    repo.is_path_ignored(std::path::Path::new(rel_path)).ok()
 }
 
 /// The actions a tool's callable schema accepts: its `action` enum (the full callable list,

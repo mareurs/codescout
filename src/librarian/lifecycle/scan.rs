@@ -143,18 +143,21 @@ fn list_checkout_paths_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<
     require_top_level(root, git_for)?;
     list_paths(root, git_for)
 }
-/// How many documents of the checkout at `git_root` hold `key` (E4c2-R6 (b)): the paths
-/// [`list_checkout_paths`] gives (tracked or untracked, not ignored) whose `key_of` is `key`,
-/// without the paths the repository's key-space file puts outside the key space (they hold no
-/// key: the derived index skips them). `git_root` must be the top level of its checkout, else an
-/// error; an unreadable key-space file is an error too. Two git processes; reads no document but
-/// the key-space file.
+
+/// The documents of the checkout at `git_root` that hold `key` (E4c2-R6 (b)), as repo-relative `/`
+/// paths, sorted: the paths [`list_checkout_paths`] gives (tracked or untracked, not
+/// ignored) whose `key_of` is `key`, without the paths the repository's key-space file puts outside
+/// the key space (they hold no key: the derived index skips them). `git_root` must be the top level
+/// of its checkout, else an error; an unreadable key-space file is an error too. Two git processes;
+/// reads no document but the key-space file.
 ///
-/// A write result calls it once for the document it wrote, which git now lists among the holders.
+/// A write result calls it once for the document it wrote. A file git does not list (an ignored
+/// path, a file inside a nested repository) is not among the holders even when it has the key, so
+/// the caller asks whether its own path is, not only how many there are.
 pub(crate) fn key_holders_in_checkout(
     git_root: &Path,
     key: &crate::librarian::identity::key::Key,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Vec<String>> {
     #[cfg(test)]
     count_listing(git_root);
     key_holders_in_checkout_with(git_root, key, &git)
@@ -164,15 +167,15 @@ fn key_holders_in_checkout_with(
     git_root: &Path,
     key: &crate::librarian::identity::key::Key,
     git_for: GitFor,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Vec<String>> {
     use crate::librarian::identity::{key::key_of, key_space};
     let paths = list_checkout_paths_with(git_root, git_for)?;
     let space = key_space::load(git_root)?;
     Ok(paths
-        .iter()
+        .into_iter()
         .filter(|p| !space.is_outside(p))
         .filter(|p| key_of(p).is_ok_and(|k| &k == key))
-        .count())
+        .collect())
 }
 
 /// How often [`key_holders_in_checkout`] was asked about each root, in this process. Keyed by the
@@ -463,7 +466,11 @@ mod tests {
         let x = Key::parse("x").unwrap();
 
         let holders = |root: &Path| key_holders_in_checkout_with(root, &x, &hermetic).unwrap();
-        assert_eq!(holders(&root), 3, "control: no key-space file yet");
+        assert_eq!(
+            holders(&root),
+            ["contrib/x.md", "docs/x.md", "notes/x.md"],
+            "control: no key-space file yet"
+        );
         write(
             &root,
             ".codescout/key-space.toml",
@@ -471,12 +478,12 @@ mod tests {
         );
         assert_eq!(
             holders(&root),
-            2,
-            "docs/x.md and notes/x.md; contrib/x.md is outside the key space"
+            ["docs/x.md", "notes/x.md"],
+            "contrib/x.md is outside the key space"
         );
         assert_eq!(
             key_holders_in_checkout_with(&root, &Key::parse("y").unwrap(), &hermetic).unwrap(),
-            1
+            ["docs/y.md"]
         );
 
         let err = key_holders_in_checkout_with(&root.join("docs"), &x, &hermetic).unwrap_err();

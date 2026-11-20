@@ -556,3 +556,84 @@ async fn link_superseded_follows_the_reference_rule() {
         assert_eq!(out["rel_path"], json!("docs/specs/old-plan.md"), "{out}");
     }
 }
+
+/// R3 (d): the write lands on a path git ignores, while one listed file holds its key. The one
+/// holder the count finds is that other file, so the key names it and not the write: the result
+/// keeps `id`.
+#[tokio::test]
+async fn a_write_git_ignores_keeps_id_when_another_file_holds_its_key() {
+    let (_tmp, root) = opted_in(&[("docs/x.md", "# x\n"), ("ignored/.gitignore", "*.md\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+    let listed = key_listings_of(&root);
+
+    let v = create::call(&ctx, spec("ignored/x.md")).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root)
+            .unwrap()
+            .contains(&"ignored/x.md".to_owned()),
+        "precondition: git does not list the write"
+    );
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, "ignored/x.md")), "{v}");
+    assert_eq!(v["key"], json!("x"), "{v}");
+    assert_eq!(
+        key_listings_of(&root) - listed,
+        1,
+        "still one listing per write"
+    );
+}
+
+/// R3 (d), the same through a nested repository: git does not descend into it, so a write there
+/// is not listed and the one listed holder of its key is another file. The result keeps `id`.
+#[tokio::test]
+async fn a_write_inside_a_nested_repository_keeps_id_when_another_file_holds_its_key() {
+    let (_tmp, root) = opted_in(&[("docs/x.md", "# x\n")]);
+    let nested = root.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "--quiet"]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = create::call(&ctx, spec("nested/x.md")).await.unwrap();
+    assert!(
+        !list_checkout_paths(&root)
+            .unwrap()
+            .contains(&"nested/x.md".to_owned()),
+        "precondition: git does not list the write"
+    );
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, "nested/x.md")), "{v}");
+    assert_eq!(v["key"], json!("x"), "{v}");
+}
+
+/// R3 (d): no listed file holds the key, not even the write (git ignores it), so the key
+/// addresses nothing and the result keeps `id`.
+#[tokio::test]
+async fn a_write_whose_key_no_listed_file_holds_keeps_id() {
+    let (_tmp, root) = opted_in(&[("ignored/.gitignore", "*.md\n")]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = create::call(&ctx, spec("ignored/lonely.md")).await.unwrap();
+    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    assert_eq!(v["id"], json!(id_at(&root, "ignored/lonely.md")), "{v}");
+    assert_eq!(v["key"], json!("lonely"), "{v}");
+}
+
+/// The other side of the membership rule: a listed write that is the one holder of its key drops
+/// `id`, in a checkout that also holds an ignored file of another key and a listed file of
+/// another key.
+#[tokio::test]
+async fn a_listed_write_that_is_the_one_holder_of_its_key_drops_id() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/x.md", "# x\n"),
+        ("ignored/.gitignore", "*.md\n"),
+        ("ignored/y.md", "# y\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = create::call(&ctx, spec("docs/specs/fresh.md"))
+        .await
+        .unwrap();
+    assert_eq!(sorted_keys(&v), ["key", "rel_path"], "{v}");
+    assert_eq!(v["key"], json!("fresh"), "{v}");
+    assert_eq!(v["rel_path"], json!("docs/specs/fresh.md"), "{v}");
+}
