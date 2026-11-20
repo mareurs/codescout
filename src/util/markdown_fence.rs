@@ -137,14 +137,14 @@ pub fn fences_balanced<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     }
     !state.in_fence()
 }
+
 /// For each of `lines`, whether it is code: a fence delimiter or a line inside a fenced block.
 ///
 /// This is the one fence rule every heading scan in this tree reads a document by: fences count
 /// only when they balance over ALL of `lines` ([`fences_balanced`]); otherwise every line is text,
 /// so a half-fence left by an in-flight edit hides no heading. Pass the whole document, never the
 /// part from some heading onward: a part can balance where the document does not, and two scans
-/// that disagree on that read different section extents from one document. See
-/// `docs/issues/2026-11-19-two-section-parsers-disagree-on-fences-in-the-memory-section-verbs-and-the-sections-filter.md`.
+/// that read different parts disagree on where a section ends.
 pub fn code_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
     let lines: Vec<&str> = lines.into_iter().collect();
     if !fences_balanced(lines.iter().copied()) {
@@ -155,6 +155,24 @@ pub fn code_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
         .iter()
         .map(|line| fence.feed(line) || fence.in_fence())
         .collect()
+}
+
+/// The index in `lines` of the fence opener a full scan leaves open, or `None` when every fence
+/// closes. It is the line that makes [`fences_balanced`] false.
+pub fn unclosed_fence_line<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let mut fence = FenceState::new();
+    let mut opened = None;
+    for (i, line) in lines.into_iter().enumerate() {
+        let was_open = fence.in_fence();
+        if fence.feed(line) && !was_open {
+            opened = Some(i);
+        }
+    }
+    if fence.in_fence() {
+        opened
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -311,5 +329,15 @@ after";
         let lines = ["```", "## S", "~~~", "## fake", "~~~", "## Next"];
         assert_eq!(code_lines(lines), [false; 6]);
         assert!(code_lines(lines[1..].iter().copied())[2], "the part alone");
+    }
+    #[test]
+    fn unclosed_fence_line_names_the_opener_left_open() {
+        assert_eq!(
+            unclosed_fence_line(["a", "```", "b", "```", "~~~", "c"]),
+            Some(4)
+        );
+        assert_eq!(unclosed_fence_line(["a", "```", "b", "```"]), None);
+        // A shorter run inside a longer fence is content, so the opener is still line 0.
+        assert_eq!(unclosed_fence_line(["````", "```", "x"]), Some(0));
     }
 }
