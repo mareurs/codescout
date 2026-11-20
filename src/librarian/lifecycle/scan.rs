@@ -42,11 +42,30 @@ pub struct LifecycleReport {
     pub skipped: Vec<SkippedDoc>,
 }
 
-/// `git` run against `root`, with the variables that would redirect it removed.
+/// `git` run against `root`, with the variables that would change what `ls-files` lists removed.
+///
+/// - `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` redirect git to another repository or index
+///   than the one at `root`.
+/// - `GIT_LITERAL_PATHSPECS` and `GIT_NOGLOB_PATHSPECS` make git read `':(icase)*.md'` as a
+///   literal name, so the scan lists only the files under `docs/trackers`.
+/// - `GIT_GLOB_PATHSPECS` makes `*` stop at a `/`, so the scan lists no Markdown file in a
+///   subfolder.
+///
+/// The list omits `GIT_PREFIX`, `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY` (the other names in
+/// `GIT_REDIRECTING_ENV`) and `GIT_ICASE_PATHSPECS`: each leaves this command's listing unchanged
+/// (measured in
+/// `docs/issues/2026-11-20-lifecycle-scan-lists-no-files-when-a-pathspec-variable-is-exported.md`).
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
-    for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+    for var in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+    ] {
         cmd.env_remove(var);
     }
     cmd
@@ -687,12 +706,79 @@ mod tests {
     #[test]
     fn the_git_builder_removes_the_variables_that_redirect_git() {
         let cmd = git(Path::new("."));
-        for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_LITERAL_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_GLOB_PATHSPECS",
+        ] {
             let entry = cmd
                 .get_envs()
                 .find(|(k, _)| *k == std::ffi::OsStr::new(var));
             assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
         }
+    }
+
+    /// A pathspec variable changes how git reads the pathspec `list_paths` passes, so with one
+    /// exported the listing loses files without an error. The subject is the process environment,
+    /// so each case runs in a child process whose environment carries the variable
+    /// (`platform::test_child`, `docs/conventions/test-env-isolation.md`). One child per variable:
+    /// a child runs a single body.
+    fn a_pathspec_variable_does_not_change_the_listing(name: &str, var: &str) {
+        crate::platform::test_child::run(module_path!(), name, &[(var, Some("1"))], || {
+            let dir = checkout();
+            for rel in ["a.md", "B.MD", "sub/s.md", "docs/trackers/t.md"] {
+                write(dir.path(), rel, "# x\n");
+            }
+            let all = ["B.MD", "a.md", "docs/trackers/t.md", "sub/s.md"];
+
+            // Control: the same listing through a git that keeps the variable loses files, so
+            // the variable matters in this environment.
+            let bare = |dir: &Path| {
+                let mut cmd = Command::new("git");
+                cmd.arg("-C")
+                    .arg(dir)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("XDG_CONFIG_HOME", dir)
+                    .env("LC_ALL", "C");
+                cmd
+            };
+            let kept = list_paths(dir.path(), &bare).unwrap();
+            assert!(
+                kept.len() < all.len(),
+                "{var}=1 left the listing whole: {kept:?}"
+            );
+
+            let paths = list_checkout_paths_with(dir.path(), &hermetic).unwrap();
+            assert_eq!(paths, all, "{var}=1 changed what the scan lists");
+        });
+    }
+
+    #[test]
+    fn exported_literal_pathspecs_do_not_change_the_scan() {
+        a_pathspec_variable_does_not_change_the_listing(
+            "exported_literal_pathspecs_do_not_change_the_scan",
+            "GIT_LITERAL_PATHSPECS",
+        );
+    }
+
+    #[test]
+    fn exported_noglob_pathspecs_do_not_change_the_scan() {
+        a_pathspec_variable_does_not_change_the_listing(
+            "exported_noglob_pathspecs_do_not_change_the_scan",
+            "GIT_NOGLOB_PATHSPECS",
+        );
+    }
+
+    #[test]
+    fn exported_glob_pathspecs_do_not_change_the_scan() {
+        a_pathspec_variable_does_not_change_the_listing(
+            "exported_glob_pathspecs_do_not_change_the_scan",
+            "GIT_GLOB_PATHSPECS",
+        );
     }
 
     #[cfg(unix)]
