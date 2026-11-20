@@ -6634,7 +6634,7 @@ mod tests {
     /// from the labels of kept parameters. **`doc` is the only row that moves: schema
     /// 18_119 → 15_684, row 19_601 → 17_166**; descriptions (7_003) and annotations (757)
     /// are identical. The constant is NOT lowered: the freed room is headroom for the next
-    /// project (new parameters on other tools need it), not a ratchet to spend. The nine
+    /// project (later additions to the tool surface), not a ratchet to spend. The nine
     /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
     ///
     /// **Kept 2026-11-19, 57_574, after seven description edits and one nested property left

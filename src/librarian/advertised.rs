@@ -1,5 +1,8 @@
 //! The `doc` schema as `list_tools` advertises it: the full callable schema minus the actions
-//! that stay callable but are not listed, and minus the parameters only those actions read.
+//! that stay callable but are not listed, and minus the parameters only those actions read
+//! (`DOC_HIDDEN`). It also drops the nested properties only a hidden action honours
+//! (`DOC_HIDDEN_NESTED`) and edits the descriptions of kept properties so that none names a
+//! removed parameter (`DOC_TEXT_EDITS`). The callable schema keeps all of it.
 
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -18,6 +21,7 @@ pub(crate) const DOC_HIDDEN: &[(&str, &[&str])] = &[
     ("event_list", &["kinds", "since", "until"]),
     ("augment", &["merge"]),
 ];
+
 /// Text edits to the descriptions of kept properties, applied to the advertised schema only: each
 /// is (path, text to find, replacement), the path being `prop` or `prop.sub`. They remove the
 /// clauses that describe a hidden action and the references to a hidden parameter, which the
@@ -539,14 +543,44 @@ mod tests {
     }
 
     /// Whether `text` names `param` as a parameter: a name with an underscore anywhere, a plain
-    /// word (`merge`, `depth`) only in backticks or written `word=`.
+    /// word (`merge`, `depth`) only in backticks, written `word=` or as a JSON key `"word":`.
     fn names_param(text: &str, param: &str) -> bool {
         if param.contains('_') {
             return text.contains(param);
         }
         let escaped = regex::escape(param);
-        let pattern = format!(r"`{escaped}`|(^|[^A-Za-z_]){escaped}=");
+        let pattern = format!(r#"`{escaped}`|(^|[^A-Za-z_]){escaped}=|"{escaped}"\s*:"#);
         regex::Regex::new(&pattern).unwrap().is_match(text)
+    }
+    /// `names_param` is the instrument behind
+    /// `an_advertised_property_description_names_no_hidden_parameter`. It must see every form a
+    /// description can use to name a parameter, and it must not see a word that only contains
+    /// the name: an instrument that misses a form passes the description it should refuse.
+    #[test]
+    fn names_param_reads_each_form_a_description_can_use() {
+        let named = [
+            ("see the top-level `merge` property", "merge"),
+            ("pass merge=true to patch", "merge"),
+            (r#"send {"merge": true}"#, "merge"),
+            (r#"send { "merge" : true }"#, "merge"),
+            ("read threshold_hours first", "threshold_hours"),
+        ];
+        for (text, param) in named {
+            assert!(names_param(text, param), "`{param}` is named in: {text}");
+        }
+        let not_named = [
+            ("the merge of two rows", "merge"),
+            ("a merged row", "merge"),
+            ("unmerge=1", "merge"),
+            (r#"send {"merged": true}"#, "merge"),
+            ("depth of the tree", "depth"),
+        ];
+        for (text, param) in not_named {
+            assert!(
+                !names_param(text, param),
+                "`{param}` is not named in: {text}"
+            );
+        }
     }
 
     /// Every substitution of `DOC_TEXT_EDITS` finds its text in the callable schema and leaves
