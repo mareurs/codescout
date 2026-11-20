@@ -6,7 +6,7 @@
 - `src/tools/core/types.rs` — `Tool` trait, `ToolContext`; read before adding/modifying a tool
 - `src/tools/mod.rs` — the LIVE module index; `src/tools/` is grouped (`symbol/`, `semantic/`, `markdown/`, `memory/`, `config/`, `edit_file/`, `run_command/`), not flat
 - `src/agent/mod.rs::Agent::new` — project activation and workspace discovery
-- `src/librarian/tools/` — one file per doc verb: `find.rs`, `get.rs`, `update.rs`, `event_create.rs`, `augment.rs`, `doctor.rs`
+- `src/librarian/tools/` — one file per doc verb: `find.rs`, `get.rs`, `update.rs`, `event_create.rs`, `augment.rs`, `doctor.rs`; `artifact.rs` dispatches them; `src/librarian/advertised.rs` decides which actions `tools/list` shows
 - `crates/codescout-embed/src/lib.rs` — embedding factory + chunk-size formula
 
 ## Key Abstractions
@@ -37,6 +37,7 @@
 
 - Run `./scripts/gate.sh`: Python lane, `./scripts/fmt-mine.sh`, clippy, `cargo nextest run --workspace --no-default-features` (lean), `cargo nextest run --workspace` (default), each followed by `cargo test --workspace --doc`, in a leased `target/`. Detail: memory `development-commands`
 - `cargo build` (dev) does not refresh the live MCP binary — only `cargo build --release`/`cargo rb`, then `/mcp`
+- `doc` advertises 9 actions in `tools/list` but accepts all 18 by name; a hidden action also runs through the door, `codescout call doc '<json>'`. Change the advertised set in `advertised.rs`, not in the callable schema
 - Keep write-tool responses compact: acknowledgements or operation metadata, without echoing file contents
 - `RecoverableError` for expected failures, `anyhow::bail!` for genuine bugs
 - Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); bump `ONBOARDING_VERSION` for the `onboarding_prompt` slice or `builders.rs`, never for the server-instructions slice

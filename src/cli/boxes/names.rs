@@ -92,7 +92,9 @@ pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
-/// A `__pycache__` folder (the bytecode of an imported verb) is no box and is left out.
+/// The callers pass `.codescout/scripts`, `.codescout/state` and the lifecycle folders of
+/// `docs/trackers`. A `__pycache__` folder (the bytecode cache Python writes beside an imported
+/// module) is no box and is left out.
 pub fn folders(root: &Path, base: &str) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(root.join(base)) else {
         return Vec::new();

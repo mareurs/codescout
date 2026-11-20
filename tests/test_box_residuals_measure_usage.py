@@ -5,6 +5,7 @@ a small SQLite file built here with the columns the verb reads, so no test touch
 """
 import datetime
 import importlib.util
+import json
 import sqlite3
 import sys
 import types
@@ -76,7 +77,7 @@ def doc_row(action, session, days_ago=1):
 
 
 def command_row(command, session, days_ago=1):
-    return ("run_command", stamp(days_ago), '{"command": "%s"}' % command, session)
+    return ("run_command", stamp(days_ago), json.dumps({"command": command}), session)
 
 
 ROWS = [
@@ -117,11 +118,68 @@ def test_it_counts_doc_actions_and_puts_unreadable_input_under_no_action(world, 
 def test_it_counts_the_runs_that_hold_each_phrase_and_the_overlap_is_not_summed(world, tmp_path):
     result = measure(world, tmp_path)
     assert result["runs"] == {
-        "codescout py": {"runs": 3, "sessions": 3},
-        "codescout call doc": {"runs": 1, "sessions": 1},
-        "codescout box": {"runs": 2, "sessions": 1},
+        "codescout py": {"runs": 3, "sessions": 3, "mentions": 0},
+        "codescout call doc": {"runs": 1, "sessions": 1, "mentions": 0},
+        "codescout box": {"runs": 2, "sessions": 1, "mentions": 0},
     }
     assert result["run_command"] == 7
+
+
+def test_a_subagent_id_is_counted_with_its_root_session(world, tmp_path):
+    rows = [
+        doc_row("get", "r1"),
+        doc_row("get", "r1/a1"),
+        doc_row("get", "r1/a2"),
+        doc_row("get", "r2/a1"),
+        command_row("codescout py x", "r1/a1"),
+        command_row("codescout py y", "r1"),
+    ]
+    result = measure(world, tmp_path, rows)
+    assert result["sessions"] == 2 and result["session_ids"] == 4
+    assert result["doc_sessions"] == 2
+    assert result["runs"]["codescout py"] == {"runs": 2, "sessions": 1, "mentions": 0}
+
+
+INVOCATIONS = [
+    ("codescout py x.py", {"codescout py"}),
+    ("cd x && codescout py -", {"codescout py"}),
+    ("FOO=1 codescout box residuals add", {"codescout box"}),
+    ('/home/u/bin/codescout call doc \'{"action": "get"}\'', {"codescout call doc"}),
+    ("echo hi; codescout box", {"codescout box"}),
+    ("(codescout py -)", {"codescout py"}),
+    ("x=$(codescout call doc '{}')", {"codescout call doc"}),
+    ("codescout box residuals add <<'EOF'\n{\"title\": \"x\"}\nEOF", {"codescout box"}),
+    ("codescout py a && codescout box b", {"codescout py", "codescout box"}),
+]
+MENTIONS = [
+    'git commit -m "fix codescout py and codescout box"',
+    "git log --grep='codescout call doc'",
+    "grep -rn 'codescout py' docs",
+    "cat <<'EOF'\ncodescout box residuals add\nEOF",
+    'echo "run: a; codescout py x"',
+    "ls codescout-box-notes",
+    "grep box src/cli",
+    "python3 call doc",
+]
+
+
+@pytest.mark.parametrize("command,labels", INVOCATIONS)
+def test_a_command_that_starts_with_the_phrase_is_an_invocation(world, command, labels):
+    assert world.verb.invocations(command) == labels
+
+
+@pytest.mark.parametrize("command", MENTIONS)
+def test_a_command_that_only_names_the_phrase_is_not_an_invocation(world, command):
+    assert world.verb.invocations(command) == set()
+
+
+def test_a_mention_is_counted_apart_from_a_run(world, tmp_path):
+    rows = [command_row("codescout py x", "s1")] + [command_row(c, "s2") for c in MENTIONS[:4]]
+    result = measure(world, tmp_path, rows)
+    assert result["runs"]["codescout py"] == {"runs": 1, "sessions": 1, "mentions": 2}
+    assert result["runs"]["codescout box"] == {"runs": 0, "sessions": 0, "mentions": 2}
+    assert result["runs"]["codescout call doc"] == {"runs": 0, "sessions": 0, "mentions": 1}
+
 
 
 def test_a_row_older_than_the_window_is_not_counted(world, tmp_path):
@@ -138,7 +196,7 @@ def test_a_dry_run_prints_the_entry_and_files_nothing(world, tmp_path, capsys):
     world.verb.run(["--db", str(db), "--dry-run"], now=NOW)
     out = capsys.readouterr().out
     assert out.startswith("Usage: doc actions through MCP and codescout py runs, 14 days to 2026-11-18 12:00Z")
-    assert "- update: 2" in out and "`codescout py`: 3 runs from 3 sessions" in out
+    assert "- update: 2" in out and "`codescout py`: 3 runs from 3 root sessions" in out
     assert world.creates == []
 
 

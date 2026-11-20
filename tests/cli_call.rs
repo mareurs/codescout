@@ -136,6 +136,76 @@ fn a_read_action_prints_the_tools_json_and_exits_0() {
     assert_eq!(v["items"][0]["title"], "Door One", "{v}");
 }
 
+/// `codescout call doc <input>` with its stdout replaced by `stdout`.
+fn door_to(fx: &Fixture, input: &Value, stdout: Stdio) -> Output {
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    codescout(fx, &["call", "doc", &input.to_string(), "--project", &dir])
+        .stdout(stdout)
+        .output()
+        .unwrap()
+}
+
+/// A stdio whose reader is gone: a pipe with its read end closed.
+fn gone() -> Stdio {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    Stdio::from(writer)
+}
+
+/// A stdio that answers every write with ENOSPC.
+#[cfg(target_os = "linux")]
+fn full() -> Stdio {
+    Stdio::from(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap(),
+    )
+}
+
+// mutation: drop every write error of the answer (`let _ = writeln!(..)`). A full disk is not a
+// reader that left: `codescout call doc '{...}' > answer.json` must not report an empty file as a
+// success.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_that_cannot_be_written_fails_and_says_so() {
+    let fx = fixture(1);
+    let out = door_to(&fx, &json!({"action": "find", "kind": "spec"}), full());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("writing to stdout"), "{stderr}");
+}
+
+// mutation: treat a reader that went away (EPIPE) as a failure. `codescout call doc ... | head -0`
+// is a routine pipeline, and the call has already done its work.
+#[test]
+fn an_answer_for_a_reader_that_went_away_is_not_a_failure() {
+    let fx = fixture(1);
+    let out = door_to(&fx, &json!({"action": "find", "kind": "spec"}), gone());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+// mutation: say nothing on stderr when the call itself failed. The write error is the news: the
+// caller's script reads an empty file, not the failure body.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_call_whose_answer_cannot_be_written_still_says_so() {
+    let fx = fixture(1);
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let out = codescout(&fx, &["call", "doc", "[]", "--project", &dir])
+        .stdout(full())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("writing to stdout"), "{stderr}");
+}
+
 // mutation: call `get` with the input unchanged but drop the `id` before the call.
 #[test]
 fn create_then_get_round_trips_through_the_door() {

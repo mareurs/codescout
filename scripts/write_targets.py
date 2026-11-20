@@ -10,7 +10,9 @@ Every name here is re-exported by file-provenance.py, because tests read them th
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
+import shlex
 from typing import Iterator
 
 from provenance_records import HistoryBatch
@@ -213,6 +215,86 @@ def patch_write_targets(patch: str) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
+# The door: `codescout call doc <input>` runs one `doc` call from a shell, so its write is the same
+# event as the MCP tool's and carries the same `action`, `rel_path`, `new_rel_path` and ids. The
+# transcript holds it as a shell command, and the input is a JSON object the COMMAND TEXT may hold:
+# inline in quotes, or on stdin from a heredoc whose delimiter is quoted. Every other shape is
+# UNKNOWN, which is this file's safe direction (a confident wrong name is what it exists to
+# refuse), and each refusal below is one such case:
+#  - `@file`: the file is not the command text, and may be gone or changed when the scan reads it.
+#  - `--project`: a relative `rel_path` is relative to that root, not to the call's cwd.
+#  - `$` or a backtick in a field that names a target: the shell may have rewritten it before
+#    codescout read it (a double-quoted argument, an unquoted heredoc). The body is not checked: a
+#    rewritten body does not move the target.
+#  - the verb not at the start of a command: `echo codescout call doc ...` mentions the door.
+# KNOWN LOSS, as for every Bash write here: `cd sub && codescout call doc ...` resolves a relative
+# `rel_path` against the call's cwd and not against `sub`. `codescout py` scripts that call `doc`
+# are not read at all.
+_DOOR = re.compile(r"(?:^|[;&|(\n])\s*codescout\s+call\s+doc(?=\s)")
+_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?:\n|$)", re.DOTALL)
+_DOOR_TARGET_FIELDS = ("action", "rel_path", "new_rel_path", "id", "src_id", "dst_id", "into_id",
+                       "artifact_id")
+
+
+def _door_object(rest: str):
+    """The input object of the door call whose text after `doc` is `rest`, or None."""
+    first = None
+    try:
+        lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        for tok in lex:
+            if all(c in lex.punctuation_chars for c in tok):
+                break                      # the end of this command
+            if tok == "--project" or tok.startswith("--project="):
+                return None
+            if tok.startswith("--"):
+                continue
+            first = tok
+            break
+    except ValueError:                     # an unclosed quote
+        return None
+    if first is None:
+        return None
+    if first == "-":
+        m = _HEREDOC.search(rest)
+        newline = rest.find("\n")
+        if m is None or (newline >= 0 and m.start() > newline):
+            return None                    # no heredoc, or one that belongs to a later line
+        text = m.group(3)
+    elif first.startswith("{"):
+        text = first
+    else:
+        return None                        # `@file`, or not an object
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    for key in _DOOR_TARGET_FIELDS:
+        value = obj.get(key)
+        if isinstance(value, str) and ("$" in value or "`" in value):
+            return None
+    return obj
+
+
+def door_calls(name: str, inp: object) -> list[dict]:
+    """The `doc` input objects of the door calls in one shell call. Empty for any other call."""
+    if name not in ("Bash", "mcp__codescout__run_command") or not isinstance(inp, dict):
+        return []
+    cmd = inp.get("command")
+    if not isinstance(cmd, str):
+        return []
+    found = (_door_object(cmd[m.end():]) for m in _DOOR.finditer(cmd))
+    return [obj for obj in found if obj is not None]
+
+
+def writes_through_the_door(name: str, inp: object) -> bool:
+    """True when a shell call holds a door call of a `doc` write action."""
+    return any(obj.get("action") in ARTIFACT_WRITE_ACTIONS for obj in door_calls(name, inp))
+
+
+
 def static_targets(name: str, inp: object) -> Iterator[str]:
     """Paths this ONE tool call wrote, from the call alone. Empty for every read-only call.
 
@@ -257,6 +339,9 @@ def static_targets(name: str, inp: object) -> Iterator[str]:
                     yield m.group(1)
             yield from relocation_targets(cmd)
             yield from python_write_targets(cmd)
+            # `codescout call doc '{...}'` is a `doc` write issued through the shell: see `_DOOR`.
+            for door in door_calls(name, inp):
+                yield from static_targets("mcp__codescout__doc", door)
 
 
 def with_targets(batch: HistoryBatch) -> HistoryBatch:

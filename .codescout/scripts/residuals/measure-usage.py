@@ -18,6 +18,7 @@ import argparse
 import datetime
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 
@@ -27,13 +28,22 @@ REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DIRECTION = "memory-and-surface"
 SOURCE = "docs/superpowers/specs/2026-11-17-python-script-runner-design.md"
-# A run_command whose command text holds the phrase. A command can hold more than one phrase, so
-# the counts overlap and are not summed.
+# A run_command whose command text holds the phrase is a mention. It is a run only when a part of
+# the command starts with the phrase (see `invocations`). A command can hold more than one phrase,
+# so the counts overlap and are not summed.
 PHRASES = (
     ("codescout py", "codescout py"),
     ("codescout call doc", "codescout call doc"),
     ("codescout box", "codescout box"),
 )
+# `cc_session_id` is `<session>` for a main session and `<session>/<agent>` for a subagent.
+ROOT_SESSION = (
+    "case when instr(cc_session_id, '/') > 0 then substr(cc_session_id, 1, instr(cc_session_id, '/') - 1) "
+    "else cc_session_id end"
+)
+_QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
+_PART_BREAK = re.compile(r"[;&|(\n]")
+_ENV_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*$")
 
 
 class Refusal(Exception):
@@ -44,12 +54,35 @@ def _command_clause():
     return "case when json_valid(input_json) then json_extract(input_json, '$.command') end"
 
 
+def invocations(command):
+    """The phrase labels that `command` runs, as opposed to the ones it only names.
+
+    Quoted text is dropped and so is everything after a heredoc marker. The rest is cut at `;`, `&`,
+    `|`, `(` and a newline. A part runs a phrase when, after its `NAME=value` words, it starts with
+    `codescout` (any directory) and the words of the phrase. This is a rule, not a proof for each row.
+    """
+    head = _QUOTED.sub('""', command).split("<<", 1)[0]
+    found = set()
+    for part in _PART_BREAK.split(head):
+        words = part.split()
+        while words and _ENV_ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        if not words or os.path.basename(words[0]) != "codescout":
+            continue
+        for label, phrase in PHRASES:
+            tail = phrase.split()[1:]
+            if words[1 : 1 + len(tail)] == tail:
+                found.add(label)
+    return found
+
+
+
 def measure(conn, since):
     """The numbers for the rows of `tool_calls` called at or after `since` (UTC, `YYYY-MM-DD HH:MM:SS`)."""
     first_ever = conn.execute("select min(called_at) from tool_calls").fetchone()[0]
-    rows, sessions, first, last = conn.execute(
-        "select count(*), count(distinct cc_session_id), min(called_at), max(called_at) "
-        "from tool_calls where called_at >= ?",
+    rows, session_ids, sessions, first, last = conn.execute(
+        f"select count(*), count(distinct cc_session_id), count(distinct {ROOT_SESSION}), "
+        "min(called_at), max(called_at) from tool_calls where called_at >= ?",
         (since,),
     ).fetchone()
     tools = dict(
@@ -68,23 +101,31 @@ def measure(conn, since):
         ).fetchall()
     )
     doc_sessions = conn.execute(
-        "select count(distinct cc_session_id) from tool_calls where tool_name = 'doc' and called_at >= ?",
+        f"select count(distinct {ROOT_SESSION}) from tool_calls where tool_name = 'doc' and called_at >= ?",
         (since,),
     ).fetchone()[0]
-    runs = {}
+    runs = {label: {"runs": 0, "sessions": set(), "mentions": 0} for label, _ in PHRASES}
     command = _command_clause()
-    for label, phrase in PHRASES:
-        calls, distinct = conn.execute(
-            f"select count(*), count(distinct cc_session_id) from tool_calls "
-            f"where tool_name = 'run_command' and called_at >= ? and {command} like ?",
-            (since, f"%{phrase}%"),
-        ).fetchone()
-        runs[label] = {"runs": calls, "sessions": distinct}
+    rows_with_command = conn.execute(
+        f"select {ROOT_SESSION}, {command} from tool_calls "
+        f"where tool_name = 'run_command' and called_at >= ? and {command} like '%codescout%'",
+        (since,),
+    ).fetchall()
+    for session, text in rows_with_command:
+        ran = invocations(text)
+        for label, phrase in PHRASES:
+            if label in ran:
+                runs[label]["runs"] += 1
+                runs[label]["sessions"].add(session)
+            elif phrase in text:
+                runs[label]["mentions"] += 1
+    runs = {label: {**data, "sessions": len(data["sessions"])} for label, data in runs.items()}
     return {
         "since": since,
         "first_row_in_database": first_ever,
         "rows": rows,
         "sessions": sessions,
+        "session_ids": session_ids,
         "first": first,
         "last": last,
         "tools": tools,
@@ -106,19 +147,22 @@ def render(result, days, db_label, command_line, now):
         f"**Command:** `{command_line}`",
         "",
         f"**Window:** {result['first']} to {result['last']}: {result['rows']} calls from "
-        f"{result['sessions']} sessions. The first row of the whole database is from {result['first_row_in_database']}.",
+        f"{result['sessions']} root sessions ({result['session_ids']} session ids; a subagent has its own id "
+        f"and counts under its root session). The first row of the whole database is from "
+        f"{result['first_row_in_database']}.",
         "",
-        f"**`doc` through MCP:** {doc_total} calls from {result['doc_sessions']} sessions. By `action`:",
+        f"**`doc` through MCP:** {doc_total} calls from {result['doc_sessions']} root sessions. By `action`:",
         "",
     ]
     lines += [f"- {name}: {count}" for name, count in result["doc_actions"].items()] or ["- none"]
     lines += [
         "",
-        f"**`run_command`:** {result['run_command']} calls. Those whose command text holds the phrase:",
+        f"**`run_command`:** {result['run_command']} calls. Those that run the phrase, and the rows that only "
+        "name it (a commit message, a search, a report):",
         "",
     ]
     lines += [
-        f"- `{label}`: {data['runs']} runs from {data['sessions']} sessions"
+        f"- `{label}`: {data['runs']} runs from {data['sessions']} root sessions; {data['mentions']} mentions"
         for label, data in result["runs"].items()
     ]
     lines += [
@@ -130,9 +174,11 @@ def render(result, days, db_label, command_line, now):
         "",
         "- It records this machine only. It is not a sample of other users: its rows come from the "
         "checkouts and worktrees on this machine, which `project_root` names.",
-        "- The `run_command` counts match the text of the command. A call through a shell variable, "
-        "through `python -m`, through a script that calls codescout, or made by a verb is not counted, "
-        "so each count is a lower bound. The counts overlap: a command with two phrases is in both.",
+        "- A run is a command, or a part of one cut at `;`, `&`, `|`, `(` or a newline, that starts with "
+        "the phrase once quoted text and anything after a heredoc marker are dropped. A call through a "
+        "shell variable, through `python -m`, through a wrapper script, through a script that calls "
+        "codescout, or made by a verb is not counted, so each run count is a lower bound. The rule is "
+        "a count, not a proof for each row. The counts overlap: a command with two phrases is in both.",
         "- A row whose `input_json` is missing or is not valid JSON has no `action` and is counted "
         "as `(no action)`.",
     ]

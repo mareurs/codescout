@@ -106,6 +106,7 @@ from write_targets import (
     ARTIFACT_WRITE_ACTIONS, BASH_WRITE_PATTERNS, CS_WRITE_TOOLS, NATIVE_WRITE_TOOLS, PY_ASSIGN,
     PY_WRITE_LITERAL, PY_WRITE_VAR, RELOCATORS, _Q, _TARGET_NAMES, _operands,
     patch_write_targets, python_write_targets, relocation_targets, static_targets, with_targets,
+    door_calls, writes_through_the_door,
 )
 
 # Calls whose result says nothing about whether the write landed. A shell command that exits
@@ -491,6 +492,11 @@ def catalog_targets(name: str, inp: object, key_root: Path | None = None,
     if not isinstance(inp, dict):
         return
     if name not in _TARGET_NAMES:
+        return
+    if name in ("Bash", "mcp__codescout__run_command"):
+        # A door call (`codescout call doc '{...}'`) names its document by id or key like the MCP tool.
+        for door in door_calls(name, inp):
+            yield from catalog_targets("mcp__codescout__doc", door, key_root, memo)
         return
     if name in ("mcp__codescout__doc",
                 "mcp__codescout__artifact",          # legacy -> doc: pre-ceb5b57a name
@@ -991,14 +997,15 @@ def scan_provenance(root: Path, environ: dict[str, str], modified_since: float |
         pinned = isinstance(pin, str) and Path(pin).is_absolute()
         # The repository a `doc` key is resolved in: the checkout of the call's project, unless
         # the project is not known at this point of the stream.
-        key_root = (checkout_root(str(base)) if op.name == "mcp__codescout__doc"
+        key_root = (checkout_root(str(base)) if (op.name == "mcp__codescout__doc"
+                                                 or writes_through_the_door(op.name, op.input))
                     and base is not None and base is not UNKNOWN_TREE
                     and not (unknowable and not pinned) else None)
         targets = [] if op.atomic and op.outcome == "no-write-refused" else (
             list(op.targets if op.targets is not None else static_targets(op.name, op.input))
             + list(catalog_targets(op.name, op.input, key_root, key_memo)))
         capable = (op.name in CS_WRITE_TOOLS or op.name in NATIVE_WRITE_TOOLS
-                   or op.name == "apply_patch"
+                   or op.name == "apply_patch" or writes_through_the_door(op.name, op.input)
                    or op.name in ("mcp__codescout__doc",
                                "mcp__codescout__artifact",          # legacy -> doc
                                "mcp__codescout__artifact_augment")  # legacy -> doc

@@ -19,10 +19,11 @@ src/
                        allowlist walker), write_ack.rs, param_alias.rs,
                        response_fit.rs, guide_emit.rs, cap_probe.rs
     symbol/          — symbols.rs, references.rs, edit_code.rs, symbol_at.rs,
-                       call_graph/, call_edges/, list_overview.rs, display.rs
+                       call_graph/, call_edges/, list_overview.rs, display.rs,
+                       callers_check.rs, references_page.rs, scan_budget.rs
     semantic/        — semantic_search.rs, index.rs
     markdown/        — read_markdown.rs, edit_markdown.rs, frontmatter.rs
-    memory/          — per-project markdown memory (read/write/list/remember/recall)
+    memory/          — per-project markdown memory (read/write/list/remember/recall; add/edit/drop on topic sections)
     config/          — workspace activate/status/list  ← the `workspace` tool lives HERE
     edit_file/       — exact string replacement
     run_command/     — shell execution
@@ -32,7 +33,8 @@ src/
     probe.rs, peer.rs, rendezvous.rs, approve_write.rs, progress.rs,
     section_coverage.rs, command_summary.rs, edit_repair.rs, file_group.rs,
     format.rs, session_key.rs, guide_rearm.rs, hint_probe.rs, param_probe.rs,
-    invocation_context.rs, libtest_compact.rs
+    invocation_context.rs, libtest_compact.rs, file_page.rs, job_record.rs, self_path.rs,
+    native_provenance_fence.rs, provenance_fence_context.rs, trusted_formatter.rs
 ```
 
 **Two files were DELETED and must not be re-added to the flat-file list above** (a prior
@@ -67,6 +69,8 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
                        (also present, not previously listed: audit_log.rs, librarian.rs, status.rs)
     augmentation_sidecar.rs, classify.rs, filter.rs, freshness.rs, frontmatter.rs,
     ids.rs, indexer.rs, statements.rs, workspace.rs, preview/, prompts/,
+    adapter.rs (`adapters_for` wraps the tools as the registered `doc` and `librarian`),
+    advertised.rs (which `doc` actions `tools/list` shows; the rest stay callable by name),
     read_door.rs (the read door: judges every file the librarian reads against the deny-list
     and the door root), reindex_progress.rs, util.rs
   lsp/               — LSP client, mux, per-language servers, circuit breaker
@@ -77,7 +81,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
   operator_rules/    — operator profiles + compiled-in rule ledger
   usage/             — usage.db recorder (MCP calls only — Bash work is invisible to it)
   ast/ symbol/ git/ fs/ config/ memory/ library/ legibility/ peer/ platform/
-  migrate/ dashboard/ mcp_resources/ util/ cli/ bin/ engines/ server/ (test-only)
+  migrate/ dashboard/ mcp_resources/ util/ cli/ bin/ engines/ observations/ server/ (test-only)
 ```
 
 **Do not navigate from this listing — navigate with `symbols`.** A directory tree in prose
@@ -95,7 +99,7 @@ are always registered** (`ReadFile`, `Tree`, `Grep`, `CreateFile`, `EditFile`, `
 `librarian`** from `crate::librarian::adapters_for(lib_ctx)` when the librarian is enabled at
 runtime (it is compiled into every build) — bringing the default advertised surface to
 **21 tools**. Two more are runtime-conditional and NOT part of the baseline count: `peer`
-(Unix-only, opt-in via `CODESCOUT_PEER_ENABLED`) and the debug-only `__probe_description_cap__`
+(Unix-only, opt-in via `CODESCOUT_PEER_ENABLED` or `[peer] enabled = true` in `project.toml`) and the debug-only `__probe_description_cap__`
 (`CODESCOUT_PROBE=1`). Re-verified 2026-10-19 against `src/server.rs` (the 19-entry `vec!`, then the `peer`, probe and librarian additions).
 
 A 2026-09-02 "tool-surface collapse" retired several call forms that must never reappear in a
@@ -112,7 +116,7 @@ form exactly is what trips it — writing it without the paren is the documented
 ## Key Abstractions
 
 - **`CodeScoutServer`** (`server.rs`) — MCP `ServerHandler` impl; owns the tool registry;
-  all `CallToolRequest`s flow through `call_tool_inner()` (`src/server.rs`)
+  all `CallToolRequest`s flow through `call_tool_inner()` into `dispatch_tool_call()` (`src/server.rs`)
 - **`Tool` trait** (`tools/core/types.rs`) **+ `ToolContext`** (`tools/core/types.rs:293`) —
   every tool implements `call()`; `call_content()` is the MCP entry point (handles output
   buffer routing, and — since the 2026-08-09 field-aware-path-strip work — the
@@ -130,9 +134,12 @@ form exactly is what trips it — writing it without the paren is the documented
 
 ## Data Flow: MCP Tool Call
 
-1. `ServerHandler::call_tool()` receives `CallToolRequest`
-2. `call_tool_inner()` (`src/server.rs`) resolves tool by name, checks access, parses JSON
-3. Builds `ToolContext` (Agent, LspManager, output buffer, progress reporter)
+1. `ServerHandler::call_tool()` receives `CallToolRequest`, then calls `call_tool_inner()`
+   (`src/server.rs`), which wraps `dispatch_tool_call()` and gives any call that exited before
+   the usage recorder its own row
+2. `dispatch_tool_call()` parses the JSON input, resolves the tool by name (unknown name = protocol
+   error), validates any `workspace=` pin, then runs the access gate (`check_tool_access`)
+3. Builds `ToolContext` (Agent, `Arc<dyn LspProvider>`, output buffer, progress reporter)
 4. Acquires write guard if mutating
 5. Calls `tool.call_content()` → `tool.call()`, then the `PATH_KEYS`/`ROOT_KEYS` allowlist
    walk over the result `Value` (`src/tools/core/path_strip.rs`), then buffer routing —

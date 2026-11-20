@@ -430,11 +430,9 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     // old path our commit re-added is named. The output is read as bytes: a name that is not UTF-8
     // cannot be written into a command, so the whole list is refused and none is named in part.
     let diff = ["diff", "-z", "--name-only", "--no-renames"];
-    let list = |relative: bool| -> Option<Vec<String>> {
+    let list = || -> Option<Vec<String>> {
         let mut args: Vec<&str> = diff.to_vec();
-        if relative {
-            args.push("--relative");
-        }
+        args.push("--relative");
         args.extend([base, parent]);
         let out = git.run(&args, None).ok().filter(|o| o.status.success())?;
         out.stdout
@@ -443,7 +441,7 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
             .map(|p| String::from_utf8(p.to_vec()).ok())
             .collect()
     };
-    let Some(listed) = list(true) else {
+    let Some(listed) = list() else {
         return format!(
             "NOT undone ({why}); commit {sha} reverts the changes of {peers} on the tip. the paths \
              of that commit could not be listed: run git diff --name-only {base} {parent}"
@@ -458,6 +456,8 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
     }
     // A box root below the repository top lists only the paths under it; the rest is counted.
     // The names are only counted, so a name that is not UTF-8 counts as one like any other.
+    // Needs git 2.28 or later (the `--no-relative` option); on a git that does not know it the call
+    // fails and the count falls back to the `could not be counted` note.
     let full = {
         let mut args: Vec<&str> = diff.to_vec();
         args.push("--no-relative");
@@ -522,7 +522,7 @@ fn not_undone(git: &Git, base: &str, parent: &str, sha: &str, why: &str) -> Stri
              --name-only {base} {parent}."
         )),
         None => notes.push(format!(
-            "paths outside this folder could not be counted; list them with git diff \
+            "Paths outside this folder could not be counted; list them with git diff \
              --name-only {base} {parent}."
         )),
     }
@@ -583,6 +583,9 @@ mod tests {
                     "GIT_DIR".into(),
                     "GIT_INDEX_FILE".into(),
                     "GIT_WORK_TREE".into(),
+                    "GIT_PREFIX".into(),
+                    "GIT_COMMON_DIR".into(),
+                    "GIT_OBJECT_DIRECTORY".into(),
                 ],
                 before: None,
             }
@@ -1549,6 +1552,11 @@ mod tests {
         for (k, v) in &t.git().set {
             sh.env(k, v);
         }
+        // The pasted commands run `git` in a shell of their own: a hook or a parent git that exports
+        // `GIT_INDEX_FILE` and the like must not redirect them.
+        for k in &t.git().unset {
+            sh.env_remove(k);
+        }
         let _ = sh.output().unwrap();
         // The glob did not reach `i.txt`: it keeps our edit, is not committed, and `x.txt` stays staged.
         assert_eq!(
@@ -1647,7 +1655,7 @@ mod tests {
         let text = not_undone(&git, &base, &parent, "abc", "why");
         assert!(text.contains("git --literal-pathspecs restore"), "{text}");
         assert!(
-            text.contains("paths outside this folder could not be counted"),
+            text.contains("Paths outside this folder could not be counted"),
             "{text}"
         );
     }

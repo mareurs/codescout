@@ -248,12 +248,46 @@ fn file_half(state: &str) -> &'static str {
     }
 }
 
+/// The variables that make git act on another repository or read a path as a pattern, whatever the
+/// process exports: a hook or a parent git sets the first group; the `GIT_*_PATHSPECS` group changes
+/// how `--literal-pathspecs` is read (with one of them set, git exits 128 and every state would be
+/// `unknown`). A superset of the list in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs);
+/// extend both.
+const GIT_ENV_TO_REMOVE: [&str; 9] = [
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_WORK_TREE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
+/// `git --literal-pathspecs -C <dir>` with [`GIT_ENV_TO_REMOVE`] removed: the one place
+/// `file_git_state` builds a git command, so both its calls act on `dir`'s own repository and read
+/// the file name literally. `--literal-pathspecs` is a GLOBAL option, so it precedes the
+/// subcommand; without it `a*.md` would describe its sibling `ab.md` and `[b].md` would describe
+/// `b.md`.
+fn git_command(dir: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("--literal-pathspecs").arg("-C").arg(dir);
+    for var in GIT_ENV_TO_REMOVE {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
 /// What git can restore of `path` if it is deleted: `committed_clean` (all of it),
 /// `committed_with_uncommitted_edits` (the last commit — the edits are gone), `not_committed`
 /// (nothing: untracked, ignored, or added but never committed), `missing` (nothing: the path is
 /// not on disk and git does not track it), or `unknown` (git could not be
-/// asked — no repository, no git binary). One `git status --porcelain --ignored` call, plus one
-/// `git ls-files --error-unmatch` call when status prints nothing.
+/// asked, or answered with an error: no repository, no git binary, a corrupt index). The file name
+/// is read literally (`--literal-pathspecs`): `a*.md` is that file, not a pattern. One
+/// `git status --porcelain --ignored` call, plus one `git ls-files --error-unmatch` call when
+/// status prints nothing. Both are built by [`git_command`], which also removes the variables that
+/// would redirect git.
 ///
 /// Exists because the dry run's `recoverable` sentence used to be an unconditional literal —
 /// *"the file is git-tracked and restorable"* — composed from the gate's design rationale
@@ -267,9 +301,7 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return "unknown";
     };
-    let Ok(out) = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let Ok(out) = git_command(dir)
         .args(["status", "--porcelain=v1", "--ignored", "--"])
         .arg(name)
         .output()
@@ -283,30 +315,39 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
     let Some(xy) = status.lines().next().and_then(|l| l.get(..2)) else {
         // Git prints nothing for a tracked path identical to HEAD AND for a path that is neither
         // on disk nor tracked; only the index tells them apart.
-        let Ok(tracked) = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
+        let Ok(tracked) = git_command(dir)
             .args(["ls-files", "--error-unmatch", "--"])
             .arg(name)
             .output()
         else {
             return "unknown";
         };
-        return if tracked.status.success() {
-            "committed_clean"
-        } else if path.symlink_metadata().is_ok() {
-            // Untracked but on disk, and status stayed silent (for example
-            // `status.showUntrackedFiles=no`): git holds no copy of it.
-            "not_committed"
-        } else {
-            "missing"
-        };
+        return silent_status_state(tracked.status.code(), path.symlink_metadata().is_ok());
     };
     match xy {
         "??" | "!!" => "not_committed",
         // Added to the index, never committed: HEAD holds no copy to restore.
         x if x.starts_with('A') => "not_committed",
         _ => "committed_with_uncommitted_edits",
+    }
+}
+
+/// The state after a silent `git status`, from the exit code of `git ls-files --error-unmatch --
+/// <name>` and whether the path exists on disk: 0 is tracked (`committed_clean`), 1 is git's answer
+/// "not tracked" (`not_committed` on disk, `missing` off it), and anything else (128 for no
+/// repository or a corrupt index, or no code at all after a signal) is `unknown`, because git did
+/// not answer and the caller must not guess. A pure function of the code, so the branch is testable
+/// without staging a git failure that `git status` would hit first.
+fn silent_status_state(ls_files_code: Option<i32>, on_disk: bool) -> &'static str {
+    match ls_files_code {
+        Some(0) => "committed_clean",
+        // Git answered "not tracked". On disk, status stayed silent (for example
+        // `status.showUntrackedFiles=no`) and git holds no copy of the file; off disk, there is
+        // no file at all.
+        Some(1) if on_disk => "not_committed",
+        Some(1) => "missing",
+        // 128 (no repository, corrupt index) or no code (a signal): git did not answer.
+        _ => "unknown",
     }
 }
 
@@ -644,22 +685,10 @@ mod tests {
         );
     }
 
-    /// A temp git repository with one file in the requested state. `-c` identities because a
-    /// CI runner has no global git user and `commit` would refuse.
+    /// A temp git repository with one file in the requested state. Setup goes through `git_in`.
     fn repo_with_file(state: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
-        };
+        let git = |args: &[&str]| git_in(tmp.path(), args);
         git(&["init", "-q"]);
         if state == "untracked_hidden" {
             // Config that makes `git status` omit untracked files: an existing, untracked file
@@ -766,6 +795,187 @@ mod tests {
         let got = super::file_git_state(&f);
         assert_ne!(got, "missing");
         assert_eq!(got, "committed_with_uncommitted_edits");
+    }
+    /// Setup git for the test repositories: `file_git_state`'s own builder (so the variables it
+    /// removes are removed here by the same list) plus `-c` identities, because a CI runner has no
+    /// global git user and `commit` would refuse.
+    fn git_in(dir: &std::path::Path, args: &[&str]) {
+        let out = super::git_command(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    /// A file name with glob characters is a name, not a pattern. As a pattern, `[b].md` matches the
+    /// committed sibling `b.md`, so `git status -- [b].md` prints the SIBLING's line (` M b.md` when the
+    /// sibling has uncommitted edits) and the preview described the wrong file. A clean sibling hides
+    /// the bug: it has no status line, so status prints at most the odd file's own `??` line.
+    /// The dirty rows are the ones that expose it. In them, git lists tracked changes before untracked
+    /// files (` M ab.md` before `?? a*.md`), so the sibling's line is the first one the state reads;
+    /// that sort order is what makes the bug visible for `a*.md` and `x?.md` too. Each row asserts
+    /// both sides, so the test cannot pass by the sibling and the file swapping roles.
+    #[test]
+    fn file_git_state_does_not_expand_glob_characters_in_a_file_name() {
+        for (tracked, odd, sibling_dirty) in [
+            ("ab.md", "a*.md", false),
+            ("b.md", "[b].md", false),
+            ("xa.md", "x?.md", false),
+            ("b.md", "[b].md", true),
+            ("ab.md", "a*.md", true),
+            ("xa.md", "x?.md", true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            git_in(tmp.path(), &["init", "-q"]);
+            std::fs::write(tmp.path().join(tracked), "v1\n").unwrap();
+            git_in(tmp.path(), &["add", tracked]);
+            git_in(tmp.path(), &["commit", "-q", "-m", "v1"]);
+            if sibling_dirty {
+                std::fs::write(tmp.path().join(tracked), "v2, uncommitted\n").unwrap();
+            }
+            std::fs::write(tmp.path().join(odd), "x\n").unwrap();
+            assert_eq!(
+                super::file_git_state(&tmp.path().join(odd)),
+                "not_committed",
+                "{odd} is an untracked file next to the committed {tracked} (dirty: {sibling_dirty})"
+            );
+            assert_eq!(
+                super::file_git_state(&tmp.path().join(tracked)),
+                if sibling_dirty {
+                    "committed_with_uncommitted_edits"
+                } else {
+                    "committed_clean"
+                },
+                "{tracked} (dirty: {sibling_dirty})"
+            );
+        }
+    }
+    /// `file_git_state` builds both its git calls with `git_command`, so inspecting that one builder
+    /// covers both (and `Command::new("git")` appears once in this file outside tests). The process
+    /// environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy. The builder
+    /// must name `--literal-pathspecs` as a global option before `-C`, and must remove every variable
+    /// that redirects git or changes how pathspecs are read; with `GIT_GLOB_PATHSPECS` and its siblings
+    /// set next to `--literal-pathspecs`, git exits 128 and every state would be `unknown`.
+    #[test]
+    fn the_git_builder_removes_the_variables_that_redirect_git_and_reads_names_literally() {
+        let cmd = super::git_command(std::path::Path::new("."));
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            &args[..2],
+            [
+                std::ffi::OsStr::new("--literal-pathspecs"),
+                std::ffi::OsStr::new("-C")
+            ],
+            "a global option goes before the subcommand"
+        );
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+        ] {
+            let entry = cmd
+                .get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(var));
+            assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
+        }
+    }
+
+    /// Same, through the `ls-files` call: status stays silent (`showUntrackedFiles=no`), so the
+    /// verdict comes from `ls-files --error-unmatch`, where `a*.md` would also match `ab.md` and
+    /// call the untracked file tracked.
+    #[test]
+    fn file_git_state_reads_a_glob_name_literally_in_the_ls_files_call_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        git_in(tmp.path(), &["init", "-q"]);
+        git_in(tmp.path(), &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(tmp.path().join("ab.md"), "v1\n").unwrap();
+        git_in(tmp.path(), &["add", "ab.md"]);
+        git_in(tmp.path(), &["commit", "-q", "-m", "v1"]);
+        std::fs::write(tmp.path().join("a*.md"), "x\n").unwrap();
+        assert_eq!(
+            super::file_git_state(&tmp.path().join("a*.md")),
+            "not_committed"
+        );
+        // A glob name that exists nowhere must not be matched to its sibling either.
+        assert_eq!(
+            super::file_git_state(&tmp.path().join("a?.md")),
+            "missing",
+            "a?.md matches ab.md as a pattern; as a name it is absent and untracked"
+        );
+    }
+
+    /// The exit code of `git ls-files --error-unmatch` is the only thing that separates "git answered:
+    /// not tracked" (1) from "git failed" (128: no repository, corrupt index; or no code after a
+    /// signal). Reaching the call with a failure takes a repository on which `git status` succeeded
+    /// and `ls-files` then failed; a corrupt index fails `status` first (verified: `fatal: index file
+    /// corrupt`, exit 128, so the state is `unknown` before `ls-files` runs), and the other
+    /// differences tried (`core.fsmonitor`, `core.sparseCheckout`, `index.version`, `core.splitIndex`)
+    /// let both succeed. So the mapping is pinned here as a pure function of the code.
+    #[test]
+    fn an_ls_files_exit_code_other_than_zero_or_one_is_not_an_answer() {
+        for on_disk in [true, false] {
+            assert_eq!(
+                super::silent_status_state(Some(0), on_disk),
+                "committed_clean"
+            );
+            for code in [Some(128), Some(2), Some(-1), Some(255), None] {
+                assert_eq!(
+                    super::silent_status_state(code, on_disk),
+                    "unknown",
+                    "{code:?} on_disk={on_disk}"
+                );
+            }
+        }
+        // Exit 1 is git's own "not tracked"; the disk splits the two states that follow from it.
+        assert_eq!(super::silent_status_state(Some(1), true), "not_committed");
+        assert_eq!(super::silent_status_state(Some(1), false), "missing");
+    }
+
+    /// A tracked, unmodified file under `status.showUntrackedFiles=no`: status prints nothing for it
+    /// exactly as for an untracked file, and only `ls-files` tells them apart.
+    #[test]
+    fn a_tracked_clean_file_stays_committed_clean_when_status_hides_untracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        git_in(tmp.path(), &["init", "-q"]);
+        git_in(tmp.path(), &["config", "status.showUntrackedFiles", "no"]);
+        let f = tmp.path().join("kept.md");
+        std::fs::write(&f, "v1\n").unwrap();
+        git_in(tmp.path(), &["add", "kept.md"]);
+        git_in(tmp.path(), &["commit", "-q", "-m", "v1"]);
+        assert_eq!(super::file_git_state(&f), "committed_clean");
+    }
+
+    /// The reported case through `call`, not just through the sentence builder: a catalog row whose
+    /// file is gone from disk and was never tracked says there is nothing to restore.
+    #[tokio::test]
+    async fn a_dry_run_of_a_missing_never_tracked_file_says_there_is_nothing_to_restore_through_call(
+    ) {
+        let (tmp, _f) = repo_with_file("missing");
+        let ctx = mk_ctx(tmp.path());
+        let doomed = tmp.path().join("docs/trackers/doomed.md");
+        std::fs::remove_file(&doomed).unwrap();
+        assert!(!doomed.exists());
+
+        let v = delete::call(&ctx, serde_json::json!({"id": ID}))
+            .await
+            .unwrap();
+        assert_eq!(v["file_git_state"], "missing", "{v}");
+        let rec = v["recoverable"].as_str().unwrap();
+        assert!(
+            rec.contains("no file at this path"),
+            "names the absence: {rec}"
+        );
+        assert!(
+            !rec.contains("restore it exactly"),
+            "must not say git can restore a file that does not exist: {rec}"
+        );
     }
 
     #[tokio::test]

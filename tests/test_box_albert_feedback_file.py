@@ -334,7 +334,7 @@ def test_an_outside_readme_row_is_still_not_an_entry(world):
     assert world.verb.is_entry({"id": "r", "abs_path": "/home/other/main/box/a.md"})
 
 
-def test_a_duplicate_outside_the_roots_names_the_id_not_the_path(world, monkeypatch, capsys):
+def test_a_candidate_outside_the_roots_is_named_by_its_id_not_its_path(world, monkeypatch, capsys):
     world.bug_rows = [
         {"id": "main-bug", "title": "Edit tool drops the final newline", "status": "open",
          "abs_path": "/home/other/main/docs/issues/main-bug.md"}

@@ -11,11 +11,11 @@ hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
 
 [[anchors]]
 path = "src/tools/mod.rs"
-hash = "fe6fd5c2e1f9b83453c99129077a9dfb68898478ba8999670bcd97e08df595e8"
+hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "c07ee404f54a66f0e254df079f1133c27262eacf8fba68dafb44acfd555eb89b"
+hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
@@ -43,7 +43,7 @@ hash = "30ff0aa1b4aa14154992e63220a0a03ad18894c3c6931324377def53676877bf"
 
 [[anchors]]
 path = "src/workspace.rs"
-hash = "961028f39c76b2ea469bbf8a2e841d0815a01b627fcf812ee4449edba9a0d1e5"
+hash = "e27aa675bf1228b4f127ba3d1f6837439f582e944beb81c2e7b7646bf9d15f9f"
 
 [[anchors]]
 path = "src/library/scope.rs"
@@ -51,8 +51,12 @@ hash = "88ec0120ab09eb33be3a87174b0c488df1cee007462e51d6678cf611717d41c5"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
 
 [[anchors]]
 path = "src/memory/anchors.rs"
-hash = "183583fc6adb2c0225f56f3dfc16872492cdd42bda85c35f14804b92db5b2441"
+hash = "6a1c0eb7859505b84df49c599d4baa4cbbba70aea01658fc4dc19631bce52768"
+
+[[anchors]]
+path = "src/prompts/README.md"
+hash = "759d9753fd0130fd6a1e4fde255791851f6ad28f44015a87085c544df8b9f463"
