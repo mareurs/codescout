@@ -463,6 +463,31 @@ async fn call_graph_reports_a_caller_added_in_a_file_the_cached_result_does_not_
 async fn call_graph_reports_a_new_caller_once_a_write_invalidates_the_cached_edges() {
     callers_after_a_caller_appears_in_an_unnamed_file(true).await;
 }
+/// Bug d90f74144f1022c7, the silent shortfall, through the tool's real call surface. The server
+/// gives no call hierarchy item and no `references` for `target`: the hop has no answer, and the
+/// result must say which hop and what was not answered, not show an empty caller list as if
+/// the symbol had no callers.
+#[tokio::test]
+async fn a_hop_the_server_gave_no_references_for_is_named_in_the_warning() {
+    let dir = write_project(&[("src/lib.rs", "pub fn target() {}\n")]);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let ctx = context_with_references(&root, &["src/lib.rs"], "src/lib.rs", &[]).await;
+
+    let out = CallGraph
+        .call(
+            json!({"symbol":"target","path":"src/lib.rs","direction":"callers","max_depth":1}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let warning = out["completeness_warning"].as_str().unwrap_or_default();
+    assert!(
+        warning.contains("`target`") && warning.contains("references"),
+        "the result must name the hop that got no answer: {out}"
+    );
+}
+
 /// The epoch only stats and hashes the source files, where the workspace scan parses them, so it
 /// has a cap of its own. A tree with more source files than the workspace-scan cap must still get
 /// an epoch: its resolutions are stored under one, and are not left without any (bug

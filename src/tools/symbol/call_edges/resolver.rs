@@ -226,6 +226,19 @@ async fn resolve_via_ts(
                 took_ms = refs_started.elapsed().as_millis() as u64,
                 "fallback references answered"
             );
+            // With `includeDeclaration: true` a server that resolved the symbol returns at least
+            // its declaration, so an empty answer means it gave none (a wait that ran out, or a
+            // symbol it has not resolved). An empty caller list from that is not "nothing calls
+            // it": the hop is reported, and nothing is cached for it.
+            if refs.is_empty() {
+                return Err(crate::tools::RecoverableError::with_hint(
+                    format!(
+                        "the language server gave no `references` for `{sym_name}`, not even its declaration"
+                    ),
+                    "The server may still be loading the workspace, or has not resolved this symbol: ask again in a moment. An empty caller list here does not show that nothing calls it.",
+                )
+                .into());
+            }
 
             let mut edges = Vec::new();
 
@@ -936,6 +949,69 @@ mod tests {
                  Pre-fix this returned 1 edge foo→foo; post-fix should return 0."
             );
         }
+    }
+    /// `references` answers `[]` or `null` for a symbol the server has not resolved: with
+    /// `includeDeclaration: true` a resolved symbol returns at least its declaration. The
+    /// fallback must say so, not return a zero that reads as "no callers" (bug
+    /// d90f74144f1022c7, the silent shortfall).
+    #[tokio::test]
+    async fn resolve_one_hop_ts_fallback_callers_without_any_references_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.rs");
+        std::fs::write(&fixture, "fn foo(x: i32) {}\n").unwrap();
+
+        // No call hierarchy item and no references for the file: a server that never answered.
+        let mock = MockLspClient::new();
+        let err = resolve_one_hop(&mock, "foo", &fixture, 0, 3, "rust", Direction::Callers)
+            .await
+            .expect_err("an empty `references` answer is not \"no callers\"");
+
+        assert!(
+            err.downcast_ref::<crate::tools::RecoverableError>()
+                .is_some(),
+            "the failure must be recoverable so the walk can report it: {err:#}"
+        );
+        assert!(
+            err.to_string().contains("references"),
+            "the failure must name what the server did not answer: {err:#}"
+        );
+    }
+
+    /// A symbol the server resolved answers with at least its declaration, which the tree-sitter
+    /// filter drops because it is not a call. That zero is an answer, and it stays a zero.
+    #[tokio::test]
+    async fn resolve_one_hop_ts_fallback_callers_with_only_the_declaration_is_a_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("fixture.rs");
+        std::fs::write(&fixture, "fn foo(x: i32) {}\n").unwrap();
+        let declaration = lsp_types::Location {
+            uri: url::Url::from_file_path(&fixture)
+                .unwrap()
+                .as_str()
+                .parse::<lsp_types::Uri>()
+                .unwrap(),
+            range: lsp_types::Range {
+                start: lsp_types::Position {
+                    line: 0,
+                    character: 3,
+                },
+                end: lsp_types::Position {
+                    line: 0,
+                    character: 6,
+                },
+            },
+        };
+        let mock = MockLspClient::new();
+        mock.references_results
+            .lock()
+            .unwrap()
+            .insert(fixture.clone(), vec![declaration]);
+
+        let edges = resolve_one_hop(&mock, "foo", &fixture, 0, 3, "rust", Direction::Callers)
+            .await
+            .unwrap();
+
+        assert!(edges.is_empty(), "a declaration is not a caller: {edges:?}");
     }
 
     // ── Test 3: Callees with no LSP → RecoverableError ───────────────────────
