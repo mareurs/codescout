@@ -25,7 +25,8 @@ when: now
 
 **Measured 2026-11-20** (release binary built 2026-11-20 16:23, `experiments` at `7dd906bb3`):
 
-- `usage.db`, 14 days: 59 door calls, 4 failed. All 4 are type errors from one session (`invalid type: integer 5, expected a string` three times, `invalid type: string "true", expected a boolean` once). Each had one sensible reading.
+- `usage.db`, 14 days: 59 door calls, 4 failed, all from one session. **Correction (same day, same session):** an earlier text here said each of the 4 had one sensible reading. That is false. Their inputs (`"id": 5`, `"collection": 5`, an all-zero 16-hex id, `"include_links": "true"`) are deliberate wrong-type probes; only `"include_links": "true"` has one sensible reading.
+- `usage.db`, 14 days, MCP `doc`: 243 of 5814 calls failed (4.2%). Type errors are a small share (6 for `doc`, 5 for `memory`, 1 for `librarian`, by a match on `invalid type`, `expected a boolean`, `expected usize`, `unknown action`, `unknown variant`). The large classes are the shape of the input: `body_edits` items without `heading` (14 calls, 10 root sessions) or without `action` (5), the action `append` (9, 2 roots), a filter leaf with two fields (7) or a non-object op (6), `closed` or `unverified` sent as `patch` fields (5 and 3), `read` for `get` (6, 3 roots). The largest class, 42 calls from 21 roots, is the worktree write block, which is a state of the session and not a shape of the input.
 - `usage.db`, 2026-11-06 to 2026-11-10: 8 MCP `doc` calls with `action: "read"`, all refused as `unknown action 'read'`, from 3 root sessions.
 - Seven near-miss inputs sent to the door by a script (`limit` as `"3"`, `full` as `"true"`, a key with `.md`, a key as a repository path, the action `read`, `status` at top level, a heading without `##`): 5 refused, 2 accepted. Each of the 5 has one sensible reading.
 - 25 door answers read in the same session carried no `_guide_hint`; the MCP answers did. A door that repairs input must also teach, or the agent never learns the short form.
@@ -42,4 +43,4 @@ when: now
 - The answers show repairs that the agent undoes in its next call (a wrong reading), at a rate the operator judges too high.
 - Agents start to send sloppier input on purpose, so the repairs grow and the refusals do not fall.
 
-**Not measured:** how many failed MCP `doc` calls in 14 days are type or alias errors (the 4 door failures and the 8 `read` refusals were counted; the rest of the MCP errors were not classified).
+**Not measured:** the classes above come from a group-by on the first 38 characters of `error_msg`, so one class can be split over two rows and two classes can share one. Which of the failed calls were retried with success in the next call (the cost the repair saves) was not counted.
