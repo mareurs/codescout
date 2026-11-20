@@ -498,7 +498,8 @@ main_checkout_root() {
 # WHAT IT CAN SEE, so nobody reads silence as "nobody else wrote it":
 #   * edit_file / edit_code / create_file, by the `path` argument (relative or absolute);
 #   * doc update / append_entry / update_entry / move / delete, by the artifact id, which is
-#     the first 16 hex of sha256 of the absolute path (verified against a live artifact);
+#     the first 16 hex of sha256 of the absolute path (verified against a live artifact). A call
+#     through the door (`codescout call doc`) is recorded as `call:doc` and counts the same;
 #   * doc move, ALSO by its `new_rel_path` (only a move carries one), because the id it carries
 #     is the SOURCE's: an archive move writes a destination whose own id appears in no call
 #     (measured: 63 of 194 committed paths with no recorded writer were move destinations);
@@ -555,7 +556,7 @@ foreign_writer() {
            AND cc_session_id IS NOT NULL AND cc_session_id != ''
            AND ((tool_name IN ('edit_file','edit_code','create_file')
                  AND ($(jx path) = '$q_abs' OR ($(jx path) = '$q_rel' AND $here)))
-             OR (tool_name = 'doc' AND $(jx id) = '$id'
+             OR (tool_name IN ('doc','call:doc') AND $(jx id) = '$id'
                  AND $(jx action) IN ('update','append_entry','update_entry','move','delete'))
              OR ($(jx action) = 'create' AND $(jx rel_path) = '$q_rel' AND $here)
              OR ($(jx new_rel_path) = '$q_rel' AND $here))

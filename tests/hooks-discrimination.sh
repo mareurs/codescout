@@ -1310,6 +1310,21 @@ for act in append_entry update_entry move delete; do
 done
 rm -rf "$T" "$DB"
 
+# 5d. the same actions through the door (`codescout call doc`) are writes too: the door records them as
+# `call:doc` rows (residual 3389c40b). A door READ by the same id is not.
+new_repo; mkdb "$DB"
+for act in update append_entry update_entry move delete get; do
+    echo x > "door-$act.txt"
+    did="$(printf '%s' "$(git rev-parse --show-toplevel)/door-$act.txt" | sha256sum | cut -c1-16)"
+    wrote "$DB" "$B" call:doc "{\"action\":\"$act\",\"id\":\"$did\"}"
+done
+add_as "$A" door-update.txt door-append_entry.txt door-update_entry.txt door-move.txt door-delete.txt door-get.txt
+for act in update append_entry update_entry move delete; do
+    eq "5d: door doc $act by id is a write to that path" "$(owner_of "door-$act.txt")" "$B"
+done
+eq "5d: a door get by id is not a write" "$(owner_of door-get.txt)" "$A"
+rm -rf "$T" "$DB"
+
 # 18. a database another process holds locked must not stall or fail the add: the answer is
 # a refinement of `named`, so being unable to refine returns the old claim.
 new_repo; mkdb "$DB"
