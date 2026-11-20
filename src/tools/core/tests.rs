@@ -2714,13 +2714,15 @@ mod availability_tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: false,
+            doc_over_mcp: true,
         };
         assert!(t.availability(&caps).is_available(&ToolCapabilities {
             has_lsp: false,
             has_embeddings: false,
             has_git_remote: false,
             has_libraries: false,
-            shell_enabled: false
+            shell_enabled: false,
+            doc_over_mcp: true,
         }));
         assert!(matches!(t.availability(&caps), Availability::Always));
     }
@@ -2733,6 +2735,7 @@ mod availability_tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: false,
+            doc_over_mcp: true,
         };
         let on = ToolCapabilities {
             has_lsp: true,
@@ -2740,12 +2743,20 @@ mod availability_tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
         assert!(!Availability::RequiresLsp.is_available(&off));
         assert!(Availability::RequiresLsp.is_available(&on));
         assert!(Availability::Always.is_available(&off));
         assert!(!Availability::RequiresShell.is_available(&off));
         assert!(Availability::RequiresShell.is_available(&on));
+        assert!(
+            !Availability::RequiresDocOverMcp.is_available(&ToolCapabilities {
+                doc_over_mcp: false,
+                ..on
+            })
+        );
+        assert!(Availability::RequiresDocOverMcp.is_available(&on));
     }
 }
 

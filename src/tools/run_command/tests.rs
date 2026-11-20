@@ -9818,6 +9818,7 @@ async fn onboarding_triggers_refresh_when_version_stale() {
         memory: Default::default(),
         libraries: Default::default(),
         lsp: Default::default(),
+        librarian: Default::default(),
     };
     let toml_str = toml::to_string_pretty(&config).unwrap();
     std::fs::write(config_dir.join("project.toml"), &toml_str).unwrap();
@@ -9885,6 +9886,7 @@ fn seed_onboarded_project(
         memory: Default::default(),
         libraries: Default::default(),
         lsp: Default::default(),
+        librarian: Default::default(),
     };
     std::fs::write(
         config_dir.join("project.toml"),
@@ -10254,6 +10256,7 @@ async fn onboarding_fast_path_when_version_current() {
         memory: Default::default(),
         libraries: Default::default(),
         lsp: Default::default(),
+        librarian: Default::default(),
     };
     let toml_str = toml::to_string_pretty(&config).unwrap();
     std::fs::write(config_dir.join("project.toml"), &toml_str).unwrap();

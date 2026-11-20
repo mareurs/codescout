@@ -1407,12 +1407,22 @@ impl CodeScoutServer {
             .await
             .unwrap_or(true);
 
+        // doc_over_mcp: false only when this project sets `[librarian] doc_over_mcp = false`.
+        // Read like `shell_enabled`, through `with_project`, because `list_tools` fires often.
+        // Defaults to `true` with no active project: an absent config leaves `doc` advertised.
+        let doc_over_mcp = self
+            .agent
+            .with_project(|p| Ok(p.config.librarian.doc_over_mcp))
+            .await
+            .unwrap_or(true);
+
         crate::tools::ToolCapabilities {
             has_lsp,
             has_embeddings,
             has_git_remote,
             has_libraries,
             shell_enabled,
+            doc_over_mcp,
         }
     }
 
@@ -5915,6 +5925,7 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
         server
             .advertised_mcp_tools(&caps)
@@ -9554,6 +9565,7 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
         let payload = server.advertised_mcp_tools(&caps);
 
@@ -12422,6 +12434,7 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
         let caps_with_lsp = ToolCapabilities {
             has_lsp: true,
@@ -12429,6 +12442,7 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
 
         assert!(
@@ -12497,6 +12511,7 @@ mod tests {
             // Load-bearing: the state the old gate hid `library` in. See doc comment.
             has_libraries: false,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
 
         let (_dir, server) = make_server().await;
@@ -12525,6 +12540,7 @@ mod tests {
             has_git_remote: false,
             has_libraries: false,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
 
         let (_dir, server) = make_server().await;
@@ -12648,6 +12664,7 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: false,
+            doc_over_mcp: true,
         };
         assert!(matches!(
             crate::tools::RunCommand.availability(&caps),
@@ -12998,6 +13015,7 @@ mod tests {
             has_git_remote: true,
             has_libraries: true,
             shell_enabled: true,
+            doc_over_mcp: true,
         };
         let enum_len = |schema: &Value| -> usize {
             schema["properties"]["action"]["enum"]
@@ -13036,6 +13054,52 @@ mod tests {
             advertised_schema["properties"]["workspace"].is_object(),
             "the advertised doc schema lost its `workspace` property: {advertised_schema}"
         );
+    }
+    /// With `[librarian] doc_over_mcp = false` the `doc` tool is not advertised, `librarian` still is,
+    /// and `doc` stays registered, so a client that calls it by name, and the door, still reach it. The
+    /// capability is the one `current_capabilities` reads from the project config, so the test also
+    /// pins that read: a default project advertises `doc`.
+    #[tokio::test]
+    async fn doc_over_mcp_false_hides_doc_from_the_list_and_nothing_else() {
+        let (_dir, server) = make_server().await;
+        let all_on = server.current_capabilities().await;
+        assert!(
+            all_on.doc_over_mcp,
+            "a project with no [librarian] section advertises doc"
+        );
+        let hidden = crate::tools::ToolCapabilities {
+            has_lsp: true,
+            has_embeddings: true,
+            has_git_remote: true,
+            has_libraries: true,
+            shell_enabled: true,
+            doc_over_mcp: false,
+        };
+        let names: Vec<String> = server
+            .advertised_mcp_tools(&hidden)
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        assert!(
+            !names.iter().any(|n| n == "doc"),
+            "doc is hidden: {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n == "librarian"),
+            "the other librarian tool is still advertised: {names:?}"
+        );
+        assert!(
+            server.find_tool("doc").is_some(),
+            "doc stays registered, so a call by name is still served"
+        );
+        let shown = crate::tools::ToolCapabilities {
+            doc_over_mcp: true,
+            ..hidden
+        };
+        assert!(server
+            .advertised_mcp_tools(&shown)
+            .iter()
+            .any(|t| t.name == "doc"));
     }
 
     /// The budget gate counts what `list_tools` sends, so the subtraction must show in the
