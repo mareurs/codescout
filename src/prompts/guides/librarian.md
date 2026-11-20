@@ -367,9 +367,10 @@ Returns BFS traversal of linked artifacts up to `depth` (1–3).
 
 `doc(action="link")` also writes one line `**<Label>:** [[key]]` under a `## Relations`
 heading at the end of the source document. The label is the rel in sentence case:
-`depends_on` gives `Depends on`. The line goes in before the row. A plain link whose line is
-written returns `"ok"`. A skipped line returns `{ok: true, text_twin: "skipped: <reason>"}`,
-and a `supersedes` link always returns an object with `text_twin`. The same link twice
+`depends_on` gives `Depends on`. The line goes in before the row. The result names the file
+written (`abs_path`, and `rel_path` when a root holds it): a plain link returns
+`{status: "ok", ...}`, a skipped line `{ok: true, text_twin: "skipped: <reason>", ...}`, and
+a `supersedes` link an object with `text_twin`. The same link twice
 leaves one line and one row.
 
 ---

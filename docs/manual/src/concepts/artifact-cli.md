@@ -27,6 +27,8 @@ behaviour — the CLI is a thin wrapper that calls the same code paths.
 
 ### `codescout doc ...` — CRUD and queries
 
+A key works wherever the table says `<id>`.
+
 | Subcommand | Mirrors MCP action | Purpose |
 |---|---|---|
 | `find` | `doc(action="find")` | Filter + semantic search |

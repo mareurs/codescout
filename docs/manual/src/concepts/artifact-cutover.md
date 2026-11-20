@@ -563,21 +563,26 @@ it is on MCP, and a refused key leaves no audit stamp.
 `all` it is relative to the git root of the item's own `repo`. A `create` result is
 `{id, abs_path, rel_path, key}`; a create of an entry in a collection adds `collection`.
 `doc(update)` results, `doc(state_at)` results and `doc(graph)` nodes do not change,
-and a read of the old catalog gains no field. `id` and `abs_path` stay in every output
-that has them today.
+and a read of the old catalog gains no field. `id` and `abs_path` remain in every output
+that has them until the cutover window (E4c-2) removes them.
 
-`doc(link)` and `doc(augment)` name the file they wrote:
-`{"status": "ok", "abs_path": …, "rel_path": …}`. In `codescout doc link --json` and
-`codescout doc augment --json` that replaces the string `"ok"`. A `link` whose text twin
-was skipped answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The
-human mode of the CLI still prints `ok`.
+`doc(link)` and `doc(augment)` name the file they wrote, so their answer may carry
+`abs_path` and `rel_path`: `{"status": "ok", "abs_path": …, "rel_path": …}`. In
+`codescout doc link --json` and `codescout doc augment --json` that replaces the string
+`"ok"`. `rel_path` is left out when no managed root holds the file, a session in a linked
+worktree adds `requested_id`, and a `supersedes` link answers its own object (`ok`,
+`superseded`, `text_twin`) with the paths added. A `link` whose text twin was skipped
+answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The human mode of
+the CLI still prints `ok`.
 
 ### What the CLI reads
 
 In a repository that has opted in, the CLI reads the derived index of the checkout, as
 the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
-with no git repository, and in a repository without the committed ignore line, the CLI
-reads the old catalog, creates no `derived.db`, and its output is as before.
+with no git repository, and in a repository without the committed ignore line, a CLI
+read answers from the old catalog as before and creates no `derived.db`. Writes change
+in every repository: the `create`, `link` and `augment` answers above do not depend on
+the index.
 
 Three things differ from a server call:
 
@@ -589,14 +594,20 @@ Three things differ from a server call:
 - **Umbrellas.** The CLI takes umbrellas from the global registry only. The server also
   reads the project's own `.codescout/workspace.toml`. A project that declares its
   umbrella only there has no umbrella in the CLI, and `scope="umbrella"` is refused.
-- **The timeout.** `tool_timeout_secs` is the default, 60 seconds.
+- **The timeout.** The CLI does not read the project's `tool_timeout_secs`; it uses the
+  default, 60 seconds. At scope `umbrella` or `all` the member opens share a deadline of
+  half of it: 30 seconds (see Partial answers).
 
 ### Cost of the first read
 
-A checkout with no `.codescout/derived.db` builds it on the first read. A read that
-builds or refreshes the index logs one INFO line, `derived index refreshed`, on stderr.
-Standard output stays JSON in `--json` mode, and a read of a current index logs no
-such line.
+This section describes the cold build of a checkout's own index. A checkout with no
+`.codescout/derived.db` builds it on the first read. A read that builds or refreshes
+the index logs one INFO line, `derived index refreshed`, on stderr. The first read in a
+linked worktree that has no index of its own is seeded from the main checkout's index. It
+logs `derived index current after seeding` when the seed is current, `derived index not
+seeded` when no seed could be taken, and the refresh line when a refresh follows the
+seed. Standard output stays JSON in `--json` mode, and a read of a current index logs no
+refresh line.
 
 Measured on 2026-11-19 in a release build, on a clone of this repository (about
 10,500 commits, 6,800 tracked files): the first read took 5.5 to 5.6 seconds, a read of

@@ -130,7 +130,7 @@ rb.sh: REFUSING — the fetch of origin/$branch failed, so this script cannot te
   and the first read builds <git root>/.codescout/derived.db. In a directory with no git
   repository it reads only the empty old catalog that LIBRARIAN_DB names:
 
-      cd "\$(mktemp -d)" && LIBRARIAN_DB="\$(mktemp -u)" codescout doc find --kind tracker
+      ( cd "\$(mktemp -d)" && LIBRARIAN_DB="\$(mktemp -u)" codescout doc find --kind tracker )
 EOF
     [ "${CODESCOUT_RB_ACK:-}" = "behind" ] || exit 2
     echo "rb.sh: CODESCOUT_RB_ACK=behind set — building on an unverified tree." >&2
