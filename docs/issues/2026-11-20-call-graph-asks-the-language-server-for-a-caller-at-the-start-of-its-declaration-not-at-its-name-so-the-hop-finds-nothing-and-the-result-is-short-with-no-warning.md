@@ -10,7 +10,7 @@ tags:
 - worktree
 opened: 2026-11-20
 severity: medium
-unverified: 'The live check is one run on one machine (load 18.6). The pre-fix run of 2026-11-19 09:43 also gave 29 edges and 0.5 s, so the totals vary from run to run; the hop-level change (3 hops at the name, with items, no waits) is what shows the fix. NOT shown: whether a loaded server gives the seed lsp_root_for a call hierarchy item (it was asked once, 0.36 s after the server started, and answered []); the silent shortfall (no warning when a hop waited and found nothing) is not addressed; the cold cost of the hops named call (34.6 s in call 1) is a language-server wait, not examined.'
+unverified: 'The caller-position fix has one live check (07:20, load 18.6) and the totals vary from run to run; the hop-level change is what shows it. The silent-shortfall change (6bf0705d9) has tests and a green gate and NO live check; its false-warning risk for servers that ignore includeDeclaration is NOT measured. NOT shown: whether a loaded server gives the seed lsp_root_for a call hierarchy item (it was asked once, 0.36 s after the server started, and answered []); the cold cost of the hops named call (34.6 s in call 1) is a language-server wait, not examined.'
 ---
 
 # BUG: call_graph asks the language server for a caller at the start of its declaration, not at its name, so the hop finds nothing and the result is short with no warning
@@ -75,11 +75,14 @@ Committed in `4315a8de5` (`experiments`), 2026-11-20. `identity::query_position(
 
 Limits, not tried: a name that also appears earlier in the declaration (`pub(in crate::foo) fn foo`) is found at the earlier place, and the hop then behaves as before; columns are bytes, so a non-ASCII line before the name is not handled; the resolution cache keys on the query position, so rows cached for these hops under the old position are not hit once.
 
+Second change, the silent shortfall, committed in `6bf0705d9` (`experiments`), 2026-11-20: in `resolve_via_ts` (callers) an empty `references` answer is now a `RecoverableError` ("the language server gave no `references` for `x`, not even its declaration", with a hint that an empty caller list here does not show that nothing calls it). The walk reports it in the result's warning, and an empty adjacency is never cached. The basis: `LspClient::references` asks with `includeDeclaration: true`, so a server that resolved the symbol returns at least the declaration, and `LspClient::references` keeps the empty answer on a wait that ran out (its comment says so). Alternative not taken: a new return type through `LspClientOps::references` that tells a wait that ran out from an empty answer; it touches the trait, the mock and three implementations. Risk, NOT measured: a server that ignores `includeDeclaration` answers `[]` for a symbol with no callers, and call_graph would now warn for it.
+
 ## Tests added
 
 - `tools::symbol::call_graph::tests::a_caller_placed_by_workspace_symbol_is_asked_about_at_its_name` (`mod.rs`): `seed` is called by `caller`, called by `upper`; the mock gives a call hierarchy item only at the name column. Red on the old code (the walk returns `caller → seed` and never finds `upper`), green with the fix, and red again with the fix unwired. The name says `workspace_symbol` from the first version of this test; the position comes from `identity::next`.
 - Five unit tests of `query_position` in `identity_tests.rs`: a keyword-led declaration, an indented method, an attribute line before the declaration, a longer identifier or a missing name leaves the position, a path name. Not seen red first (the function did not exist).
-- Gate of 2026-11-20 on this change: Python 1976 passed, clippy (both feature sets) and the lean and default lanes green (11952 passed in the default lane).
+- For the second change (`6bf0705d9`): `resolve_one_hop_ts_fallback_callers_without_any_references_is_an_error` and `identity_tests::a_hop_the_server_gave_no_references_for_is_named_in_the_warning` (both red on the old code: `Ok([])`, and `callers: []` with no warning; green after), and the guard `resolve_one_hop_ts_fallback_callers_with_only_the_declaration_is_a_zero` (a declaration-only answer stays a zero; green before and after). Gate of 2026-11-20 on it: format, clippy, lean (11857) and default (11955) lanes and Python (1976) green.
+- Gate of 2026-11-20 on the first change: Python 1976 passed, clippy (both feature sets) and the lean and default lanes green (11952 passed in the default lane).
 
 ## Workarounds
 
@@ -104,7 +107,7 @@ The three hops now ask at the name column, the server gives each a hierarchy ite
 
 What the run still shows: the seed `lsp_root_for` (1204:7, its name) was asked for a call hierarchy item once, 0.36 s after the server finished initialising (05:17:56.72 initialised, 05:17:57.07 asked), and the answer was `[]`; its `references` fallback then took 18.6 s. The seed is never asked again in calls 2 to 7, because its 9 edges are cached after call 1. So `[]` is shown only for a server in its first fraction of a second; whether a loaded server gives the seed an item is NOT shown. In call 1 the three hops named `call` (`symbols.rs:205:13`, `call_graph/mod.rs:736:13`, `edit_code.rs:245:13`, each at the name) waited 34.6 s and ended at the budget with the warning; in call 2 they took 17.3 s and returned 123, 110 and 31 edges. That is a cold server working, not a position problem, and the warning says so.
 
-Open: whether a `[]` from `prepareCallHierarchy` in the cold window should be asked again, as `references` and `documentSymbol` are, before the hop falls back to tree-sitter (the seed's `[]` came 0.36 s after start); whether a hop with no item should wait on `null` `references` at all; the silent shortfall (a hop that waited and found nothing adds no warning).
+Open: whether a `[]` from `prepareCallHierarchy` in the cold window should be asked again, as `references` and `documentSymbol` are, before the hop falls back to tree-sitter (the seed's `[]` came 0.36 s after start); whether a hop with no item should wait on `null` `references` at all; the silent shortfall is fixed in `6bf0705d9` and has no live check yet (needs `./scripts/rb.sh`, `/mcp` and a cold probe: a hop that gets no `references` should appear in the warning).
 
 ## References
 
