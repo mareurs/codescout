@@ -1,4 +1,13 @@
-# Collection hot view: what was built, the rulings, what is parked (2026-11-15)
+---
+kind: entry
+status: open
+title: Collection hot view
+created: 2026-11-20
+entry_kind: stream
+log:
+- '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
+status_since: 2026-11-20
+---
 
 Built by the lifecycle line: a fork (`4bbde027-1431-49b4-b1f0-30a54064c53c`, account `.claude-stef`, later also copied into `.claude-kat`) of the lifecycle session `codescout-51` (`31731474-…`), on the operator's word of 2026-11-15 ("lets do the work then, since it cannot find codescout-51"). The operator's five decisions and the design note live OUTSIDE this repository: `/home/marius/work/claude/plugins/notes/2026-11-15-memory-system-for-ledgers-design-note.md` (not committed; the plan copies what an executor needs).
 

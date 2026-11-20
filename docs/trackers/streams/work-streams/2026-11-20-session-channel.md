@@ -1,4 +1,13 @@
-# session-channel (session-bridge) — state of the work stream, 2026-11-19
+---
+kind: entry
+status: open
+title: Session channel
+created: 2026-11-20
+entry_kind: stream
+log:
+- '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
+status_since: 2026-11-20
+---
 
 Written by the lifecycle-line fork 4bbde027. Nothing here was pushed by that session.
 
