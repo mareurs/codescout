@@ -435,6 +435,36 @@ mod tests {
         assert_eq!(parsed["unused_tools"], serde_json::json!(["doc"]));
         assert_eq!(parsed["prune_candidates"], serde_json::json!([]));
     }
+    /// The real source, not a fake: rows from a `usage.db` reach the report with the door apart.
+    /// A mutation that zeroes `door_calls` or empties `door` in the adapter is invisible to
+    /// every test that hands the provider a ready-made snapshot.
+    #[tokio::test]
+    async fn the_agent_source_carries_the_door_rows_into_the_snapshot() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        for tool in ["symbols", "symbols", "call:doc", "call:doc", "call:doc"] {
+            conn.execute(
+                "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+                 VALUES (?1, datetime('now'), 10, 'success', 0)",
+                [tool],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+
+        let snap = AgentUsageSource::new(agent, vec![]).snapshot("30d").await;
+
+        assert_eq!(snap.total_calls, 2, "the total is MCP calls only");
+        assert_eq!(snap.by_tool.len(), 1);
+        assert_eq!(snap.by_tool[0].tool, "symbols");
+        assert_eq!(snap.door_calls, 3);
+        assert_eq!(snap.door.len(), 1);
+        assert_eq!(snap.door[0].tool, "call:doc");
+        assert_eq!(snap.door[0].calls, 3);
+    }
 
     /// A source may still hand `call:<tool>` rows to `tools[]` (the real source puts them in
     /// `door`): `call:doc` is not a tool a prompt-surface review can prune, and
