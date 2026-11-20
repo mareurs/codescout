@@ -1,14 +1,15 @@
 ---
 id: '05500cbbe1cf030a'
 kind: bug
-status: open
+status: fixed
 title: A wrongly typed doc parameter is refused under a message that says the action requires 'id'
 tags:
 - cluster/hint-composed-without-the-request
+closed: 2026-11-20
 opened: 2026-11-20
 owner: marius
 severity: low
-unverified: No fix, no regression test. The cause was read in get.rs and mod.rs; only `get` was run. Other actions' parse_args were read in the grep output, not run.
+unverified: 'The full gate on the landed head 31f141181 was red in the DEFAULT lane on one unrelated test (bug 52ec8ffb99737c54, a race in a test helper, zombie; 300 of 300 passes on an idle machine); FMT, CLIPPY and LEAN were green. The same change was green in every lane on the pre-rebase head d8bfad5bb. Nothing was run against a live server: the running server is an older build.'
 ---
 
 # BUG: A wrongly typed doc parameter is refused under a message that says the action requires 'id'
@@ -49,19 +50,30 @@ None needed: the message text and both code sites were read.
 
 ## Fix
 
-Not started. Candidate: extend `deser_error` with a branch for `invalid type`, and route `get`, `append_entry` and `create`, which write their own lead, through it, so the lead names the action and the tail names the field. A smaller option is to drop the word `requires` when the serde text starts with `invalid type`.
+`deser_error` (`src/librarian/tools/mod.rs`) now tells four serde refusals apart. `unknown field` is unchanged. `missing field` keeps the `requires …` lead. `duplicate field` has its own hint. Everything else (`invalid type`, `invalid value`, an unknown variant) gets the tool and action as its lead, drops `requires`, and says in the hint that a parameter has the wrong type or value. Ten sites that wrote their own lead now call it: `get`, `graph`, `link`, `refresh` (`gather`), `rekey_prefix`, `state_at`, `timeline` (`event_list`), `update_entry`, `append_entry`, and the serde path of `create`. The lead of `update` lost "well-typed patch fields". serde's text does not name the parameter, so the message cannot either.
+
+Not covered, filed as a residual (`docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md`): a non-string `id` on `augment` and `event_create`, which never reaches serde, and `create`'s hint in collection mode.
 
 ## Tests added
 
-None yet. The test above pins only that the message names the type. A regression test must also assert that the lead does not claim a missing `id`.
+`a_wrongly_typed_argument_is_not_refused_as_a_missing_one` (15 rows, one per entry point that parses `Args`), `deser_error_tells_serde_refusals_apart` (serde's own errors, including the lead fallback), and `a_parameter_given_under_two_names_is_refused_as_a_duplicate` (`state_at` with `id` and `artifact_id`), all in `src/librarian/tools/mod.rs`. The reproduction `a_string_where_a_boolean_is_expected_is_refused_naming_the_type` in `artifact.rs` now also asserts that the lead does not say `requires`. Two rows of `doc_malformed_calls_get_their_own_error_not_the_worktree_guard` (`delete` and `graft` with `"force": "true"`) pinned the old lead and now pin serde's text.
+
+The `get` row was seen red before the fix. The table loop stops at the first failure, so the other 14 rows were not seen red; each asserts hint text that no old hint contained.
+
+## Fix provenance
+
+- **SHA:** `a517969d4` (`experiments`)
+- **patch-id:** `ab002bf212cb6ec42489b0e086ae0a3387e39aa3`
+- **SHA:** `31f141181` (`experiments`)
+- **patch-id:** `558fcfafdddf877693ab94cd6842dacc36f7f482`
 
 ## Workarounds
 
-Read the text after the colon, not before it.
+N/A: fixed.
 
 ## Resume
 
-Start in `src/librarian/tools/mod.rs` (`deser_error`) and `src/librarian/tools/get.rs` (`parse_args`). Check each action's `parse_args` with a wrongly typed optional parameter before the fix, because only `get` was run.
+Fixed. The open follow-ups are in the residual named under Fix.
 
 ## References
 
