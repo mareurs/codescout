@@ -1,13 +1,14 @@
 ---
 id: '171ecb0b8c6ffdf8'
 kind: bug
-status: investigating
+status: mitigated
 title: 'BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR'
 tags:
 - cluster/unclassified
+closed: 2026-11-20
 opened: 2026-11-19
 severity: low
-unverified: The cause is shown at the level of the variable (an empty `.git` at the temp root reproduces the same 13 failures; none without it) and in code for one test. The mechanism of the other 12 tests and the creator of `/home/marius/.cache/cc-tmp/.git` are not established.
+unverified: Targeted runs through with-slot.sh are protected and tested; the creator of the .git at the temp root, the code path of 12 of the 13 failing tests, and the three deferred review Minors are not established or not done.
 ---
 
 # BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR
@@ -54,19 +55,32 @@ The first A/B (one test): `TMPDIR=/dev/shm/gitab-clean` gave 1 passed; `TMPDIR=/
 
 ## Fix
 
-Open. Options: make the tests build their own root (a tempdir that holds its own `.git` marker or none) instead of reading the ambient one; make `scripts/with-slot.sh` set a clean `TMPDIR` as the gate does, so a targeted run matches the gate; or both.
+Mitigated for targeted runs (2026-11-20), root cause not addressed. `scripts/with-slot.sh` now walks from the effective `${TMPDIR:-/tmp}` up to `/` as `scripts/gate.sh` does; when a `.git` or `.jj` is found it exports `TMPDIR=<base>/codescout-targeted-tmp-<uid>` (base `CODESCOUT_WITH_SLOT_TMP_BASE`, default `/dev/shm`) and prints one stderr line, then runs the command by `exec` as before. The directory is created `mkdir -m 700`; an existing one that is not mode 700, is a symlink, is not a directory or is not ours, an absent or unwritable base, a relative base, and a base that has a marker above it only warn and leave `TMPDIR` alone. `CODESCOUT_GATE_TMP_PREFLIGHT=off` skips it. `tests/gate-slot.sh` went from 481 to 535 cases, all passing; the mutants that drop `-m 700`, the `.jj` half, the absolute-path guard or invert the off switch are caught; the one that drops the symlink refusal is caught by its reason text only (the mode check refuses a link too). Review: Opus, Approved three times, one Important (relative base) fixed. `./scripts/gate.sh` green at `911cd9e92`; the later commit changes comments only.
+
+Still open: the 13 tests stay fragile (each fails if a `.git` lies above its tempdir; only the artifact link test was read in code), the creator of `/home/marius/.cache/cc-tmp/.git` is unknown, and these review Minors were deferred: no free-space check on the `/dev/shm` base (a small `/dev/shm` could give ENOSPC), the directory is never swept so test leftovers build up in RAM, and the marker walk uses the physical path while `lookup_git_root` uses the logical one (`gate.sh` has the same gap).
+
+## Fix provenance
+
+- **SHA:** `19902746e` (`experiments`)
+- **patch-id:** `d1473734b3ca`
+- **SHA:** `f8080641c` (`experiments`)
+- **patch-id:** `e6dbc9568f1e`
+- **SHA:** `911cd9e92` (`experiments`)
+- **patch-id:** `b2b25bf9fe5f`
+- **SHA:** `3ce7b088f` (`experiments`)
+- **patch-id:** `edaa5d415168`
 
 ## Tests added
 
-N/A: not fixed.
+None added in Rust. `tests/gate-slot.sh` gained 54 cases (481 to 535) for `with-slot.sh`; see `## Fix`.
 
 ## Workarounds
 
-Run targeted tests with a clean `TMPDIR`: `TMPDIR=/dev/shm/<dir> scripts/with-slot.sh cargo test --lib -- <filter>`. Treat a red targeted run as unproven until it also fails there or in the gate.
+Targeted runs through `scripts/with-slot.sh` are covered. A test run that does not use it (a bare `cargo test`) still sees the ambient `TMPDIR`: set `TMPDIR=/dev/shm/<dir>` by hand.
 
 ## Resume
 
-Decide the fix with the operator; the evidence favours (b). (a) Fix the 13 tests one by one so that none depends on a `.git` above its tempdir (each needs its mechanism read first). (b) `scripts/with-slot.sh` sets a clean `TMPDIR` as `scripts/gate.sh` does, so a targeted run matches the gate. Option (b) does not make the tests robust: the gate stays green only because its `TMPDIR` has no `.git`. Also open: who creates `/home/marius/.cache/cc-tmp/.git` (`inotifywait` on it).
+Open parts: (1) find who creates `/home/marius/.cache/cc-tmp/.git` (`inotifywait` on it); (2) read the other 12 tests' code paths, then decide whether to make them independent of a `.git` above their tempdir; (3) the three deferred Minors in `## Fix`. Same hazard as bug `3c5fa35d9d2754a7`, whose `unverified: STANDING` note named the `with-slot.sh` gap that this fix closes.
 
 ## References
 
