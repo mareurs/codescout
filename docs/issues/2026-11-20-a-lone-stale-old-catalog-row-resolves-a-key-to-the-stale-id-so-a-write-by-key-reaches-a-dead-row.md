@@ -1,14 +1,15 @@
 ---
 id: '9cc05c1207754967'
 kind: bug
-status: open
+status: mitigated
 title: 'a lone stale old-catalog row resolves a key to the stale id, so a write by key reaches a dead row: event_create and superseded_by record against it with no error, update fails with an absolute path and no reindex remedy'
 tags:
 - cluster/unclassified
+closed: 2026-11-20
 opened: 2026-11-20
 owner: marius
 severity: medium
-unverified: 'Measured in a unit-test fixture (Artifact::call over an in-memory catalog, old path), not through the live MCP server. Not measured: how often a real session meets the window between a move made outside doc(move) and the next reindex, and the same probe on a derived-path (opted-in) context, which the code says resolves writes the same way.'
+unverified: 'Measured in unit-test fixtures (Artifact::call and resolve_doc_refs over an in-memory catalog, old and derived paths), not through the live MCP server. Not measured: how often a real session meets the window between a move made outside doc(move) and the next reindex. Root cause (write resolution over the old catalog) not addressed: E6.'
 ---
 
 # BUG: a lone stale old-catalog row resolves a key to the stale id, so a write by key reaches a dead row
@@ -95,6 +96,11 @@ the key `plan` names a catalogued document whose file old/plan.md is not on disk
 `doc_ref::key_use_of` gives `KeyUse::Read` for `get`, `graph`, `state_at`, `event_list` and `gather`, and `KeyUse::Write` for every other action of `key_fields` (including the `delete` and `rekey_prefix` previews); `resolve_event_refs` (`also_mutates`, a `superseded_by` target) always resolves for a write. Reads are not refused: before the guard, `get` by the key of a lone stale row answered `Ok` with the row and a `body_error` naming the missing file, and `event_list` answered `Ok` (measured 2026-11-20 with a temporary probe in `src/librarian/tools/doc_ref.rs`); both still do.
 
 Not addressed (owner: E6, which flips write resolution to the derived index): write actions still resolve keys over the old catalog. The guard does not catch a lone row whose file still exists at the row's path while the document the caller means lies elsewhere.
+
+## Fix provenance
+
+- **SHA:** `0c6e184e8` (`feat/e4c2-contract-20261120`)
+- **patch-id:** `aa5141269eb6ec8783671440d44fd6ab4293ff40`
 
 ## Tests added
 

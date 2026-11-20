@@ -1,11 +1,11 @@
 ---
 kind: bug
-status: open
+status: fixed
 title: 'codescout doc link and doc augment print raw JSON in human mode on an opted-in checkout: the acknowledgement allow-list lacks key'
 tags:
 - cluster/selector-narrower-than-its-population
 opened: 2026-11-20
-closed:
+closed: 2026-11-20
 owner: marius
 severity: low
 related: []
@@ -65,6 +65,11 @@ assertion `left == right` failed: augment, human mode
 ## Fix
 
 `"key"` added to `ACK_KEYS` in `src/cli/format.rs`, with the doc comments of `ACK_KEYS`, `is_write_ack` and `write_ack` naming the derived shape. An answer that also carries `id` (the derived path keeps `id` where the key cannot address the file) still is not an acknowledgement and prints as JSON, so the `id` stays visible.
+
+## Fix provenance
+
+- **SHA:** `0d6410e9a` (`feat/e4c2-contract-20261120`)
+- **patch-id:** `c12a39d2eae001e1543919c86b215ab1159d5272`
 
 ## Tests added
 
