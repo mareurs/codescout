@@ -9,7 +9,7 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 11
+entry_high_water_F: 12
 entry_high_water_W: 9
 ---
 # Session Log — Tracker Organization
@@ -120,6 +120,7 @@ entry_high_water_W: 9
 | F-8 | 2026-11-17 | med | process-gap | mitigated | **An implementer's `edit_code` without the workspace pin wrote into the shared main checkout** — the briefs named `activate` and pinning but not that pinning covers the write tools; a `git checkout --` in a shared checkout is the unsafe repair |
 | F-9 | 2026-11-18 | low | process-gap | open | **The merge target moved four times during one plan, and each move cost a merge and a 10-minute gate** — a green gate covers only the tree it ran on; no rule says when to stop merging the target in |
 | F-10 | 2026-11-18 | low | process-gap | open | **Implementer reports claimed mutation kills that were only reasoned** — the brief said "name the mutation", not "run it or write `reasoned, not run`"; where it said "run REAL mutations" both ran and were caught |
+| F-12 | 2026-11-20 | med | tool-surface | open | **edit_file `replace` with a heading replaced the whole section body (9 bullets for 2)** — result said ok with no removed-line count; seen only in `git diff --stat`; restored from git |
 | F-11 | 2026-11-18 | med | process-gap | mitigated | **A plan had the door create `usage.db` in any project** — the file is ignored here but not in a project where the server never ran, and no test of the plan looked at what the door leaves behind |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
@@ -626,6 +627,24 @@ be reshaped after the plan was written.
 **Fix:** the plan gains R9. The door writes a row only when `<db_root>/.codescout/usage.db` is already a file, and never creates it. `record_call` returns `Ok(false)` in the other case. A test pins that a project with no database gets no file. What the fix costs: a project where the server never ran has no door rows.
 
 **Counterfactual:** without the scout, Task 2 would have passed its own tests and landed.
+
+## F-12 — edit_file action=replace with heading replaced the whole section body, not the text I meant to change
+
+**Valid:** dated 2026-11-20
+
+**Status:** open
+
+**Observed:** On 2026-11-20 I wanted to add two bullets to the section `## Minors wave 3 (2026-11-20): DONE, merged into experiments (continues item 7 above)` of the memory file `.codescout/memories/box-pattern-state.md`. I called `edit_file(action="replace", heading=<that heading>, body=<two bullets>)`. The call returned `status: ok`. `git diff --stat` then showed `2 insertions(+), 9 deletions(-)`: the call had replaced the whole body of the section (nine existing bullets) with my two. Nothing in the result said how many lines were removed.
+
+**Expected:** `replace` on a heading is a section-level verb, so the tool did what its name says. I read it as "replace the matching text". The result carried no line count and no warning, so the loss was visible only in a later `git diff`.
+
+**Cost:** One restore of the file with `git checkout -- <path>` (the harness asked for an ack, `@ack_f8f03804`) and one redo through `old_string`/`new_string`. The file was committed and had no other change, so nothing was lost. With uncommitted edits in that file, the nine bullets would have been gone.
+
+**Cause:** Not verified in the tool source; this is what the diff showed. I did not read `edit_file`'s section-replace code.
+
+**Workaround:** Before a section `replace`, check what the section holds. To change one line, use `old_string`/`new_string`; to add at an end, use an insert action. After any heading-level edit, run `git diff --stat` on the file.
+
+**Resume:** Open a bug if the result of a section `replace` should report the removed line count. Not filed: the operator asked only to note it.
 
 ## Template for new entries
 
