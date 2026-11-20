@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: The usage measurement counts subagent ids as sessions and phrase mentions as runs
+closed: 2026-11-20
 created: 2026-11-18
 direction: memory-and-surface
 entry_kind: finding
 log:
 - '2026-11-18 open created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+- '2026-11-20 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 source: .codescout/scripts/residuals/measure-usage.py
-status_since: 2026-11-18
+status_since: 2026-11-20
 ---
 
 **What is open:** the measurement `2026-11-18-usage-doc-actions-through-mcp-and-codescout-py-runs-14-days`, and the verb `measure-usage` that made it, count two things wrongly. Both were found on 2026-11-18 by reading rows of `.codescout/usage.db` read-only (window from 2026-11-04 18:54:03; the database has grown since the filed measurement).
