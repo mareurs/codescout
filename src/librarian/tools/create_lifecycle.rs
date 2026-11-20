@@ -263,7 +263,8 @@ pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
         extra: &a.extra,
         body_for_checks: body,
         augment: None,
-        // `check_key` above refused every other holder of the document's key.
+        // `check_key` above refused every other holder of the document's key. Not across a
+        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
         key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
@@ -482,7 +483,8 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
         extra: &a.extra,
         body_for_checks: body,
         augment: None,
-        // `check_key` above refused every other holder of the document's key.
+        // `check_key` above refused every other holder of the document's key. Not across a
+        // parallel create, which can pass the same check: docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
         key_is_unique: true,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;

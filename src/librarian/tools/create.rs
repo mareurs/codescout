@@ -523,7 +523,9 @@ pub(super) struct NewArtifact<'a> {
     /// Written in the same transaction as the row.
     pub augment: Option<&'a AugmentSpec>,
     /// The caller has already refused every other holder of the document's key (`check_key`: the
-    /// lifecycle entry and collection creates), so the derived-path result counts no holders.
+    /// lifecycle entry and collection creates), so the derived-path result counts no holders. A
+    /// parallel create can pass the same check (the check comes before the write):
+    /// docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md
     pub key_is_unique: bool,
 }
 

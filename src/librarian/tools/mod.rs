@@ -621,7 +621,9 @@ pub(crate) fn derived_checkout_for_result(
 /// the key names another document or none) keeps it (d).
 ///
 /// `key_is_unique`: the caller has already refused every other listed holder of the key (the
-/// lifecycle entry and collection creates, `check_key`), so nothing is listed; the one question
+/// lifecycle entry and collection creates, `check_key`; a parallel create can pass the same check,
+/// docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md),
+/// so nothing is listed; the one question
 /// left, whether git lists the new file at all, is asked of the ignore rules in process
 /// ([`git_ignores`]), and an ignored file keeps `id`. `None` when no managed root holds `full`; the
 /// result then keeps its old names.
@@ -676,12 +678,22 @@ pub(crate) fn written_names(
 /// Whether the repository at `git_root` ignores the untracked file at `rel_path` (below the git
 /// root, `/`-separated), by libgit2's ignore rules: the `.gitignore` files, `info/exclude` and the
 /// configured excludes file, as `git ls-files --exclude-standard` reads them. In process: no git
-/// child and no listing. `None` when the repository cannot be opened or the rules cannot be read.
-/// For a file a write has just created (so untracked), "not ignored" is "git lists it", except
-/// inside a nested repository, which git does not descend into and this does not see.
+/// child and no listing. `None` when the repository cannot be opened or the rules cannot be read,
+/// with the error logged. For a file a write has just created (so untracked), "not ignored" is
+/// "git lists it", except inside a nested repository, which git does not descend into and this
+/// does not see (docs/issues/2026-11-20-a-lifecycle-create-in-a-nested-repository-drops-id-so-its-key-addresses-nothing.md).
 fn git_ignores(git_root: &std::path::Path, rel_path: &str) -> Option<bool> {
-    let repo = git2::Repository::open(git_root).ok()?;
-    repo.is_path_ignored(std::path::Path::new(rel_path)).ok()
+    let ignored = git2::Repository::open(git_root)
+        .and_then(|repo| repo.is_path_ignored(std::path::Path::new(rel_path)));
+    match ignored {
+        Ok(ignored) => Some(ignored),
+        Err(e) => {
+            tracing::warn!(
+                "a write result keeps `id`: the ignore rules for `{rel_path}` cannot be read: {e}"
+            );
+            None
+        }
+    }
 }
 
 /// The actions a tool's callable schema accepts: its `action` enum (the full callable list,

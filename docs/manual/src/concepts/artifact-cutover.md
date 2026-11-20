@@ -670,7 +670,10 @@ On the derived path an output object that names a document carries `key` (a stri
   `create`, which has already refused every other holder of the key and so asks only
   git's ignore rules, the rules say the new file is ignored, or the repository or its
   rules cannot be read. For a read it is a document of a past tree in
-  `workspace_state_at` that is not held under that key now.
+  `workspace_state_at` that is not held under that key now. The lifecycle check does not
+  see a nested repository: a lifecycle `create` into one drops `id` although git does not
+  list the file
+  (`docs/issues/2026-11-20-a-lifecycle-create-in-a-nested-repository-drops-id-so-its-key-addresses-nothing.md`).
 
 The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
 hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
