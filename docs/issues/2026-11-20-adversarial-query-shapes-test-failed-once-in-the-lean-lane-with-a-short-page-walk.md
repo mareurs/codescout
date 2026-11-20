@@ -61,7 +61,7 @@ N/A: the defect is not located. A fix needs a regression test that fails when a 
 
 ## Workarounds
 
-Rerun the LEAN lane alone. It passed.
+Rerun the LEAN lane alone. It passed. A second full `./scripts/gate.sh` on the rebased head `b137b16f5` (same change, 2026-11-20) was green in every lane: LEAN 11848 passed, this test included. That makes one failure in three runs of the LEAN lane for this change (two commits that differ only by rebased docs), plus one passing run of the test alone.
 
 ## Resume
 

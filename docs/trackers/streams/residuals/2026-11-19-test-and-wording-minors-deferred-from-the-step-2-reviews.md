@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: Test and wording minors deferred from the step-2 reviews (nine doc actions)
+closed: 2026-11-20
 created: 2026-11-19
 direction: memory-and-surface
 entry_kind: residual
 log:
 - '2026-11-19 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-20 open -> done codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 source: docs/superpowers/plans/2026-11-19-nine-doc-actions-leave-the-mcp-list.md
-status_since: 2026-11-19
+status_since: 2026-11-20
 ---
 
 Minors the reviewers raised and the fix wave did not take (all are cosmetic or test-strength; none changes behaviour):
@@ -23,12 +25,15 @@ Minors the reviewers raised and the fix wave did not take (all are cosmetic or t
 
 **Taken 2026-11-20** (landed `5cd170d18`..`ca2557bb3`): the local variable rename, the stale commit SHA in the budget log, and the ROADMAP line about the deleted file.
 
-**New minors from the item-2 reviews, still open:**
+**Taken 2026-11-20, second wave** (landed `b137b16f5`; patch-id `0cef649da339710f12246b3b7c6fcf47880cc384` over `git diff fb9ee207b b137b16f5`, 4 files): the module doc of `advertised.rs` names nested removal and text edits; the blank line after `DOC_HIDDEN`; `names_param` reads the JSON-key form `"merge":` and has its own test (five forms it must see, five it must not); the redundant `use` in the type-error test is gone; that test asserts the exact message and not `||`; `librarian`'s private list is `callable_actions`; the budget-log phrase no longer claims what other tools need. Gate green on the rebased head: FMT, CLIPPY, LEAN (11848) and DEFAULT (11946) exit 0, 1976 Python tests passed.
 
-- The module doc of `src/librarian/advertised.rs` does not mention nested removal or text edits.
-- The new test in `src/librarian/tools/artifact.rs` repeats a `use …::Tool` that is already in scope.
-- One test assertion uses a weak `||`.
-- `names_param` misses forms such as `"merge": true`.
-- `probe_required("graph")` omits `depth` (listed above).
+**Left on purpose, each checked:**
+
+- `probe_required("graph")` omits `depth`: not a defect. The test adds `depth` for `graph` itself, and its doc comment says so.
+- The `unwrap_or("")` near `artifact.rs:947` only reads a hint that the failure message prints.
+- The test names that contain "advertised" stay: recorded gate logs under `docs/trackers/ecc-integration/evidence/` cite them, and plan ruling R6 keeps them.
+- The scripting guide says "work too": the file is 1999 of 2000 bytes, and the phrase is accurate for the door and `codescout py`.
+
+**New finding from this wave:** `doc(get)` blames `id` for a wrongly typed parameter; filed as bug `05500cbbe1cf030a`.
 
 **What closes it:** one small cleanup commit; none needs its own plan.
