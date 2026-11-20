@@ -19,6 +19,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
 use crate::tools::{RecoverableError, Tool, ToolContext};
@@ -76,10 +77,21 @@ pub(crate) async fn box_add(
         .call(input, ctx)
         .await
         .map_err(|e| naming_the_declared(&bx, e))?;
-    let path = created["abs_path"].as_str().unwrap_or_default();
+    // `created` names the file by `abs_path` when it has one, else by `rel_path`, and the document
+    // by `id` when it has one, else by `key`: the derived path drops the first of each where a key
+    // can address the document (E4c-2).
+    let path = created["abs_path"]
+        .as_str()
+        .or(created["rel_path"].as_str())
+        .unwrap_or_default();
     Ok(json!({
         "box": box_key,
-        "entry": { "title": subject, "path": path, "id": created["id"], "key": created["key"] },
+        "entry": {
+            "title": subject,
+            "path": path,
+            "id": reference_of(&created),
+            "key": created["key"],
+        },
         "committed": false,
         "hint": format!(
             "the entry file {path} is in the working tree and is not committed; commit it with \
@@ -88,18 +100,72 @@ pub(crate) async fn box_add(
     }))
 }
 
-/// What a box is: its key, its folder (absolute, no trailing separator) and what its readme
-/// declares: the entry kinds, the field names, and the status words with their class (`open`,
-/// `blocked`, `deferred`, `terminal`).
+/// What a box is: its key, its folder and what its readme declares: the entry kinds, the field
+/// names, and the status words with their class (`open`, `blocked`, `deferred`, `terminal`).
+///
+/// The folder is known in the coordinates `doc` names the readme in: `rel_dir`, repository-relative
+/// with no trailing separator, from the readme's `rel_path` (the derived path gives one), and
+/// `abs_dir`, absolute, from its `abs_path` (the old catalog gives only that one; the derived path
+/// gives it today and drops it where a key can address the document, E4c-2). `dir` is the one
+/// shown: the absolute folder when there is one, else the repository-relative one. The entries are
+/// looked up and told apart by the repository-relative folder when there is one, else by the
+/// absolute one, as the `find` items of the same path carry them.
 struct BoxInfo {
     key: String,
     dir: String,
+    rel_dir: Option<String>,
+    abs_dir: Option<String>,
     entry_kinds: Vec<String>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
 }
 
-/// One live entry of a box, as `doc(find)` lists it.
+impl BoxInfo {
+    /// The prefix a `doc(find)` `rel_path` filter takes to reach the files of the folder: the
+    /// repository-relative folder when `doc(get)` named the readme by `rel_path` (the derived
+    /// path compares the filter with the repository-relative path, so an absolute prefix matches no
+    /// row there, I7), else the absolute one (the old catalog compares it with the absolute path).
+    /// A readme at the repository root has no folder to name: its prefix is empty.
+    fn find_prefix(&self) -> String {
+        let folder = self
+            .rel_dir
+            .as_deref()
+            .or(self.abs_dir.as_deref())
+            .unwrap_or(&self.dir);
+        if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        }
+    }
+
+    /// Whether the `doc(find)` item is a file directly in the box folder that is not the readme,
+    /// the index or the statistics. The item's `rel_path` is compared with the repository-relative
+    /// folder, else its `abs_path` with the absolute one; an item that gives no path in the
+    /// coordinates the folder is known in is not an entry.
+    fn holds_entry(&self, item: &Value) -> bool {
+        let (path, folder) = match (
+            item["rel_path"].as_str(),
+            self.rel_dir.as_deref(),
+            item["abs_path"].as_str(),
+            self.abs_dir.as_deref(),
+        ) {
+            (Some(path), Some(folder), _, _) | (_, _, Some(path), Some(folder)) => (path, folder),
+            _ => return false,
+        };
+        let path = Path::new(path);
+        path.parent() == Some(Path::new(folder))
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !NOT_ENTRIES.contains(&n))
+    }
+}
+
+/// One live entry of a box, as `doc(find)` lists it. `id` is what names the entry in the next
+/// `doc` call ([`reference_of`]): the item's `id` when it has one, else its `key`. `path` is what
+/// shows where the file is: the item's `abs_path` when it has one, else its `rel_path`.
+#[derive(Debug)]
 struct Entry {
     id: String,
     title: String,
@@ -139,6 +205,9 @@ fn normalise(title: &str) -> String {
 
 /// Reads the readme of the box `key` through `doc(get)`: the box folder is the readme's parent, and
 /// the entry kinds, fields and status words (with their classes) are the readme's.
+///
+/// The folder is taken from the readme's `rel_path` (repository-relative) and from its `abs_path`,
+/// each when `doc(get)` names it (see [`BoxInfo`]); an answer with neither names no folder.
 async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInfo> {
     let got = doc.call(json!({ "action": "get", "id": key }), ctx).await?;
     let kind = got["kind"].as_str().unwrap_or_default();
@@ -148,14 +217,18 @@ async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInf
             "pass the key of a box (a collection readme), such as `residuals`",
         ));
     }
-    let readme = got["abs_path"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("doc(get) answered for box `{key}` without an abs_path"))?;
-    let dir = Path::new(readme)
-        .parent()
-        .and_then(Path::to_str)
-        .ok_or_else(|| anyhow::anyhow!("the readme of box `{key}` ({readme}) has no folder"))?
-        .to_string();
+    let folder_of = |readme: &str| -> Result<String> {
+        Ok(Path::new(readme)
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or_else(|| anyhow::anyhow!("the readme of box `{key}` ({readme}) has no folder"))?
+            .to_string())
+    };
+    let rel_dir = got["rel_path"].as_str().map(folder_of).transpose()?;
+    let abs_dir = got["abs_path"].as_str().map(folder_of).transpose()?;
+    let dir = abs_dir.clone().or_else(|| rel_dir.clone()).ok_or_else(|| {
+        anyhow::anyhow!("doc(get) answered for box `{key}` without an abs_path or a rel_path")
+    })?;
     let declared = &got["extra"];
     let entry_kinds = declared["entry_kinds"]
         .as_array()
@@ -182,6 +255,8 @@ async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInf
     Ok(BoxInfo {
         key: key.to_string(),
         dir,
+        rel_dir,
+        abs_dir,
         entry_kinds,
         fields,
         statuses,
@@ -229,7 +304,7 @@ async fn live_entries(
     bx: &BoxInfo,
     semantic: Option<(&str, usize)>,
 ) -> Result<(Vec<Entry>, bool)> {
-    let prefix = format!("{}/", bx.dir);
+    let prefix = bx.find_prefix();
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut offset = 0;
@@ -261,22 +336,20 @@ async fn live_entries(
             anyhow::anyhow!("doc(find) answered for box `{}` without items", bx.key)
         })?;
         for item in items {
-            let (Some(id), Some(path)) = (item["id"].as_str(), item["abs_path"].as_str()) else {
+            let (Some(id), Some(path)) = (
+                reference_of(item),
+                item["abs_path"].as_str().or(item["rel_path"].as_str()),
+            ) else {
                 continue;
             };
             // A semantic page can hold two chunk hits of one artifact; the first is the better
             // ranked, and the entry is listed once, at that rank.
-            if !seen.insert(id.to_string()) {
+            if !seen.insert(id.clone()) {
                 continue;
             }
-            let p = Path::new(path);
-            let is_entry = p.parent() == Some(Path::new(&bx.dir))
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| !NOT_ENTRIES.contains(&n));
-            if is_entry {
+            if bx.holds_entry(item) {
                 entries.push(Entry {
-                    id: id.to_string(),
+                    id,
                     title: item["title"].as_str().unwrap_or_default().to_string(),
                     status: item["status"].as_str().unwrap_or_default().to_string(),
                     path: path.to_string(),
@@ -703,17 +776,29 @@ mod tests {
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
         std::fs::create_dir_all(root.join(".codescout")).unwrap();
         git2::Repository::init(&root).unwrap();
+        assemble(tmp, root, false).await
+    }
+
+    /// [`fixture`] over a checkout that has opted in to the derived read: `doc` reads its derived
+    /// index, so `find` and `get` answer with `key` and `rel_path` beside `id` and `abs_path`.
+    async fn derived_fixture() -> Fixture {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        assemble(tmp, root, true).await
+    }
+
+    async fn assemble(tmp: TempDir, root: PathBuf, derived: bool) -> Fixture {
         let store = Arc::new(InMemoryArtifactStore::default());
-        let lib = Arc::new(
-            TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
-                .with_root(Root {
-                    name: "r".into(),
-                    path: root.clone(),
-                })
-                .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
-                .with_artifact_store(store.clone())
-                .build(),
-        );
+        let mut builder = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_artifact_store(store.clone());
+        if derived {
+            builder = builder.with_derived_reads();
+        }
+        let lib = Arc::new(builder.build());
         let doc = adapters_for(lib.clone())
             .into_iter()
             .find(|t| t.name() == "doc")
@@ -727,6 +812,47 @@ mod tests {
             lib,
             store,
         }
+    }
+
+    /// `doc` as the derived path answers once a key can address every document (E4c-2): the same
+    /// tool, with `id` and `abs_path` taken out of every object it returns (the head of a `get`,
+    /// the result of a `create`, each item of a `find`). The consumer under test then has only
+    /// `key` and `rel_path` to go by.
+    struct WithoutIds(Arc<dyn Tool>);
+
+    impl WithoutIds {
+        fn strip(value: &mut Value) {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("id");
+                obj.remove("abs_path");
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for WithoutIds {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn description(&self) -> &str {
+            self.0.description()
+        }
+        fn input_schema(&self) -> Value {
+            self.0.input_schema()
+        }
+        async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+            let mut answer = self.0.call(input, ctx).await?;
+            Self::strip(&mut answer);
+            if let Some(items) = answer["items"].as_array_mut() {
+                items.iter_mut().for_each(Self::strip);
+            }
+            Ok(answer)
+        }
+    }
+
+    /// The `doc` of `fx` that answers with no `id` and no `abs_path`.
+    fn keyed_only(fx: &Fixture) -> Arc<dyn Tool> {
+        Arc::new(WithoutIds(fx.doc.clone()))
     }
 
     /// The directory of the box `key`, as the catalog spells it.
@@ -1489,5 +1615,155 @@ mod tests {
         assert_eq!(titles(&answer), ["Alpha one", "Beta two"], "{answer}");
         assert_eq!(answer["dir"], json!(box_dir(&fx, "notes")), "{answer}");
         assert_eq!(answer["entries"][0]["status"], json!("open"), "{answer}");
+    }
+
+    /// The folder of the entry the answer names, read as a path under the checkout: on the derived
+    /// path with no `abs_path` the answer's `path` is the repository-relative one.
+    fn on_disk(fx: &Fixture, path: &str) -> PathBuf {
+        fx.root.join(path)
+    }
+
+    /// E4c-2: a `create` that names the new entry by `key` and `rel_path` only. The answer's
+    /// `entry.id` is the key (what `memory` hands to the next `doc` call), its `path` the
+    /// repository-relative one, and the file is there.
+    #[tokio::test]
+    async fn box_add_on_the_derived_path_names_the_entry_by_key() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        let doc = keyed_only(&fx);
+
+        let answer = box_add(
+            &*doc,
+            &fx.ctx,
+            "notes",
+            "finding",
+            "Cache policy",
+            SECTIONS,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("adding to a box with a doc that names no id: {e:#}"));
+
+        let key = answer["entry"]["key"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the entry has a key: {answer}"));
+        assert_eq!(
+            answer["entry"]["id"],
+            json!(key),
+            "with no `id` in the create result the entry is named by its key: {answer}"
+        );
+        let path = path_of(&answer);
+        assert!(
+            path.starts_with("docs/trackers/ledgers/notes/") && !path.starts_with('/'),
+            "the path is the repository-relative one: {answer}"
+        );
+        assert!(
+            on_disk(&fx, &path).is_file(),
+            "the entry file is at {path}: {answer}"
+        );
+        assert!(
+            answer["hint"].as_str().unwrap().contains(&path),
+            "the hint names the file: {answer}"
+        );
+    }
+
+    /// E4c-2: `edit` over a `find` whose items carry `key` and `rel_path` and no `id`. The entry
+    /// is found, read and written back through its key.
+    #[tokio::test]
+    async fn box_edit_reaches_an_entry_when_the_find_item_has_no_id() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        let doc = keyed_only(&fx);
+        let added = box_add(
+            &*doc,
+            &fx.ctx,
+            "notes",
+            "finding",
+            "Cache policy",
+            SECTIONS,
+            None,
+        )
+        .await
+        .unwrap();
+        let path = on_disk(&fx, &path_of(&added));
+        let before = read(path.to_str().unwrap());
+
+        let answer = box_edit(&*doc, &fx.ctx, "notes", "cache policy", "keep me", "kept")
+            .await
+            .unwrap_or_else(|e| panic!("editing an entry listed with no id: {e:#}"));
+
+        assert_eq!(
+            read(path.to_str().unwrap()),
+            before.replace("keep me", "kept"),
+            "only the named text changed: {answer}"
+        );
+        assert_eq!(
+            answer["entry"]["id"], added["entry"]["id"],
+            "the entry keeps the name it was added under: {answer}"
+        );
+        let listed = box_list(&*doc, &fx.ctx, "notes").await.unwrap();
+        assert_eq!(titles(&listed), ["Cache policy"], "{listed}");
+        assert_eq!(listed["entries"][0]["id"], added["entry"]["id"], "{listed}");
+    }
+
+    /// I7: on the derived path a `rel_path` filter value is compared with the repository-relative
+    /// path, so a box folder written as an absolute prefix matched no row and a box looked empty.
+    /// Here `doc` answers with every field it has today (`id` and `abs_path` too), and the entries
+    /// of the box are found; the files of a nested folder and the readme are not entries.
+    #[tokio::test]
+    async fn live_entries_find_the_entries_of_a_box_by_a_repository_relative_prefix() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "other").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        add(&fx, "notes", "Beta two", "beta\n").await;
+        add(&fx, "other", "Alpha elsewhere", "alpha\n").await;
+        let nested = fx.root.join("docs/trackers/ledgers/notes/sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("page.md"), "# Nested\n\nnot an entry\n").unwrap();
+        let bx = open_box(&*fx.doc, &fx.ctx, "notes").await.unwrap();
+
+        let (entries, page_full) = live_entries(&*fx.doc, &fx.ctx, &bx, None).await.unwrap();
+
+        let mut titles: Vec<&str> = entries.iter().map(|e| e.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Alpha one", "Beta two"], "{entries:?}");
+        assert!(!page_full);
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.path.starts_with(&format!("{}/", box_dir(&fx, "notes")))),
+            "today's output still has `abs_path`, and the entry's path is the absolute one: {:?}",
+            entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        );
+    }
+
+    /// `add` on the derived path finds the live entry of the same title (the duplicate check reads
+    /// `live_entries`), so a derived box refuses a second entry as the old catalog's does.
+    #[tokio::test]
+    async fn box_add_on_the_derived_path_refuses_a_live_entry_with_the_same_title() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        let first = add(&fx, "notes", "Cache policy", "first\n").await;
+
+        let err = err_text(
+            box_add(
+                &*fx.doc,
+                &fx.ctx,
+                "notes",
+                "finding",
+                "cache policy!",
+                "second\n",
+                None,
+            )
+            .await,
+        );
+
+        assert!(err.contains(&path_of(&first)), "{err}");
+        assert_eq!(
+            files_in(&fx, "notes").len(),
+            2,
+            "no second entry was written"
+        );
     }
 }

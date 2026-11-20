@@ -3,7 +3,7 @@
     from codescout import doc
     bugs = doc.find(kind="bug", filter={"status": {"eq": "open"}})
     for row in doc.find_iter(kind="spec"):
-        print(row.get("key") or row["id"])
+        print(row.get("id") or row["key"])
 
 Every call runs one `codescout` subprocess and returns the tool's JSON unchanged, envelope and
 `hints` included. A failed call raises `CodescoutError` with `exit_code`, `error`, `hint` (or None),

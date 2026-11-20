@@ -920,26 +920,8 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         "include_archived": true
     });
     let v = crate::librarian::tools::find::call(ctx, find_args).await?;
-    if let Some(items) = v.get("items").and_then(|x| x.as_array()) {
-        if let Some(first) = items.first() {
-            if let (Some(id), Some(abs)) = (
-                first.get("id").and_then(|x| x.as_str()),
-                first.get("abs_path").and_then(|x| x.as_str()),
-            ) {
-                crate::librarian::tools::refuse_without_old_row(ctx, id, tracker_rel_path)?;
-                // Derive rel_path from abs_path relative to project root
-                let project_root = ctx
-                    .current_project
-                    .as_ref()
-                    .map(|p| p.abs_path.clone())
-                    .unwrap_or_default();
-                let rel = std::path::Path::new(abs)
-                    .strip_prefix(&project_root)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| tracker_rel_path.to_string());
-                return Ok((id.to_string(), rel));
-            }
-        }
+    if let Some(found) = tracker_of_hit(ctx, &v, tracker_rel_path)? {
+        return Ok(found);
     }
 
     // Create the tracker file on disk first (create::call needs the parent dir)
@@ -970,11 +952,14 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         }
     });
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
-    let id = created
-        .get("id")
-        .and_then(|x| x.as_str())
-        .ok_or_else(|| anyhow::anyhow!("artifact create did not return id — got: {created}"))?
-        .to_string();
+    // The tracker's augmentation lives in the old catalog, so the scan needs the old id, which the
+    // result names (or the path it gives yields, once the derived path leaves `id` out).
+    let id =
+        crate::librarian::tools::derived_read::old_id_of_item(ctx, &created)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "artifact create returned neither an id nor a rel_path — got: {created}"
+            )
+        })?;
 
     // Attach render_template separately (AugmentSpec in create doesn't carry it)
     let augment_args = json!({
@@ -989,6 +974,42 @@ async fn ensure_default_tracker(ctx: &ToolContext) -> Result<(String, String)> {
     }
 
     Ok((id, tracker_rel_path.to_string()))
+}
+
+/// The tracker the first item of a `find` answer names, as `(old id, rel_path)`, or `None` when
+/// the answer has no item. The old id is the item's `id`, else the one the session gives the
+/// document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a key can
+/// address the document). A hit that the old catalog has no row for is refused naming `reindex`
+/// (E4a-R10). The `rel_path` is relative to the project root: the item's `abs_path` made relative
+/// to it, else `tracker_rel_path`, which the `find` matched.
+fn tracker_of_hit(
+    ctx: &ToolContext,
+    found: &Value,
+    tracker_rel_path: &str,
+) -> Result<Option<(String, String)>> {
+    let Some(first) = found
+        .get("items")
+        .and_then(|x| x.as_array())
+        .and_then(|items| items.first())
+    else {
+        return Ok(None);
+    };
+    let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
+        return Ok(None);
+    };
+    crate::librarian::tools::refuse_without_old_row(ctx, &id, tracker_rel_path)?;
+    let project_root = ctx
+        .current_project
+        .as_ref()
+        .map(|p| p.abs_path.clone())
+        .unwrap_or_default();
+    let rel = first
+        .get("abs_path")
+        .and_then(|x| x.as_str())
+        .and_then(|abs| std::path::Path::new(abs).strip_prefix(&project_root).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tracker_rel_path.to_string());
+    Ok(Some((id, rel)))
 }
 
 /// The tracker's params, `None` when it has no augmentation or its params do not parse. A failed
@@ -2483,6 +2504,60 @@ mod tests {
         assert!(refusal.message.contains("reindex"), "{}", refusal.message);
         assert!(refusal.message.contains(rel), "{}", refusal.message);
         assert_eq!(std::fs::read_to_string(root.join(rel)).unwrap(), body);
+    }
+
+    /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can
+    /// address the document. The tracker is still found: its old id is the one the session gives
+    /// the document at the item's `rel_path`, and the answer is the one an item with an `id` gives.
+    // mutation: `old_id_of_item` reads only the item's `id`.
+    #[tokio::test]
+    async fn audit_doc_refs_finds_its_tracker_from_an_item_without_id() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let rel = "docs/trackers/doc-ref-audit.md";
+        let (_tmp, root) = opted_in(&[]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let (created_id, created_rel) = ensure_default_tracker(&ctx).await.unwrap();
+        assert_eq!(
+            (created_id.as_str(), created_rel.as_str()),
+            (id_at(&root, rel).as_str(), rel)
+        );
+        let found = crate::librarian::tools::find::call(
+            &ctx,
+            json!({
+                "action": "find",
+                "filter": { "rel_path": { "contains": rel } },
+                "include_archived": true
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            found["items"][0]["id"],
+            json!(created_id),
+            "precondition: today's item has the old id"
+        );
+        let mut keyed_only = found.clone();
+        for item in keyed_only["items"].as_array_mut().unwrap() {
+            let item = item.as_object_mut().unwrap();
+            item.remove("id");
+            item.remove("abs_path");
+        }
+
+        let with_id = tracker_of_hit(&ctx, &found, rel).unwrap();
+        let without_id = tracker_of_hit(&ctx, &keyed_only, rel).unwrap();
+
+        assert_eq!(with_id, Some((created_id.clone(), rel.to_string())));
+        assert_eq!(
+            without_id, with_id,
+            "the item's key and rel_path find it too"
+        );
+        assert_eq!(
+            ensure_default_tracker(&ctx).await.unwrap(),
+            (created_id, rel.to_string()),
+            "the next run finds the tracker it made"
+        );
     }
 
     #[tokio::test]

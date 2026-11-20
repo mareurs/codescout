@@ -401,15 +401,8 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         "include_archived": true
     });
     let found = crate::librarian::tools::find::call(ctx, find_args).await?;
-    if let Some(id) = found
-        .get("items")
-        .and_then(|x| x.as_array())
-        .and_then(|a| a.first())
-        .and_then(|first| first.get("id"))
-        .and_then(|x| x.as_str())
-    {
-        crate::librarian::tools::refuse_without_old_row(ctx, id, TRACKER_REL_PATH)?;
-        return Ok((id.to_string(), TRACKER_REL_PATH.to_string()));
+    if let Some(tracker) = tracker_of_hit(ctx, &found)? {
+        return Ok(tracker);
     }
     let project_root = ctx
         .current_project
@@ -429,11 +422,12 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         "augment": { "prompt": include_str!("./render_prompt.md"), "params": empty }
     });
     let created = crate::librarian::tools::create::call(ctx, create_args).await?;
-    let id = created
-        .get("id")
-        .and_then(|x| x.as_str())
-        .ok_or_else(|| anyhow::anyhow!("artifact create returned no id: {created}"))?
-        .to_string();
+    // The backlog's augmentation lives in the old catalog, so the scan needs the old id, which the
+    // result names (or the path it gives yields, once the derived path leaves `id` out).
+    let id =
+        crate::librarian::tools::derived_read::old_id_of_item(ctx, &created)?.ok_or_else(|| {
+            anyhow::anyhow!("artifact create returned neither an id nor a rel_path: {created}")
+        })?;
     let augment_args = json!({
         "id": id,
         "prompt": include_str!("./render_prompt.md"),
@@ -444,6 +438,26 @@ async fn ensure_tracker(ctx: &ToolContext) -> Result<(String, String)> {
         tracing::warn!("legibility_scan: failed to attach render_template: {e:#}");
     }
     Ok((id, TRACKER_REL_PATH.to_string()))
+}
+
+/// The backlog tracker the first item of a `find` answer names, as `(old id, TRACKER_REL_PATH)`, or
+/// `None` when the answer has no item. The old id is the item's `id`, else the one the session
+/// gives the document at the item's `rel_path` (E4c2-R4: the derived path leaves `id` out where a
+/// key can address the document). A hit the old catalog has no row for is refused naming
+/// `reindex` (E4a-R10).
+fn tracker_of_hit(ctx: &ToolContext, found: &Value) -> Result<Option<(String, String)>> {
+    let Some(first) = found
+        .get("items")
+        .and_then(|x| x.as_array())
+        .and_then(|items| items.first())
+    else {
+        return Ok(None);
+    };
+    let Some(id) = crate::librarian::tools::derived_read::old_id_of_item(ctx, first)? else {
+        return Ok(None);
+    };
+    crate::librarian::tools::refuse_without_old_row(ctx, &id, TRACKER_REL_PATH)?;
+    Ok(Some((id, TRACKER_REL_PATH.to_string())))
 }
 
 /// The backlog's params, `None` when the tracker has no augmentation or its params do not parse.
@@ -1204,6 +1218,62 @@ mod tests {
             std::fs::read_to_string(root.join(TRACKER_REL_PATH)).unwrap(),
             body,
             "the committed backlog was written"
+        );
+    }
+
+    /// E4c-2: the derived path leaves `id` and `abs_path` out of a `find` item where a key can
+    /// address the document. The backlog is still found: its old id is the one the session gives
+    /// the document at the item's `rel_path`, and the answer is the one an item with an `id` gives.
+    // mutation: `old_id_of_item` reads only the item's `id`.
+    #[tokio::test]
+    async fn legibility_scan_finds_its_tracker_from_an_item_without_id() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let (_tmp, root) = opted_in(&[]);
+        let ctx = derived_ctx(plain(&root), &[]);
+        let (created_id, created_rel) = ensure_tracker(&ctx).await.unwrap();
+        assert_eq!(
+            (created_id.as_str(), created_rel.as_str()),
+            (id_at(&root, TRACKER_REL_PATH).as_str(), TRACKER_REL_PATH)
+        );
+        let found = crate::librarian::tools::find::call(
+            &ctx,
+            json!({
+                "action": "find",
+                "filter": { "rel_path": { "contains": TRACKER_REL_PATH } },
+                "include_archived": true
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            found["items"][0]["id"],
+            json!(created_id),
+            "precondition: today's item has the old id"
+        );
+        let mut keyed_only = found.clone();
+        for item in keyed_only["items"].as_array_mut().unwrap() {
+            let item = item.as_object_mut().unwrap();
+            item.remove("id");
+            item.remove("abs_path");
+        }
+
+        let with_id = tracker_of_hit(&ctx, &found).unwrap();
+        let without_id = tracker_of_hit(&ctx, &keyed_only).unwrap();
+
+        assert_eq!(
+            with_id,
+            Some((created_id.clone(), TRACKER_REL_PATH.to_string()))
+        );
+        assert_eq!(
+            without_id, with_id,
+            "the item's key and rel_path find it too"
+        );
+        assert_eq!(
+            ensure_tracker(&ctx).await.unwrap(),
+            (created_id, TRACKER_REL_PATH.to_string()),
+            "the next scan finds the backlog it made"
         );
     }
 

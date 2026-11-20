@@ -9,7 +9,7 @@
 use anyhow::Result;
 use rusqlite::Connection;
 
-use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution, ReadTarget};
+use super::doc_ref::{old_id_for, old_ids, resolve_for_read, OldIds, ReadResolution, ReadTarget};
 use super::get_derived::{read_fresh, refuse_unless_recoverable};
 use super::{derived_checkout, ToolContext};
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -88,6 +88,48 @@ pub(super) fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Res
     }
 }
 
+/// What names the document a `find` item, a `get` head, a `create` result or a graph artifact node
+/// stands for, in the one string a follow-up call takes as `id` (E4c2-R3): the item's `id` when it
+/// is a non-empty string, else its `key` when that is a non-empty string, else `None`.
+///
+/// Today's output carries `id` always, so the `id` is what a consumer gets. After the derived path
+/// drops `id` where a key can address the document, the `key` is. A consumer that names a document
+/// reads this and keeps no `["id"]` of its own. It applies to an object that names a document, not
+/// to an `id` that is an entry token, an event id or an observation id (E4c2 Global Constraints).
+pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
+    ["id", "key"]
+        .iter()
+        .filter_map(|field| item.get(*field).and_then(serde_json::Value::as_str))
+        .find(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// The old id (the 16-hex id the old catalog's rows are keyed by) of the document a `find` item or a
+/// `create` result stands for: its `id` when it has one, else the old id the session gives the
+/// document at its `rel_path` ([`old_id_for`], E4c2-R4). `None` when it has neither an `id` nor a
+/// `rel_path`, or the session has no project.
+///
+/// For a caller that reads or writes the old catalog (`audit_doc_refs`, `legibility_scan`: a
+/// tracker's augmentation lives there) and so needs the hex id even when the item names the
+/// document by its key. [`reference_of`] is for a caller that only passes the name on.
+pub(crate) fn old_id_of_item(
+    ctx: &ToolContext,
+    item: &serde_json::Value,
+) -> Result<Option<String>> {
+    let named = |field: &str| {
+        item.get(field)
+            .and_then(serde_json::Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    if let Some(id) = named("id") {
+        return Ok(Some(id.to_owned()));
+    }
+    match (named("rel_path"), ctx.current_project.as_deref()) {
+        (Some(rel_path), Some(project)) => old_id_for(ctx, project, rel_path).map(Some),
+        _ => Ok(None),
+    }
+}
+
 /// The names a derived read shows for one document beside its old id: its `key` (`None` when the
 /// file name gives none) and its `rel_path`, relative to the document's own git root with forward
 /// slashes (E4c1-R4). `get`, `find` and `workspace_state_at` put them in their items through
@@ -134,6 +176,36 @@ mod tests {
 
     fn abs(root: &Path, rel: &str) -> String {
         format!("{}/{rel}", root.display())
+    }
+    /// An item names its document by `id` when it has one, else by `key`; an empty or non-string
+    /// field is not a name, and an item with neither has none.
+    #[test]
+    fn reference_of_takes_the_id_when_present_else_the_key() {
+        use serde_json::json;
+        let cases = [
+            (
+                json!({"id": "0123456789abcdef", "key": "plan"}),
+                Some("0123456789abcdef"),
+            ),
+            (
+                json!({"id": "0123456789abcdef", "key": null}),
+                Some("0123456789abcdef"),
+            ),
+            (
+                json!({"key": "plan", "rel_path": "docs/plan.md"}),
+                Some("plan"),
+            ),
+            (json!({"id": "", "key": "plan"}), Some("plan")),
+            (json!({"id": null, "key": "plan"}), Some("plan")),
+            (json!({"id": 7, "key": "plan"}), Some("plan")),
+            (json!({"key": null, "rel_path": "docs/PLAN.md"}), None),
+            (json!({"id": "", "key": ""}), None),
+            (json!({}), None),
+            (json!("plan"), None),
+        ];
+        for (item, want) in cases {
+            assert_eq!(reference_of(&item).as_deref(), want, "{item}");
+        }
     }
 
     /// A context in `root` that does NOT read the derived index, its old catalog holding `rows`.

@@ -287,17 +287,18 @@ fn the_old_artifact_subcommand_is_gone() {
         .stderr(predicate::str::contains("unrecognized subcommand"));
 }
 
-/// Parse the `id` field out of a `doc create` JSON envelope. The tool
-/// returns `{"id":"...","abs_path":"...","tracker_hint":...?}` — adjust this
-/// helper if the envelope shape changes.
+/// Parse the name of the new document out of a `doc create` JSON envelope: its `id` (the old
+/// catalog's create result carries one), else its `key` (a derived write result names the document
+/// by key where a key can address it, E4c-2). The tool returns
+/// `{"id":"...","abs_path":"...","tracker_hint":...?}` — adjust this helper if the envelope shape
+/// changes.
 fn extract_created_id(stdout: &str) -> String {
     let parsed: serde_json::Value = serde_json::from_str(stdout)
         .unwrap_or_else(|e| panic!("create stdout is not JSON: {stdout}\nerror: {e}"));
-    parsed
-        .get("id")
-        .and_then(|v| v.as_str())
+    reference(&parsed)
+        .as_str()
         .map(|s| s.to_string())
-        .unwrap_or_else(|| panic!("create envelope has no 'id' field: {parsed}"))
+        .unwrap_or_else(|| panic!("create envelope has no 'id' or 'key' field: {parsed}"))
 }
 
 #[test]
@@ -1309,6 +1310,28 @@ fn rel_paths(v: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// The two names every derived read gives a document: its `key` and its `rel_path`. A test that
+/// asks "is this the same document" compares them, so it holds whether or not the output carries an
+/// `id` (the derived path leaves it out where a key can address the document, E4c-2).
+fn names_of(v: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    (v["key"].clone(), v["rel_path"].clone())
+}
+
+/// What names the document an object stands for, as a follow-up call takes it: its `id` when it has
+/// one, else its `key`.
+fn reference(v: &serde_json::Value) -> serde_json::Value {
+    match v.get("id") {
+        Some(id) if id.as_str().is_some_and(|s| !s.is_empty()) => id.clone(),
+        _ => v["key"].clone(),
+    }
+}
+
+/// The old id of the file `rel` under `root`: the id the old catalog keys it by, which a derived
+/// read shows as `id` while it shows one.
+fn id_at(root: &std::path::Path, rel: &str) -> String {
+    codescout::librarian::ids::artifact_id_from_abs(&root.join(rel))
+}
+
 #[test]
 fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
     let tmp = TempDir::new().unwrap();
@@ -1324,11 +1347,26 @@ fn cli_get_and_find_read_the_derived_index_in_an_opted_in_repository() {
     );
 
     let by_key = doc_json(&tmp, &root, &["get", "plan"]);
-    assert_eq!(by_key["key"], "plan", "{by_key}");
-    assert_eq!(by_key["rel_path"], "docs/plan.md", "{by_key}");
-    assert_eq!(by_key["id"], found["items"][0]["id"], "{by_key}");
+    // The `get` head and the `find` item name one document: the same `key` and `rel_path`. These
+    // are what a consumer addresses it by wherever the derived path leaves `id` out (E4c-2).
+    assert_eq!(
+        names_of(&by_key),
+        (serde_json::json!("plan"), serde_json::json!("docs/plan.md")),
+        "{by_key}"
+    );
+    assert_eq!(names_of(&by_key), names_of(&found["items"][0]), "{by_key}");
     let by_form = doc_json(&tmp, &root, &["get", "[[plan]]"]);
-    assert_eq!(by_form["id"], by_key["id"], "{by_form}");
+    assert_eq!(names_of(&by_form), names_of(&by_key), "{by_form}");
+    // The old id, computed from the path, reaches the same document, and an output that carries
+    // an `id` carries that one.
+    let old_id = id_at(&root, "docs/plan.md");
+    let by_id = doc_json(&tmp, &root, &["get", old_id.as_str()]);
+    assert_eq!(names_of(&by_id), names_of(&by_key), "{by_id}");
+    for named in [&by_key, &by_form, &found["items"][0]] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(id, &serde_json::json!(old_id), "{named}");
+        }
+    }
 }
 
 #[test]
@@ -1406,7 +1444,7 @@ fn cli_in_a_subdirectory_scopes_find_to_the_subdirectory() {
 }
 
 #[tokio::test]
-async fn cli_in_a_linked_worktree_gives_the_ids_the_server_context_gives() {
+async fn cli_in_a_linked_worktree_gives_the_keys_the_server_context_gives() {
     use codescout::librarian::tools::{artifact::Artifact, Tool};
 
     let tmp = TempDir::new().unwrap();
@@ -1452,35 +1490,62 @@ async fn cli_in_a_linked_worktree_gives_the_ids_the_server_context_gives() {
         .await
         .unwrap();
 
-    let ids = |v: &serde_json::Value| -> Vec<(String, String, String)> {
+    // What a consumer addresses a document by: its key and its repository-relative path. The
+    // derived path leaves `id` out where a key can address the document (E4c-2).
+    let names = |v: &serde_json::Value| -> Vec<(String, String)> {
         items_of(v)
             .iter()
             .map(|i| {
                 (
-                    i["id"].as_str().unwrap().to_owned(),
                     i["key"].as_str().unwrap().to_owned(),
                     i["rel_path"].as_str().unwrap().to_owned(),
                 )
             })
             .collect()
     };
-    let cli_ids = ids(&cli_find);
+    let cli_names = names(&cli_find);
     assert_eq!(
-        cli_ids.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
+        cli_names.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
         ["docs/new.md", "docs/plan.md"],
         "the worktree's own files: {cli_find}"
     );
     assert_eq!(
-        cli_ids,
-        ids(&server_find),
+        cli_names,
+        names(&server_find),
         "find: CLI {cli_find} vs server {server_find}"
     );
-    assert_eq!(cli_get["id"], server_get["id"], "{cli_get} vs {server_get}");
-    assert_eq!(cli_get["rel_path"], server_get["rel_path"]);
+    assert_eq!(
+        names_of(&cli_get),
+        names_of(&server_get),
+        "{cli_get} vs {server_get}"
+    );
+    assert_eq!(
+        names_of(&cli_get),
+        (serde_json::json!("plan"), serde_json::json!("docs/plan.md")),
+        "{cli_get}"
+    );
     // A worktree document is addressed by the main checkout's id (E4a-R8): the CLI run in the
-    // main checkout gives plan the same id.
+    // main checkout names plan the same way, and the main checkout's id, computed from the path,
+    // reaches it from the worktree. An output that carries an `id` carries that one.
     let main_get = doc_json(&tmp, &main, &["get", "plan"]);
-    assert_eq!(cli_get["id"], main_get["id"], "{cli_get} vs {main_get}");
+    assert_eq!(
+        names_of(&cli_get),
+        names_of(&main_get),
+        "{cli_get} vs {main_get}"
+    );
+    let main_id = id_at(&main, "docs/plan.md");
+    let by_main_id = doc_json(&tmp, &wt, &["get", main_id.as_str()]);
+    assert_eq!(names_of(&by_main_id), names_of(&cli_get), "{by_main_id}");
+    for named in [&cli_get, &server_get, &main_get] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(id, &serde_json::json!(main_id), "{named}");
+        }
+    }
+    for (item, (_, rel)) in items_of(&cli_find).iter().zip(&cli_names) {
+        if let Some(id) = item.get("id") {
+            assert_eq!(id, &serde_json::json!(id_at(&main, rel)), "{rel}: {item}");
+        }
+    }
 }
 
 #[test]
@@ -1679,9 +1744,20 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     assert_eq!(alpha["key"], "alpha", "{alpha}");
     assert_eq!(alpha["rel_path"], "docs/alpha.md", "{alpha}");
 
-    // `update <key>`: the write lands in the file, and the answer is the update result.
+    // `update <key>`: the write lands in the file, and the answer is the update result: it names the
+    // document the way `create` named it (`id`, else `key`).
     let updated = doc_json(&tmp, &root, &["update", "alpha", "--status", "done"]);
-    assert_eq!(updated["id"], alpha["id"], "{updated}");
+    assert_eq!(reference(&updated), reference(&alpha), "{updated}");
+    // An output that carries an `id` carries the old id of the file.
+    for named in [&alpha, &updated] {
+        if let Some(id) = named.get("id") {
+            assert_eq!(
+                id,
+                &serde_json::json!(id_at(&root, "docs/alpha.md")),
+                "{named}"
+            );
+        }
+    }
     let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
     assert!(file.contains("status: done"), "the file holds it: {file}");
     // The same document is read back through the derived index, by key.
@@ -1727,9 +1803,12 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "the relation line is written: {file}"
     );
     let graph = doc_json(&tmp, &root, &["graph", "alpha", "--depth", "1"]);
+    // The edge's ends name the two documents the way `create` named them (`id`, else `key`).
     assert_eq!(
         graph["edges"],
-        serde_json::json!([{"src": alpha["id"], "dst": beta["id"], "rel": "implements"}]),
+        serde_json::json!([{
+            "src": reference(&alpha), "dst": reference(&beta), "rel": "implements"
+        }]),
         "{graph}"
     );
 }

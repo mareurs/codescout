@@ -4,6 +4,8 @@ use anyhow::Result;
 use serde_json::Value;
 use std::io::{IsTerminal, Write};
 
+use crate::librarian::tools::derived_read::reference_of;
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OutputOpts {
     pub json: bool,
@@ -67,7 +69,9 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
         if obj.contains_key("as_of") && obj.contains_key("status_at_as_of") {
             return Shape::StateAtResult;
         }
-        if obj.contains_key("id") && obj.contains_key("body") {
+        // A `get` result names its document by `id`, or by `key` once the derived path leaves
+        // `id` out where a key can address the document (E4c-2), and carries the `body`.
+        if (obj.contains_key("id") || obj.contains_key("key")) && obj.contains_key("body") {
             return Shape::GetResult;
         }
     }
@@ -132,12 +136,9 @@ pub(crate) fn write_value<W: Write>(value: &Value, opts: &OutputOpts, w: &mut W)
 fn write_ack<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
     // "ok" string → "ok". {"status":"ok", abs_path, rel_path} → "ok": the landed path is in
     // `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
-    // written, which the answer exists to give. One that carries an `id` → "ok: <id>".
+    // written, which the answer exists to give. An answer that carries an `id` is not an
+    // acknowledgement (`is_write_ack` refuses it) and does not come here.
     if let Some(obj) = value.as_object() {
-        if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
-            writeln!(w, "ok: {id}")?;
-            return Ok(());
-        }
         writeln!(w, "ok")?;
         if let Some(twin) = obj.get("text_twin").and_then(|v| v.as_str()) {
             writeln!(w, "text twin: {twin}")?;
@@ -163,10 +164,11 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
         writeln!(w, "(no results)")?;
         return Ok(());
     }
-    // Compute column widths from the data so each row aligns.
+    // Compute column widths from the data so each row aligns. The first column names the document:
+    // its `id`, or its `key` where the derived path leaves `id` out (E4c-2).
     let mut widths = [8usize, 7, 7, 40]; // id, kind, status, title (rel_path follows wrapped)
     for it in items {
-        let id = it.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let id = reference_of(it).unwrap_or_default();
         let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -188,7 +190,7 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
         w3 = widths[3]
     )?;
     for it in items {
-        let id = it.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let id = reference_of(it).unwrap_or_default();
         let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let status = it.get("status").and_then(|v| v.as_str()).unwrap_or("");
         let title = it.get("title").and_then(|v| v.as_str()).unwrap_or("");
@@ -226,7 +228,7 @@ fn write_find_table<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
 }
 
 fn write_get_summary<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
-    let id = value.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+    let id = reference_of(value).unwrap_or_else(|| "?".to_string());
     let title = value
         .get("title")
         .and_then(|v| v.as_str())
@@ -238,8 +240,9 @@ fn write_get_summary<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Res
     if let Some(key) = value.get("key").and_then(|v| v.as_str()) {
         writeln!(w, "key: {key}")?;
     }
-    // The old path names the file in `abs_path`; the derived path adds `rel_path`.
-    let path = ["abs_path", "rel_path"]
+    // The repository-relative path is the one every derived read has; the old catalog names the
+    // file in `abs_path` only.
+    let path = ["rel_path", "abs_path"]
         .iter()
         .find_map(|k| value.get(*k).and_then(|v| v.as_str()));
     if let Some(path) = path {
@@ -271,10 +274,13 @@ fn write_graph_tree<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
         writeln!(w, "(empty graph)")?;
         return Ok(());
     }
+    // An artifact node names its document by `id`, or by `key` where the derived path leaves `id`
+    // out (E4c-2); an event or source node has its own `id`. The edges' `src` and `dst` name nodes
+    // the same way (`graph` emits `src`/`dst`).
     let id_to_title: std::collections::HashMap<String, String> = nodes
         .iter()
         .filter_map(|n| {
-            let id = n.get("id")?.as_str()?.to_string();
+            let id = reference_of(n)?;
             let title = n
                 .get("title")
                 .and_then(|v| v.as_str())
@@ -286,18 +292,17 @@ fn write_graph_tree<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Resu
 
     let root = nodes
         .first()
-        .and_then(|n| n.get("id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("?");
+        .and_then(reference_of)
+        .unwrap_or_else(|| "?".to_string());
     writeln!(
         w,
         "{} — {}",
         root,
-        id_to_title.get(root).cloned().unwrap_or_default()
+        id_to_title.get(&root).cloned().unwrap_or_default()
     )?;
     for e in &edges {
-        let src = e.get("src_id").and_then(|v| v.as_str()).unwrap_or("");
-        let dst = e.get("dst_id").and_then(|v| v.as_str()).unwrap_or("");
+        let src = e.get("src").and_then(|v| v.as_str()).unwrap_or("");
+        let dst = e.get("dst").and_then(|v| v.as_str()).unwrap_or("");
         let rel = e.get("rel").and_then(|v| v.as_str()).unwrap_or("?");
         let other = if src == root { dst } else { src };
         let title = id_to_title.get(other).cloned().unwrap_or_default();
@@ -335,9 +340,10 @@ fn write_state_summary<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> R
     if let Some(chain) = value.get("supersession_chain").and_then(|v| v.as_array()) {
         if !chain.is_empty() {
             writeln!(w, "  supersession_chain ({}):", chain.len())?;
+            // The chain holds one reference string per superseded document: an id or a key.
             for item in chain {
-                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                    writeln!(w, "    - {id}")?;
+                if let Some(reference) = item.as_str() {
+                    writeln!(w, "    - {reference}")?;
                 }
             }
         }
@@ -505,6 +511,155 @@ mod tests {
         });
         assert!(matches!(infer_shape(&named), Shape::WriteAck));
         assert_eq!(human(&named), "ok\ntext twin: skipped: already present\n");
+    }
+
+    // E4c-2: the derived path leaves `id` out of a `get` head where a key can address the document.
+    // Without `id` the result is still a `get` result (`infer_shape` once needed both `id` and
+    // `body`), so the human view prints the summary and not the raw JSON.
+    #[test]
+    fn human_get_of_a_result_without_id_is_a_get_summary() {
+        let get = json!({
+            "title": "T", "kind": "spec", "status": "draft",
+            "key": "2026-11-19-a-thing", "rel_path": "docs/a.md", "body": "Body text",
+        });
+        assert!(matches!(infer_shape(&get), Shape::GetResult));
+        assert_eq!(
+            human(&get),
+            "T  [spec/draft]  2026-11-19-a-thing\nkey: 2026-11-19-a-thing\ndocs/a.md\n\nBody text\n"
+        );
+        // A body is what makes it a `get` result: a key and a path alone are not one.
+        let no_body = json!({"title": "T", "key": "a-thing", "rel_path": "docs/a.md"});
+        assert!(matches!(infer_shape(&no_body), Shape::Unknown));
+    }
+
+    // The title line names the document the way the next call takes it (`id`, else `key`), and the
+    // path line is the repository-relative one when the result has it. Today's derived `get` carries
+    // `id`, `abs_path`, `key` and `rel_path`; the old catalog's carries `id` and `abs_path`.
+    #[test]
+    fn the_human_get_summary_prefers_rel_path_and_titles_by_key() {
+        let keyed = json!({
+            "title": "T", "kind": "spec", "status": "draft", "key": "a-thing",
+            "rel_path": "docs/a.md", "abs_path": "/r/docs/a.md", "body": "b",
+        });
+        assert!(matches!(infer_shape(&keyed), Shape::GetResult));
+        let s = human(&keyed);
+        assert_eq!(s.lines().next(), Some("T  [spec/draft]  a-thing"), "{s}");
+        assert_eq!(s.lines().nth(2), Some("docs/a.md"), "rel_path first: {s}");
+        assert!(!s.contains("/r/docs"), "{s}");
+
+        let both = json!({
+            "id": "0123456789abcdef", "title": "T", "kind": "spec", "status": "draft",
+            "key": "a-thing", "rel_path": "docs/a.md", "abs_path": "/r/docs/a.md", "body": "b",
+        });
+        let s = human(&both);
+        assert_eq!(
+            s.lines().next(),
+            Some("T  [spec/draft]  0123456789abcdef"),
+            "an item with an `id` is named by it: {s}"
+        );
+
+        let old = json!({
+            "id": "0123456789abcdef", "title": "T", "kind": "spec", "status": "draft",
+            "abs_path": "/r/docs/a.md", "body": "b",
+        });
+        let s = human(&old);
+        assert_eq!(s.lines().nth(1), Some("/r/docs/a.md"), "the old path: {s}");
+    }
+
+    // A `find` table names each row by its `id`, else its `key`.
+    #[test]
+    fn the_human_find_table_names_a_row_without_id_by_its_key() {
+        let find = json!({"total": 2, "items": [
+            {"kind": "spec", "status": "draft", "title": "A", "key": "a-thing", "rel_path": "docs/a.md"},
+            {"id": "0123456789abcdef", "kind": "spec", "status": "draft", "title": "B",
+             "key": null, "rel_path": "docs/B.md"},
+        ]});
+        assert!(matches!(infer_shape(&find), Shape::FindResult));
+        let s = human(&find);
+        let rows: Vec<&str> = s.lines().skip(1).collect();
+        assert!(
+            rows[0].starts_with("a-thing") && rows[0].ends_with("docs/a.md"),
+            "{s}"
+        );
+        assert!(
+            rows[1].starts_with("0123456789abcdef") && rows[1].ends_with("docs/B.md"),
+            "{s}"
+        );
+    }
+
+    // `graph` emits `src` and `dst` on its edges and names an artifact node by `id`, or by `key`
+    // where `id` is left out. The tree names its root and the other end of every edge.
+    #[test]
+    fn the_human_graph_tree_prints_edges_and_the_root() {
+        let by_id = json!({
+            "nodes": [
+                {"node_type": "artifact", "id": "aaaaaaaaaaaaaaaa", "title": "Alpha"},
+                {"node_type": "artifact", "id": "bbbbbbbbbbbbbbbb", "title": "Beta"},
+                {"node_type": "artifact", "id": "cccccccccccccccc", "title": "Gamma"},
+            ],
+            "edges": [
+                {"src": "aaaaaaaaaaaaaaaa", "dst": "bbbbbbbbbbbbbbbb", "rel": "implements"},
+                {"src": "cccccccccccccccc", "dst": "aaaaaaaaaaaaaaaa", "rel": "cites"},
+            ],
+        });
+        assert!(matches!(infer_shape(&by_id), Shape::GraphResult));
+        assert_eq!(
+            human(&by_id),
+            "aaaaaaaaaaaaaaaa \u{2014} Alpha\n\
+             \u{20}\u{20}\u{2192} [implements] bbbbbbbbbbbbbbbb \u{2014} Beta\n\
+             \u{20}\u{20}\u{2190} [cites] cccccccccccccccc \u{2014} Gamma\n"
+        );
+
+        let by_key = json!({
+            "nodes": [
+                {"node_type": "artifact", "key": "alpha", "title": "Alpha"},
+                {"node_type": "artifact", "key": "beta", "title": "Beta"},
+                {"node_type": "artifact", "id": "cccccccccccccccc", "key": null, "title": "Gamma"},
+            ],
+            "edges": [
+                {"src": "alpha", "dst": "beta", "rel": "implements"},
+                {"src": "cccccccccccccccc", "dst": "alpha", "rel": "cites"},
+            ],
+        });
+        assert!(matches!(infer_shape(&by_key), Shape::GraphResult));
+        assert_eq!(
+            human(&by_key),
+            "alpha \u{2014} Alpha\n\
+             \u{20}\u{20}\u{2192} [implements] beta \u{2014} Beta\n\
+             \u{20}\u{20}\u{2190} [cites] cccccccccccccccc \u{2014} Gamma\n"
+        );
+    }
+
+    // `state_at` and `workspace_state_at` give `supersession_chain` as one string per superseded
+    // document (an id or a key), not as objects.
+    #[test]
+    fn the_human_state_summary_prints_the_supersession_chain() {
+        let state = json!({
+            "as_of": 1_700_000_000_000_i64,
+            "status_at_as_of": "superseded",
+            "freshness_now": "fresh",
+            "frontmatter": {"title": "Plan"},
+            "supersession_chain": ["old-plan", "0123456789abcdef"],
+        });
+        assert!(matches!(infer_shape(&state), Shape::StateAtResult));
+        let s = human(&state);
+        assert!(
+            s.contains("  supersession_chain (2):\n    - old-plan\n    - 0123456789abcdef\n"),
+            "{s}"
+        );
+    }
+
+    // `{status:"ok", id}` is not an acknowledgement: an answer that carries an `id` says more and
+    // prints as the JSON it is, which keeps the `id` visible.
+    #[test]
+    fn an_ok_that_carries_an_id_is_not_an_acknowledgement() {
+        for v in [
+            json!({"ok": true, "id": "0123456789abcdef"}),
+            json!({"status": "ok", "id": "0123456789abcdef"}),
+        ] {
+            assert!(matches!(infer_shape(&v), Shape::Unknown), "{v}");
+            assert!(human(&v).contains("0123456789abcdef"), "{v}");
+        }
     }
 
     // A `get` that names the document's key shows it in the human view; a key that is `null` (the
