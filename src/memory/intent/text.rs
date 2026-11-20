@@ -9,7 +9,9 @@
 //! down, `##` when there is none), so it never binds the document's `# Title` nor a nested
 //! subsection; a name that exists only at another level, or at several, is refused and the agent is
 //! told to spell the level (`### Notes`). A subject spelled with `#` marks names that level only.
-//! A section that does not exist is created at the topic's level (or the spelled one).
+//! A section that does not exist is created at the topic's level, or at the spelled one when it is
+//! that level or deeper; a spelled level shallower than the topic's is refused, because the new
+//! heading would move the topic's section level.
 //!
 //! A write keeps its section whole or is refused before anything is written: the text may not hold,
 //! on any line and outside a code fence, a heading of the section's level or shallower, nor open or
@@ -376,10 +378,27 @@ fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionCha
     let eol = eol_of(doc);
     let subject = subject.trim();
     let headings = parse_all_headings(doc);
-    let heading = if heading_level(subject).is_some() {
-        subject.to_string()
-    } else {
-        format!("{} {subject}", "#".repeat(topic_level(&headings)))
+    let topic = topic_level(&headings);
+    let heading = match heading_level(subject) {
+        // A heading shallower than the topic's sections would become the shallowest one and move
+        // the section level: every bare subject of the existing sections, and the boundary
+        // `sections=` splits the topic on (`memory/filter.rs`), would change with it.
+        Some(level) if level < topic => {
+            let name = subject.trim_start_matches('#').trim();
+            return Err(refuse(
+                format!(
+                    "section {subject:?} would be a level-{level} heading, shallower than this \
+                     topic's sections (level {topic}), and would move the topic's section level"
+                ),
+                format!(
+                    "pass the bare name `{name}` (it is created at the topic's level), or spell \
+                     the topic's level, e.g. `{} {name}`",
+                    "#".repeat(topic)
+                ),
+            ));
+        }
+        Some(_) => subject.to_string(),
+        None => format!("{} {subject}", "#".repeat(topic)),
     };
     let level = heading_level(&heading).unwrap_or(2);
     let content = format!("{doc}{eol}{heading}{eol}{eol}{body}{eol}");
@@ -1296,5 +1315,47 @@ mod tests {
         let open = "# T\n\n## Now\n\nold\n\n## Other\n\n```\n\n## Later\n\nl\n";
         let err = append_to_section(open, "Now", "```").expect_err("closing a foreign fence");
         assert!(err.to_string().contains("code fence"), "{err}");
+    }
+    /// A `## X` on a topic whose sections are `###` would be the new shallowest heading and move the
+    /// topic's section level (every bare subject and the `sections=` boundary with it), so it is
+    /// refused; `### X` and the bare `X` are created at the topic's level and leave `A` and `B`
+    /// addressable.
+    #[test]
+    fn an_add_spelled_shallower_than_the_topics_sections_is_refused() {
+        let doc = "# T\n\n### A\n\na body\n\n### B\n\nb body\n";
+        for result in [
+            append_to_section(doc, "## X", "x body"),
+            replace_section(doc, "## X", "x body"),
+        ] {
+            let err = result.expect_err("a level-moving add must be refused");
+            let refusal = err
+                .downcast_ref::<RecoverableError>()
+                .unwrap_or_else(|| panic!("not a RecoverableError: {err:#}"));
+            assert!(
+                refusal.message.contains("level 3") && refusal.message.contains("level-2"),
+                "names both levels: {refusal}"
+            );
+            let hint = refusal.hint().expect("a hint");
+            assert!(
+                hint.contains("`X`") && hint.contains("`### X`"),
+                "the hint names the bare name and the topic's level: {hint}"
+            );
+        }
+        for subject in ["### X", "X"] {
+            let change = append_to_section(doc, subject, "x body").unwrap();
+            assert_eq!(
+                change.content,
+                format!("{doc}\n### X\n\nx body\n"),
+                "{subject}"
+            );
+            assert!(append_to_section(&change.content, "A", "more").is_ok());
+            assert!(
+                crate::memory::filter::filter_sections(&change.content, &["A"]).matched,
+                "{subject}"
+            );
+        }
+        // Deeper than the topic's level stays allowed.
+        let change = append_to_section(doc, "#### Deep", "d").unwrap();
+        assert!(change.content.ends_with("\n#### Deep\n\nd\n"));
     }
 }
