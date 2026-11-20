@@ -21,4 +21,14 @@ Minors the reviewers raised and the fix wave did not take (all are cosmetic or t
 - The budget-log phrase "new parameters on other tools need it" in `src/server.rs`.
 - The scripting guide says the nine actions "work too" (`src/prompts/guides/scripting.md`); the byte cap is 2000, so any reword must stay under it.
 
+**Taken 2026-11-20** (landed `5cd170d18`..`ca2557bb3`): the local variable rename, the stale commit SHA in the budget log, and the ROADMAP line about the deleted file.
+
+**New minors from the item-2 reviews, still open:**
+
+- The module doc of `src/librarian/advertised.rs` does not mention nested removal or text edits.
+- The new test in `src/librarian/tools/artifact.rs` repeats a `use …::Tool` that is already in scope.
+- One test assertion uses a weak `||`.
+- `names_param` misses forms such as `"merge": true`.
+- `probe_required("graph")` omits `depth` (listed above).
+
 **What closes it:** one small cleanup commit; none needs its own plan.
