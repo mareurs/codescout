@@ -1018,6 +1018,33 @@ mod tests {
         assert_eq!(entry_section("## Goal\n\ng\n", "Now"), "Now");
         assert_eq!(entry_section("# Now\n\ng\n", "Now"), "Now");
     }
+    /// `entry_section` and `locate` (behind `replace_section`) must agree on names: whatever
+    /// heading `entry_section` spells for, `replace_section` replaces that one section instead of
+    /// adding a second. Covers case, extra whitespace and inline formatting.
+    #[test]
+    fn entry_section_names_the_section_replace_section_finds() {
+        for heading in [
+            "### Now",
+            "### now",
+            "### NOW",
+            "###   Now  ",
+            "### **Now**",
+            "### `Now`",
+            "### _now_",
+        ] {
+            let body = format!("## Goal\n\ng\n\n{heading}\n\nold state\n\n## Notes\n\nn\n");
+            let subject = entry_section(&body, "Now");
+            assert_eq!(subject, "### Now", "{heading:?}");
+            let content = replace_section(&body, &subject, "fresh")
+                .unwrap_or_else(|e| panic!("{heading:?}: {e:#}"))
+                .content;
+            assert_eq!(
+                content,
+                format!("## Goal\n\ng\n\n{heading}\n\nfresh\n\n## Notes\n\nn\n"),
+                "{heading:?}: the section was replaced in place, not added"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn box_now_on_a_missing_entry_names_add() {
