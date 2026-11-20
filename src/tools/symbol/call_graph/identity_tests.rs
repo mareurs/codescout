@@ -540,5 +540,66 @@ async fn a_codescout_write_to_a_markdown_file_keeps_the_stored_resolutions() {
         .await;
     assert_eq!(stored(), 0, "a write to src/lib.rs must delete them");
 }
+/// `query_position(name, (line, col))` over a file holding `source`: the `(line, col)` it returns.
+fn name_position_in(source: &str, name: &str, line: u32, col: u32) -> (u32, u32) {
+    use crate::tools::symbol::call_edges::resolver::Definition;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lib.rs");
+    std::fs::write(&file, source).unwrap();
+    let at = super::identity::query_position(name, &Definition { file, line, col });
+    (at.line, at.col)
+}
+
+/// BUG d90f74144f1022c7. A declaration found by tree-sitter starts at `pub` or `async`, where
+/// rust-analyzer has no call hierarchy item: the query position is the name.
+#[test]
+fn a_declaration_start_moves_to_its_name() {
+    let source = "pub(super) async fn list_overview(input: u32) {}\n";
+    let name_col = source.find("list_overview").unwrap() as u32;
+    assert_eq!(
+        name_position_in(source, "list_overview", 0, 0),
+        (0, name_col)
+    );
+    let method = "impl A {\n    async fn do_rename(&self) {}\n}\n";
+    let method_col = method.lines().nth(1).unwrap().find("do_rename").unwrap() as u32;
+    assert_eq!(name_position_in(method, "do_rename", 1, 4), (1, method_col));
+}
+
+/// A name already at the query position stays there, so a position that came from a call
+/// hierarchy item (its selection range is the name) is not moved.
+#[test]
+fn a_position_already_at_the_name_does_not_move() {
+    let source = "pub fn caller() { seed(); }\n";
+    let name_col = source.find("caller").unwrap() as u32;
+    assert_eq!(
+        name_position_in(source, "caller", 0, name_col),
+        (0, name_col)
+    );
+}
+
+/// The declaration may begin on an attribute line, with the name on a later line.
+#[test]
+fn the_name_is_found_below_an_attribute_line() {
+    let source = "#[test]\nfn works() {}\n";
+    assert_eq!(name_position_in(source, "works", 0, 0), (1, 3));
+}
+
+/// A longer identifier that merely contains the name is not the name, and a name that is
+/// not in the declaration's first lines leaves the position as it was.
+#[test]
+fn a_longer_identifier_or_a_missing_name_leaves_the_position() {
+    let source = "fn do_rename_all() {}\n";
+    assert_eq!(name_position_in(source, "do_rename", 0, 0), (0, 0));
+    assert_eq!(name_position_in(source, "absent", 0, 0), (0, 0));
+}
+
+/// A name written as a path (`Type::method`, `Type.method`) is found by its last segment.
+#[test]
+fn a_path_name_is_found_by_its_last_segment() {
+    let source = "    pub fn method(&self) {}\n";
+    let col = source.find("method").unwrap() as u32;
+    assert_eq!(name_position_in(source, "Type::method", 0, 4), (0, col));
+    assert_eq!(name_position_in(source, "Type.method", 0, 4), (0, col));
+}
 
 mod review;

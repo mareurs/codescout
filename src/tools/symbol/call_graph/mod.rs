@@ -588,9 +588,9 @@ impl OneHopResolver for CachedResolver {
         let reason = match placement {
             identity::Placement::Found(definition) => {
                 let key = identity::canonical(symbol, definition.clone());
-                return Ok(Some(
-                    TraversalNode::at(symbol, definition).with_identity(key),
-                ));
+                // The server is asked at the name; the identity key stays the declaration start.
+                let query = identity::query_position(symbol, &definition);
+                return Ok(Some(TraversalNode::at(symbol, query).with_identity(key)));
             }
             identity::Placement::Missing => return Ok(None),
             identity::Placement::Incomplete(coverage) => {
@@ -1801,6 +1801,112 @@ mod tests {
         assert!(
             warning.contains("`seed`") && warning.contains("language server"),
             "the result must say which hop ran out of time and why: {result}"
+        );
+    }
+    /// BUG d90f74144f1022c7. A caller whose edge carries no usable position is placed by
+    /// `workspace/symbol`, and that position is the START OF THE DECLARATION (`pub fn`, col 0),
+    /// not its name (col 7). rust-analyzer answers `prepareCallHierarchy` only at the name, and
+    /// the mock does the same, so a hop asked at the declaration start finds no item, falls back
+    /// to `references`, and returns no callers. `upper` calls `caller`, which calls `seed`: the
+    /// walk must reach `upper` at depth 2.
+    #[tokio::test]
+    async fn a_caller_placed_by_workspace_symbol_is_asked_about_at_its_name() {
+        use crate::lsp::{SymbolInfo, SymbolKind};
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let file = src.join("lib.rs");
+        std::fs::write(
+            &file,
+            "fn seed() {}\n\npub fn caller() { seed(); }\n\npub fn upper() { caller(); }\n",
+        )
+        .unwrap();
+
+        let sym = |name: &str, line: u32, col: u32| SymbolInfo {
+            name: name.to_string(),
+            name_path: name.to_string(),
+            kind: SymbolKind::Function,
+            file: file.clone(),
+            start_line: line,
+            end_line: line,
+            start_col: col,
+            children: vec![],
+            range_start_line: None,
+            detail: None,
+        };
+        let uri: lsp_types::Uri = url::Url::from_file_path(&file)
+            .unwrap()
+            .as_str()
+            .parse()
+            .unwrap();
+        let item = |name: &str| lsp_types::CallHierarchyItem {
+            name: name.to_string(),
+            kind: lsp_types::SymbolKind::FUNCTION,
+            tags: None,
+            detail: None,
+            uri: uri.clone(),
+            range: lsp_types::Range::default(),
+            selection_range: lsp_types::Range::default(),
+            data: None,
+        };
+        let call_from = |name: &str, line: u32| lsp_types::CallHierarchyIncomingCall {
+            from: item(name),
+            from_ranges: vec![lsp_types::Range {
+                start: lsp_types::Position { line, character: 0 },
+                end: lsp_types::Position { line, character: 1 },
+            }],
+        };
+
+        // The seed comes from `documentSymbol`: its position is the name (line 0, col 3).
+        // `caller` and `upper` are placed from the file's own text: tree-sitter reports each at
+        // the start of its declaration (`pub fn`, col 0), as `identity::next` places a caller.
+        let mock = MockLspClient::new()
+            .with_symbols(&file, vec![sym("seed", 0, 3)])
+            .with_workspace_symbols(vec![sym("caller", 2, 0), sym("upper", 4, 0)]);
+        {
+            // A call hierarchy item exists only at a name: (line, col 7) for `pub fn <name>`.
+            let mut prepare = mock.prepare_call_hierarchy_results.lock().unwrap();
+            prepare.insert((file.clone(), 0, 3), Some(item("seed")));
+            prepare.insert((file.clone(), 2, 7), Some(item("caller")));
+            prepare.insert((file.clone(), 4, 7), Some(item("upper")));
+            let mut incoming = mock.incoming_calls_results.lock().unwrap();
+            incoming.insert("seed".to_string(), vec![call_from("caller", 2)]);
+            incoming.insert("caller".to_string(), vec![call_from("upper", 4)]);
+        }
+
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let ctx = ToolContext {
+            agent,
+            lsp: mock_lsp_provider(mock),
+            output_buffer: test_buf(),
+            progress: None,
+            peer: None,
+            section_coverage: Arc::new(Mutex::new(
+                crate::tools::section_coverage::SectionCoverage::new(),
+            )),
+            guide_hints_emitted: Arc::new(parking_lot::Mutex::new(Default::default())),
+            workspace_override: None,
+        };
+
+        let result = CallGraph
+            .call(
+                json!({ "symbol": "seed", "path": "src/lib.rs", "direction": "callers" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        let callers = result["callers"].as_array().cloned().unwrap_or_default();
+        assert!(
+            callers
+                .iter()
+                .any(|edge| edge["caller"] == json!("upper") && edge["callee"] == json!("caller")),
+            "the walk asked about `caller` at the start of its declaration, where the language \
+             server has no call hierarchy item, so it never found `upper`: {result}"
         );
     }
 
