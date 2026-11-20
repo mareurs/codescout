@@ -1,13 +1,14 @@
 ---
 id: d90f74144f1022c7
 kind: bug
-status: open
+status: fixed
 title: 'BUG: call_graph asks the language server for a caller at the start of its declaration, not at its name, so the hop finds nothing and the result is short with no warning'
 tags:
 - cluster/unclassified
 - lsp
 - call_graph
 - worktree
+closed: 2026-11-20
 opened: 2026-11-20
 severity: medium
 unverified: 'The caller-position fix has one live check (07:20, load 18.6) and the totals vary from run to run; the hop-level change is what shows it. The silent-shortfall change (6bf0705d9) has tests, a green gate and one live run (private build, load 44.8) that did NOT exercise the new path: no hop got an empty references answer, so the warning for it is shown only by the tests; its false-warning risk for servers that ignore includeDeclaration is NOT measured. NOT shown: whether a loaded server gives the seed lsp_root_for a call hierarchy item (it was asked once, 0.36 s after the server started, and answered []); the cold cost of the hops named call (20 to 35 s in call 1, 30 s incomingCalls timeouts in call 2 under load) is a language-server wait, not examined.'
@@ -76,6 +77,15 @@ Committed in `4315a8de5` (`experiments`), 2026-11-20. `identity::query_position(
 Limits, not tried: a name that also appears earlier in the declaration (`pub(in crate::foo) fn foo`) is found at the earlier place, and the hop then behaves as before; columns are bytes, so a non-ASCII line before the name is not handled; the resolution cache keys on the query position, so rows cached for these hops under the old position are not hit once.
 
 Second change, the silent shortfall, committed in `6bf0705d9` (`experiments`), 2026-11-20: in `resolve_via_ts` (callers) an empty `references` answer is now a `RecoverableError` ("the language server gave no `references` for `x`, not even its declaration", with a hint that an empty caller list here does not show that nothing calls it). The walk reports it in the result's warning, and an empty adjacency is never cached. The basis: `LspClient::references` asks with `includeDeclaration: true`, so a server that resolved the symbol returns at least the declaration, and `LspClient::references` keeps the empty answer on a wait that ran out (its comment says so). Alternative not taken: a new return type through `LspClientOps::references` that tells a wait that ran out from an empty answer; it touches the trait, the mock and three implementations. Risk, NOT measured: a server that ignores `includeDeclaration` answers `[]` for a symbol with no callers, and call_graph would now warn for it.
+
+## Fix provenance
+
+- **SHA:** `4315a8de5` (`experiments`)
+- **patch-id:** `00477b40dab7`
+- **SHA:** `6bf0705d9` (`experiments`)
+- **patch-id:** `e4fcccfb228a`
+
+The first pair is the caller position, the second the silent shortfall. The per-hop debug lines (`3924d249a`) are a diagnostic and not part of the fix.
 
 ## Tests added
 
