@@ -9,7 +9,7 @@ tags:
 - audit
 entry_prefix: A
 expects_augmentation: docs/augmentations/docs-trackers-prompt-hamsa-audit-log.yaml
-entry_high_water_A: 52
+entry_high_water_A: 53
 ---
 
 # Prompt Hamsa — Audit Log
@@ -88,6 +88,7 @@ Audit IDs are `A-N`, monotonic, never reused.
 | A-50 | 2026-11-11 | `src/prompts/guides/tracker-conventions.md`: its seven bug-file sections and the bug query, plus the routing of `docs/issues/` paths to it | After A-49 the guide still described one repo's bug-file pattern; every session that fetches it reads that, and most of it was already in `docs/issues/_TEMPLATE.md` | Delete the seven sections and the bug query (21,928 B to 16,545 B); move what the template lacked into it; stop routing `docs/issues/` paths to the guide; doctor findings cite the template; a test fails if the guide names a repo-specific kind | Sessions that close or claim a bug still write a valid `## Fix provenance` record; the share of closings with no anchor stays at or below 95 of 165 | low (N=0) | Gate green: 6,412 and 9,316 nextest tests, 1,827 Python tests, `clippy --features local-embed` after an unrelated lock bump. Live: direct fetch inline at 16,545 B; a bug `find` ships nothing from the guide; tracker routing not checked live. Behaviour unmeasured (N=0) |
 | A-51 | 2026-11-11 | `src/prompts/guides/*.md`: the nine guides other than tracker-conventions, and three repo-layout lines in the session opener (`project-activation-bootstrap.md`) | Guides are served to every repo; an audit found about 5 KB that only means something in this checkout (ledger internals, a plugin-only passover procedure, Rust field and source paths, project-named examples, three opener lines assuming this repo's `docs/` layout) | Move that text verbatim to five `docs/conventions/<topic>-derivations.md` files, keep the rule in the guide (113,770 B to 108,486 B); add `no_guide_names_a_path_or_field_only_this_repo_has`, README rule 10 and one CLAUDE.md sentence | A session in another repo meets no instruction that points at a path it lacks; behaviour under the shorter guides unchanged (UNVERIFIED, N=0); falsified if sessions stop running the reconnaissance skill after activation | low (N=0) | Gate green on the committed tree (Python 1,827; nextest 6,413 and 9,317; fmt; clippy). Commits `110796c54` and `08e4e0892` (second pass: `tracker-conventions` lost three more repo references, the guard test gained five needles; gate 6,417 and 9,321). Rebuilt; all ten guides fetched live. Not pushed. Behaviour unmeasured (N=0) |
 | A-52 | 2026-11-20 | `src/prompts/source.md` (server_instructions slice, line 3) and its snapshot | Line 3 said subagents inherit the rules; law 6 and subagent-guidance.mjs:3-6 say they do not | Delete line 3 (45 B); regenerate the snapshot; commit d795c02cb | The share of subagent briefs that name the guides and the Iron Laws does not fall (N >= 10, model pinned) | medium for the contradiction; behaviour unmeasured (N=0) |  |
+| A-53 | 2026-11-20 | `src/prompts/guides/*.md`, `source.md`, `system-prompt.md` against `project.toml:17` (doc_over_mcp = false) | Since 744c9a513 doc is not advertised here, but the guides still teach doc(...) as a tool call (61 matches in guides, 2 in source.md) | None yet; render by capability, one door form, or leave the default case | A move that makes the text match the advertised tools lowers failed or misrouted doc calls (N >= 10) | medium for the mismatch; agent failure unmeasured (N=0) |  |
 ## Protocol — subtract-and-measure (P-1..P-8)
 
 Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated. Binding for any change to a codescout prompt surface (the three `source.md`-derived surfaces, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is promoted to cross-repo craft as **prompt-hamsa Heuristic 12** (claude-plugins:`5202cca`, 2026-07-07) — the skill now demands it on every snippet-addition audit, in any repo. **P-2a's observable table is cross-repo too, and for a sharper reason: the failure that produced it happened in `claude-plugins`, outside this protocol's stated binding.** A gate only works where the form is filled in, so the table travels with the pre-registration rather than with this repo — mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
@@ -120,6 +121,29 @@ Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated.
 - **P-8 — Ship only on the ship branch; fill the outcome either way.** The A-N row gets its outcome the day evidence lands — ceilings and refutations are recorded with the same care as wins (they are the majority result: 6 of 9 intervention audits to date landed no-ship). A shipped change gets a follow-up measurement window before the row closes.
 
 **Baseline note (P-8a):** "original Fable captures" = the early-Fable JSONL corpus (~130 sessions, Jun 13–Jul 6, `~/.claude-sdd`) — a *stimulus source* (real transcripts → scenario fixtures), not an executable fixture. Executable baselines are prompt-tdd scenarios; `--compare` against `.prompt-tdd/baselines/` tags where regression tracking is needed.
+## A-53 — Prompts teach doc(...) as an MCP tool in a project where doc is not advertised (doc_over_mcp = false)
+
+**Valid:** dated 2026-11-20
+
+**Symptom:** after the user rebuilt and reconnected, `mcp__codescout__doc` was no longer in the session's tool list. The bootstrap guide injected at the next activation still said: `doc(action="find", kind="bug", ...)`.
+
+**Verified at the bytes:**
+
+1. `.codescout/project.toml:17` sets `doc_over_mcp = false`. The default is `true` (`src/config/project.rs:628`), so every other project still advertises `doc`.
+2. `git show 744c9a513` changes the advertised list only: `ToolCapabilities.doc_over_mcp`, `Availability::RequiresDocOverMcp`, read through `with_project` for the session-default project. No file under `src/prompts` changed. `grep doc_over_mcp src` finds 38 matches in 6 files, none under `src/prompts`.
+3. The pattern `doc(action` or `-> doc` matches 61 times in `src/prompts/guides/*.md` (`librarian.md` 36, `tracker-conventions.md` 16, `librarian-runtime.md` 5, four other guides 4) and 2 times in `src/prompts/source.md`. Each match was not read; the count is of the pattern.
+4. The door `codescout call doc '<json>'` still runs the same code (commit message of `744c9a513`).
+
+**Read-as-stranger gap:** the guides are served to every repository and name `doc(...)` as a tool call. In a repository with `doc_over_mcp = false` the reader cannot make that call as written. The same sentence is right in one project and wrong in another.
+
+**Move:** none taken. This is a structure decision. Candidates: (1) render the guide text from the project capability when `get_guide` serves it; it is not verified that `get_guide` can read the project config; (2) teach one form that works in both states, `codescout call doc '<json>'`, at the cost of one `run_command` per call where `doc` is on MCP; (3) leave the guides for the default case and accept the mismatch here.
+
+**Eval status:** absent (N=0). Whether agents fail or reroute is not measured. The residuals entry on failed calls per hidden `doc` action measures a related population.
+
+**Not verified:** whether another mechanism adapts guide text by `advertised.rs` or by hints; only `doc_over_mcp` was searched.
+
+**Outcome:** empty.
+
 ## A-52 — Server instructions: the line "Subagents inherit these rules" contradicts law 6 and is removed
 
 **Valid:** dated 2026-11-20
