@@ -233,8 +233,9 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 /// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
 /// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
 /// an ordinary session is the git root (omitted when no managed root holds the file). On the
-/// derived path it is named by `key` and `rel_path` instead, and a ledger `artifact_id` follows
-/// the reference rule (`super::written_names`, E4c2-R6).
+/// derived path it is named by `key` and `rel_path` instead, with the 16-hex `id` where the key
+/// cannot address the file, and a ledger `artifact_id` follows the reference rule
+/// (`super::written_names`, E4c2-R3, R6).
 ///
 /// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
 /// lands in that window makes the result name the main row's path, or none: cosmetic, the
@@ -278,6 +279,13 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
                 if names_no_path {
                     obj.insert("key".to_string(), json!(names.key));
                     obj.insert("rel_path".to_string(), json!(names.rel_path));
+                    // Where the key cannot address the file, the answer names it by its
+                    // 16-hex id too; a ledger `artifact_id` already does, and an entry
+                    // token holds `id` (E4c2-R3).
+                    if names.needs_id && !obj.contains_key("artifact_id") && !obj.contains_key("id")
+                    {
+                        obj.insert("id".to_string(), json!(landed_id));
+                    }
                 }
                 if !names.needs_id {
                     obj.remove("artifact_id");

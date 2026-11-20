@@ -483,6 +483,42 @@ async fn update_entry_artifact_id_follows_the_reference_rule() {
     assert!(out.get("abs_path").is_none(), "{out}");
 }
 
+/// A write routed through `name_the_target` (`augment`, a plain `link`) to a file whose key
+/// another file holds names it by `key` and `rel_path`, and by its 16-hex `id` too: the key names
+/// two files, and nothing else in the answer addresses this one (E4c2-R3 (b)).
+// mutation: drop the `id` `name_the_target` adds where the key cannot address the file.
+#[tokio::test]
+async fn a_routed_write_to_a_shared_key_names_its_document_by_id() {
+    const SHARED: &str = "docs/specs/a/plan.md";
+    let plan = spec_text("Plan");
+    let (_tmp, root) = opted_in(&[
+        (SHARED, plan.as_str()),
+        ("docs/specs/b/plan.md", plan.as_str()),
+        (OTHER_REL, plan.as_str()),
+    ]);
+    let ctx = derived_ctx(
+        plain(&root),
+        &[row(&root, SHARED, "spec"), row(&root, OTHER_REL, "spec")],
+    );
+    let hex = id_at(&root, SHARED);
+
+    for args in [
+        json!({"action": "augment", "id": hex, "augment": {"prompt": "p"}}),
+        json!({"action": "link", "src_id": hex, "dst_id": id_at(&root, OTHER_REL),
+               "rel": "implements"}),
+    ] {
+        let out = Artifact.call(&ctx, args.clone()).await.unwrap();
+        assert_eq!(
+            sorted_keys(&out),
+            ["id", "key", "rel_path", "status"],
+            "{args}: {out}"
+        );
+        assert_eq!(out["key"], json!("plan"), "{args}: {out}");
+        assert_eq!(out["rel_path"], json!(SHARED), "{args}: {out}");
+        assert_eq!(out["id"], json!(hex), "{args}: {out}");
+    }
+}
+
 /// In an `append_entry` result `id` is the entry token, not a document reference: it stays when
 /// the ledger `artifact_id` goes.
 #[tokio::test]
