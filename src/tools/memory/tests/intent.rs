@@ -876,6 +876,62 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Closed\n\nmeasured"));
     }
+    /// An entry whose `Now` and `Closed` are `###` headings under a `##` goal: `now` and `close`
+    /// replace them where they are, through the tool, and add no `## Now` or `## Closed`.
+    #[tokio::test]
+    async fn now_and_close_reach_sections_at_a_deeper_level_than_the_entrys() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let body = "## Goal\n\ng\n\n### Now\n\nstate\n\n### Closed\n\nold reason\n";
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Deep now", "content": body
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+
+        Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Deep now", "content": "fresh" }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now: {e:#}"));
+        Memory
+            .call(
+                json!({
+                    "action": "close", "box": "notes", "subject": "Deep now",
+                    "status": "done", "content": "new reason"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("close: {e:#}"));
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("## Goal\n\ng\n\n### Now\n\nfresh\n\n### Closed\n\nnew reason\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("state") && !text.contains("old reason"),
+            "{text}"
+        );
+        for name in ["Now", "Closed"] {
+            let headings = text
+                .lines()
+                .filter(|l| l.starts_with('#') && l.trim_start_matches('#').trim() == name)
+                .count();
+            assert_eq!(
+                headings, 1,
+                "one {name} heading, no second one added: {text}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn read_with_a_box_and_a_zero_limit_is_refused() {

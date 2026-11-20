@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
+use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting};
 use crate::tools::{RecoverableError, Tool, ToolContext};
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and
@@ -335,7 +336,8 @@ fn edit_in_entry(body: &str, old_string: &str, new_string: &str) -> Result<Strin
 }
 
 /// Replaces the `## Now` section of the live entry titled `subject`, of any entry kind, or adds the
-/// section when the entry has none.
+/// section when the entry has none. A `Now` at another level than the entry's sections is the one
+/// replaced ([`entry_section`]).
 pub(crate) async fn box_now(
     doc: &dyn Tool,
     ctx: &ToolContext,
@@ -346,14 +348,35 @@ pub(crate) async fn box_now(
     let bx = open_box(doc, ctx, box_key).await?;
     let entry = find_entry(doc, ctx, &bx, subject).await?;
     rewrite(doc, ctx, &bx, &entry, None, |body| {
-        Ok(replace_section(body, "Now", content)?.content)
+        Ok(replace_section(body, &entry_section(body, "Now"), content)?.content)
     })
     .await?;
     Ok(written(&bx, &entry))
 }
 
+/// The subject that names the entry section `name` (`Now`, `Closed`) where the entry has it. The
+/// verb fixes the name, so the caller cannot spell its level: when headings of that name exist at
+/// levels from `##` down, the name spelled at the shallowest of them (`### Now`); when none does,
+/// the bare name, so the section is created at the entry's section level.
+fn entry_section(body: &str, name: &str) -> String {
+    let wanted = name.to_lowercase();
+    parse_all_headings(body)
+        .iter()
+        .filter(|h| {
+            h.level >= 2
+                && strip_inline_formatting(h.text.trim_start_matches('#')).to_lowercase() == wanted
+        })
+        .map(|h| h.level)
+        .min()
+        .map_or_else(
+            || name.to_string(),
+            |level| format!("{} {name}", "#".repeat(level)),
+        )
+}
+
 /// Closes the live entry titled `subject`: writes `content` as its `## Closed` section (replacing
-/// one that is there) and sets `status` in the same `doc(update)`. `status` must be a terminal
+/// one that is there, at the level the entry has it: [`entry_section`]) and sets `status` in the
+/// same `doc(update)`. `status` must be a terminal
 /// status the box's readme declares. `doc(update)` accepts a declared non-terminal status (`open`),
 /// so this check is ours.
 pub(crate) async fn box_close(
@@ -387,7 +410,7 @@ pub(crate) async fn box_close(
     }
     let entry = find_entry(doc, ctx, &bx, subject).await?;
     rewrite(doc, ctx, &bx, &entry, Some(status), |body| {
-        Ok(replace_section(body, "Closed", content)?.content)
+        Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
     })
     .await?;
     let mut answer = written(&bx, &entry);
@@ -975,6 +998,25 @@ mod tests {
             after.contains("## Now\n\nfresh state"),
             "the Now section was added: {after}"
         );
+    }
+
+    #[test]
+    fn entry_section_spells_the_shallowest_level_the_entry_has_the_name_at() {
+        assert_eq!(
+            entry_section("## Goal\n\ng\n\n### Now\n\ns\n", "Now"),
+            "### Now"
+        );
+        assert_eq!(
+            entry_section("## Now\n\na\n\n### Now\n\nb\n", "Now"),
+            "## Now"
+        );
+        assert_eq!(
+            entry_section("## Goal\n\ng\n\n#### **now**\n", "Now"),
+            "#### Now"
+        );
+        // Absent, or only the title: the bare name, created at the entry's level.
+        assert_eq!(entry_section("## Goal\n\ng\n", "Now"), "Now");
+        assert_eq!(entry_section("# Now\n\ng\n", "Now"), "Now");
     }
 
     #[tokio::test]

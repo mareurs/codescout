@@ -266,7 +266,7 @@ A box is a folder of entries whose `readme.md` declares its entry kinds, its fie
 }
 ```
 
-`now` replaces the `## Now` section of the entry `subject` with `content`, and adds the section when it is missing:
+`now` replaces the `## Now` section of the entry `subject` with `content`, and adds the section when it is missing. A `Now` at another level (`### Now` under a `## Goal`) is the one replaced; the same holds for `Closed` in `close`:
 
 ```json
 {
