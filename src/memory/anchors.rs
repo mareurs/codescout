@@ -1463,6 +1463,32 @@ mod tests {
             "the kept section's anchor stays"
         );
     }
+    /// A drop on a topic whose fences do not balance (a backtick fence left open in `## A`): the
+    /// span the engine removes and the `old_section` the anchor step reads are the same span, so
+    /// after the write an anchor is kept exactly when the topic still cites its path. `src/b.rs` is
+    /// cited after `## fake`, which ends `## S` under the whole-document fence rule; `src/a.rs` is
+    /// cited only in `## S`.
+    #[test]
+    fn a_drop_under_an_unclosed_fence_keeps_exactly_the_anchors_the_topic_still_cites() {
+        let (dir, memories) = section_fixture();
+        let root = dir.path();
+        let before = "# T\n\n## A\n\n```\n\n## S\n\nSee `src/a.rs`.\n\n~~~\n## fake\nSee `src/b.rs`.\n~~~\n\n## Next\n\nn\n";
+        let sidecar = seed_sidecar(root, &memories, "t", before);
+        assert!(stored(&sidecar, "src/a.rs").is_some() && stored(&sidecar, "src/b.rs").is_some());
+
+        let change = crate::memory::intent::text::drop_section(before, "S").unwrap();
+        update_anchors_on_section_write(root, &memories, "t", &change).unwrap();
+
+        let cited: HashSet<String> = extract_paths(&change.content).into_iter().collect();
+        for path in ["src/a.rs", "src/b.rs"] {
+            assert_eq!(
+                stored(&sidecar, path).is_some(),
+                cited.contains(path),
+                "{path}: anchored iff the topic still cites it; topic after the drop: {:?}",
+                change.content
+            );
+        }
+    }
 
     #[test]
     fn a_drop_keeps_an_anchor_another_section_still_cites() {

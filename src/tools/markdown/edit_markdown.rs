@@ -423,23 +423,18 @@ pub fn perform_section_edit_ext<'q, Q: Into<crate::tools::file_summary::HeadingQ
 /// that starts at `start_idx` (0-based) and has heading level `level`.
 /// Skips headings inside fenced code blocks (``` ... ```).
 fn compute_section_end(lines: &[&str], start_idx: usize, level: usize) -> usize {
-    // Mirror parse_all_headings: if the fences in the slice are unbalanced,
-    // treat them as plain text so an unclosed fence in the section's body
-    // doesn't swallow the next sibling heading.
-    let fences_balanced =
-        crate::util::markdown_fence::fences_balanced(lines[start_idx..].iter().copied());
-
-    let mut fence = crate::util::markdown_fence::FenceState::new();
-    for (i, &line) in lines[start_idx..].iter().enumerate() {
-        if fences_balanced && fence.feed(line) {
-            continue;
-        }
-        if fence.in_fence() {
+    // The fence rule of parse_all_headings, read over the WHOLE document: when its fences do
+    // not balance they are plain text. Reading only the part from the section onward would
+    // call a fence there balanced that the whole document leaves open, and end the section
+    // somewhere other than the heading list says.
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
+    for (i, &line) in lines.iter().enumerate().skip(start_idx) {
+        if code[i] {
             continue;
         }
         if let Some(lvl) = crate::tools::file_summary::heading_level(line) {
             if lvl <= level {
-                return start_idx + i;
+                return i;
             }
         }
     }

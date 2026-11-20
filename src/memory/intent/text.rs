@@ -1013,4 +1013,18 @@ mod tests {
             );
         }
     }
+    /// An unclosed backtick fence before `S` makes the whole document's fences unbalanced, so every
+    /// fence line is plain text and `## fake` (between two `~~~` lines inside `S`) is a heading. The
+    /// span `drop` reports and the span it removes come from that one reading.
+    #[test]
+    fn drop_reports_exactly_the_removed_span_when_a_fence_before_the_section_is_unclosed() {
+        let doc = "# T\n\n## A\n\n```\n\n## S\n\nbody\n\n~~~\n## fake\n~~~\n\n## Next\n\nn\n";
+        let change = drop_section(doc, "S").unwrap();
+        assert_eq!(change.old_section, "## S\n\nbody\n\n~~~\n");
+        assert_eq!(
+            change.content,
+            doc.replacen(&change.old_section, "", 1),
+            "the engine removed exactly the span reported as old_section"
+        );
+    }
 }

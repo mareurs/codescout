@@ -137,6 +137,25 @@ pub fn fences_balanced<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     }
     !state.in_fence()
 }
+/// For each of `lines`, whether it is code: a fence delimiter or a line inside a fenced block.
+///
+/// This is the one fence rule every heading scan in this tree reads a document by: fences count
+/// only when they balance over ALL of `lines` ([`fences_balanced`]); otherwise every line is text,
+/// so a half-fence left by an in-flight edit hides no heading. Pass the whole document, never the
+/// part from some heading onward: a part can balance where the document does not, and two scans
+/// that disagree on that read different section extents from one document. See
+/// `docs/issues/2026-11-19-two-section-parsers-disagree-on-fences-in-the-memory-section-verbs-and-the-sections-filter.md`.
+pub fn code_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
+    let lines: Vec<&str> = lines.into_iter().collect();
+    if !fences_balanced(lines.iter().copied()) {
+        return vec![false; lines.len()];
+    }
+    let mut fence = FenceState::new();
+    lines
+        .iter()
+        .map(|line| fence.feed(line) || fence.in_fence())
+        .collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -279,5 +298,18 @@ after";
         assert!(fence.in_fence(), "still inside the outer block");
         assert!(fence.feed("````"), "closer");
         assert!(!fence.in_fence());
+    }
+    #[test]
+    fn code_lines_marks_delimiters_and_their_content_when_the_fences_balance() {
+        let lines = ["## A", "```", "## inside", "```", "## B"];
+        assert_eq!(code_lines(lines), [false, true, true, true, false]);
+    }
+
+    #[test]
+    fn code_lines_marks_nothing_when_the_whole_text_does_not_balance() {
+        // The part from `## S` onward balances on its own; the whole text does not.
+        let lines = ["```", "## S", "~~~", "## fake", "~~~", "## Next"];
+        assert_eq!(code_lines(lines), [false; 6]);
+        assert!(code_lines(lines[1..].iter().copied())[2], "the part alone");
     }
 }
