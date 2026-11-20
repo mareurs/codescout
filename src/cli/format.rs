@@ -75,14 +75,16 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
 }
 
 /// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
-/// the `link` twin note, and the location `name_the_target` puts on a bare answer.
-const ACK_KEYS: [&str; 6] = [
+/// the `link` twin note, the location `name_the_target` puts on a bare answer, and the document's
+/// `key` (a string, or `null` when the file name gives none).
+const ACK_KEYS: [&str; 7] = [
     "status",
     "ok",
     "text_twin",
     "abs_path",
     "rel_path",
     "requested_id",
+    "key",
 ];
 
 /// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once
@@ -132,8 +134,13 @@ pub(crate) fn write_value<W: Write>(value: &Value, opts: &OutputOpts, w: &mut W)
 fn write_ack<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
     // "ok" string → "ok". {"status":"ok", abs_path, rel_path} → "ok": the landed path is in
     // `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
-    // written, which the answer exists to give. Object with {"ok":true, "id":...} → "ok: <id>".
+    // written, which the answer exists to give. An answer that names the document's `key` →
+    // "ok: <key>" (a `null` key names nothing); one that carries an `id` → "ok: <id>".
     if let Some(obj) = value.as_object() {
+        if let Some(key) = obj.get("key").and_then(|v| v.as_str()) {
+            writeln!(w, "ok: {key}")?;
+            return Ok(());
+        }
         if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
             writeln!(w, "ok: {id}")?;
             return Ok(());
@@ -234,7 +241,15 @@ fn write_get_summary<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Res
     let kind = value.get("kind").and_then(|v| v.as_str()).unwrap_or("?");
     let status = value.get("status").and_then(|v| v.as_str()).unwrap_or("?");
     writeln!(w, "{title}  [{kind}/{status}]  {id}")?;
-    if let Some(path) = value.get("abs_path").and_then(|v| v.as_str()) {
+    // The key is how a document is named; it is `null` when the file name gives none.
+    if let Some(key) = value.get("key").and_then(|v| v.as_str()) {
+        writeln!(w, "key: {key}")?;
+    }
+    // The old path names the file in `abs_path`; the derived path adds `rel_path`.
+    let path = ["abs_path", "rel_path"]
+        .iter()
+        .find_map(|k| value.get(*k).and_then(|v| v.as_str()));
+    if let Some(path) = path {
         writeln!(w, "{path}")?;
     }
     writeln!(w)?;
@@ -497,6 +512,41 @@ mod tests {
         });
         assert!(matches!(infer_shape(&named), Shape::WriteAck));
         assert_eq!(human(&named), "ok\ntext twin: skipped: already present\n");
+    }
+
+    // A write answer that names the document's key shows it in the human view; a key that is
+    // `null` (the file name gives none) shows nothing and does not break the view.
+    #[test]
+    fn human_output_shows_the_key_in_the_write_ack_and_get_view() {
+        let keyed = json!({
+            "status": "ok",
+            "abs_path": "/r/docs/a.md",
+            "rel_path": "docs/a.md",
+            "key": "2026-11-19-a-thing",
+        });
+        assert!(matches!(infer_shape(&keyed), Shape::WriteAck));
+        assert_eq!(human(&keyed), "ok: 2026-11-19-a-thing\n");
+
+        let keyless = json!({"status": "ok", "rel_path": "docs/a.md", "key": null});
+        assert!(matches!(infer_shape(&keyless), Shape::WriteAck));
+        assert_eq!(human(&keyless), "ok\n");
+
+        let get = json!({
+            "id": "0123456789abcdef", "title": "T", "kind": "spec", "status": "draft",
+            "key": "2026-11-19-a-thing", "rel_path": "docs/a.md", "body": "Body text",
+        });
+        let s = human(&get);
+        assert!(s.contains("key: 2026-11-19-a-thing"), "{s}");
+        assert!(
+            s.contains("docs/a.md"),
+            "a derived get without abs_path names rel_path: {s}"
+        );
+
+        let no_key =
+            json!({"id": "x", "title": "T", "key": null, "rel_path": "docs/a.md", "body": "b"});
+        let s = human(&no_key);
+        assert!(!s.contains("key:"), "a null key is not printed: {s}");
+        assert!(s.ends_with("\nb\n"), "the body still prints: {s}");
     }
 
     // The acknowledgement shapes are narrow: an answer that says more is not collapsed to `ok`.

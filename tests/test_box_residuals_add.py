@@ -120,6 +120,32 @@ def test_the_readme_of_the_stream_is_not_a_duplicate(world, monkeypatch, capsys)
     world.rows = [{"title": GOOD["title"], "abs_path": f"/x/{BOX_DIR}/readme.md"}]
     code, _ = run(world, monkeypatch, capsys, GOOD)
     assert code == 0 and len(world.creates) == 1
+def test_box_scripts_find_by_rel_path_and_by_key(world, monkeypatch, capsys):
+    # A derived row carries `rel_path` and `key` and may carry no `abs_path`: the readme is still
+    # not an entry, an equal title is still refused naming the path, and the new entry's key is
+    # printed from the `create` answer.
+    world.rows = [{"title": GOOD["title"], "rel_path": f"{BOX_DIR}/readme.md", "key": None}]
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 0 and len(world.creates) == 1, out
+    world.creates.clear()
+    world.rows = [{"title": GOOD["title"], "rel_path": f"{BOX_DIR}/2026-11-18-a.md", "key": "2026-11-18-a"}]
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 2 and f"{BOX_DIR}/2026-11-18-a.md" in out, out
+    assert world.creates == []
+    world.rows = []
+    world.create_result = {"key": "2026-11-19-new", "id": "x", "rel_path": f"{BOX_DIR}/2026-11-19-new.md"}
+    assert run(world, monkeypatch, capsys, GOOD) == (0, "2026-11-19-new\n")
+
+
+def test_box_scripts_survive_a_null_key(world, monkeypatch, capsys):
+    # A row whose file name gives no key has `key: null`; neither the duplicate scan nor the
+    # answer of `create` may crash on it. An answer whose key is null is a refusal, not a print.
+    world.rows = [{"title": "Another title", "rel_path": f"{BOX_DIR}/a.md", "key": None, "id": "x"}]
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert (code, len(world.creates)) == (0, 1), out
+    world.create_result = {"key": None, "id": "x", "rel_path": f"{BOX_DIR}/b.md"}
+    code, out = run(world, monkeypatch, capsys, GOOD)
+    assert code == 2 and out.startswith(REFUSAL + "the entry was created but the answer names no key")
 
 
 def test_an_archived_entry_with_the_same_title_does_not_block_a_new_one(world, monkeypatch, capsys):

@@ -271,7 +271,8 @@ fn doc_create_records_the_created_file() {
         "mk",
         "import os\nimport codescout\n\
          r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='First')\n\
-         print(open(os.environ['CODESCOUT_BOX_CREATED']).read(), end='')\n",
+         print(open(os.environ['CODESCOUT_BOX_CREATED']).read(), end='')\n\
+         print(r['rel_path'])\n",
     );
     let out = boxed(&fx, &["l", "mk"]);
     let stdout = text(&out.stdout);
@@ -281,11 +282,21 @@ fn doc_create_records_the_created_file() {
         "{}\n{stdout}",
         text(&out.stderr)
     );
-    let line = stdout.trim_end();
-    assert_eq!(stdout.lines().count(), 1, "one path: {stdout}");
+    let mut lines = stdout.lines();
+    let line = lines.next().unwrap();
+    assert_eq!(
+        stdout.lines().count(),
+        2,
+        "one recorded path, then rel_path: {stdout}"
+    );
     assert!(
         line.starts_with("docs/trackers/ledgers/l/") && line.ends_with("-first.md"),
         "repo-relative path: {stdout}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some(line),
+        "the recorded path is the result's rel_path"
     );
     assert!(fx.root.join(line).is_file(), "{line} was created");
 }
@@ -379,7 +390,7 @@ fn the_log_holds_through_the_door() {
          r = codescout.doc.create(collection=codescout.box.key(), kind='f', title='Life')\n\
          codescout.doc.update(id=r['id'], patch={'status': 'waiting', 'extra': {'revisit_by': '2099-01-01'}})\n\
          codescout.doc.update(id=r['id'], patch={'status': 'open'})\n\
-         print(r['abs_path'])\n",
+         print(r['rel_path'])\n",
     );
     let out = boxed(&fx, &["l", "life"]);
     let stdout = text(&out.stdout);
@@ -389,7 +400,8 @@ fn the_log_holds_through_the_door() {
         "{}\n{stdout}",
         text(&out.stderr)
     );
-    let entry = std::fs::read_to_string(stdout.trim()).unwrap();
+    // `rel_path` is git-root-relative; the fixture project is its own git root.
+    let entry = std::fs::read_to_string(fx.root.join(stdout.trim())).unwrap();
     let front = entry.split("\n---").next().unwrap();
     let log: Vec<&str> = front
         .lines()
