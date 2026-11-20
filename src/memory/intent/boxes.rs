@@ -203,6 +203,17 @@ fn normalise(title: &str) -> String {
         .join(" ")
 }
 
+/// The absolute folder `rel` (repository-relative, forward slashes, possibly empty) under `root`,
+/// as a string with no trailing separator.
+fn join_folder(root: &Path, rel: &str) -> String {
+    let root = root.to_string_lossy();
+    if rel.is_empty() {
+        root.into_owned()
+    } else {
+        format!("{}/{rel}", root.trim_end_matches('/'))
+    }
+}
+
 /// Reads the readme of the box `key` through `doc(get)`: the box folder is the readme's parent, and
 /// the entry kinds, fields and status words (with their classes) are the readme's.
 ///
@@ -229,6 +240,21 @@ async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInf
     let dir = abs_dir.clone().or_else(|| rel_dir.clone()).ok_or_else(|| {
         anyhow::anyhow!("doc(get) answered for box `{key}` without an abs_path or a rel_path")
     })?;
+    // A semantic `find` is answered from the old catalog, whose items carry `abs_path` and no
+    // `rel_path` (E5 owns it). When the readme is named by `rel_path` only (the derived path drops
+    // `abs_path`, E4c-2), the absolute folder those items are compared with is the repository
+    // root's `rel_dir`. `dir`, the folder shown, stays as the readme named it.
+    let abs_dir = match (abs_dir, rel_dir.as_deref()) {
+        (None, Some(rel)) => match ctx.agent.project_root().await {
+            Some(root) => {
+                let git_root =
+                    crate::librarian::current_project::lookup_git_root(&root).unwrap_or(root);
+                Some(join_folder(&git_root, rel))
+            }
+            None => None,
+        },
+        (abs, _) => abs,
+    };
     let declared = &got["extra"];
     let entry_kinds = declared["entry_kinds"]
         .as_array()
@@ -1764,6 +1790,80 @@ mod tests {
             files_in(&fx, "notes").len(),
             2,
             "no second entry was written"
+        );
+    }
+
+    /// `doc` as the derived path answers once R3 drops `abs_path` from the `get` head, with a
+    /// semantic `find` still answering from the old catalog (E5 owns it, so its items keep
+    /// `abs_path` and have no `rel_path`): the same tool, with `abs_path` taken out of the result
+    /// of a `get` only.
+    struct GetWithoutAbsPath(Arc<dyn Tool>);
+
+    #[async_trait::async_trait]
+    impl Tool for GetWithoutAbsPath {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+        fn description(&self) -> &str {
+            self.0.description()
+        }
+        fn input_schema(&self) -> Value {
+            self.0.input_schema()
+        }
+        async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+            let is_get = input["action"] == json!("get");
+            let mut answer = self.0.call(input, ctx).await?;
+            if is_get {
+                if let Some(obj) = answer.as_object_mut() {
+                    obj.remove("abs_path");
+                }
+            }
+            Ok(answer)
+        }
+    }
+
+    /// E4c-2: a box query on the derived path. A semantic `find` is answered from the old catalog,
+    /// whose items carry `abs_path` and no `rel_path`, while the readme's `get` head carries only
+    /// `rel_path` once the derived path drops `abs_path`. The entries are still found.
+    // mutation: `open_box` leaves `abs_dir` empty when the readme has no `abs_path`.
+    #[tokio::test]
+    async fn box_query_on_the_derived_path_finds_its_entries() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "other").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        add(&fx, "notes", "Beta two", "beta\n").await;
+        add(&fx, "other", "Alpha elsewhere", "alpha\n").await;
+        embed_all(&fx).await;
+        let doc: Arc<dyn Tool> = Arc::new(GetWithoutAbsPath(fx.doc.clone()));
+        let readme = doc
+            .call(json!({"action": "get", "id": "notes"}), &fx.ctx)
+            .await
+            .unwrap();
+        assert!(
+            readme.get("abs_path").is_none() && readme["rel_path"].is_string(),
+            "precondition: the readme is named by rel_path only: {readme}"
+        );
+        let semantic = doc
+            .call(json!({"action": "find", "semantic": "alpha"}), &fx.ctx)
+            .await
+            .unwrap();
+        assert!(
+            semantic["items"][0]["abs_path"].is_string()
+                && semantic["items"][0].get("rel_path").is_none(),
+            "precondition: a semantic item has abs_path and no rel_path: {semantic}"
+        );
+
+        let answer = box_query(&*doc, &fx.ctx, "notes", "alpha", 10)
+            .await
+            .unwrap();
+
+        assert_eq!(titles(&answer), ["Alpha one", "Beta two"], "{answer}");
+        assert!(
+            answer["entries"][0]["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with(&format!("{}/", box_dir(&fx, "notes")))),
+            "the entry's shown path is the item's abs_path: {answer}"
         );
     }
 }

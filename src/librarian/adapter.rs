@@ -1080,7 +1080,10 @@ fn matched_items_summary(result: &Value) -> Option<String> {
 
     let mut out = format!("{} matched:", items.len());
     for item in items.iter().take(MAX_ITEMS) {
-        let id = item.get("id").and_then(Value::as_str).unwrap_or("?");
+        // The name a follow-up call takes: the item's `id`, else its `key` (the derived path
+        // leaves `id` out where a key can address the document, E4c-2).
+        let id = crate::librarian::tools::derived_read::reference_of(item)
+            .unwrap_or_else(|| "?".to_string());
         let status = item.get("status").and_then(Value::as_str).unwrap_or("-");
         let title = item
             .get("title")
@@ -2042,6 +2045,35 @@ mod tests {
         assert!(
             summary.contains("mitigated") && summary.contains("open"),
             "status is what a triage query is usually filtering on: {summary}"
+        );
+    }
+
+    /// E4c-2: a derived `find` item has no `id` where a key can address the document. The summary
+    /// names such an item by its `key`; an item with an `id` is named exactly as it was; an item
+    /// with neither (or an empty `id` and no key) shows `?`.
+    // mutation: `matched_items_summary` reads only the item's `id`.
+    #[test]
+    fn matched_items_summary_names_an_item_by_id_else_key() {
+        let result = json!({
+            "count": 4,
+            "items": [
+                { "id": "0694a4a9946e10fe", "key": "append-entry", "kind": "bug",
+                  "status": "open", "title": "With an id", "rel_path": "docs/issues/a.md" },
+                { "kind": "bug", "status": "open", "title": "With a key only",
+                  "key": "2026-11-20-run-command", "rel_path": "docs/issues/b.md" },
+                { "key": null, "kind": "bug", "status": "open", "title": "With neither" },
+                { "id": "", "key": "", "title": "Empty names" },
+            ],
+        });
+
+        assert_eq!(
+            matched_items_summary(&result).as_deref(),
+            Some(
+                "4 matched:\n    0694a4a9946e10fe [open] With an id\
+                 \n    2026-11-20-run-command [open] With a key only\
+                 \n    ? [open] With neither\
+                 \n    ? [-] Empty names"
+            )
         );
     }
 

@@ -8,7 +8,7 @@ related: []
 tags:
 - cluster/value-correct-in-a-frame-its-name-does-not-state
 kind: bug
-unverified: 'The fix SHA and patch-id are not in this file: the fix and this file are one commit, so the commit cannot name itself. The controller records both as a `## Fix provenance` pair after the commit (subject `refactor(identity): consumers name documents by id when present, else key (E4c-2 Task 1)`, branch `feat/e4c2-contract-20261120`).'
+unverified: 'CLEARED 2026-11-20. Was: the fix SHA and patch-id were not in this file, because the fix and this file were one commit and a commit cannot name itself; the pair is recorded below.'
 ---
 
 # BUG: a box on a derived-path checkout lists no entries, because `live_entries` filters `rel_path` with an absolute prefix
@@ -50,11 +50,14 @@ measured 2026-11-20: the new derived-path test, run before the fix, failed with 
 1. **Hypothesis:** the derived `find` matches `rel_path` against the absolute path as the old catalog does. **Test:** the derived-path test above with the absolute prefix. **Verdict:** rejected; the page is empty.
 
 ## Fix
-`open_box` reads the readme's `rel_path` as well as its `abs_path` and keeps the folder in both frames (`BoxInfo.rel_dir`, `BoxInfo.abs_dir`). `live_entries` filters with the repository-relative prefix when `doc(get)` gave one (`BoxInfo::find_prefix`), else the absolute one, and `BoxInfo::holds_entry` compares the item's `rel_path` with the repository-relative folder, else its `abs_path` with the absolute one. Entries are named by `reference_of` (the item's `id`, else its `key`), and their shown path is the item's `abs_path`, else its `rel_path`. On the old catalog every value is the one it was (the old-path tests are unchanged and pass).
+`open_box` reads the readme's `rel_path` as well as its `abs_path` and keeps the folder in both frames (`BoxInfo.rel_dir`, `BoxInfo.abs_dir`). `live_entries` filters with the repository-relative prefix when `doc(get)` gave one (`BoxInfo::find_prefix`), else the absolute one, and `BoxInfo::holds_entry` compares the item's `rel_path` with the repository-relative folder, else its `abs_path` with the absolute one. Entries are named by `reference_of` (the item's `id`, else its `key`), and their shown path is the item's `abs_path`, else its `rel_path`. On the old catalog every value is the one it was (the old-path tests are unchanged and pass). A semantic `find` is answered from the old catalog (items with `abs_path`, no `rel_path`), so when the readme is named by `rel_path` only, `open_box` takes the absolute folder from the git root and `rel_dir` (`box_query_on_the_derived_path_finds_its_entries`, fix round 1).
 
 ## Fix provenance
 
-The fix and this file are one commit, so the commit's own SHA and patch-id cannot be written here. The controller adds the pair (`- **SHA:**`, `- **patch-id:**`) from the commit with subject `refactor(identity): consumers name documents by id when present, else key (E4c-2 Task 1)` on `feat/e4c2-contract-20261120`, and clears the `unverified` field then.
+- **SHA:** `81a73fe2a7beaf92d6ab912b86bc8339c5e08f57` (`feat/e4c2-contract-20261120`)
+- **patch-id:** `2a7930297d88bec150684636def80f30d1aa3331`
+
+The fix and this file were one commit, so the pair was recorded in the next commit (the fix round that follows it).
 
 ## Tests added
 `src/memory/intent/boxes.rs`, module `tests`: `live_entries_find_the_entries_of_a_box_by_a_repository_relative_prefix`, `box_add_on_the_derived_path_refuses_a_live_entry_with_the_same_title`, `box_add_on_the_derived_path_names_the_entry_by_key`, `box_edit_reaches_an_entry_when_the_find_item_has_no_id`. Mutation, shown red and reverted: `open_box` reads `abs_path` only (all four fail).
