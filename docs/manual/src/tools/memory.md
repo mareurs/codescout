@@ -74,7 +74,7 @@ A topic is stable reference knowledge, so most changes touch one section. These 
 
 **Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the anchor step has something to say.
 
-**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section; for `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
+**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section; for `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. Text that would split its section is refused before anything is written: a heading of the section's level or shallower on any line of the text, outside a code fence, or a code fence the text leaves open or closes that changes which lines of the rest of the topic are code. Use deeper headings inside a section, and `add` a sibling section under its own `subject`. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
 
 ---
 

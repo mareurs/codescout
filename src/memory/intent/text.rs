@@ -10,8 +10,12 @@
 //! subsection; a name that exists only at another level, or at several, is refused and the agent is
 //! told to spell the level (`### Notes`). A subject spelled with `#` marks names that level only.
 //! A section that does not exist is created at the topic's level (or the spelled one).
+//!
+//! A write keeps its section whole or is refused before anything is written: the text may not hold,
+//! on any line and outside a code fence, a heading of the section's level or shallower, nor open or
+//! close a code fence that changes which lines of the rest of the topic are code.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use crate::tools::file_summary::{
     heading_level, parse_all_headings, resolve_section_range, strip_inline_formatting, HeadingInfo,
@@ -19,6 +23,7 @@ use crate::tools::file_summary::{
 };
 use crate::tools::markdown::edit_markdown::{perform_scoped_edit, perform_section_edit_ext};
 use crate::tools::RecoverableError;
+use crate::util::markdown_fence::{code_lines, fences_balanced};
 
 /// What a section function did: the whole new document and the matched section's text before and
 /// after. A section's text runs from its heading line through the line before the next heading of
@@ -39,6 +44,7 @@ pub(crate) fn append_to_section(doc: &str, subject: &str, text: &str) -> Result<
     match locate(doc, subject)? {
         Located::Found(found) => {
             let content = splice_paragraph(doc, &found.range, text)?;
+            keep_whole(doc, &content, &found.range, "text added to section", text)?;
             Ok(change(doc, content, &found.range))
         }
         Located::Missing { .. } => append_new_section(doc, subject, text),
@@ -54,6 +60,7 @@ pub(crate) fn replace_section(doc: &str, subject: &str, text: &str) -> Result<Se
         Located::Missing { .. } => return append_new_section(doc, subject, text),
     };
     let content = splice_body(doc, &found.range, text)?;
+    keep_whole(doc, &content, &found.range, "new body of section", text)?;
     Ok(change(doc, content, &found.range))
 }
 
@@ -67,6 +74,13 @@ pub(crate) fn edit_in_section(
 ) -> Result<SectionChange> {
     let found = require(doc, subject)?;
     let content = perform_scoped_edit(doc, found.query(), old_string, new_string, false)?;
+    keep_whole(
+        doc,
+        &content,
+        &found.range,
+        "`new_string` for section",
+        new_string,
+    )?;
     Ok(change(doc, content, &found.range))
 }
 
@@ -361,21 +375,33 @@ fn append_new_section(doc: &str, subject: &str, text: &str) -> Result<SectionCha
     let body = normalized_text(doc, text)?;
     let eol = eol_of(doc);
     let subject = subject.trim();
+    let headings = parse_all_headings(doc);
     let heading = if heading_level(subject).is_some() {
         subject.to_string()
     } else {
-        let level = topic_level(&parse_all_headings(doc));
-        format!("{} {subject}", "#".repeat(level))
+        format!("{} {subject}", "#".repeat(topic_level(&headings)))
     };
+    let level = heading_level(&heading).unwrap_or(2);
     let content = format!("{doc}{eol}{heading}{eol}{eol}{body}{eol}");
-    let new_section = match locate(&content, subject)? {
-        Located::Found(found) => {
-            section_text(&content, found.range.heading_line, found.range.end_line)
-        }
-        Located::Missing { .. } => {
-            bail!("section {subject:?} was appended but cannot be found in the result")
-        }
-    };
+    // The heading starts right after `doc` and the line ending that separates it.
+    let heading_line = content[..doc.len() + eol.len()].matches('\n').count() + 1;
+    let before: Vec<(usize, &str)> = headings
+        .iter()
+        .map(|h| (h.level, h.text.as_str()))
+        .collect();
+    let end_line = check_whole(
+        doc,
+        &content,
+        heading_line,
+        level,
+        &before,
+        &Written {
+            section: &heading,
+            what: "text of the new section",
+            text,
+        },
+    )?;
+    let new_section = section_text(&content, heading_line, end_line);
     Ok(SectionChange {
         content,
         old_section: String::new(),
@@ -420,23 +446,6 @@ fn section_tail(lines: &[&str], range: &SectionRange) -> usize {
 /// included) by `text`, written with the document's line ending.
 fn splice_body(doc: &str, range: &SectionRange, text: &str) -> Result<String> {
     let body = normalized_text(doc, text)?;
-    // A first line that is a heading of the section's own level would sit beside the heading this
-    // function promises to keep and cut the section in two.
-    if body
-        .lines()
-        .next()
-        .and_then(|l| heading_level(l.trim_end()))
-        == Some(range.level)
-    {
-        return Err(refuse(
-            format!(
-                "the new body of section {:?} opens with a level-{} heading, which would split \
-                 the section",
-                range.heading_text, range.level
-            ),
-            "start the body with text, or with a deeper heading",
-        ));
-    }
     let eol = eol_of(doc);
     let lines: Vec<&str> = doc.split_inclusive('\n').collect();
     let heading_idx = range.heading_line - 1;
@@ -453,6 +462,156 @@ fn splice_body(doc: &str, range: &SectionRange, text: &str) -> Result<String> {
     }
     out.push_str(&lines[tail..].concat());
     Ok(out)
+}
+
+/// What a write puts into a section, for the refusal that names it.
+struct Written<'a> {
+    /// The section's heading as written (`"## Now"`).
+    section: &'a str,
+    /// What the text is to the section, as the refusal says it (`"new body of section"`).
+    what: &'a str,
+    /// The caller's text.
+    text: &'a str,
+}
+
+/// The headings of `headings` outside lines `line..=end_line`, as `(level, text)`.
+fn headings_outside(headings: &[HeadingInfo], line: usize, end_line: usize) -> Vec<(usize, &str)> {
+    headings
+        .iter()
+        .filter(|h| h.line < line || h.line > end_line)
+        .map(|h| (h.level, h.text.as_str()))
+        .collect()
+}
+
+/// [`check_whole`] for a write to the existing section `range` of `doc`.
+fn keep_whole(
+    doc: &str,
+    content: &str,
+    range: &SectionRange,
+    what: &str,
+    text: &str,
+) -> Result<()> {
+    let headings = parse_all_headings(doc);
+    let before = headings_outside(&headings, range.heading_line, range.end_line);
+    let written = Written {
+        section: &range.heading_text,
+        what,
+        text,
+    };
+    check_whole(
+        doc,
+        content,
+        range.heading_line,
+        range.level,
+        &before,
+        &written,
+    )?;
+    Ok(())
+}
+
+/// Refuses the write of `doc` into `content` unless the section stays whole: the heading on
+/// `heading_line` is still a level-`level` heading, and the headings outside its new extent are
+/// `before`, the ones outside it in `doc` (all of `doc`'s for a section the write creates).
+///
+/// That one comparison covers every way a text can split a section: a heading of the section's
+/// level or shallower outside a code fence, on any line, ends the section there and shows up
+/// outside it; and a text that changes the fence balance of the whole topic (a fence it leaves
+/// open, or one it closes that was opened elsewhere) makes fenced headings elsewhere appear, or
+/// real ones vanish. Returns the section's last line in `content`.
+fn check_whole(
+    doc: &str,
+    content: &str,
+    heading_line: usize,
+    level: usize,
+    before: &[(usize, &str)],
+    written: &Written<'_>,
+) -> Result<usize> {
+    let headings = parse_all_headings(content);
+    let end_line = headings
+        .iter()
+        .find(|h| h.line == heading_line && h.level == level)
+        .filter(|h| headings_outside(&headings, h.line, h.end_line) == before)
+        .map(|h| h.end_line);
+    end_line.ok_or_else(|| split_refusal(doc, content, level, written))
+}
+
+/// The refusal of a write that would not keep its level-`level` section whole: the first heading
+/// of the text that ends the section, or, when no line of the text is one, the fence the text
+/// opens or closes.
+fn split_refusal(doc: &str, content: &str, level: usize, written: &Written<'_>) -> anyhow::Error {
+    let Written {
+        section,
+        what,
+        text,
+    } = written;
+    let lines: Vec<&str> = text.lines().collect();
+    // The text's lines as the written topic reads them: fences count only when the whole topic's
+    // fences balance (the rule of `parse_all_headings`).
+    let code = if fences_balanced(content.lines()) {
+        code_lines(lines.iter().copied())
+    } else {
+        vec![false; lines.len()]
+    };
+    let splitting = lines
+        .iter()
+        .zip(&code)
+        .enumerate()
+        .find_map(|(i, (line, is_code))| {
+            let found = heading_level(line).filter(|found| !is_code && *found <= level)?;
+            Some((i, found, line.trim_end()))
+        });
+    match splitting {
+        Some((0, found, _)) => refuse(
+            format!(
+                "the {what} {section:?} opens with a level-{found} heading, which would split the \
+                 section"
+            ),
+            "start the body with text, or with a deeper heading",
+        ),
+        Some((i, found, line)) => {
+            let n = i + 1;
+            let name = line.trim_start_matches('#').trim();
+            let deeper = if level < 6 {
+                format!(" or a deeper heading (`{} {name}`)", "#".repeat(level + 1))
+            } else {
+                String::new()
+            };
+            refuse(
+                format!(
+                    "the {what} {section:?} holds a level-{found} heading on its line {n} \
+                     (`{line}`), which would split the section"
+                ),
+                format!(
+                    "make line {n} of the text plain text{deeper}; to add a section beside this \
+                     one, `add` it under its own subject"
+                ),
+            )
+        }
+        None => {
+            let how = match (
+                fences_balanced(doc.lines()),
+                fences_balanced(content.lines()),
+            ) {
+                (true, false) => {
+                    "leaves a code fence open, so the topic's fences no longer balance and every \
+                     fence line in it reads as text"
+                }
+                (false, true) => {
+                    "closes a code fence the topic opens elsewhere, so lines outside the section \
+                     become code"
+                }
+                _ => "opens or closes a code fence around lines outside the section",
+            };
+            refuse(
+                format!(
+                    "the {what} {section:?} {how}: headings outside the section would appear or \
+                     vanish, which would split the section"
+                ),
+                "close every code fence the text opens with a matching fence line (the same \
+                 character, at least as long), and do not close a fence the text did not open",
+            )
+        }
+    }
 }
 
 /// Lines `heading_line..=end_line` (1-indexed) of `doc`, as written.
@@ -1026,5 +1185,116 @@ mod tests {
             doc.replacen(&change.old_section, "", 1),
             "the engine removed exactly the span reported as old_section"
         );
+    }
+    const NOW_DOC: &str = "# T\n\n## Now\n\nold\n\n## Other\n\nkeep\n";
+
+    /// The refusal a write that would split its section must be: recoverable, naming the
+    /// offending line of the text, with a hint.
+    fn split_refusal(result: Result<SectionChange>, line: &str) -> String {
+        let err = result.expect_err("the write must be refused");
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("not a RecoverableError: {err:#}"));
+        assert!(
+            refusal.message.contains("would split the section") && refusal.message.contains(line),
+            "the refusal names the heading line `{line}`: {refusal}"
+        );
+        assert!(refusal.hint().is_some(), "{refusal}");
+        refusal.to_string()
+    }
+
+    #[test]
+    fn append_to_an_existing_section_refuses_text_with_a_same_level_heading_on_any_line() {
+        split_refusal(
+            append_to_section(NOW_DOC, "Now", "para\n\n## Injected2\n\nmore"),
+            "## Injected2",
+        );
+        // Shallower than the section is refused too.
+        split_refusal(
+            append_to_section(NOW_DOC, "Now", "para\n\n# Top\n\nmore"),
+            "# Top",
+        );
+    }
+
+    #[test]
+    fn add_of_a_missing_section_refuses_text_with_a_heading_at_its_level() {
+        for result in [
+            append_to_section(NOW_DOC, "New", "x\n\n## Y\n\nz"),
+            replace_section(NOW_DOC, "New", "x\n\n## Y\n\nz"),
+        ] {
+            split_refusal(result, "## Y");
+        }
+        // The created section's level is the level of its heading: `### New` takes `### Y` as a
+        // sibling, and a `####` inside it is fine.
+        split_refusal(append_to_section(NOW_DOC, "### New", "x\n\n### Y"), "### Y");
+        let created = append_to_section(NOW_DOC, "### New", "x\n\n#### Y\n\nz").unwrap();
+        assert_eq!(created.new_section, "### New\n\nx\n\n#### Y\n\nz\n");
+    }
+
+    #[test]
+    fn replace_refuses_a_same_level_or_shallower_heading_on_a_later_line() {
+        split_refusal(
+            replace_section(NOW_DOC, "Now", "first line\n\n## Injected\n\ntail"),
+            "## Injected",
+        );
+        let deep = "# T\n\n## Goal\n\ng\n\n### Now\n\nstate\n";
+        split_refusal(
+            replace_section(deep, "### Now", "fresh\n\n## Shallower\n\nx"),
+            "## Shallower",
+        );
+        // A deeper heading is part of the section, and new_section holds all of the text.
+        let change = replace_section(NOW_DOC, "Now", "first\n\n### Sub\n\ntail").unwrap();
+        assert_eq!(change.new_section, "## Now\n\nfirst\n\n### Sub\n\ntail\n\n");
+    }
+
+    #[test]
+    fn edit_refuses_a_new_string_with_a_same_level_heading() {
+        split_refusal(
+            edit_in_section(NOW_DOC, "Now", "old", "new\n\n## Injected3\n\nz"),
+            "## Injected3",
+        );
+        // An edit that keeps a deeper heading is fine.
+        let doc = "# T\n\n## Now\n\nold\n\n### Sub\n\ns\n\n## Other\n\nkeep\n";
+        let change = edit_in_section(doc, "Now", "old", "new").unwrap();
+        assert_eq!(change.new_section, "## Now\n\nnew\n\n### Sub\n\ns\n\n");
+    }
+
+    #[test]
+    fn a_heading_inside_a_closed_fence_in_the_text_is_accepted() {
+        let text = "a\n\n```\n## code comment\n```";
+        let change = replace_section(NOW_DOC, "Now", text).unwrap();
+        assert_eq!(change.new_section, format!("## Now\n\n{text}\n\n"));
+        let change = append_to_section(NOW_DOC, "Now", text).unwrap();
+        assert!(change.new_section.ends_with(&format!("{text}\n\n")));
+    }
+
+    /// A fence the text leaves open unbalances the whole topic, so every fence line reads as text
+    /// and the fenced `## fenced` in `Other` becomes a heading; a text that closes a fence opened
+    /// elsewhere hides headings. Every write path refuses both, before anything is written.
+    #[test]
+    fn a_text_that_flips_the_topics_fence_balance_is_refused_on_every_path() {
+        let doc = "# T\n\n## Now\n\nold\n\n## Other\n\n```\n## fenced\n```\n";
+        for result in [
+            append_to_section(doc, "Now", "```\nunclosed"),
+            replace_section(doc, "Now", "```\nunclosed"),
+            edit_in_section(doc, "Now", "old", "```\nold"),
+            append_to_section(doc, "New", "```\nunclosed"),
+            replace_section(doc, "New", "```\nunclosed"),
+        ] {
+            let err = result.expect_err("a fence flip must be refused");
+            let refusal = err
+                .downcast_ref::<RecoverableError>()
+                .unwrap_or_else(|| panic!("not a RecoverableError: {err:#}"));
+            assert!(refusal.message.contains("code fence"), "{refusal}");
+            assert!(
+                refusal.hint().is_some_and(|h| h.contains("close")),
+                "{refusal}"
+            );
+        }
+        // The reverse: the topic leaves a fence open in `Other`; text that closes it would turn
+        // the lines from it to that fence, `## Other` among them, into code.
+        let open = "# T\n\n## Now\n\nold\n\n## Other\n\n```\n\n## Later\n\nl\n";
+        let err = append_to_section(open, "Now", "```").expect_err("closing a foreign fence");
+        assert!(err.to_string().contains("code fence"), "{err}");
     }
 }
