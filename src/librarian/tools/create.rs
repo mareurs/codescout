@@ -313,8 +313,9 @@ fn resolve_status(kind: &str, requested: Option<&str>) -> anyhow::Result<String>
 /// `collection`, the entry-mode checks of `create_lifecycle::check_args` apply instead; with
 /// `kind` `"collection"`, the collection-mode checks of `check_collection_args` (no `body` needed).
 fn parse_args(args: Value) -> Result<Args> {
+    let hint = create_hint(&args);
     let a: Args = serde_json::from_value(args)
-        .map_err(|e| super::deser_error(e, "create", CREATE_REQUIRES, CREATE_HINT))?;
+        .map_err(|e| super::deser_error(e, "create", CREATE_REQUIRES, hint))?;
     if let Some(collection) = a.collection.as_deref() {
         super::create_lifecycle::check_args(collection, &a)?;
         return Ok(a);
@@ -342,6 +343,25 @@ fn parse_args(args: Value) -> Result<Args> {
 const CREATE_REQUIRES: &str =
     "doc(action=\"create\") requires 'rel_path', 'kind', 'title' and 'body'";
 const CREATE_HINT: &str = "e.g. doc(action=\"create\", rel_path=\"docs/plans/my-plan.md\", kind=\"plan\", title=\"My plan\", body=\"# My plan\"). rel_path is relative to the repo root and does NOT include the repo name.";
+
+/// The corrected calls of the two lifecycle modes of `create`, for a serde refusal in either.
+/// Their own checks (`create_lifecycle`) refuse with a text that says what to change and carry no
+/// example, so the example of the plain create (`CREATE_HINT`) would be the wrong one to show.
+const CREATE_ENTRY_HINT: &str = "e.g. doc(action=\"create\", collection=\"<key>\", kind=\"<entry kind>\", title=\"My entry\"). An entry's path comes from its collection and title, so pass no rel_path.";
+const CREATE_COLLECTION_HINT: &str = "e.g. doc(action=\"create\", kind=\"collection\", rel_path=\"docs/trackers/<ledgers|streams|temp>/<key>/readme.md\", title=\"My collection\"). A collection needs no body.";
+
+/// Which example a serde refusal of `create` shows: a call with `collection` is an entry create,
+/// one with `kind` `"collection"` makes a collection, and any other is a plain create. Read from
+/// the raw arguments, because the refusal means they did not parse into `Args`.
+fn create_hint(args: &serde_json::Value) -> &'static str {
+    if args.get("collection").is_some_and(|c| !c.is_null()) {
+        CREATE_ENTRY_HINT
+    } else if args.get("kind").and_then(|k| k.as_str()) == Some("collection") {
+        CREATE_COLLECTION_HINT
+    } else {
+        CREATE_HINT
+    }
+}
 
 fn plain_args_error(detail: impl std::fmt::Display) -> anyhow::Error {
     crate::tools::RecoverableError::with_hint(format!("{CREATE_REQUIRES}: {detail}"), CREATE_HINT)

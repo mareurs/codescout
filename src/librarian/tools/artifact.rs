@@ -4,16 +4,35 @@ use serde_json::{json, Value};
 
 use super::{LibrarianRecoverableError, Tool, ToolContext};
 
+/// The `id` of a call to an action that is flattened before it parses its `Args`, so serde never
+/// sees the top-level `id`. A missing `id` (or a `null` one) is refused with the action's own
+/// `requires 'id'` lead. An `id` that is present but not a string is refused through
+/// `deser_error`, like every other wrongly typed parameter: `doc(action="x"): invalid type: …`.
+/// Telling the two apart matters because `requires 'id'` sent to a caller whose call carries an
+/// `id` makes the caller audit a parameter that is only mistyped.
+/// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+fn flatten_id<'a>(args: &'a Value, action: &str, requires: &str, hint: &str) -> Result<&'a str> {
+    match args.get("id") {
+        Some(Value::String(id)) => Ok(id),
+        None | Some(Value::Null) => Err(LibrarianRecoverableError::with_hint(requires, hint)),
+        Some(other) => Err(match serde_json::from_value::<String>(other.clone()) {
+            Err(e) => super::deser_error(e, action, requires, hint),
+            // Not reachable: `other` is not a string. Refuse as missing rather than panic.
+            Ok(_) => LibrarianRecoverableError::with_hint(requires, hint),
+        }),
+    }
+}
+
 /// `event_create` arrives as `{id, event: {kind, payload, …}}` so the event kind never
 /// shares a key with the document `kind`. `event_create::Args` is flat and reads
 /// `artifact_id`; lift the object and carry the id under that name.
 fn flatten_event_args(args: &Value) -> Result<Value> {
-    let id = args["id"].as_str().ok_or_else(|| {
-        LibrarianRecoverableError::with_hint(
-            "doc(action=\"event_create\") requires 'id'",
-            "e.g. doc(action=\"event_create\", id=\"<16-hex>\", event={kind: \"note\", payload: {text: \"…\"}})",
-        )
-    })?;
+    let id = flatten_id(
+        args,
+        "event_create",
+        "doc(action=\"event_create\") requires 'id'",
+        "e.g. doc(action=\"event_create\", id=\"<16-hex>\", event={kind: \"note\", payload: {text: \"…\"}})",
+    )?;
     let mut flat = match args.get("event") {
         Some(Value::Object(m)) => m.clone(),
         _ => {
@@ -33,12 +52,12 @@ fn flatten_event_args(args: &Value) -> Result<Value> {
 /// flat and reads `id` + `merge` alongside the augmentation fields; lift the
 /// nested object and carry `id`/`merge` into it.
 fn flatten_augment_args(args: &Value) -> Result<Value> {
-    let id = args["id"].as_str().ok_or_else(|| {
-        LibrarianRecoverableError::with_hint(
-            "doc(action=\"augment\") requires 'id'",
-            "e.g. doc(action=\"augment\", id=\"<16-hex>\", augment={prompt: \"…\"})",
-        )
-    })?;
+    let id = flatten_id(
+        args,
+        "augment",
+        "doc(action=\"augment\") requires 'id'",
+        "e.g. doc(action=\"augment\", id=\"<16-hex>\", augment={prompt: \"…\"})",
+    )?;
     let mut flat = match args.get("augment") {
         Some(Value::Object(m)) => m.clone(),
         _ => {
@@ -1343,6 +1362,65 @@ pub(crate) mod tests {
             !s.contains("requires"),
             "a wrong type is not a missing parameter, so the lead must not say `requires`: {s}"
         );
+    }
+
+    /// `augment` and `event_create` are flattened before they parse their `Args`, so their `id`
+    /// never reaches serde. A non-string `id` must still be refused as a wrong type, with serde's
+    /// own account of the value, and a missing or `null` one as a missing parameter.
+    /// docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
+    #[tokio::test]
+    async fn a_non_string_id_on_a_flattened_action_is_refused_as_a_wrong_type() {
+        let ctx = mk_ctx();
+        let cases = [
+            ("augment", "augment", json!({"prompt": "p"})),
+            (
+                "event_create",
+                "event",
+                json!({"kind": "note", "payload": {"text": "t"}}),
+            ),
+        ];
+        for (action, key, nested) in cases {
+            let with_id = |id: Option<Value>| {
+                let mut args = json!({ "action": action, key: nested.clone() });
+                if let Some(id) = id {
+                    args["id"] = id;
+                }
+                args
+            };
+
+            // A value that arrived and is not a string: the wrong-type lead, no `requires`.
+            let err = Artifact
+                .call(&ctx, with_id(Some(json!(5))))
+                .await
+                .unwrap_err();
+            let r = err
+                .downcast_ref::<crate::tools::RecoverableError>()
+                .unwrap_or_else(|| panic!("{action}: not the host RecoverableError: {err}"));
+            let msg = r.to_string();
+            assert!(
+                msg.starts_with(&format!(
+                    "doc(action=\"{action}\"): invalid type: integer `5`, expected a string"
+                )),
+                "{action}: {msg}"
+            );
+            assert!(!msg.contains("requires"), "{action}: {msg}");
+            let hint = r.hint().unwrap_or_default();
+            assert!(hint.contains("wrong type"), "{action}: {hint}");
+            assert!(
+                hint.contains("e.g."),
+                "{action}: the corrected call: {hint}"
+            );
+
+            // No `id`, and a `null` one, are still missing parameters.
+            for (what, id) in [("missing", None), ("null", Some(Value::Null))] {
+                let err = Artifact.call(&ctx, with_id(id)).await.unwrap_err();
+                assert!(
+                    err.to_string()
+                        .contains(&format!("doc(action=\"{action}\") requires 'id'")),
+                    "{action}, {what} id: {err}"
+                );
+            }
+        }
     }
 
     const PROBE_ACTIONS: [&str; 18] = [

@@ -1130,6 +1130,50 @@ mod required_param_routing_tests {
         }
     }
 
+    /// A serde refusal of `create` shows the corrected call of the mode the caller was in: a plain
+    /// create, an entry create (`collection`), or a collection create (`kind` `"collection"`). The
+    /// hint used to be the plain-create example for all three.
+    /// docs/trackers/streams/residuals/2026-11-20-a-non-string-id-on-augment-and-event-create-and-create-s.md
+    #[tokio::test]
+    async fn a_wrongly_typed_create_shows_the_example_of_its_own_mode() {
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        // A text only that mode's example carries.
+        const PLAIN: &str = "docs/plans/my-plan.md";
+        const ENTRY: &str = "collection=\"<key>\"";
+        const COLLECTION: &str = "<ledgers|streams|temp>";
+        let markers = [PLAIN, ENTRY, COLLECTION];
+
+        let cases = [
+            (
+                json!({"rel_path": "docs/x.md", "kind": "plan", "title": "t", "body": 5}),
+                PLAIN,
+            ),
+            (
+                json!({"collection": 5, "kind": "note", "title": "t"}),
+                ENTRY,
+            ),
+            (
+                json!({"kind": "collection", "rel_path": "docs/trackers/streams/k/readme.md", "title": 5}),
+                COLLECTION,
+            ),
+        ];
+        for (args, own) in cases {
+            let e = create::call(&c, args.clone()).await.unwrap_err();
+            let r = e
+                .downcast_ref::<RecoverableError>()
+                .unwrap_or_else(|| panic!("{args}: not the host RecoverableError: {e}"));
+            assert!(r.to_string().contains("invalid type"), "{args}: {r}");
+            let hint = r.hint().unwrap_or_default();
+            for marker in markers {
+                assert_eq!(
+                    hint.contains(marker),
+                    marker == own,
+                    "{args}: the hint must carry the example of its own mode only; got: {hint}"
+                );
+            }
+        }
+    }
+
     /// `deser_error` is the one place serde's refusals are told apart. Tested here on serde's own
     /// errors, not through an action, so that a branch no action can reach (the lead fallback for
     /// a `required_message` without ` requires `) and the serde texts no row of the table above
