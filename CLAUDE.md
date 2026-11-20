@@ -28,7 +28,7 @@ Every tracker prefix, with its file, append call and promotion path → [`docs/T
 
 ## Git Workflow
 
-Branch policy, the release and ship sequence, citing a fix (SHA + patch-id), and the rules for committing and pushing on this shared checkout → [`docs/RELEASE.md`](docs/RELEASE.md); the step-by-step commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → memory `conventions`; cross-repo `<repo>:<sha>` citations → memory `gotchas`.
+Commit your own finished work at once; do not ask. The one index is shared, so staged or uncommitted work is swept into a peer's commit. Push only when asked. Branch policy, release and ship, citing a fix (SHA + patch-id), and the commit and push rules for this shared checkout → [`docs/RELEASE.md`](docs/RELEASE.md); the step-by-step commit sequence → [`docs/conventions/shared-checkout-commit-sequence.md`](docs/conventions/shared-checkout-commit-sequence.md). Commit style → memory `conventions`; cross-repo `<repo>:<sha>` citations → memory `gotchas`.
 
 ## Reaching a Peer Session — address by scope, not by the list you were handed
 
@@ -66,5 +66,3 @@ A box is a folder that teaches its own use. Run `codescout box` for the state, a
 
 - [`docs/PROBES.md`](docs/PROBES.md) — every measurement instrument and its blind spot; check it before answering with a number.
 - [`docs/conventions/cross-machine-catalog-resume.md`](docs/conventions/cross-machine-catalog-resume.md) — run after pulling onto a machine that has not been building codescout.
-- `docs/manual/src/architecture.md` — components, tech stack, design principles.
-- `docs/ROADMAP.md` — status overview.
