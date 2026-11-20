@@ -243,7 +243,7 @@ fn file_half(state: &str) -> &'static str {
              this delete drops only the catalog row, and git cannot restore anything"
         }
         _ => {
-            "git could not be asked about this file, so whether it can be restored \
+            "git did not give an answer about this file, so whether it can be restored \
              is UNKNOWN — check `git status` before authorising"
         }
     }
