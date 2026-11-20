@@ -10,7 +10,7 @@ time_scope: open-ended
 entry_prefix:
 - F
 - W
-entry_high_water_F: 250
+entry_high_water_F: 251
 entry_high_water_W: 162
 ---
 
@@ -64,6 +64,7 @@ entry_high_water_W: 162
 ## Index
 
 | ID | Date | Severity | Category | Status | Title |
+| F-251 | 2026-11-20 | med | bug-record-gap | mitigated | **The fence bug record names one unfenced scan in the sections filter; the code has two** — and the same-level-heading bug has a fourth write path, `append_new_section`. Both go into the step-3 brief. |
 | F-207 | 2026-11-01 | med | test-design | fixed-verified | **A diagnostic hint passed its tests and did not fire on the one tree it was built for** — a 50,000-entry bound taken from a count of directories met 311,890 entries; found only by reading the live warning. |
 | F-220 | 2026-11-09 | med | tool-behavior | mitigated | **A symbol label and its returned body disagreed after integrating shifted source** — cache flush and fresh pinned-worktree read restored agreement before auditing the description. |
 | F-221 | 2026-11-09 | med | eval-design | fixed-verified | **The routing scorer counted endpoint words without verifying graph edges or the MCP server** — 2 observed false positives before hardening, 0 afterward; current13 raw traces independently verified. |
@@ -18679,6 +18680,18 @@ No new file appeared under any `TMPDIR/docs`. So the runner, a private `TMPDIR`,
 **Open:** Both causes are not isolated. No bug is filed, because it is not shown whether the product or the test is wrong: for (1) a 250 ms budget that load can spend is a possible product defect of `cutover export`; for (2) the product's answer differs by where the directory lives, which may be a real defect or only a test that assumes a location.
 
 **Status:** open.
+
+## F-251 — The fence bug record names one unfenced scan in the sections filter; the code has two
+
+**Valid:** dated 2026-11-20
+
+**Observed:** The bug record `391cc4ffa4abbb8b` (two section parsers disagree on fences) says the `sections=` filter does not skip fenced lines in `boundary_level` (`src/memory/filter.rs:50`). Read before the dispatch of the step-3 fix: `filter_sections` (`src/memory/filter.rs:74`) has a second scan with the same blind spot. Its block-splitting loop decides `is_boundary` from `heading_at(line)` and the boundary level only, so a fenced heading at the boundary level starts a new block even when `boundary_level` is right. The `###`-topic case in the record is one symptom; a `##` topic with a fenced `## x` line is another. This second case was read from the code and was not run.
+
+The same pass found a fourth write path for bug `23e85f530d52b5b7` (a same-level heading inside the written text): `append_new_section` (`src/memory/intent/text.rs:360`) writes the caller's text under a new heading and then reports the section by `section_text`, so it shortens `new_section` in the same way. The record lists `splice_body`, `splice_paragraph` and `edit_in_section` only.
+
+**Cost if missed:** A fix that changes only `boundary_level` leaves the block loop wrong, so the red test for the filter would pass for the one document in the record and fail for its twin. A fix to three paths leaves `add` on a missing section open. Each is one subagent retry.
+
+**Resolution:** Both are in the brief for the step-3 implementer, with a test for each.
 
 ## Template for new entries
 
