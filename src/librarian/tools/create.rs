@@ -431,6 +431,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         extra: &a.extra,
         body_for_checks: &body,
         augment: a.augment.as_ref(),
+        key_is_unique: false,
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Plain).await?;
     if kind == "tracker" && a.augment.is_none() {
@@ -521,6 +522,9 @@ pub(super) struct NewArtifact<'a> {
     pub body_for_checks: &'a str,
     /// Written in the same transaction as the row.
     pub augment: Option<&'a AugmentSpec>,
+    /// The caller has already refused every other holder of the document's key (`check_key`: the
+    /// lifecycle entry and collection creates), so the derived-path result counts no holders.
+    pub key_is_unique: bool,
 }
 
 /// The catalog writes that ride in the row's transaction: the augmentation and the worktree
@@ -578,7 +582,9 @@ fn finalize_in_tx(
 ///
 /// Returns `{"id", "abs_path", "rel_path", "key"}`: `rel_path` is relative to the first managed
 /// root that holds the file (the git root in an ordinary session; see `written_location`) and
-/// `key` is the file's key, `null` when its name and the key space give none.
+/// `key` is the file's key, `null` when its name and the key space give none. On the derived path
+/// (`derived_checkout_for_result`) it is `{"key", "rel_path"}`, with `id` only where the key cannot
+/// address the file (`written_names`, E4c2-R6).
 pub(super) async fn write_new(
     ctx: &ToolContext,
     repo: Option<&str>,
@@ -600,6 +606,7 @@ pub(super) async fn write_new(
     // passed it and became `a/../../escaped.md` one line later.
     let rel_path = crate::librarian::util::normalize_rel_path(&art.rel_path);
     validate_rel_path(&rel_path)?;
+    let key_is_unique = art.key_is_unique;
     let full = base_dir.join(&rel_path);
     if full.exists() {
         return Err(LibrarianRecoverableError::new(match mode {
@@ -759,6 +766,16 @@ pub(super) async fn write_new(
         }
     }
 
+    // The derived path names the file by key, and keeps `id` only where the key cannot address it
+    // (E4c2-R3, R6). Asked after the write: neither answer can refuse it.
+    if let Some(names) = super::derived_checkout_for_result(ctx)
+        .and_then(|project| super::written_names(ctx, project, &full, key_is_unique))
+    {
+        let mut out = serde_json::Map::new();
+        out.insert("id".into(), json!(id));
+        names.put(&mut out);
+        return Ok(Value::Object(out));
+    }
     let mut out = json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)});
     // The names a reader needs once `abs_path` is gone (E4c1-R3, R4, R5): the path below the
     // first managed root that holds the file (`written_location`), and the key the scanner will
@@ -2929,6 +2946,7 @@ mod tests {
             extra,
             body_for_checks: "the body",
             augment: None,
+            key_is_unique: false,
         }
     }
 

@@ -143,6 +143,59 @@ fn list_checkout_paths_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<
     require_top_level(root, git_for)?;
     list_paths(root, git_for)
 }
+/// How many documents of the checkout at `git_root` hold `key` (E4c2-R6 (b)): the paths
+/// [`list_checkout_paths`] gives (tracked or untracked, not ignored) whose `key_of` is `key`,
+/// without the paths the repository's key-space file puts outside the key space (they hold no
+/// key: the derived index skips them). `git_root` must be the top level of its checkout, else an
+/// error; an unreadable key-space file is an error too. Two git processes; reads no document but
+/// the key-space file.
+///
+/// A write result calls it once for the document it wrote, which git now lists among the holders.
+pub(crate) fn key_holders_in_checkout(
+    git_root: &Path,
+    key: &crate::librarian::identity::key::Key,
+) -> anyhow::Result<usize> {
+    #[cfg(test)]
+    count_listing(git_root);
+    key_holders_in_checkout_with(git_root, key, &git)
+}
+
+fn key_holders_in_checkout_with(
+    git_root: &Path,
+    key: &crate::librarian::identity::key::Key,
+    git_for: GitFor,
+) -> anyhow::Result<usize> {
+    use crate::librarian::identity::{key::key_of, key_space};
+    let paths = list_checkout_paths_with(git_root, git_for)?;
+    let space = key_space::load(git_root)?;
+    Ok(paths
+        .iter()
+        .filter(|p| !space.is_outside(p))
+        .filter(|p| key_of(p).is_ok_and(|k| &k == key))
+        .count())
+}
+
+/// How often [`key_holders_in_checkout`] was asked about each root, in this process. Keyed by the
+/// root it was given, not one counter: tests run in parallel in one process, each in its own temp
+/// checkout.
+#[cfg(test)]
+static LISTINGS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+fn count_listing(root: &Path) {
+    *LISTINGS
+        .lock()
+        .unwrap()
+        .entry(root.to_path_buf())
+        .or_default() += 1;
+}
+
+/// How often [`key_holders_in_checkout`] has been asked about `root` (a test reads the difference).
+#[cfg(test)]
+pub(crate) fn key_listings_of(root: &Path) -> usize {
+    LISTINGS.lock().unwrap().get(root).copied().unwrap_or(0)
+}
 
 fn is_markdown(rel_path: &str) -> bool {
     rel_path.to_ascii_lowercase().ends_with(".md")
@@ -388,6 +441,45 @@ mod tests {
 
         let err = list_checkout_paths_with(&dir.path().join("sub"), &hermetic).unwrap_err();
 
+        assert!(err.to_string().contains("is not the top level"), "{err:#}");
+    }
+    /// The holders of a key are the listed paths whose `key_of` is the key, tracked or untracked, and
+    /// not a path the key-space file excludes, an ignored path or a path with another key. The
+    /// control (`docs/x.md` alone outside `contrib`) shows the excluded holder is left out by the key
+    /// space and not missed by the listing. A root below the top level is an error.
+    #[test]
+    fn key_holders_in_checkout_ignores_outside_key_space_paths() {
+        use crate::librarian::identity::key::Key;
+        let dir = checkout();
+        let root = dir.path().canonicalize().unwrap();
+        write(&root, "docs/x.md", "# tracked\n");
+        run_git(&root, &["add", "docs/x.md"]);
+        run_git(&root, &["commit", "-q", "-m", "one"]);
+        write(&root, "notes/x.md", "# untracked\n");
+        write(&root, "contrib/x.md", "# outside the key space\n");
+        write(&root, ".gitignore", "ignored/\n");
+        write(&root, "ignored/x.md", "# ignored\n");
+        write(&root, "docs/y.md", "# another key\n");
+        let x = Key::parse("x").unwrap();
+
+        let holders = |root: &Path| key_holders_in_checkout_with(root, &x, &hermetic).unwrap();
+        assert_eq!(holders(&root), 3, "control: no key-space file yet");
+        write(
+            &root,
+            ".codescout/key-space.toml",
+            "exclude = [\"contrib\"]\n",
+        );
+        assert_eq!(
+            holders(&root),
+            2,
+            "docs/x.md and notes/x.md; contrib/x.md is outside the key space"
+        );
+        assert_eq!(
+            key_holders_in_checkout_with(&root, &Key::parse("y").unwrap(), &hermetic).unwrap(),
+            1
+        );
+
+        let err = key_holders_in_checkout_with(&root.join("docs"), &x, &hermetic).unwrap_err();
         assert!(err.to_string().contains("is not the top level"), "{err:#}");
     }
 

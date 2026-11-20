@@ -1744,6 +1744,13 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     assert_eq!(alpha["key"], "alpha", "{alpha}");
     assert_eq!(alpha["rel_path"], "docs/alpha.md", "{alpha}");
     assert_eq!(beta["key"], "beta", "{beta}");
+    // A uniquely keyed new document is named by its key alone (E4c2-R6).
+    for created in [&alpha, &beta] {
+        assert!(
+            created.get("id").is_none() && created.get("abs_path").is_none(),
+            "{created}"
+        );
+    }
 
     // `update <key>`: the write lands in the file, and the answer is the update result: it names the
     // document the way `create` named it (`id`, else `key`).
@@ -1770,8 +1777,9 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "the get read the derived index"
     );
 
-    // `link <key>` with a key at each end: the answer names the file written (the source's) and
-    // its path, the relation line is in that file, and the derived graph shows the edge.
+    // `link <key>` with a key at each end: the answer names the file written (the source's) by key
+    // and path (E4c2-R6: no `abs_path` on the derived path), the relation line is in that file, and
+    // the derived graph shows the edge.
     let linked = doc_json(
         &tmp,
         &root,
@@ -1786,17 +1794,12 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         ],
     );
     assert_eq!(linked["status"], "ok", "{linked}");
+    assert_eq!(linked["key"], "alpha", "{linked}");
     assert_eq!(linked["rel_path"], "docs/alpha.md", "{linked}");
-    assert!(
-        linked["abs_path"]
-            .as_str()
-            .is_some_and(|p| p.ends_with("docs/alpha.md")),
-        "{linked}"
-    );
     assert_eq!(
         linked.as_object().unwrap().len(),
         3,
-        "status, abs_path and rel_path, nothing else: {linked}"
+        "status, key and rel_path, nothing else: {linked}"
     );
     let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
     assert!(
@@ -1804,8 +1807,9 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "the relation line is written: {file}"
     );
     let graph = doc_json(&tmp, &root, &["graph", "alpha", "--depth", "1"]);
-    // The edge's ends name the two documents the way the graph's own nodes name them (E4c2-R7: the
-    // `id` a node carries, else its `key`), and the nodes are `alpha` and `beta`.
+    // The nodes are `alpha` and `beta`, and the edge's ends name them by the reference the `create`
+    // results gave (E4c2-R7: `id` when present, else `key`): what one tool names, the next one
+    // matches.
     let nodes = graph["nodes"].as_array().unwrap();
     assert_eq!(
         nodes.iter().map(|n| n["key"].clone()).collect::<Vec<_>>(),
@@ -1815,7 +1819,7 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     assert_eq!(
         graph["edges"],
         serde_json::json!([{
-            "src": reference(&nodes[0]), "dst": reference(&nodes[1]), "rel": "implements"
+            "src": reference(&alpha), "dst": reference(&beta), "rel": "implements"
         }]),
         "{graph}"
     );

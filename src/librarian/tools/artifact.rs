@@ -232,7 +232,9 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
 /// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
 /// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
-/// an ordinary session is the git root (omitted when no managed root holds the file).
+/// an ordinary session is the git root (omitted when no managed root holds the file). On the
+/// derived path it is named by `key` and `rel_path` instead, and a ledger `artifact_id` follows
+/// the reference rule (`super::written_names`, E4c2-R6).
 ///
 /// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
 /// lands in that window makes the result name the main row's path, or none: cosmetic, the
@@ -262,7 +264,29 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
     if landed_id != target.id && !obj.contains_key("requested_id") {
         obj.insert("requested_id".to_string(), json!(target.id));
     }
-    if !(obj.contains_key("abs_path") || obj.contains_key("rel_path")) {
+    let names_no_path = !(obj.contains_key("abs_path") || obj.contains_key("rel_path"));
+    // On the derived path the file is named by `key` and `rel_path`, never `abs_path`, and the
+    // ledger `artifact_id` (`append_entry`, `update_entry`) goes where the key addresses the file
+    // (E4c2-R3, R6). The `id` of an `append_entry` answer is the entry token and stays. A
+    // `supersedes` link has already named its destination, the file it wrote, in `superseded`:
+    // those names are taken, so the key's holders are counted once per write.
+    if names_no_path || obj.contains_key("artifact_id") {
+        if let Some(project) = super::derived_checkout_for_result(ctx) {
+            let names = names_of_superseded(obj)
+                .or_else(|| super::written_names(ctx, project, &landed, false));
+            if let Some(names) = names {
+                if names_no_path {
+                    obj.insert("key".to_string(), json!(names.key));
+                    obj.insert("rel_path".to_string(), json!(names.rel_path));
+                }
+                if !names.needs_id {
+                    obj.remove("artifact_id");
+                }
+                return out;
+            }
+        }
+    }
+    if names_no_path {
         obj.insert(
             "abs_path".to_string(),
             json!(crate::util::fs::to_forward_slash(&landed)),
@@ -275,6 +299,25 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
         }
     }
     out
+}
+
+/// The names a `supersedes` link's answer already gives the destination it wrote, in its
+/// `superseded` object (`link::call` applies the reference rule there): its `key`, its `rel_path`,
+/// and whether it kept `id`. `None` for any other answer, or one whose `superseded` names no
+/// `rel_path` (the old path).
+fn names_of_superseded(
+    obj: &serde_json::Map<String, Value>,
+) -> Option<super::derived_read::DocNames> {
+    let superseded = obj.get("superseded")?.as_object()?;
+    let rel_path = superseded.get("rel_path")?.as_str()?.to_owned();
+    Some(super::derived_read::DocNames {
+        key: superseded
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        rel_path,
+        needs_id: superseded.contains_key("id"),
+    })
 }
 
 pub struct Artifact;

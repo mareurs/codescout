@@ -593,6 +593,65 @@ pub(crate) fn key_below(root: &std::path::Path, rel_path: &str) -> Option<String
     }
     key_of(rel_path).ok().map(|k| k.as_str().to_owned())
 }
+/// The project whose derived path a write result follows (E4c2-R6): [`derived_checkout`], asked
+/// after the write has landed. An error (git cannot open the repository, or read its `HEAD` or
+/// committed `.gitignore`) is logged and read as the old path: a landed write is never refused for
+/// its answer, and the old names (`id`, `abs_path`) stay true when the rule cannot be applied.
+pub(crate) fn derived_checkout_for_result(
+    ctx: &ToolContext,
+) -> Option<&crate::librarian::current_project::CurrentProject> {
+    match derived_checkout(ctx) {
+        Ok(project) => project,
+        Err(e) => {
+            tracing::warn!("a write result names its document the old way: {e:#}");
+            None
+        }
+    }
+}
+
+/// The names a write result shows on the derived path of `project` for the document it wrote at
+/// `full` (E4c2-R3, R6): its `rel_path` below the first managed root that holds it
+/// ([`written_location`]), the key the scanner gives it ([`key_below`]), and whether the result
+/// keeps `id`. It does when the key is null (a); when the file lies outside the session's git root,
+/// so it belongs to another repository (c); and otherwise by one count of the key's holders over
+/// `project.git_root` ([`key_holders_in_checkout`], never the project folder, which git refuses to
+/// list from): another holder (b), a count that fails, or a count of none (the file is not listed,
+/// so no read finds it by its key) (d).
+///
+/// `key_is_unique`: the caller has already refused every other holder of the key (the lifecycle
+/// entry and collection creates, `check_key`), so nothing is counted. `None` when no managed root
+/// holds `full`; the result then keeps its old names.
+///
+/// [`key_holders_in_checkout`]: crate::librarian::lifecycle::scan::key_holders_in_checkout
+pub(crate) fn written_names(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    full: &std::path::Path,
+    key_is_unique: bool,
+) -> Option<derived_read::DocNames> {
+    use crate::librarian::identity::key::Key;
+    use crate::librarian::lifecycle::scan::key_holders_in_checkout;
+    let (root, rel_path) = written_location(ctx, full)?;
+    let key = key_below(&root, &rel_path);
+    let names =
+        derived_read::DocNames::new(rel_path, key).foreign(!full.starts_with(&project.git_root));
+    if names.needs_id || key_is_unique {
+        return Some(names);
+    }
+    let Some(key) = names.key.as_deref().and_then(|k| Key::parse(k).ok()) else {
+        return Some(names.unsure());
+    };
+    Some(match key_holders_in_checkout(&project.git_root, &key) {
+        Ok(0) => names.unsure(),
+        Ok(holders) => names.shared(holders),
+        Err(e) => {
+            tracing::warn!(
+                "a write result keeps `id`: the holders of the key `{key}` cannot be counted: {e:#}"
+            );
+            names.unsure()
+        }
+    })
+}
 
 /// The actions a tool's callable schema accepts: its `action` enum (the full callable list,
 /// not the shorter list the MCP surface advertises).
@@ -857,6 +916,10 @@ mod create_lifecycle_tests;
 mod create_rel_path_tests;
 #[cfg(test)]
 mod readme_extra_key_tests;
+/// On the derived path the write results name a document by key, keeping `id` only where the key
+/// cannot address it (E4c-2 Task 5).
+#[cfg(test)]
+mod write_result_derived_tests;
 
 /// `update` on a lifecycle entry (see `lifecycle_update`).
 #[cfg(test)]

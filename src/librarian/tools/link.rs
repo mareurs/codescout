@@ -315,18 +315,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 created_at: now,
             },
         );
+        // The names below may run git; the catalog lock is not held across it.
+        drop(cat);
 
         // Deliberately not the bare `json!("ok")` of a no-echo write. The status moved on
         // a SECOND artifact that the caller never named, as a side effect of a different
         // verb — "genuinely new info" by the write-response rule, and the absence of it is
         // why this divergence went unnoticed for the length of a session.
+        let mut superseded = serde_json::Map::new();
+        superseded.insert("id".into(), json!(a.dst_id));
+        superseded.insert("status".into(), json!("superseded"));
+        superseded.insert("previous_status".into(), json!(previous_status));
+        // On the derived path the destination is named by key, with `id` only where the key
+        // cannot address it (E4c2-R6).
+        if let Some(names) = super::derived_checkout_for_result(ctx)
+            .and_then(|project| super::written_names(ctx, project, &dst.abs_path, false))
+        {
+            names.put(&mut superseded);
+        }
         return Ok(json!({
             "ok": true,
-            "superseded": {
-                "id": a.dst_id,
-                "status": "superseded",
-                "previous_status": previous_status,
-            },
+            "superseded": superseded,
             "text_twin": text_twin,
         }));
     }

@@ -1014,10 +1014,28 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         None
     };
 
+    // Before naming the document: the names below may run git, and the catalog lock is not held
+    // across it.
+    drop(cat);
     let mut out = json!({"id": a.id, "updated": true});
-    // A worktree session's write to a main-checkout id lands in the worktree's own copy under
-    // the shadow row's id: say which id was passed and which file changed.
-    if requested_id != a.id {
+    // On the derived path the document is named by its key, with `id` only where the key cannot
+    // address it, and no path, so the guide router keeps `update` on `librarian` (E4c2-R6). A
+    // worktree session's write to a main-checkout id lands in the worktree's own copy under the
+    // shadow row's id: the hex `requested_id` says which id was passed.
+    if let Some(names) = super::derived_checkout_for_result(ctx)
+        .and_then(|project| super::written_names(ctx, project, &full, false))
+    {
+        out["key"] = json!(names.key);
+        if !names.needs_id {
+            if let Some(obj) = out.as_object_mut() {
+                obj.remove("id");
+            }
+        }
+        if requested_id != a.id {
+            out["requested_id"] = json!(requested_id);
+        }
+    } else if requested_id != a.id {
+        // The old path: say which id was passed and which file changed.
         out["requested_id"] = json!(requested_id);
         out["abs_path"] = json!(full.to_string_lossy());
     }
