@@ -332,6 +332,38 @@ mod tests {
         assert_eq!(lsp["available"], true);
         assert!(lsp.get("scope").is_none(), "lsp response: {lsp}");
     }
+    /// The header total the dashboard prints beside `scope` ("MCP calls only") is `total_calls`.
+    /// A `codescout call` row in it would make the label false for the figure beside it, so the
+    /// door's rows come back in `door_calls` and `door`, and the JS prints them on a line of their
+    /// own.
+    #[tokio::test]
+    async fn usage_total_counts_mcp_calls_only_and_the_door_comes_apart() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        for tool in ["symbols", "symbols", "call:doc"] {
+            conn.execute(
+                "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+                 VALUES (?1, datetime('now'), 10, 'success', 0)",
+                [tool],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let usage = get_json(dir.path(), "/api/usage").await;
+        assert_eq!(usage["available"], true);
+        assert_eq!(usage["total_calls"], 2, "usage response: {usage}");
+        let tools: Vec<&str> = usage["by_tool"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["tool"].as_str().unwrap())
+            .collect();
+        assert_eq!(tools, vec!["symbols"]);
+        assert_eq!(usage["door_calls"], 1);
+        assert_eq!(usage["door"][0]["tool"], "call:doc");
+        assert_eq!(usage["door"][0]["calls"], 1);
+    }
 
     #[tokio::test]
     async fn unavailable_usage_response_carries_no_scope() {

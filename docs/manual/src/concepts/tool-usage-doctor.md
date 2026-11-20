@@ -45,6 +45,19 @@ curl -s -X POST http://127.0.0.1:PORT/mcp \
       "p99_ms": 210
     }
   ],
+  "door_calls": 12,
+  "door": [
+    {
+      "name": "call:doc",
+      "calls": 12,
+      "errors": 0,
+      "overflows": 0,
+      "error_rate_pct": 0.0,
+      "overflow_rate_pct": 0.0,
+      "p50_ms": 9,
+      "p99_ms": 31
+    }
+  ],
   "prune_candidates": ["symbol_at", "git_blame"],
   "unused_tools": ["register_library"]
 }
@@ -57,8 +70,10 @@ curl -s -X POST http://127.0.0.1:PORT/mcp \
 | `window` | Time window analysed (default `30d`). |
 | `scope` | What the counts cover: the recorder sees codescout MCP calls only, so a native harness tool (`Read`, `Grep`, `Glob`, `Bash`, `Agent`, `WebFetch`) has no row in `tools` because it is *not recorded*, not because it is *unused*. |
 | `low_call_threshold` | Tools called fewer than this many times are flagged as `prune_candidates`. |
-| `total_calls` | Sum of calls across all tools in the window. |
-| `tools` | Per-tool stats from `usage.db`, ordered by call count descending. |
+| `total_calls` | Sum of calls across the MCP tools in the window. A `codescout call` door call is not in it. |
+| `tools` | Per-tool stats from `usage.db`, ordered by call count descending. MCP tools only. |
+| `door_calls` | Calls made through `codescout call <tool>` in the window, counted apart from `total_calls`. |
+| `door` | One entry per door row (`call:<tool>`), with the same fields as `tools`. |
 | `prune_candidates` | Known tools with 1 ≤ calls < `low_call_threshold`. |
 | `unused_tools` | Currently-registered tools that were **never** called in the window. |
 
