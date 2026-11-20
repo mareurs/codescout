@@ -1557,6 +1557,9 @@ mod tests {
         for k in &t.git().unset {
             sh.env_remove(k);
         }
+        // The assertion below reads git's English text; `LC_ALL=C` makes git ignore `LANGUAGE`,
+        // which would otherwise select an installed catalog.
+        sh.env("LC_ALL", "C");
         let out = sh.output().unwrap();
         // Positive control: the shell ran the pasted commands. Measured: the shell exits 1 and prints
         // git commit's "no changes added to commit" on stdout, because `commit` ran with the literal
@@ -1564,6 +1567,9 @@ mod tests {
         // nothing would leave the checks below true.
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
+        // `restore` is `;`-joined to `commit`, so the exit status says nothing of it: an empty stderr
+        // (measured) shows it did not fail.
+        assert!(out.stderr.is_empty(), "{out:?}");
         assert!(stdout.contains("no changes added to commit"), "{stdout}");
         // The glob did not reach `i.txt`: it keeps our edit, is not committed, and `x.txt` stays staged.
         assert_eq!(
