@@ -172,7 +172,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             e,
             "state_at",
             "doc(action=\"state_at\") requires 'id'",
-            "e.g. doc(action=\"state_at\", id=\"<16-hex>\", commit=\"<sha>\"). Supply exactly one of commit or timestamp (ms epoch) as the cutoff. Get an id from doc(action=\"find\", ...).",
+            "e.g. doc(action=\"state_at\", id=\"<key>\", commit=\"<sha>\"). Supply exactly one of commit or timestamp (ms epoch) as the cutoff. Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.",
         )
     })?;
 
@@ -180,7 +180,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         (Some(_), Some(_)) | (None, None) => {
             return Err(crate::tools::RecoverableError::with_hint(
                 "supply exactly one of `commit` or `timestamp`",
-                "e.g. doc(action=\"state_at\", id=\"<16-hex>\", commit=\"<sha>\") or doc(action=\"state_at\", id=\"<16-hex>\", timestamp=<ms epoch>). Pass one cutoff, not both and not neither.",
+                "e.g. doc(action=\"state_at\", id=\"<key>\", commit=\"<sha>\") or doc(action=\"state_at\", id=\"<key>\", timestamp=<ms epoch>). Pass one cutoff, not both and not neither.",
             )
             .into());
         }

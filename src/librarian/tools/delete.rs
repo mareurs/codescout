@@ -21,7 +21,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "delete",
             "doc(action=\"delete\") requires 'id'",
-            "e.g. doc(action=\"delete\", id=\"<16-hex>\") previews; add force=true to apply. Get an id from doc(action=\"find\", ...).",
+            "e.g. doc(action=\"delete\", id=\"<key>\") previews; add force=true to apply. Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.",
         )
     })
 }

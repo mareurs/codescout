@@ -23,7 +23,7 @@ struct Args {
 }
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id'", "e.g. doc(action=\"graph\", id=\"<16-hex>\", depth=2). Get an id from doc(action=\"find\", ...).")
+        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id'", "e.g. doc(action=\"graph\", id=\"<key>\", depth=2). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.")
     })?;
     // Before any derived work: the range is the same whichever catalog answers.
     if a.depth < 1 || a.depth > 3 {

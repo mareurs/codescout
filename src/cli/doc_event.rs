@@ -95,7 +95,7 @@ pub struct CreateArgs {
     /// Intent event id this verdict resolves.
     #[arg(long = "resolves-intent-event-id")]
     pub resolves_intent_event_id: Option<String>,
-    /// Comma-separated artifact ids also mutated by this event.
+    /// Comma-separated documents also mutated by this event, each a key, `[[key]]` or 16-hex id.
     #[arg(long = "also-mutates")]
     pub also_mutates: Option<String>,
     /// External signal source URI (must be paired with --source-kind).

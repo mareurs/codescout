@@ -525,7 +525,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "update",
             "doc(action=\"update\") requires 'id'",
-            "e.g. doc(action=\"update\", id=\"<16-hex>\", patch={\"status\": \"fixed\"}). Get an id from doc(action=\"find\", ...).",
+            "e.g. doc(action=\"update\", id=\"<key>\", patch={\"status\": \"fixed\"}). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.",
         )
     })
 }

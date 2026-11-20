@@ -31,7 +31,7 @@ fn flatten_event_args(args: &Value) -> Result<Value> {
         args,
         "event_create",
         "doc(action=\"event_create\") requires 'id'",
-        "e.g. doc(action=\"event_create\", id=\"<16-hex>\", event={kind: \"note\", payload: {text: \"…\"}})",
+        "e.g. doc(action=\"event_create\", id=\"<key>\", event={kind: \"note\", payload: {text: \"…\"}})",
     )?;
     let mut flat = match args.get("event") {
         Some(Value::Object(m)) => m.clone(),
@@ -56,7 +56,7 @@ fn flatten_augment_args(args: &Value) -> Result<Value> {
         args,
         "augment",
         "doc(action=\"augment\") requires 'id'",
-        "e.g. doc(action=\"augment\", id=\"<16-hex>\", augment={prompt: \"…\"})",
+        "e.g. doc(action=\"augment\", id=\"<key>\", augment={prompt: \"…\"})",
     )?;
     let mut flat = match args.get("augment") {
         Some(Value::Object(m)) => m.clone(),
@@ -595,7 +595,7 @@ impl Tool for Artifact {
                         "head_commit": { "type": "string", "description": "HEAD commit at write time — pass it explicitly when the task produces no commit of its own" },
                         "parent_event_id": { "type": "string", "description": "parent event id for threading" },
                         "resolves_intent_event_id": { "type": "string", "description": "intent event id this verdict resolves" },
-                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional document ids mutated by this event" },
+                        "also_mutates": { "type": "array", "items": { "type": "string" }, "description": "additional documents mutated by this event, each a key or 16-hex id" },
                         "source": {
                             "type": "object",
                             "description": "external signal source",
@@ -1259,6 +1259,15 @@ pub(crate) mod tests {
                 "`{name}` description must name a key: {d}"
             );
         }
+        // E4c2-R8: `event.also_mutates` takes a key too.
+        let also_mutates = schema["properties"]["event"]["properties"]["also_mutates"]
+            ["description"]
+            .as_str()
+            .expect("`event.also_mutates` must have a description");
+        assert!(
+            also_mutates.contains("key"),
+            "`event.also_mutates` description must name a key: {also_mutates}"
+        );
     }
 
     /// Probe site for `doc`, forward direction. The rationale that used to live here — why two calls are compared rather

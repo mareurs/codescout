@@ -24,7 +24,7 @@ No class in the roster fits: the nearest, an addressing scheme with no escape ha
 
 ## Reproduction
 
-Not run. From the whole-branch review of Plan E3 (read, not executed): the `event_edges` table declares `dst_artifact_id TEXT REFERENCES artifact(id)` (`src/librarian/catalog/schema.sql:118`, read by the controller), and the handler writes `also_mutates` and `target_artifact_id` values into it without resolving them (`src/librarian/tools/event_create.rs` about lines 505-592, per the review; not re-read by the controller). `foreign_keys` is on.
+Reproduced by the RED run of `a_refused_nested_key_names_its_field_and_leaves_no_audit_stamp` (`src/librarian/tools/doc_ref.rs`) on `52246e4a3`, before the fix: `doc(action="event_create", id="src", event={kind: "note", payload: {text: "x"}, also_mutates: ["dst", "nothing-has-this-key"]})` failed with `FOREIGN KEY constraint failed: Error code 787: constraint failed`, not a recoverable error. `a_key_in_also_mutates_resolves_to_the_document` and `a_key_in_a_superseded_by_target_resolves` showed the key passed through `resolve_doc_refs` unresolved.
 
 ## Environment
 
@@ -32,7 +32,7 @@ Branch `feat/e3-key-addressing-20261117` at `28503a5a5`; any session.
 
 ## Root cause
 
-Unknown — under investigation. Hypothesis: `resolve_doc_refs` (`src/librarian/tools/doc_ref.rs`) resolves only the top-level arguments that `key_fields(action)` lists, so ids nested in the `event` object are outside it.
+Confirmed: `resolve_doc_refs` (`src/librarian/tools/doc_ref.rs`) resolved only the top-level arguments that `key_fields(action)` lists, so the ids nested in the `event` object reached `event_create` as given, and a key there was written into `event_edges.dst_artifact_id` (or `artifact_link.dst_id`), which reference `artifact(id)`.
 
 ## Evidence
 
@@ -45,19 +45,27 @@ None.
 
 ## Fix
 
-Open. Two options: resolve those nested fields in `resolve_doc_refs` with the same rules as `id`, or refuse a non-hex value there with a recoverable error that names the field. The first is consistent with the schema text; the second is smaller.
+Plan E4c-2 Task 6 (E4c2-R8). `resolve_doc_refs` has one action-specific branch beside `key_fields`: for `event_create`, `resolve_event_refs` resolves each string of `event.also_mutates[]` and, when `event.kind` is `superseded_by`, `event.payload.target_artifact_id`, with the same rules as `id` (a 16-hex id passes, a key or `[[key]]` resolves in the session's repository, everything else is refused with the correction). A refusal is led by the nested field (`event.also_mutates[1]`, `event.payload.target_artifact_id`), comes before the audit stamp, and leaves `args` unchanged. An `event` that is not an object, an `also_mutates` that is not an array, and an item or target that is not a non-empty string are left for the verb's own error. The `also_mutates` schema text and the CLI `--also-mutates` help say that each item takes a key.
 
 ## Tests added
 
-N/A — not fixed.
+In `src/librarian/tools/doc_ref.rs`:
+
+- `a_key_in_also_mutates_resolves_to_the_document`: the resolver output, and a `mutates` edge to the right document through `doc`.
+- `a_key_in_a_superseded_by_target_resolves`: the resolver output, the `supersedes` link through `doc`, and a `target_artifact_id` of another kind left as given.
+- `a_refused_nested_key_names_its_field_and_leaves_no_audit_stamp`: four refusals led by the nested field; file, rows, audit rows, audit verb and events unchanged; `args` unchanged.
+- `a_malformed_event_is_left_for_the_verbs_own_error`: malformed shapes left as they came, a well-formed sibling resolved, the verb's own refusals through `doc`.
+- `the_no_project_refusal_names_the_cli_remedy_and_keeps_16_hex`: also for a nested field.
+
+Mutations (each turned the named tests red, then reverted): dropping the `also_mutates` branch; resolving `target_artifact_id` for every event kind; reading `event` for every action.
 
 ## Workarounds
 
-Pass the 16-hex id of the document in those two fields; `doc(find, rel_path=...)` returns it.
+None needed after the fix. A 16-hex id stays valid in both fields.
 
 ## Resume
 
-Reproduce with a tool call first, then choose the fix. The `artifact_id` side doors (the `state_at` alias and the `event_list` `or_insert`) are related and unadvertised; check them in the same pass.
+Fixed in Plan E4c-2 Task 6. Not checked in that pass: the `artifact_id` side doors (the `state_at` alias and the `event_list` `or_insert`), which `resolve_doc_refs` does not read.
 
 ## References
 

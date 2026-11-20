@@ -140,7 +140,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "move",
             "doc(action=\"move\") requires 'id' and 'new_rel_path'",
-            "e.g. doc(action=\"move\", id=\"<16-hex>\", new_rel_path=\"docs/archive/foo.md\"). new_rel_path is relative to the repo root; get an id from doc(action=\"find\", ...).",
+            "e.g. doc(action=\"move\", id=\"<key>\", new_rel_path=\"docs/archive/foo.md\"). new_rel_path is relative to the repo root; get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.",
         )
     })
 }

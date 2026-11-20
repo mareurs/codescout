@@ -21,7 +21,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "rekey_prefix",
             "doc(action=\"rekey_prefix\") requires 'id', 'from' and 'to'",
-            "e.g. doc(action=\"rekey_prefix\", id=\"<16-hex>\", from=\"T\", to=\"SRI\"). \
+            "e.g. doc(action=\"rekey_prefix\", id=\"<key>\", from=\"T\", to=\"SRI\"). \
              Dry run by default — read the report, then pass force=true to apply.",
         )
     })

@@ -1422,7 +1422,7 @@ mod required_param_routing_tests {
             mode: Option<Mode>,
         }
         const REQUIRED: &str = "doc(action=\"probe\") requires 'id'";
-        const HINT: &str = "e.g. doc(action=\"probe\", id=\"<16-hex>\").";
+        const HINT: &str = "e.g. doc(action=\"probe\", id=\"<key>\").";
         let refuse = |args: serde_json::Value, required: &str| -> RecoverableError {
             let e = serde_json::from_value::<Probe>(args).unwrap_err();
             deser_error(e, "probe", required, HINT)
@@ -1483,6 +1483,147 @@ mod required_param_routing_tests {
         assert!(r
             .to_string()
             .starts_with("doc(action=\"probe\"): invalid type"));
+    }
+    /// E4c2-R9: every corrected call a refusal shows for an action that takes a document shows a
+    /// key, `id="<key>"` (`src_id`/`dst_id` for `link`), never `<16-hex>`, and says that `find`
+    /// gives the key where it sends the caller there; `graft` takes 16-hex ids only and keeps its
+    /// example (I8). One row per hint text: the deserialisation hints, the second `state_at` hint,
+    /// and the two flatteners of `artifact.rs`.
+    #[tokio::test]
+    async fn deser_hints_show_a_key_example_except_graft() {
+        use crate::librarian::tools::artifact::Artifact;
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        const ID: &str = "0000000000000000";
+        let hint_of = |name: &str, e: anyhow::Error| -> String {
+            if let Some(r) = e.downcast_ref::<RecoverableError>() {
+                return r.hint().unwrap_or_default().to_string();
+            }
+            match e.downcast_ref::<LibrarianRecoverableError>() {
+                Some(r) => r.hint.clone().unwrap_or_default(),
+                None => panic!("{name}: not a recoverable refusal: {e:#}"),
+            }
+        };
+
+        // (the action, the field its example fills, the refusal)
+        let cases: Vec<(&str, &[&str], anyhow::Error)> = vec![
+            ("get", &["id"], get::call(&c, json!({})).await.unwrap_err()),
+            (
+                "graph",
+                &["id"],
+                graph::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "state_at",
+                &["id"],
+                state_at::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "state_at",
+                &["id"],
+                state_at::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "event_list",
+                &["id"],
+                timeline::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "append_entry",
+                &["id"],
+                append_entry::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "augment",
+                &["id"],
+                augment::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "delete",
+                &["id"],
+                delete::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "event_create",
+                &["id"],
+                event_create::call(&c, json!({"artifact_id": ID}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "link",
+                &["src_id", "dst_id"],
+                link::call(&c, json!({"src_id": ID})).await.unwrap_err(),
+            ),
+            ("move", &["id"], mv::call(&c, json!({})).await.unwrap_err()),
+            (
+                "gather",
+                &["id"],
+                refresh::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "rekey_prefix",
+                &["id"],
+                rekey_prefix::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "update",
+                &["id"],
+                update::call(&c, json!({})).await.unwrap_err(),
+            ),
+            (
+                "update_entry",
+                &["id"],
+                update_entry::call(&c, json!({"id": ID})).await.unwrap_err(),
+            ),
+            (
+                "event_create",
+                &["id"],
+                Artifact
+                    .call(&c, json!({"action": "event_create"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "augment",
+                &["id"],
+                Artifact
+                    .call(&c, json!({"action": "augment"}))
+                    .await
+                    .unwrap_err(),
+            ),
+        ];
+        assert_eq!(cases.len(), 17, "anti-vacuity: every row was built");
+
+        for (action, fields, e) in cases {
+            let hint = hint_of(action, e);
+            assert!(
+                hint.contains(&format!("doc(action=\"{action}\"")),
+                "{action}: the example is this action's: {hint}"
+            );
+            for field in fields {
+                assert!(
+                    hint.contains(&format!("{field}=\"<key>\"")),
+                    "{action}: the example fills {field} with a key: {hint}"
+                );
+            }
+            assert!(!hint.contains("<16-hex>"), "{action}: {hint}");
+            assert!(
+                !hint.to_lowercase().contains("get an id"),
+                "{action}: {hint}"
+            );
+            if hint.contains("doc(action=\"find\"") {
+                assert!(
+                    hint.contains("key from doc(action=\"find\""),
+                    "{action}: find is named as the source of the key: {hint}"
+                );
+            }
+        }
+
+        let graft = hint_of("graft", graft::call(&c, json!({})).await.unwrap_err());
+        assert!(
+            graft.contains("from_id=\"<16-hex>\"") && graft.contains("into_id=\"<16-hex>\""),
+            "graft takes 16-hex ids only: {graft}"
+        );
     }
 
     /// The case that gave `deser_error` its `duplicate field` branch, through a real action:

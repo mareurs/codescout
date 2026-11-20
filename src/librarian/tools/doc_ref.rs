@@ -1,7 +1,9 @@
 //! A document key where `doc` takes a document id.
 //!
-//! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
-//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`).
+//! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), and `event_create`'s
+//! `event.also_mutates[]` and `superseded_by` `event.payload.target_artifact_id`
+//! ([`resolve_event_refs`]) take a 16-hex id, a bare key (`conventions`) or a key in the citation
+//! grammar (`[[conventions]]`).
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
 //! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
 //! repository of the session's current project, from the old catalog's rows
@@ -56,8 +58,9 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
     }
 }
 
-/// Replace each key in the fields `args["action"]` reads ([`key_fields`]) by the id of the
-/// document it names; with no `action` string no field is read.
+/// Replace each key in the fields `args["action"]` reads ([`key_fields`]), and for `event_create`
+/// in the document fields nested in `event` ([`resolve_event_refs`]), by the id of the document it
+/// names; with no `action` string no field is read.
 ///
 /// A field is read only when it is a non-empty string; a missing field, a value of another type
 /// and `""` are left for the verb's own error. Outer ASCII whitespace is trimmed, and a 16-hex id
@@ -106,10 +109,83 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         }
         resolved.push((field, resolve_one(ctx, field, text)?));
     }
+    // E4c2-R8: the document fields nested in `event_create`'s `event`.
+    let event_refs = if action == "event_create" {
+        resolve_event_refs(ctx, fields.get("event"))?
+    } else {
+        EventRefs::default()
+    };
     for (field, id) in resolved {
         fields.insert(field.to_string(), Value::String(id));
     }
+    event_refs.apply(fields.get_mut("event"));
     Ok(())
+}
+
+/// The ids the document fields nested in `event_create`'s `event` name, each once it resolved
+/// ([`resolve_event_refs`]); [`EventRefs::apply`] writes them in place.
+#[derive(Debug, Default)]
+struct EventRefs {
+    /// `event.also_mutates[i]`, by index.
+    also_mutates: Vec<(usize, String)>,
+    /// `event.payload.target_artifact_id` of a `superseded_by` event.
+    target: Option<String>,
+}
+
+/// Resolve, with [`resolve_one`], each string of `event.also_mutates` and, for an event whose
+/// `kind` is `"superseded_by"`, `event.payload.target_artifact_id` (E4c2-R8). A refusal is led by
+/// the nested field (`event.also_mutates[1]`). An `event` that is not an object, an
+/// `also_mutates` that is not an array, a payload that is not an object, and an item or a target
+/// that is not a non-empty string are left for the verb's own error. A `target_artifact_id` in
+/// the payload of any other kind names no document and is left as given.
+fn resolve_event_refs(ctx: &ToolContext, event: Option<&Value>) -> Result<EventRefs> {
+    let mut refs = EventRefs::default();
+    let Some(event) = event.and_then(Value::as_object) else {
+        return Ok(refs);
+    };
+    if let Some(items) = event.get("also_mutates").and_then(Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            let Some(text) = item.as_str().filter(|text| !text.is_empty()) else {
+                continue;
+            };
+            let field = format!("event.also_mutates[{index}]");
+            refs.also_mutates
+                .push((index, resolve_one(ctx, &field, text)?));
+        }
+    }
+    if event.get("kind").and_then(Value::as_str) == Some("superseded_by") {
+        let target = event
+            .get("payload")
+            .and_then(|payload| payload.get("target_artifact_id"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty());
+        if let Some(text) = target {
+            refs.target = Some(resolve_one(ctx, "event.payload.target_artifact_id", text)?);
+        }
+    }
+    Ok(refs)
+}
+
+impl EventRefs {
+    /// Write each resolved id over the text it came from in `event`, which is the `event` that
+    /// [`resolve_event_refs`] read.
+    fn apply(self, event: Option<&mut Value>) {
+        let Some(event) = event.and_then(Value::as_object_mut) else {
+            return;
+        };
+        if let Some(items) = event.get_mut("also_mutates").and_then(Value::as_array_mut) {
+            for (index, id) in self.also_mutates {
+                if let Some(item) = items.get_mut(index) {
+                    *item = Value::String(id);
+                }
+            }
+        }
+        if let Some(id) = self.target {
+            if let Some(payload) = event.get_mut("payload").and_then(Value::as_object_mut) {
+                payload.insert("target_artifact_id".to_string(), Value::String(id));
+            }
+        }
+    }
 }
 
 /// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
@@ -123,7 +199,8 @@ fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
         let trimmed = trimmed(text);
         return Err(refused(format!(
             "`{field}` is {trimmed:?}, a document key, but there is no active project, so there \
-             is no repository to resolve it in. Pass the 16-hex id, or activate the project."
+             is no repository to resolve it in. Pass the 16-hex id, or activate the project; \
+             from the CLI, run inside the project, or pass --project <root>."
         )));
     };
     // The lock is taken for the resolver alone: the block ends before anything else runs.
@@ -205,8 +282,8 @@ pub(crate) fn classify(field: &str, text: &str) -> Result<Input> {
             };
             Err(refused(format!(
                 "`{field}` is {trimmed:?}, which is neither a document key nor a 16-hex id. Paths \
-                 are not accepted: doc(action=\"find\", rel_path=\"...\") returns the id of the \
-                 document at a path.{did_you_mean}"
+                 are not accepted: doc(action=\"find\", rel_path=\"...\") returns the key of the \
+                 document at a path, and its id where a key cannot name it.{did_you_mean}"
             )))
         }
     }
@@ -624,7 +701,8 @@ mod tests {
             );
             assert!(
                 msg.contains("Paths are not accepted")
-                    && msg.contains("doc(action=\"find\", rel_path="),
+                    && msg.contains("doc(action=\"find\", rel_path=")
+                    && msg.contains("returns the key of the document at a path"),
                 "{text}: {msg}"
             );
         }
@@ -673,6 +751,37 @@ mod tests {
             resolved(&ctx, json!({"action": "get", "id": HEX})).unwrap()["id"],
             HEX
         );
+    }
+    /// E4c2-R9: a key with no active project names both remedies, the MCP one (activate the
+    /// project) and the CLI one (run inside the project, or `--project`), and keeps the 16-hex id
+    /// as the form that needs no project; a nested field is refused under its own name.
+    #[test]
+    fn the_no_project_refusal_names_the_cli_remedy_and_keeps_16_hex() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], false);
+
+        for (args, field) in [
+            (json!({"action": "get", "id": "conventions"}), "`id`"),
+            (
+                json!({"action": "event_create", "id": HEX,
+                       "event": {"kind": "note", "payload": {"text": "x"},
+                                 "also_mutates": ["conventions"]}}),
+                "`event.also_mutates[0]`",
+            ),
+        ] {
+            let msg = refusal(&ctx, args);
+            assert!(msg.starts_with(field), "{msg}");
+            for needle in [
+                "no active project",
+                "16-hex id",
+                "activate the project",
+                "run inside the project",
+                "--project",
+            ] {
+                assert!(msg.contains(needle), "{needle}: {msg}");
+            }
+        }
     }
 
     #[test]
@@ -1158,6 +1267,251 @@ mod tests {
         }
     }
 
+    /// The `dst_artifact_id` of every `mutates` edge, in order.
+    fn mutates_edges(ctx: &ToolContext) -> Vec<String> {
+        let cat = ctx.catalog.lock();
+        let mut stmt = cat
+            .conn
+            .prepare(
+                "SELECT dst_artifact_id FROM event_edges WHERE rel = 'mutates' \
+                 ORDER BY dst_artifact_id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        rows
+    }
+
+    /// The number of event rows.
+    fn event_count(ctx: &ToolContext) -> i64 {
+        ctx.catalog
+            .lock()
+            .conn
+            .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// E4c2-R8 (bug 75cf05ec401150d3): each string of `event.also_mutates` of `event_create` is
+    /// resolved like `id`, in place; a 16-hex id is kept and nothing else in `event` moves.
+    #[tokio::test]
+    async fn a_key_in_also_mutates_resolves_to_the_document() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(
+            &root,
+            &[
+                ("id-conv", "docs/conventions.md"),
+                ("id-other", "docs/other.md"),
+            ],
+            true,
+        );
+        let out = resolved(
+            &ctx,
+            json!({"action": "event_create", "id": "conventions",
+                   "event": {"kind": "note", "payload": {"text": "other"}, "author": "other",
+                             "also_mutates": ["other", " [[conventions]] ", HEX]}}),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            json!({"action": "event_create", "id": "id-conv",
+                   "event": {"kind": "note", "payload": {"text": "other"}, "author": "other",
+                             "also_mutates": ["id-other", "id-conv", HEX]}})
+        );
+
+        // Through `doc`: the event records a `mutates` edge to the document the key names.
+        let (_tmp, _root, ctx, _src, dst) = two_docs().await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": "src",
+                       "event": {"kind": "note", "payload": {"text": "x"},
+                                 "also_mutates": ["[[dst]]"]}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("a key in also_mutates: {e:#}"));
+        assert_eq!(mutates_edges(&ctx), vec![dst]);
+    }
+
+    /// E4c2-R8: the `target_artifact_id` of a `superseded_by` payload is resolved like `id`; in the
+    /// payload of any other kind it names no document and is left as given.
+    #[tokio::test]
+    async fn a_key_in_a_superseded_by_target_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-other", "docs/other.md")], true);
+        let out = resolved(
+            &ctx,
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "superseded_by",
+                             "payload": {"target_artifact_id": "[[other]]", "why": "other"}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            out["event"],
+            json!({"kind": "superseded_by",
+                   "payload": {"target_artifact_id": "id-other", "why": "other"}})
+        );
+        for kind in ["note", "field_patch", "reviewed"] {
+            let args = json!({"action": "event_create", "id": HEX,
+                              "event": {"kind": kind,
+                                        "payload": {"target_artifact_id": "nothing-has-this-key",
+                                                    "text": "x"}}});
+            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args, "{kind}");
+        }
+
+        // Through `doc`: the event writes the `supersedes` link to the document the key names.
+        let (_tmp, root, ctx, _src, _dst) = two_docs().await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": "src",
+                       "event": {"kind": "superseded_by",
+                                 "payload": {"target_artifact_id": "dst"}}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("a key in target_artifact_id: {e:#}"));
+        assert!(
+            link_rows(&ctx, &root).contains(&(
+                "src.md".to_string(),
+                "dst.md".to_string(),
+                "supersedes".to_string()
+            )),
+            "{:?}",
+            link_rows(&ctx, &root)
+        );
+    }
+
+    /// A refused nested value is refused under its own field name, before the audit stamp: the
+    /// file, the rows, the audit rows, the audit verb and the events are as they were, and the
+    /// resolver leaves `args` as it came, even the top-level `id` that did resolve.
+    #[tokio::test]
+    async fn a_refused_nested_key_names_its_field_and_leaves_no_audit_stamp() {
+        let (_tmp, root, ctx, _src, _dst) = two_docs().await;
+        ctx.catalog.lock().set_audit_verb("sentinel").unwrap();
+        let before = (trace(&ctx, &root.join("src.md")), event_count(&ctx));
+        assert_eq!(before.0 .3, "sentinel");
+
+        let cases = [
+            (
+                json!({"kind": "note", "payload": {"text": "x"},
+                       "also_mutates": ["dst", "nothing-has-this-key"]}),
+                "`event.also_mutates[1]`",
+            ),
+            (
+                json!({"kind": "note", "payload": {"text": "x"}, "also_mutates": ["docs/dst.md"]}),
+                "`event.also_mutates[0]`",
+            ),
+            (
+                json!({"kind": "superseded_by", "payload": {"target_artifact_id": "[[dst:F-1]]"}}),
+                "`event.payload.target_artifact_id`",
+            ),
+            (
+                json!({"kind": "superseded_by",
+                       "payload": {"target_artifact_id": "nothing-has-this-key"}}),
+                "`event.payload.target_artifact_id`",
+            ),
+        ];
+        for (event, field) in cases {
+            let args = json!({"action": "event_create", "id": "src", "event": event});
+            let err = Artifact
+                .call(&ctx, args.clone())
+                .await
+                .expect_err("must refuse");
+            let rec = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("not recoverable: {err:#}"));
+            assert!(rec.message.starts_with(field), "{field}: {}", rec.message);
+            assert!(!rec.message.contains("cite refused"), "{}", rec.message);
+            assert_eq!(
+                (trace(&ctx, &root.join("src.md")), event_count(&ctx)),
+                before,
+                "{args}"
+            );
+
+            let mut unresolved = args.clone();
+            resolve_doc_refs(&ctx, &mut unresolved).unwrap_err();
+            assert_eq!(unresolved, args, "no half-resolved arguments");
+        }
+    }
+
+    /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
+    /// or a target that is not a non-empty string are left as they came, for the verb's own error;
+    /// a well-formed sibling still resolves. An action other than `event_create` does not read
+    /// `event`.
+    #[tokio::test]
+    async fn a_malformed_event_is_left_for_the_verbs_own_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = git_root(tmp.path(), "mine");
+        let ctx = ctx_with_rows(&root, &[("id-conv", "docs/conventions.md")], true);
+
+        let out = resolved(
+            &ctx,
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "note", "payload": {"text": "x"},
+                             "also_mutates": [7, null, "", ["conventions"], "conventions"]}}),
+        )
+        .unwrap();
+        assert_eq!(
+            out["event"]["also_mutates"],
+            json!([7, null, "", ["conventions"], "id-conv"]),
+            "the malformed items are left, the key beside them resolves"
+        );
+        for args in [
+            json!({"action": "event_create", "id": HEX, "event": "conventions"}),
+            json!({"action": "event_create", "id": HEX, "event": ["conventions"]}),
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "note", "payload": {}, "also_mutates": "conventions"}}),
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "superseded_by", "payload": "conventions"}}),
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "superseded_by", "payload": {"target_artifact_id": 7}}}),
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": "superseded_by", "payload": {"target_artifact_id": ""}}}),
+            json!({"action": "event_create", "id": HEX,
+                   "event": {"kind": 7, "payload": {"target_artifact_id": "conventions"}}}),
+            json!({"action": "update", "id": HEX,
+                   "event": {"kind": "superseded_by",
+                             "payload": {"target_artifact_id": "conventions"},
+                             "also_mutates": ["conventions"]}}),
+        ] {
+            assert_eq!(resolved(&ctx, args.clone()).unwrap(), args, "{args}");
+        }
+
+        // Through `doc`, the verb's own refusals answer.
+        let (_tmp, _root, ctx, _src, _dst) = two_docs().await;
+        let refusal_of = |e: anyhow::Error| e.to_string();
+        let not_an_object = Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": "src", "event": "x"}),
+            )
+            .await
+            .map_err(refusal_of)
+            .unwrap_err();
+        assert!(
+            not_an_object.contains("requires an `event` object"),
+            "{not_an_object}"
+        );
+        let wrong_item = Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": "src",
+                       "event": {"kind": "note", "payload": {"text": "x"}, "also_mutates": [7]}}),
+            )
+            .await
+            .map_err(refusal_of)
+            .unwrap_err();
+        assert!(
+            wrong_item.contains("doc(action=\"event_create\")")
+                && wrong_item.contains("invalid type"),
+            "{wrong_item}"
+        );
+    }
+
     /// `doc(find, rel_path="probe.md")` with the fields of `extra` added.
     async fn find_probe(ctx: &ToolContext, extra: Value) -> Value {
         let mut args = json!({"action": "find", "rel_path": "probe.md"});
@@ -1502,6 +1856,64 @@ mod tests {
             refusal(&old, json!({"action": "get", "id": "plan"}))
                 .contains("no catalogued document"),
             "precondition: the old catalog does not know the document"
+        );
+    }
+    /// Review Focus 6 (E4c2-R6, until E6): a write action resolves a key over the old catalog even
+    /// when the call reads the derived index. A key the derived index holds once is refused when
+    /// the old catalog holds a stale row with that key beside the live one, or no row with it, and
+    /// the refusal is the old resolver's, which names `reindex` and the 16-hex id.
+    #[test]
+    fn a_key_unique_in_the_derived_index_with_a_stale_old_row_is_refused_with_the_reindex_remedy() {
+        let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
+        let live = id_at(&root, "docs/plan.md");
+        let stale = id_at(&root, "docs/old/plan.md");
+        assert!(
+            !root.join("docs/old/plan.md").exists(),
+            "precondition: the stale row's file is gone"
+        );
+
+        let with_stale = ctx_at(
+            &root,
+            &[
+                (&live, abs(&root, "docs/plan.md")),
+                (&stale, abs(&root, "docs/old/plan.md")),
+            ],
+            true,
+        );
+        let no_row = ctx_at(&root, &[], true);
+        for ctx in [&with_stale, &no_row] {
+            assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
+            assert_eq!(
+                read_at(ctx, &fresh_of(&root), "plan").unwrap(),
+                in_checkout("docs/plan.md", &live, false),
+                "precondition: the derived index holds the key once"
+            );
+        }
+
+        for action in ["update", "append_entry", "event_create", "delete"] {
+            assert_eq!(
+                refusal(&with_stale, json!({"action": action, "id": "plan"})),
+                "`id`: the key `plan` does not name one document: the key plan is held by 2 \
+                 documents (docs/old/plan.md, docs/plan.md); rename all but one, or exclude a \
+                 subtree in .codescout/key-space.toml; name the one you mean by its 16-hex id \
+                 instead, and if one of these files was moved or deleted, run \
+                 librarian(action=\"reindex\") and retry",
+                "{action}"
+            );
+            assert_eq!(
+                refusal(&no_row, json!({"action": action, "id": "plan"})),
+                "`id`: no catalogued document of this repository has the key `plan`; if the file \
+                 exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id",
+                "{action}"
+            );
+        }
+        assert_eq!(
+            refusal(
+                &no_row,
+                json!({"action": "link", "src_id": live, "dst_id": "plan", "rel": "cites"})
+            ),
+            "`dst_id`: no catalogued document of this repository has the key `plan`; if the file \
+             exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
         );
     }
 

@@ -364,7 +364,7 @@ fn parse_args(args: Value) -> Result<Args> {
             e,
             "event_create",
             "doc(action=\"event_create\") requires 'id', 'event.kind' and 'event.payload'",
-            "e.g. doc(action=\"event_create\", id=\"<16-hex>\", event={kind: \"note\", payload: {\"text\": \"...\"}}). Required payload keys depend on kind: note->text, status_change->to, field_patch->field+to, verdict->outcome.",
+            "e.g. doc(action=\"event_create\", id=\"<key>\", event={kind: \"note\", payload: {\"text\": \"...\"}}). Required payload keys depend on kind: note->text, status_change->to, field_patch->field+to, verdict->outcome.",
         )
     })?;
 
