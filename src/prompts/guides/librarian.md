@@ -17,7 +17,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | `move` re-mints it. Input takes a key or `[[key]]`; `create` and derived `get`/`find` give `key` and `rel_path`, `id` only for a null or shared key |
+| `id` | string (16-hex) | `move` re-mints it. Input takes a key or `[[key]]`; `create` and derived `get`/`find` give `key` and `rel_path`, `id` only where a key cannot name it |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |

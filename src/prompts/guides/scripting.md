@@ -15,7 +15,7 @@ hits = [d for d in doc.find_iter(kind="bug", status="open")
 print(len(hits), *(d["title"] for d in hits))
 ```
 
-- Every method except `find_iter` returns the tool's JSON unchanged; `find_iter` yields the items. An item has `kind`, `status`, `title`, `updated_at`, `key` and `rel_path`; `id` too where a key cannot name the document, and `abs_path` and `id` where no index is derived.
+- Every method except `find_iter` returns the tool's JSON unchanged; `find_iter` yields the items. An item has `kind`, `status`, `title`, `updated_at`, `key` and `rel_path`; `id` too where a key cannot name the document, and `abs_path` and `id` instead of `key` and `rel_path` where no index is derived.
 - `doc.find_iter(**filters)` pages every row. It reads every page before it yields, so a loop may update rows. It refuses `semantic`, `query` and `q`: ranked chunks do not page; call `doc.find` once with a `limit`.
 - A failed call raises `CodescoutError` with `error` and `hint`. Pass no `workspace`.
 - Exit code 70 marks a runner failure and 2 a bad command line; any other code is the script's, or 128+n when signal n stopped the run. `codescout py:` stderr lines are the runner's.
