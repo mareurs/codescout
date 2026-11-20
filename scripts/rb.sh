@@ -36,11 +36,12 @@
 # "not behind" — `docs/adrs/2026-08-27-negative-results-name-their-scope.md`.
 #
 # WHAT IT DOES NOT CHECK, said plainly so the green is not read as wider than it is:
-# whether the working tree carries uncommitted Rust, yours or a peer's. Being level with
+# whether the working tree equals origin. It answers "does my HEAD contain what origin has?"
+# and, separately, WARNS (does not refuse) when the tree holds uncommitted Rust or manifest
+# changes, yours or a peer's, because `cargo rb` builds the working tree. Being level with
 # origin does not make the tree equal to origin, and on this checkout it usually is not.
-# This answers exactly one question — "does my HEAD contain what origin has?" — and F-6's
-# standing instruction is unchanged for everything else: after any rebuild you are relying
-# on, ASK THE BINARY WHAT IT DOES, NOT WHAT IT IS.
+# F-6's standing instruction is unchanged for everything else: after any rebuild you are
+# relying on, ASK THE BINARY WHAT IT DOES, NOT WHAT IT IS.
 
 set -u
 
@@ -50,6 +51,30 @@ set -u
 # test can run. This is the seam that makes a positive control possible; it is not a
 # feature, and nothing in the repo sets it outside `tests/rb-guard.sh`.
 : "${CODESCOUT_RB_BUILD_CMD:=cargo rb}"
+
+# WARN WHEN THE TREE HOLDS UNCOMMITTED RUST. `cargo rb` builds the WORKING TREE, so a peer's
+# uncommitted edit lands in the binary every session loads after /mcp. Level with origin says
+# nothing about it (docs/trackers/streams/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md).
+# A warning and not a refusal: on a shared checkout the tree is rarely clean, and refusing would
+# make a rebuild impossible. Silent outside a git checkout, and when git cannot answer.
+warn_uncommitted_rust() {
+    local top dirty
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+    dirty=$(git -C "$top" status --short -- src crates Cargo.toml Cargo.lock 2>/dev/null) || return 0
+    [ -n "$dirty" ] || return 0
+    cat >&2 <<EOF
+rb.sh: WARNING — the working tree holds uncommitted changes to Rust sources or manifests:
+
+$(printf '%s\n' "$dirty" | head -10 | sed 's/^/      /')
+
+  \`cargo rb\` builds the WORKING TREE, so the binary will carry them, and EVERY session that
+  types /mcp afterwards runs them. They may be a peer's, not yours. Not refused: on a shared
+  checkout the tree is rarely clean. To build only what is committed, use a clean worktree of
+  the branch (\`git worktree add\`), build there and copy the binary to the installed path.
+  After the build, ASK THE BINARY WHAT IT DOES, not what it was built from.
+
+EOF
+}
 
 # AFTER A SUCCESSFUL BUILD, SAY WHO DOES NOT HAVE IT. A rebuild replaces the binary every
 # session's codescout server runs, and each of them keeps the OLD inode until its own
@@ -65,6 +90,7 @@ set -u
 # replaced nothing. Its own failure never changes the exit status, which stays the build's.
 _rb_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build_and_exit() {
+    warn_uncommitted_rust
     # shellcheck disable=SC2086  # deliberate word-splitting: the override is a command line
     $CODESCOUT_RB_BUILD_CMD "$@"
     local rc=$?

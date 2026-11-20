@@ -226,6 +226,54 @@ eq  "allowed"                          "$EC" 0
 has "the real report printed its FLEET line" "$OUT" "FLEET:"
 
 echo
+echo "== uncommitted Rust or manifests in the tree: BUILDS, and says so =="
+# docs/trackers/streams/residuals/2026-11-19-door-rows-exist-only-in-builds-that-contain-the-door-and-the.md:
+# `cargo rb` builds the WORKING TREE of the shared checkout, so a peer's uncommitted edit ships in the
+# binary every session loads. Being level with origin says nothing about that. A warning, not a refusal:
+# on a shared checkout the tree is rarely clean, and a refusal would make rebuilding impossible. The
+# ALLOW rows come first so a script that warned about everything would fail them.
+new_pair
+mkdir -p "$WORK/clone/src"; echo 'fn a() {}' > "$WORK/clone/src/lib.rs"
+git -C "$WORK/clone" add src/lib.rs; git -C "$WORK/clone" commit -qm src
+run "$WORK/clone"
+eq  "clean tree: allowed"              "$EC" 0
+hasnt "clean tree: no warning"         "$OUT" "uncommitted"
+echo 'fn b() {}' >> "$WORK/clone/src/lib.rs"
+run "$WORK/clone"
+eq  "modified Rust: still allowed"     "$EC" 0
+eq  "modified Rust: the build ran"     "$(built)" yes
+has "modified Rust: says uncommitted"  "$OUT" "uncommitted"
+has "modified Rust: names the file"    "$OUT" "src/lib.rs"
+has "modified Rust: names the cost"    "$OUT" "EVERY session"
+has "modified Rust: names the remedy"  "$OUT" "clean worktree"
+hasnt "modified Rust: it is not a refusal" "$OUT" "REFUSING"
+echo x > "$WORK/clone/src/new.rs"
+run "$WORK/clone"
+has "an untracked Rust file is named too" "$OUT" "src/new.rs"
+git -C "$WORK/clone" checkout -q src/lib.rs; rm "$WORK/clone/src/new.rs"
+echo '[package]' > "$WORK/clone/Cargo.toml"
+run "$WORK/clone"
+has "a manifest counts"                "$OUT" "Cargo.toml"
+rm "$WORK/clone/Cargo.toml"
+mkdir -p "$WORK/clone/crates/x"; echo 'fn z() {}' > "$WORK/clone/crates/x/lib.rs"
+run "$WORK/clone"
+has "a crate source counts"            "$OUT" "crates/x/lib.rs"
+rm -r "$WORK/clone/crates"
+echo lock > "$WORK/clone/Cargo.lock"
+run "$WORK/clone"
+has "the lockfile counts"              "$OUT" "Cargo.lock"
+rm "$WORK/clone/Cargo.lock"
+echo d >> "$WORK/clone/f"
+run "$WORK/clone"
+eq  "a dirty file outside the watched paths: allowed" "$EC" 0
+hasnt "and it is not warned about"     "$OUT" "uncommitted"
+git -C "$WORK/clone" checkout -q f
+echo 'fn c() {}' >> "$WORK/clone/src/lib.rs"
+run "$WORK/clone" CODESCOUT_RB_BUILD_CMD="$WORK/failbuild"
+eq  "the warning does not hide the build's exit code" "$EC" 7
+git -C "$WORK/clone" checkout -q src/lib.rs
+
+echo
 echo "-------------------------------------------"
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
