@@ -43,14 +43,15 @@ pub struct LifecycleReport {
     pub skipped: Vec<SkippedDoc>,
 }
 
-/// `git` run against `root`, with the variables removed that change which repository, index or
-/// files the scan's two commands (`rev-parse --show-toplevel`, `ls-files`) see. The effects
-/// below are measured on `ls-files` only.
+/// `git` run against `root`, with the variables removed that change what the scan's two commands
+/// (`rev-parse --show-toplevel`, `ls-files`) see.
 ///
-/// - The six names of `GIT_REDIRECTING_ENV` point git at another repository, index or common
-///   directory. With `GIT_COMMON_DIR` set to another repository, `ls-files --exclude-standard`
-///   reads that repository's `info/exclude`, so an untracked file it excludes is not listed
-///   (tracked files stay listed).
+/// - The six names of `GIT_REDIRECTING_ENV` change which repository, work tree, index, object
+///   store or prefix git uses. Measured on `ls-files` only: with `GIT_COMMON_DIR` set to another
+///   repository, `ls-files --exclude-standard` reads that repository's `info/exclude`, so an
+///   untracked file it excludes is not listed (tracked files stay listed); `GIT_PREFIX=sub/` and
+///   a valid other `GIT_OBJECT_DIRECTORY` change nothing; an invalid `GIT_OBJECT_DIRECTORY` makes
+///   git exit 128 with "not a git repository".
 /// - `GIT_LITERAL_PATHSPECS` reads the whole pathspec as a literal name, and
 ///   `GIT_NOGLOB_PATHSPECS` reads `*.md` as a literal name (the `:(icase)` magic is still
 ///   parsed): with either, `ls-files` lists only the files under `docs/trackers`.
@@ -65,8 +66,10 @@ fn git(root: &Path) -> Command {
     cmd
 }
 
-/// The variables that change how git reads a pathspec; `git` removes them next to
-/// `GIT_REDIRECTING_ENV`.
+/// The three pathspec variables that shrink the scan's `ls-files` listing; `git` removes them next
+/// to `GIT_REDIRECTING_ENV`. `GIT_ICASE_PATHSPECS` is not among them: the Markdown pathspec
+/// already carries `:(icase)`, and the variable leaves this listing unchanged on the measured
+/// fixture.
 const PATHSPEC_ENV: [&str; 3] = [
     "GIT_LITERAL_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
@@ -797,12 +800,34 @@ mod tests {
     /// `GIT_COMMON_DIR` set to another repository makes `ls-files --exclude-standard` read that
     /// repository's `info/exclude`, so an untracked file it excludes is not listed. The other
     /// repository is built before the child starts, because the child's environment names it.
+    /// The fixtures are built with `GIT_COMMON_DIR` stripped by the test itself, not by `git`, so
+    /// the builder under test is not what makes the setup work.
     #[cfg(unix)]
     #[test]
     fn exported_common_dir_does_not_change_the_scan() {
+        let setup = |dir: &Path, args: &[&str]| {
+            let out = hermetic(dir)
+                .env_remove("GIT_COMMON_DIR")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
         // Built in the parent and, harmlessly, again in the child: the child ignores `envs`, and
         // reads the variable the parent set.
-        let other = checkout();
+        let other = tempfile::tempdir().unwrap();
+        setup(other.path(), &["init", "-q"]);
         write(other.path(), ".git/info/exclude", "*.md\n");
         let common = other.path().join(".git");
         crate::platform::test_child::run(
@@ -810,19 +835,21 @@ mod tests {
             "exported_common_dir_does_not_change_the_scan",
             &[("GIT_COMMON_DIR", common.to_str())],
             || {
-                let dir = checkout();
+                let dir = tempfile::tempdir().unwrap();
+                setup(dir.path(), &["init", "-q"]);
                 for rel in ["a.md", "docs/trackers/t.md", "u.md"] {
                     write(dir.path(), rel, "# x\n");
                 }
-                run_git(dir.path(), &["add", "a.md", "docs/trackers/t.md"]);
-                run_git(dir.path(), &["commit", "-q", "-m", "one"]);
+                setup(dir.path(), &["add", "a.md", "docs/trackers/t.md"]);
+                setup(dir.path(), &["commit", "-q", "-m", "one"]);
 
                 // Control: through a git that keeps the variable, the untracked `u.md` is not
-                // listed, so the variable matters in this environment.
+                // listed and the tracked files stay listed, so the variable matters here.
                 let kept = list_paths(dir.path(), &bare).unwrap();
-                assert!(
-                    !kept.iter().any(|p| p == "u.md"),
-                    "GIT_COMMON_DIR left u.md listed: {kept:?}"
+                assert_eq!(
+                    kept,
+                    ["a.md", "docs/trackers/t.md"],
+                    "GIT_COMMON_DIR left u.md listed, or dropped a tracked file"
                 );
 
                 let paths = list_checkout_paths_with(dir.path(), &hermetic).unwrap();

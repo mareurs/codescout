@@ -6,8 +6,10 @@
 /// of them set `git -C <dir>` reports another repository, or fails on a file that is not `<dir>`'s.
 /// A command that must describe the repository at its own directory removes every one of these
 /// (`Command::env_remove`). `lifecycle::scan::git` (`src/librarian/lifecycle/scan.rs`) removes all
-/// six names of this list and also the three that change how git reads a pathspec:
-/// `GIT_LITERAL_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and `GIT_GLOB_PATHSPECS`.
+/// six names of this list and also the three pathspec variables that shrink its `ls-files`
+/// listing: `GIT_LITERAL_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and `GIT_GLOB_PATHSPECS`. It leaves
+/// `GIT_ICASE_PATHSPECS` alone: its Markdown pathspec already carries `:(icase)`, and the variable
+/// leaves that listing unchanged on the measured fixture.
 pub(crate) const GIT_REDIRECTING_ENV: [&str; 6] = [
     "GIT_DIR",
     "GIT_INDEX_FILE",
