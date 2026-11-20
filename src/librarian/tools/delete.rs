@@ -251,7 +251,8 @@ fn file_half(state: &str) -> &'static str {
 /// The variables that make git act on another repository or read a path as a pattern, whatever the
 /// process exports: a hook or a parent git sets the first group; the `GIT_*_PATHSPECS` group changes
 /// how `--literal-pathspecs` is read (with one of them set, git exits 128 and every state would be
-/// `unknown`).
+/// `unknown`). A superset of the list in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs);
+/// extend both.
 const GIT_ENV_TO_REMOVE: [&str; 9] = [
     "GIT_DIR",
     "GIT_INDEX_FILE",
@@ -795,9 +796,9 @@ mod tests {
         assert_ne!(got, "missing");
         assert_eq!(got, "committed_with_uncommitted_edits");
     }
-    /// Setup git for the test repositories: `file_git_state`'s own builder (so the variables it removes are
-    /// removed here by the same list) plus `-c` identities, because a CI runner has no global git user
-    /// and `commit` would refuse.
+    /// Setup git for the test repositories: `file_git_state`'s own builder (so the variables it
+    /// removes are removed here by the same list) plus `-c` identities, because a CI runner has no
+    /// global git user and `commit` would refuse.
     fn git_in(dir: &std::path::Path, args: &[&str]) {
         let out = super::git_command(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
@@ -810,8 +811,8 @@ mod tests {
     /// A file name with glob characters is a name, not a pattern. As a pattern, `[b].md` matches the
     /// committed sibling `b.md`, so `git status -- [b].md` prints the SIBLING's line (` M b.md` when the
     /// sibling has uncommitted edits) and the preview described the wrong file. A clean sibling hides
-    /// the bug: status then prints nothing and the `ls-files` fallback answers from the right call, so
-    /// the dirty rows are the ones that expose it. In them, git lists tracked changes before untracked
+    /// the bug: it has no status line, so status prints at most the odd file's own `??` line.
+    /// The dirty rows are the ones that expose it. In them, git lists tracked changes before untracked
     /// files (` M ab.md` before `?? a*.md`), so the sibling's line is the first one the state reads;
     /// that sort order is what makes the bug visible for `a*.md` and `x?.md` too. Each row asserts
     /// both sides, so the test cannot pass by the sibling and the file swapping roles.
