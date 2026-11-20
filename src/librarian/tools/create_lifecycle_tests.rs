@@ -516,8 +516,18 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
 
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["abs_path", "id", "key"], "{v}");
+    assert_eq!(keys, ["abs_path", "collection", "id", "key"], "{v}");
     assert_eq!(v["key"], json!("frictions"));
+    // A collection readme names its own collection, as an entry does: the key keeps the flat-tracker
+    // guide sections, which describe augmentations and prefix ledgers, from matching a path under
+    // `docs/trackers/` that is not a flat tracker (measured on 2026-11-20: without it a create of a
+    // readme injected four sections of `tracker-conventions` that tell the reader to declare a
+    // ledger and attach an augmentation).
+    assert_eq!(v["collection"], json!("frictions"));
+    assert!(!crate::util::librarian_response::names_path_containing(
+        &v,
+        "docs/trackers/"
+    ));
     assert!(v["abs_path"].as_str().unwrap().ends_with(NEW_README), "{v}");
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.key.as_str(), "frictions");
