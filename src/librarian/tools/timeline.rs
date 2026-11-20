@@ -4,8 +4,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::derived_read::{old_id_of_form, with_subject, Read};
-use super::doc_ref::OldIds;
+use super::derived_read::{with_subject, DocNames, Read};
 use super::ToolContext;
 use crate::librarian::catalog::{event_edges, events};
 use crate::librarian::derived::query;
@@ -33,11 +32,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // E4b2-R3: over the checkout's derived index the events are the sections of the document's file
     // (E4b2-R4); otherwise the old catalog's rows, by the id as given or as `with_subject` resolved it.
     let (kinds, since, until, limit) = (a.kinds.clone(), a.since, a.until, a.limit);
-    let read = with_subject(ctx, &a.artifact_id, move |fresh, target, ids| {
+    let read = with_subject(ctx, &a.artifact_id, move |fresh, target, _ids| {
         derived_page(
             &fresh.conn,
             &target.rel_path,
-            ids,
             kinds.as_deref(),
             (since, until),
             limit,
@@ -72,12 +70,12 @@ fn page(items: Vec<Value>, truncated: bool) -> Value {
 /// `truncated` describes the filtered set.
 ///
 /// `triggered_by_source` is `"<kind>:<uri>"` of the section's source. `mutates_artifacts` is, for
-/// each form the section names, the old id of the document the index resolves it to
-/// ([`old_id_of_form`]). `resolved_by_verdict_id` is looked up among the events of this document.
+/// each form the section names, one reference string ([`DocNames::reference_of_form`], E4c2-R7):
+/// the bare key of the one document of the index that holds it, else the form's text.
+/// `resolved_by_verdict_id` is looked up among the events of this document.
 fn derived_page(
     conn: &Connection,
     rel_path: &str,
-    ids: &OldIds,
     kinds: Option<&[String]>,
     window: (Option<i64>, Option<i64>),
     limit: usize,
@@ -104,7 +102,7 @@ fn derived_page(
         let mutates = r
             .mutates
             .iter()
-            .map(|form| old_id_of_form(conn, ids, form))
+            .map(|form| DocNames::reference_of_form(conn, form))
             .collect::<Result<Vec<String>>>()?;
         out.push(json!({
             "id": r.event_id,
@@ -588,24 +586,33 @@ mod derived_tests {
         assert!(v["items"][1]["triggered_by_source"].is_null());
     }
 
-    // mutation: show the grammar form for a target that resolves, or the path, or drop the form
-    // of one that does not.
+    // E4c2-R7: `mutates_artifacts` holds `reference_of_form` per form: the bare key of a document
+    // exactly one holds, else the form's text (no document, a shared key, an entry token).
+    // mutation: show the old id of a sole holder, or the grammar form for a target that resolves,
+    // or the key of a shared form, or drop the form of one that does not resolve.
     #[tokio::test]
-    async fn event_list_mutates_artifacts_are_old_ids() {
+    async fn event_list_derived_mutates_artifacts_hold_references() {
         let mut e = event("m1", "note", 0);
         e.mutates = vec![
             "[[plan]]".to_owned(),
             "[[ghost]]".to_owned(),
             "[[plan:ABC-1]]".to_owned(),
+            "[[same]]".to_owned(),
         ];
-        let (_tmp, root, ctx) = checkout(&[e]);
+        let (_tmp, root) = opted_in(&[
+            (NOTES, &with_events(&[e])),
+            ("docs/plan.md", PLAN),
+            ("docs/x/same.md", PLAN),
+            ("docs/y/same.md", PLAN),
+        ]);
+        let ctx = derived_ctx(plain(&root), &[]);
 
         let v = listed(&ctx, json!({"id": "notes"})).await;
 
         assert_eq!(
             v["items"][0]["mutates_artifacts"],
-            json!([id_at(&root, "docs/plan.md"), "[[ghost]]", "[[plan:ABC-1]]"]),
-            "the old id of a document the index holds, the form text of anything else: {v}"
+            json!(["plan", "[[ghost]]", "[[plan:ABC-1]]", "[[same]]"]),
+            "the key of a document the index holds once, the form text of anything else: {v}"
         );
     }
 

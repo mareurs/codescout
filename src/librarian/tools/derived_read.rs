@@ -63,22 +63,10 @@ pub(super) async fn with_subject<T: Send + 'static>(
     .map_err(refuse_unless_recoverable)
 }
 
-/// What a `mutates` form of an event section shows as the artifact it changed (`event_list`'s
-/// `mutates_artifacts`, `graph`'s `mutates` edge): the old id of the document that `[[key]]` (or
-/// `[[repo/key]]` of this checkout's committed name) names when the index holds exactly one with
-/// that key, else the form's own text (a document the index lacks or shares the key of, another
-/// repository, an entry `[[key:TOKEN]]`).
-pub(super) fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Result<String> {
-    Ok(match sole_holder(conn, form)? {
-        Some((_, rel_path)) => ids.id_for(&rel_path),
-        None => form.to_owned(),
-    })
-}
-
-/// The key and path of the one document of the index that a form `[[key]]` (or `[[repo/key]]` of
-/// this checkout's committed name) names; `None` when the form names a document the index lacks
-/// or shares the key of, another repository, or an entry `[[key:TOKEN]]`.
-fn sole_holder(conn: &Connection, form: &str) -> Result<Option<(String, String)>> {
+/// The key of the one document of the index that a form `[[key]]` (or `[[repo/key]]` of this
+/// checkout's committed name) names; `None` when the form names a document the index lacks or
+/// shares the key of, another repository, or an entry `[[key:TOKEN]]`.
+fn sole_holder(conn: &Connection, form: &str) -> Result<Option<String>> {
     let inner = form
         .strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
@@ -92,23 +80,20 @@ fn sole_holder(conn: &Connection, form: &str) -> Result<Option<(String, String)>
             return Ok(None);
         }
     }
-    let mut holders = query::documents_with_key(conn, key.as_str())?;
-    Ok(match holders.len() {
-        1 => holders
-            .pop()
-            .map(|rel_path| (key.as_str().to_owned(), rel_path)),
-        _ => None,
-    })
+    let holders = query::documents_with_key(conn, key.as_str())?;
+    Ok((holders.len() == 1).then(|| key.as_str().to_owned()))
 }
 
 /// What names the document a `find` item, a `get` head, a `create` result or a graph artifact node
 /// stands for, in the one string a follow-up call takes as `id` (E4c2-R3): the item's `id` when it
 /// is a non-empty string, else its `key` when that is a non-empty string, else `None`.
 ///
-/// Today's output carries `id` always, so the `id` is what a consumer gets. After the derived path
-/// drops `id` where a key can address the document, the `key` is. A consumer that names a document
-/// reads this and keeps no `["id"]` of its own. It applies to an object that names a document, not
-/// to an `id` that is an entry token, an event id or an observation id (E4c2 Global Constraints).
+/// An object a derived read emits carries `id` only where the key cannot address the document
+/// ([`DocNames`]), and one of the old path carries `id` always, so this gives the key wherever a
+/// derived read let the key address the document, and the id elsewhere. A consumer that names a
+/// document reads this and keeps no `["id"]` of its own. It applies to an object that names a
+/// document, not to an `id` that is an entry token, an event id or an observation id (E4c2 Global
+/// Constraints).
 pub(crate) fn reference_of(item: &serde_json::Value) -> Option<String> {
     ["id", "key"]
         .iter()
@@ -153,8 +138,9 @@ pub(crate) fn old_id_of_item(
 /// never `abs_path`, and carries `id` exactly when the key cannot address the document: (a) the key
 /// is `None` ([`DocNames::new`]); (b) another document of the same checkout holds it
 /// ([`DocNames::shared`]); (c) the document belongs to another repository than the session's
-/// ([`DocNames::foreign`]); (d) the check could not run ([`DocNames::unsure`]). "Addressable" is
-/// judged against the derived index, which the reads resolve over.
+/// ([`DocNames::foreign`]); (d) the check could not run, or could not tell that the key addresses
+/// this document ([`DocNames::unsure`]). "Addressable" is judged against the derived index, which
+/// the reads resolve over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocNames {
     pub key: Option<String>,
@@ -192,8 +178,10 @@ impl DocNames {
         self
     }
 
-    /// Whether the key addresses the document could not be told: the output keeps `id`, the way
-    /// it named the document before the key did (E4c2-R3 (d)).
+    /// Whether the key addresses the document could not be told: the check could not run, or it
+    /// ran and the index the key resolves over holds no document at this path under this key (a
+    /// path of a past tree deleted or renamed since: the key names no document, or another one).
+    /// The output keeps `id` (E4c2-R3 (d)).
     pub(crate) fn unsure(mut self) -> DocNames {
         self.needs_id = true;
         self
@@ -211,9 +199,8 @@ impl DocNames {
     }
 
     /// The one string that names the document where a field holds references (E4c2-R7): the key
-    /// when the output drops `id` for it, else `old_id`.
-    // E4c-2 Task 4 fills `graph`, `state_at` and `event_list` reference fields with it.
-    #[allow(dead_code)]
+    /// when the output drops `id` for it, else `old_id`. `graph` fills its edges and event nodes
+    /// with it, `state_at` and `workspace_state_at` their `supersession_chain`.
     pub(crate) fn reference(&self, old_id: &str) -> String {
         match (&self.key, self.needs_id) {
             (Some(key), false) => key.clone(),
@@ -224,15 +211,10 @@ impl DocNames {
     /// What a `mutates` or `supersedes` form names, as one reference string (E4c2-R7): the bare
     /// key when exactly one document of the index holds it (`[[key]]`, or `[[repo/key]]` of this
     /// checkout's committed name), else the form's own text (a document the index lacks or shares
-    /// the key of, another repository, an entry `[[key:TOKEN]]`). [`old_id_of_form`] with the
-    /// key in place of the old id.
-    // E4c-2 Task 4 fills `graph`, `state_at` and `event_list` reference fields with it.
-    #[allow(dead_code)]
+    /// the key of, another repository, an entry `[[key:TOKEN]]`). `graph` fills its `mutates`
+    /// edges with it, `event_list` its `mutates_artifacts`.
     pub(crate) fn reference_of_form(conn: &Connection, form: &str) -> Result<String> {
-        Ok(match sole_holder(conn, form)? {
-            Some((key, _)) => key,
-            None => form.to_owned(),
-        })
+        Ok(sole_holder(conn, form)?.unwrap_or_else(|| form.to_owned()))
     }
 }
 
@@ -401,16 +383,6 @@ mod tests {
                 "{form}"
             );
         }
-        let ids = old_ids(&derived_ctx(plain(&root), &[]), &plain(&root)).unwrap();
-        assert_eq!(
-            old_id_of_form(&fresh.conn, &ids, "[[plan]]").unwrap(),
-            id_at(&root, "docs/plan.md"),
-            "the old id of the same sole holder"
-        );
-        assert_eq!(
-            old_id_of_form(&fresh.conn, &ids, "[[cursor]]").unwrap(),
-            "[[cursor]]"
-        );
     }
 
     /// A context in `root` that does NOT read the derived index, its old catalog holding `rows`.

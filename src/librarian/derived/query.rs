@@ -80,6 +80,18 @@ pub(crate) fn documents_with_key(conn: &Connection, key: &str) -> rusqlite::Resu
         .collect()
 }
 
+/// The keys more than one document holds: a key in this set names none of its holders alone
+/// (E4c2-R3 (b)). One query, for a caller that names many documents at once.
+pub(crate) fn shared_keys(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::BTreeSet<String>> {
+    conn.prepare_cached(
+        "SELECT \"key\" FROM document WHERE \"key\" IS NOT NULL GROUP BY \"key\" HAVING count(*) > 1",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
 /// Every document, sorted by path (byte order).
 pub(crate) fn documents(conn: &Connection) -> rusqlite::Result<Vec<DocumentRow>> {
     conn.prepare_cached(&format!("{DOCUMENT_SELECT} ORDER BY d.rel_path"))?
@@ -518,6 +530,21 @@ mod tests {
             .map(|r| r.rel_path)
             .collect();
         assert_eq!(all, ["docs/b.md", "m/a.md", "z/a.md"]);
+    }
+
+    // mutation: `HAVING count(*) >= 1` (every key), or drop `IS NOT NULL` (null joins the set).
+    #[test]
+    fn shared_keys_lists_each_key_more_than_one_document_holds() {
+        let conn = open_in_memory().unwrap();
+        doc(&conn, "z/a.md", Some("a"), None);
+        doc(&conn, "m/a.md", Some("a"), None);
+        doc(&conn, "docs/b.md", Some("b"), None);
+        doc(&conn, "docs/Bad_One.md", None, None);
+        doc(&conn, "docs/Bad_Two.md", None, None);
+        assert_eq!(
+            shared_keys(&conn).unwrap(),
+            std::collections::BTreeSet::from(["a".to_owned()])
+        );
     }
 
     // mutation: drop the reason filter, or the key filter.

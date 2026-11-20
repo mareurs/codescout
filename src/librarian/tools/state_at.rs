@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::derived_read::{with_subject, Read};
+use super::derived_read::{with_subject, DocNames, Read};
 use super::doc_ref::{OldIds, ReadTarget};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::{artifact, events};
@@ -367,6 +367,8 @@ fn derived_state_at(
         &history,
         ids,
         &|form| keys.resolve(form),
+        // `with_subject` resolves the subject in the session's own checkout.
+        false,
     );
     keys.finish()?;
     let state = &derived.state;
@@ -555,8 +557,10 @@ pub(crate) struct DerivedState {
 /// and `entry_log`, the current log of an entry document ([`at_commit::entry_log_at`], read at
 /// `HEAD`). No catalog event is replayed. `history` is [`history_at`]'s; `keys` gives the path of
 /// the document a supersedes citation's key names (`None`: unresolved), whose old id `old_ids`
-/// gives.
+/// gives; `foreign` says the document's checkout is another repository than the session's.
 ///
+/// - The chain names each superseded document that resolves by its reference
+///   ([`DocNames::reference`], E4c2-R7): its key, or its old id when `foreign`.
 /// - The status is that of the newest `log` item dated on or before the cutoff's UTC date (a
 ///   later item of one date wins), else the frontmatter status in the cutoff commit; an entry's
 ///   `status_note` says which.
@@ -573,6 +577,7 @@ pub(crate) fn state_from_parsed(
     history: &HistoryAt,
     old_ids: &OldIds,
     keys: &dyn Fn(&str) -> Option<String>,
+    foreign: bool,
 ) -> DerivedState {
     let meta = &parsed.metadata;
     let cutoff_date =
@@ -652,6 +657,7 @@ pub(crate) fn state_from_parsed(
     };
 
     let mut supersession_keys: Vec<String> = Vec::new();
+    let mut bare_keys: Vec<String> = Vec::new();
     for citation in &parsed.citations {
         let Reference::File { repo, key } = &citation.reference else {
             continue;
@@ -665,12 +671,22 @@ pub(crate) fn state_from_parsed(
         };
         if !supersession_keys.contains(&form) {
             supersession_keys.push(form);
+            bare_keys.push(key.as_str().to_owned());
         }
     }
+    // A form resolves only through a key exactly one document holds (`keys`), so its document
+    // has one holder; it keeps its old id only when it belongs to another repository (E4c2-R3).
     let supersession_chain = supersession_keys
         .iter()
-        .filter_map(|form| keys(form))
-        .map(|rel_path| old_ids.id_for(&rel_path))
+        .zip(bare_keys)
+        .filter_map(|(form, key)| keys(form).map(|rel_path| (rel_path, key)))
+        .map(|(rel_path, key)| {
+            let old_id = old_ids.id_for(&rel_path);
+            DocNames::new(rel_path, Some(key))
+                .shared(1)
+                .foreign(foreign)
+                .reference(&old_id)
+        })
         .collect();
 
     DerivedState {
@@ -1753,13 +1769,17 @@ mod derived_tests {
         );
     }
 
-    // mutation: read another rel (`depends_on`) or every citation, give keys in place of old ids,
-    // drop a key that does not resolve, or keep a duplicate.
+    // E4c2-R7: the chain holds a reference per `supersedes` key that resolves: the bare key of the
+    // one document that holds it, never its old id; a key that no document, several documents or
+    // another repository's name hold is in `supersession_keys` only.
+    // mutation: read another rel (`depends_on`) or every citation, give old ids in place of keys,
+    // keep a shared key in the chain, drop a key that does not resolve from `supersession_keys`, or
+    // keep a duplicate.
     #[tokio::test]
-    async fn state_at_supersession_chain_is_old_ids_and_keys_come_with_it() {
+    async fn state_at_derived_supersession_chain_holds_references() {
         let h = History::new();
         let notes = "---\ntitle: Notes\nstatus: active\n---\n# Notes\n\n## Relations\n\n\
-                     **Supersedes:** [[plan]] [[ghost]] [[plan]] [[elsewhere/plan]]\n\n\
+                     **Supersedes:** [[plan]] [[ghost]] [[plan]] [[elsewhere/plan]] [[same]]\n\n\
                      **Depends on:** [[other]]\n\nProse cites [[other]].\n";
         let v1 = h.commit(
             T0,
@@ -1767,6 +1787,8 @@ mod derived_tests {
                 (NOTES, notes),
                 ("docs/plan.md", &status("superseded")),
                 ("docs/other.md", &status("active")),
+                ("docs/x/same.md", &status("superseded")),
+                ("docs/y/same.md", &status("superseded")),
             ],
         );
         let ctx = h.ctx();
@@ -1784,14 +1806,10 @@ mod derived_tests {
 
         let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
 
-        assert_eq!(
-            v["supersession_chain"],
-            json!([id_at(&h.root, "docs/plan.md")]),
-            "{v}"
-        );
+        assert_eq!(v["supersession_chain"], json!(["plan"]), "{v}");
         assert_eq!(
             v["supersession_keys"],
-            json!(["plan", "ghost", "elsewhere/plan"]),
+            json!(["plan", "ghost", "elsewhere/plan", "same"]),
             "{v}"
         );
     }
@@ -1874,7 +1892,8 @@ mod derived_tests {
     }
 
     // E4c1-R4: `state_at` (it already has `key`) and `graph` nodes get NO `rel_path`: a top-level
-    // path would move `doc.state_at` off the librarian guide route, and E4b2 pins the node shape.
+    // path would move `doc.state_at` off the librarian guide route, and a graph node is
+    // `{node_type, key, id?}` (E4c2-R7).
     // mutation: `put` DocNames into the state_at result or into a graph node.
     #[tokio::test]
     async fn state_at_and_graph_outputs_are_unchanged() {
@@ -1921,8 +1940,8 @@ mod derived_tests {
         assert_eq!(
             g["nodes"],
             json!([
-                {"node_type": "artifact", "id": id_at(&h.root, "docs/a.md"), "key": "a"},
-                {"node_type": "artifact", "id": id_at(&h.root, "docs/b.md"), "key": "b"},
+                {"node_type": "artifact", "key": "a"},
+                {"node_type": "artifact", "key": "b"},
             ]),
             "{g}"
         );

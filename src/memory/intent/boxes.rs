@@ -106,7 +106,7 @@ pub(crate) async fn box_add(
 /// The folder is known in the coordinates `doc` names the readme in: `rel_dir`, repository-relative
 /// with no trailing separator, from the readme's `rel_path` (the derived path gives one), and
 /// `abs_dir`, absolute, from its `abs_path` (the old catalog gives only that one; the derived path
-/// gives it today and drops it where a key can address the document, E4c-2). `dir` is the one
+/// gives no `abs_path`, E4c2-R3). `dir` is the one
 /// shown: the absolute folder when there is one, else the repository-relative one. The entries are
 /// looked up and told apart by the repository-relative folder when there is one, else by the
 /// absolute one, as the `find` items of the same path carry them.
@@ -1799,10 +1799,9 @@ mod tests {
         );
     }
 
-    /// `doc` as the derived path answers once R3 drops `abs_path` from the `get` head, with a
-    /// semantic `find` still answering from the old catalog (E5 owns it, so its items keep
-    /// `abs_path` and have no `rel_path`): the same tool, with `abs_path` taken out of the result
-    /// of a `get` only.
+    /// `doc` as the derived path answers, whose `get` head carries no `abs_path` (E4c2-R3), with a
+    /// semantic `find` answering from the old catalog (E5 owns it, so its items carry `abs_path`
+    /// and no `rel_path`): the same tool, with `abs_path` taken out of the result of a `get` only.
     struct GetWithoutAbsPath(Arc<dyn Tool>);
 
     #[async_trait::async_trait]
@@ -1829,8 +1828,8 @@ mod tests {
     }
 
     /// E4c-2: a box query on the derived path. A semantic `find` is answered from the old catalog,
-    /// whose items carry `abs_path` and no `rel_path`, while the readme's `get` head carries only
-    /// `rel_path` once the derived path drops `abs_path`. The entries are still found.
+    /// whose items carry `abs_path` and no `rel_path`, while the readme's `get` head on the derived
+    /// path carries `rel_path` and no `abs_path` (E4c2-R3). The entries are still found.
     // mutation: `open_box` leaves `abs_dir` empty when the readme has no `abs_path`.
     #[tokio::test]
     async fn box_query_on_the_derived_path_finds_its_entries() {

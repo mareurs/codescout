@@ -1743,6 +1743,7 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
     let beta = create_note(&tmp, &root, "docs/beta.md");
     assert_eq!(alpha["key"], "alpha", "{alpha}");
     assert_eq!(alpha["rel_path"], "docs/alpha.md", "{alpha}");
+    assert_eq!(beta["key"], "beta", "{beta}");
 
     // `update <key>`: the write lands in the file, and the answer is the update result: it names the
     // document the way `create` named it (`id`, else `key`).
@@ -1803,11 +1804,18 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "the relation line is written: {file}"
     );
     let graph = doc_json(&tmp, &root, &["graph", "alpha", "--depth", "1"]);
-    // The edge's ends name the two documents the way `create` named them (`id`, else `key`).
+    // The edge's ends name the two documents the way the graph's own nodes name them (E4c2-R7: the
+    // `id` a node carries, else its `key`), and the nodes are `alpha` and `beta`.
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes.iter().map(|n| n["key"].clone()).collect::<Vec<_>>(),
+        [serde_json::json!("alpha"), serde_json::json!("beta")],
+        "{graph}"
+    );
     assert_eq!(
         graph["edges"],
         serde_json::json!([{
-            "src": reference(&alpha), "dst": reference(&beta), "rel": "implements"
+            "src": reference(&nodes[0]), "dst": reference(&nodes[1]), "rel": "implements"
         }]),
         "{graph}"
     );

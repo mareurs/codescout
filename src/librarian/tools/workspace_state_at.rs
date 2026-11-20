@@ -464,6 +464,7 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
             &history,
             &plan.ids,
             &|form| keys.resolve(form),
+            plan.foreign,
         );
         let state = &derived.state;
         // The status the item reports: an entry's log status at the cutoff, else the frontmatter.
@@ -1266,8 +1267,8 @@ mod tests {
             .collect()
     }
 
-    /// `(repo, rel)` as [`repo_paths`] lists it; `root` names the member at the call site only.
-    fn at(repo: &str, _root: &Path, rel: &str) -> (String, String) {
+    /// `(repo, rel)` as [`repo_paths`] lists it: a derived item names its checkout by `repo`.
+    fn at(repo: &str, rel: &str) -> (String, String) {
         (repo.to_owned(), rel.to_owned())
     }
 
@@ -1447,6 +1448,37 @@ mod tests {
                 "{why}: {v}"
             );
         }
+    }
+
+    // E4c2-R3, Task 3 review M2: a path of the cutoff tree whose key ONE current document holds,
+    // but another one (the document moved and a new one took the key), keeps `id`: the key now
+    // names that other document.
+    // mutation: keep `id` only when no current document holds the key (`held_now == 0`).
+    #[tokio::test]
+    async fn workspace_state_at_keeps_id_on_a_path_whose_key_another_document_holds_now() {
+        let text = doc("spec", "active");
+        let (_tmp, root) = opted_in(&[("docs/moved.md", &text), ("docs/solo.md", &text)]);
+        let c1 = head_of(&root);
+        git(&root, &["rm", "--quiet", "docs/moved.md"]);
+        fdt::commit_at(&root, &[("other/moved.md", &text)], fdt::LATE);
+        let ctx = derived_ctx(plain(&root), &[]);
+
+        let v = state(&ctx, json!({"commit": &c1[..10]})).await;
+        let moved = artifact(&v, &root, "docs/moved.md");
+        assert_eq!(
+            (&moved["key"], &moved["present_now"]),
+            (&json!("moved"), &json!(false)),
+            "precondition: the cutoff's path, gone from the current index: {v}"
+        );
+        assert_eq!(
+            moved["id"],
+            json!(id_at(&root, "docs/moved.md")),
+            "one current holder, but not this document: {v}"
+        );
+        assert!(
+            artifact(&v, &root, "docs/solo.md").get("id").is_none(),
+            "{v}"
+        );
     }
 
     // E4c2-R3: no derived artifact carries `abs_path`, at scope `project` or `umbrella`.
@@ -1721,23 +1753,58 @@ mod tests {
         assert!(stale.get("present_now").is_none(), "present now: {v}");
     }
 
-    // mutation: resolve no supersedes key (`&|_| None`), or give the target's path or key
-    // instead of its old id.
+    // E4c2-R3, R7: a chain entry is the reference of the superseded document: its key when that
+    // addresses it (one current holder, the session's repository), else its old id; at scope
+    // `umbrella` a superseded document of another repository is named by its old id.
+    // mutation: resolve no supersedes key (`&|_| None`); give old ids in place of keys; give the key
+    // of another repository's document; give the target's path.
     #[tokio::test]
-    async fn supersession_chain_names_the_old_id_of_the_superseded_document() {
+    async fn workspace_state_at_derived_supersession_chain_holds_references() {
         let p = past();
         let ctx = derived(&p);
 
         let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
         assert_eq!(
             artifact(&v, &p.root, "docs/newplan.md")["supersession_chain"],
-            json!([id_at(&p.root, "docs/sup.md")]),
+            json!(["sup"]),
             "{v}"
         );
         assert_eq!(
             artifact(&v, &p.root, "docs/a.md")["supersession_chain"],
             json!([]),
             "a document that cites nothing: {v}"
+        );
+
+        let tmp = TempDir::new().unwrap();
+        let base = fdt::base_of(&tmp);
+        let text = doc("spec", "active");
+        let superseding =
+            |key: &str| format!("{text}\n## Relations\n\n**Supersedes:** [[{key}]]\n");
+        let (a, b) = (superseding("a2"), superseding("b2"));
+        let alpha = fdt::member(
+            &base,
+            "alpha",
+            "alpha",
+            &[("docs/a.md", &a), ("docs/a2.md", &text)],
+        );
+        let beta = fdt::member(
+            &base,
+            "beta-dir",
+            "beta",
+            &[("notes/b.md", &b), ("notes/b2.md", &text)],
+        );
+        let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+        let v = state(&ctx, json!({"scope": "umbrella", "timestamp": i64::MAX})).await;
+        assert_eq!(
+            artifact(&v, &alpha, "docs/a.md")["supersession_chain"],
+            json!(["a2"]),
+            "the session's repository: {v}"
+        );
+        assert_eq!(
+            artifact(&v, &beta, "notes/b.md")["supersession_chain"],
+            json!([id_at(&beta, "notes/b2.md")]),
+            "another repository: {v}"
         );
     }
 
@@ -1897,10 +1964,10 @@ mod tests {
         assert_eq!(
             repo_paths(&v),
             [
-                at("alpha", &alpha, "docs/b.md"),
-                at("alpha", &alpha, "docs/z.md"),
-                at("beta", &beta, "docs/a.md"),
-                at("beta", &beta, "docs/c.md"),
+                at("alpha", "docs/b.md"),
+                at("alpha", "docs/z.md"),
+                at("beta", "docs/a.md"),
+                at("beta", "docs/c.md"),
             ],
             "each member's tree at its own newest commit at or before the time, by repo name \
              then rel_path: {v}"
@@ -1940,9 +2007,9 @@ mod tests {
         assert_eq!(
             repo_paths(&by_commit),
             [
-                at("alpha", &alpha, "docs/b.md"),
-                at("alpha", &alpha, "docs/z.md"),
-                at("beta", &beta, "docs/a.md"),
+                at("alpha", "docs/b.md"),
+                at("alpha", "docs/z.md"),
+                at("beta", "docs/a.md"),
             ],
             "{by_commit}"
         );
@@ -1983,9 +2050,9 @@ mod tests {
         assert_eq!(
             repo_paths(&v),
             [
-                at("alpha", &alpha, "docs/b.md"),
-                at("alpha", &alpha, "docs/late.md"),
-                at("alpha", &alpha, "docs/z.md"),
+                at("alpha", "docs/b.md"),
+                at("alpha", "docs/late.md"),
+                at("alpha", "docs/z.md"),
             ],
             "{v}"
         );

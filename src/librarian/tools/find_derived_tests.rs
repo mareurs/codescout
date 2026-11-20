@@ -1896,10 +1896,9 @@ fn old_repo_paths(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `(repo, rel)` as [`repo_paths`] lists it. `root` is the item's checkout: it names which
-/// member the item is from at the call site, and a derived item shows no absolute path to check
-/// it against.
-fn at(repo: &str, _root: &Path, rel: &str) -> (String, String) {
+/// `(repo, rel)` as [`repo_paths`] lists it: a derived item names its checkout by `repo` and
+/// shows no absolute path.
+fn at(repo: &str, rel: &str) -> (String, String) {
     (repo.to_string(), rel.to_string())
 }
 
@@ -1934,11 +1933,11 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
     assert_eq!(
         repo_paths(&v),
         [
-            at("beta", &beta, "docs/u.md"),
-            at("alpha", &alpha, "docs/b.md"),
-            at("alpha", &alpha, "docs/z.md"),
-            at("beta", &beta, "docs/a.md"),
-            at("alpha", &alpha, "docs/old.md"),
+            at("beta", "docs/u.md"),
+            at("alpha", "docs/b.md"),
+            at("alpha", "docs/z.md"),
+            at("beta", "docs/a.md"),
+            at("alpha", "docs/old.md"),
         ],
         "{v}"
     );
@@ -2139,7 +2138,7 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
         "the deadline was not kept: {:?}",
         started.elapsed()
     );
-    assert_eq!(repo_paths(&v), [at("alpha", &alpha, "docs/plan.md")], "{v}");
+    assert_eq!(repo_paths(&v), [at("alpha", "docs/plan.md")], "{v}");
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["partial"], true, "{v}");
     assert_eq!(v["hints"]["checkouts_pending"], json!(["slow"]), "{v}");
@@ -2158,10 +2157,7 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
         if v.get("partial").is_none() {
             assert_eq!(
                 repo_paths(&v),
-                [
-                    at("alpha", &alpha, "docs/plan.md"),
-                    at("slow", &slow, "docs/s.md")
-                ],
+                [at("alpha", "docs/plan.md"), at("slow", "docs/s.md")],
                 "{v}"
             );
             break;
@@ -2187,7 +2183,7 @@ async fn find_with_a_failed_member_is_partial_and_names_it_with_its_message() {
     let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    assert_eq!(repo_paths(&v), [at("alpha", &alpha, "docs/plan.md")], "{v}");
+    assert_eq!(repo_paths(&v), [at("alpha", "docs/plan.md")], "{v}");
     assert_eq!(v["partial"], true, "{v}");
     let failed = v["hints"]["checkouts_failed"]
         .as_array()
@@ -2226,10 +2222,7 @@ async fn find_offset_and_limit_page_over_the_merged_order() {
     let v = found(&ctx, json!({"scope": "umbrella", "offset": 1, "limit": 2})).await;
     assert_eq!(
         repo_paths(&v),
-        [
-            at("beta", &beta, "docs/b1.md"),
-            at("alpha", &alpha, "docs/a2.md")
-        ],
+        [at("beta", "docs/b1.md"), at("alpha", "docs/a2.md")],
         "{v}"
     );
     assert_eq!(v["hints"]["more_in_scope"], 1, "{v}");
@@ -2237,10 +2230,7 @@ async fn find_offset_and_limit_page_over_the_merged_order() {
     let v = found(&ctx, json!({"scope": "umbrella", "limit": 2})).await;
     assert_eq!(
         repo_paths(&v),
-        [
-            at("alpha", &alpha, "docs/a1.md"),
-            at("beta", &beta, "docs/b1.md")
-        ],
+        [at("alpha", "docs/a1.md"), at("beta", "docs/b1.md")],
         "{v}"
     );
     assert_eq!(v["hints"]["more_in_scope"], 2, "{v}");
@@ -2300,10 +2290,7 @@ async fn find_scope_all_aliases_umbrella_and_is_refused_without_one_as_today() {
     assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
     assert_eq!(
         repo_paths(&v),
-        [
-            at("alpha", &alpha, "docs/plan.md"),
-            at("beta", &beta, "docs/b.md")
-        ],
+        [at("alpha", "docs/plan.md"), at("beta", "docs/b.md")],
         "{v}"
     );
 
@@ -2386,9 +2373,9 @@ async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_th
     assert_eq!(
         got,
         [
-            at("alpha", &wt, "docs/A_Doc.md"),
-            at("alpha", &wt, "docs/W_Doc.md"),
-            at("beta", &beta, "docs/b.md"),
+            at("alpha", "docs/A_Doc.md"),
+            at("alpha", "docs/W_Doc.md"),
+            at("beta", "docs/b.md"),
         ],
         "the worktree's own checkout, with its uncommitted file: {v}"
     );
@@ -2432,10 +2419,7 @@ async fn find_scope_umbrella_keeps_only_the_documents_under_a_subdirectory_membe
     got.sort();
     assert_eq!(
         got,
-        [
-            at("alpha", &alpha, "sub/a.md"),
-            at("beta", &beta, "docs/b.md")
-        ],
+        [at("alpha", "sub/a.md"), at("beta", "docs/b.md")],
         "alpha's other/o.md is outside the member: {v}"
     );
 }
