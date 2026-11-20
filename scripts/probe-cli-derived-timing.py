@@ -22,7 +22,7 @@ WHAT EACH ROW LITERALLY COUNTS (seconds from `subprocess.run` start to its retur
   old catalog    `plain`, with five documents made by `codescout doc create`.
   box sequence   three `codescout call doc` processes in a row: create, then find, then update
                  by key (by id on the old catalog). The find refreshes after the create's file;
-                         the update runs on a refreshed index. The total is the sum of the three.
+                 the update runs on a refreshed index. The total is the sum of the three.
   concurrent cold  2 and then 5 `doc find` processes started together on `tip` with no
                  `derived.db`: the wall time until the last one ended, and how many of the
                  processes exited non-zero (every cold process builds the whole index itself,
@@ -32,8 +32,9 @@ WHAT EACH ROW LITERALLY COUNTS (seconds from `subprocess.run` start to its retur
 BLIND SPOTS. Each is a reason a figure here is a floor, not a forecast:
   * Warm cache: the clones were just written and the index files just read. A cold page cache
     is not measured (it needs root to drop caches).
-  * No load: the processes run one after another. A hook run under the load of a gate or a
-    build is slower, and the first build in particular reads every commit.
+  * No other load: the timed rows run one process at a time, and the concurrent rows run only
+    their own 2 or 5 processes together. A hook run under the load of a gate or a build is
+    slower, and the first build in particular reads every commit.
   * This repository's shape: ~10,500 commits and ~6,800 tracked files at 2026-11-19. A larger
     history makes the cold row larger; the other rows scale with the files that changed.
   * The old catalog holds five rows, not the thousands a long-lived machine catalog has. Its
@@ -57,6 +58,9 @@ import sys
 import time
 
 OPT_IN_LINE = "/.codescout/derived.db*"
+# The longest a concurrent process may run before the probe kills them all and gives up. A cold
+# build takes 5 to 11 s here; this is a bound on a hang, not a figure.
+PROCESS_TIMEOUT_S = 300
 
 
 def env_for(workdir, name):
@@ -184,7 +188,14 @@ class Probe:
                 for i in range(n)
             ]
             for p in procs:
-                p.wait()
+                try:
+                    p.communicate(timeout=PROCESS_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    for q in procs:
+                        q.kill()
+                    for q in procs:
+                        q.communicate()
+                    sys.exit(f"a concurrent `doc find` did not end within {PROCESS_TIMEOUT_S} s")
             walls.append(time.perf_counter() - t0)
             failed += sum(1 for p in procs if p.returncode != 0)
             total += n
@@ -233,15 +244,17 @@ def main():
     ap.add_argument("--keep", action="store_true", help="keep the two clones (each holds a 180 MB index in RAM on a tmpfs)")
     a = ap.parse_args()
     p = Probe(a)
-    p.prepare()
-    p.derived()
-    p.old()
-    p.box()
-    for n in (2, 5):
-        p.concurrent_cold(n)
-    if a.json:
-        print(json.dumps(p.rows, indent=1))
-    p.cleanup()
+    try:
+        p.prepare()
+        p.derived()
+        p.old()
+        p.box()
+        for n in (2, 5):
+            p.concurrent_cold(n)
+        if a.json:
+            print(json.dumps(p.rows, indent=1))
+    finally:
+        p.cleanup()
 
 
 main()
