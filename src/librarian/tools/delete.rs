@@ -248,13 +248,45 @@ fn file_half(state: &str) -> &'static str {
     }
 }
 
+/// The variables that make git act on another repository or read a path as a pattern, whatever the
+/// process exports: a hook or a parent git sets the first group; the `GIT_*_PATHSPECS` group changes
+/// how `--literal-pathspecs` is read (with one of them set, git exits 128 and every state would be
+/// `unknown`).
+const GIT_ENV_TO_REMOVE: [&str; 9] = [
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_WORK_TREE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
+/// `git --literal-pathspecs -C <dir>` with [`GIT_ENV_TO_REMOVE`] removed: the one place
+/// `file_git_state` builds a git command, so both its calls act on `dir`'s own repository and read
+/// the file name literally. `--literal-pathspecs` is a GLOBAL option, so it precedes the
+/// subcommand; without it `a*.md` would describe its sibling `ab.md` and `[b].md` would describe
+/// `b.md`.
+fn git_command(dir: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("--literal-pathspecs").arg("-C").arg(dir);
+    for var in GIT_ENV_TO_REMOVE {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
 /// What git can restore of `path` if it is deleted: `committed_clean` (all of it),
 /// `committed_with_uncommitted_edits` (the last commit — the edits are gone), `not_committed`
 /// (nothing: untracked, ignored, or added but never committed), `missing` (nothing: the path is
 /// not on disk and git does not track it), or `unknown` (git could not be
 /// asked, or answered with an error: no repository, no git binary, a corrupt index). The file name
-/// is read literally (`--literal-pathspecs`): `a*.md` is that file, not a pattern. One `git status --porcelain --ignored` call, plus one
-/// `git ls-files --error-unmatch` call when status prints nothing.
+/// is read literally (`--literal-pathspecs`): `a*.md` is that file, not a pattern. One
+/// `git status --porcelain --ignored` call, plus one `git ls-files --error-unmatch` call when
+/// status prints nothing. Both are built by [`git_command`], which also removes the variables that
+/// would redirect git.
 ///
 /// Exists because the dry run's `recoverable` sentence used to be an unconditional literal —
 /// *"the file is git-tracked and restorable"* — composed from the gate's design rationale
@@ -268,13 +300,7 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return "unknown";
     };
-    // `--literal-pathspecs` is a GLOBAL option, so it precedes the subcommand. Without it the file
-    // name is a pathspec pattern: `a*.md` would describe its sibling `ab.md`, and `[b].md` would
-    // describe `b.md`.
-    let Ok(out) = std::process::Command::new("git")
-        .arg("--literal-pathspecs")
-        .arg("-C")
-        .arg(dir)
+    let Ok(out) = git_command(dir)
         .args(["status", "--porcelain=v1", "--ignored", "--"])
         .arg(name)
         .output()
@@ -288,10 +314,7 @@ fn file_git_state(path: &std::path::Path) -> &'static str {
     let Some(xy) = status.lines().next().and_then(|l| l.get(..2)) else {
         // Git prints nothing for a tracked path identical to HEAD AND for a path that is neither
         // on disk nor tracked; only the index tells them apart.
-        let Ok(tracked) = std::process::Command::new("git")
-            .arg("--literal-pathspecs")
-            .arg("-C")
-            .arg(dir)
+        let Ok(tracked) = git_command(dir)
             .args(["ls-files", "--error-unmatch", "--"])
             .arg(name)
             .output()
@@ -661,22 +684,10 @@ mod tests {
         );
     }
 
-    /// A temp git repository with one file in the requested state. `-c` identities because a
-    /// CI runner has no global git user and `commit` would refuse.
+    /// A temp git repository with one file in the requested state. Setup goes through `git_in`.
     fn repo_with_file(state: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
-        };
+        let git = |args: &[&str]| git_in(tmp.path(), args);
         git(&["init", "-q"]);
         if state == "untracked_hidden" {
             // Config that makes `git status` omit untracked files: an existing, untracked file
@@ -784,36 +795,26 @@ mod tests {
         assert_ne!(got, "missing");
         assert_eq!(got, "committed_with_uncommitted_edits");
     }
-    /// An initialised temp repository. Every `GIT_*` variable a parent git or a hook can export is
-    /// removed from the setup commands, so they act on THIS repository whatever the outer process
-    /// exports (`file_git_state` itself inherits the environment; see the report on that).
+    /// Setup git for the test repositories: `file_git_state`'s own builder (so the variables it removes are
+    /// removed here by the same list) plus `-c` identities, because a CI runner has no global git user
+    /// and `commit` would refuse.
     fn git_in(dir: &std::path::Path, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C")
-            .arg(dir)
+        let out = super::git_command(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args);
-        for var in [
-            "GIT_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_WORK_TREE",
-            "GIT_PREFIX",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            cmd.env_remove(var);
-        }
-        let out = cmd.output().unwrap();
+            .args(args)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "git {args:?}: {out:?}");
     }
 
     /// A file name with glob characters is a name, not a pattern. As a pattern, `[b].md` matches the
     /// committed sibling `b.md`, so `git status -- [b].md` prints the SIBLING's line (` M b.md` when the
-    /// sibling has uncommitted edits) and the preview described the wrong file. (A clean sibling hides
-    /// the bug: status then prints nothing and the `ls-files` fallback answers from the right call, which
-    /// is why the dirty rows are here.) `a*.md` and `x?.md` also match their own literal name, so they
-    /// only prove the sort order does not rescue them. Each row asserts both sides, so the test cannot
-    /// pass by the sibling and the file swapping roles.
+    /// sibling has uncommitted edits) and the preview described the wrong file. A clean sibling hides
+    /// the bug: status then prints nothing and the `ls-files` fallback answers from the right call, so
+    /// the dirty rows are the ones that expose it. In them, git lists tracked changes before untracked
+    /// files (` M ab.md` before `?? a*.md`), so the sibling's line is the first one the state reads;
+    /// that sort order is what makes the bug visible for `a*.md` and `x?.md` too. Each row asserts
+    /// both sides, so the test cannot pass by the sibling and the file swapping roles.
     #[test]
     fn file_git_state_does_not_expand_glob_characters_in_a_file_name() {
         for (tracked, odd, sibling_dirty) in [
@@ -847,6 +848,41 @@ mod tests {
                 },
                 "{tracked} (dirty: {sibling_dirty})"
             );
+        }
+    }
+    /// `file_git_state` builds both its git calls with `git_command`, so inspecting that one builder
+    /// covers both (and `Command::new("git")` appears once in this file outside tests). The process
+    /// environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy. The builder
+    /// must name `--literal-pathspecs` as a global option before `-C`, and must remove every variable
+    /// that redirects git or changes how pathspecs are read; with `GIT_GLOB_PATHSPECS` and its siblings
+    /// set next to `--literal-pathspecs`, git exits 128 and every state would be `unknown`.
+    #[test]
+    fn the_git_builder_removes_the_variables_that_redirect_git_and_reads_names_literally() {
+        let cmd = super::git_command(std::path::Path::new("."));
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            &args[..2],
+            [
+                std::ffi::OsStr::new("--literal-pathspecs"),
+                std::ffi::OsStr::new("-C")
+            ],
+            "a global option goes before the subcommand"
+        );
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+        ] {
+            let entry = cmd
+                .get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(var));
+            assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
         }
     }
 
