@@ -462,7 +462,7 @@ derived index these are not shown:
 `mutates_artifacts` in `event_list`, and the `mutates` edges of `graph`, mix two forms.
 A form `[[key]]` (or `[[repo/key]]` with the name committed in this checkout's
 `.codescout/repo.toml`) that names exactly one document of the index shows that
-document's old id. Any other form shows its own text: a key that no document has or
+document's key. Any other form shows its own text: a key that no document has or
 that several share, an entry `[[key:TOKEN]]`, another repository. `graph` adds no node
 for any `mutates` target: the edge's `dst` is a node only when the walk visits that
 document for another reason.
@@ -564,15 +564,16 @@ it is on MCP, and a refused key leaves no audit stamp.
 (`create`, `link`, `augment`, `append_entry`, `update_entry`) it is relative to the first
 managed root that contains the file: the session's git root, then its project root, then
 the workspace roots. In an ordinary session that is the git root. It is left out when no
-managed root holds the file. A `create` result is `{id, abs_path, rel_path, key}`; when
-no managed root holds the new file, `rel_path` is left out and `key` is `null`. A create
-of an entry in a collection adds `collection`.
-`doc(update)` results, `doc(state_at)` results and `doc(graph)` nodes do not change,
-and a read of the old catalog gains no field. `id` and `abs_path` remain in every output
-that has them until the cutover window (E4c-2) removes them.
+managed root holds the file. Where no index is derived, a `create` result is
+`{id, abs_path, rel_path, key}`; when no managed root holds the new file, `rel_path` is left
+out and `key` is `null`. A create of an entry in a collection adds `collection`.
+A read of the old catalog gains no field. On the derived path, [Keys in output](#keys-in-output)
+says which outputs drop `id` and `abs_path`.
 
 `doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
-wrote, so their answer carries `abs_path` and `rel_path`. `link` and `augment` answered the
+wrote: on the derived path by `key` and `rel_path` (see Keys in output), elsewhere by
+`abs_path` and `rel_path`. The rest of this paragraph describes the answers where no index is
+derived. `link` and `augment` answered the
 bare string `"ok"`; the answer is now `{"status": "ok", "abs_path": …, "rel_path": …}`, and in
 `codescout doc link --json` and `codescout doc augment --json` that replaces the string
 `"ok"`. `append_entry` and `update_entry` already answered with an object (`id` or `entry_id`,
@@ -592,9 +593,8 @@ the CLI still prints `ok`.
 In a repository that has opted in, the CLI reads the derived index of the checkout, as
 the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
 with no git repository, and in a repository without the committed ignore line, a CLI
-read answers from the old catalog as before and creates no `derived.db`. Writes change
-in every repository: the `create`, `link`, `augment`, `append_entry` and `update_entry`
-answers above do not depend on the index.
+read answers from the old catalog as before and creates no `derived.db`. A write answers by
+`key` in a repository that has opted in and by `abs_path` elsewhere (see Keys in output).
 
 Three things differ from a server call:
 
@@ -648,6 +648,75 @@ repeat call succeeds, because the index exists by then; run one read first when 
 start many. The remedy is not decided. The record is
 `docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
 and the probe is `scripts/probe-cli-derived-timing.py`.
+
+## Keys in output
+
+In this section, "derived" means a repository that has opted in: its root `.gitignore`
+at `HEAD` holds `/.codescout/derived.db*` (see
+[Reading through the derived index](#reading-through-the-derived-index)).
+
+On the derived path an output object that names a document carries `key` (a string, or
+`null` when the file name gives none) and `rel_path`, and no `abs_path`. It carries the
+16-hex `id` too exactly when the key cannot address the document:
+
+- the key is `null`;
+- another document of the same checkout holds the key;
+- the document belongs to another repository than the session's (an item at scope
+  `umbrella` or `all`, or a `create` into a root outside the session's git root);
+- the check could not run: git could not list the checkout to count the key's holders
+  for a write, or a document of a past tree in `workspace_state_at` is not held under
+  that key now.
+
+The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
+hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
+`doc(event_list)`, and the results of `doc(create)`, `doc(update)`, `doc(link)`,
+`doc(augment)`, `doc(append_entry)` and `doc(update_entry)`:
+
+- A field that holds references holds one string per document: the key where the
+  document's object would drop its `id`, else the id. These are the `src` and `dst` of a
+  `graph` edge, the `artifact_id` of a `graph` event node, and `supersession_chain` in
+  `state_at` and `workspace_state_at`, which lists only superseded documents whose key
+  one document holds (`supersession_keys` lists every key the relation names). A `graph`
+  artifact node is `{node_type, key}`, with `id` by the rule.
+- A `mutates` form, in `event_list`'s `mutates_artifacts` and in `graph`'s `mutates`
+  edges, shows the bare key when exactly one document holds it, else the form's own text.
+- `state_at` names its subject by `key`, and by `id` by the rule; it has no `rel_path`.
+- `update` answers `{key, updated}`, with `id` by the rule. In a linked worktree a write to
+  a main-checkout id keeps the hex `requested_id` it was given.
+- `link` and `augment` answer `{status, key, rel_path}`, with `id` by the rule. A
+  `supersedes` link names the destination the same way, at the top level and in
+  `superseded`.
+- In an `append_entry` answer `id` is the entry token, and `update_entry` names its entry
+  by `entry_id`; both keep `artifact_id` (the ledger's 16-hex id) only where the key cannot
+  address the ledger.
+- `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
+  addresses the document.
+
+Every `id` field also takes a key or `[[key]]` as input. A write resolves a key over the
+old catalog: a document that the old catalog lacks, or holds under a stale row, is
+refused with a remedy that names `reindex` and the 16-hex id. The derived read showed no
+id for that document: run `reindex`, then retry the write by key.
+
+**The old path.** A repository that has not opted in reads the old catalog. Its outputs
+keep `id` and `abs_path` wherever they have them, and its reads gain no `key` or
+`rel_path`.
+
+**What still shows a 16-hex id or an absolute path on the derived path**, and the plan
+that removes it:
+
+| Output | Plan |
+|---|---|
+| `doc(find)` with `semantic`, and `matched.retrieve` | E5 |
+| `librarian(context)` and its `anchor_id` | E5 |
+| `doc(get)` `links` (`src_id`, `dst_id`) and the hex echo in `id_note` | E6 |
+| `artifact_id` in `gather`, `refresh` and `list_stale`; `delete` results; `goal_aggregation` | E6 |
+| `move`, `graft` and `rekey_prefix` results; `requested_id`; `shadow_id` | E7 |
+| `doctor` and `audit_log` ids | E8 |
+| `tracker_id` in `constitution-check` | no plan names it |
+| the `scope` block of `doc(find)` and `librarian(workspace_state_at)`: the session's project folder and git root as absolute paths, a checkout and not a document | no plan names it |
+
+A document whose key is `null` or shared keeps its `id` in every output until it is
+renamed: `codescout key-gate` lists those names, and step 2 of the cutover renames them.
 
 ## Exit codes
 

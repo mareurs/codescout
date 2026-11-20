@@ -17,7 +17,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]`; `create` and derived `get`/`find` give `key` (`null` if none) and `rel_path` |
+| `id` | string (16-hex) | `move` re-mints it. Input takes a key or `[[key]]`; `create` and derived `get`/`find` give `key` and `rel_path`, `id` only for a null or shared key |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |
@@ -26,7 +26,7 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 | `topic` | string | Semantic topic for `librarian(action="context")` grouping |
 | `rel_path` | string | Path relative to repo root |
 
-**Important:** use `id` for stable references (links, events) and `rel_path`
+**Important:** use `key` for stable references (links, events) and `rel_path`
 (catalog-only, not in frontmatter) for filesystem lookups.
 
 **Required fields for `action="create"`:**
@@ -368,7 +368,8 @@ Returns BFS traversal of linked artifacts up to `depth` (1–3).
 `doc(action="link")` also writes one line `**<Label>:** [[key]]` under a `## Relations`
 heading at the end of the source document. The label is the rel in sentence case:
 `depends_on` gives `Depends on`. The line goes in before the row. The result names the file
-written (`abs_path`, and `rel_path` when a root holds it): a plain link returns
+written by `key` and `rel_path`, `id` too where the key cannot name it (`abs_path` where no
+index is derived): a plain link returns
 `{status: "ok", ...}`, a skipped line `{ok: true, text_twin: "skipped: <reason>", ...}`, and
 a `supersedes` link an object with `text_twin`. The same link twice
 leaves one line and one row.

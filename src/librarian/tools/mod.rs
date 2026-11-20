@@ -952,6 +952,11 @@ mod readme_extra_key_tests;
 #[cfg(test)]
 mod write_result_derived_tests;
 
+/// The G6 sweep: no derived-path output names a document by a 16-hex id or an absolute path
+/// outside its allowlist (E4c-2 Task 7).
+#[cfg(test)]
+mod g6_sweep_tests;
+
 /// `update` on a lifecycle entry (see `lifecycle_update`).
 #[cfg(test)]
 mod lifecycle_update_tests;
