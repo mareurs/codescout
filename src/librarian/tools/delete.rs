@@ -249,11 +249,10 @@ fn file_half(state: &str) -> &'static str {
     }
 }
 
-/// The variables that change how `--literal-pathspecs` is read: with one of them set, git exits 128
-/// and every state would be `unknown`. Removed together with
-/// [`GIT_REDIRECTING_ENV`](crate::util::git_env::GIT_REDIRECTING_ENV), the shared list of the
-/// variables that make git act on another repository (a hook or a parent git sets those). The list
-/// in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs) is a subset; extend both.
+/// The three pathspec variables that make `--literal-pathspecs` exit 128 or change its meaning: with
+/// one of them set, git exits 128 and every state would be `unknown`. The six variables that
+/// redirect git are [`GIT_REDIRECTING_ENV`](crate::util::git_env::GIT_REDIRECTING_ENV), chained at
+/// the use site in [`git_command`].
 const GIT_PATHSPEC_ENV_TO_REMOVE: [&str; 3] = [
     "GIT_GLOB_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
