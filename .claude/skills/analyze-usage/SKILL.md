@@ -59,21 +59,23 @@ The `-line` flag formats output as `column = value` pairs — readable in markdo
 
 **A. Overview**
 
-The counts are MCP calls only. The door (`codescout call`) writes its own rows as `tool_name = 'call:doc'`; they would add to the totals, lower the error rate and add a session that never made an MCP call. They are reported apart as `door_calls`.
+The counts are MCP calls only. The door (`codescout call`) writes its own rows as `tool_name = 'call:<tool>'` (today `call:doc`; a call to any tool through the door is a `call:` row); they would add to the totals, lower the error rate and add a session that never made an MCP call. They are reported apart as `door_calls`.
 
 ```sql
-SELECT COALESCE(SUM(tool_name != 'call:doc'), 0) as total_calls,
-       ROUND(100.0 * SUM(CASE WHEN outcome='error' AND tool_name != 'call:doc' THEN 1 ELSE 0 END) / NULLIF(SUM(tool_name != 'call:doc'), 0), 1) as error_pct,
-       MIN(CASE WHEN tool_name != 'call:doc' THEN DATE(called_at) END) as from_date,
-       MAX(CASE WHEN tool_name != 'call:doc' THEN DATE(called_at) END) as to_date,
-       COUNT(DISTINCT CASE WHEN tool_name != 'call:doc' THEN session_id END) as sessions,
-       COALESCE(SUM(tool_name = 'call:doc'), 0) as door_calls
+SELECT COALESCE(SUM(tool_name NOT LIKE 'call:%'), 0) as total_calls,
+       ROUND(100.0 * SUM(CASE WHEN outcome='error' AND tool_name NOT LIKE 'call:%' THEN 1 ELSE 0 END) / NULLIF(SUM(tool_name NOT LIKE 'call:%'), 0), 1) as error_pct,
+       MIN(CASE WHEN tool_name NOT LIKE 'call:%' THEN DATE(called_at) END) as from_date,
+       MAX(CASE WHEN tool_name NOT LIKE 'call:%' THEN DATE(called_at) END) as to_date,
+       COUNT(DISTINCT CASE WHEN tool_name NOT LIKE 'call:%' THEN session_id END) as sessions,
+       COALESCE(SUM(tool_name LIKE 'call:%'), 0) as door_calls
 FROM tool_calls;
 ```
 
 > If `total_calls` is 0, skip this project entirely — do not include it in the report. (Rows of the door alone do not make a project: its MCP use is zero.)
 
 **B. Tool popularity**
+
+The door's rows appear here as `call:<tool>` rows of their own (for example `call:doc`). They are door calls, not MCP calls: do not add them to the MCP row of the same tool.
 
 > **A window spanning 2026-09-02 must UNION the old and new tool names, or it splits one
 > tool's history into two rows and under-reports both.** The tool-surface collapse renamed
@@ -138,11 +140,13 @@ ORDER BY latency_ms DESC LIMIT 15;
 ```
 
 **G. Session summary** (top 15)
+
+The door's `call:` rows are left out, so `total_calls` here is the session's MCP calls, the same population as query A. The trigger criteria in step 7 read this figure.
 ```sql
 SELECT session_id, COUNT(*) as total_calls,
        SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END) as errors,
        GROUP_CONCAT(DISTINCT tool_name) as tools_used
-FROM tool_calls WHERE session_id IS NOT NULL
+FROM tool_calls WHERE session_id IS NOT NULL AND tool_name NOT LIKE 'call:%'
 GROUP BY session_id ORDER BY total_calls DESC LIMIT 15;
 ```
 
