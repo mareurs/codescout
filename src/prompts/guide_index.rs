@@ -1068,6 +1068,9 @@ Body Mu.
     /// the rest name no scanned path, so they route to `librarian` and no
     /// tracker-conventions declaration could ever reach them — see SECTION_WAIVERS.
     ///
+    /// Since E4c-1 a `create` result and a derived `get` or `find` item name `rel_path` beside
+    /// `abs_path`; `names_path_containing` reads either, so these shapes route as before.
+    ///
     /// **A bound on bytes as well as on headings.** `MAX_AUTO_INJECT_GUIDE_BYTES` is
     /// the size a harness may save to disk unread; a "section" set larger than that
     /// would be the old whole-topic problem in several blocks.

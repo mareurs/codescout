@@ -17,14 +17,14 @@ Every artifact is a markdown file with YAML frontmatter stored under the project
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]`; `get` and `find` output show it as `key` |
+| `id` | string (16-hex) | Auto-assigned; `move` re-mints it. Input also takes a key or `[[key]]`; `create` and derived `get`/`find` give `key` (`null` if none) and `rel_path` |
 | `kind` | string | `spec`, `plan`, `adr`, `tracker`, or any custom kind |
 | `status` | string | `draft`, `active`, `done`, `archived` — or any custom value |
 | `title` | string | Human-readable title |
 | `owners` | list | Owner names or handles |
 | `tags` | list | Free-form tags for filtering |
 | `topic` | string | Semantic topic for `librarian(action="context")` grouping |
-| `rel_path` | string | Path relative to repo root (e.g. `docs/plans/foo.md`) |
+| `rel_path` | string | Path relative to repo root |
 
 **Important:** use `id` for stable references (links, events) and `rel_path`
 (catalog-only, not in frontmatter) for filesystem lookups.

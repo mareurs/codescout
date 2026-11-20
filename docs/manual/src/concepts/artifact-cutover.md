@@ -421,8 +421,10 @@ reads the old catalog, as before.
 | `librarian(workspace_state_at)` | The tree of the cutoff commit, at scope `project`, `repo`, `umbrella` or `all`. |
 | `doc(find)` | A structured find at scope `project`, `repo`, `umbrella` or `all`. |
 
-These read the old catalog: `doc(find)` with `semantic`, `librarian(status)`,
-`librarian(context)`, and the CLI (`codescout doc …`).
+These read the old catalog: `doc(find)` with `semantic`, `librarian(status)` and
+`librarian(context)`. The CLI (`codescout doc …` and `codescout call doc`) reads the
+derived index in a repository that has opted in, and the old catalog elsewhere: see
+[The CLI and `rel_path`](#the-cli-and-rel_path).
 
 The per-document readers (`get`, `event_list`, `graph`, `state_at`) resolve their `id` in
 the session's own checkout only. A key names a document of this checkout; a
@@ -539,6 +541,80 @@ A member with no `derived.db` yet builds it on its first open: 6 to 10 seconds a
 a repository the size of codescout's own. In a measurement on one 64-thread machine, 16
 to 17 such members opened at once answered within the 30 seconds. With 18 or more, at
 most one answered: the builds share the processors and finish together.
+
+## The CLI and `rel_path`
+
+`codescout doc <verb>` and `codescout call doc` both send the verb through the dispatcher
+of the MCP `doc` tool. A key (`conventions` or `[[conventions]]`) works in the id argument
+of every verb: `get`, `update`, `move`, `link`, `augment`, `event create` and
+`event list` included. A key that two files hold, or that no file holds, is refused as
+it is on MCP, and a refused key leaves no audit stamp.
+
+### Where `key` and `rel_path` appear
+
+| Output | `key` | `rel_path` |
+|---|---|---|
+| `doc(get)`, read from the derived index | string, or `null` when the file name gives none | path of the document |
+| each item of `doc(find)`, read from the derived index | string, or `null` | path of the item |
+| each item of `librarian(workspace_state_at)`, read from the derived index | string, or `null` | path of the document in the tree of the cutoff commit |
+| `doc(create)` result, in every repository | string, or `null` when the name gives none | path of the new file |
+
+`rel_path` is relative to the git root, with `/` separators. At scope `umbrella` and
+`all` it is relative to the git root of the item's own `repo`. A `create` result is
+`{id, abs_path, rel_path, key}`; a create of an entry in a collection adds `collection`.
+`doc(update)` results, `doc(state_at)` results and `doc(graph)` nodes do not change,
+and a read of the old catalog gains no field. `id` and `abs_path` stay in every output
+that has them today.
+
+`doc(link)` and `doc(augment)` name the file they wrote:
+`{"status": "ok", "abs_path": …, "rel_path": …}`. In `codescout doc link --json` and
+`codescout doc augment --json` that replaces the string `"ok"`. A `link` whose text twin
+was skipped answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The
+human mode of the CLI still prints `ok`.
+
+### What the CLI reads
+
+In a repository that has opted in, the CLI reads the derived index of the checkout, as
+the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
+with no git repository, and in a repository without the committed ignore line, the CLI
+reads the old catalog, creates no `derived.db`, and its output is as before.
+
+Three things differ from a server call:
+
+- **The project.** The CLI's current project is the canonicalised working directory of
+  the process, or `--project`. Run from a subdirectory of a checkout, `find` is scoped
+  to that subdirectory, while `rel_path` stays relative to the git root and the index
+  is the repository's. `--project` naming another repository reads that repository.
+  From a linked worktree the CLI gives the ids and paths the server gives.
+- **Umbrellas.** The CLI takes umbrellas from the global registry only. The server also
+  reads the project's own `.codescout/workspace.toml`. A project that declares its
+  umbrella only there has no umbrella in the CLI, and `scope="umbrella"` is refused.
+- **The timeout.** `tool_timeout_secs` is the default, 60 seconds.
+
+### Cost of the first read
+
+A checkout with no `.codescout/derived.db` builds it on the first read. A read that
+builds or refreshes the index logs one INFO line, `derived index refreshed`, on stderr.
+Standard output stays JSON in `--json` mode, and a read of a current index logs no
+such line.
+
+Measured on 2026-11-19 in a release build, on a clone of this repository (about
+10,500 commits, 6,800 tracked files): the first read took 5.5 to 5.6 seconds, a read of
+a current index 0.07 to 0.08 seconds, and a read after one uncommitted edit 0.13 to 0.14
+seconds (medians of `get` and `find`). Earlier
+measurements of a first build gave 5 to 18 seconds (the 6 to 10 seconds above is one of
+them). The 5.5 seconds and the 5 to 18 seconds do not agree, and neither is a bound. A
+process that a hook runs on a fresh checkout can pay the first build; whether that
+hook's timeout covers it is not checked here.
+
+Several processes that start together on a checkout with no `derived.db` each build
+the whole index and then wait for one write lock. A process that waits longer than 5
+seconds exits 1 with `database is locked` and prints no answer. In a release build, 3
+of 15 runs of 5 processes had one such failure; 25 runs of 2 or 3 processes had none.
+A repeat call succeeds, because the index exists by then; run one read first when you
+start many. The remedy is not decided. The record is
+`docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
+and the probe is `scripts/probe-cli-derived-timing.py`.
 
 ## Exit codes
 
