@@ -1557,7 +1557,14 @@ mod tests {
         for k in &t.git().unset {
             sh.env_remove(k);
         }
-        let _ = sh.output().unwrap();
+        let out = sh.output().unwrap();
+        // Positive control: the shell ran the pasted commands. Measured: the shell exits 1 and prints
+        // git commit's "no changes added to commit" on stdout, because `commit` ran with the literal
+        // path `[id].txt` and had nothing to commit for it. Without these assertions, a shell that ran
+        // nothing would leave the checks below true.
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(stdout.contains("no changes added to commit"), "{stdout}");
         // The glob did not reach `i.txt`: it keeps our edit, is not committed, and `x.txt` stays staged.
         assert_eq!(
             std::fs::read_to_string(t.repo.path().join("i.txt")).unwrap(),
