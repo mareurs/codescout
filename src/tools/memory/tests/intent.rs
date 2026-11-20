@@ -932,6 +932,68 @@ mod with_a_doc_tool {
             );
         }
     }
+    /// A box `now` whose new body would balance an entry's unbalanced fences (the stray fence is in
+    /// `Now`) is refused through the tool, the entry is left as it was, and the remedy names the
+    /// call that edits an entry anywhere: `memory(action="edit", box=...)`.
+    #[tokio::test]
+    async fn now_that_would_balance_an_entrys_fences_names_the_box_edit_remedy() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let body = "## Goal\n\ng\n\n## Now\n\n```\nstate\n";
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Stray fence", "content": body
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+        let before = std::fs::read_to_string(&path).unwrap();
+
+        let err = Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Stray fence", "content": "fresh" }),
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        let r = refusal(&err);
+        assert!(
+            r.message.contains("own code fences do not balance")
+                && r.message.contains("would balance them"),
+            "{r}"
+        );
+        assert!(
+            r.hint()
+                .is_some_and(|h| h.contains("memory(action=\"edit\", box=")),
+            "{r}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // The remedy works: a box edit removes the stray fence, and `now` then replaces the section.
+        Memory
+            .call(
+                json!({
+                    "action": "edit", "box": "notes", "subject": "Stray fence",
+                    "old_string": "```\nstate", "new_string": "state"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("edit: {e:#}"));
+        Memory
+            .call(
+                json!({ "action": "now", "box": "notes", "subject": "Stray fence", "content": "fresh" }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("now after the fix: {e:#}"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("## Now\n\nfresh"));
+    }
 
     #[tokio::test]
     async fn read_with_a_box_and_a_zero_limit_is_refused() {
