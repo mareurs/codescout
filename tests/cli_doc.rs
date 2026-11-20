@@ -142,6 +142,11 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // entirely and could never catch the bug again.
     // docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md
     cmd.env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
+    // `codescout call doc` adds a `_guide` key to the first answer of a shape when
+    // CLAUDE_CODE_SESSION_ID is set (`attach_door_guide`, src/cli/call.rs). A test run inside a
+    // Claude Code session inherits the variable, and the two-door parity tests would then see a
+    // key that `codescout doc` never adds. `cli_call.rs` strips it for the same reason.
+    cmd.env_remove("CLAUDE_CODE_SESSION_ID");
     // Run in the test's own directory unless a test says otherwise. The CLI reads the derived
     // index of the repository it runs in (E4c1-R7): a process left in the cargo test's cwd would
     // build and write `<this checkout>/.codescout/derived.db`, and three of them at once lock each
