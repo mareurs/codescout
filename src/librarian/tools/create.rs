@@ -556,8 +556,9 @@ fn finalize_in_tx(
 /// Write one new document and its catalog row: the one write path of `doc(action="create")`,
 /// entry create and collection create, so every guard below applies to all three.
 ///
-/// Returns `{"id", "abs_path", "rel_path", "key"}`: `rel_path` is git-root-relative and `key`
-/// is the file's key, `null` when its name and the key space give none.
+/// Returns `{"id", "abs_path", "rel_path", "key"}`: `rel_path` is relative to the first managed
+/// root that holds the file (the git root in an ordinary session; see `written_location`) and
+/// `key` is the file's key, `null` when its name and the key space give none.
 pub(super) async fn write_new(
     ctx: &ToolContext,
     repo: Option<&str>,
@@ -739,10 +740,11 @@ pub(super) async fn write_new(
     }
 
     let mut out = json!({"id": id, "abs_path": crate::util::fs::to_forward_slash(&row.abs_path)});
-    // The names a reader needs once `abs_path` is gone (E4c1-R3, R4, R5): the git-root-relative
-    // path, as every derived read names it, and the key the scanner will give the file, `null`
-    // when its name or the key space gives none. A write that has landed is never refused for
-    // either, so an unreadable location leaves `rel_path` out and the key `null`.
+    // The names a reader needs once `abs_path` is gone (E4c1-R3, R4, R5): the path below the
+    // first managed root that holds the file (`written_location`), and the key the scanner will
+    // give the file, `null` when its name or the key space gives none. A write that has landed
+    // is never refused for either, so an unreadable location leaves `rel_path` out and the key
+    // `null`.
     out["key"] = Value::Null;
     if let Some((root, rel)) = super::written_location(ctx, &full) {
         if let Some(key) = super::key_below(&root, &rel) {

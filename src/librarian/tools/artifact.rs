@@ -212,7 +212,8 @@ fn write_target_id(action: &str, args: &Value) -> Option<WriteTarget> {
 /// (`docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md`, amended 2026-10-17).
 /// Only when the id resolves and the result names no path of its own: a failed lookup leaves
 /// the result exactly as the tool returned it. The path is named twice, `abs_path` and the
-/// git-root-relative `rel_path` (omitted when no managed root holds the file).
+/// path relative to the first managed root that holds the file (`root_and_rel_path`), which in
+/// an ordinary session is the git root (omitted when no managed root holds the file).
 ///
 /// The catalog lock is taken again here, after the write. A `merge_worktree` or abandon that
 /// lands in that window makes the result name the main row's path, or none: cosmetic, the
@@ -247,8 +248,9 @@ fn name_the_target(ctx: &ToolContext, target: Option<&WriteTarget>, mut out: Val
             "abs_path".to_string(),
             json!(crate::util::fs::to_forward_slash(&landed)),
         );
-        // Beside it, the git-root-relative form (E4c1-R3, R5), so a result keeps a location once
-        // `abs_path` goes. A path no managed root holds has none to give.
+        // Beside it, the path below the first managed root that holds the file (E4c1-R3, R5), so
+        // a result keeps a location once `abs_path` goes. A path no managed root holds has none
+        // to give.
         if let Some((_, rel)) = super::written_location(ctx, &landed) {
             obj.insert("rel_path".to_string(), json!(rel));
         }

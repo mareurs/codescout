@@ -593,8 +593,8 @@ In a repository that has opted in, the CLI reads the derived index of the checko
 the server does. A read may write `<git root>/.codescout/derived.db`. In a directory
 with no git repository, and in a repository without the committed ignore line, a CLI
 read answers from the old catalog as before and creates no `derived.db`. Writes change
-in every repository: the `create`, `link` and `augment` answers above do not depend on
-the index.
+in every repository: the `create`, `link`, `augment`, `append_entry` and `update_entry`
+answers above do not depend on the index.
 
 Three things differ from a server call:
 
@@ -641,7 +641,8 @@ polls for the lock, so a process can be passed over again and again. One that wa
 than 5 seconds exits 1 with `database is locked` and prints no answer. Measured on this
 repository, in a release build: 25 runs of 2 or 3 processes had no failure; 3 of 15 runs
 of 5 processes had one failed process each (3 of 75 processes); 2 of 2 runs of 8 processes
-had 3 failed processes each. In a dev build, which is the build the tests use: 3 runs of 3
+had 3 failed processes each (the runs of 8 used a copy of the binary with statement names
+added to its errors, not the release binary itself). In a dev build, which is the build the tests use: 3 runs of 3
 processes had no failure, and 3 of 3 runs of 5 processes had 2 failed processes each. A
 repeat call succeeds, because the index exists by then; run one read first when you
 start many. The remedy is not decided. The record is

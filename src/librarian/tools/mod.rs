@@ -568,10 +568,11 @@ fn rel_path_below(root: &str, full: &str, windows: bool) -> Option<String> {
 }
 
 /// Where the document at `full` sits, as a write result names it: the root that holds it and its
-/// path below that root (git-root-relative, `/`-separated; E4c1-R4), read as every other write
-/// reads it (`root_and_rel_path` over `managed_roots`). `None` when no managed root holds the
-/// path or its spelling is not UTF-8 (the answer is advisory: a write that has already happened
-/// is never refused for it).
+/// path below that root (`/`-separated; E4c1-R4). The root is the first of `managed_roots` that
+/// holds the file: the session's git root, then its project path, then the workspace roots, so
+/// in an ordinary session `rel_path` is git-root-relative. Read as every other write reads it
+/// (`root_and_rel_path`). `None` when no managed root holds the path or its spelling is not
+/// UTF-8 (the answer is advisory: a write that has already happened is never refused for it).
 pub(crate) fn written_location(
     ctx: &ToolContext,
     full: &std::path::Path,

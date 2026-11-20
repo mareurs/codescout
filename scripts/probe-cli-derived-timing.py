@@ -40,7 +40,11 @@ BLIND SPOTS. Each is a reason a figure here is a floor, not a forecast:
   * The old catalog holds five rows, not the thousands a long-lived machine catalog has. Its
     read cost depends little on that, but this probe does not show it.
   * One edit of one small file. A refresh after a `git checkout` or a rebase walks more.
-  * The binary decides: pass a release build. A dev build (opt-level 0) was not measured.
+  * The binary decides: pass a release build. This script was run on a release build only,
+    and none of its rows has a dev-build (opt-level 0) figure. The dev-build failure counts of
+    the concurrent cold rows in the bug file (N=3: 0 of 3 runs failed; N=5: 2 of 5 processes
+    failed in each of 3 runs) were measured before this script held those rows, with scratch
+    scripts that are not committed; they are not output of this script.
   * Qdrant is pointed at a closed port and no embedder is configured, so a call that waits for
     either is not shown.
 
