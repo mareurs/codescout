@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::ToolContext;
 use crate::librarian::catalog::artifact;
+use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 #[derive(Deserialize)]
 struct Args {
@@ -248,24 +249,18 @@ fn file_half(state: &str) -> &'static str {
     }
 }
 
-/// The variables that make git act on another repository or read a path as a pattern, whatever the
-/// process exports: a hook or a parent git sets the first group; the `GIT_*_PATHSPECS` group changes
-/// how `--literal-pathspecs` is read (with one of them set, git exits 128 and every state would be
-/// `unknown`). A superset of the list in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs);
-/// extend both.
-const GIT_ENV_TO_REMOVE: [&str; 9] = [
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_PREFIX",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
+/// The variables that change how `--literal-pathspecs` is read: with one of them set, git exits 128
+/// and every state would be `unknown`. Removed together with
+/// [`GIT_REDIRECTING_ENV`](crate::util::git_env::GIT_REDIRECTING_ENV), the shared list of the
+/// variables that make git act on another repository (a hook or a parent git sets those). The list
+/// in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs) is a subset; extend both.
+const GIT_PATHSPEC_ENV_TO_REMOVE: [&str; 3] = [
     "GIT_GLOB_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// `git --literal-pathspecs -C <dir>` with [`GIT_ENV_TO_REMOVE`] removed: the one place
+/// `git --literal-pathspecs -C <dir>` with [`GIT_REDIRECTING_ENV`] and [`GIT_PATHSPEC_ENV_TO_REMOVE`] removed: the one place
 /// `file_git_state` builds a git command, so both its calls act on `dir`'s own repository and read
 /// the file name literally. `--literal-pathspecs` is a GLOBAL option, so it precedes the
 /// subcommand; without it `a*.md` would describe its sibling `ab.md` and `[b].md` would describe
@@ -273,7 +268,10 @@ const GIT_ENV_TO_REMOVE: [&str; 9] = [
 fn git_command(dir: &std::path::Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("--literal-pathspecs").arg("-C").arg(dir);
-    for var in GIT_ENV_TO_REMOVE {
+    for var in GIT_REDIRECTING_ENV
+        .iter()
+        .chain(GIT_PATHSPEC_ENV_TO_REMOVE.iter())
+    {
         cmd.env_remove(var);
     }
     cmd

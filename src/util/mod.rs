@@ -1,5 +1,6 @@
 pub mod file_address;
 pub mod fs;
+pub mod git_env;
 pub mod gitignore;
 pub mod librarian_guard;
 pub mod librarian_response;

@@ -174,12 +174,12 @@ mod tests {
     impl Repo {
         fn new() -> Repo {
             let repo = Repo(tempfile::tempdir().unwrap());
-            let init = std::process::Command::new("git")
-                .arg("init")
-                .arg("-q")
-                .arg(repo.0.path())
-                .status()
-                .unwrap();
+            let mut init = std::process::Command::new("git");
+            init.arg("init").arg("-q").arg(repo.0.path());
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                init.env_remove(var);
+            }
+            let init = init.status().unwrap();
             assert!(init.success());
             repo.write("docs/trackers/ledgers/l/readme.md", README);
             repo

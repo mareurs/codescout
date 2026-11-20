@@ -164,12 +164,13 @@ mod tests {
             let repo = Repo {
                 dir: tempfile::tempdir().unwrap(),
             };
-            let init = std::process::Command::new("git")
-                .arg("init")
-                .arg("-q")
-                .arg(repo.path())
-                .status()
-                .unwrap();
+            // Without the variables that redirect git, which the caller may export (bug e6c0d9fc45658222).
+            let mut init = std::process::Command::new("git");
+            init.arg("init").arg("-q").arg(repo.path());
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                init.env_remove(var);
+            }
+            let init = init.status().unwrap();
             assert!(init.success(), "git init");
             repo
         }
