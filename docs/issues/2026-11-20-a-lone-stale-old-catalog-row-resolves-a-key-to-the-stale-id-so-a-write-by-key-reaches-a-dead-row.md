@@ -120,4 +120,4 @@ The interim guard is in. The remaining work is E6's: resolve write actions over 
 
 - Related, different case: `docs/issues/archive/2026-11-02-doc-by-id-fails-with-a-bare-enoent-when-the-catalog-row-points-into-a-removed-worktree.md` (a row into a removed worktree, read by its id; here a file moved inside the checkout, one row, read by a key that is unique in `derived.db`).
 - Related, different case: `docs/issues/2026-11-02-the-catalog-keeps-the-rows-of-a-removed-worktree-two-still-open-for-bugs-main-calls-fixed-and-wontfix.md` (rows of a removed worktree; here no worktree is involved, and the row is not yet marked missing).
-- Found during E4c-2 Task 6: `.superpowers/sdd/2026-11-20-artifact-identity-plan-e4c2-contract/task-6-report.md`.
+- Found during E4c-2 Task 6 (the Task 6 report was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).

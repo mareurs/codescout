@@ -86,4 +86,4 @@ N/A once the fix commit is recorded.
 
 ## References
 
-- Found by the E4c-2 whole-branch review (Important 1); ledger items t7m7, t7d1 in `.superpowers/sdd/2026-11-20-artifact-identity-plan-e4c2-contract/progress.md`.
+- Found by the E4c-2 whole-branch review (Important 1); ledger items t7m7, t7d1 (the ledger was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).

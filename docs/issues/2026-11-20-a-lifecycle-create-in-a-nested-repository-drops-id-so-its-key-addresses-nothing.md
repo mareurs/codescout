@@ -94,5 +94,5 @@ Add the regression test from Reproduction (assert the result keeps `id`), then t
 
 ## References
 
-- Found by the E4c-2 Task 5 review (ledger item r1 in `.superpowers/sdd/2026-11-20-artifact-identity-plan-e4c2-contract/progress.md`).
+- Found by the E4c-2 Task 5 review (ledger item r1; the ledger was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
 - The ignored twin, a lifecycle create into a folder git ignores, keeps `id`: `a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing` (`src/librarian/tools/create_lifecycle_tests.rs`). No test covers a nested repository.

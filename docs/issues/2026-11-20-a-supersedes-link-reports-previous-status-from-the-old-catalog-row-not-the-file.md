@@ -87,5 +87,5 @@ Write a test in `src/librarian/tools/write_result_derived_tests.rs`: an opted-in
 
 ## References
 
-- Found in E4c-2 Task 7: `.superpowers/sdd/2026-11-20-artifact-identity-plan-e4c2-contract/task-7-report.md`, Concerns item 2.
+- Found in E4c-2 Task 7 (the Task 7 report, Concerns item 2, was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
 - Related, different case: `docs/issues/2026-11-20-a-lone-stale-old-catalog-row-resolves-a-key-to-the-stale-id-so-a-write-by-key-reaches-a-dead-row.md` (a stale row chosen as the write target; here the target is right and only a reported value is stale).

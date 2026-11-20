@@ -100,4 +100,4 @@ Decide whether the `doc`-level `artifact_id` should be refused or resolved. Chec
 ## References
 
 - `src/librarian/tools/state_at.rs:162`, `src/librarian/tools/artifact.rs:79-85`, `src/librarian/tools/derived_read.rs:43-64`, `src/librarian/tools/doc_ref.rs:51-57`
-- Found during E4c-2 Task 6: `.superpowers/sdd/2026-11-20-artifact-identity-plan-e4c2-contract/task-6-report.md`.
+- Found during E4c-2 Task 6 (the Task 6 report was in the git-ignored SDD workspace, removed after the landing; the facts are restated above).
