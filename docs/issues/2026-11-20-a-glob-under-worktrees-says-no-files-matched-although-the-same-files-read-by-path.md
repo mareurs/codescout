@@ -9,7 +9,7 @@ tags:
 - symbols
 opened: 2026-11-20
 severity: low
-unverified: Which of hidden(true) and git_ignore(true) excludes .worktrees was not separated (both apply). No fix and no test. One session, one repository.
+unverified: 'The message change has tests and a gate whose default lane was run in a second run (11975 passed, 1 red that passed alone afterwards; its cause not shown by content); the first run of that lane failed on a full RAM-tier slot. NOT shown: which of hidden(true) and git_ignore(true) excludes .worktrees (both apply); the walk still skips the directory; the hint is not given for a hidden directory behind a wildcard or a git-ignored visible one. No live check of the new hint.'
 ---
 
 # BUG: a glob under `.worktrees` says no files matched, although the same files read by path, and the error does not say the walk skips hidden and git-ignored entries
@@ -52,11 +52,17 @@ None beyond the two filters; which of them matters was not tested.
 
 ## Fix
 
-Not made. Candidates: add the reason to the zero ("hidden and git-ignored entries are not walked; `.worktrees/` is both") when the glob's literal prefix lies in a skipped directory, in the way the `grep` tool names its walk; or let a glob whose literal prefix names a hidden directory walk that directory. Note the glob branch of `list_overview` also picks its language server with the project root, not `lsp_root_for` per file; that part is unreachable while the walk skips `.worktrees`, and would matter once it does not.
+Partly made, in `e0f757e1f` (`experiments`), 2026-11-20: the zero now says why. `hidden_directory_in_glob_prefix` (`src/fs/mod.rs`) finds the first hidden (dot) directory in the literal prefix of the glob, before its first wildcard (`.wt` for `.wt/src/*.rs`), and then the hint of `no files matched glob pattern` reads: "The glob walk skips hidden (dot) directories and git-ignored entries, and `<dir>` is hidden: its files read by their own path, or list them with tree." Any other glob keeps the generic hint. The walk itself is NOT changed: a glob into `.worktrees` still matches nothing.
+
+Limits: a hidden directory behind a wildcard (`**/.wt/x.rs`) is not found and keeps the generic hint; an entry that is git-ignored but not hidden is named in the sentence but not detected, so the generic hint stays for it.
+
+Not done, a decision for the owner: let a glob whose literal prefix names a hidden directory walk that directory. If that is done, the glob branch of `list_overview` must first pick its language server with `lsp_root_for` per file, because it uses the project root today (`client_within_budget(…, &root, …)`), and the routing fix `64105b3e1` left it out.
 
 ## Tests added
 
-None.
+- `fs::tests::a_glob_into_a_hidden_directory_says_the_walk_skips_it`: red on the old code (the hint was the generic text), green after.
+- `fs::tests::a_glob_with_no_match_in_a_visible_directory_does_not_blame_hidden_entries`: a guard, green before and after.
+- Gate of 2026-11-20: format, clippy, the lean lane (11878) and Python (2056) green in the first run; its default lane could not run (ENOSPC in the full RAM-tier slot, not the code), so it ran again on a disk slot: 11975 passed and 1 failed, `tools::run_command::attribution::tests::embedded_scripts_are_the_repo_copies`, which passed when run alone on the current sources (the file `scripts/write_targets.py` was rewritten on disk during that run; the cause was not compared by content); the doc tests passed.
 
 ## Workarounds
 
@@ -64,7 +70,7 @@ Pass the file path, or list the directory with `tree` and read each file by path
 
 ## Resume
 
-Decide between the two candidate fixes. If the walk is widened, route the glob branch of `list_overview` through `lsp_root_for` per file first.
+Decide whether the glob walk should enter a hidden directory named by the glob's own prefix; if so, route the glob branch of `list_overview` through `lsp_root_for` per file first. Until then the zero is explained and the cause stays, so the status stays open.
 
 ## References
 

@@ -58,16 +58,20 @@ sqlite3 -line <db> "SELECT ..."
 The `-line` flag formats output as `column = value` pairs — readable in markdown reports. Replace `SELECT ...` with the full query text for each section.
 
 **A. Overview**
+
+The counts are MCP calls only. The door (`codescout call`) writes its own rows as `tool_name = 'call:doc'`; they would add to the totals, lower the error rate and add a session that never made an MCP call. They are reported apart as `door_calls`.
+
 ```sql
-SELECT COUNT(*) as total_calls,
-       ROUND(100.0 * SUM(CASE WHEN outcome='error' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 1) as error_pct,
-       MIN(DATE(called_at)) as from_date,
-       MAX(DATE(called_at)) as to_date,
-       COUNT(DISTINCT session_id) as sessions
+SELECT COALESCE(SUM(tool_name != 'call:doc'), 0) as total_calls,
+       ROUND(100.0 * SUM(CASE WHEN outcome='error' AND tool_name != 'call:doc' THEN 1 ELSE 0 END) / NULLIF(SUM(tool_name != 'call:doc'), 0), 1) as error_pct,
+       MIN(CASE WHEN tool_name != 'call:doc' THEN DATE(called_at) END) as from_date,
+       MAX(CASE WHEN tool_name != 'call:doc' THEN DATE(called_at) END) as to_date,
+       COUNT(DISTINCT CASE WHEN tool_name != 'call:doc' THEN session_id END) as sessions,
+       COALESCE(SUM(tool_name = 'call:doc'), 0) as door_calls
 FROM tool_calls;
 ```
 
-> If `total_calls` is 0, skip this project entirely — do not include it in the report.
+> If `total_calls` is 0, skip this project entirely — do not include it in the report. (Rows of the door alone do not make a project: its MCP use is zero.)
 
 **B. Tool popularity**
 

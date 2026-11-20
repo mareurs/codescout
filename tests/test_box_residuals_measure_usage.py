@@ -62,10 +62,12 @@ def make_db(path, rows):
     conn = sqlite3.connect(path)
     conn.execute(
         "create table tool_calls (id integer primary key autoincrement, tool_name text not null, "
-        "called_at text not null, input_json text, cc_session_id text)"
+        "called_at text not null, input_json text, cc_session_id text, outcome text not null default 'success')"
     )
+    # A row is (tool_name, called_at, input_json, cc_session_id) and an optional fifth, the outcome.
     conn.executemany(
-        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id) values (?, ?, ?, ?)", rows
+        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id, outcome) values (?, ?, ?, ?, ?)",
+        [row if len(row) == 5 else (*row, "success") for row in rows],
     )
     conn.commit()
     conn.close()
@@ -179,6 +181,50 @@ def test_a_mention_is_counted_apart_from_a_run(world, tmp_path):
     assert result["runs"]["codescout py"] == {"runs": 1, "sessions": 1, "mentions": 2}
     assert result["runs"]["codescout box"] == {"runs": 0, "sessions": 0, "mentions": 2}
     assert result["runs"]["codescout call doc"] == {"runs": 0, "sessions": 0, "mentions": 1}
+
+
+
+def door_row(action, session, outcome="success", days_ago=1):
+    return ("call:doc", stamp(days_ago), '{"action": "%s"}' % action, session, outcome)
+
+
+DOOR_ROWS = [
+    doc_row("get", "s1"),
+    doc_row("get", "s1"),
+    doc_row("update", "s2"),
+    door_row("get", "s3"),
+    door_row("create", "s4", outcome="recoverable_error"),
+]
+
+
+def test_the_door_rows_are_a_section_of_their_own(world, tmp_path):
+    result = measure(world, tmp_path, DOOR_ROWS)
+    assert result["door"] == {"calls": 2, "sessions": 2, "failed": 1, "actions": {"create": 1, "get": 1}}
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "**`doc` through MCP:** 3 calls from 2 root sessions." in body
+    assert "**`doc` through the door (`codescout call doc`):** 2 calls from 2 root sessions, 1 failed." in body
+    assert "- get: 1" in body and "- create: 1" in body
+
+
+def test_the_mcp_count_is_unchanged_by_door_rows(world, tmp_path):
+    (tmp_path / "without").mkdir()
+    without = measure(world, tmp_path / "without", [r for r in DOOR_ROWS if r[0] == "doc"])
+    with_door = measure(world, tmp_path, DOOR_ROWS)
+    for key in ("rows", "sessions", "session_ids", "doc_actions", "doc_sessions", "tools"):
+        assert with_door[key] == without[key], key
+    assert "call:doc" not in with_door["tools"]
+
+
+def test_a_database_with_no_door_rows_says_none(world, tmp_path):
+    result = measure(world, tmp_path, [r for r in DOOR_ROWS if r[0] == "doc"])
+    assert result["door"] == {"calls": 0, "sessions": 0, "failed": 0, "actions": {}}
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "**`doc` through the door (`codescout call doc`):** none." in body
+
+
+def test_the_door_section_names_what_the_door_cannot_see(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, DOOR_ROWS), 14, "usage.db", "cmd", NOW)
+    assert "refused before the tool" in body
 
 
 

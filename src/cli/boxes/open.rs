@@ -17,6 +17,7 @@ use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// The index of the root box, repo-relative.
 pub const ROOT_INDEX: &str = ".codescout/harness.md";
@@ -117,13 +118,10 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
 }
 
 /// What `git` says in `root`, one trimmed output, or `None` when it cannot say. `git` gets the
-/// environment of this process and nothing more.
+/// environment of this process without [`GIT_REDIRECTING_ENV`]: a hook exports `GIT_INDEX_FILE`,
+/// and the report is about the repository at `root`, not about what an exported variable points at.
 fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(root)
-        .args(args)
+    let out = git_command(root, args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -131,6 +129,20 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// `git --no-optional-locks -C <root> <args>` with [`GIT_REDIRECTING_ENV`] removed: the one place
+/// `git` builds its command, so a test can inspect it without touching the process environment.
+fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-optional-locks")
+        .arg("-C")
+        .arg(root)
+        .args(args);
+    for var in GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    cmd
 }
 
 /// What `codescout py status` says, as the text after `python environment: `. Asks `exe`, which
@@ -493,5 +505,37 @@ mod tests {
         assert!(c[0]["hot"].is_null(), "{c:?}");
         let problem = c[0]["problem"].as_str().unwrap();
         assert!(problem.contains("readme.md"), "{problem}");
+    }
+
+    /// `git` is built by `git_command`, so inspecting that one builder covers it. The process
+    /// environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy. A junk
+    /// `GIT_INDEX_FILE` made the root's `branch`, `head` and `dirty paths` read `unknown`
+    /// (bug 768aba4b6416840c).
+    #[test]
+    fn the_git_builder_removes_the_variables_that_redirect_git() {
+        let cmd = git_command(Path::new("."), &["status"]);
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                std::ffi::OsStr::new("--no-optional-locks"),
+                std::ffi::OsStr::new("-C"),
+                std::ffi::OsStr::new("."),
+                std::ffi::OsStr::new("status"),
+            ]
+        );
+        for var in [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            let entry = cmd
+                .get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(var));
+            assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
+        }
     }
 }

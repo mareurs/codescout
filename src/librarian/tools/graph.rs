@@ -23,7 +23,7 @@ struct Args {
 }
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id'", "e.g. doc(action=\"graph\", id=\"<key>\", depth=2). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.")
+        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id' and 'depth'", "e.g. doc(action=\"graph\", id=\"<key>\", depth=2). Get the key from doc(action=\"find\", ...), which shows the id only where a key cannot name the document.")
     })?;
     // Before any derived work: the range is the same whichever catalog answers.
     if a.depth < 1 || a.depth > 3 {
@@ -399,6 +399,29 @@ mod tests {
         let ctx = mk_ctx(cat);
         let err = call(&ctx, json!({"id": "a", "depth": 5})).await;
         assert!(err.is_err());
+    }
+
+    /// `depth` has no default, so a call with a valid `id` and no `depth` is refused with serde's
+    /// `missing field depth`. The lead must name both required parameters: with `requires 'id'`
+    /// alone, it sent a caller whose `id` was correct to audit it.
+    #[tokio::test]
+    async fn a_call_missing_depth_or_id_is_told_it_requires_both() {
+        let ctx = mk_ctx(Catalog::open_in_memory().unwrap());
+        for (args, missing) in [
+            (json!({"id": "a"}), "depth"),
+            (json!({"depth": 2}), "id"),
+            (json!({}), "id"),
+        ] {
+            let err = call(&ctx, args.clone()).await.unwrap_err().to_string();
+            assert!(
+                err.contains("requires 'id' and 'depth'"),
+                "{args}: the lead must name both required parameters; got: {err}"
+            );
+            assert!(
+                err.contains(&format!("missing field `{missing}`")),
+                "{args}: serde's own text names the one that is missing; got: {err}"
+            );
+        }
     }
 
     #[tokio::test]

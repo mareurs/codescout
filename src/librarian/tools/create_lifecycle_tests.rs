@@ -248,7 +248,12 @@ async fn a_lifecycle_create_into_a_folder_git_ignores_keeps_id_and_lists_nothing
             .contains(&NEW_README.to_owned()),
         "precondition: git does not list the readme"
     );
-    assert_eq!(sorted_keys(&v), ["id", "key", "rel_path"], "{v}");
+    // The readme names its own collection (as the entry above does), whatever `id` says.
+    assert_eq!(
+        sorted_keys(&v),
+        ["collection", "id", "key", "rel_path"],
+        "{v}"
+    );
     assert_eq!(v["id"], json!(id_at(&root, NEW_README)), "{v}");
     assert_eq!(
         key_listings_of(&root),
@@ -621,8 +626,22 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
 
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["abs_path", "id", "key", "rel_path"], "{v}");
+    assert_eq!(
+        keys,
+        ["abs_path", "collection", "id", "key", "rel_path"],
+        "{v}"
+    );
     assert_eq!(v["key"], json!("frictions"));
+    // A collection readme names its own collection, as an entry does: the key keeps the flat-tracker
+    // guide sections, which describe augmentations and prefix ledgers, from matching a path under
+    // `docs/trackers/` that is not a flat tracker (measured on 2026-11-20: without it a create of a
+    // readme injected four sections of `tracker-conventions` that tell the reader to declare a
+    // ledger and attach an augmentation).
+    assert_eq!(v["collection"], json!("frictions"));
+    assert!(!crate::util::librarian_response::names_path_containing(
+        &v,
+        "docs/trackers/"
+    ));
     assert!(v["abs_path"].as_str().unwrap().ends_with(NEW_README), "{v}");
     let loaded = load_collection_dir(tmp.path(), NEW_DIR).unwrap();
     assert_eq!(loaded.key.as_str(), "frictions");
@@ -644,7 +663,7 @@ async fn creates_a_ledger_collection_that_load_collection_reads() {
     assert!(entry["abs_path"].as_str().unwrap().contains(NEW_DIR));
 }
 /// The derived-path twin of [`creates_a_ledger_collection_that_load_collection_reads`]
-/// (E4c2-R6): the readme's result is `{key, rel_path}`, the entry made in it at once names its
+/// (E4c2-R6): the readme's result is `{key, rel_path, collection}`, the entry made in it at once names its
 /// path by `rel_path` and not `abs_path`, and neither call asks `key_holders_in_checkout`.
 #[tokio::test]
 async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_path() {
@@ -660,9 +679,16 @@ async fn creates_a_ledger_collection_that_load_collection_reads_on_the_derived_p
 
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["key", "rel_path"], "{v}");
+    assert_eq!(keys, ["collection", "key", "rel_path"], "{v}");
     assert_eq!(v["key"], json!("frictions"));
     assert_eq!(v["rel_path"], json!(NEW_README));
+    // As on the legacy path: the readme names its own collection, so its `rel_path` under
+    // `docs/trackers/` does not route the flat-tracker guide sections to it.
+    assert_eq!(v["collection"], json!("frictions"));
+    assert!(!crate::util::librarian_response::names_path_containing(
+        &v,
+        "docs/trackers/"
+    ));
     let loaded = load_collection_dir(&root, NEW_DIR).unwrap();
     assert_eq!(loaded.key.as_str(), "frictions");
     assert_eq!(loaded.schema().entry_kinds, ["friction"]);

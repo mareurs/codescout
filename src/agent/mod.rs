@@ -4939,6 +4939,31 @@ mod tests {
             .unwrap();
     }
 
+    /// A project the server activates ignores its usage database and the log files the door leaves
+    /// beside it, so `git status` does not offer them after the first `codescout call` (residual
+    /// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`).
+    #[tokio::test]
+    async fn activation_ignores_the_usage_database_files() {
+        let sandbox = tempdir().unwrap();
+        let root = sandbox.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let agent = Agent::new(Some(root.clone())).await.unwrap();
+        drop(agent);
+
+        let content = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        for name in [
+            ".codescout/usage.db",
+            ".codescout/usage.db-wal",
+            ".codescout/usage.db-shm",
+        ] {
+            assert!(
+                content.lines().any(|l| l.trim() == name),
+                "{name} is not ignored: {content:?}"
+            );
+        }
+    }
+
     /// F12 through the real entry point. A cloned repository whose `.gitignore` is a link
     /// to a secret must not get the secret's bytes copied into a regular project file by
     /// merely being activated. `home/` is a fixture directory under the temp root, so

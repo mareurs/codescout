@@ -1,4 +1,13 @@
-# Lifecycle line: state at 2026-11-15 13:30Z (read this first after a compaction)
+---
+kind: entry
+status: open
+title: Lifecycle line
+created: 2026-11-20
+entry_kind: stream
+log:
+- '2026-11-20 open created codescout:192a36bd-1582-434b-88c5-98465a03a015'
+status_since: 2026-11-20
+---
 
 Written by the lifecycle line. Sessions of this line: the original `codescout-51` (SID `31731474-4768-4fd2-b6e9-e4654810de74`, account `.claude-stef`; names drift: `codescout-7e`, `-4a`, `-51`) and its fork `4bbde027-1431-49b4-b1f0-30a54064c53c` (copies exist in `.claude-kat` and `.claude-stef`), which built the collection hot view. Only ONE of them should act on lifecycle work at a time; if `codescout-51` wakes up it must NOT write a second hot-view plan (it is built). Everything below was read from git or the repo on 2026-11-15 unless it says "not verified". No push anywhere ("nu fa push" is the operator's standing rule).
 
@@ -22,7 +31,7 @@ Identity session: SID `e4a747a2-e0af-4747-9fc1-a5de0891945a`, name `codescout-5f
 - UPDATE 2026-11-17 (read with session-bridge `list_sessions` and git trailers): the identity session `codescout-5f` (SID `e4a747a2`, pid 586661) has ended: its socket is gone and it is in no listing. The Plan E line (E1 to E3 landed, E4a on `feat/e4a-derived-read-20261117`) is now `codescout-1f`, SID `71d13fb6-69a1-4c81-a031-75bc3b531573`, pid 1609628, account `.claude`; address it by `uds:/run/user/1000/cc-socks/1609628.sock` or `main:1609628`. Its report (ask_session, as of 16:19Z, not verified by me): E4a changes no create or update output and adds `key` to `get` and `find` while keeping `id` and `abs_path`; dropping the hex id from output is E4c, not decided; it will tell me before the E4c plan is written. Other peers: `codescout-e9` (SID `9ba5c9a4`, pid 4007836, account `.claude`, box pattern design). The session that wrote this file's original text, `codescout-51` (SID `31731474`, pid 913367), is alive and idle; the fork `b3385b40` has done the lifecycle work since 2026-11-16.
 
 ## Done on 2026-11-15
-- Collection hot view planned, reviewed (Opus plan review: 6 Important), built subagent-driven in 6 tasks, one fix round (Task 5), whole-branch review, one fix wave, landed. Plan `docs/superpowers/plans/2026-11-15-collection-hot-view.md` (id `4e9a786add22cde7`).
+- Collection hot view planned, reviewed (Opus plan review: 6 Important), built subagent-driven in 6 tasks, one fix round (Task 5), whole-branch review, one fix wave, landed. Plan `docs/superpowers/plans/2026-11-15-collection-hot-view.md` (id `98872ef12c44b752`).
 - Operator's design note (outside the repo) `/home/marius/work/claude/plugins/notes/2026-11-15-memory-system-for-ledgers-design-note.md` and hand-off file `…/notes/2026-11-15-handoff-to-lifecycle-session.md`: an operator-side record; the plan copied what it needs.
 
 ## Open, in order

@@ -47,9 +47,23 @@ READ = [
     ("codescout call doc '{\"action\":\"update\",\"id\":\"fixture-artifact-id\"}'; "
      "codescout call doc '{\"action\":\"create\",\"rel_path\":\"docs/n.md\"}'",
      ["docs/n.md", "docs/x.md"]),
+    # A second door call after the heredoc of the first.
+    ("codescout call doc - <<'EOF'\n{\"action\":\"create\",\"rel_path\":\"docs/n.md\"}\nEOF\ncodescout call doc '%s'" % UPDATE,
+     ["docs/n.md", "docs/a.md", "docs/b.md", "docs/x.md"]),
+    # Text that is closed before the call does not hide it: a closed heredoc, a closed quote, a
+    # here-string (no body), a comment with an apostrophe, an escaped quote.
+    ("cat <<'EOF'\nnote\nEOF\ncodescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    ("echo 'a'; codescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    ("cat <<< hi\ncodescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    ("# it's done\ncodescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    ("echo \\' ; codescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    # A heredoc is cleared when it closes, and `<<-` ignores the indent of its delimiter: only the
+    # call after the example is read.
+    ("cat <<'EOF'\nnote\nEOF\necho x\ncodescout call doc '%s'" % UPDATE,
+     ["docs/a.md", "docs/b.md", "docs/x.md"]),
+    ("cat <<-EOF\n\tcodescout call doc '{\"action\":\"create\",\"rel_path\":\"docs/n.md\"}'\n\tEOF\n"
+     "codescout call doc '%s'" % UPDATE, ["docs/a.md", "docs/b.md", "docs/x.md"]),
 ]
-
-# Every one of these must yield nothing.
 NOT_READ = [
     ("find, a read", "codescout call doc '{\"action\":\"find\",\"rel_path\":\"docs/a.md\"}'"),
     ("a read with an id", "codescout call doc '{\"action\":\"get\",\"id\":\"fixture-artifact-id\"}'"),
@@ -75,6 +89,25 @@ NOT_READ = [
     ("another verb", "codescout box residuals add < entry.json"),
     ("another tool name", "codescout call docs '%s'" % UPDATE),
     ("an unknown id", "codescout call doc '{\"action\":\"update\",\"id\":\"unknown-id\"}'"),
+    # An example inside text is not a call: it must not name an author.
+    ("an example in a quoted heredoc body",
+     "cat <<'EOF'\ncodescout call doc '%s'\nEOF" % UPDATE),
+    ("an example in an unquoted heredoc body",
+     "cat <<EOF\ncodescout call doc '%s'\nEOF" % UPDATE),
+    ("an example in a `<<-` heredoc body, indented with a tab",
+     "cat <<-EOF\n\tcodescout call doc '%s'\n\tEOF" % UPDATE),
+    ("an example in the body of the second heredoc of one line",
+     "cat <<A <<B\na\nA\ncodescout call doc '%s'\nB" % UPDATE),
+    ("an example in the first of two heredocs of one line",
+     "cat <<A <<B\ncodescout call doc '%s'\nA\nb\nB" % UPDATE),
+    ("an example in a single-quoted message",
+     "git commit -m 'text\ncodescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"rel_path\\\":\\\"docs/x.md\\\"}\"\nmore'"),
+    ("an example in a heredoc body, with more commands after it",
+     "cat <<'EOF'\ncodescout call doc '%s'\nEOF\necho done" % UPDATE),
+    ("an escaped quote does not close a double-quoted message",
+     "echo \"say \\\"hi\ncodescout call doc '%s'\nmore\"" % UPDATE),
+    ("an example after an apostrophe that never closes",
+     "echo it's\ncodescout call doc '%s'" % UPDATE),
 ]
 
 

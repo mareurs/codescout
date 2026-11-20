@@ -11,7 +11,7 @@ hash = "d8430752d7a990667cfef66e6008f67af497d91db88805026046650ad858379b"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
 
 [[anchors]]
 path = "docs/issues/archive/2026-06-14-progress-notifications-unsolicited-token.md"
@@ -31,4 +31,4 @@ hash = "d54a729e4da84d441bbedb021acb1587e0c05a017910ea24c1d225d5a9a7a648"
 
 [[anchors]]
 path = "src/tools/onboarding.rs"
-hash = "d618e8dc4fb5aab6ee61d8b9a36db4321159002d4387458526e92bcc8a413cfc"
+hash = "71440a4ab35bd46ebe4f38d349ef066c8ab2d12267f6a2d5164b7db7e39ce6a1"

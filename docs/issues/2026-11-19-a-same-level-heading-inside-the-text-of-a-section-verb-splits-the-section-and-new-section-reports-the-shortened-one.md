@@ -1,15 +1,16 @@
 ---
-id: 23e85f530d52b5b7
+id: '23e85f530d52b5b7'
 kind: bug
-status: open
+status: fixed
 title: A same-level heading inside the text of `add`, `edit` or `now` splits the section, and `new_section` reports the shortened one
 owners:
 - marius
 tags:
 - cluster/guard-narrower-than-its-name
+closed: 2026-11-20
 opened: 2026-11-19
 severity: medium
-unverified: 'Not established: whether the anchor step (`update_anchors_on_section_write`, `src/memory/anchors.rs:419-423`) leaves a wrong anchor after such a split, which is read from the code (it takes `old_section` and `new_section` from `SectionChange`) and was not run; whether a box `now` through the MCP tool, not through the pure functions, behaves the same (the measurement in Symptom applies `replace_section` twice, which is what `box_now` does to an entry body at `src/memory/intent/boxes.rs:349`, but the tool was not called); whether adding a sibling section through `edit`''s `new_string` is a use someone wants (the module text says `edit` replaces text inside the section); CRLF documents and headings inside code fences in the written text were not tried. No fix exists, so there is no regression test.'
+unverified: 'Not established after the fix: CRLF documents were not tried; the section verbs were exercised through the pure functions and, for the box `now` and `close` refusals, through the MCP tool (`now_that_would_balance_an_entrys_fences_names_the_box_edit_remedy`), but `memory(action="add"|"edit")` on a topic was not called end to end for the new refusals. The heavy Python suites, server-stack and the local ONNX path are outside the local gate (CI covers them).'
 ---
 
 # BUG: a same-level heading inside the text of `add`, `edit` or `now` splits the section, and `new_section` reports the shortened one
@@ -78,11 +79,36 @@ None beyond reading the code. Source of the finding: Task 1 review (minor M4) an
 
 ## Fix
 
-Not started. A design to start from: refuse text that holds, outside a code fence, a heading of the section's level or shallower on any line, in all three entry points, with the existing refusal and its hint ("start the body with text, or with a deeper heading"). Whether to refuse or to accept and report the whole written text as `new_section` is the operator's call; accepting would keep a split but make the answer agree with the file.
+Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. The operator's call in the first draft of this section (refuse or accept) was settled as refuse. Rulings:
+
+- **R1.** A text that would split its section is refused on all four write paths: `add` of a missing section, `append_to_section`, `replace_section` and `edit_in_section`. `check_whole` compares the heading list outside the written section before and after the write, so a same-level or shallower heading on any line is refused, not only on the first. A heading inside a closed fence of the text is accepted.
+- **Fences.** A write that would turn a balanced topic into one with an unbalanced fence is always refused. A write that would balance an unbalanced topic is refused too (revised ruling b): the code cannot tell which fence is the stray one, and each repair rule that was tried let a sibling heading vanish. A write that keeps an unbalanced topic unbalanced and changes no heading outside the section is accepted. The extent of the section must grow by exactly the lines written (ruling d). `drop_section` refuses when it would balance an unbalanced topic.
+- **Remedy.** Every fence refusal names a call that exists: rewrite the whole topic with `memory(action="write")`, or the whole entry with `memory(action="edit", box=...)`.
+
+Cost accepted: an agent with a topic whose fences do not balance cannot repair it through the section verbs and must resend the topic with `write`. A drop that balances the fences but hides no heading is refused for the same reason.
 
 ## Tests added
 
-None. The bug is open.
+Unit tests in `src/memory/intent/text.rs`: `append_to_an_existing_section_refuses_text_with_a_same_level_heading_on_any_line`, `add_of_a_missing_section_refuses_text_with_a_heading_at_its_level`, `add_of_a_missing_section_refuses_a_shallower_heading_on_a_later_line`, `replace_refuses_a_same_level_or_shallower_heading_on_a_later_line`, `replace_refuses_a_first_line_heading_shallower_than_the_section`, `edit_refuses_a_new_string_with_a_same_level_heading`, `a_heading_inside_a_closed_fence_in_the_text_is_accepted`, `a_text_that_leaves_a_fence_open_is_refused_on_every_path`, `a_section_write_that_would_balance_the_topics_fences_is_refused`, `a_drop_that_keeps_the_fence_balance_is_accepted`, `an_edit_that_removes_one_fence_line_of_a_block_is_refused`, `an_edit_that_demotes_the_sections_heading_is_refused_naming_the_heading`, `a_repair_that_would_hide_a_sibling_inside_another_is_refused`, `a_balanced_fence_block_written_inside_a_fence_of_the_topic_is_refused`, `closing_a_fence_early_that_hides_a_heading_outside_is_refused`, `a_fence_change_that_swaps_a_heading_for_its_twin_is_refused_by_the_extent`, `a_fence_change_that_ends_the_section_early_on_a_twin_is_refused_by_the_extent`, `a_text_whose_fence_pairs_with_one_opened_elsewhere_is_refused`, `a_text_with_a_fence_block_grows_its_section_by_its_lines`, `a_refusal_in_a_topic_whose_fences_do_not_balance_names_the_unclosed_fence`, `a_level_6_section_offers_no_deeper_heading`.
+
+In `src/memory/intent/topic.rs`: `a_topic_drop_that_would_balance_the_fences_is_refused_and_writes_nothing`. Through the MCP tool, in `src/tools/memory/tests/intent.rs`: `now_that_would_balance_an_entrys_fences_names_the_box_edit_remedy`.
+
+Verified: the full local gate (`./scripts/gate.sh`) on the merge commit before the fast-forward, 2026-11-20: the FMT, CLIPPY, LEAN and DEFAULT lanes exit 0 and Python passes 2090 tests. Not covered by the local gate: the heavy Python suites, server-stack and the local ONNX path.
+
+## Fix provenance
+
+- **SHA:** `2fe91693c` (`experiments`)
+- **patch-id:** `590f0625c1b0`
+- **SHA:** `ca43ab919` (`experiments`)
+- **patch-id:** `d9b54f598d8c`
+- **SHA:** `b721ef74c` (`experiments`)
+- **patch-id:** `666ab2c0148e`
+- **SHA:** `52475eb96` (`experiments`)
+- **patch-id:** `7ca7767ef5fa`
+- **SHA:** `e1dba7e10` (`experiments`)
+- **patch-id:** `4e5af3a7830d`
+
+The five commits reached `experiments` through a no-fast-forward merge of the branch `fix/memory-intent-bugs-20261120`. The merge commit's own patch-id is not cited.
 
 ## Workarounds
 
@@ -90,7 +116,7 @@ Write section text without lines that start with `##` (or the section's own leve
 
 ## Resume
 
-Add a red test in `src/memory/intent/text.rs` for the three entry points with text `"x\n\n## Y\n\nz"` that expects a refusal (or `new_section` equal to the whole written text, per the operator's choice), then fix `splice_body`, `splice_paragraph` and `edit_in_section` together. Check `docs/issues/2026-11-19-two-section-parsers-disagree-on-fences-in-the-memory-section-verbs-and-the-sections-filter.md` first: it concerns the same functions.
+None. The bug is fixed. Open follow-ups from the reviews of this fix are filed as separate bug records (some refusals name a false cause; box-path line numbers).
 
 ## References
 

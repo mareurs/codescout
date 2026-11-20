@@ -33,6 +33,14 @@ pub(crate) fn is_door_tool_name(name: &str) -> bool {
     name.starts_with(DOOR_PREFIX)
 }
 
+/// The tool a `tool_calls.tool_name` stands for: `read_file` for `call:read_file`, and the name
+/// itself for an MCP row. The error classifier keys some rules on the tool, and the write path
+/// ([`record_call`]) classifies a door call by the tool it called; a reader that re-classifies the
+/// stored rows (the backfill) must do the same, or a door row gets no family or another one.
+pub(crate) fn underlying_tool(name: &str) -> &str {
+    name.strip_prefix(DOOR_PREFIX).unwrap_or(name)
+}
+
 /// Classify a failed door call. A librarian-side recoverable error is mapped to the host
 /// [`RecoverableError`](crate::tools::RecoverableError) first, exactly as
 /// `bridge_recoverable_error` does, so the row says what the MCP server's row would say.
@@ -338,6 +346,31 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].outcome, "recoverable_error");
         assert_eq!(rows[0].error_msg.as_deref(), Some("m"));
+    }
+
+    /// A librarian error with a hint is stored as the MCP server's row stores the same error: the
+    /// host error's text, which carries the hint. The test compares with that mapping and not with
+    /// a literal, so it keeps agreeing if the text changes; its last line only rules out a row that
+    /// lost the hint.
+    #[test]
+    fn a_librarian_error_with_a_hint_is_stored_as_the_mcp_row_stores_it() {
+        let dir = fixture();
+        call(
+            dir.path(),
+            None,
+            Err(LibrarianRecoverableError::with_hint("m", "h")),
+        );
+        let (outcome, msg) = classify_error(&crate::librarian::adapter::bridge_recoverable_error(
+            LibrarianRecoverableError::with_hint("m", "h"),
+        ));
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].outcome, outcome);
+        assert_eq!(rows[0].error_msg.as_deref(), Some(msg.as_str()));
+        assert!(
+            rows[0].error_msg.as_deref().unwrap().contains('h'),
+            "the stored text lost the hint: {rows:?}"
+        );
     }
 
     /// Limit: no rule of `normalize_err_family` reads the tool name for this message, so

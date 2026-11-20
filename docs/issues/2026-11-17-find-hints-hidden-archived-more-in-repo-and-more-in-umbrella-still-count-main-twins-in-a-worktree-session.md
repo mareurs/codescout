@@ -1,14 +1,15 @@
 ---
 id: '3da0c4251d56a2b9'
 kind: bug
-status: open
+status: fixed
 title: '`find` hints `hidden_archived`, `more_in_repo` and `more_in_umbrella` still count main twins in a worktree session'
 tags:
 - cluster/value-correct-in-a-frame-its-name-does-not-state
+closed: 2026-11-20
 opened: 2026-11-17
 owner: marius
 severity: low
-unverified: Read from code only. No find call was run in a worktree session, so the over-reporting is inferred, not observed.
+unverified: 'more_in_umbrella and more_in_workspace use the same post-dedup closure as the counts the test reaches, but no test reaches them: the wt_ctx fixture has no umbrella and the branch needs a workspace config. catalog.total of a cold call is left raw on purpose (rows stored, a substrate check). A find from a worktree in the main checkout could not show the defect on 2026-11-20: that worktree has no rows of its own in the catalog.'
 ---
 
 # BUG: `find` hints `hidden_archived`, `more_in_repo` and `more_in_umbrella` still count main twins in a worktree session
@@ -27,7 +28,7 @@ Expected, not observed: in a worktree session with shadows, `hidden_archived` ca
 
 ## Reproduction
 
-Not run. Proposed: in a worktree-session context with one shadow pair and no archived rows, call `find` and read `hints`.
+Reproduced on 2026-11-20 by a test that was red before the fix: `worktree_hints_do_not_count_the_main_twin_a_shadow_replaces` (`src/librarian/tools/find.rs`). A worktree session (`wt_ctx`) with one main twin and the shadow that replaces it, no archived row, nothing outside the project: `find(scope="project")` answered `hidden_archived: 1` and `more_in_repo: 1`, with an `expand` entry for `scope="repo"` that would deliver no new row. A live `find` from a worktree of this checkout showed no difference between the two sessions (196 / 61 / 7 in both), because that worktree has no rows of its own in the catalog, so no twin exists to count.
 
 ## Environment
 
@@ -47,11 +48,16 @@ N/A.
 
 ## Fix
 
-Not started. Apply the same twin exclusion (or subtraction) to the other counts, and to `catalog_summary`, so every number is in the post-dedup frame.
+`build_hints` counts through one closure, `post_dedup_count(filter, scope)`: the raw scope count minus the number of `deduped_main_ids` (every twin of the worktree) that the same filter and scope include. It is used for `here`, `in_repo`, `in_umbrella`, `in_workspace` and `with_archived` (status clause stripped, so the twin of an archived shadow is taken off too). `catalog_summary` is left raw: its `total` counts the rows stored.
 
 ## Tests added
 
-None. The bug is open.
+`worktree_hints_do_not_count_the_main_twin_a_shadow_replaces`, beside `worktree_paging_is_exact_when_main_twins_sort_before_the_real_rows`. Red before, green after; 363 find, worktree, overlay and hints tests pass; the full nextest run passes. Mutations killed: `with_archived` and `in_repo` turned back to raw counts.
+
+## Fix provenance
+
+- **SHA:** `355f8b0a1` (`experiments`)
+- **patch-id:** `064f9daabbd2`
 
 ## Workarounds
 

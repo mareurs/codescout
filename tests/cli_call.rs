@@ -711,6 +711,37 @@ fn usage_rows(fx: &Fixture) -> Vec<(String, String, Option<String>, String)> {
     usage_rows_at(fx.project.path())
 }
 
+// mutation: replace the `if let Some(project)` in `call_tool` by an unwrap, or record into the
+// fixture's database when no project resolved. `--project` naming a directory that does not exist
+// resolves no project: the door answers workspace-wide and has nowhere to write a row.
+#[test]
+fn a_call_with_no_resolved_project_answers_and_writes_no_row() {
+    let fx = fixture(1);
+    with_usage_db(&fx);
+    let missing = fx.state.path().join("no-such-project");
+    let out = codescout(
+        &fx,
+        &[
+            "call",
+            "doc",
+            &json!({"action": "find", "kind": "spec"}).to_string(),
+            "--project",
+            missing.to_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(printed(&out).get("count").is_some(), "{}", printed(&out));
+    assert!(!missing.exists(), "the door must not create the project");
+    assert_eq!(usage_rows(&fx), vec![], "no project, so no row anywhere");
+}
+
 // mutation: skip the `record_call` call in `call_tool`, or record under the bare tool name `doc`.
 #[test]
 fn a_door_call_leaves_one_call_doc_row() {

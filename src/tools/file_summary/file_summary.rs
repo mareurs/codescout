@@ -217,26 +217,21 @@ impl<'a> From<&'a String> for HeadingQuery<'a> {
 pub fn parse_all_headings(content: &str) -> Vec<HeadingInfo> {
     let line_count = content.lines().count();
 
-    // Pre-scan: an unclosed code block means the file carries a half-fence
-    // (typical during in-flight batch edits whose intermediate new_string
-    // contains one). CommonMark would extend that fence to EOF, hiding every
-    // heading after it. For an editor tool, that's brittle: we'd rather treat
-    // unbalanced fences as plain text and still find the headings. Bug:
+    // An unclosed code block means the file carries a half-fence (typical during
+    // in-flight batch edits whose intermediate new_string contains one). CommonMark
+    // would extend that fence to EOF, hiding every heading after it. For an editor
+    // tool, that's brittle: `code_lines` treats unbalanced fences as plain text, so
+    // the headings stay findable. Bug:
     // docs/issues/archive/2026-05-21-edit-markdown-last-heading-unaddressable.md
     //
-    // This is a real fence scan, not a parity count — a nested shorter run is
-    // content, not a delimiter, so counting fence-ish lines called balanced
-    // files unbalanced and silently disabled tracking. See
+    // The balance is a real fence scan, not a parity count — a nested shorter run is
+    // content, not a delimiter. See
     // docs/issues/archive/2026-08-11-artifact-nested-fence-closes-outer-fence.md
-    let fences_balanced = crate::util::markdown_fence::fences_balanced(content.lines());
+    let code = crate::util::markdown_fence::code_lines(content.lines());
 
-    let mut fence = crate::util::markdown_fence::FenceState::new();
     let mut raw: Vec<(String, usize, usize)> = Vec::new();
     for (idx, line) in content.lines().enumerate() {
-        if fences_balanced && fence.feed(line) {
-            continue;
-        }
-        if fence.in_fence() {
+        if code[idx] {
             continue;
         }
         if let Some(level) = heading_level(line) {

@@ -138,6 +138,43 @@ pub fn fences_balanced<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     !state.in_fence()
 }
 
+/// For each of `lines`, whether it is code: a fence delimiter or a line inside a fenced block.
+///
+/// This is the one fence rule every heading scan in this tree reads a document by: fences count
+/// only when they balance over ALL of `lines` ([`fences_balanced`]); otherwise every line is text,
+/// so a half-fence left by an in-flight edit hides no heading. Pass the whole document, never the
+/// part from some heading onward: a part can balance where the document does not, and two scans
+/// that read different parts disagree on where a section ends.
+pub fn code_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
+    let lines: Vec<&str> = lines.into_iter().collect();
+    if !fences_balanced(lines.iter().copied()) {
+        return vec![false; lines.len()];
+    }
+    let mut fence = FenceState::new();
+    lines
+        .iter()
+        .map(|line| fence.feed(line) || fence.in_fence())
+        .collect()
+}
+
+/// The index in `lines` of the fence opener a full scan leaves open, or `None` when every fence
+/// closes. It is the line that makes [`fences_balanced`] false.
+pub fn unclosed_fence_line<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let mut fence = FenceState::new();
+    let mut opened = None;
+    for (i, line) in lines.into_iter().enumerate() {
+        let was_open = fence.in_fence();
+        if fence.feed(line) && !was_open {
+            opened = Some(i);
+        }
+    }
+    if fence.in_fence() {
+        opened
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +316,28 @@ after";
         assert!(fence.in_fence(), "still inside the outer block");
         assert!(fence.feed("````"), "closer");
         assert!(!fence.in_fence());
+    }
+    #[test]
+    fn code_lines_marks_delimiters_and_their_content_when_the_fences_balance() {
+        let lines = ["## A", "```", "## inside", "```", "## B"];
+        assert_eq!(code_lines(lines), [false, true, true, true, false]);
+    }
+
+    #[test]
+    fn code_lines_marks_nothing_when_the_whole_text_does_not_balance() {
+        // The part from `## S` onward balances on its own; the whole text does not.
+        let lines = ["```", "## S", "~~~", "## fake", "~~~", "## Next"];
+        assert_eq!(code_lines(lines), [false; 6]);
+        assert!(code_lines(lines[1..].iter().copied())[2], "the part alone");
+    }
+    #[test]
+    fn unclosed_fence_line_names_the_opener_left_open() {
+        assert_eq!(
+            unclosed_fence_line(["a", "```", "b", "```", "~~~", "c"]),
+            Some(4)
+        );
+        assert_eq!(unclosed_fence_line(["a", "```", "b", "```"]), None);
+        // A shorter run inside a longer fence is content, so the opener is still line 0.
+        assert_eq!(unclosed_fence_line(["````", "```", "x"]), Some(0));
     }
 }

@@ -74,7 +74,7 @@ A topic is stable reference knowledge, so most changes touch one section. These 
 
 **Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the anchor step has something to say.
 
-**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section; for `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
+**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section at the topic's section level, or at the level the `subject` spells with `#` marks; a spelled level shallower than the topic's sections (`## X` on a topic whose sections are `###`) is refused, because it would move that level. For `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. Text that would split its section is refused before anything is written: a heading of the section's level or shallower on any line of the text, outside a code fence; a code fence that the text opens and does not close; or a fence line that changes which lines of the rest of the topic are code. In a topic whose own fences do not balance (one is left open), every fence line reads as text, so a fence in the text hides no heading, and an `add`, `edit` or `drop` that would balance the fences is refused, because the topic does not show which fence is the stray one. To fix such a topic's fences, read it, close or remove the stray fence, and rewrite it with `write`. Until then, a change that leaves the fences unbalanced and changes no heading outside its section is accepted, for example an `add` of plain text. Use deeper headings inside a section, and `add` a sibling section under its own `subject`. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
 
 ---
 
@@ -266,7 +266,7 @@ A box is a folder of entries whose `readme.md` declares its entry kinds, its fie
 }
 ```
 
-`now` replaces the `## Now` section of the entry `subject` with `content`, and adds the section when it is missing:
+`now` replaces the `## Now` section of the entry `subject` with `content`, and adds the section when it is missing. A `Now` at another level (`### Now` under a `## Goal`) is the one replaced; the same holds for `Closed` in `close`. In an entry whose own code fences do not balance, a `now` or `close` that would balance them is refused; fix the fences with `edit` and `box`, which replaces `old_string` anywhere in the entry:
 
 ```json
 {

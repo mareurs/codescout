@@ -356,10 +356,11 @@ nothing does the same for the manual. Until a gate exists, this step is the
 substitute.
 ## Commit Discipline
 
-- **Batch related changes** into a single well-tested commit rather than committing every incremental step.
-- **Only commit when the full fix/feature is working** — all tests pass, clippy clean, manually verified if applicable.
-- **Do not push after every commit.** Accumulate local commits during a work session; push once when the work is solid.
-- When iterating on a fix, keep working locally until the fix is confirmed, then commit the final state — not every intermediate attempt.
+- **Commit your own finished work at once, and do not ask.** The checkout has one index, shared by every session: a file left staged or uncommitted can be swept into a peer's commit, and a sweep costs more than a small commit. Operator instruction 2026-11-20.
+- **"Finished" means one verified unit**, not one edit: the unit's own checks pass (the targeted tests, or the gate for a change to code) and it is not a half-way attempt. Commit each unit as it finishes. Do not hold several units back to batch them, and do not commit intermediate attempts of a fix still being iterated.
+- **Memory, tracker and doc edits are units too.** Commit them when written, by pathspec, as for code.
+- **Commit only your own paths**, by the sequence in `docs/conventions/shared-checkout-commit-sequence.md`. This rule is about when to commit, not what: it never licenses a broad `git add`.
+- **Push only when asked.** A push publishes every commit on the branch, including those a peer was withholding (`docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`). Accumulate local commits; when asked, push by refspec.
 
 ## Chained Git Commands — End With a State-Check
 

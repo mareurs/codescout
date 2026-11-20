@@ -11,7 +11,7 @@ tags:
 - reflective
 - backlog
 topic: capability-proposals
-entry_high_water_CAP: 14
+entry_high_water_CAP: 15
 entry_prefix: CAP
 expects_augmentation: docs/augmentations/docs-trackers-capability-proposals.yaml
 ---
@@ -55,9 +55,10 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-11 | 2026-08-26 | proposed | small–medium | Reconcile memory files against memory points — a doctor check, because only doctor can see both projects |
 | CAP-12 | 2026-09-02 | **rejected** 2026-09-02 | small — measured, not built | Detect a stale `Resume` — an append-only document strands its oldest instruction at the bottom |
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
-| CAP-14 | 2026-11-19 | step 1 built on a branch 2026-11-19, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
+| CAP-14 | 2026-11-19 | step 1 merged 2026-11-20, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
+| CAP-15 | 2026-11-20 | proposed | small (decision) or small–medium (default to main) | The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it |
 
-**Open: 11 of 14** — all but CAP-5, CAP-7 and CAP-12. CAP-14 was added 2026-11-19 and CAP-13 2026-10-04, both as open; the other twelve are as derived 2026-09-02 by reading each entry's
+**Open: 12 of 15** — all but CAP-5, CAP-7 and CAP-12. CAP-15 was added 2026-11-20, CAP-14 2026-11-19 and CAP-13 2026-10-04, all three as open; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
 ## CAP-1 — Session artifact-touch ledger
 
@@ -1497,7 +1498,7 @@ the reconnaissance skill's substrate rule.
 
 **Valid:** dated 2026-11-19
 
-**Status:** step 1 built on the branch `feat/memory-intent-core-20261119` (2026-11-19), not integrated: `memory` advertises `add`, `edit`, `now`, `close`, `drop` and `reviewed`, and `read` with `query` is the semantic search; spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, plan `docs/superpowers/plans/2026-11-19-memory-intent-core-step-1.md`. Step 2 (the CLI verbs and the box commit) is open. The bug of this ask is `fixed` on the branch.
+**Status:** step 1 merged into `experiments` on 2026-11-20 (merge `b3e80af89` of `feat/memory-intent-core-20261119`), and step 3, the fixes of three section-verb bugs, merged the same day (merge `28921c089`): `memory` advertises `add`, `edit`, `now`, `close`, `drop` and `reviewed`, and `read` with `query` is the semantic search; spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, plan `docs/superpowers/plans/2026-11-19-memory-intent-core-step-1.md`. Step 2 (the CLI verbs and the box commit) is open and not planned. The bug of this ask is `fixed`.
 
 **Ask.** The operator, 2026-11-19, after a rewrite of a 64-line topic memory to change a few lines: rewriting a whole memory to change one thing is madness; memories need an append or similar; the memory surface must be simpler, with add, delete and so on. Recorded as a serious friction in `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`. This entry holds the capability; it is not a design.
 
@@ -1796,6 +1797,29 @@ an API commitment.
 (`scan_params_behind_body`), `:4732` (`scan_archived_fix_sha_unresolvable`, the `git2` proof);
 `docs/issues/_TEMPLATE.md:158`; corpus counts measured 2026-09-02 over `docs/**/*.md`;
 `design-backlog-session-log:F-3` and `design-backlog-session-log:F-5`.
+
+## CAP-15 — The worktree write block refuses 166 writes in 14 days: default to the main checkout, cut the worktrees, or keep it
+
+**Valid:** dated 2026-11-20
+
+**Status:** proposed, 2026-11-20. A decision for the operator; nothing is built. This section was written with `doc(update)`, not `append_entry`, because `append_entry` refuses this ledger (bug `docs/issues/2026-11-20-after-merge-worktree-a-main-ledger-carries-the-fork-event-so-append-entry-refuses-it-as-a-worktree-copy.md`); the frontmatter high-water mark was raised to 15 in the same write.
+
+**Ask.** The operator, 2026-11-20, while scoping the flexible doors (horizon direction `[[2026-11-20-the-doors-repair-an-input-that-has-one-sensible-reading-code]]`): keep the worktree write block out of that plan, and record it as its own decision. It is the largest single class of failed writes, but it is a state of the session, not a mistake in the shape of an input, so the deterministic repairs of that plan do not reach it.
+
+**Substrate check.** Read 2026-11-20 at `83981423a`.
+
+- `src/tools/core/guards.rs` `guard_worktree_write`: a write passes when the call carries a `workspace=` pin, when the session chose a project with `workspace(action="activate")` (`Agent::is_project_chosen_this_session`), or when the project has no linked worktree. Otherwise it is refused with `Write blocked: git worktrees detected but workspace(action='activate') has not been called. Worktrees: [...]`, and the hint names the activate call for the main repo and the per-call pin. `guard_worktree_write_for_target` lets `create_file`, `edit_file` and `approve_write` pass when the target resolves outside the project, its worktrees and its members.
+- Why the guard exists: a write in a checkout with linked worktrees may land in the wrong tree, and activating an arbitrary worktree makes it the session's home and mints worktree-scoped catalog rows (`docs/issues/archive/2026-09-18-the-worktree-write-block-names-an-arbitrary-worktree-as-the-remedy.md`); the guard was once dead code in production (`docs/issues/archive/2026-08-16-worktree-write-guard-is-dead-code-in-production.md`).
+- Cost, measured 2026-11-20 on this checkout's `usage.db` (14 days, `error_msg LIKE 'Write blocked: git worktrees detected%'`): `edit_file` 79 calls from 23 root sessions, `doc` 42 from 21, `create_file` 30 from 11, `edit_code` 15 from 8; 166 refused writes in all. For `doc` it is 42 of the 243 failed calls (17%). The main checkout has 41 linked worktrees today (`git worktree list`), many of them from 2026-11-06 to 2026-11-10.
+- Not measured: how many of the 166 were followed by an activate or a pin and then the same write, and how many sessions gave up. Not read: whether a session that never sees the main checkout as its home (a subagent, a Codex thread) fails in the same way.
+
+**Open questions for the operator.**
+
+1. **Default to the main checkout.** When the session's project root is the main checkout and the target path lies inside it (not inside `.worktrees/` or another linked worktree), write there and report `corrections: wrote to the main checkout, no project was chosen`. Saves most of the retries; it gives up the explicit choice that the guard enforces today, so a session that meant a worktree and forgot to say so writes to main.
+2. **Keep the block, cut the worktrees.** Remove the stale worktrees (`scripts/worktree-remove.sh`), so fewer checkouts trigger the guard. Cheap and changes no rule, but every live worktree still triggers it.
+3. **Keep everything as it is.** The refusal costs one retry, and the hint names the exact call.
+
+**Rests on:** the measurement above; the flexible-doors direction named in the Ask.
 
 ## CAP-N — <title>
 

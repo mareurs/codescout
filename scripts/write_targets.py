@@ -227,6 +227,8 @@ def patch_write_targets(patch: str) -> list[str]:
 #    codescout read it (a double-quoted argument, an unquoted heredoc). The body is not checked: a
 #    rewritten body does not move the target.
 #  - the verb not at the start of a command: `echo codescout call doc ...` mentions the door.
+#  - the verb inside quoted text, a comment or a heredoc body: an example in a note or a commit
+#    message is not a call (`_in_shell_syntax`).
 # KNOWN LOSS, as for every Bash write here: `cd sub && codescout call doc ...` resolves a relative
 # `rel_path` against the call's cwd and not against `sub`. `codescout py` scripts that call `doc`
 # are not read at all.
@@ -278,6 +280,81 @@ def _door_object(rest: str):
     return obj
 
 
+_HEREDOC_START = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_]\w*)\2")
+
+
+def _in_shell_syntax(cmd: str, pos: int) -> bool:
+    """True when the character at `pos` of `cmd` is shell syntax, False when it is text: inside a
+    quoted string, a comment, or the body of a heredoc. A `codescout call doc` that sits in text
+    is an example or a message, not a call, and must not name an author.
+
+    A scan of the prefix, not a shell parser. It tracks single and double quotes, a backslash, a
+    `#` comment, and heredoc bodies (`<<WORD`, `<<-WORD`, quoted or not; `<<<` is a here-string
+    and has no body). Where it cannot tell it answers False, which is the safe direction: the
+    call becomes UNKNOWN. Known loss: `$(...)` and backticks are not entered, so a door call
+    inside one is not read, and an apostrophe in unquoted text opens a quote that never closes.
+    """
+    n = len(cmd)
+    i = 0
+    quote = None
+    pending: list[tuple[str, bool]] = []    # heredocs opened on this line: (delimiter, `<<-`)
+    while i < n:
+        if i >= pos:
+            return quote is None
+        c = cmd[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                quote = None
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c in "'\"":
+            quote = c
+            i += 1
+            continue
+        if c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|("):
+            end = cmd.find("\n", i)
+            if end < 0 or end >= pos:
+                return False               # `pos` is in the comment
+            i = end
+            continue
+        if c == "<" and cmd.startswith("<<", i):
+            m = _HEREDOC_START.match(cmd, i)
+            if m:
+                pending.append((m.group(3), bool(m.group(1))))
+                i = m.end()
+                continue
+            i += 2
+            continue
+        if c == "\n" and pending:
+            i += 1
+            for delim, dash in pending:
+                while i < n:
+                    nl = cmd.find("\n", i)
+                    end = n if nl < 0 else nl
+                    if i <= pos <= end:
+                        return False       # `pos` is in a heredoc body line
+                    line = cmd[i:end]
+                    i = end + 1
+                    if (line.strip() if dash else line.rstrip("\r")) == delim:
+                        break
+            pending = []
+            continue
+        i += 1
+    return False
+
+
+
 def door_calls(name: str, inp: object) -> list[dict]:
     """The `doc` input objects of the door calls in one shell call. Empty for any other call."""
     if name not in ("Bash", "mcp__codescout__run_command") or not isinstance(inp, dict):
@@ -285,7 +362,8 @@ def door_calls(name: str, inp: object) -> list[dict]:
     cmd = inp.get("command")
     if not isinstance(cmd, str):
         return []
-    found = (_door_object(cmd[m.end():]) for m in _DOOR.finditer(cmd))
+    found = (_door_object(cmd[m.end():]) for m in _DOOR.finditer(cmd)
+             if _in_shell_syntax(cmd, cmd.index("codescout", m.start())))
     return [obj for obj in found if obj is not None]
 
 

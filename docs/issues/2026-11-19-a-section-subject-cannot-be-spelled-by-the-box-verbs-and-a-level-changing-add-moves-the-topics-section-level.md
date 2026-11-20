@@ -1,15 +1,16 @@
 ---
-id: 652dfc65fabfbd53
+id: '652dfc65fabfbd53'
 kind: bug
-status: open
+status: fixed
 title: An `add` spelled `## X` on a topic whose sections are `###` moves the topic's section level, and the box verbs `now` and `close` cannot spell the level their refusal asks for
 owners:
 - marius
 tags:
 - cluster/addressing-without-an-escape-hatch
+closed: 2026-11-20
 opened: 2026-11-19
 severity: low
-unverified: 'Not established: the box case was measured on the pure function `replace_section`, not through `memory(action="now", box=...)`; whether `memory(action="edit", box=...)` reaches such a `Now` (Workarounds) was not tried; the text of rulings R8 and R9 was taken from the SDD ledger and not re-read in the spec. No fix exists, so there is no regression test.'
+unverified: 'Not established after the fix: the text of rulings R8 and R9 was taken from the SDD ledger of step 1 and not re-read in the spec; `memory(action="edit", box=...)` reaching a `Now` at another level was not tried (the fix makes `now` reach it). The heavy Python suites, server-stack and the local ONNX path are outside the local gate (CI covers them).'
 ---
 
 # BUG: an `add` spelled `## X` on a topic whose sections are `###` moves the topic's section level, and the box verbs `now` and `close` cannot spell the level their refusal asks for
@@ -83,11 +84,29 @@ None beyond reading the code. Source: Task 1 review and the final review, `.supe
 
 ## Fix
 
-Not started. Two separate decisions for the operator: (1) whether an `add` that would change `topic_level` is refused, or creates the section at the topic's level and says it did; (2) whether `box_now` and `box_close` look up `Now` and `Closed` at any level (the box entry's own convention) rather than at the topic's level, since the verb fixes the subject.
+Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. Both decisions the first draft of this section left to the operator were settled:
+
+- **R2.** An `add` or `replace` of a missing section whose subject is spelled shallower than the topic's sections is refused, naming the bare form. A subject at the topic's level or deeper is still allowed. So an `add` of `## X` on a `###` topic can no longer move `topic_level`.
+- **R3.** `box_now` and `box_close` spell the shallowest level that holds `Now` or `Closed` in the entry (`entry_section` in `src/memory/intent/boxes.rs`), and the bare name when the section is absent. The `text.rs` API did not change.
+
+Cost accepted: an entry that holds the same name at two levels follows the shallowest one, and an agent that meant to restructure a topic through `add` gets a refusal.
 
 ## Tests added
 
-None. The bug is open.
+In `src/memory/intent/text.rs`: `an_add_spelled_shallower_than_the_topics_sections_is_refused`, `a_level_6_section_offers_no_deeper_heading`. In `src/memory/intent/boxes.rs`: `entry_section_spells_the_shallowest_level_the_entry_has_the_name_at`, `entry_section_names_the_section_replace_section_finds` (pins the spelling to `locate`'s name rule on case, whitespace and inline formatting). Through the MCP tool, in `src/tools/memory/tests/intent.rs`: `now_and_close_reach_sections_at_a_deeper_level_than_the_entrys`.
+
+Verified: the full local gate (`./scripts/gate.sh`) on the merge commit before the fast-forward, 2026-11-20: the FMT, CLIPPY, LEAN and DEFAULT lanes exit 0 and Python passes 2090 tests. Not covered by the local gate: the heavy Python suites, server-stack and the local ONNX path.
+
+## Fix provenance
+
+- **SHA:** `f6a916836` (`experiments`)
+- **patch-id:** `ef1bb364328a`
+- **SHA:** `97aa731f7` (`experiments`)
+- **patch-id:** `8022acb0d2de`
+- **SHA:** `d18de76a3` (`experiments`)
+- **patch-id:** `4d9bf5cdadfd`
+
+The three commits reached `experiments` through a no-fast-forward merge of the branch `fix/memory-intent-bugs-20261120`. The merge commit's own patch-id is not cited.
 
 ## Workarounds
 
@@ -95,7 +114,7 @@ Spell new sections at the topic's own level (`### X` on a `###` topic). For a bo
 
 ## Resume
 
-Add red tests in `src/memory/intent/text.rs`: the `###` document above with `add` of `## X` (expects a refusal or a level-3 section, per the operator's choice), and in `src/memory/intent/boxes.rs` a box entry whose `Now` is at another level (expects `now` to work). Run through `memory(action="now", box=...)`, not only the pure function, since that was not measured.
+None. The bug is fixed. A related follow-up (box-path line numbers; an entry titled `# Now`) is filed as a separate bug record.
 
 ## References
 

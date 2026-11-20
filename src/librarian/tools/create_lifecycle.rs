@@ -454,8 +454,11 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
 /// collection in a free folder, render the readme from `title`, the schema keys in `extra` and
 /// the prose in `body`, check the collection's key against every key of the checkout, then write
 /// it with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
-/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key"}`, on the
-/// derived path `{"key", "rel_path"}` plus `id` where the key cannot address the readme.
+/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key",
+/// "collection"}`, on the derived path `{"key", "rel_path", "collection"}` plus `id` where the key
+/// cannot address the readme. The readme names its own collection, so the flat-tracker guide
+/// sections (which describe augmentations and prefix ledgers) do not match its path under
+/// `docs/trackers/`, as for an entry.
 pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
@@ -489,5 +492,6 @@ pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value
     };
     let mut result = write_new(ctx, a.repo.as_deref(), art, WriteMode::Exclusive).await?;
     result["key"] = json!(placement.collection.as_str());
+    result["collection"] = json!(placement.collection.as_str());
     Ok(result)
 }

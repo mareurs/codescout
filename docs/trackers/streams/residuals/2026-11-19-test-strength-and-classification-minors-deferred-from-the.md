@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: Test-strength and classification minors deferred from the door-usage reviews
+closed: 2026-11-20
 created: 2026-11-19
 direction: code-mode
 entry_kind: residual
 log:
 - '2026-11-19 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-20 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 source: docs/research/2026-11-19-door-usage-sdd-ledger.md
-status_since: 2026-11-19
+status_since: 2026-11-20
 ---
 
 **What is open.** The reviews of the door-usage work (plan `docs/superpowers/plans/2026-11-18-door-records-usage.md`, landed at `455ec3f7c`) left these Minor items deferred, each judged not to ship wrong behaviour today. The full ledger with the reasons: `docs/research/2026-11-19-door-usage-sdd-ledger.md`.

@@ -7,9 +7,8 @@ hash = "583a30f0f67b86dab843ed8c32058e327e69ec81438cbf3ebd44be3d00cc58de"
 
 [[anchors]]
 path = "src/platform/windows.rs"
-hash = "d335e6276fb03289b7a0c376d8d2fddd0ca719ce8b95ae1e93d5046d44f13ac0"
+hash = "7b915593da083f6fbc756b7ee90ba62f5f15309c8ec43b75331d60c623627eec"
 
 [[anchors]]
 path = "docs/RELEASE.md"
 hash = "4f088feb0c42d9f7556a54c7380b722ff6513f79a850e4219fcd6be9894ac495"
-

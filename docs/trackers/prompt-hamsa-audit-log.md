@@ -9,7 +9,7 @@ tags:
 - audit
 entry_prefix: A
 expects_augmentation: docs/augmentations/docs-trackers-prompt-hamsa-audit-log.yaml
-entry_high_water_A: 48
+entry_high_water_A: 52
 ---
 
 # Prompt Hamsa — Audit Log
@@ -87,6 +87,7 @@ Audit IDs are `A-N`, monotonic, never reused.
 | A-49 | 2026-11-11 | `src/prompts/guides/tracker-conventions.md` | A direct `get_guide` returned 56.6 KB; the harness saved it to disk and the model saw a 2 KB preview | Subtract rationale, keep every rule, heading, `serves:` line and test-pinned opener, point to the pages that already state the rest: 55,261 B to 21,928 B in three passes | After a rebuild a direct fetch returns inline; behaviour unchanged (unverified, N=0) | medium | **size held:** after the final rebuild a direct `get_guide` returned the full 21,928 B inline (2026-11-11); behaviour unverified (N=0) |
 | A-50 | 2026-11-11 | `src/prompts/guides/tracker-conventions.md`: its seven bug-file sections and the bug query, plus the routing of `docs/issues/` paths to it | After A-49 the guide still described one repo's bug-file pattern; every session that fetches it reads that, and most of it was already in `docs/issues/_TEMPLATE.md` | Delete the seven sections and the bug query (21,928 B to 16,545 B); move what the template lacked into it; stop routing `docs/issues/` paths to the guide; doctor findings cite the template; a test fails if the guide names a repo-specific kind | Sessions that close or claim a bug still write a valid `## Fix provenance` record; the share of closings with no anchor stays at or below 95 of 165 | low (N=0) | Gate green: 6,412 and 9,316 nextest tests, 1,827 Python tests, `clippy --features local-embed` after an unrelated lock bump. Live: direct fetch inline at 16,545 B; a bug `find` ships nothing from the guide; tracker routing not checked live. Behaviour unmeasured (N=0) |
 | A-51 | 2026-11-11 | `src/prompts/guides/*.md`: the nine guides other than tracker-conventions, and three repo-layout lines in the session opener (`project-activation-bootstrap.md`) | Guides are served to every repo; an audit found about 5 KB that only means something in this checkout (ledger internals, a plugin-only passover procedure, Rust field and source paths, project-named examples, three opener lines assuming this repo's `docs/` layout) | Move that text verbatim to five `docs/conventions/<topic>-derivations.md` files, keep the rule in the guide (113,770 B to 108,486 B); add `no_guide_names_a_path_or_field_only_this_repo_has`, README rule 10 and one CLAUDE.md sentence | A session in another repo meets no instruction that points at a path it lacks; behaviour under the shorter guides unchanged (UNVERIFIED, N=0); falsified if sessions stop running the reconnaissance skill after activation | low (N=0) | Gate green on the committed tree (Python 1,827; nextest 6,413 and 9,317; fmt; clippy). Commits `110796c54` and `08e4e0892` (second pass: `tracker-conventions` lost three more repo references, the guard test gained five needles; gate 6,417 and 9,321). Rebuilt; all ten guides fetched live. Not pushed. Behaviour unmeasured (N=0) |
+| A-52 | 2026-11-20 | `src/prompts/source.md` (server_instructions slice, line 3) and its snapshot | Line 3 said subagents inherit the rules; law 6 and subagent-guidance.mjs:3-6 say they do not | Delete line 3 (45 B); regenerate the snapshot; commit d795c02cb | The share of subagent briefs that name the guides and the Iron Laws does not fall (N >= 10, model pinned) | medium for the contradiction; behaviour unmeasured (N=0) |  |
 ## Protocol — subtract-and-measure (P-1..P-8)
 
 Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated. Binding for any change to a codescout prompt surface (the three `source.md`-derived surfaces, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is promoted to cross-repo craft as **prompt-hamsa Heuristic 12** (claude-plugins:`5202cca`, 2026-07-07) — the skill now demands it on every snippet-addition audit, in any repo. **P-2a's observable table is cross-repo too, and for a sharper reason: the failure that produced it happened in `claude-plugins`, outside this protocol's stated binding.** A gate only works where the form is filled in, so the table travels with the pre-registration rather than with this repo — mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
@@ -119,6 +120,30 @@ Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated.
 - **P-8 — Ship only on the ship branch; fill the outcome either way.** The A-N row gets its outcome the day evidence lands — ceilings and refutations are recorded with the same care as wins (they are the majority result: 6 of 9 intervention audits to date landed no-ship). A shipped change gets a follow-up measurement window before the row closes.
 
 **Baseline note (P-8a):** "original Fable captures" = the early-Fable JSONL corpus (~130 sessions, Jun 13–Jul 6, `~/.claude-sdd`) — a *stimulus source* (real transcripts → scenario fixtures), not an executable fixture. Executable baselines are prompt-tdd scenarios; `--compare` against `.prompt-tdd/baselines/` tags where regression tracking is needed.
+## A-52 — Server instructions: the line "Subagents inherit these rules" contradicts law 6 and is removed
+
+**Valid:** dated 2026-11-20
+
+**Symptom:** the user asked for order in the prompt surface; no failing output was named. The audit read the always-on surfaces as a stranger (Reaction 1 of the Hamsa: compute the fault through the completeness lens, log the prediction, carry the unverified flag).
+
+**Read-as-stranger gap (verified at the bytes this session):**
+
+1. `source.md:3` says subagents inherit the rules; law 6 (`source.md:15-17`) says they see only the brief; `subagent-guidance.mjs:3-6` says they do not get server_instructions. Only the last two agree.
+2. `managed → doc` (law 5) has no anchor inside the slice.
+3. The SessionStart memory line lists 83 topics, 49 of them `research/*` (1,972 of 2,747 B); 40 names end in a date. Candidate move, not taken: show the non-research topics plus a count. It needs a plugin release and a cache update in four profiles.
+4. No surface fires before work in a box; only CLAUDE.md "Boxes" names `codescout box`. Candidate move, not taken: a pointer in the hot view header (`hot-view.mjs:15`, pinned by `hot-view.test.mjs:8`).
+5. `.codescout/system-prompt.md` "Project Rules" (1,382 of 3,937 B) holds maintainer rules and is injected into code-reading subagents. Not verified: only the hook header was read, not the injected text.
+
+**Not called a defect:** the navigation quickref appears in three surfaces (server instructions, `system-prompt.md`, `project-activation-bootstrap`). Redundancy in a persona or guidance prompt may be load-bearing; the cut is a hypothesis for an A/B.
+
+**Move taken:** delete `source.md` line 3. No `ONBOARDING_VERSION` bump: the server-instructions slice never needs one (`system-prompt.md` Project Rules).
+
+**What ran:** `UPDATE_PROMPT_SNAPSHOTS=1 cargo test --lib prompt_surfaces` (5 passed); then 79 tests (`prompts::tests`, `prompt_surfaces`, `production_render`, the emission ceilings, `tool_surface_under_budget`) and `source_md_under_cap` (1 passed). The pre-commit checks passed.
+
+**What did not run:** the full `./scripts/gate.sh`, and any behavioural eval. The shipped string is a new variant, so no earlier score transfers to it. Eval design: prompt-tdd, a brief-writing scenario with a subagent dispatch, the arm with line 3 against the arm without it, N >= 10, model pinned, response bound to score.
+
+**Outcome:** empty until evidence lands. Do not fill it by inspection.
+
 ## A-51 — get_guide guides: repo-specific text removed so every guide is repo-neutral
 
 **Valid:** dated 2026-11-11

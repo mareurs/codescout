@@ -1,6 +1,5 @@
 <!-- @surface server_instructions -->
 codescout MCP — code intelligence.
-Subagents inherit these rules. Pass them on.
 
 ## Iron Laws (never X, do Y)
 

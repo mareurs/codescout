@@ -38,10 +38,11 @@ not.
 **Claude Code already speaks MCP v2** — inferred from a bug fix that presupposes
 it: 2.1.233 "Fixed MCP v2 connections endlessly reopening the subscriptions/listen
 stream". codescout does not: `ServerCapabilities::builder().enable_tools()
-.enable_tool_list_changed().enable_resources()` (`src/server.rs:2774-2778`, in `get_info`, re-located
-2026-10-19 — the `:1385-1389` ref had drifted, and the `:1335-1338` ref before it, and before that the `:867-873` ref
-had already drifted onto unrelated `has_git_remote` code) declares no `extensions`
-block. rmcp is declared `version = "1.3"`, which is a **caret**
+.enable_tool_list_changed().enable_resources()` (`get_info` in `src/server.rs`; its line number
+drifted four times, so find it by name) declares no `extensions` block. On unix it also adds one
+`experimental` capability, `codescout/nativeExecutionFence` (version 2, protocol
+`coordinated-checkout-v1`), which is codescout's own and is not an MCP v2 extension (read
+2026-11-20). rmcp is declared `version = "1.3"`, which is a **caret**
 requirement (`>=1.3.0, <2.0.0`), **not a pin** — so "pinned at 1.3.0", as this entry used to
 read, is wrong in a way that matters: `cargo update` can move it with no file changing.
 **Open, and the gate on any adoption: whether the Rust SDK has shipped
@@ -72,8 +73,8 @@ todo tracking — they vanish on 2.1.233. Whether the background-task controls
 backgrounding message still names `TaskStop`. Do not assume either way.
 
 **Still unknown: does CC actually SEND `_meta.progressToken`?** codescout builds a
-`ProgressReporter` only when it receives one (`src/server.rs:2881-2885`, in `call_tool`, re-located
-2026-10-19 — the `:1481-1484` ref had drifted, and the `:977-979` ref before it) and logs
+`ProgressReporter` only when it receives one (`call_tool` in `src/server.rs`, found by name because
+its line number drifted; `req_ctx.meta.get_progress_token()` is the read) and logs
 nothing either way. The live `.codescout/diagnostic-*.log` files are tracing
 output, not raw JSON-RPC — their zero hits for `progressToken` are a property of
 the view, not evidence about the client (the only `_meta` matches there are

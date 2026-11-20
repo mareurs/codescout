@@ -1,7 +1,10 @@
 """Count doc actions called through MCP and runs of codescout py, and file the numbers.
 
-Counts, in this checkout's usage.db, the `doc` actions called through MCP and the runs of
-`codescout py`, `codescout call doc` and `codescout box`, and files them as a measurement.
+Counts, in this checkout's usage.db, the `doc` actions called through MCP, the `doc` calls made through
+the door (`tool_name 'call:doc'`, written by `codescout call`) in a section of their own, and the runs of
+`codescout py`, `codescout call doc` and `codescout box`, and files them as a measurement. Sessions are
+root sessions: a subagent counts under its root. A run is a command that starts with the phrase; a row that
+only names it is a mention.
 
 Usage: codescout box residuals measure-usage [--days N] [--db PATH] [--dry-run]
 
@@ -27,6 +30,8 @@ import codescout
 REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DIRECTION = "memory-and-surface"
+# The `tool_name` of a call through `codescout call doc`: the door writes it, the MCP server never does.
+DOOR_TOOL = "call:doc"
 SOURCE = "docs/superpowers/specs/2026-11-17-python-script-runner-design.md"
 # A run_command whose command text holds the phrase is a mention. It is a run only when a part of
 # the command starts with the phrase (see `invocations`). A command can hold more than one phrase,
@@ -82,14 +87,14 @@ def measure(conn, since):
     first_ever = conn.execute("select min(called_at) from tool_calls").fetchone()[0]
     rows, session_ids, sessions, first, last = conn.execute(
         f"select count(*), count(distinct cc_session_id), count(distinct {ROOT_SESSION}), "
-        "min(called_at), max(called_at) from tool_calls where called_at >= ?",
-        (since,),
+        "min(called_at), max(called_at) from tool_calls where called_at >= ? and tool_name != ?",
+        (since, DOOR_TOOL),
     ).fetchone()
     tools = dict(
         conn.execute(
-            "select tool_name, count(*) from tool_calls where called_at >= ? "
+            "select tool_name, count(*) from tool_calls where called_at >= ? and tool_name != ? "
             "group by tool_name order by count(*) desc, tool_name",
-            (since,),
+            (since, DOOR_TOOL),
         ).fetchall()
     )
     doc_actions = dict(
@@ -119,7 +124,24 @@ def measure(conn, since):
                 runs[label]["sessions"].add(session)
             elif phrase in text:
                 runs[label]["mentions"] += 1
-    runs = {label: {**data, "sessions": len(data["sessions"])} for label, data in runs.items()}
+    runs = {
+        label: {"runs": data["runs"], "sessions": len(data["sessions"]), "mentions": data["mentions"]}
+        for label, data in runs.items()
+    }
+    door_calls, door_sessions, door_failed = conn.execute(
+        f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0) "
+        "from tool_calls where tool_name = ? and called_at >= ?",
+        (DOOR_TOOL, since),
+    ).fetchone()
+    door_actions = dict(
+        conn.execute(
+            "select coalesce(case when json_valid(input_json) then json_extract(input_json, '$.action') end, "
+            "'(no action)'), count(*) from tool_calls where tool_name = ? and called_at >= ? "
+            "group by 1 order by count(*) desc, 1",
+            (DOOR_TOOL, since),
+        ).fetchall()
+    )
+    door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
     return {
         "since": since,
         "first_row_in_database": first_ever,
@@ -131,6 +153,7 @@ def measure(conn, since):
         "tools": tools,
         "doc_actions": doc_actions,
         "doc_sessions": doc_sessions,
+        "door": door,
         "run_command": tools.get("run_command", 0),
         "runs": runs,
     }
@@ -155,6 +178,17 @@ def render(result, days, db_label, command_line, now):
         "",
     ]
     lines += [f"- {name}: {count}" for name, count in result["doc_actions"].items()] or ["- none"]
+    door = result["door"]
+    if door["calls"]:
+        lines += [
+            "",
+            f"**`doc` through the door (`codescout call doc`):** {door['calls']} calls from "
+            f"{door['sessions']} root sessions, {door['failed']} failed. By `action`:",
+            "",
+        ]
+        lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
+    else:
+        lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
     lines += [
         "",
         f"**`run_command`:** {result['run_command']} calls. Those that run the phrase, and the rows that only "
@@ -181,6 +215,11 @@ def render(result, days, db_label, command_line, now):
         "a count, not a proof for each row. The counts overlap: a command with two phrases is in both.",
         "- A row whose `input_json` is missing or is not valid JSON has no `action` and is counted "
         "as `(no action)`.",
+        "- The door records a call that reaches the tool. A call refused before the tool (an unknown tool, "
+        "input that is not an object, no project) and a run that never starts are not rows. The window "
+        "counts and the tool list above are MCP calls only; the door rows are in their own section. "
+        "A binary built before the door recorded usage writes no door row, so \"none\" there may be "
+        "\"not recorded\".",
     ]
     return title, "\n".join(lines) + "\n"
 

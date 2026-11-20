@@ -37,8 +37,10 @@ fn heading_at(line: &str) -> Option<(usize, &str)> {
     line[hashes..].strip_prefix(' ').map(|text| (hashes, text))
 }
 
-/// The heading level that acts as the section boundary for `content`: the
-/// SHALLOWEST level present among [`BOUNDARY_LEVELS`].
+/// The heading level that acts as the section boundary for `lines`: the
+/// SHALLOWEST level present among [`BOUNDARY_LEVELS`], over the lines that
+/// `code` (from [`crate::util::markdown_fence::code_lines`]) does not mark as
+/// fenced code.
 ///
 /// Picking the shallowest rather than a fixed level is what lets one function
 /// serve both conventions in use: a memory written with `##` sections gets `##`
@@ -47,10 +49,12 @@ fn heading_at(line: &str) -> Option<(usize, &str)> {
 /// was the original bug — it made `sections=` a no-op on the 15 `##`-only
 /// memories, 87 headings in total.
 /// See docs/issues/archive/2026-07-28-memory-sections-filter-matches-h3-only.md.
-fn boundary_level(content: &str) -> Option<usize> {
-    content
-        .lines()
-        .filter_map(|line| heading_at(line).map(|(level, _)| level))
+fn boundary_level(lines: &[&str], code: &[bool]) -> Option<usize> {
+    lines
+        .iter()
+        .zip(code)
+        .filter(|(_, is_code)| !**is_code)
+        .filter_map(|(line, _)| heading_at(line).map(|(level, _)| level))
         .min()
 }
 
@@ -77,9 +81,15 @@ pub fn filter_sections(content: &str, sections: &[&str]) -> FilterResult {
         "precondition: sections must be non-empty"
     );
 
+    // Fenced code is never a heading, by the fence rule every heading scan shares (fences
+    // count only when they balance over the whole topic), so a fenced `## comment` neither
+    // moves the boundary level nor starts a block.
+    let lines: Vec<&str> = content.lines().collect();
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
+
     // Which level splits this document. `None` = no eligible heading anywhere, so
     // everything is preamble and nothing can match.
-    let boundary = boundary_level(content);
+    let boundary = boundary_level(&lines, &code);
 
     // --- Parse content into preamble + blocks ---
     // Each block: (normalized_heading, Vec of raw lines including the heading line)
@@ -87,11 +97,11 @@ pub fn filter_sections(content: &str, sections: &[&str]) -> FilterResult {
     let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
     let mut in_preamble = true;
 
-    for line in content.lines() {
+    for (&line, &is_code) in lines.iter().zip(&code) {
         // Only a heading AT the boundary level splits; deeper ones fall through to
         // the body arms below, which is what keeps `####` inside its `###`.
         let is_boundary = match (boundary, heading_at(line)) {
-            (Some(b), Some((level, _))) => level == b,
+            (Some(b), Some((level, _))) => !is_code && level == b,
             _ => false,
         };
 
@@ -407,5 +417,42 @@ Python patterns here.
         assert!(!r.matched);
         assert!(r.available.is_empty());
         assert_eq!(r.missing, vec!["anything"]);
+    }
+    /// A fenced `## comment` in a `###`-sectioned topic is code, not a heading: it neither sets the
+    /// boundary level to `##` nor names a section, so `A` and `B` stay the sections the memory
+    /// verbs address.
+    #[test]
+    fn filter_sections_a_fenced_shallower_heading_does_not_move_the_boundary() {
+        let content = "# T\n\n### A\n\nbody a\n\n```\n## comment\n```\n\n### B\n\nb\n";
+        let r = filter_sections(content, &["A"]);
+        assert!(r.matched, "{r:?}");
+        assert_eq!(r.available, vec!["A", "B"]);
+        assert!(r.content.contains("```\n## comment\n```"), "{r:?}");
+        assert!(!r.content.contains("\nb\n"), "B is not part of A: {r:?}");
+    }
+
+    /// A fenced heading AT the boundary level does not start a block either: `## comment` stays
+    /// in the body of `## A`, fences and all.
+    #[test]
+    fn filter_sections_a_fenced_heading_at_the_boundary_level_stays_in_its_section() {
+        let content = "# T\n\n## A\n\nbody a\n\n```\n## comment\n```\n\n## B\n\nb\n";
+        let r = filter_sections(content, &["A"]);
+        assert!(r.matched, "{r:?}");
+        assert_eq!(r.available, vec!["A", "B"]);
+        assert_eq!(
+            r.content, "# T\n\n## A\n\nbody a\n\n```\n## comment\n```\n\n",
+            "A runs through its closing fence up to `## B`"
+        );
+    }
+
+    /// The fence rule is `parse_all_headings`' rule: fences count only when they balance over the
+    /// whole text. With one unclosed fence every fence line is plain text, so `## comment` is a
+    /// heading again and the boundary is `##`.
+    #[test]
+    fn filter_sections_treats_fences_as_text_when_they_do_not_balance() {
+        let content = "# T\n\n### A\n\n```\n## comment\n\n### B\n\nb\n";
+        let r = filter_sections(content, &["comment"]);
+        assert!(r.matched, "{r:?}");
+        assert_eq!(r.available, vec!["comment"]);
     }
 }

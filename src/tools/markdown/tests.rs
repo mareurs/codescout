@@ -1009,6 +1009,19 @@ fn find_consumed_subsections_stops_at_sibling_heading() {
         "only the ### under ## Setup is consumed; ## Usage is a sibling"
     );
 }
+/// When the document's fences do not balance, every fence line is text (the rule of
+/// `parse_all_headings`), so a `###` after a stray fence in the section is a subsection that a
+/// `replace` would wipe, and it is listed.
+#[test]
+fn find_consumed_subsections_reads_fences_by_the_whole_documents_balance() {
+    let content = "## A\n\n```\nstray\n\n### Sub\n\ns\n\n## B\n\nb\n";
+    let result = find_consumed_subsections(content, "## A").unwrap();
+    assert_eq!(result, vec!["### Sub"]);
+    // Balanced, the fenced `###` is code and is not listed.
+    let content = "## A\n\n```\n### code\n```\n\n### Sub\n\ns\n\n## B\n";
+    let result = find_consumed_subsections(content, "## A").unwrap();
+    assert_eq!(result, vec!["### Sub"]);
+}
 
 #[test]
 fn replace_body_only() {
@@ -2000,6 +2013,19 @@ fn unclosed_code_fence() {
     assert!(result.contains("fixed"));
     // Unbalanced fence is treated as plain text, so the H1 below it survives.
     assert!(result.contains("# looks like heading"));
+}
+/// A fence opened before the section and never closed makes the WHOLE document's fences
+/// unbalanced, so every fence line is plain text for the section end exactly as for
+/// `parse_all_headings`: `## fake` between the two `~~~` lines inside `## S` ends `## S`, even
+/// though the part from `## S` onward is balanced on its own.
+#[test]
+fn a_fence_left_open_before_the_section_unbalances_the_whole_document_for_the_section_end() {
+    let content = "# T\n\n## A\n\n```\n\n## S\n\nbody\n\n~~~\n## fake\n~~~\n\n## Next\n\nn\n";
+    let result = perform_section_edit(content, "## S", "remove", None).unwrap();
+    assert_eq!(
+        result, "# T\n\n## A\n\n```\n\n## fake\n~~~\n\n## Next\n\nn\n",
+        "only `## S` through the line before `## fake` is removed"
+    );
 }
 
 /// Multiple `#` levels inside a single code block — none should act as boundaries.

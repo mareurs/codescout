@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::ToolContext;
 use crate::librarian::catalog::artifact;
+use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 #[derive(Deserialize)]
 struct Args {
@@ -242,30 +243,29 @@ fn file_half(state: &str) -> &'static str {
              this delete drops only the catalog row, and git cannot restore anything"
         }
         _ => {
-            "git could not be asked about this file, so whether it can be restored \
+            "git did not give an answer about this file, so whether it can be restored \
              is UNKNOWN — check `git status` before authorising"
         }
     }
 }
 
-/// The variables that make git act on another repository or read a path as a pattern, whatever the
-/// process exports: a hook or a parent git sets the first group; the `GIT_*_PATHSPECS` group changes
-/// how `--literal-pathspecs` is read (with one of them set, git exits 128 and every state would be
-/// `unknown`). A superset of the list in `lifecycle::scan::git` (src/librarian/lifecycle/scan.rs);
-/// extend both.
-const GIT_ENV_TO_REMOVE: [&str; 9] = [
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_PREFIX",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
+/// The three pathspec variables that change how a name is read. Measured with git 2.56.1 on
+/// `git --literal-pathspecs status --porcelain=v1 -- a.md` (a command with a pathspec; without one
+/// git never parses a pathspec and exits 0 for all three): `GIT_GLOB_PATHSPECS=1` and
+/// `GIT_ICASE_PATHSPECS=1` exit 128 ("global 'literal' pathspec setting is incompatible with all
+/// other global pathspec settings"), so every state would be `unknown`; `GIT_NOGLOB_PATHSPECS=1`
+/// exits 0 and does not fail the call. All three are removed anyway, because none of them may
+/// change how the file name is read: `--literal-pathspecs` must be the only pathspec setting in
+/// force, and the exit code of one variable on one git version is not a contract. The six variables that
+/// redirect git are [`GIT_REDIRECTING_ENV`](crate::util::git_env::GIT_REDIRECTING_ENV), chained at
+/// the use site in [`git_command`].
+const GIT_PATHSPEC_ENV_TO_REMOVE: [&str; 3] = [
     "GIT_GLOB_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// `git --literal-pathspecs -C <dir>` with [`GIT_ENV_TO_REMOVE`] removed: the one place
+/// `git --literal-pathspecs -C <dir>` with [`GIT_REDIRECTING_ENV`] and [`GIT_PATHSPEC_ENV_TO_REMOVE`] removed: the one place
 /// `file_git_state` builds a git command, so both its calls act on `dir`'s own repository and read
 /// the file name literally. `--literal-pathspecs` is a GLOBAL option, so it precedes the
 /// subcommand; without it `a*.md` would describe its sibling `ab.md` and `[b].md` would describe
@@ -273,7 +273,10 @@ const GIT_ENV_TO_REMOVE: [&str; 9] = [
 fn git_command(dir: &std::path::Path) -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("--literal-pathspecs").arg("-C").arg(dir);
-    for var in GIT_ENV_TO_REMOVE {
+    for var in GIT_REDIRECTING_ENV
+        .iter()
+        .chain(GIT_PATHSPEC_ENV_TO_REMOVE.iter())
+    {
         cmd.env_remove(var);
     }
     cmd
@@ -855,8 +858,10 @@ mod tests {
     /// covers both (and `Command::new("git")` appears once in this file outside tests). The process
     /// environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy. The builder
     /// must name `--literal-pathspecs` as a global option before `-C`, and must remove every variable
-    /// that redirects git or changes how pathspecs are read; with `GIT_GLOB_PATHSPECS` and its siblings
-    /// set next to `--literal-pathspecs`, git exits 128 and every state would be `unknown`.
+    /// that redirects git or changes how pathspecs are read. Measured next to `--literal-pathspecs`:
+    /// `GIT_GLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` make git exit 128 (every state would be
+    /// `unknown`); `GIT_NOGLOB_PATHSPECS` exits 0. All three are removed, since none may change how a
+    /// name is read.
     #[test]
     fn the_git_builder_removes_the_variables_that_redirect_git_and_reads_names_literally() {
         let cmd = super::git_command(std::path::Path::new("."));

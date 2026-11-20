@@ -1,15 +1,16 @@
 ---
-id: 391cc4ffa4abbb8b
+id: '391cc4ffa4abbb8b'
 kind: bug
-status: open
+status: fixed
 title: 'Two section parsers disagree on fences: the memory section verbs and the `sections=` filter read different section extents from one document'
 owners:
 - marius
 tags:
 - cluster/value-correct-in-a-frame-its-name-does-not-state
+closed: 2026-11-20
 opened: 2026-11-19
 severity: low
-unverified: 'Not established: the anchor mispruning in `## Root cause` is read from the code and was not run; whether real topics hold an unclosed fence before a section (it is the unusual case); whether `edit` (not only `drop`) shows a wrong `old_section` in a way a caller sees; the `sections=` case was measured on the pure function `filter_sections`, not through `memory(action="read", sections=...)`. No fix exists, so there is no regression test.'
+unverified: 'Not established after the fix: whether real topics hold an unclosed fence before a section (it is the unusual case); the `sections=` filter was tested on the pure function `filter_sections`, not through `memory(action="read", sections=...)`. The heavy Python suites, server-stack and the local ONNX path are outside the local gate (CI covers them).'
 ---
 
 # BUG: two section parsers disagree on fenced headings: the memory section verbs and the `sections=` filter read different section extents from one document
@@ -78,11 +79,26 @@ None beyond reading the code. Source of the finding: Task 2 review and the final
 
 ## Fix
 
-Not started. The two section parsers and the filter need one definition of "inside a fence". The lowest-risk first step is to give `compute_section_end` and `parse_all_headings` the same scope, then make `boundary_level` skip fenced lines the way `topic_level` does; a document with an unclosed fence is the case both have to be tested on. Whether to refuse the verbs on a document with an unbalanced fence instead is the operator's call.
+Fixed 2026-11-20 by the CAP-14 step-3 branch, merged into `experiments`. Ruling R4: one fence rule for every heading scan. Fences are tracked only when they balance over the whole text; when they do not balance, the fence lines are plain text. The shared helper is `code_lines` in `src/util/markdown_fence.rs`. It is called by `parse_all_headings` (`src/tools/file_summary/file_summary.rs`), `compute_section_end` and `find_consumed_subsections` (`src/tools/markdown/edit_markdown.rs`), `filter_sections` (`src/memory/filter.rs`, which passes the result to `boundary_level`) and `text_heading` (`src/memory/intent/text.rs`).
+
+The record named one unfenced scan in the filter. The code had two (session log F-251). The first review of the fix then found a third scan that kept its own rule, `find_consumed_subsections` in `edit_markdown.rs`; it was moved in `24ca2963f` (review item M1).
+
+Cost accepted: `edit_markdown`, a shared parser, now reads a document with an unclosed fence before the section by the whole document's balance, so its behaviour changes there. The `code_lines` helper allocates one `Vec<bool>` per call in `compute_section_end`; this was not measured.
 
 ## Tests added
 
-None. The bug is open.
+In `src/util/markdown_fence.rs`: `code_lines_marks_delimiters_and_their_content_when_the_fences_balance`, `code_lines_marks_nothing_when_the_whole_text_does_not_balance`, `unclosed_fence_line_names_the_opener_left_open`. In `src/memory/filter.rs`: `filter_sections_a_fenced_shallower_heading_does_not_move_the_boundary`, `filter_sections_a_fenced_heading_at_the_boundary_level_stays_in_its_section`, `filter_sections_treats_fences_as_text_when_they_do_not_balance`. In `src/tools/markdown/tests.rs`: `find_consumed_subsections_reads_fences_by_the_whole_documents_balance`, `a_fence_left_open_before_the_section_unbalances_the_whole_document_for_the_section_end`. In `src/memory/intent/text.rs`: `drop_reports_exactly_the_removed_span_when_a_fence_before_the_section_is_unclosed`. In `src/memory/anchors.rs`: `a_drop_under_an_unclosed_fence_keeps_exactly_the_anchors_the_topic_still_cites` (the anchor mispruning the record read from the code).
+
+Verified: the full local gate (`./scripts/gate.sh`) on the merge commit before the fast-forward, 2026-11-20: the FMT, CLIPPY, LEAN and DEFAULT lanes exit 0 and Python passes 2090 tests. Not covered by the local gate: the heavy Python suites, server-stack and the local ONNX path.
+
+## Fix provenance
+
+- **SHA:** `71697a9fc` (`experiments`)
+- **patch-id:** `2a4a6234ceda`
+- **SHA:** `24ca2963f` (`experiments`)
+- **patch-id:** `627ef7fde343`
+
+The two commits reached `experiments` through a no-fast-forward merge of the branch `fix/memory-intent-bugs-20261120`. The merge commit's own patch-id is not cited.
 
 ## Workarounds
 
@@ -90,7 +106,7 @@ Close any fence in a topic before using the section verbs on it; keep fenced blo
 
 ## Resume
 
-Add red tests in `src/memory/intent/text.rs` (the `drop_section` document above: `old_section` equals the removed span) and in `src/memory/filter.rs` (the `###` document above: `sections=["A"]` matches), then align the scopes. Check `docs/issues/2026-11-19-a-same-level-heading-inside-the-text-of-a-section-verb-splits-the-section-and-new-section-reports-the-shortened-one.md` first: it concerns the same module.
+None. The bug is fixed.
 
 ## References
 
