@@ -39,6 +39,8 @@ pub struct ProjectConfig {
     pub libraries: LibrariesSection,
     #[serde(default)]
     pub lsp: LspSection,
+    #[serde(default)]
+    pub librarian: LibrarianSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -611,6 +613,29 @@ pub struct LspSection {
     #[serde(flatten)]
     pub langs: std::collections::HashMap<String, LspLangOverride>,
 }
+/// `[librarian]` in `project.toml`: how this project's `doc` tool reaches an agent.
+///
+/// `doc_over_mcp = false` takes `doc` out of the advertised MCP tool list, which frees about a third
+/// of the tool surface (`docs/trackers/ledgers/horizon/2026-11-18-the-doc-tool-leaves-the-mcp-surface-and-ledger-work-goes.md`).
+/// It stays callable by name, and `codescout call doc '<json>'` (the door) runs the same code, so
+/// this is a presentation switch and not a permission: a client that sends `doc` anyway is served.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibrarianSection {
+    #[serde(default = "default_doc_over_mcp")]
+    pub doc_over_mcp: bool,
+}
+
+fn default_doc_over_mcp() -> bool {
+    true
+}
+
+impl Default for LibrarianSection {
+    fn default() -> Self {
+        Self {
+            doc_over_mcp: default_doc_over_mcp(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LspLangOverride {
@@ -1019,6 +1044,7 @@ impl ProjectConfig {
             memory: MemorySection::default(),
             libraries: LibrariesSection::default(),
             lsp: LspSection::default(),
+            librarian: LibrarianSection::default(),
         }
     }
 }
@@ -1564,6 +1590,28 @@ fetch_timeout_secs = 120
         assert_eq!(
             config.embeddings.model.as_deref(),
             Some("local:BGESmallENV15")
+        );
+    }
+    #[test]
+    fn doc_over_mcp_defaults_to_true_and_reads_false_from_the_librarian_section() {
+        // No section, an empty section and a section with another key all leave `doc` advertised:
+        // only an explicit `false` takes it out of the list.
+        for toml_str in [
+            "[project]\nname = \"t\"\n",
+            "[project]\nname = \"t\"\n\n[librarian]\n",
+            "[project]\nname = \"t\"\n\n[librarian]\nsomething_else = 1\n",
+        ] {
+            let config: ProjectConfig = toml::from_str(toml_str).unwrap();
+            assert!(config.librarian.doc_over_mcp, "{toml_str:?}");
+        }
+        let off: ProjectConfig =
+            toml::from_str("[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n")
+                .unwrap();
+        assert!(!off.librarian.doc_over_mcp);
+        assert!(
+            ProjectConfig::default_for("t".to_string())
+                .librarian
+                .doc_over_mcp
         );
     }
 
