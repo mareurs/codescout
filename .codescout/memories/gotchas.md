@@ -158,7 +158,7 @@ the whole probe; without it you have measured nothing and feel informed.
 **The refusal that makes that probe work is the same thing that HIDES the staleness in normal
 use.** The anonymous *"do not read or edit it directly"* is a detector only once you are already
 suspicious. Measured 2026-09-01 from the *receiving* side: a session hit several stamped-file
-refusals (`issue-clusters.md`, an archived bug file), routed around each via `doc(action="get")`, and
+refusals (`issue-clusters.md`, an archived bug file), routed around each via `codescout call doc '{"action":"get",…}'`, and
 questioned none — because **a refusal reads as the guard working correctly**. Its workarounds
 happened to be right, so nothing downstream broke and nothing prompted a re-check, while some of
 those refusals had been fixed hours earlier. That is `R-89`'s process axis with a wrinkle worth
@@ -248,11 +248,11 @@ A bare SHA implies the current repo. Unenforced by tooling — readers must noti
 
 ## Artifact Freshness Requires a `reviewed` EVENT — Not a Refresh
 
-`doc(action="get").freshness` stays `"unknown"` no matter how many `commit_refresh=true`
+`freshness` of `codescout call doc '{"action":"get",…}'` stays `"unknown"` no matter how many `commit_refresh=true`
 updates land: `freshness::compute` (src/librarian/freshness.rs) returns Unknown whenever
 `latest_reviewed_at` is absent. `commit_refresh` feeds the `provenance` keys
 (`refreshed_at_commit`, `commits_behind_head`); freshness anchors on
-`doc(action="event_create", event={kind: "reviewed"})`. To flip a tracker fresh: emit a reviewed event (earn it —
+`codescout call doc '{"action":"event_create","event":{"kind":"reviewed"},…}'`. To flip a tracker fresh: emit a reviewed event (earn it —
 an actual content review), THEN freshness computes fresh/stale from file mtime + commit
 distance. Discovered on the W3 audit-log retrofit (2026-07-05).
 
@@ -265,7 +265,7 @@ Never hand-curate `cites` edges — cite in prose and run
 only, never touches manual rels/supersedes). `context(anchor_id=…)`'s large-hub neighbor
 starvation is FIXED (2026-07-05, `src/librarian/tools/context.rs::call`) — the packing loop
 now reserves half the budget for neighbors and truncates an oversized anchor rather than
-letting it consume the whole budget; `doc(action="graph")` + targeted `get(heading=…)` remains
+letting it consume the whole budget; `codescout call doc '{"action":"graph",…}'` + targeted `get(heading=…)` remains
 a fine alternative but is no longer a required workaround. Still current — verified against
 `src/librarian/tools/context.rs`: `pack_entry_anchor` still reserves half of `char_cap` for
 neighbors whenever the anchor has any (`anchor_reserve`), `call` carries the matching
@@ -329,7 +329,7 @@ the real proof.
 
 ## `create(augment={...})` Dropping `entry_collection` — FIXED, kept for the shape
 
-**No longer true; verified 2026-09-03.** `doc(action="create", augment={...})` accepts the
+**No longer true; verified 2026-09-03.** `codescout call doc '{"action":"create","augment":{…},…}'` accepts the
 full augmentation shape, `entry_collection` included — `src/librarian/tools/create.rs:55`
 declares the field, `:562` propagates it into the written row, and the test
 `create_augment_accepts_the_full_augmentation_shape` (`:2051`) pins it
@@ -562,7 +562,7 @@ a shell-dependent difference in what reaches the process.
 semantic index, its `cites` edges, and every artifact augmentation — while markdown bodies
 look perfect, because those are the half that travels. Nothing errors; you quietly get less.
 Each layer is silent in a *different* way: `reindex` preserves augmentation keyed by id
-rather than regenerating it, so it reports healthy and repairs nothing; `doc(action="get")`
+rather than regenerating it, so it reports healthy and repairs nothing; `codescout call doc '{"action":"get",…}'`
 returns `augmentation: null` without comment; a missing edge is indistinguishable from an
 artifact that cites nothing.
 
