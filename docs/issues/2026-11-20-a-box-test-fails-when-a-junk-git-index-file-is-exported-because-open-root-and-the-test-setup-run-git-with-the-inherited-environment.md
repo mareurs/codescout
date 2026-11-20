@@ -1,17 +1,19 @@
 ---
 id: e6c0d9fc45658222
 kind: bug
-status: open
+status: investigating
 title: 'BUG: a box test fails when a junk GIT_INDEX_FILE is exported, because open_root and the test setup run git with the inherited environment'
 tags:
 - cluster/unclassified
 opened: 2026-11-20
+unverified: The failing value is a corrupt GIT_INDEX_FILE (measured); the value a git hook exports was not tried; whether open_root should ignore GIT_* is an open design decision.
 ---
 
 # BUG: a box test fails when a junk GIT_INDEX_FILE is exported, because its setup and `open_root` run git with the inherited environment
 
 ## Summary
-`cli::boxes::tests::the_root_prints_the_index_the_state_lines_and_the_collections` fails when `GIT_INDEX_FILE` points at a file that is not this test's index. It prints `dirty paths: unknown` where it expects `dirty paths: 2`. Found by the final whole-branch reviewer of `feat/minors3-20261120` with one targeted run; not re-run by the filer.
+
+`cli::boxes::tests::the_root_prints_the_index_the_state_lines_and_the_collections` fails when `GIT_INDEX_FILE` points at a CORRUPT file. It prints `branch: unknown`, `head: unknown` and `dirty paths: unknown` where it expects `dirty paths: 2`. Found by the final whole-branch reviewer of `feat/minors3-20261120`; reproduced by the filer on 2026-11-20 (see `## Reproduction`). The first version of this bug said `GIT_INDEX_FILE=/nonexistent`; that value does NOT fail the test (git reads a missing index as empty).
 
 ## Class fit
 `cluster/unclassified`: a test result that depends on a variable of the caller's environment. No closed-set class in `docs/trackers/issue-clusters/IC-*.md` was checked for this shape.
@@ -20,15 +22,19 @@ opened: 2026-11-20
 With a junk `GIT_INDEX_FILE` exported and a clean `TMPDIR` on `/dev/shm`, `scripts/with-slot.sh cargo test -p codescout --lib -- librarian::tools::delete boxes::` gave 132 passed, 1 failed: the test above, with `dirty paths: unknown` instead of `dirty paths: 2`. With the variable unset the same filter passed (133 passed).
 
 ## Reproduction
-1. `mkdir -p /dev/shm/<dir>` (a name without "delete" or "remove").
-2. `GIT_INDEX_FILE=/nonexistent TMPDIR=/dev/shm/<dir> scripts/with-slot.sh cargo test -p codescout --lib -- boxes::`.
-3. Result reported by the reviewer: the one failure above. Git exports `GIT_INDEX_FILE` to pre-commit hooks, and this repo has several pre-commit scripts that use it, so a test run started from a hook sees this environment.
+
+Measured 2026-11-20 by the filer, on `experiments` at `8721a3df5`, one test at a time through `scripts/with-slot.sh` with `TMPDIR=/dev/shm/<dir>`:
+- `GIT_INDEX_FILE=/nonexistent` and the test alone: 1 passed.
+- `GIT_INDEX_FILE=/nonexistent` and the filter `librarian::tools::delete boxes::`: 133 passed, 0 failed.
+- `head -c 200 /dev/urandom > <dir>/junk-index; GIT_INDEX_FILE=<dir>/junk-index` and the test alone: FAILED at `src/cli/boxes/mod.rs:400` with `branch: unknown`, `head: unknown`, `dirty paths: unknown`.
+Git exports `GIT_INDEX_FILE` to pre-commit hooks (it points at git's own index file there, not a corrupt one), so a failure needs a corrupt or foreign index file; a hook's real value was NOT tried.
 
 ## Environment
 Linux, git 2.56.1, `experiments` at `475e7124e` plus the branch `feat/minors3-20261120`, 2026-11-20.
 
 ## Root cause
-Read by the reviewer, not yet confirmed by an experiment of the filer: the setup of the test (`src/cli/boxes/mod.rs:167`) runs `git init` with the inherited environment, and the git calls of `open_root` that print the `dirty paths:` line (`src/cli/boxes/open.rs:320`) do too. With a redirected `GIT_INDEX_FILE` they read the wrong index and the line says `unknown`.
+
+Not established. Read: `fn git` in `src/cli/boxes/open.rs:121` runs `git --no-optional-locks -C <root> <args>` and its doc says: "`git` gets the environment of this process and nothing more", so inheriting the environment is a stated design of `open_root`, not an oversight. The `unknown` on `branch` and `head` too means the test's own setup (`Repo::new` in `src/cli/boxes/mod.rs`) also ran git under the corrupt index, so the repository it builds has no HEAD. A test cannot scrub the in-process environment safely (other tests run in threads), so a hermetic test needs either a seam in `git()` or a production decision to remove the redirecting variables.
 
 ## Evidence
 - The reviewer's targeted runs of 2026-11-20 (above).
@@ -38,7 +44,8 @@ Read by the reviewer, not yet confirmed by an experiment of the filer: the setup
 None.
 
 ## Fix
-None yet. Options: make `open_root`'s git calls and the test setup remove the redirecting variables, as the precedents do (production code and test), or only the test setup if `open_root` is meant to honour the caller's environment.
+
+None yet. Decision needed from the operator: should `open_root`'s `git()` keep inheriting the process environment (then fix only the test setup, and accept that this one test depends on the caller's `GIT_*`), or remove the redirecting variables as `lifecycle::scan::git` and `delete::git_command` do (a production change that contradicts the doc on `fn git`)?
 
 ## Tests added
 N/A: not fixed.
@@ -47,7 +54,8 @@ N/A: not fixed.
 Unset `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE` before a targeted run started from a hook.
 
 ## Resume
-Reproduce with the command above; read `open_root`'s git calls (`open.rs` near line 320) and the setup at `mod.rs:167`; decide whether `open_root` should ignore the redirecting variables; then fix with a test shaped like `the_git_builder_removes_the_variables_that_redirect_git` (scan.rs:688).
+
+Get the operator's decision on `fn git` (above). Then: if the variables are removed, pin it with a test shaped like `the_git_builder_removes_the_variables_that_redirect_git` (scan.rs:688) and make `Repo::new`'s git calls remove them too; if not, make `Repo::new` and the test robust some other way and say so in the bug.
 
 ## References
 - `src/cli/boxes/mod.rs:167`, `src/cli/boxes/open.rs:320`
