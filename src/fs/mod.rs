@@ -376,6 +376,24 @@ pub(crate) fn classify_reference_path(
     }
 }
 
+/// The first hidden (dot) directory in the literal prefix of a glob, before its first wildcard:
+/// `.wt` for `.wt/src/*.rs`. The glob walk skips hidden entries, so a glob that points into one
+/// matches nothing although the files read by their own path (bug 5aa8fd12265f6a7d). A hidden
+/// directory behind a wildcard (`**/.wt/x.rs`) is not found here, and keeps the generic advice.
+fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
+    let segments: Vec<&str> = pattern.split('/').collect();
+    // The last segment names a file or a pattern, not a directory.
+    for segment in &segments[..segments.len().saturating_sub(1)] {
+        if segment.contains(['*', '?', '[', '{']) {
+            return None;
+        }
+        if segment.len() > 1 && segment.starts_with('.') && *segment != ".." {
+            return Some(segment);
+        }
+    }
+    None
+}
+
 /// Override-aware twin of [`resolve_glob`]: expands against the workspace named
 /// by `workspace_override` (resident-on-demand) rather than the session default.
 pub(crate) async fn resolve_glob_for(
@@ -419,9 +437,15 @@ pub(crate) async fn resolve_glob_for(
     }
 
     if matches.is_empty() {
+        let hint = match hidden_directory_in_glob_prefix(path_or_glob) {
+            Some(dir) => format!(
+                "The glob walk skips hidden (dot) directories and git-ignored entries, and `{dir}` is hidden: its files read by their own path, or list them with tree."
+            ),
+            None => "Try a broader pattern or use tree to verify the path exists.".to_string(),
+        };
         return Err(RecoverableError::with_hint(
             format!("no files matched glob pattern: {}", path_or_glob),
-            "Try a broader pattern or use tree to verify the path exists.",
+            hint,
         )
         .into());
     }
@@ -790,6 +814,58 @@ mod tests {
         assert!(hint.contains("run_command/"), "got: {hint}");
         assert!(
             hint.contains("Use tree"),
+            "the generic advice stays: {hint}"
+        );
+    }
+    /// BUG 5aa8fd12265f6a7d. A glob whose literal prefix names a hidden directory matches nothing,
+    /// because the walk skips dot directories, although the files read by their own path. The
+    /// zero must say why, and name the directory, instead of reading as "no such files".
+    #[tokio::test]
+    async fn a_glob_into_a_hidden_directory_says_the_walk_skips_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".wt/src")).unwrap();
+        std::fs::write(dir.path().join(".wt/src/a.rs"), "fn a() {}\n").unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+
+        let err = resolve_glob_for(&agent, None, ".wt/src/*.rs")
+            .await
+            .unwrap_err();
+
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let hint = rec.hint().unwrap_or_default().to_string();
+        assert!(
+            hint.contains("hidden") && hint.contains("`.wt`"),
+            "the zero must name the hidden directory the walk skipped: {hint}"
+        );
+        assert!(
+            hint.contains("path"),
+            "and say that the file reads by its own path: {hint}"
+        );
+    }
+
+    /// A glob that matches nothing in a visible directory keeps the generic advice and does not
+    /// blame hidden entries: that would be a false reason.
+    #[tokio::test]
+    async fn a_glob_with_no_match_in_a_visible_directory_does_not_blame_hidden_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.md"), "# a\n").unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+
+        let err = resolve_glob_for(&agent, None, "src/*.rs")
+            .await
+            .unwrap_err();
+
+        let rec = err.downcast_ref::<RecoverableError>().expect("recoverable");
+        let hint = rec.hint().unwrap_or_default().to_string();
+        assert!(
+            !hint.contains("hidden"),
+            "no hidden directory is named by this glob: {hint}"
+        );
+        assert!(
+            hint.contains("Try a broader pattern"),
             "the generic advice stays: {hint}"
         );
     }
