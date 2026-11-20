@@ -12,7 +12,7 @@ tags:
 - worktree
 opened: 2026-11-19
 severity: medium
-unverified: 'The live check is one run on one machine at load 8.45; call 1 ended at the budget in that run, and the text of call 1 was cut at 400 characters by the probe, so the third hop in its warning and the edges it kept are not read. The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s, what calls 2 and 3 waited on in runs 1 and 2, and what call 2 of run 3 waited on during 21 s of silence are NOT shown. The cost is moved, not removed: call 2 of the live check still took 40.6 s.'
+unverified: The live check is two runs on one machine; call 1 ended at the budget in both (55.1 s and 55.0 s). The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s in the first debug run and which progress token stayed open are NOT shown. The wait of the 3 hops is bug d90f74144f1022c7.
 ---
 
 # BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
@@ -128,6 +128,10 @@ Read from the debug server log of the live check (`call-graph-fixcheck-20261119.
 NOT shown: which 3 symbols are the hops that wait (a guess, the `#[test]` functions of `path_security.rs`, is not confirmed: `references` on one of them from the main checkout answered with its own definition, not `null`); which progress token stayed open; why the server answers `null` to `references` at those positions; whether the answer ever turns into data for them (it did not in 54 s of this run). The log does not name the hop's symbol, so the next step is a debug line in `one_hop_at` with the symbol, the `prepareCallHierarchy` answer and the time each hop took.
 
 One run on the warm main checkout (not the probe) gave 53 edges, all `lsp`, and one hop `call` direction=callers: `LSP request timed out after 30s: callHierarchy/incomingCalls`, reported in the warning.
+
+## The 3 hops, named (2026-11-20)
+
+A second live run on a binary with the per-hop debug lines (`3924d249a`) named them: `list_overview`, `get_lsp_client` and `resolve_range_via_document_symbols`, each at col 0 of its declaration (`pub(super) async fn …`), not at its name. The seed `lsp_root_for` itself also had no call hierarchy item in the fresh worktree, and its `references` call took 22.3 s on the cold call. This second defect (wrong position, and 0 edges at depth 2 with no warning) is bug `d90f74144f1022c7`. The earlier guess in this file that the 3 hops were `#[test]` functions is refuted.
 
 ## References
 
