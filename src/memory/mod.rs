@@ -9,9 +9,12 @@ pub mod classify;
 pub mod filter;
 pub mod guarded;
 pub mod hash;
+pub mod intent;
 pub mod semantic_store;
 pub mod sqlite_semantic_store;
 mod write_transaction;
+
+pub(crate) use write_transaction::LOCK_TIMED_OUT;
 
 use crate::tools::RecoverableError;
 use anyhow::Result;

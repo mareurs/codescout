@@ -672,7 +672,7 @@ impl Tool for SemanticSearch {
         if parse_bool_param(&input["include_memories"]) {
             return Err(crate::tools::RecoverableError::with_hint(
                 "include_memories is not supported by the Qdrant retrieval stack",
-                "Use `memory(action=\"recall\", query=...)` for semantic memory search.",
+                "Use `memory(action=\"read\", query=...)` for semantic memory search.",
             )
             .into());
         }

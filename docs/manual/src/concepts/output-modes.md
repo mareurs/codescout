@@ -149,7 +149,7 @@ context for the actual work.
 | `symbols` | yes | Name + kind + file:line |
 | `call_graph` | yes | File-grouped edge tree, top-20 files with `… N more` |
 
-`semantic_search`, `memory(list|recall)`, and `IndexStatus` are queued to
+`semantic_search`, `memory(list|read)`, and `IndexStatus` are queued to
 opt in — see `docs/ROADMAP.md` *What's Next*.
 
 ## Overflow Messages

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::{parse_bool_param, OutputForm, RecoverableError, Tool, ToolContext};
 use serde_json::{json, Value};
 
+mod intent;
 mod recall_view;
 
 /// Render a `memory(action="read")` result.
@@ -177,10 +178,10 @@ fn shrink_guard_error(topic: &str, r: &crate::memory::ShrinkReport) -> Recoverab
     RecoverableError::with_hint(
         format!("memory-shrink guard: write to '{topic}' {}", r.describe()),
         "memory(action=\"write\") REPLACES the topic wholesale — it does not append. \
-         To add or change one section, read the topic first and write the whole document \
-         back with your edit folded in, or edit the file under .codescout/memories/ with \
-         edit_file. If the shrinkage is intentional (a deliberate rewrite or prune), \
-         re-call with force=true.",
+             To change one section, pass topic and subject (the section) to memory(action=\"add\") \
+             to append to it, memory(action=\"edit\") to replace text inside it, or \
+             memory(action=\"drop\") to remove it. If the shrinkage is intentional (a deliberate \
+             rewrite or prune), re-call write with force=true.",
     )
     .with_extra(
         "shrink",
@@ -1016,54 +1017,84 @@ impl Tool for Memory {
     }
 
     fn is_write(&self, input: &Value) -> bool {
-        // Dispatched by the `action` field. These mutate the memory store;
-        // read|list|recall|dump bypass the write lock.
+        // Dispatched by the `action` field. These mutate the memory store (the section and
+        // entry verbs are read-modify-write, so they need the lock as much as `write` does);
+        // read and list bypass the write lock. `remember`, `forget` and `refresh_anchors` are
+        // not advertised and are still dispatched, so they keep the lock too.
         input
             .get("action")
             .and_then(|v| v.as_str())
             .map(|a| {
                 matches!(
                     a,
-                    "write" | "remember" | "forget" | "delete" | "refresh_anchors"
+                    "write"
+                        | "delete"
+                        | "add"
+                        | "edit"
+                        | "now"
+                        | "close"
+                        | "drop"
+                        | "reviewed"
+                        | "remember"
+                        | "forget"
+                        | "refresh_anchors"
                 )
             })
             .unwrap_or(false)
     }
 
     fn description(&self) -> &str {
-        "Persistent project memory. Topic-based: read/write/list/delete/refresh_anchors with \
-         path-like keys. \
-         Semantic: remember/recall/forget with bucket classification and meaning-based search."
+        "Project memory. Topics (`topic`): read, list, add, edit or drop a section, write a whole \
+         topic, delete, reviewed. Boxes (`box`): list, read with query, add, edit, now, close."
     }
 
     fn long_docs(&self) -> Option<&str> {
         Some(
-            "## Two memory systems\n\
+            "## Two stores\n\
              \n\
-             **Topic-based** (structured, Markdown files on disk):\n\
-             - `action=\"write\"`: save knowledge with a path-like topic key.\n\
-             - `action=\"read\"`: retrieve by exact topic.\n\
-             - `action=\"list\"`: list all topics.\n\
-             - `action=\"delete\"`: remove a topic.\n\
-             - `action=\"refresh_anchors\"`: re-hash a topic's code anchors, clearing staleness.\n\
+             **Memory topics** (`topic`): Markdown files under `.codescout/memories/`, one per \
+             path-like key such as `\"architecture/overview\"`. A topic is stable reference \
+             knowledge, organised in sections.\n\
              \n\
-             **Semantic** (embedded, meaning-based search):\n\
-             - `action=\"remember\"`: embed and store a free-text fact.\n\
-             - `action=\"recall\"`: search by meaning (natural language query).\n\
-             - `action=\"forget\"`: remove a semantic memory entry.\n\
+             **Boxes** (`box`): lifecycle collections (a folder whose `readme.md` declares \
+             `entry_kinds`, `fields` and `statuses`), such as `residuals`. An entry records the \
+             state of a work stream, a finding or a decision. Every box change goes through the \
+             `doc` tool, so the box's own checks apply. An entry made here is written to the \
+             working tree and is not committed.\n\
              \n\
-             ## Topic naming\n\
+             Pass exactly one of `topic` and `box`.\n\
              \n\
-             Topics are path-like strings: `\"architecture/overview\"`, `\"debugging/async-patterns\"`.\n\
-             Nested topics appear as sections in the memory resource.\n\
+             ## Actions\n\
              \n\
-             ## Sections filter\n\
+             - `read`: a topic (`sections` narrows it). With `query` and no `topic` or `box`, \
+             searches the memory topics by meaning. With `box` and `query`, searches that box \
+             (`limit`, default 5).\n\
+             - `list`: the topics; with `box`, the live entries of that box.\n\
+             - `add`: topic: appends `content` to the section `subject`, creating the section at \
+             the end when it is missing. Box: files a new entry of `kind` titled `subject`, with \
+             `content` as its body and `fields` as its declared fields; refused when a live entry \
+             has the same title.\n\
+             - `edit`: replaces `old_string`, which must occur once, by `new_string` inside the \
+             section `subject` (topic) or the entry `subject` (box).\n\
+             - `now`: box only. Replaces the `## Now` section of the entry `subject` with \
+             `content`, adding it when missing.\n\
+             - `close`: box only. Sets the terminal `status` of the entry `subject` and writes \
+             `content`, the reason, as its `## Closed` section.\n\
+             - `drop`: topic only. Removes the section `subject` with its subsections.\n\
+             - `write`: writes a whole topic. It REPLACES the topic, so a write keeping less than \
+             half of it is refused unless `force=true`; add or edit change one section.\n\
+             - `delete`: removes a topic.\n\
+             - `reviewed`: re-hashes a topic's code anchors without changing its text, clearing \
+             its staleness: the topic was reviewed and is still accurate.\n\
              \n\
-             Pass `sections=[\"### Heading\"]` when reading to get only matching `###` blocks.\n\
+             ## Linked worktrees\n\
+             \n\
+             A linked worktree reads the main checkout's topics under its own. A section verb \
+             on a topic only the main checkout holds is refused: a worktree never writes there.\n\
              \n\
              ## Private memories\n\
              \n\
-             `private=true` routes to a gitignored store for machine-specific notes.\n\
+             `private=true` routes a topic to a gitignored store for machine-specific notes.\n\
              \n\
              ## Cross-project\n\
              \n\
@@ -1078,31 +1109,28 @@ impl Tool for Memory {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["read", "write", "list", "delete", "remember", "recall", "forget", "refresh_anchors"],
-                    "description": "Operation to perform; refresh_anchors re-hashes anchors only."
+                    "enum": ["read", "list", "add", "edit", "now", "close", "drop", "write", "delete", "reviewed"],
+                    "description": "add/edit/drop: one topic section. now: a box entry's ## Now. close: a box entry. write: a whole topic. reviewed: re-hash a topic's anchors."
                 },
-                "topic": {
-                    "type": "string",
-                    "description": "For read/write/delete/refresh_anchors. Path-like key, e.g. 'architecture'."
-                },
+                "topic": { "type": "string", "description": "Memory topic key, e.g. 'architecture'. Pass topic or box, not both." },
+                "box": { "type": "string", "description": "Box key (a collection), e.g. 'residuals'." },
+                "subject": { "type": "string", "description": "Section heading, or box entry title." },
+                "kind": { "type": "string", "description": "For add to a box: one of its entry_kinds." },
+                "content": { "type": "string", "description": "For add, now, close (the reason), write." },
+                "old_string": { "type": "string", "description": "For edit: text occurring once in the section or entry." },
+                "new_string": { "type": "string", "description": "For edit." },
+                "status": { "type": "string", "description": "For close: a terminal status of the box." },
+                "fields": { "type": "object", "description": "For add to a box: its declared fields." },
+                "query": { "type": "string", "description": "For read: search by meaning, in topics or the box." },
+                "limit": { "type": "integer", "description": "For read with query (default 5)." },
                 "sections": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "For read. Return only the listed sections (case-insensitive). Sections are the memory's shallowest heading level below the title — `##` in most memories, `###` in some; deeper headings come along as body. E.g. [\"Rust\", \"MCP Binary Symlink\"]. Omit to return full content."
+                    "description": "For read: only these sections (the shallowest heading level below the title)."
                 },
-                "content": { "type": "string", "description": "For write or remember." },
+                "force": { "type": "boolean", "default": false, "description": "For write: bypass the shrink guard. write REPLACES the whole topic." },
                 "private": { "type": "boolean", "default": false, "description": "Use gitignored private store." },
-                "force": { "type": "boolean", "default": false, "description": "For write: bypass the shrink guard. Required when the write would replace an existing topic with less than half its bytes. `write` REPLACES wholesale — it never appends — so a partial document is data loss, not an update." },
                 "include_private": { "type": "boolean", "default": false, "description": "For list: include private topics." },
-                "title": { "type": "string", "description": "For remember. Short label (auto-extracted if omitted)." },
-                "bucket": {
-                    "type": "string",
-                    "enum": ["code", "system", "preferences", "unstructured"],
-                    "description": "For remember (always specify) or recall (optional filter)."
-                },
-                "query": { "type": "string", "description": "For recall. Search query." },
-                "limit": { "type": "integer", "description": "For recall. Max results (default 5)." },
-                "id": { "type": "string", "description": "For forget. UUID string from a recall result." },
                 "project_id": { "type": "string", "description": "Scope to a workspace project ID. Default: focused project." }
             }
         })
@@ -1115,10 +1143,20 @@ impl Tool for Memory {
             &input,
             "action",
             &[],
-            "Pass the operation, e.g. action=\"read\". One of: read, write, list, delete, \
-             remember, recall, forget, refresh_anchors. Topic-based actions take `topic`; \
-             semantic ones take `query` or `content`.",
+            "Pass the operation, e.g. action=\"read\". One of: read, list, add, edit, now, \
+             close, drop, write, delete, reviewed. Topic actions take `topic`, box actions \
+             take `box`; read with `query` alone searches the topics by meaning.",
         )?;
+        // `reviewed` is the `refresh_anchors` arm: one code path under the advertised and the
+        // unadvertised name. `read` with a query and no topic or box runs the `recall` arm
+        // through `intent::dispatch`, which adds the scope of a zero.
+        let action = match action {
+            "reviewed" => "refresh_anchors",
+            other => other,
+        };
+        if let Some(answer) = intent::dispatch(action, &input, ctx).await {
+            return answer;
+        }
         match action {
             "write" => {
                 let topic = require_topic_param(&input)?;
@@ -1511,13 +1549,13 @@ impl Tool for Memory {
                 let id_str = input["id"].as_str().ok_or_else(|| {
                     super::RecoverableError::with_hint(
                         "Missing required parameter 'id'",
-                        "Pass the UUID string id from a recall result",
+                        "Pass the UUID string id from a memory(action=\"read\", query=...) result",
                     )
                 })?;
                 let id = uuid::Uuid::parse_str(id_str).map_err(|_| {
                     super::RecoverableError::with_hint(
                         format!("invalid memory id '{id_str}': not a UUID"),
-                        "Pass the UUID string id from a recall result, e.g. \"3f2a...\"",
+                        "Pass the UUID string id from a memory(action=\"read\", query=...) result, e.g. \"3f2a...\"",
                     )
                 })?;
 
@@ -1565,10 +1603,10 @@ impl Tool for Memory {
             }
             _ => Err(RecoverableError::with_hint(
                 format!(
-                    "unknown action '{}'. Must be one of: read, write, list, delete, remember, recall, forget, refresh_anchors",
+                    "unknown action '{}'. Must be one of: read, list, add, edit, now, close, drop, write, delete, reviewed",
                     action
                 ),
-                "Pass action: 'read', 'write', 'list', 'delete', 'remember', 'recall', 'forget', or 'refresh_anchors'",
+                "Pass action: 'read', 'list', 'add', 'edit', 'now', 'close', 'drop', 'write', 'delete', or 'reviewed'",
             )
             .into()),
         }

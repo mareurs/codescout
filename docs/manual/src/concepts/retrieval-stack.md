@@ -378,7 +378,7 @@ codescout index
 ```
 
 The legacy sqlite-vec file is no longer read after migration. You can delete
-it once you've verified `memory recall` works against the new substrate.
+it once you've verified a `memory` `read` with `query` works against the new substrate.
 
 If you cannot run the stack (air-gapped, embedded environment), build with
 `local-embed`:

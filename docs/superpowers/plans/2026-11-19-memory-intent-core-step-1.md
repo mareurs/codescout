@@ -36,6 +36,7 @@ topic: memory intent core
 ## Decisions this plan makes (the spec left them to the builder)
 
 - **Parameter names.** `topic` and `content` keep their names (they have about 148 mentions in code, prompts and fixtures, and 5 in the companion plugin, counted by a peer review). A new `box` parameter names the box route. So the spec's `where` is `topic` or `box`, and the spec's `text` is `content`. Exception 1 becomes: neither or both of `topic` and `box`.
+- **The `doc` handle lives on `Agent`, not on `Memory`.** `Memory` stays `pub struct Memory;`. `Agent` gets `box_doc: Arc<std::sync::OnceLock<Arc<dyn crate::tools::Tool>>>`, with `set_box_doc(&self, Arc<dyn Tool>)` and `box_doc(&self) -> Option<Arc<dyn Tool>>`. A test that never sets the slot sees the librarian runtime as absent (Review Focus 5).
 - **Unadvertised, still callable.** `remember`, `recall`, `forget` and `refresh_anchors` leave the schema enum but stay dispatched and stay in `is_write`. `src/tools/semantic/index.rs:1331` tells the agent to drop orphan points with `memory(action='forget')`, and that remedy must keep working. `refresh_anchors` is the same code as `reviewed`.
 - **`close` text** goes into a section `## Closed` of the entry (replaced if present). The entry's frontmatter `log` already keeps the status history.
 - **A box entry body is edited in Rust, written whole.** `now`, `edit` and `close` read the entry with `doc(get, full=true)`, compute the new body with the same `text.rs` functions as topics, and write it with `doc(update, patch={body})`, under the write lock that the server holds for the `memory` call.
@@ -44,7 +45,7 @@ topic: memory intent core
 ## Recon findings (2026-11-19, read in code; they correct the spec's architecture section)
 
 1. `perform_section_edit_ext` (`src/tools/markdown/edit_markdown.rs:400`) has no `old_string`. The scoped swap is `perform_scoped_edit` (`:1121`, `pub(crate)`), which refuses a non-unique match (`:1026-1047`).
-2. `Memory` is a unit struct registered at `src/server.rs:409`. The librarian tools are built later, at `:440-449`, from a `LibToolContext` that `Memory` cannot reach. So the box route uses the registered `doc` adapter (`Arc<dyn crate::tools::Tool>`), injected after `:449`.
+2. `Memory` is a unit struct registered at `src/server.rs:409`. The librarian tools are built later, at `:440-449`, from a `LibToolContext` that `Memory` cannot reach. So the box route uses the registered `doc` adapter (`Arc<dyn crate::tools::Tool>`), kept in a slot on `Agent` (`ToolContext.agent`) that `src/server.rs` fills after `:449`. The slot is not a field of `Memory`: `Memory` is built as a bare unit struct at about 150 sites (`src/tools/memory/tests.rs` 140, `tests/integration.rs`, `src/tools/core/tests.rs`, `src/tools/config/tests.rs`), and `Agent` is built at 7 sites in `src/agent/mod.rs` only.
 3. The cross-process write lock is taken by the server for a call whose `is_write` is true (`src/server.rs:1978`), not by the adapter. A nested `doc` adapter call from inside `memory` takes no second lock.
 4. `update_anchors_on_write` (`src/memory/anchors.rs:367`) skips the write when the merged list is empty, so a stale sidecar survives a write that removes every cited path.
 5. `merge_anchors` (`:158`) re-hashes every carried-over anchor, so a whole-topic merge marks every section reviewed.
@@ -201,12 +202,12 @@ empty result -> remove the sidecar file; else write it
 ### Task 5: The `memory` tool
 
 **Files:**
-- Modify: `src/tools/memory/mod.rs` (`Memory`, `input_schema`, `is_write`, `call`, `description`, `long_docs`), `src/server.rs:409` and after `:449`
+- Modify: `src/tools/memory/mod.rs` (`input_schema`, `is_write`, `call`, `description`, `long_docs`), `src/agent/mod.rs` (the `box_doc` slot, 7 construction sites), `src/server.rs` (fill the slot after `:449`)
 - Test: `src/tools/memory/tests.rs`, `src/server.rs` tests
 
 **Interfaces:**
 - Consumes: Tasks 3 and 4.
-- Produces: `pub struct Memory { doc: Arc<std::sync::OnceLock<Arc<dyn Tool>>> }` with `Memory::new(slot)`; `src/server.rs` keeps a clone of the slot and sets it to the registered `doc` tool after `tools.extend(adapters_for(lib_ctx))`.
+- Produces: on `Agent` (`src/agent/mod.rs`), the field `box_doc: Arc<std::sync::OnceLock<Arc<dyn Tool>>>` plus `pub fn set_box_doc(&self, doc: Arc<dyn Tool>)` and `pub fn box_doc(&self) -> Option<Arc<dyn Tool>>`; `src/server.rs` calls `set_box_doc` with the registered `doc` tool after `tools.extend(adapters_for(lib_ctx))`. `Memory` is unchanged (`pub struct Memory;`).
 - Schema enum, in this order: `read`, `list`, `add`, `edit`, `now`, `close`, `drop`, `write`, `delete`, `reviewed`. Properties: `action`, `topic`, `box`, `subject`, `kind`, `content`, `old_string`, `new_string`, `status`, `fields`, `query`, `limit`, `sections`, `force`, `private`, `include_private`, `project_id`. `title`, `bucket` and `id` leave the schema (still read by the unadvertised arms).
 - `read`: with `query` and neither `topic` nor `box` → today's `recall` path; with `box` and `query` → `box_query`; else today's read. `list` with `box` → `box_list`. `reviewed` → today's `refresh_anchors` arm.
 - `add`/`edit`/`drop` with `topic` resolve the store as `write` does (`resolve_memory_dir`, `private`), refuse a topic that `MemoryReadDirs::inherited_holder` holds and the primary store does not (the `delete` rule at `mod.rs:1350-1365`), call `topic::apply`, then re-embed with `cross_embed_memory` and report its failure in `warnings`, as `write` does today.
@@ -229,7 +230,7 @@ empty result -> remove the sidecar file; else write it
 ```
 
 - [ ] **Step 3: Run, expect FAIL.**
-- [ ] **Step 4: Implement the wiring** (`Memory::new`, the slot in `src/server.rs`, `is_write`, the new `call` arms, `description` and `long_docs` naming all ten advertised actions).
+- [ ] **Step 4: Implement the wiring** (the `Agent::box_doc` slot and its two accessors, the `set_box_doc` call in `src/server.rs`, `is_write`, the new `call` arms, `description` and `long_docs` naming all ten advertised actions).
 - [ ] **Step 5: Run the new tests, the `memory` tests and the server tests that pin the surface** (`tool_surface_under_budget`, the `ActionContract::Inventory` check, `annotations_agree_with_is_write`). Expect PASS.
 - [ ] **Step 6: Commit** — `"feat(memory): add, edit, now, close, drop and reviewed on the memory tool (CAP-14)"`.
 

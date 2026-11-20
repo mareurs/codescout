@@ -55,9 +55,9 @@ the reason kept. It is not a wishlist: an entry with no substrate check is not r
 | CAP-11 | 2026-08-26 | proposed | small–medium | Reconcile memory files against memory points — a doctor check, because only doctor can see both projects |
 | CAP-12 | 2026-09-02 | **rejected** 2026-09-02 | small — measured, not built | Detect a stale `Resume` — an append-only document strands its oldest instruction at the bottom |
 | CAP-13 | 2026-10-04 | proposed | small (one call site) + 1 policy decision | Route LSP requests to the declared sub-project that owns the file — a root-level `.idea/` made Kotlin `references()` silently definition-only |
-| CAP-14 | 2026-11-19 | proposed | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
+| CAP-14 | 2026-11-19 | step 1 built on a branch 2026-11-19, step 2 open | — | Memory topics: add, edit and delete one section without resending the topic, and a smaller `memory` surface |
 
-**Open: 10 of 13** — all but CAP-5, CAP-7 and CAP-12. CAP-13 was added 2026-10-04 as `proposed`; the other twelve are as derived 2026-09-02 by reading each entry's
+**Open: 11 of 14** — all but CAP-5, CAP-7 and CAP-12. CAP-14 was added 2026-11-19 and CAP-13 2026-10-04, both as open; the other twelve are as derived 2026-09-02 by reading each entry's
 own `**Status:**` line, not by counting rows above; the two counts agree, which is the check.
 ## CAP-1 — Session artifact-touch ledger
 
@@ -1497,7 +1497,7 @@ the reconnaissance skill's substrate rule.
 
 **Valid:** dated 2026-11-19
 
-**Status:** proposed (2026-11-19).
+**Status:** step 1 built on the branch `feat/memory-intent-core-20261119` (2026-11-19), not integrated: `memory` advertises `add`, `edit`, `now`, `close`, `drop` and `reviewed`, and `read` with `query` is the semantic search; spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, plan `docs/superpowers/plans/2026-11-19-memory-intent-core-step-1.md`. Step 2 (the CLI verbs and the box commit) is open. The bug of this ask is `fixed` on the branch.
 
 **Ask.** The operator, 2026-11-19, after a rewrite of a 64-line topic memory to change a few lines: rewriting a whole memory to change one thing is madness; memories need an append or similar; the memory surface must be simpler, with add, delete and so on. Recorded as a serious friction in `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`. This entry holds the capability; it is not a design.
 
@@ -1521,6 +1521,10 @@ the reconnaissance skill's substrate rule.
 5. Does an edit re-hash the topic's anchors itself? Not established today (see the bug's `unverified`).
 
 **Why it is worth building.** Every session is told to keep durable facts in codescout memory, so every session pays this cost on every update. Measured above: one topic, nine rewrites in three days. The earlier incident (2026-08-28) lost fifteen of seventeen sections once.
+
+**Step 2 open items.** The `preferences` bucket has no taught writer: `append_preferences_section` (`src/prompts/builders.rs:437`) reads it into the stored system prompt, and only the unadvertised `remember` fills it, so step 2 decides whether it gets an advertised route or leaves the prompt. The other item is decided by the spec, not open: step 2 adds the CLI verbs that call the same core, and the box commit (`commit: new-entries`) comes with that CLI route (spec `docs/superpowers/specs/2026-11-19-memory-intent-core-design.md`, § The interface, § Approaches C and Open question 3). What step 2 still has to settle is recorded in the spec's "Amended 2026-11-19" note under § The architecture: the box route's MCP types and re-embedding outside the core, and a box route that works from a linked worktree.
+
+The worktree-aware box route is a feature gap, not a bug of the branch. The branch now refuses `add`, `edit`, `now` and `close` with `box` in a linked worktree (`refuse_box_write_in_a_worktree`, `src/tools/memory/intent.rs:407`; commit `724226548`, from the whole-branch review's finding C1), and box reads work there. The reason, read by the filer on 2026-11-19 in the code: in a linked-worktree session `doc` resolves a box key through `document_id_of` (`src/librarian/catalog/cite_text.rs:181-263`), which overlays worktree rows only where a worktree row exists, so an untouched box resolves to the main checkout's readme row; `doc(update)` forks a main-checkout row into a worktree shadow row and writes the worktree copy (`resolve_write_target`, `src/librarian/tools/worktree.rs:239`). Measured by the reviewer, with the route's exact `doc` calls and not re-run by the filer: `doc(get, id=<entry id>)` is id-literal and returns the main file, and the branch's earlier box route overwrote the worktree's copy of an entry with the main body and then lost sight of the entry (the box lists the main checkout's folder). Related known bug: `docs/issues/2026-11-17-in-a-worktree-session-doc-update-by-a-listed-id-writes-the-worktree-copy-under-a-new-id.md`. What step 2 needs: match the box directory by its repo-relative path (not by the key's row in the main checkout), read the file the write will land on, and report the path written, so the entry the caller wrote is the entry the box lists next.
 
 **Rests on:** `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md`; related to CAP-11 (a doctor check that reconciles memory files with memory points).
 

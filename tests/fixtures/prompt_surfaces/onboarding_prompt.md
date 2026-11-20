@@ -297,9 +297,10 @@ After confirming all 6 memories and the system prompt with the user, deliver thi
   injected into every session. Edit anytime to refine how AI navigates your codebase.
 - **Memories** — reference material read on demand via `memory(action: "read", topic: ...)`. Update
   with `memory(action: "write", topic: ..., content: ...)`.
-- **Semantic memories** — use `memory(action: "remember", content: "...")` to store knowledge
-  that doesn't fit a named topic. Search later with `memory(action: "recall", query: "...")`.
-  Useful for preferences, patterns discovered during work, and cross-cutting notes.
+- **Growing a memory** — `memory(action: "add", topic: ..., subject: "<section>", content: "...")` appends to one
+  section of an existing topic (creating the section when missing); `memory(action: "edit", topic: ..., subject: ..., old_string: ..., new_string: ...)`
+  changes a passage inside a section.
+  Search by meaning with `memory(action: "read", query: "...")` when the topic name isn't known.
 - **Extended docs & project context** are available as MCP resources:
   - `doc://codescout-tool-guide` — long-form usage notes for every tool (examples, tradeoffs)
   - `memory://<name>` — project memory files (architecture, conventions, gotchas)
@@ -356,14 +357,14 @@ capturing now. Use `memory(action: "write", topic: ..., content: ..., private: t
 to your setup — local machine config, personal workflow preferences, or current WIP
 context. This is optional; skip if nothing personal applies yet.
 
-## Optional: Semantic Memories
+## Optional: Growing a Memory
 
-For knowledge that doesn't fit a named topic — personal preferences, recurring patterns,
-project-specific learnings — use semantic memories:
+For knowledge learned during work — personal preferences, recurring patterns,
+project-specific findings — add it to the topic that holds it instead of rewriting the topic.
+A topic that does not exist is refused by every section call, so create it first with
+`memory(action: "write", topic: ..., content: ...)`:
 
-- `memory(action: "remember", content: "Always run integration tests with --release flag", bucket: "preferences")` — store a preference
-- `memory(action: "remember", content: "The auth module uses a custom middleware chain")` — store a note (bucket auto-classified)
-- `memory(action: "recall", query: "testing preferences")` — search by meaning later
-
-Semantic memories with `bucket: "preferences"` are automatically included in future
-onboarding prompts, so they persist across sessions without manual recall.
+- `memory(action: "add", topic: "conventions", subject: "Testing", content: "Always run integration tests with --release flag")` — append to the section `Testing`, creating the section when missing
+- `memory(action: "add", topic: "<private topic>", subject: "Local setup", content: "...", private: true)` — keep a machine-specific note out of shared memories, in a private topic created first with `memory(action: "write", topic: ..., content: ..., private: true)`
+- `memory(action: "edit", topic: "conventions", subject: "Testing", old_string: "...", new_string: "...")` — change one passage
+- `memory(action: "read", query: "testing preferences")` — search by meaning later

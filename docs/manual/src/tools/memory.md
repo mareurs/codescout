@@ -4,23 +4,83 @@ The `memory` tool gives the agent persistent, project-scoped storage. Notes writ
 
 ## `memory`
 
-**Purpose:** Read, write, list, or delete persistent memory entries via a single unified tool.
+**Purpose:** Read, change and search two stores through one tool: memory **topics** (stable reference knowledge, Markdown files organised in sections) and **boxes** (lifecycle collections that record the state of a work stream, a finding or a decision).
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `action` | string | **yes** | — | One of: `"read"`, `"write"`, `"list"`, `"delete"` |
-| `topic` | string | required for `read`/`write`/`delete` | — | Path-like key, e.g. `"architecture"` or `"debugging/async-patterns"` |
-| `content` | string | required for `write` | — | Markdown text to persist |
-| `private` | boolean | no | `false` | If true, use the gitignored private store (personal notes not shared with teammates) |
-| `include_private` | boolean | no | `false` | For `list`: also return private topics — returns `{ shared, private }` instead of `{ topics }` |
+| `action` | string | **yes** | — | One of: `"read"`, `"list"`, `"add"`, `"edit"`, `"now"`, `"close"`, `"drop"`, `"write"`, `"delete"`, `"reviewed"` |
+| `topic` | string | for the topic routes | — | Path-like key, e.g. `"architecture"` or `"debugging/async-patterns"` |
+| `box` | string | for the box routes | — | The key of a box, e.g. `"residuals"`. Pass exactly one of `topic` and `box` |
+| `subject` | string | for `add`, `edit`, `now`, `close`, `drop` | — | A section heading (topic) or an entry title (box) |
+| `kind` | string | for `add` on a box | — | One of the entry kinds the box's readme declares |
+| `content` | string | for `add`, `now`, `close`, `write` | — | Markdown text: the text to append, the new `## Now` section, the reason for closing, or the whole topic |
+| `old_string`, `new_string` | string | for `edit` | — | The passage to replace (it must occur once in the section or entry) and its replacement |
+| `status` | string | for `close` | — | A terminal status the box's readme declares |
+| `fields` | object | no | — | For `add` on a box: the entry's declared fields |
+| `query` | string | for a search | — | Natural-language query. `read` with `box` needs one: without it the call is refused |
+| `limit` | integer | no | `5` | For `read` with `query` (alone, or with `box`): the number of hits |
+| `sections` | array | no | — | For `read` on a topic: only these sections |
+| `force` | boolean | no | `false` | For `write`: bypass the shrink guard |
+| `private` | boolean | no | `false` | If true, use the gitignored private store (personal notes not shared with teammates). Topics only: refused with `box` |
+| `include_private` | boolean | no | `false` | For `list`: also return private topics — returns `{ shared, private }` instead of `{ topics }`. Refused with `box` |
+| `project_id` | string | no | — | In a workspace: the sub-project whose memory to use. Topics only: refused with `box` (a box is reached through the call's `workspace`) |
+
+There are five routes. Each has an example below.
+
+| Route | Calls |
+|-------|-------|
+| Change one section of a topic | `add`, `edit`, `drop` with `topic` and `subject` |
+| Replace a whole topic | `write` |
+| Change a box entry | `add`, `edit`, `now`, `close` with `box` and `subject` |
+| Search by meaning | `read` with `query`: alone it searches the memory store, with `box` that box |
+| Look | `read` with `topic`; `list` (the topics); `list` with `box` (its live entries) |
+
+---
+
+### Topic sections: `add`, `edit`, `drop`
+
+A topic is stable reference knowledge, so most changes touch one section. These three actions change one section and leave the rest of the topic as it is.
+
+`add` appends `content` to the section `subject`, and creates the section at the end of the topic when it is missing:
+
+```json
+{
+  "action": "add",
+  "topic": "conventions/error-handling",
+  "subject": "Tool errors",
+  "content": "Expected, input-driven failures return a `RecoverableError` with a hint."
+}
+```
+
+`edit` replaces `old_string`, which must occur once inside the section `subject`, by `new_string`:
+
+```json
+{
+  "action": "edit",
+  "topic": "conventions/error-handling",
+  "subject": "Tool errors",
+  "old_string": "with a hint",
+  "new_string": "with a corrective hint"
+}
+```
+
+`drop` removes the section `subject` with its subsections:
+
+```json
+{ "action": "drop", "topic": "conventions/error-handling", "subject": "Tool errors" }
+```
+
+**Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the anchor step has something to say.
+
+**Tips:** `add`, `edit` and `drop` change a topic that exists: a topic that does not exist is refused; create it with `write`. `add` creates a missing section; for `edit` and `drop`, a `subject` that matches no section is refused and the error lists the nearest section names. A `subject` that matches two sections is refused for every verb. The change keeps the topic's code anchors current for the edited section only. In a linked worktree, a topic that only the main checkout holds is refused: a worktree never writes there.
 
 ---
 
 ### `action: "write"`
 
-Persist a piece of knowledge under a named topic.
+Replace a whole topic.
 
 **Example:**
 
@@ -28,21 +88,21 @@ Persist a piece of knowledge under a named topic.
 {
   "action": "write",
   "topic": "conventions/error-handling",
-  "content": "All public functions return `anyhow::Result`. Errors are propagated with `?`. Only `main` and tool `call` methods convert to user-facing messages."
+  "content": "# Error handling\n\n## Tool errors\nAll public functions return `anyhow::Result`. Errors are propagated with `?`. Only `main` and tool `call` methods convert to user-facing messages.\n"
 }
 ```
 
 **Output:** `"ok"`
 
-**Tips:** Write a memory whenever you learn something non-obvious — a naming convention, an architectural decision, a gotcha you had to debug. Topics with a slash create a sub-directory, which keeps related entries grouped. Calling `write` with an existing topic replaces it wholesale and preserves the previous bytes under the selected store’s `.history/<normalized-topic>.md/<uuid>.md.bak`. Backups stay outside the topic list and are gitignored. A large shrink requires `force: true`; force still refuses unreadable or invalid UTF-8 old content and backup failures. Cooperating writers serialize; their changes are not merged. Keep history with the store when taking a backup.
+**Tips:** Use `write` to create a topic or to rewrite one deliberately; use `add` or `edit` to change one section. `write` replaces the topic wholesale and preserves the previous bytes under the selected store’s `.history/<normalized-topic>.md/<uuid>.md.bak`. Backups stay outside the topic list and are gitignored. A write that keeps less than half of the topic is refused unless `force: true`; force still refuses unreadable or invalid UTF-8 old content and backup failures. Cooperating writers serialize; their changes are not merged. Keep history with the store when taking a backup.
 
 ---
 
 ### `action: "read"`
 
-Retrieve a previously stored memory entry by its topic.
+Retrieve a stored topic, search the memories by meaning, or search one box.
 
-**Example:**
+**Read a topic:**
 
 ```json
 { "action": "read", "topic": "conventions/error-handling" }
@@ -56,9 +116,45 @@ Retrieve a previously stored memory entry by its topic.
 }
 ```
 
-**Output (not found):** Returns a `RecoverableError` with a hint to call `list` first.
+Pass `sections` to read only some sections of the topic. A topic that does not exist returns a `RecoverableError` with the nearest topic names and a hint to call `list`.
 
-**Tips:** Read memories that are relevant to your current task. Use `list` first to see what topics exist, then read only the ones that apply.
+**Search by meaning:** `query` with no `topic` and no `box` searches the memory topics.
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `query` | string | **yes** | — | Natural language query |
+| `limit` | integer | no | `5` | Max results |
+
+```json
+{ "action": "read", "query": "how errors are handled in tools" }
+```
+
+**Output:**
+
+```json
+{
+  "results": [
+    {
+      "id": "aa83d87b-8268-5dc5-9039-4e7447cabecd",
+      "bucket": "structured",
+      "title": "conventions/error-handling",
+      "content": "RecoverableError is used for expected...",
+      "similarity": "0.91",
+      "created_at": "2026-03-08T10:15:00Z"
+    }
+  ],
+  "count": 1,
+  "has_more": false
+}
+```
+
+In compact mode (default), `content` is truncated to a snippet. Use `detail_level: "full"` to get the complete text. A search with no hit names the store it searched.
+
+> **Requires a configured embedding model.** A search fails gracefully if no embedding model is available. The topic actions (`read` with `topic`, `list`, `add`, `edit`, `drop`, `write`, `delete`, `reviewed`) work regardless. A topic is found by a search only if its last write reached the embedder.
+
+**Search one box:** `box` with `query` searches that box's entries only. See [Boxes](#boxes).
+
+**Tips:** Search at the start of a session to find relevant past decisions before starting work. Use `list` first to see what topics exist, then read only the ones that apply.
 
 ---
 
@@ -101,13 +197,15 @@ List all stored memory topics for the active project.
 }
 ```
 
+With `box`, `list` returns the live entries of that box. See [Boxes](#boxes).
+
 **Tips:** Call this at the start of a session to get an overview of what the agent already knows. Topics with slashes indicate sub-categories — scan the list for entries relevant to your current task.
 
 ---
 
 ### `action: "delete"`
 
-Remove a memory entry that is no longer accurate or needed.
+Remove a memory topic that is no longer accurate or needed.
 
 **Example:**
 
@@ -117,7 +215,91 @@ Remove a memory entry that is no longer accurate or needed.
 
 **Output:** `"ok"`
 
-**Tips:** Delete memories when a refactor changes the architecture they describe, or when a bug they document has been fixed. Stale memories are worse than no memories. Deleting a topic that does not exist is a no-op.
+**Tips:** Delete memories when a refactor changes the architecture they describe, or when a bug they document has been fixed. Stale memories are worse than no memories. Deleting a topic that does not exist is a no-op. To remove one section of a topic, use `drop`.
+
+---
+
+### `action: "reviewed"`
+
+Re-hash the code anchors of a topic to clear a staleness warning without rewriting the topic.
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `topic` | string | **yes** | The memory topic that was reviewed |
+
+**Example:**
+
+```json
+{ "action": "reviewed", "topic": "architecture" }
+```
+
+**Output:** `"ok"`
+
+**When to use:** `workspace(action: status)` includes a `memory_staleness` section listing topics whose anchored source files have changed since the memory was last written. If you review the memory and confirm it is still accurate (the files changed but the memory's facts did not), call `reviewed` to acknowledge — this updates the file hashes without changing the memory content. If the memory is outdated, change it with `add`, `edit` or `write`, which re-anchor it.
+
+---
+
+### Boxes
+
+A box is a folder of entries whose `readme.md` declares its entry kinds, its fields and its statuses (for example `residuals`). An entry records the state of a work stream, a finding or a decision. Pass `box` instead of `topic` to work on a box.
+
+**Which boxes exist.** `codescout box`, run in a terminal at the repository, prints a `collections:` list with one line per box key and its hot-entry count; `codescout box <key>` opens one box: its readme text, its hot view and its verbs. From a tool call, `doc(action="find", kind="collection")` returns the box readmes (title and path; the key is the name of the folder that holds the readme, for example `.../streams/residuals/readme.md` is the box `residuals`). An unknown key is refused by the `doc` tool's not-found answer.
+
+> **A box needs the librarian runtime.** Every box change goes through the `doc` tool, so the box's own checks apply, and the `doc` tool exists only when the librarian runtime starts (it does, unless `LIBRARIAN_ENABLED=0` or `[librarian] enabled = false`). Without it a box call is refused and names that cause; topic calls still work.
+
+> **An entry made through `memory` is not committed.** It is written to the working tree only. The answer says `"committed": false`, and its hint names the entry file: commit that file with git like any other file, by the repository's commit rule. `codescout box <key> add` does not commit it: that verb files a NEW entry, and the box commits the entry it files itself. Use it when you want an entry committed from the start.
+
+> **Box writes are refused in a linked git worktree.** In a worktree, the `doc` tool resolves a box and its entries to the main checkout's files and writes a copy in the worktree, which the box then no longer lists. So `add`, `edit`, `now` and `close` with `box` are refused there, and the refusal names the main checkout. Repeat the call with `workspace` set to the main checkout's path to write the entry there. `read` and `list` with `box` work in a worktree.
+
+`add` files a new entry of `kind`, titled `subject`, with `content` as its body and `fields` as its declared fields. It is refused when a live entry has the same title, and the error names that entry. A *live* entry is one that `doc(find)` returns by default: archived, superseded and retired entries are hidden. Closed entries stay visible and editable.
+
+```json
+{
+  "action": "add",
+  "box": "residuals",
+  "kind": "residual",
+  "subject": "Timeout flake in the attribution gate",
+  "content": "Seen twice on the shared checkout.",
+  "fields": { "direction": "box" }
+}
+```
+
+`now` replaces the `## Now` section of the entry `subject` with `content`, and adds the section when it is missing:
+
+```json
+{
+  "action": "now",
+  "box": "residuals",
+  "subject": "Timeout flake in the attribution gate",
+  "content": "Reproduced with TMPDIR on tmpfs; checking the lock timeout."
+}
+```
+
+`close` sets a terminal `status` of the entry `subject` and writes `content`, the reason, as its `## Closed` section:
+
+```json
+{
+  "action": "close",
+  "box": "residuals",
+  "subject": "Timeout flake in the attribution gate",
+  "status": "done",
+  "content": "The lock timeout was raised in the fix commit."
+}
+```
+
+`edit` with `box` replaces `old_string` by `new_string` inside the entry `subject`. `read` with `box` and `query` searches that box only (without a `query` it is refused); `list` with `box` lists its live entries:
+
+```json
+{ "action": "read", "box": "residuals", "query": "attribution flake", "limit": 3 }
+```
+
+**Output of `add`, `edit`, `now` and `close`:** `{ "box": ..., "entry": { "title": ..., "path": ..., "id": ... }, "committed": false, "hint": ... }`. The `entry` of `add` also carries its `key`; `close` adds the `status` it set.
+
+**Output of `read` and `list` with `box`:** `{ "box": ..., "dir": ..., "count": N, "entries": [{ "title", "status", "path", "id" }, ...] }`, plus a `note` when there is no entry, and, for a query, the `query`. A query also carries `has_more`: when it is true, more entries may match than `limit` let through, and `more_hint` says what to do: below `limit` 246 it names a larger `limit` (twice the one used, at most 246); from 246 up, the page that `doc(find)` returns is capped, and the hint says to refine `query`. Re-call with that `limit` or a narrower `query`.
+
+**Tips:** A `kind`, a `status` or a field the readme does not declare is refused, and the error lists the declared values; `close` takes a terminal status only (`done` and `wontfix` in `residuals`). A `subject` that matches no live entry is refused and names the nearest entries.
 
 ---
 
@@ -144,7 +326,7 @@ Omitting `project_id` reads/writes workspace-level memory.
 
 ## Private Store
 
-Pass `private: true` to any action to target the gitignored private store at `.codescout/private-memories/`. Private memories are never surfaced in system instructions and are not shared with teammates:
+Pass `private: true` to any topic action to target the gitignored private store at `.codescout/private-memories/`. Private memories are never surfaced in system instructions and are not shared with teammates:
 
 ```json
 { "action": "write", "topic": "wip-notes", "content": "...", "private": true }
@@ -152,132 +334,9 @@ Pass `private: true` to any action to target the gitignored private store at `.c
 
 ---
 
-## Semantic Memory Actions
+## Semantic store maintenance
 
-In addition to the file-backed key/value actions above, `memory` supports four **semantic** actions that store and retrieve memories as vector embeddings. Semantic memories are searchable by meaning rather than by exact topic name.
-
-> **Requires a configured embedding model.** Semantic actions fail gracefully if no embedding model is available. The file-backed actions (`read`/`write`/`list`/`delete`) always work regardless.
-
-### `action: "remember"`
-
-Store a piece of knowledge in the semantic memory store.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `content` | string | **yes** | The text to embed and store |
-| `title` | string | no | Short label. Auto-extracted from the first sentence of `content` if omitted |
-| `bucket` | string | no | Category: `"code"`, `"system"`, `"preferences"`, or `"unstructured"` (default). Always specify — it improves recall precision |
-
-**Bucket guide:**
-
-| Bucket | Use for |
-|--------|---------|
-| `"code"` | Functions, patterns, APIs, naming conventions, type/module knowledge |
-| `"system"` | Build/deploy/config, CI, infra, environment, credentials, migrations |
-| `"preferences"` | Style habits, things to always/never do |
-| `"unstructured"` | Decisions, context, notes (default) |
-
-**Example:**
-
-```json
-{
-  "action": "remember",
-  "content": "RecoverableError is used for expected, input-driven failures (path not found, unsupported file type). Use anyhow::bail! for genuine tool failures (LSP crash, programming error).",
-  "bucket": "code"
-}
-```
-
-**Output:** `"ok"`
-
----
-
-### `action: "recall"`
-
-Search semantic memories by meaning.
-
-**Parameters:**
-
-| Name | Type | Required | Default | Description |
-|------|------|----------|---------|-------------|
-| `query` | string | **yes** | — | Natural language query |
-| `limit` | integer | no | `5` | Max results |
-| `bucket` | string | no | — | Filter to a specific bucket |
-
-**Example:**
-
-```json
-{ "action": "recall", "query": "how errors are handled in tools", "bucket": "code" }
-```
-
-**Output:**
-
-```json
-{
-  "results": [
-    {
-      "id": 42,
-      "bucket": "code",
-      "title": "RecoverableError vs anyhow::bail",
-      "content": "RecoverableError is used for expected...",
-      "similarity": "0.91",
-      "created_at": "2026-03-08T10:15:00Z"
-    }
-  ]
-}
-```
-
-In compact mode (default), `content` is truncated to the first line (~50 chars). Use `detail_level: "full"` to get the complete text.
-
-**Tips:** Use `recall` at the start of a session to find relevant past decisions before starting work. The returned `id` field is a UUID string — pass it to `forget` to delete the entry.
-
----
-
-### `action: "forget"`
-
-Delete a semantic memory by its ID.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `id` | string (UUID) | **yes** | The memory ID from a `recall` result |
-
-**Example:**
-
-```json
-{ "action": "forget", "id": "aa83d87b-8268-5dc5-9039-4e7447cabecd" }
-```
-
-**Output:** `"ok"`
-
-**Tips:** Use `recall` first to find the ID of the entry to remove. The ID is
-a UUIDv5 derived from `(project_id, bucket, title)` — re-`remember`ing the
-same title under the same bucket produces the same ID, so an update overwrites
-in place rather than creating a duplicate. Forgetting an ID that does not
-exist is a no-op.
-
----
-### `action: "refresh_anchors"`
-
-Re-hash the path anchors for a topic to clear a staleness warning without rewriting the memory content.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `topic` | string | **yes** | The memory topic to refresh |
-
-**Example:**
-
-```json
-{ "action": "refresh_anchors", "topic": "architecture" }
-```
-
-**Output:** `"ok"`
-
-**When to use:** `workspace(action: status)` includes a `memory_staleness` section listing topics whose anchored source files have changed since the memory was last written. If you review the memory and confirm it is still accurate (the files changed but the memory's facts did not), call `refresh_anchors` to acknowledge — this updates the file hashes without changing the memory content. If the memory is genuinely outdated, use `write` to update it (which automatically re-anchors).
+A topic write embeds the topic into the semantic store, which is what `read` with `query` searches. The index coverage report lists a stored point whose topic file is gone (an orphan) and names the `forget` action, which deletes one stored point by the UUID in its `id`. `forget` takes only that `id`; a point that does not exist is a no-op.
 
 ---
 
@@ -321,10 +380,10 @@ Avoid storing things already obvious from reading the code, or things that chang
 ### Recommended workflow
 
 1. Start a new session → call `onboarding` (lists available memories if already done)
-2. Call `memory(action: "list")` to see what topics exist
+2. Call `memory(action: "list")` to see what topics exist, or `memory(action: "read", query: ...)` when you do not know the name
 3. Call `memory(action: "read", topic: ...)` for topics relevant to your current task
-4. As you work, call `memory(action: "write", ...)` when you learn something worth remembering
-5. If you correct an earlier misunderstanding, overwrite the old entry with updated content
+4. As you work, call `memory(action: "add", topic: ..., subject: ..., content: ...)` when you learn something worth remembering
+5. If you correct an earlier misunderstanding, change the section with `memory(action: "edit", ...)`; rewrite the whole topic with `write` only when the topic is wrong as a whole
 
 > **See also:** [Dashboard](../concepts/dashboard.md) — the Memories page lets
 > you browse, create, and delete topics directly in a browser UI without writing

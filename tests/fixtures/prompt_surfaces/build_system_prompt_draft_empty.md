@@ -19,7 +19,7 @@
 4b. `symbol_at(path, line)` — hover + type sig when you have an exact location from prior tool output; skip re-searching
 4c. `references(symbol, path)` — all call sites before any edit
 5. `call_graph(symbol="Name", path="...", direction="callers")` — transitive blast radius; `direction="callees"` for flow tracing
-6. `memory(action="recall", query="...")` — search memories by meaning
+6. `memory(action="read", query="...")` — search memories by meaning
 
 7. `read_file("path/to/file.md")` — heading-addressed by default, returns heading map + `@file_ref` for large files. **Iron Law 4:** subsequent reads MUST use `@file_ref` (not the original path): `read_file("@file_ref", heading="## Section")` or `start_line=/end_line=`.
 

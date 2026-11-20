@@ -27,7 +27,10 @@
 //! "call both from the handler" is a fix that can be written backwards and still compile
 //! — guarding nothing while looking guarded. Here they cannot be reordered by a caller.
 
+use super::write_transaction::WriteTransaction;
+use crate::memory::intent::text::SectionChange;
 use crate::memory::{MemoryStore, ShrinkReport};
+use crate::tools::RecoverableError;
 use std::path::Path;
 
 /// Why a guarded write did not happen.
@@ -74,8 +77,7 @@ pub fn guarded_write(
     content: &str,
     force: bool,
 ) -> Result<Vec<String>, GuardedWriteError> {
-    let transaction = super::write_transaction::WriteTransaction::begin(store, topic)
-        .map_err(GuardedWriteError::Failed)?;
+    let transaction = WriteTransaction::begin(store, topic).map_err(GuardedWriteError::Failed)?;
     if !force {
         if let Some(report) = transaction
             .existing()
@@ -84,14 +86,67 @@ pub fn guarded_write(
             return Err(GuardedWriteError::Shrink(Box::new(report)));
         }
     }
+    write_then_anchor(&transaction, anchor_root, content, |root, dir| {
+        crate::memory::anchors::update_anchors_on_write(root, dir, topic, content)
+    })
+}
+
+/// Apply `edit` to one section of an existing topic: read, edit and write under one lease, then
+/// merge the anchors of the changed section only.
+///
+/// The lease is taken before the topic is read and held until the anchors are merged, so two
+/// section writes to one topic serialize and the second `edit` is handed the first one's result.
+/// A read before the lease would hand both the same document and the second write would erase the
+/// first one's section.
+///
+/// There is no shrink guard: a section verb names the one section it changes, so dropping a
+/// section that is most of the topic is the request, not a truncation. A missing topic is refused
+/// (`Failed` with a `RecoverableError`) rather than created, because the verbs edit a topic that
+/// `memory(action="write")` made. `anchor_root` and the returned warnings mean what they mean in
+/// [`guarded_write`].
+pub(crate) fn guarded_section_write(
+    store: &MemoryStore,
+    anchor_root: Option<&Path>,
+    topic: &str,
+    edit: impl FnOnce(&str) -> anyhow::Result<SectionChange>,
+) -> Result<(SectionChange, Vec<String>), GuardedWriteError> {
+    let transaction = WriteTransaction::begin(store, topic).map_err(GuardedWriteError::Failed)?;
+    let Some(existing) = transaction.existing() else {
+        return Err(GuardedWriteError::Failed(
+            RecoverableError::with_hint(
+                format!(
+                    "topic `{topic}` does not exist in {}",
+                    store.dir().display()
+                ),
+                "create it with memory(action=\"write\")",
+            )
+            .into(),
+        ));
+    };
+    let change = edit(existing).map_err(GuardedWriteError::Failed)?;
+    let warnings = write_then_anchor(&transaction, anchor_root, &change.content, |root, dir| {
+        crate::memory::anchors::update_anchors_on_section_write(root, dir, topic, &change)
+    })?;
+    Ok((change, warnings))
+}
+
+/// Write `content` under `transaction`'s lease, then run `anchor` with the project root and the
+/// pinned store directory the file was written into. The one place both write paths reach the
+/// anchor step, so neither can skip it.
+///
+/// `anchor` failing is a warning, not a failed write: the content is already on disk.
+fn write_then_anchor(
+    transaction: &WriteTransaction,
+    anchor_root: Option<&Path>,
+    content: &str,
+    anchor: impl FnOnce(&Path, &Path) -> anyhow::Result<()>,
+) -> Result<Vec<String>, GuardedWriteError> {
     transaction
         .write(content)
         .map_err(GuardedWriteError::Failed)?;
     let mut warnings = Vec::new();
     if let Some(root) = anchor_root {
-        if let Err(e) =
-            crate::memory::anchors::update_anchors_on_write(root, transaction.dir(), topic, content)
-        {
+        if let Err(e) = anchor(root, transaction.dir()) {
             tracing::warn!("anchor update failed (non-fatal): {e}");
             warnings.push(format!("anchor update failed: {e}"));
         }
@@ -118,4 +173,169 @@ pub fn guarded_delete(store: &MemoryStore, topic: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::intent::text::{append_to_section, drop_section};
+    use crate::tools::RecoverableError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tempfile::tempdir;
+
+    fn store_in(dir: &Path) -> MemoryStore {
+        MemoryStore::from_dir(dir.join(".codescout/memories")).unwrap()
+    }
+
+    /// Both threads pass a barrier together, and each holds its edit for 150 ms. A read taken
+    /// before the lease would give both threads the original document, so neither edit would see
+    /// the other's section and the second write would erase the first one's section.
+    #[test]
+    fn section_write_reads_and_writes_under_one_lease() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        store
+            .write("notes", "# Notes\n\n## Start\n\nfirst\n")
+            .unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let saw_other = AtomicUsize::new(0);
+
+        std::thread::scope(|s| {
+            for (mine, other) in [("Alpha", "Beta"), ("Beta", "Alpha")] {
+                let (store, barrier, saw_other) = (&store, &barrier, &saw_other);
+                s.spawn(move || {
+                    barrier.wait();
+                    guarded_section_write(store, None, "notes", |doc| {
+                        if doc.contains(&format!("## {other}")) {
+                            saw_other.fetch_add(1, Ordering::SeqCst);
+                        }
+                        std::thread::sleep(Duration::from_millis(150));
+                        append_to_section(doc, mine, &format!("{mine} body"))
+                    })
+                    .unwrap();
+                });
+            }
+        });
+
+        let after = store.read("notes").unwrap().unwrap();
+        for subject in ["Alpha", "Beta"] {
+            assert!(
+                after.contains(&format!("## {subject}\n\n{subject} body")),
+                "{subject} was lost:\n{after}"
+            );
+        }
+        assert_eq!(
+            saw_other.load(Ordering::SeqCst),
+            1,
+            "the second edit must be handed the first one's write:\n{after}"
+        );
+    }
+
+    #[test]
+    fn section_write_skips_the_shrink_guard_for_a_large_drop() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        let filler: String = (0..40)
+            .map(|i| format!("filler line number {i:02} of the big section\n"))
+            .collect();
+        let before = format!("# T\n\n## Keep\n\nshort\n\n## Big\n\n{filler}");
+        store.write("t", &before).unwrap();
+
+        let (change, warnings) =
+            guarded_section_write(&store, None, "t", |doc| drop_section(doc, "Big")).unwrap();
+
+        let after = store.read("t").unwrap().unwrap();
+        assert_eq!(after, change.content);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            after.contains("## Keep") && !after.contains("## Big"),
+            "{after}"
+        );
+        assert!(
+            crate::util::shrink_guard::check(&before, &after).is_some(),
+            "the fixture must be a drop the whole-topic guard would refuse"
+        );
+    }
+
+    #[test]
+    fn section_write_on_a_missing_topic_names_write() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        let called = std::cell::Cell::new(false);
+
+        let err = guarded_section_write(&store, None, "absent", |doc| {
+            called.set(true);
+            append_to_section(doc, "S", "text")
+        })
+        .unwrap_err();
+
+        let GuardedWriteError::Failed(e) = err else {
+            panic!("expected Failed, got {err}");
+        };
+        let refusal = e
+            .downcast_ref::<RecoverableError>()
+            .expect("a missing topic is the caller's mistake: RecoverableError");
+        assert!(refusal.message.contains("`absent`"), "{}", refusal.message);
+        assert!(
+            refusal.message.contains(&store.dir().display().to_string()),
+            "{}",
+            refusal.message
+        );
+        assert!(
+            refusal
+                .hint()
+                .is_some_and(|h| h.contains("memory(action=\"write\")")),
+            "{refusal}"
+        );
+        assert!(!called.get(), "the edit must not run on a missing topic");
+        assert!(store.read("absent").unwrap().is_none());
+    }
+
+    #[test]
+    fn section_write_in_the_private_store_writes_no_sidecar() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
+        let store = store_in(root);
+        for topic in ["private", "project"] {
+            store.write(topic, "# T\n\n## S\n\nbody\n").unwrap();
+        }
+        let cite = |doc: &str| append_to_section(doc, "S", "see `src/a.rs`");
+
+        guarded_section_write(&store, None, "private", cite).unwrap();
+        // The control: the same write with an anchor root records the citation.
+        guarded_section_write(&store, Some(root), "project", cite).unwrap();
+
+        let sidecar = |topic| crate::memory::anchors::anchor_path_for_topic(store.dir(), topic);
+        assert!(
+            !sidecar("private").exists(),
+            "anchor_root None wrote a sidecar"
+        );
+        assert!(
+            sidecar("project").exists(),
+            "the control recorded no sidecar"
+        );
+    }
+
+    #[test]
+    fn whole_topic_write_still_refuses_a_shrink_over_half() {
+        let dir = tempdir().unwrap();
+        let store = store_in(dir.path());
+        let before: String = (0..20)
+            .map(|i| format!("line {i:02} of a document long enough for the guard\n"))
+            .collect();
+        store.write("t", &before).unwrap();
+
+        let refused = guarded_write(&store, None, "t", "stub\n", false);
+        assert!(
+            matches!(refused, Err(GuardedWriteError::Shrink(_))),
+            "{refused:?}"
+        );
+        assert_eq!(store.read("t").unwrap().unwrap(), before);
+
+        guarded_write(&store, None, "t", "stub\n", true).unwrap();
+        assert_eq!(store.read("t").unwrap().unwrap(), "stub\n");
+    }
 }

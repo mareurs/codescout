@@ -4821,8 +4821,8 @@ fn system_prompt_points_to_tool_guide_resource() {
     // ONBOARDING_VERSION so a bump cannot be silent — it must be paired with an edit here.
     // Bumping is required when the `onboarding_prompt` surface changes, because already-
     // onboarded projects cache the rendered prompt; see src/prompts/README.md. Last moved
-    // to 34 when the Phase 1 announcement stopped calling a stored index "ready".
-    assert_eq!(ONBOARDING_VERSION, 34);
+    // to 35 when the memory teaching moved from recall/remember to read-with-query/add.
+    assert_eq!(ONBOARDING_VERSION, 35);
 }
 
 #[test]
