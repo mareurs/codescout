@@ -663,9 +663,14 @@ On the derived path an output object that names a document carries `key` (a stri
 - another document of the same checkout holds the key;
 - the document belongs to another repository than the session's (an item at scope
   `umbrella` or `all`, or a `create` into a root outside the session's git root);
-- the check could not run: git could not list the checkout to count the key's holders
-  for a write, or a document of a past tree in `workspace_state_at` is not held under
-  that key now.
+- the check could not run, or could not tell that the key addresses the document. For a
+  write result this is: the written file's path below the git root is not UTF-8; git
+  cannot list the checkout to count the key's holders; git lists the checkout but not the
+  written file (git ignores it, or it lies in a nested repository); or, for a lifecycle
+  `create`, which has already refused every other holder of the key and so asks only
+  git's ignore rules, the rules say the new file is ignored, or the repository or its
+  rules cannot be read. For a read it is a document of a past tree in
+  `workspace_state_at` that is not held under that key now.
 
 The rule covers `doc(get)`, the items of a structured `doc(find)` and the bugs its claim
 hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(graph)`,
@@ -692,10 +697,19 @@ hint lists, the items of `librarian(workspace_state_at)`, `doc(state_at)`, `doc(
 - `get` by a 16-hex id adds `id_note`, which names the key to pass instead, when the key
   addresses the document.
 
-Every `id` field also takes a key or `[[key]]` as input. A write resolves a key over the
-old catalog: a document that the old catalog lacks, or holds under a stale row, is
-refused with a remedy that names `reindex` and the 16-hex id. The derived read showed no
-id for that document: run `reindex`, then retry the write by key.
+Every `id` field also takes a key or `[[key]]` as input. A write (every action that takes
+a key except `get`, `graph`, `state_at`, `event_list` and `gather`, and the keys in
+`event_create`'s `event`) resolves a key over the old catalog, on the derived path too. It
+is refused, with a remedy that names `reindex` and the 16-hex id, when the old catalog
+holds no row with the key, holds the key in two or more rows (a stale row beside the live
+one), or holds it in one row whose file is not on disk, neither at the row's path nor at
+that path in the session's checkout. The derived read showed no id for that document: run
+`reindex`, then retry the write by key. A lone stale row whose file still exists at the
+row's path is not caught: the write goes to that file, not to the one the derived index
+names. A read by key is not refused for a missing file: on the old path `get` answers
+with `body_error`. Write resolution over the old catalog is the open part of
+`docs/issues/2026-11-20-a-lone-stale-old-catalog-row-resolves-a-key-to-the-stale-id-so-a-write-by-key-reaches-a-dead-row.md`
+(bug 9cc05c1207754967).
 
 **The old path.** A repository that has not opted in reads the old catalog. Its outputs
 keep `id` and `abs_path` wherever they have them, and its reads gain no `key` or
