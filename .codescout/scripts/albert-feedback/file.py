@@ -24,8 +24,8 @@ import codescout
 
 COLLECTION = "albert-feedback"
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
-FRICTIONS_DIR = "docs/trackers/frictions/"
-NOT_ENTRIES = {"readme.md", "index.md", "statistics.md"}
+FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"
+NOT_ENTRIES = {"readme.md"}
 MAX_CANDIDATES = 3
 REFUSAL = "NOT DONE — "
 
