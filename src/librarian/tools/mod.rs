@@ -543,6 +543,19 @@ pub(crate) fn action_required_error(known: &[String]) -> anyhow::Error {
 /// sites is `observer-blindness:OB-20`'s fifth shape — the copies drift and only one gets
 /// fixed.
 ///
+/// **Three cases, told apart by serde's own text.** `unknown field` gets the accepted-set
+/// message. `missing field` is the only case the `requires …` lead is true for. Everything
+/// else (`invalid type`, `invalid value`, an unknown variant) is a value that arrived and was
+/// refused: it keeps the tool and action as its lead, drops `requires`, and the hint says a
+/// parameter has the wrong type. A wrongly typed optional parameter used to be refused as
+/// `requires 'id'` with a valid `id` in the call.
+/// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+///
+/// The lead of the third case is the text of `required_message` before ` requires `, which is
+/// `doc(action="x")` or `librarian(action="x")` at every call site; `action` is the fallback
+/// for a `required_message` that does not follow that shape. serde's text does not name the
+/// parameter, so the hint cannot either.
+///
 /// **The type is `crate::tools::RecoverableError`, the HOST one, and this module imports
 /// neither** — so it is spelled in full here on purpose. The librarian's own
 /// `LibrarianRecoverableError` (line 45) is a different type with a different shape
@@ -567,10 +580,23 @@ pub(crate) fn deser_error(
              source's own fields (uri/kind/payload), not the event's.",
         )
         .into()
-    } else {
+    } else if msg.starts_with("missing field") {
         crate::tools::RecoverableError::with_hint(
             format!("{required_message}: {msg}"),
             required_hint,
+        )
+        .into()
+    } else {
+        let lead = required_message.split_once(" requires ").map_or_else(
+            || format!("doc(action=\"{action}\")"),
+            |(l, _)| l.to_string(),
+        );
+        crate::tools::RecoverableError::with_hint(
+            format!("{lead}: {msg}"),
+            format!(
+                "A parameter has the wrong type or value: the message gives the value and what \
+                 was expected. {required_hint}"
+            ),
         )
         .into()
     }
@@ -939,6 +965,146 @@ mod required_param_routing_tests {
                 hint.contains("e.g.") || hint.contains("doc("),
                 "{name}: the refusal must carry a concrete corrected call, not a \
                  restatement of the field name; got hint: {hint}"
+            );
+        }
+    }
+
+    /// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+    ///
+    /// A wrongly typed argument must not be refused as a missing one. With a valid `id` in the
+    /// call, `requires 'id'` sends the reader to audit a parameter that is correct, while the real
+    /// answer sits in serde's own text behind it. One row per entry point that parses `Args`:
+    /// its required parameters well typed, and ONE other value of the wrong type. The sibling
+    /// test above keeps the other direction: a missing parameter still gets the `requires` lead.
+    ///
+    /// Table-driven on purpose: the defect is a CLASS (the lead was written once per site, and
+    /// only the sites that went through `deser_error` could ever tell the two cases apart).
+    #[tokio::test]
+    async fn a_wrongly_typed_argument_is_not_refused_as_a_missing_one() {
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        const ID: &str = "0000000000000000";
+
+        // (the action's name as the caller writes it, the refusal)
+        let cases: Vec<(&str, anyhow::Error)> = vec![
+            (
+                "get",
+                get::call(&c, json!({"id": ID, "include_links": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "graph",
+                graph::call(&c, json!({"id": ID, "depth": "2"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "link",
+                link::call(&c, json!({"src_id": ID, "dst_id": ID, "rel": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "gather",
+                refresh::call(&c, json!({"id": 5})).await.unwrap_err(),
+            ),
+            (
+                "rekey_prefix",
+                rekey_prefix::call(
+                    &c,
+                    json!({"id": ID, "from": "T", "to": "SRI", "force": "true"}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "state_at",
+                state_at::call(&c, json!({"id": ID, "timestamp": "5"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "event_list",
+                timeline::call(&c, json!({"artifact_id": ID, "since": "5"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "update_entry",
+                update_entry::call(
+                    &c,
+                    json!({"id": 5, "entry_collection": "c", "entry_id": "T-1"}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "append_entry",
+                append_entry::call(&c, json!({"id": ID, "id_prefix": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "create",
+                create::call(
+                    &c,
+                    json!({"rel_path": "docs/x.md", "kind": "plan", "title": "t", "body": 5}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "delete",
+                delete::call(&c, json!({"id": ID, "force": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "graft",
+                graft::call(&c, json!({"from_id": ID, "into_id": ID, "force": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "move",
+                mv::call(&c, json!({"id": ID, "new_rel_path": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "update",
+                update::call(&c, json!({"id": 5})).await.unwrap_err(),
+            ),
+        ];
+        assert_eq!(cases.len(), 14, "anti-vacuity: every row was built");
+
+        for (action, e) in cases {
+            let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
+                panic!(
+                    "{action}: a refusal must arrive as `crate::tools::RecoverableError`; got: {e}"
+                )
+            });
+            let msg = r.to_string();
+            assert!(
+                !msg.contains("requires"),
+                "{action}: a wrong type is not a missing parameter; got: {msg}"
+            );
+            assert!(
+                msg.contains("invalid type"),
+                "{action}: the refusal must carry serde's own account of the value; got: {msg}"
+            );
+            assert!(
+                msg.contains(&format!("(action=\"{action}\")")),
+                "{action}: the refusal must name THIS action; got: {msg}"
+            );
+            let hint = r.hint().unwrap_or_default();
+            assert!(
+                hint.contains("wrong type"),
+                "{action}: the hint must say a parameter has the wrong type; got: {hint}"
+            );
+            assert!(
+                hint.contains("e.g.") || hint.contains("doc("),
+                "{action}: the hint must keep its corrected call; got: {hint}"
             );
         }
     }

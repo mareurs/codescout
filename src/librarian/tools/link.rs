@@ -17,7 +17,7 @@ struct Args {
 /// [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel': {e}"), "e.g. doc(action=\"link\", src_id=\"<16-hex>\", dst_id=\"<16-hex>\", rel=\"supersedes\"). Both ids are 16-hex artifact ids from find/get. Most citations need no manual link - link_scan derives rel=\"cites\" from prose.").into()
+        super::deser_error(e, "link", "doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel'", "e.g. doc(action=\"link\", src_id=\"<16-hex>\", dst_id=\"<16-hex>\", rel=\"supersedes\"). Both ids are 16-hex artifact ids from find/get. Most citations need no manual link - link_scan derives rel=\"cites\" from prose.")
     })
 }
 

@@ -17,12 +17,13 @@ struct Args {
 /// first, and [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(
-            format!("doc(action=\"rekey_prefix\") requires 'id', 'from' and 'to': {e}"),
+        super::deser_error(
+            e,
+            "rekey_prefix",
+            "doc(action=\"rekey_prefix\") requires 'id', 'from' and 'to'",
             "e.g. doc(action=\"rekey_prefix\", id=\"<16-hex>\", from=\"T\", to=\"SRI\"). \
              Dry run by default — read the report, then pass force=true to apply.",
         )
-        .into()
     })
 }
 

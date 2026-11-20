@@ -1339,6 +1339,10 @@ pub(crate) mod tests {
             s.contains(r#"invalid type: string "true", expected a boolean"#),
             "expected the type error to name the string and the boolean, got: {s}"
         );
+        assert!(
+            !s.contains("requires"),
+            "a wrong type is not a missing parameter, so the lead must not say `requires`: {s}"
+        );
     }
 
     const PROBE_ACTIONS: [&str; 18] = [

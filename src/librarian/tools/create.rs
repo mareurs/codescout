@@ -313,7 +313,8 @@ fn resolve_status(kind: &str, requested: Option<&str>) -> anyhow::Result<String>
 /// `collection`, the entry-mode checks of `create_lifecycle::check_args` apply instead; with
 /// `kind` `"collection"`, the collection-mode checks of `check_collection_args` (no `body` needed).
 fn parse_args(args: Value) -> Result<Args> {
-    let a: Args = serde_json::from_value(args).map_err(plain_args_error)?;
+    let a: Args = serde_json::from_value(args)
+        .map_err(|e| super::deser_error(e, "create", CREATE_REQUIRES, CREATE_HINT))?;
     if let Some(collection) = a.collection.as_deref() {
         super::create_lifecycle::check_args(collection, &a)?;
         return Ok(a);
@@ -336,8 +337,15 @@ fn parse_args(args: Value) -> Result<Args> {
     Ok(a)
 }
 
+/// The lead and the corrected call of a plain `create` that lacks one of its four fields. The
+/// serde path (`deser_error`) and the synthetic missing-field check below both use them.
+const CREATE_REQUIRES: &str =
+    "doc(action=\"create\") requires 'rel_path', 'kind', 'title' and 'body'";
+const CREATE_HINT: &str = "e.g. doc(action=\"create\", rel_path=\"docs/plans/my-plan.md\", kind=\"plan\", title=\"My plan\", body=\"# My plan\"). rel_path is relative to the repo root and does NOT include the repo name.";
+
 fn plain_args_error(detail: impl std::fmt::Display) -> anyhow::Error {
-    crate::tools::RecoverableError::with_hint(format!("doc(action=\"create\") requires 'rel_path', 'kind', 'title' and 'body': {detail}"), "e.g. doc(action=\"create\", rel_path=\"docs/plans/my-plan.md\", kind=\"plan\", title=\"My plan\", body=\"# My plan\"). rel_path is relative to the repo root and does NOT include the repo name.").into()
+    crate::tools::RecoverableError::with_hint(format!("{CREATE_REQUIRES}: {detail}"), CREATE_HINT)
+        .into()
 }
 
 /// The part of `call` that cannot write: refuses a malformed call with the tool's own error.

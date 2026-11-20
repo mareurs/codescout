@@ -296,7 +296,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         ));
     }
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"get\") requires 'id': {e}"), "e.g. doc(action=\"get\", id=\"<16-hex>\"). Get an id from doc(action=\"find\", ...). Add full=true for the whole body, or heading=\"## Section\" for one section.")
+        super::deser_error(e, "get", "doc(action=\"get\") requires 'id'", "e.g. doc(action=\"get\", id=\"<16-hex>\"). Get an id from doc(action=\"find\", ...). Add full=true for the whole body, or heading=\"## Section\" for one section.")
     })?;
     if a.body_selectors().iter().filter(|b| **b).count() > 1 {
         return Err(LibrarianRecoverableError::new(
