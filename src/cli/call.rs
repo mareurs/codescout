@@ -14,7 +14,8 @@
 //! exits 0. Failure exits 1 and prints `{"ok":false,"error":…}`; a recoverable error is rendered
 //! by the MCP server's own renderer (`RecoverableError::to_body`), so it carries its guidance
 //! (under `hint`, `warning` or `must_follow`) and every extra key, as an MCP caller sees them.
-//! Tracing stays on stderr.
+//! When stdout cannot take the answer (a full disk), the door says so on stderr and exits 1; a
+//! reader that went away (`| head -0`) is not a failure. Tracing stays on stderr.
 
 use std::path::PathBuf;
 
@@ -228,16 +229,37 @@ async fn outcome_of(args: &CallArgs) -> Outcome {
     call_tool(&ctx, &args.tool, &raw).await
 }
 
+/// Write the door's answer and flush it. `Ok` when the reader has gone away (`BrokenPipe`, as in
+/// `codescout call doc ... | head -0`: the call has already done its work); any other error is
+/// returned.
+fn write_answer(out: &mut impl std::io::Write, answer: &str) -> std::io::Result<()> {
+    match writeln!(out, "{answer}").and_then(|()| out.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 /// Print the outcome and exit with its code when it is not `0`.
+///
+/// The answer is the whole job of the door, so a write that fails is a failure of the call: with
+/// `> answer.json` on a full disk the file would be empty or cut behind an exit `0`. Stdout cannot
+/// take the error, so it goes to stderr, and the exit code is `1`, or the call's own code when that
+/// is not `0`. A reader that went away is not a failure (see [`write_answer`]).
 pub async fn run(args: CallArgs) -> Result<()> {
     use std::io::Write;
 
     let out = outcome_of(&args).await;
-    let mut stdout = std::io::stdout();
-    let _ = writeln!(stdout, "{}", out.stdout);
-    let _ = stdout.flush();
-    if out.code != 0 {
-        std::process::exit(out.code);
+    let written = write_answer(&mut std::io::stdout(), &out.stdout);
+    if let Err(e) = &written {
+        // A stderr that hung up loses the message too: `eprintln!` would panic on it.
+        let _ = writeln!(std::io::stderr(), "codescout call: writing to stdout: {e}");
+    }
+    let code = match (out.code, &written) {
+        (0, Err(_)) => 1,
+        (code, _) => code,
+    };
+    if code != 0 {
+        std::process::exit(code);
     }
     Ok(())
 }
