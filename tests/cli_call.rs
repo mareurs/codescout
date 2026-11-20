@@ -85,6 +85,53 @@ fn printed(out: &Output) -> Value {
         )
     })
 }
+/// In a Claude Code session (`CLAUDE_CODE_SESSION_ID` set) the first call of a shape carries the
+/// guide section an MCP call would receive; the same shape again carries none; another session gets
+/// it again. The ledger is the door's own file in the fixture's state directory, never the server's.
+/// Every other test in this file runs with the variable removed, which is the evidence that a call
+/// outside a session is unchanged.
+#[test]
+fn a_session_id_adds_the_guide_to_the_first_call_of_a_shape_only() {
+    let fx = fixture(5);
+    let call = |input: &Value, session: &str| {
+        let dir = fx.project.path().to_str().unwrap().to_owned();
+        let out = codescout(&fx, &["call", "doc", &input.to_string(), "--project", &dir])
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+        printed(&out)
+    };
+    let find = json!({"action": "find"});
+
+    let first = call(&find, "sess-A");
+    assert!(
+        first["_guide"]
+            .as_str()
+            .is_some_and(|g| !g.trim().is_empty()),
+        "the first call of the shape carries a guide: {first}"
+    );
+    assert!(
+        first.get("count").is_some(),
+        "the result is still there: {first}"
+    );
+
+    let again = call(&find, "sess-A");
+    assert!(
+        again.get("_guide").is_none(),
+        "the same shape twice: {again}"
+    );
+
+    let other = call(&find, "sess-B");
+    assert!(other.get("_guide").is_some(), "another session: {other}");
+
+    let hints = fx.state.path().join("codescout").join("guide_hints");
+    assert!(hints.join("door-sess-A.json").is_file());
+    assert!(
+        !hints.join("sess-A.json").exists(),
+        "the server's own ledger file is not the door's"
+    );
+}
 
 /// Create a spec through the door and return its id.
 fn create_spec(fx: &Fixture, rel_path: &str, title: &str) -> String {

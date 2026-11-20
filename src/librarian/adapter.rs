@@ -633,10 +633,7 @@ impl crate::tools::Tool for LibrarianAdapter {
         if overflowing {
             return Some("progressive-disclosure");
         }
-        if names_tracker_path(result) {
-            return Some("tracker-conventions");
-        }
-        Some("librarian")
+        Some(librarian_content_topic(result))
     }
 
     /// Point a buffered `doc(get)` at its **body**, not at the largest array in the
@@ -717,6 +714,19 @@ impl LibrarianAdapter {
             // the core side receives. `None` when the client sent no progress token.
             progress,
         })
+    }
+}
+
+/// The guide a librarian result points at when it does not overflow: `tracker-conventions` for a
+/// result that names a tracker path, `librarian` for everything else.
+///
+/// `relevant_guide_topic` (the MCP server) and the door (`codescout call`) both call it, so a `doc`
+/// call is routed to the same topic on both paths and the two cannot drift.
+pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
+    if names_tracker_path(result) {
+        "tracker-conventions"
+    } else {
+        "librarian"
     }
 }
 
