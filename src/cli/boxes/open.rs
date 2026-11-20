@@ -448,4 +448,50 @@ mod tests {
         let problem = c[0]["problem"].as_str().unwrap();
         assert!(problem.contains("readme.md"), "{problem}");
     }
+    /// An open entry of kind `f` of `STREAM_README`'s collections.
+    const OPEN_ENTRY: &str =
+        "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\n";
+
+    #[test]
+    fn a_stream_collection_with_an_entry_counts_it_as_hot() {
+        let c = listed(&[
+            ("docs/trackers/streams/s/readme.md", STREAM_README),
+            ("docs/trackers/streams/s/2026-11-17-first.md", OPEN_ENTRY),
+        ]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "s");
+        assert_eq!(c[0]["lifecycle"], "stream");
+        assert_eq!(c[0]["hot"], 1, "{c:?}");
+        assert!(c[0]["problem"].is_null(), "{c:?}");
+    }
+
+    #[test]
+    fn a_temp_collection_with_an_entry_counts_it_as_hot() {
+        let c = listed(&[
+            ("docs/trackers/temp/t/readme.md", STREAM_README),
+            ("docs/trackers/temp/t/2026-11-17-first.md", OPEN_ENTRY),
+        ]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "t");
+        assert_eq!(c[0]["lifecycle"], "temp");
+        assert_eq!(c[0]["hot"], 1, "{c:?}");
+        assert!(c[0]["problem"].is_null(), "{c:?}");
+    }
+
+    #[test]
+    fn a_broken_collection_with_an_entry_is_still_listed_as_unknown_with_its_problem() {
+        let c = listed(&[
+            (
+                "docs/trackers/ledgers/b/readme.md",
+                "---\ntitle: [unclosed\n---\n",
+            ),
+            ("docs/trackers/ledgers/b/2026-11-17-first.md", OPEN_ENTRY),
+        ]);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0]["key"], "b");
+        assert_eq!(c[0]["lifecycle"], "unknown");
+        assert!(c[0]["hot"].is_null(), "{c:?}");
+        let problem = c[0]["problem"].as_str().unwrap();
+        assert!(problem.contains("readme.md"), "{problem}");
+    }
 }
