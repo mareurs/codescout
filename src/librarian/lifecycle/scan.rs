@@ -20,6 +20,7 @@ use super::checks::{check, CheckPolicy, Finding};
 use super::layout::TRACKERS_DIR;
 use super::tree::{DocInput, LifecycleTree};
 use crate::librarian::read_door::{self, ReadError};
+use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// A listed file that was left out of the scan, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,34 +43,35 @@ pub struct LifecycleReport {
     pub skipped: Vec<SkippedDoc>,
 }
 
-/// `git` run against `root`, with the variables that would change what `ls-files` lists removed.
+/// `git` run against `root`, with the variables removed that change which repository, index or
+/// files the scan's two commands (`rev-parse --show-toplevel`, `ls-files`) see. The effects
+/// below are measured on `ls-files` only.
 ///
-/// - `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` redirect git to another repository or index
-///   than the one at `root`.
-/// - `GIT_LITERAL_PATHSPECS` and `GIT_NOGLOB_PATHSPECS` make git read `':(icase)*.md'` as a
-///   literal name, so the scan lists only the files under `docs/trackers`.
-/// - `GIT_GLOB_PATHSPECS` makes `*` stop at a `/`, so the scan lists no Markdown file in a
-///   subfolder.
-///
-/// The list omits `GIT_PREFIX`, `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY` (the other names in
-/// `GIT_REDIRECTING_ENV`) and `GIT_ICASE_PATHSPECS`: each leaves this command's listing unchanged
-/// (measured in
-/// `docs/issues/2026-11-20-lifecycle-scan-lists-no-files-when-a-pathspec-variable-is-exported.md`).
+/// - The six names of `GIT_REDIRECTING_ENV` point git at another repository, index or common
+///   directory. With `GIT_COMMON_DIR` set to another repository, `ls-files --exclude-standard`
+///   reads that repository's `info/exclude`, so an untracked file it excludes is not listed
+///   (tracked files stay listed).
+/// - `GIT_LITERAL_PATHSPECS` reads the whole pathspec as a literal name, and
+///   `GIT_NOGLOB_PATHSPECS` reads `*.md` as a literal name (the `:(icase)` magic is still
+///   parsed): with either, `ls-files` lists only the files under `docs/trackers`.
+/// - `GIT_GLOB_PATHSPECS`: `ls-files` lists no Markdown file in a subfolder outside
+///   `docs/trackers`.
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
-    for var in [
-        "GIT_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_WORK_TREE",
-        "GIT_LITERAL_PATHSPECS",
-        "GIT_NOGLOB_PATHSPECS",
-        "GIT_GLOB_PATHSPECS",
-    ] {
+    for var in GIT_REDIRECTING_ENV.iter().chain(&PATHSPEC_ENV) {
         cmd.env_remove(var);
     }
     cmd
 }
+
+/// The variables that change how git reads a pathspec; `git` removes them next to
+/// `GIT_REDIRECTING_ENV`.
+const PATHSPEC_ENV: [&str; 3] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+];
 
 /// Builds the `git` command a scan runs against a directory. Production passes [`git`]; a test
 /// passes one that also shuts out the machine's git configuration.
@@ -704,12 +706,15 @@ mod tests {
     }
 
     #[test]
-    fn the_git_builder_removes_the_variables_that_redirect_git() {
+    fn the_git_builder_removes_the_variables_that_change_what_git_lists_or_where_it_looks() {
         let cmd = git(Path::new("."));
         for var in [
             "GIT_DIR",
             "GIT_INDEX_FILE",
             "GIT_WORK_TREE",
+            "GIT_PREFIX",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
             "GIT_LITERAL_PATHSPECS",
             "GIT_NOGLOB_PATHSPECS",
             "GIT_GLOB_PATHSPECS",
@@ -721,11 +726,26 @@ mod tests {
         }
     }
 
+    /// `git` for a control: the scan's command without any `env_remove`, with the machine's git
+    /// configuration shut out like [`hermetic`]. A variable the test process inherits reaches it.
+    #[cfg(unix)]
+    fn bare(dir: &Path) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_CONFIG_HOME", dir)
+            .env("LC_ALL", "C");
+        cmd
+    }
+
     /// A pathspec variable changes how git reads the pathspec `list_paths` passes, so with one
     /// exported the listing loses files without an error. The subject is the process environment,
     /// so each case runs in a child process whose environment carries the variable
     /// (`platform::test_child`, `docs/conventions/test-env-isolation.md`). One child per variable:
     /// a child runs a single body.
+    #[cfg(unix)]
     fn a_pathspec_variable_does_not_change_the_listing(name: &str, var: &str) {
         crate::platform::test_child::run(module_path!(), name, &[(var, Some("1"))], || {
             let dir = checkout();
@@ -736,16 +756,6 @@ mod tests {
 
             // Control: the same listing through a git that keeps the variable loses files, so
             // the variable matters in this environment.
-            let bare = |dir: &Path| {
-                let mut cmd = Command::new("git");
-                cmd.arg("-C")
-                    .arg(dir)
-                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                    .env("GIT_CONFIG_NOSYSTEM", "1")
-                    .env("XDG_CONFIG_HOME", dir)
-                    .env("LC_ALL", "C");
-                cmd
-            };
             let kept = list_paths(dir.path(), &bare).unwrap();
             assert!(
                 kept.len() < all.len(),
@@ -757,6 +767,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn exported_literal_pathspecs_do_not_change_the_scan() {
         a_pathspec_variable_does_not_change_the_listing(
@@ -765,6 +776,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn exported_noglob_pathspecs_do_not_change_the_scan() {
         a_pathspec_variable_does_not_change_the_listing(
@@ -773,11 +785,53 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn exported_glob_pathspecs_do_not_change_the_scan() {
         a_pathspec_variable_does_not_change_the_listing(
             "exported_glob_pathspecs_do_not_change_the_scan",
             "GIT_GLOB_PATHSPECS",
+        );
+    }
+
+    /// `GIT_COMMON_DIR` set to another repository makes `ls-files --exclude-standard` read that
+    /// repository's `info/exclude`, so an untracked file it excludes is not listed. The other
+    /// repository is built before the child starts, because the child's environment names it.
+    #[cfg(unix)]
+    #[test]
+    fn exported_common_dir_does_not_change_the_scan() {
+        // Built in the parent and, harmlessly, again in the child: the child ignores `envs`, and
+        // reads the variable the parent set.
+        let other = checkout();
+        write(other.path(), ".git/info/exclude", "*.md\n");
+        let common = other.path().join(".git");
+        crate::platform::test_child::run(
+            module_path!(),
+            "exported_common_dir_does_not_change_the_scan",
+            &[("GIT_COMMON_DIR", common.to_str())],
+            || {
+                let dir = checkout();
+                for rel in ["a.md", "docs/trackers/t.md", "u.md"] {
+                    write(dir.path(), rel, "# x\n");
+                }
+                run_git(dir.path(), &["add", "a.md", "docs/trackers/t.md"]);
+                run_git(dir.path(), &["commit", "-q", "-m", "one"]);
+
+                // Control: through a git that keeps the variable, the untracked `u.md` is not
+                // listed, so the variable matters in this environment.
+                let kept = list_paths(dir.path(), &bare).unwrap();
+                assert!(
+                    !kept.iter().any(|p| p == "u.md"),
+                    "GIT_COMMON_DIR left u.md listed: {kept:?}"
+                );
+
+                let paths = list_checkout_paths_with(dir.path(), &hermetic).unwrap();
+                assert_eq!(
+                    paths,
+                    ["a.md", "docs/trackers/t.md", "u.md"],
+                    "GIT_COMMON_DIR changed what the scan lists"
+                );
+            },
         );
     }
 
