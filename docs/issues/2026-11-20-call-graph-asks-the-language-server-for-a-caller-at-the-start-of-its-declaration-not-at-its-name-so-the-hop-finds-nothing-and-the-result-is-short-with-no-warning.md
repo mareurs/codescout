@@ -10,7 +10,7 @@ tags:
 - worktree
 opened: 2026-11-20
 severity: medium
-unverified: 'The live check is one run on one machine (load 18.6). The pre-fix run of 2026-11-19 09:43 also gave 29 edges and 0.5 s, so the totals vary from run to run; the hop-level change (3 hops at the name, with items, no waits) is what shows the fix. NOT shown: why the seed lsp_root_for has no call hierarchy item at its name in the fresh worktree; the silent shortfall (no warning when a hop waited and found nothing) is not addressed; the cold cost of the hops named call (34.6 s in call 1) is a language-server wait, not examined.'
+unverified: 'The live check is one run on one machine (load 18.6). The pre-fix run of 2026-11-19 09:43 also gave 29 edges and 0.5 s, so the totals vary from run to run; the hop-level change (3 hops at the name, with items, no waits) is what shows the fix. NOT shown: whether a loaded server gives the seed lsp_root_for a call hierarchy item (it was asked once, 0.36 s after the server started, and answered []); the silent shortfall (no warning when a hop waited and found nothing) is not addressed; the cold cost of the hops named call (34.6 s in call 1) is a language-server wait, not examined.'
 ---
 
 # BUG: call_graph asks the language server for a caller at the start of its declaration, not at its name, so the hop finds nothing and the result is short with no warning
@@ -102,9 +102,9 @@ Live check, 2026-11-20 07:17, on the binary built 07:16:51 (after `4315a8de5`), 
 
 The three hops now ask at the name column, the server gives each a hierarchy item, and the warm calls have 5 hops that each finish in under 10 ms. Caution on the totals: a run of 2026-11-19 09:43 (run 3 of bug `ab203e25e52bf8c0`, before any fix) also gave 29 edges and 0.5 s for calls 3 to 7, so the totals alone do not show the fix; the per-hop positions and the hop with no item do.
 
-What the run still shows: the seed `lsp_root_for` (1204:7, its name) still has no call hierarchy item in the fresh worktree, and its `references` call took 18.6 s on the cold call. In call 1 the three hops named `call` (`symbols.rs:205:13`, `call_graph/mod.rs:736:13`, `edit_code.rs:245:13`, each at the name) waited 34.6 s and ended at the budget with the warning; in call 2 they took 17.3 s and returned 123, 110 and 31 edges. That is a cold server working, not a position problem, and the warning says so.
+What the run still shows: the seed `lsp_root_for` (1204:7, its name) was asked for a call hierarchy item once, 0.36 s after the server finished initialising (05:17:56.72 initialised, 05:17:57.07 asked), and the answer was `[]`; its `references` fallback then took 18.6 s. The seed is never asked again in calls 2 to 7, because its 9 edges are cached after call 1. So `[]` is shown only for a server in its first fraction of a second; whether a loaded server gives the seed an item is NOT shown. In call 1 the three hops named `call` (`symbols.rs:205:13`, `call_graph/mod.rs:736:13`, `edit_code.rs:245:13`, each at the name) waited 34.6 s and ended at the budget with the warning; in call 2 they took 17.3 s and returned 123, 110 and 31 edges. That is a cold server working, not a position problem, and the warning says so.
 
-Open: why the seed has no item here; whether a hop with no item should wait on `null` `references` at all; the silent shortfall (a hop that waited and found nothing adds no warning).
+Open: whether a `[]` from `prepareCallHierarchy` in the cold window should be asked again, as `references` and `documentSymbol` are, before the hop falls back to tree-sitter (the seed's `[]` came 0.36 s after start); whether a hop with no item should wait on `null` `references` at all; the silent shortfall (a hop that waited and found nothing adds no warning).
 
 ## References
 
