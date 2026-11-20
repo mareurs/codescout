@@ -10,7 +10,7 @@ tags:
 - worktree
 opened: 2026-11-20
 severity: medium
-unverified: 'The fix is covered by a mock-server test and has no live check on a rebuilt binary: that asking at the name gives the 3 hops their edges in the fresh worktree is NOT shown (the only live comparison was list_overview as a seed on the main checkout). Why the seed lsp_root_for has no call hierarchy item at its name in the fresh worktree (line 1204, col 7), and why do_rename (col 4) got an item but 0 callers there, are NOT shown. The silent shortfall (no warning when a hop waited and found nothing) is not addressed.'
+unverified: 'The live check is one run on one machine (load 18.6). The pre-fix run of 2026-11-19 09:43 also gave 29 edges and 0.5 s, so the totals vary from run to run; the hop-level change (3 hops at the name, with items, no waits) is what shows the fix. NOT shown: why the seed lsp_root_for has no call hierarchy item at its name in the fresh worktree; the silent shortfall (no warning when a hop waited and found nothing) is not addressed; the cold cost of the hops named call (34.6 s in call 1) is a language-server wait, not examined.'
 ---
 
 # BUG: call_graph asks the language server for a caller at the start of its declaration, not at its name, so the hop finds nothing and the result is short with no warning
@@ -87,9 +87,24 @@ Ask `call_graph` with a seed that is the symbol of interest, or use `references`
 
 ## Resume
 
-1. Rebuild (`./scripts/rb.sh`), restart, and repeat the probe of bug `ab203e25e52bf8c0` on a fresh worktree with the per-hop debug lines: the 3 hops `list_overview`, `get_lsp_client` and `resolve_range_via_document_symbols` should resolve in milliseconds and the result should hold more than 9 edges.
-2. Find out why the seed `lsp_root_for` has no call hierarchy item at its name in the fresh worktree.
-3. Decide whether a hop that waited and found nothing should add a warning, and whether a hop with no call hierarchy item should wait on `null` `references` at all.
+Live check, 2026-11-20 07:17, on the binary built 07:16:51 (after `4315a8de5`), fresh worktree, the probe of bug `ab203e25e52bf8c0` with the per-hop debug lines (script `run_cg_poscheck_20261120.sh`, server log `call-graph-poscheck-20261120.server.log`, scratchpad, not kept). Before = the same probe at 06:28 on the binary without the fix.
+
+| | before | after |
+|---|---|---|
+| `list_overview` hop | 201:0, no item, waits, `0 edge(s)` | 201:20, 163 ms, `ok, 1 edge(s)` |
+| `get_lsp_client` hop | 500:0, no item, waits, `0 edge(s)` | 500:20, 973 ms, `ok, 12 edge(s)` |
+| `resolve_range_via_document_symbols` hop | 609:0, no item, waits, `0 edge(s)` | 609:13, 305 ms, `ok, 3 edge(s)` |
+| hops with no hierarchy item, calls 2 to 7 | 3 per call | 0 |
+| calls 4 to 7 | 5.5 s each | 0.6 to 0.7 s each |
+| call 2 | 40.7 s | 18.0 s |
+| result of calls 2 to 7 | 9 edges in 6 files, no warning | 29 edges in 10 files |
+| call 1 | 55.0 s, warning for 3 hops | 55.1 s, warning for 1 hop (`call`) |
+
+The three hops now ask at the name column, the server gives each a hierarchy item, and the warm calls have 5 hops that each finish in under 10 ms. Caution on the totals: a run of 2026-11-19 09:43 (run 3 of bug `ab203e25e52bf8c0`, before any fix) also gave 29 edges and 0.5 s for calls 3 to 7, so the totals alone do not show the fix; the per-hop positions and the hop with no item do.
+
+What the run still shows: the seed `lsp_root_for` (1204:7, its name) still has no call hierarchy item in the fresh worktree, and its `references` call took 18.6 s on the cold call. In call 1 the three hops named `call` (`symbols.rs:205:13`, `call_graph/mod.rs:736:13`, `edit_code.rs:245:13`, each at the name) waited 34.6 s and ended at the budget with the warning; in call 2 they took 17.3 s and returned 123, 110 and 31 edges. That is a cold server working, not a position problem, and the warning says so.
+
+Open: why the seed has no item here; whether a hop with no item should wait on `null` `references` at all; the silent shortfall (a hop that waited and found nothing adds no warning).
 
 ## References
 
