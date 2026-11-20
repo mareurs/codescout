@@ -1,5 +1,5 @@
 ---
-id: '5e2a0ee73b27a6c6'
+id: 273ad508f18451e8
 kind: bug
 status: open
 title: '`memory(action="delete")` answers ok for a topic only the project''s secondary layout holds, leaves the file and the listing, and may delete the topic''s searchable copy'

@@ -1,5 +1,5 @@
 ---
-id: f8443262b9f8865f
+id: 391cc4ffa4abbb8b
 kind: bug
 status: open
 title: 'Two section parsers disagree on fences: the memory section verbs and the `sections=` filter read different section extents from one document'

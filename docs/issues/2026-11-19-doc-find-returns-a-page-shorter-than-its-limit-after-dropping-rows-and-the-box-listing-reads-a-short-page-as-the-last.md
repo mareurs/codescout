@@ -1,5 +1,5 @@
 ---
-id: fdff0b28fd6c0ed2
+id: ac7eb900c8ec1aa7
 kind: bug
 status: open
 title: '`doc(find)` returns a page shorter than its limit after dropping rows, and the box listing reads a short page as the last one'

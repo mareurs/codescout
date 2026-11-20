@@ -1,5 +1,5 @@
 ---
-id: c675df3775a1e7be
+id: 23e85f530d52b5b7
 kind: bug
 status: open
 title: A same-level heading inside the text of `add`, `edit` or `now` splits the section, and `new_section` reports the shortened one

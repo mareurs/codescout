@@ -1,5 +1,5 @@
 ---
-id: '9415e841d5db6401'
+id: db170bd970c4230f
 kind: bug
 status: open
 title: '`doc(find)` with `semantic` tells the caller that a short page is "every matching artifact that exists" when the KNN candidate cap was reached'

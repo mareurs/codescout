@@ -1,5 +1,5 @@
 ---
-id: '721ee800e9d7ac4c'
+id: 2a89a22e48ead449
 kind: bug
 status: open
 title: The anchor root of a memory write by `project_id` is the focused project's root, not the root of the project the topic belongs to

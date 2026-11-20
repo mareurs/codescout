@@ -1,5 +1,5 @@
 ---
-id: '00acb0e38cbdc156'
+id: 652dfc65fabfbd53
 kind: bug
 status: open
 title: An `add` spelled `## X` on a topic whose sections are `###` moves the topic's section level, and the box verbs `now` and `close` cannot spell the level their refusal asks for

@@ -1,5 +1,5 @@
 ---
-id: '53524d499bad1938'
+id: cf9f42f3c88bc805
 kind: bug
 status: open
 title: The memory write-lock timeout is recognised by comparing the error's message text, so a later `.context()` silently turns the retry refusal into a plain error

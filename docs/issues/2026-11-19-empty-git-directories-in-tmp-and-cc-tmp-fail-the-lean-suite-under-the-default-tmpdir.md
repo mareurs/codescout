@@ -1,5 +1,5 @@
 ---
-id: f3bfc8186b06e859
+id: 2d77caf05c4e64c8
 kind: bug
 status: open
 title: Empty `.git` directories in `/tmp` and `~/.cache/cc-tmp` fail the lean suite under the default `TMPDIR`
