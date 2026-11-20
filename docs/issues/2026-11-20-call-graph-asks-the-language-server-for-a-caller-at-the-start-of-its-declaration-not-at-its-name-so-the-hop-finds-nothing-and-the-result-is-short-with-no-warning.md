@@ -10,14 +10,14 @@ tags:
 - worktree
 opened: 2026-11-20
 severity: medium
-unverified: 'The cause of the position is read from the code and the log; no fix exists and no test has failed on it. NOT shown: that asking at the name position gives these 3 hops their edges in the same fresh worktree (the only comparison was list_overview as a seed on the main checkout); why the seed lsp_root_for has no call hierarchy item in the fresh worktree at its name position (line 1204, col 7); why do_rename (col 4) got an item but 0 callers there. One run on one machine.'
+unverified: 'The fix is covered by a mock-server test and has no live check on a rebuilt binary: that asking at the name gives the 3 hops their edges in the fresh worktree is NOT shown (the only live comparison was list_overview as a seed on the main checkout). Why the seed lsp_root_for has no call hierarchy item at its name in the fresh worktree (line 1204, col 7), and why do_rename (col 4) got an item but 0 callers there, are NOT shown. The silent shortfall (no warning when a hop waited and found nothing) is not addressed.'
 ---
 
 # BUG: call_graph asks the language server for a caller at the start of its declaration, not at its name, so the hop finds nothing and the result is short with no warning
 
 ## Summary
 
-When `call_graph` walks past depth 1, it locates a caller with `CachedResolver::lookup_pos`. That function takes the position from `workspace/symbol`, which is the start of the whole declaration (`pub(super) async fn …`, col 0), not the name. rust-analyzer gave no call hierarchy item at that position for 3 of 8 callers. Those hops fell back to `references`, which answered `null` every time, so each waited 5 s on every call (40 s on a cold server) and returned 0 edges. The result had no warning, and it held 9 depth-1 edges where the main checkout gave 53 edges to depth 3.
+When `call_graph` walks past depth 1, it places each caller with `identity::next`, which returns the tree-sitter declaration start (`pub(super) async fn …`, col 0). `next_node` used that as the position it asks the language server about. rust-analyzer gave no call hierarchy item at that position for 3 of 8 callers. Those hops fell back to `references`, which answered `null` every time, so each waited 5 s on every call (40 s on a cold server) and returned 0 edges. The result had no warning, and it held 9 depth-1 edges where the main checkout gave 53 edges to depth 3.
 
 ## Class fit
 
@@ -42,10 +42,12 @@ Linux, rust-analyzer behind the codescout mux, `target/release/codescout` built 
 
 Read from the code, with the log as evidence:
 
-- `lookup_pos` (`src/tools/symbol/call_graph/mod.rs`) builds the position as `(found.file, found.start_line, found.start_col)` from `workspace_symbols`.
-- `LspClient::workspace_symbols` (`src/lsp/client.rs`, lines 1400 to 1444) sets `start_col` to `si.location.range.start.character`, the start of the declaration. The `documentSymbol` path sets it to `ds.selection_range.start.character`, the name. The seed uses the second; a caller reached through tree-sitter edges (`target: None`) uses the first.
-- The log shows the first position: `list_overview` line=201 col=0, and 0-indexed line 201 of `list_overview.rs` is `pub(super) async fn list_overview(`; `do_rename` line=826 col=4 is `    async fn do_rename(`. The seed `lsp_root_for` is at col 7, its name.
+- `identity::next` (`src/tools/symbol/call_graph/identity.rs`): for a caller whose edge has no `target` (tree-sitter edges, and LSP edges whose hierarchy item has an empty range) it reads the edge's file with tree-sitter and returns `position(found)`, the `start_line` and `start_col` of the declaration node.
+- `CachedResolver::next_node` made that the node's `definition`, the position `one_hop_at` asks the server about. The comment on `TraversalNode.definition` says it is "the provider's query position; do not replace it with an AST range start". The identity key is a separate value (`canonical`), and it is meant to be the declaration start.
+- The log shows the position: `list_overview` line=201 col=0, and 0-indexed line 201 of `list_overview.rs` is `pub(super) async fn list_overview(`; `do_rename` line=826 col=4 is `    async fn do_rename(`. The seed `lsp_root_for` is at col 7, its name, because the seed comes from `documentSymbol`.
 - At those positions `prepareCallHierarchy` answered `[]` for `list_overview`, `get_lsp_client` and `resolve_range_via_document_symbols`, so `resolve_via_ts` called `references`, which answered `null` (4 bytes) every 200 ms until the 5 s budget, or the 40 s `PROGRESS_CEILING` while a progress token was open.
+
+CORRECTION: an earlier version of this file named `CachedResolver::lookup_pos` and `LspClient::workspace_symbols` as the cause. That was read from the code and was wrong for this walk: `lookup_pos` serves the seed (the `positions` map) and a fallback in `one_hop_at`, and a first fix there left the new test red. Callers come through `identity::next`.
 
 ## Evidence
 
@@ -69,11 +71,15 @@ Controlled comparison on the main checkout: `call_graph(symbol="list_overview", 
 
 ## Fix
 
-Not made. Candidates, none tried: take the name position (the selection range) for a hop found through `workspace_symbols`, for example by one `documentSymbol` call on its file; or have the walk say in the warning which levels it did not resolve. Open question for the design: should a hop with no call hierarchy item wait on `null` references at all, since the waits shown here never produced data.
+Committed in `4315a8de5` (`experiments`), 2026-11-20. `identity::query_position(name, definition)` finds the whole-word name in the declaration's first four lines (the last segment of a path name such as `Type::method`) and returns its position, or `definition` unchanged when it is not found. `next_node` gives the `TraversalNode` that position as the query position, and keeps `canonical(...)`, the declaration start, as its identity key, so what counts as the same declaration does not change.
+
+Limits, not tried: a name that also appears earlier in the declaration (`pub(in crate::foo) fn foo`) is found at the earlier place, and the hop then behaves as before; columns are bytes, so a non-ASCII line before the name is not handled; the resolution cache keys on the query position, so rows cached for these hops under the old position are not hit once.
 
 ## Tests added
 
-None.
+- `tools::symbol::call_graph::tests::a_caller_placed_by_workspace_symbol_is_asked_about_at_its_name` (`mod.rs`): `seed` is called by `caller`, called by `upper`; the mock gives a call hierarchy item only at the name column. Red on the old code (the walk returns `caller → seed` and never finds `upper`), green with the fix, and red again with the fix unwired. The name says `workspace_symbol` from the first version of this test; the position comes from `identity::next`.
+- Five unit tests of `query_position` in `identity_tests.rs`: a keyword-led declaration, an indented method, an attribute line before the declaration, a longer identifier or a missing name leaves the position, a path name. Not seen red first (the function did not exist).
+- Gate of 2026-11-20 on this change: Python 1976 passed, clippy (both feature sets) and the lean and default lanes green (11952 passed in the default lane).
 
 ## Workarounds
 
@@ -81,9 +87,9 @@ Ask `call_graph` with a seed that is the symbol of interest, or use `references`
 
 ## Resume
 
-1. Write a failing test: a mock server that gives a call hierarchy item only at the name position, and a caller found through `workspace_symbols` at the declaration start; the hop must reach the name.
-2. Find out why the seed `lsp_root_for` has no item at its name in the fresh worktree.
-3. Decide whether a hop that waited and found nothing should add a warning.
+1. Rebuild (`./scripts/rb.sh`), restart, and repeat the probe of bug `ab203e25e52bf8c0` on a fresh worktree with the per-hop debug lines: the 3 hops `list_overview`, `get_lsp_client` and `resolve_range_via_document_symbols` should resolve in milliseconds and the result should hold more than 9 edges.
+2. Find out why the seed `lsp_root_for` has no call hierarchy item at its name in the fresh worktree.
+3. Decide whether a hop that waited and found nothing should add a warning, and whether a hop with no call hierarchy item should wait on `null` `references` at all.
 
 ## References
 
