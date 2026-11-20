@@ -505,19 +505,12 @@ pub fn find_consumed_subsections<'q, Q: Into<crate::tools::file_summary::Heading
     let heading_idx = range.heading_line - 1;
     let end_idx = compute_section_end(&lines, heading_idx + 1, range.level);
 
-    let mut fence = crate::util::markdown_fence::FenceState::new();
-    let mut out = Vec::new();
-    for &line in &lines[heading_idx + 1..end_idx] {
-        if fence.feed(line) {
-            continue;
-        }
-        if fence.in_fence() {
-            continue;
-        }
-        if heading_level(line).is_some() {
-            out.push(line.trim_end().to_string());
-        }
-    }
+    // Fenced lines by the whole document's fence rule, as `compute_section_end` reads them.
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
+    let out = (heading_idx + 1..end_idx)
+        .filter(|&i| !code[i] && heading_level(lines[i]).is_some())
+        .map(|i| lines[i].trim_end().to_string())
+        .collect();
     Ok(out)
 }
 

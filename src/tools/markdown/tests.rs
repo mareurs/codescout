@@ -1009,6 +1009,19 @@ fn find_consumed_subsections_stops_at_sibling_heading() {
         "only the ### under ## Setup is consumed; ## Usage is a sibling"
     );
 }
+/// When the document's fences do not balance, every fence line is text (the rule of
+/// `parse_all_headings`), so a `###` after a stray fence in the section is a subsection that a
+/// `replace` would wipe, and it is listed.
+#[test]
+fn find_consumed_subsections_reads_fences_by_the_whole_documents_balance() {
+    let content = "## A\n\n```\nstray\n\n### Sub\n\ns\n\n## B\n\nb\n";
+    let result = find_consumed_subsections(content, "## A").unwrap();
+    assert_eq!(result, vec!["### Sub"]);
+    // Balanced, the fenced `###` is code and is not listed.
+    let content = "## A\n\n```\n### code\n```\n\n### Sub\n\ns\n\n## B\n";
+    let result = find_consumed_subsections(content, "## A").unwrap();
+    assert_eq!(result, vec!["### Sub"]);
+}
 
 #[test]
 fn replace_body_only() {
