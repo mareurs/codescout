@@ -3,11 +3,11 @@
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
 
 [[anchors]]
 path = "src/tools/core/types.rs"
-hash = "90807ab791918d74c86b922098be8c1fc796537435d79868abca030d56d88eef"
+hash = "d1bdc8ff6090bcef58694da528f529d93de789adbc56a04652f7fc1059762f43"
 
 [[anchors]]
 path = "src/tools/output.rs"
@@ -15,7 +15,7 @@ hash = "580156d6e5fd836bc495a9b01d60ee51ad02381cbe28bd298650d520f9ebfed3"
 
 [[anchors]]
 path = "src/tools/mod.rs"
-hash = "fe6fd5c2e1f9b83453c99129077a9dfb68898478ba8999670bcd97e08df595e8"
+hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = "src/lsp/ops.rs"
@@ -27,7 +27,7 @@ hash = "4a32fa7e1461ced82d13055a49065fc39976bdc39645e1f35fa2bd5cd9a3daa3"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "c07ee404f54a66f0e254df079f1133c27262eacf8fba68dafb44acfd555eb89b"
+hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -35,7 +35,7 @@ hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
 
 [[anchors]]
 path = "src/agent/mod.rs"
-hash = "4db779416e6c1cf4f13735b3836abef034f39a0064f624cae9b5a74d2ce558b6"
+hash = "304b9a30ae874e3662c684335f091e9a3c72d68a8f48bc7d9bd29a42e8f7559d"
 
 [[anchors]]
 path = "src/tools/output_buffer.rs"
@@ -43,5 +43,4 @@ hash = "435ec063faaf8130f12f63057bcc6a70617b60b104a27a8ba70bc6c5a8a1bf0e"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "84cd4ea4b0db33a6d72c68a2611fb207b030a727b097f8e25c1e7b07ef425dc6"
-
+hash = "ce25a57d863908219930d64dd83b2275f4199c883882589fe907b3ced0f139dd"

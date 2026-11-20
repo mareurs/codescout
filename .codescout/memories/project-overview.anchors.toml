@@ -7,15 +7,15 @@ hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
 
 [[anchors]]
 path = "src/server.rs"
-hash = "cce80cadc38211a6736729eb6d9d488364ec27e382fda4b726f65ee25068007a"
+hash = "28ad072a38c27df2fccf136dadbc7bd5015ccfb9141e3483ce97b4c22e5d1b17"
 
 [[anchors]]
 path = "src/librarian/tools/mod.rs"
-hash = "6872c9a357041f5d88ccab8a74cd9e83c39c4f705b46036516587e399b88b477"
+hash = "62a14aaf49799f770d17f6c6c01ab2585449ade4a05433c63c878eabaa730c6d"
 
 [[anchors]]
 path = "src/tools/guide.rs"
-hash = "8e63b6a42ccc78ac46a5ecf60248ffe497affe7a9a374c38a33a84bcf3c88170"
+hash = "5b233fd821d2310a0e360abf75ecad5a93a077f15097a650b1f2a06d706618da"
 
 [[anchors]]
 path = "src/lib.rs"
@@ -23,4 +23,4 @@ hash = "ed54b3f52ba4f817e1946d0ebdde211127aaa8c5780b86f2f704c280727c118f"
 
 [[anchors]]
 path = "src/main.rs"
-hash = "0393bdd42de9410f35a9428acaacd1ccb9da3832db58f2adc956015ce5f7ce50"
+hash = "e0e33e19769324acc5cc9b1aaa57f3f6687dbd318f46fa9fb3a2f6a43115a95d"

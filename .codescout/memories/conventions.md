@@ -40,11 +40,10 @@ nothing the wide one does not already cover.
 lane leaves a binary built without the default features there; the librarian is in every build, so
 it still answers `doc`. Ending on the default lane rebuilds it, so following the gate cannot
 leave the trap armed for the next
-session. Do not restate a fresh red/pass count here — CLAUDE.md deliberately declines to
-re-derive one (re-deriving it means overwriting the shared `target/debug/codescout` binary
-and arming the trap for other sessions). `tests/cli_doc.rs` carries **16** `#[test]` functions
-(counted 2026-10-19); CLAUDE.md no longer states a figure, and the last verified all-passing run
-was 15 tests (2026-09-05).
+session. Do not restate a fresh red/pass count here (re-deriving it means overwriting the
+shared `target/debug/codescout` binary and arming the trap for other sessions).
+`tests/cli_doc.rs` carries **17** `#[test]` functions (counted 2026-11-20); CLAUDE.md states no
+figure, and the last verified all-passing run was 15 tests (2026-09-05).
 
 **Both test lanes carry `--workspace`, and the lean one is `test` not `check`.** Bare
 `cargo test` builds only the root package's targets, so every workspace-member test is
@@ -119,7 +118,7 @@ Sibling of Agent-Agnostic Design, and the same question one layer down: users ru
 
 Any tool rename, addition, or behavior change requires updating all the prompt surfaces: the `server_instructions` and `onboarding_prompt` slices of `src/prompts/source.md`, `build_system_prompt_draft()`, and `.codescout/system-prompt.md` (`src/prompts/README.md` § Surfaces).
 The build-time test `prompt_surfaces_reference_only_real_tools` catches stale tool names; `claude_md_contains_no_deprecated_tool_names` guards `CLAUDE.md`.
-Bump `ONBOARDING_VERSION` only for `onboarding_prompt` surface changes — never for `server_instructions`.
+Bump `ONBOARDING_VERSION` (`src/tools/onboarding.rs`) for `onboarding_prompt` slice or `build_system_prompt_draft()` (`builders.rs`) changes — never for `server_instructions`.
 The static slice cap is **1900 characters** (`STATIC_SLICE_CHAR_BUDGET`), below the measured 2048-**char** client cliff (`CLIENT_INSTRUCTIONS_CHAR_LIMIT`, `src/prompts/mod.rs:30`). Count characters, not bytes — the old rule said "2200 bytes", which was both the wrong unit and above the cliff it existed to protect, and stayed green for months. Never raise it; move content to a `get_guide(topic)` **and wire the topic's trigger**. Full operational detail (bump matrix, verify-slice hazard) + the writing style guide live in `src/prompts/README.md`.
 
 

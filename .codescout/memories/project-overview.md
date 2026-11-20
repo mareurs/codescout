@@ -53,8 +53,8 @@ folded into `read_file` / `edit_file`, and `artifact` / `artifact_event` / `arti
 - **Reading:** `read_file` — heading-addressed on markdown, `force=true` for a raw line range
 - **Semantic search:** `semantic_search`, `index` (`src/tools/semantic/`)
 - **Code editing:** `edit_code` (LSP-aware), `edit_file` (text + markdown heading grammar), `create_file`
-- **Memory:** `memory` (read/write/list/delete/remember/recall/forget/refresh_anchors)
-- **Librarian:** `doc` (find/get/create/update/move/append_entry/augment/gather/…), `librarian`
+- **Memory:** `memory` (read/write/list/delete/remember/recall/forget/refresh_anchors; add/edit/drop on topic sections, now/close on box entries)
+- **Librarian:** `doc` (find/get/create/update/move/append_entry/augment/gather/…), `librarian`. `tools/list` advertises 9 of `doc`'s 18 actions; all 18 are callable by name (`src/librarian/advertised.rs`)
 - **Workspace:** `workspace` (`src/tools/config/`), `onboarding`, `tree`, `grep`, `run_command`, `library`
 - **Guidance + guards:** `get_guide` (`src/tools/guide.rs`), `approve_write`
 

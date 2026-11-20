@@ -7,7 +7,7 @@ hash = "dc39ad1fcd2bd0db7cbe5447d2aee940192f3982cdcee4d20cf8ba355f83378f"
 
 [[anchors]]
 path = "docs/PROBES.md"
-hash = "05bfbba708c243d2fb8f9f49cfc2345ab12f65596380f562a51f036fef8d7360"
+hash = "03e972227edbfc54f14f5796438034691852c62e17b3988acf3b3ba72a3ad53b"
 
 [[anchors]]
 path = "docs/issues/archive/2026-04-24-find-symbol-kotlin-multi-session.md"
@@ -39,7 +39,7 @@ hash = "ff4a1127bc944d8b02c016e5e0ecd8a31f451ab31410da3ea038ac376cada085"
 
 [[anchors]]
 path = "src/librarian/tools/create.rs"
-hash = "bf5a6be2254f0fcc799350a480bd7921f1a3c962523f48e3690e84b3d3bacd9d"
+hash = "8d49c5d0a76f418f859949a117d1cb4479c88bb74cb31b68baa8352748e7d766"
 
 [[anchors]]
 path = "src/config/global.rs"
@@ -51,11 +51,11 @@ hash = "d199ca03b5ec09be56a37f24f6dcbdf5efed72102697d36aaf93e56139f8586b"
 
 [[anchors]]
 path = "src/tools/memory/tests.rs"
-hash = "c769c3a1d0e0c4a3afe1f35feedeb2b4aca7fd376c993f39f4616f6ab2381755"
+hash = "7371202250ccc116e94ee893c07cdf5f76f79db94d3e537c20d728e82b86c411"
 
 [[anchors]]
 path = "CLAUDE.md"
-hash = "c07ee404f54a66f0e254df079f1133c27262eacf8fba68dafb44acfd555eb89b"
+hash = "ef867cacb720539fb6491e5cd4fe9475b06c8e151756b94639ff1ba8c187eee0"
 
 [[anchors]]
 path = "docs/issues/archive/2026-08-26-zombie-servers-on-deleted-binaries-stamp-stale-config-into-shared-state.md"
@@ -79,19 +79,19 @@ hash = "6b8a38ea5b480ac8ff58d340311b05761feccb8a4930ff61c2424a23f22be17f"
 
 [[anchors]]
 path = "src/lsp/client.rs"
-hash = "43e15f281564730dc132ee3602c29cc4002d02e1cb05a5ab67c88691980c1352"
+hash = "11ab2b4754bab3f66e0cb57572b0f5ea5991fb1bd9ec6acb50a8b40d12077710"
 
 [[anchors]]
 path = "src/util/path_security.rs"
-hash = "84cd4ea4b0db33a6d72c68a2611fb207b030a727b097f8e25c1e7b07ef425dc6"
+hash = "ce25a57d863908219930d64dd83b2275f4199c883882589fe907b3ced0f139dd"
 
 [[anchors]]
 path = "src/memory/anchors.rs"
-hash = "183583fc6adb2c0225f56f3dfc16872492cdd42bda85c35f14804b92db5b2441"
+hash = "6a1c0eb7859505b84df49c599d4baa4cbbba70aea01658fc4dc19631bce52768"
 
 [[anchors]]
 path = "src/tools/mod.rs"
-hash = "fe6fd5c2e1f9b83453c99129077a9dfb68898478ba8999670bcd97e08df595e8"
+hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = "Cargo.toml"
@@ -99,4 +99,4 @@ hash = "e7dd79a8adc030e72a71f97c34b21d2aa7b63ce611ee8391fb8656952a523e87"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
-hash = "ceaa89db2a9da92721140ee80bf09754b653d013055c5f38122eef4105138bc8"
+hash = "4bed765d5f3547aac24b454953815c00ecfcc9ca81ad3b0aafb4357660fd0413"
