@@ -10,8 +10,10 @@
 //! It does NOT run `guard_worktree_write` (`LibrarianAdapter::call`): that guard reads the
 //! server's agent state, which a CLI process does not have.
 //!
-//! **Output contract.** One JSON value on stdout. Success prints the tool's result unchanged and
-//! exits 0. Failure exits 1 and prints `{"ok":false,"error":…}`; a recoverable error is rendered
+//! **Output contract.** One JSON value on stdout. Success prints the tool's result and exits 0; in a
+//! Claude Code session (`CLAUDE_CODE_SESSION_ID` set) the first call of each shape also carries one
+//! `_guide` key with the guide section an MCP call would receive (see [`attach_door_guide`]).
+//! Failure exits 1 and prints `{"ok":false,"error":…}`; a recoverable error is rendered
 //! by the MCP server's own renderer (`RecoverableError::to_body`), so it carries its guidance
 //! (under `hint`, `warning` or `must_follow`) and every extra key, as an MCP caller sees them.
 //! When stdout cannot take the answer (a full disk), the door says so on stderr and exits 1; a
@@ -24,10 +26,15 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
+use crate::engines::coordinator::{Emitted, PostCtx};
+use crate::engines::emitters::emit_guide_sections;
 use crate::librarian::adapter::{
-    bridge_recoverable_error, librarian_call_is_write, librarian_param_aliases,
+    bridge_recoverable_error, librarian_call_is_write, librarian_content_topic,
+    librarian_param_aliases,
 };
 use crate::librarian::tools::{all_tools, ToolContext};
+use crate::tools::action_selector_key;
+use crate::tools::guide_ledger::GuideLedger;
 use crate::tools::param_alias::normalize_params;
 
 /// The tools the door runs. Another tool joins by one more name, after someone has checked that it
@@ -137,20 +144,33 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
     let result = run_tool(ctx, tool, &*inner, input.clone()).await;
     let latency_ms = i64::try_from(timer.elapsed().as_millis()).unwrap_or(i64::MAX);
 
+    let cc_session_id = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
     if let Some(project) = ctx.current_project.as_ref() {
-        let cc_session_id = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
         if let Err(e) = crate::usage::door::record_call(
             project,
             tool,
             &input,
             &started_at,
             latency_ms,
-            cc_session_id.as_deref().filter(|s| !s.is_empty()),
+            cc_session_id.as_deref(),
             &result,
         ) {
             tracing::warn!("the usage record of this call was not written: {e:#}");
         }
     }
+    // After the record, so the guide never changes what the usage row holds.
+    let result = result.map(|mut answer| {
+        attach_door_guide(
+            &mut answer,
+            tool,
+            &input,
+            cc_session_id.as_deref(),
+            guide_hints_dir(),
+        );
+        answer
+    });
     outcome_of_result(result)
 }
 
@@ -169,6 +189,67 @@ async fn run_tool(
         None
     };
     inner.call(ctx, input).await
+}
+
+/// Where the guide ledgers live: the directory the MCP server keeps its own in.
+fn guide_hints_dir() -> Option<PathBuf> {
+    crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("guide_hints"))
+}
+
+/// Adds the guide section an MCP call of the same shape would receive, as a `_guide` string on the
+/// answer, the first time a Claude Code session makes such a call.
+///
+/// An MCP call gets its guide from the server (`_guide_hint` and a trailing block). The door has no
+/// server, so without this a session that reaches `doc` only through `codescout call` would never
+/// see a rule (direction entry `ca4252690040e892`, point 2).
+///
+/// What it does, and what it leaves alone:
+/// - It reuses the MCP path: [`emit_guide_sections`] with the same selector (`doc.<action>`) and the
+///   same content topic ([`librarian_content_topic`]), so the sections and their byte budgets are the
+///   server's.
+/// - "First time" is a per-session ledger of its own, `door-<session id>` under the server's
+///   `guide_hints` directory. It is not the server's file: the ledger assumes one writer per file
+///   (`GuideLedger::persist`), and the server rewrites its whole file. A guide that the MCP side
+///   already served is sent once more through the door; the other direction never suppresses one.
+/// - With no session id there is no ledger, so nothing is added. A shell script, a CI job and a
+///   `codescout py` script keep today's answer byte for byte, and no call stamps a guide that nobody
+///   read.
+/// - Only an object answer gets the key. An error answer already carries its own `hint`.
+pub(crate) fn attach_door_guide(
+    answer: &mut Value,
+    tool: &str,
+    input: &Value,
+    session: Option<&str>,
+    dir: Option<PathBuf>,
+) {
+    let Some(session) = session.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    if !answer.is_object() {
+        return;
+    }
+    let selector = action_selector_key(tool, input);
+    let mut ledger = GuideLedger::load(&format!("door-{session}"), dir);
+    let text = {
+        let ctx = PostCtx {
+            selector: selector.as_deref(),
+            value: answer,
+            content_topic: Some(librarian_content_topic(answer)),
+            overflowing: false,
+        };
+        match emit_guide_sections(&ctx, &mut ledger) {
+            Emitted::Claimed(emission) => emission
+                .blocks
+                .iter()
+                .filter_map(|block| block.as_text().map(|t| t.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Emitted::Declined => String::new(),
+        }
+    };
+    if !text.is_empty() {
+        answer["_guide"] = Value::String(text);
+    }
 }
 
 /// The door's answer for a finished call: the tool's value on stdout for `Ok`, the failure body
@@ -262,4 +343,105 @@ pub async fn run(args: CallArgs) -> Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    fn find() -> Value {
+        json!({"action": "find"})
+    }
+
+    fn append() -> Value {
+        json!({"action": "append_entry", "id": "0123456789abcdef", "id_prefix": "T"})
+    }
+
+    /// A `find` answer that names no tracker path, so it routes to the `librarian` topic.
+    fn answer() -> Value {
+        json!({"count": 0, "items": []})
+    }
+
+    fn guide(a: &Value) -> Option<&str> {
+        a.get("_guide").and_then(Value::as_str)
+    }
+
+    fn hints() -> (tempfile::TempDir, Option<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let hints = dir.path().join("guide_hints");
+        (dir, Some(hints))
+    }
+
+    #[test]
+    fn the_first_call_of_a_shape_carries_the_guide_and_the_second_does_not() {
+        let (_dir, hints) = hints();
+        let mut first = answer();
+        attach_door_guide(&mut first, "doc", &find(), Some("sess-1"), hints.clone());
+        let text = guide(&first).expect("the first call of the shape carries a guide");
+        assert!(!text.trim().is_empty(), "{first}");
+        assert_eq!(first["count"], json!(0), "the result is still there");
+
+        let mut again = answer();
+        attach_door_guide(&mut again, "doc", &find(), Some("sess-1"), hints);
+        assert_eq!(again, answer(), "the same shape twice adds nothing");
+    }
+
+    #[test]
+    fn a_different_shape_in_the_same_session_gets_its_own_section() {
+        let (_dir, hints) = hints();
+        let mut a = answer();
+        attach_door_guide(&mut a, "doc", &find(), Some("sess-1"), hints.clone());
+        let mut b = json!({"id": "0123456789abcdef"});
+        attach_door_guide(&mut b, "doc", &append(), Some("sess-1"), hints);
+        let (a, b) = (guide(&a).expect("find"), guide(&b).expect("append_entry"));
+        assert_ne!(a, b, "each shape ships the section written for it");
+    }
+
+    #[test]
+    fn a_call_without_a_session_id_is_not_changed_and_writes_no_ledger() {
+        for session in [None, Some("")] {
+            let (dir, hints) = hints();
+            let mut a = answer();
+            attach_door_guide(&mut a, "doc", &find(), session, hints);
+            assert_eq!(a, answer(), "session {session:?}");
+            assert!(
+                !dir.path().join("guide_hints").exists(),
+                "no session, no ledger file, session {session:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_session_is_served_the_guide_again() {
+        let (_dir, hints) = hints();
+        let mut one = answer();
+        attach_door_guide(&mut one, "doc", &find(), Some("sess-1"), hints.clone());
+        let mut two = answer();
+        attach_door_guide(&mut two, "doc", &find(), Some("sess-2"), hints);
+        assert!(guide(&one).is_some() && guide(&two).is_some());
+        assert_eq!(guide(&one), guide(&two));
+    }
+
+    #[test]
+    fn the_door_keeps_its_own_ledger_file_beside_the_servers() {
+        let (dir, hints) = hints();
+        let mut a = answer();
+        attach_door_guide(&mut a, "doc", &find(), Some("sess-1"), hints);
+        let names: Vec<String> = std::fs::read_dir(dir.path().join("guide_hints"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            ["door-sess-1.json"],
+            "the server's own is sess-1.json"
+        );
+    }
+
+    #[test]
+    fn an_answer_that_is_not_an_object_is_left_alone() {
+        let (_dir, hints) = hints();
+        let mut a = json!(["x"]);
+        attach_door_guide(&mut a, "doc", &find(), Some("sess-1"), hints);
+        assert_eq!(a, json!(["x"]));
+    }
 }

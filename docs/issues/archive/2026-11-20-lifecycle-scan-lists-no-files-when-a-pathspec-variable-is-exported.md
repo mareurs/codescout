@@ -1,5 +1,5 @@
 ---
-id: '4bcafbfad7931cf5'
+id: e6a96ef62e634334
 kind: bug
 status: fixed
 title: lifecycle::scan lists too few files when GIT_LITERAL_PATHSPECS, GIT_NOGLOB_PATHSPECS or GIT_GLOB_PATHSPECS is exported, so the create key check passes a duplicate

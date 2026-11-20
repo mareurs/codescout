@@ -190,10 +190,19 @@
             const errorPct = totalCalls > 0 ? (totalErrors / totalCalls * 100).toFixed(1) : '0';
             const overflowPct = totalCalls > 0 ? (totalOverflows / totalCalls * 100).toFixed(1) : '0';
 
+            // `total_calls` and the rates count MCP calls only; the `codescout call` door has
+            // its own count and rows (`door_calls`, `door`), shown on a line of their own.
+            const doorCalls = usage.door_calls || 0;
+            const doorLine = doorCalls > 0
+                ? '<br><span class="muted">+ ' + doorCalls + ' <code>codescout call</code> door calls, not in the total: ' +
+                    (usage.door || []).map(t => esc(t.tool) + ' ' + t.calls).join(', ') + '</span>'
+                : '';
+
             document.getElementById('usage-summary').innerHTML =
                 '<strong>' + totalCalls + '</strong> total calls &nbsp;|&nbsp; ' +
                 '<strong>' + errorPct + '%</strong> error rate &nbsp;|&nbsp; ' +
                 '<strong>' + overflowPct + '%</strong> overflow rate' +
+                doorLine +
                 (usage.scope ? '<br><span class="muted">' + esc(usage.scope) + '</span>' : '');
 
             // Chart — built once on first load, never updated by polling

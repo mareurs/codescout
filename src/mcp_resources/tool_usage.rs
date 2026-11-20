@@ -6,7 +6,8 @@
 //! tools for the next prompt-surface review.
 //!
 //! Returns JSON with fields: `window`, `scope` (what the recorder can and cannot
-//! see: codescout MCP calls only), `total_calls`, `tools[]`,
+//! see: codescout MCP calls only), `total_calls` (MCP calls only), `tools[]`,
+//! `door_calls` and `door[]` (the `codescout call` door's rows, counted apart),
 //! `prune_candidates[]` (tools recorded with fewer than LOW_CALL_THRESHOLD calls, by stored name),
 //! `unused_tools[]` (registered tools with zero calls in the window).
 
@@ -43,8 +44,12 @@ pub trait UsageSource: Send + Sync {
 /// Usage snapshot as reported by a [`UsageSource`].
 #[derive(Debug, Default, Clone)]
 pub struct UsageSnapshot {
+    /// MCP calls only: a `codescout call` row (`call:<tool>`) is in `door`, not here.
     pub total_calls: i64,
     pub by_tool: Vec<ToolCallStats>,
+    /// `codescout call` door calls, counted apart from `total_calls`.
+    pub door_calls: i64,
+    pub door: Vec<ToolCallStats>,
 }
 
 /// Per-tool call statistics — maps to the shape of [`crate::usage::db::ToolStats`].
@@ -71,6 +76,18 @@ struct ReportEntry<'a> {
     p50_ms: i64,
     p99_ms: i64,
 }
+fn report_entry(t: &ToolCallStats) -> ReportEntry<'_> {
+    ReportEntry {
+        name: &t.tool,
+        calls: t.calls,
+        errors: t.errors,
+        overflows: t.overflows,
+        error_rate_pct: t.error_rate_pct,
+        overflow_rate_pct: t.overflow_rate_pct,
+        p50_ms: t.p50_ms,
+        p99_ms: t.p99_ms,
+    }
+}
 
 #[derive(Debug, Serialize)]
 struct Report<'a> {
@@ -80,8 +97,14 @@ struct Report<'a> {
     /// recorded", not "not used". See [`crate::usage::RECORDER_SCOPE`].
     scope: &'static str,
     low_call_threshold: i64,
+    /// MCP calls only: the figure `scope` describes. `codescout call` door calls are in
+    /// `door_calls` and `door[]`, never here.
     total_calls: i64,
     tools: Vec<ReportEntry<'a>>,
+    /// `codescout call` calls recorded in the window, counted apart from `total_calls`.
+    door_calls: i64,
+    /// The door's rows (`call:<tool>`), one entry per row name, with the fields of `tools[]`.
+    door: Vec<ReportEntry<'a>>,
     /// Tools recorded in the window with fewer than `low_call_threshold` calls (and more than
     /// none), by the name stored in the row: the registered set is not checked, so a retired tool
     /// name still appears. Door rows (`call:<tool>`) are left out.
@@ -141,20 +164,8 @@ impl<S: UsageSource + 'static> ResourceProvider for ToolUsageProvider<S> {
             .collect();
         unused.sort();
 
-        let tools: Vec<ReportEntry<'_>> = snap
-            .by_tool
-            .iter()
-            .map(|t| ReportEntry {
-                name: &t.tool,
-                calls: t.calls,
-                errors: t.errors,
-                overflows: t.overflows,
-                error_rate_pct: t.error_rate_pct,
-                overflow_rate_pct: t.overflow_rate_pct,
-                p50_ms: t.p50_ms,
-                p99_ms: t.p99_ms,
-            })
-            .collect();
+        let tools: Vec<ReportEntry<'_>> = snap.by_tool.iter().map(report_entry).collect();
+        let door: Vec<ReportEntry<'_>> = snap.door.iter().map(report_entry).collect();
 
         let report = Report {
             window,
@@ -162,6 +173,8 @@ impl<S: UsageSource + 'static> ResourceProvider for ToolUsageProvider<S> {
             low_call_threshold: LOW_CALL_THRESHOLD,
             total_calls: snap.total_calls,
             tools,
+            door_calls: snap.door_calls,
+            door,
             prune_candidates,
             unused_tools: unused,
         };
@@ -202,22 +215,21 @@ impl UsageSource for AgentUsageSource {
             Ok(s) => s,
             Err(_) => return UsageSnapshot::default(),
         };
+        let to_call_stats = |t: crate::usage::db::ToolStats| ToolCallStats {
+            tool: t.tool,
+            calls: t.calls,
+            errors: t.errors,
+            overflows: t.overflows,
+            error_rate_pct: t.error_rate_pct,
+            overflow_rate_pct: t.overflow_rate_pct,
+            p50_ms: t.p50_ms,
+            p99_ms: t.p99_ms,
+        };
         UsageSnapshot {
             total_calls: stats.total_calls,
-            by_tool: stats
-                .by_tool
-                .into_iter()
-                .map(|t| ToolCallStats {
-                    tool: t.tool,
-                    calls: t.calls,
-                    errors: t.errors,
-                    overflows: t.overflows,
-                    error_rate_pct: t.error_rate_pct,
-                    overflow_rate_pct: t.overflow_rate_pct,
-                    p50_ms: t.p50_ms,
-                    p99_ms: t.p99_ms,
-                })
-                .collect(),
+            by_tool: stats.by_tool.into_iter().map(to_call_stats).collect(),
+            door_calls: stats.door_calls,
+            door: stats.door.into_iter().map(to_call_stats).collect(),
         }
     }
 
@@ -292,6 +304,11 @@ mod tests {
         };
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["total_calls"], 0);
+        assert_eq!(
+            parsed["door_calls"], 0,
+            "the door's count is always reported"
+        );
+        assert_eq!(parsed["door"], serde_json::json!([]));
         assert_eq!(parsed["window"], "30d");
         // Both registered tools are unused.
         assert_eq!(
@@ -311,6 +328,7 @@ mod tests {
                     make_stats("edit_code", 2), // below threshold, but > 0 → prune candidate
                     make_stats("symbol_at", 1), // below threshold → prune candidate
                 ],
+                ..Default::default()
             },
             registered: vec![
                 "symbols".into(),
@@ -355,6 +373,7 @@ mod tests {
             snap: UsageSnapshot {
                 total_calls: 5,
                 by_tool: vec![make_stats("some_tool", LOW_CALL_THRESHOLD)],
+                ..Default::default()
             },
             registered: vec!["some_tool".into()],
         });
@@ -372,6 +391,7 @@ mod tests {
             snap: UsageSnapshot {
                 total_calls: 10,
                 by_tool: vec![make_stats("symbols", 10)],
+                ..Default::default()
             },
             registered: vec!["symbols".into()],
         });
@@ -383,8 +403,71 @@ mod tests {
         // And no prune candidate either (10 >= threshold).
         assert_eq!(parsed["prune_candidates"], serde_json::json!([]));
     }
-    /// `codescout call` rows (`call:<tool>`) are in the snapshot, because the report counts every
-    /// row of `tool_calls`; but `call:doc` is not a tool a prompt-surface review can prune, and
+    /// The door's rows are reported apart, with their own count: `total_calls` is MCP calls only,
+    /// so the headline never counts a call the MCP server did not record.
+    #[tokio::test]
+    async fn door_rows_are_reported_apart_from_the_mcp_total() {
+        let provider = ToolUsageProvider::new(FakeSource {
+            snap: UsageSnapshot {
+                total_calls: 197,
+                by_tool: vec![make_stats("symbols", 197)],
+                door_calls: 3,
+                door: vec![make_stats("call:doc", 3)],
+            },
+            registered: vec!["symbols".into(), "doc".into()],
+        });
+        let ResourceBytes::Text(json) = provider.read(URI).await.unwrap() else {
+            panic!()
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["total_calls"], 197);
+        let names: Vec<&str> = parsed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["symbols"], "tools[] holds MCP tools only");
+        assert_eq!(parsed["door_calls"], 3);
+        assert_eq!(parsed["door"][0]["name"], "call:doc");
+        assert_eq!(parsed["door"][0]["calls"], 3);
+        // The door's `call:doc` row must not mask that `doc` was never called over MCP.
+        assert_eq!(parsed["unused_tools"], serde_json::json!(["doc"]));
+        assert_eq!(parsed["prune_candidates"], serde_json::json!([]));
+    }
+    /// The real source, not a fake: rows from a `usage.db` reach the report with the door apart.
+    /// A mutation that zeroes `door_calls` or empties `door` in the adapter is invisible to
+    /// every test that hands the provider a ready-made snapshot.
+    #[tokio::test]
+    async fn the_agent_source_carries_the_door_rows_into_the_snapshot() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        for tool in ["symbols", "symbols", "call:doc", "call:doc", "call:doc"] {
+            conn.execute(
+                "INSERT INTO tool_calls (tool_name, called_at, latency_ms, outcome, overflowed)
+                 VALUES (?1, datetime('now'), 10, 'success', 0)",
+                [tool],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+
+        let snap = AgentUsageSource::new(agent, vec![]).snapshot("30d").await;
+
+        assert_eq!(snap.total_calls, 2, "the total is MCP calls only");
+        assert_eq!(snap.by_tool.len(), 1);
+        assert_eq!(snap.by_tool[0].tool, "symbols");
+        assert_eq!(snap.door_calls, 3);
+        assert_eq!(snap.door.len(), 1);
+        assert_eq!(snap.door[0].tool, "call:doc");
+        assert_eq!(snap.door[0].calls, 3);
+    }
+
+    /// A source may still hand `call:<tool>` rows to `tools[]` (the real source puts them in
+    /// `door`): `call:doc` is not a tool a prompt-surface review can prune, and
     /// listing it beside the registered tools would send the reader to a name nothing registers.
     #[tokio::test]
     async fn a_door_row_is_listed_in_tools_but_is_not_a_prune_candidate() {
@@ -396,6 +479,7 @@ mod tests {
                     make_stats("call:doc", 2), // below threshold, but not a tool
                     make_stats("edit_code", 2),
                 ],
+                ..Default::default()
             },
             registered: vec!["symbols".into(), "edit_code".into(), "doc".into()],
         });
@@ -435,6 +519,7 @@ mod tests {
             UsageSnapshot {
                 total_calls: 10,
                 by_tool: vec![make_stats("symbols", 10)],
+                ..Default::default()
             },
         ] {
             let provider = ToolUsageProvider::new(FakeSource {

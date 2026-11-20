@@ -134,6 +134,15 @@ def fetch_tools(binary):
     return tools
 
 
+# Mirrors `DOOR_PREFIX` in src/usage/door.rs: a `codescout call` row is stored as `call:<tool>`.
+DOOR_PREFIX = "call:"
+
+
+def door_calls(calls):
+    """The `codescout call` door's calls: the rows `usage()`'s total leaves out."""
+    return sum(n for t, n in calls.items() if t.startswith(DOOR_PREFIX))
+
+
 def usage(db):
     """(calls_by_tool, params_seen_by_tool, actions_by_tool, first, last, total)."""
     if not os.path.exists(db):
@@ -156,7 +165,7 @@ def usage(db):
         seen.setdefault(tool, Counter()).update(d.keys())
         if "action" in d:
             actions.setdefault(tool, Counter())[d["action"]] += 1
-    return calls, seen, actions, first, last, sum(calls.values())
+    return calls, seen, actions, first, last, sum(calls.values()) - door_calls(calls)
 
 
 def main():
@@ -256,10 +265,13 @@ def main():
                   % (t, len(unused), len(v["props"]), sum(n for n, _ in unused),
                      ", ".join(p for _, p in unused[:8])))
 
-    if total_calls:
+    door = door_calls(calls)
+    if total_calls or door:
         print("\nscope: %d calls, %s .. %s. usage.db is retention-swept at 30 days, so every"
               % (total_calls, first, last))
         print("count is a FLOOR; MCP calls only, so native Bash/Read/Edit are invisible.")
+        if door:
+            print("  Not counted: %d `codescout call` door calls (rows `call:<tool>`)." % door)
     else:
         print("\nscope: no usage.db at %s — cost-per-call and never-passed are UNMEASURED,"
               % a.db)

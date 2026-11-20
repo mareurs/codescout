@@ -1616,8 +1616,15 @@ pub struct ToolStats {
 #[derive(Debug, serde::Serialize)]
 pub struct UsageStats {
     pub window: String,
+    /// Calls the MCP server recorded. A `codescout call` row (`call:<tool>`) is not counted here.
     pub total_calls: i64,
+    /// One entry per MCP tool. A `codescout call` row (`call:<tool>`) is not listed here.
     pub by_tool: Vec<ToolStats>,
+    /// Calls the `codescout call` door recorded, kept apart so the totals above stay a count of
+    /// one population.
+    pub door_calls: i64,
+    /// One entry per `call:<tool>` row name, with the same fields as `by_tool`.
+    pub door: Vec<ToolStats>,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -1859,36 +1866,49 @@ pub fn query_stats(conn: &Connection, window: &str) -> Result<UsageStats> {
         })?
         .collect::<rusqlite::Result<_>>()?;
 
-    let total_calls: i64 = rows.iter().map(|r| r.1).sum();
+    // Two populations share `tool_calls`: the MCP server's rows and the door's `call:<tool>`
+    // rows. They are counted apart, so a total or a rate never mixes them (the label beside the
+    // total says "MCP calls only").
+    let (door_rows, mcp_rows): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|(name, ..)| super::door::is_door_tool_name(name));
 
-    let mut by_tool = Vec::new();
-    for (tool_name, calls, errors, overflows) in rows {
-        let p50_ms = percentile(conn, &tool_name, modifier, 50)?;
-        let p99_ms = percentile(conn, &tool_name, modifier, 99)?;
-        by_tool.push(ToolStats {
-            error_rate_pct: if calls > 0 {
-                errors as f64 / calls as f64 * 100.0
-            } else {
-                0.0
-            },
-            overflow_rate_pct: if calls > 0 {
-                overflows as f64 / calls as f64 * 100.0
-            } else {
-                0.0
-            },
-            tool: tool_name,
-            calls,
-            errors,
-            overflows,
-            p50_ms,
-            p99_ms,
-        });
-    }
+    let total_calls: i64 = mcp_rows.iter().map(|r| r.1).sum();
+    let door_calls: i64 = door_rows.iter().map(|r| r.1).sum();
+
+    let tool_stats = |rows: Vec<(String, i64, i64, i64)>| -> Result<Vec<ToolStats>> {
+        let mut out = Vec::new();
+        for (tool_name, calls, errors, overflows) in rows {
+            let p50_ms = percentile(conn, &tool_name, modifier, 50)?;
+            let p99_ms = percentile(conn, &tool_name, modifier, 99)?;
+            out.push(ToolStats {
+                error_rate_pct: if calls > 0 {
+                    errors as f64 / calls as f64 * 100.0
+                } else {
+                    0.0
+                },
+                overflow_rate_pct: if calls > 0 {
+                    overflows as f64 / calls as f64 * 100.0
+                } else {
+                    0.0
+                },
+                tool: tool_name,
+                calls,
+                errors,
+                overflows,
+                p50_ms,
+                p99_ms,
+            });
+        }
+        Ok(out)
+    };
 
     Ok(UsageStats {
         window: window.to_string(),
         total_calls,
-        by_tool,
+        by_tool: tool_stats(mcp_rows)?,
+        door_calls,
+        door: tool_stats(door_rows)?,
     })
 }
 
@@ -3592,15 +3612,64 @@ mod tests {
         insert_call(&conn, "call:doc", 5, "success", false);
 
         let stats = query_stats(&conn, "30d").unwrap();
-        assert_eq!(stats.by_tool.len(), 2, "doc and call:doc are two tools");
-        let doc = stats.by_tool.iter().find(|t| t.tool == "doc").unwrap();
+        assert_eq!(stats.by_tool.len(), 1, "only the MCP tool is in by_tool");
+        let doc = &stats.by_tool[0];
+        assert_eq!(doc.tool, "doc");
         assert_eq!(doc.calls, 1);
         assert_eq!(
             doc.p50_ms, 100,
             "the door's 5 ms row must not move doc's p50"
         );
-        let door = stats.by_tool.iter().find(|t| t.tool == "call:doc").unwrap();
-        assert_eq!(door.p50_ms, 5);
+        assert_eq!(stats.door.len(), 1, "the door row is listed apart");
+        assert_eq!(stats.door[0].tool, "call:doc");
+        assert_eq!(stats.door[0].p50_ms, 5);
+    }
+
+    /// `total_calls` is the headline number a reader sets beside "MCP calls only". A door row
+    /// in it makes the label false for the figure beside it (bug
+    /// 2026-11-19-recorder-scope-says-mcp-calls-only-beside-totals-that-include-door-rows).
+    #[test]
+    fn query_stats_totals_count_mcp_calls_only() {
+        let (_dir, conn) = tmp();
+        insert_call(&conn, "symbols", 10, "success", false);
+        insert_call(&conn, "symbols", 20, "success", false);
+        insert_call(&conn, "call:doc", 5, "error", false);
+        insert_call(&conn, "call:doc", 7, "success", false);
+        insert_call(&conn, "call:librarian", 9, "success", true);
+
+        let stats = query_stats(&conn, "30d").unwrap();
+        assert_eq!(
+            stats.total_calls, 2,
+            "two MCP calls; door rows are not in the total"
+        );
+        assert_eq!(stats.by_tool.len(), 1);
+        assert_eq!(
+            stats.door_calls, 3,
+            "three door calls, counted on their own"
+        );
+        assert_eq!(stats.door.len(), 2);
+        let door_doc = stats.door.iter().find(|t| t.tool == "call:doc").unwrap();
+        assert_eq!(door_doc.calls, 2);
+        assert_eq!(door_doc.errors, 1);
+        assert!((door_doc.error_rate_pct - 50.0).abs() < f64::EPSILON);
+        let door_lib = stats
+            .door
+            .iter()
+            .find(|t| t.tool == "call:librarian")
+            .unwrap();
+        assert_eq!(door_lib.overflows, 1);
+    }
+
+    /// A database with door rows only has no MCP calls: the headline is 0, not the door's count.
+    #[test]
+    fn query_stats_with_door_rows_only_has_a_zero_mcp_total() {
+        let (_dir, conn) = tmp();
+        insert_call(&conn, "call:doc", 5, "success", false);
+
+        let stats = query_stats(&conn, "30d").unwrap();
+        assert_eq!(stats.total_calls, 0);
+        assert!(stats.by_tool.is_empty());
+        assert_eq!(stats.door_calls, 1);
     }
 
     #[test]

@@ -1,12 +1,12 @@
 ---
 kind: bug
-status: open
+status: fixed
 title: RECORDER_SCOPE says "codescout MCP calls only" beside totals that now include door rows
 tags:
 - cluster/doc-contradicted-by-code
+closed: 2026-11-20
 opened: 2026-11-19
 severity: medium
-unverified: The wording was never changed and no test pins a fixed wording yet; the fix direction (name call:<tool> rows, or filter the totals) is not decided.
 ---
 
 # BUG: RECORDER_SCOPE says "codescout MCP calls only" beside totals that now include door rows
@@ -62,16 +62,31 @@ N/A. The mechanism is a known consequence of adding a writer; the open question 
 
 ## Fix
 
-Two directions, to be chosen by a person:
+Fixed 2026-11-20 with direction 2: keep the `RECORDER_SCOPE` text and filter the totals. The text stays true beside the figure, so the roughly 13 pins did not change.
 
-1. Name the second writer in the text ("codescout MCP calls and `codescout call` door calls, recorded as `call:<tool>` rows; ..."), and update every pin above in one change: the constant, `EXPECTED_SCOPE`, both `starts_with` assertions (they pin the prefix, so the prefix must change too or the new text must keep it), the manual page, `SKILL.md` and the two probe scripts. Keep one wording across them, as the 2026-09-01 record required.
-2. Keep the text and filter the totals: make `total_calls`, the dashboard header total and the probe footer exclude `call:%` rows (`is_door_tool_name` in `src/usage/door.rs` already tells the two apart), and show door rows apart. This keeps the label true but hides door use from the headline.
+- `src/usage/db.rs`: `query_stats` partitions rows with `is_door_tool_name`. `UsageStats.total_calls` and `by_tool` count MCP rows only. The new `door_calls` and `door` carry the `call:<tool>` rows.
+- `src/mcp_resources/tool_usage.rs`: `doctor://tool-usage` reports `door_calls` and `door[]` apart from `total_calls` and `tools[]`.
+- `src/dashboard/routes.rs` and `src/dashboard/static/dashboard.js`: `/api/usage` carries both fields. The header shows door calls on a separate line, only when there are some.
+- `scripts/probe_tool_surface.py`: `usage()` leaves door rows out of the total and the footer names them.
+- `docs/manual/src/concepts/tool-usage-doctor.md`: the field table documents the new fields.
 
-Not fixed yet; no fix commit.
+Not verified in a browser: the `dashboard.js` header line has no JS test. The Rust test checks only the JSON that the script reads.
 
 ## Tests added
 
-None yet. A fix needs a test that fails while the label and the total disagree: a scratch `usage.db` with one `call:doc` row, and an assertion that either the scope text names door rows or the total excludes them.
+- `usage::db::tests::query_stats_totals_count_mcp_calls_only`, `query_stats_with_door_rows_only_has_a_zero_mcp_total`, and the updated `query_stats_keeps_door_rows_apart`.
+- `mcp_resources::tool_usage::tests::door_rows_are_reported_apart_from_the_mcp_total` and `the_agent_source_carries_the_door_rows_into_the_snapshot` (real `AgentUsageSource`, real `usage.db` rows).
+- `dashboard::routes::tests::usage_total_counts_mcp_calls_only_and_the_door_comes_apart`.
+- `tests/test_probe_tool_surface_usage.py` (4 tests, scratch sqlite database).
+
+Six mutations were run: inverted partition, total from door rows, doctor `door_calls: 0`, adapter `door_calls: 0`, adapter `door: Vec::new()`, and the Python total keeping door rows. All six were killed. The two adapter mutations survived until `the_agent_source_carries_the_door_rows_into_the_snapshot` was added.
+
+## Fix provenance
+
+- **SHA:** `3c9497864` (`experiments`)
+- **patch-id:** `5a7a8caf80a6`
+- **SHA:** `e26fa078e` (`experiments`)
+- **patch-id:** `6187444e5f60`
 
 ## Workarounds
 
