@@ -1,12 +1,12 @@
 ---
-id: e6c0d9fc45658222
+id: 768aba4b6416840c
 kind: bug
-status: investigating
+status: fixed
 title: 'BUG: a box test fails when a junk GIT_INDEX_FILE is exported, because open_root and the test setup run git with the inherited environment'
 tags:
 - cluster/unclassified
+closed: 2026-11-20
 opened: 2026-11-20
-unverified: The failing value is a corrupt GIT_INDEX_FILE (measured); the value a git hook exports was not tried; whether open_root should ignore GIT_* is an open design decision.
 ---
 
 # BUG: a box test fails when a junk GIT_INDEX_FILE is exported, because its setup and `open_root` run git with the inherited environment
@@ -45,17 +45,25 @@ None.
 
 ## Fix
 
-None yet. Decision needed from the operator: should `open_root`'s `git()` keep inheriting the process environment (then fix only the test setup, and accept that this one test depends on the caller's `GIT_*`), or remove the redirecting variables as `lifecycle::scan::git` and `delete::git_command` do (a production change that contradicts the doc on `fn git`)?
+Fixed 2026-11-20 by the operator's decision (option B: `open_root`'s `git()` removes the variables that redirect git, so it reports the repository at `root`). `fn git` in `src/cli/boxes/open.rs` now builds its command in `git_command`, which removes the six variables of the new shared const `GIT_REDIRECTING_ENV` (`src/util/git_env.rs`: GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, GIT_PREFIX, GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY); `delete.rs` now chains that const with its three pathspec names (the same nine removals as before). The test setups in `cli/boxes/mod.rs` and `check.rs` remove them too. A behavior change, display only: a user whose repository is reached through an exported GIT_DIR and GIT_WORK_TREE with no `.git` under the root (a bare-repo dotfiles layout) now sees `unknown` for branch, head and dirty paths; the reviewer measured this. The doc of `fn git` no longer says it inherits the environment. Review: Opus, Approved, no Critical or Important findings, two comment Minors fixed. Gate green on `d90d55ff4` plus this branch (2056 Python, 11875 and 11973 Rust); the rebase onto `693cf19ea` (one disjoint file, `graph.rs`) was tested with `boxes:: librarian::tools::delete librarian::tools::graph util::` (798 passed); the last advance of `experiments` was docs only.
+
+## Fix provenance
+
+- **SHA:** `43b535202` (`experiments`)
+- **patch-id:** `ccaa2d3ce70c`
+- **SHA:** `d49640db8` (`experiments`)
+- **patch-id:** `0b0620ecf28f`
 
 ## Tests added
-N/A: not fixed.
+
+`cli::boxes::open::tests::the_git_builder_removes_the_variables_that_redirect_git` pins the built `Command` (args and removed envs) without touching the process environment. The existing `the_root_prints_the_index_the_state_lines_and_the_collections` is the regression test: it failed with a corrupt `GIT_INDEX_FILE` before and passes after (junk index, `/nonexistent`, another repo's index, and the variable unset). Mutants run for real: dropping `GIT_PREFIX` from the shared list fails the open.rs and delete.rs pin tests; removing the removal loop in `git_command` fails the junk-index test and the open.rs pin.
 
 ## Workarounds
 Unset `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE` before a targeted run started from a hook.
 
 ## Resume
 
-Get the operator's decision on `fn git` (above). Then: if the variables are removed, pin it with a test shaped like `the_git_builder_removes_the_variables_that_redirect_git` (scan.rs:688) and make `Repo::new`'s git calls remove them too; if not, make `Repo::new` and the test robust some other way and say so in the bug.
+Closed. Residual, not part of this bug: the repair of the `run_verb` tests that write a stub script and exec it in a multi-threaded process (a suspected `Text file busy` race) is filed separately.
 
 ## References
 - `src/cli/boxes/mod.rs:167`, `src/cli/boxes/open.rs:320`

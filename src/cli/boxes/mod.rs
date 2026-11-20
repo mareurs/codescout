@@ -164,7 +164,7 @@ mod tests {
             let repo = Repo {
                 dir: tempfile::tempdir().unwrap(),
             };
-            // Without the variables that redirect git, which the caller may export (bug e6c0d9fc45658222).
+            // Without the variables that redirect git, which the caller may export (bug 768aba4b6416840c).
             let mut init = std::process::Command::new("git");
             init.arg("init").arg("-q").arg(repo.path());
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {

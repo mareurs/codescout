@@ -510,7 +510,7 @@ mod tests {
     /// `git` is built by `git_command`, so inspecting that one builder covers it. The process
     /// environment is not touched: a test that sets `GIT_INDEX_FILE` is global and racy. A junk
     /// `GIT_INDEX_FILE` made the root's `branch`, `head` and `dirty paths` read `unknown`
-    /// (bug e6c0d9fc45658222).
+    /// (bug 768aba4b6416840c).
     #[test]
     fn the_git_builder_removes_the_variables_that_redirect_git() {
         let cmd = git_command(Path::new("."), &["status"]);
