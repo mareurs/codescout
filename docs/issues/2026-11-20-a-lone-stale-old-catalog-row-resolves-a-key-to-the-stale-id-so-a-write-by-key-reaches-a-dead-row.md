@@ -15,7 +15,9 @@ unverified: 'Measured in a unit-test fixture (Artifact::call over an in-memory c
 
 ## Summary
 
-When a document's file moves without `doc(action="move")` and before a reindex marks the old row missing, the old catalog holds one row with the key, at the old path. `document_id_of` resolves the key to that row's id without checking that the file exists. A write by key then targets a dead row: `event_create` (top-level `id`, `event.also_mutates[]`) and a `superseded_by` target record against it with no error, and `update` fails with an error that names an absolute path and does not name `reindex`. This holds even when the checkout's derived index holds the key once, at the new path, because write actions resolve over the old catalog until E6.
+When a document's file moves without `doc(action="move")` and before a reindex marks the old row missing, the old catalog holds one row with the key, at the old path. `document_id_of` resolved the key to that row's id without checking that the file exists. A write by key then targeted a dead row: `event_create` (top-level `id`, `event.also_mutates[]`) and a `superseded_by` target recorded against it with no error, and `update` failed with an error that names an absolute path and does not name `reindex`. This held even when the checkout's derived index holds the key once, at the new path, because write actions resolve over the old catalog until E6.
+
+An interim guard now refuses such a write with the `reindex` remedy (see Fix). What stays open is the root cause: write actions resolve keys over the old catalog until E6, so a lone stale row whose file still exists at the old path still resolves, and a read by key still reaches a dead row.
 
 ## Class fit
 
@@ -62,7 +64,7 @@ Linux; the unit-test harness (`TestToolContextBuilder`, in-memory catalog, a pla
 
 ## Root cause
 
-`document_id_of` (`src/librarian/catalog/cite_text.rs:181`) builds its view from catalog rows only (`chosen_rows_under`, through `rows_under` at `:415-418`, which drops rows with `missing_since` set and nothing else). For one holder of the key, `[rel] => view.get(rel)` (`:233`) returns that row's id. Nothing checks that the file is on disk. The two `reindex` refusals cover only a duplicate key (a stale row beside the live one, `:222-227`) and no row at all (`:238-241`). Measured 2026-11-20 with the probe above (A0 returns the stale id).
+`document_id_of` (`src/librarian/catalog/cite_text.rs:181`) builds its view from catalog rows only (`chosen_rows_under`, through `rows_under` at `:415-418`, which keeps a row only when its `missing_since` is null, its stored path lies at or under the root, and `scope_of` reads it as a plain path below the root: not the root itself, no `..` or non-UTF-8 component, not under `.worktrees/`; it does not check that the file exists). Line numbers in this section are those of `68853b56d`. For one holder of the key, `[rel] => view.get(rel)` (`:233`) returns that row's id. Nothing checks that the file is on disk. The two `reindex` refusals cover only a duplicate key (a stale row beside the live one, `:222-227`) and no row at all (`:238-241`). Measured 2026-11-20 with the probe above (A0 returns the stale id).
 
 Write actions resolve keys over the old catalog (`resolve_one` in `src/librarian/tools/doc_ref.rs`; `event_create` and the other writes are not in `DERIVED_READ_ACTIONS`), so the derived index, which holds `plan.md` once, is not consulted.
 
@@ -76,7 +78,7 @@ Quoted under Symptom.
 
 ### The plan claim it contradicts
 
-`docs/superpowers/plans/2026-11-20-artifact-identity-plan-e4c2-contract.md`, Review Focus 6: "A key unique in `derived.db` while the old catalog holds a stale row with the same key, or no row: a write by key is refused with the old resolver's text, which names `reindex`." This is true for a stale row beside a live row and for no row. It is false for a lone stale row, the case here. The pin `a_key_unique_in_the_derived_index_with_a_stale_old_row_is_refused_with_the_reindex_remedy` (`src/librarian/tools/doc_ref.rs`) covers only the two refused cases.
+`docs/superpowers/plans/2026-11-20-artifact-identity-plan-e4c2-contract.md`, Review Focus 6: "A key unique in `derived.db` while the old catalog holds a stale row with the same key, or no row: a write by key is refused with the old resolver's text, which names `reindex`." This is true for a stale row beside a live row and for no row. It is false for a lone stale row, the case here. The pin `a_key_unique_in_the_derived_index_with_a_stale_old_row_is_refused_with_the_reindex_remedy` (`src/librarian/tools/doc_ref.rs`, since renamed, see Tests added) covered only the two refused cases.
 
 ## Hypotheses tried
 
@@ -84,11 +86,21 @@ Quoted under Symptom.
 
 ## Fix
 
-Open. Owner plan: E6, which flips write resolution to the derived index; the derived resolver resolves `plan` to `plan.md`. Until then, `reindex` is the remedy only in the two cases the code refuses (duplicate key, no row). For a lone stale row a reindex probably helps too: it marks the old row missing, and `rows_under` drops rows with `missing_since` set (inferred from `src/librarian/catalog/cite_text.rs:418` and the rows of bug `bad49b228663df9a`; not measured). Nothing tells the caller so. A smaller interim fix, if wanted before E6: in `document_id_of`, refuse a single holder whose file is not on disk with the `reindex` text.
+Interim guard (ruling P17, E4c-2 final fix wave F2). `document_id_of` (`src/librarian/catalog/cite_text.rs`) takes a `KeyUse`. For `KeyUse::Write`, the single-holder arm refuses a row when no file is at its path: neither at the row's own path (`<root the row lies under>/<rel>`) nor at the same repository-relative path in the session's checkout (`worktree_root`, where a worktree session's write to a main row lands on its overlay shadow, `worktree::resolve_write_target`). The refusal is plain (`neutral_refusal`), names the repository-relative path and the remedy shared with the duplicate-key and no-row arms (`REINDEX_AND_RETRY`):
+
+```
+the key `plan` names a catalogued document whose file old/plan.md is not on disk; if it was moved or deleted, run librarian(action="reindex") and retry, or pass the 16-hex id of the document you mean
+```
+
+`doc_ref::key_use_of` gives `KeyUse::Read` for `get`, `graph`, `state_at`, `event_list` and `gather`, and `KeyUse::Write` for every other action of `key_fields` (including the `delete` and `rekey_prefix` previews); `resolve_event_refs` (`also_mutates`, a `superseded_by` target) always resolves for a write. Reads are not refused: before the guard, `get` by the key of a lone stale row answered `Ok` with the row and a `body_error` naming the missing file, and `event_list` answered `Ok` (measured 2026-11-20 with a temporary probe in `src/librarian/tools/doc_ref.rs`); both still do.
+
+Not addressed (owner: E6, which flips write resolution to the derived index): write actions still resolve keys over the old catalog. The guard does not catch a lone row whose file still exists at the row's path while the document the caller means lies elsewhere.
 
 ## Tests added
 
-N/A: not fixed. The probe above is the reproduction.
+- `librarian::tools::doc_ref::tests::a_write_by_a_key_whose_one_old_row_has_no_file_is_refused_with_the_reindex_remedy` (`src/librarian/tools/doc_ref.rs`): this file's reproduction through `Artifact::call` (old path). `event_create` with `also_mutates ["plan"]`, with top-level `id` `plan`, `update` with `id` `plan`, a `superseded_by` target `plan` and `link` with `dst_id` `plan` are each refused with the text above, and no event, `mutates` edge or link is recorded. `get` by the key still answers with `body_error`. Control: with the file back at the row's path, `update` by the key resolves to the row. Red before the guard (the first case recorded an event).
+- `librarian::tools::doc_ref::tests::a_write_by_a_derived_unique_key_is_refused_while_its_old_rows_are_two_none_or_gone` (renamed from `a_key_unique_in_the_derived_index_with_a_stale_old_row_is_refused_with_the_reindex_remedy`): on the derived path, a key the derived index holds once is refused for `update`, `append_entry`, `event_create` and `delete` when the old catalog holds it twice, not at all, or once at a gone path; `gather` (a read) still resolves.
+- `librarian::catalog::cite_text::tests::a_write_refuses_a_lone_row_with_no_file_in_either_checkout` (`src/librarian/catalog/cite_text.rs`): plain and worktree sessions; a main row whose file is only in the worktree resolves for the worktree session's write and is refused for a plain session of main. Mutation-checked: without the session-checkout operand the test is red.
 
 ## Workarounds
 
@@ -96,7 +108,7 @@ Run `librarian(action="reindex")` after moving a file by hand, or move files wit
 
 ## Resume
 
-Re-run the probe on a derived-path context (`opted_in` plus `ctx_at(.., true)` in `src/librarian/tools/doc_ref.rs` tests) to confirm that the write resolves the same way there. Then decide whether the interim check in `document_id_of` is worth landing before E6.
+The interim guard is in. The remaining work is E6's: resolve write actions over the derived index. Re-run the tests under Tests added after E6 lands; the guard may then be removed with `KeyUse`.
 
 ## References
 

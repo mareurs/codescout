@@ -20,6 +20,7 @@ use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact;
 use crate::librarian::catalog::cite_text::{
     another_repository_refusal, chosen_rows_under, document_id_of, outside_key_space_refusal,
+    KeyUse,
 };
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::build::NAME_COMMITTED;
@@ -107,7 +108,7 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         {
             continue;
         }
-        resolved.push((field, resolve_one(ctx, field, text)?));
+        resolved.push((field, resolve_one(ctx, field, text, key_use_of(&action))?));
     }
     // E4c2-R8: the document fields nested in `event_create`'s `event`.
     let event_refs = if action == "event_create" {
@@ -150,7 +151,7 @@ fn resolve_event_refs(ctx: &ToolContext, event: Option<&Value>) -> Result<EventR
             };
             let field = format!("event.also_mutates[{index}]");
             refs.also_mutates
-                .push((index, resolve_one(ctx, &field, text)?));
+                .push((index, resolve_one(ctx, &field, text, KeyUse::Write)?));
         }
     }
     if event.get("kind").and_then(Value::as_str) == Some("superseded_by") {
@@ -160,7 +161,12 @@ fn resolve_event_refs(ctx: &ToolContext, event: Option<&Value>) -> Result<EventR
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
         if let Some(text) = target {
-            refs.target = Some(resolve_one(ctx, "event.payload.target_artifact_id", text)?);
+            refs.target = Some(resolve_one(
+                ctx,
+                "event.payload.target_artifact_id",
+                text,
+                KeyUse::Write,
+            )?);
         }
     }
     Ok(refs)
@@ -188,9 +194,20 @@ impl EventRefs {
     }
 }
 
+/// Whether `action` reads the document its key names or writes it. The actions of [`key_fields`]
+/// that read are `get`, `graph`, `state_at`, `event_list` and `gather`; every other one writes or
+/// previews a write (`delete`, `rekey_prefix`), and `document_id_of` refuses it a row whose file
+/// is gone (bug 9cc05c1207754967).
+fn key_use_of(action: &str) -> KeyUse {
+    match action {
+        "get" | "graph" | "state_at" | "event_list" | "gather" => KeyUse::Read,
+        _ => KeyUse::Write,
+    }
+}
+
 /// The id `text` names, for the argument `field`, read from the old catalog: [`classify`], then
-/// the session's view of the repository (`document_id_of`).
-fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
+/// the session's view of the repository (`document_id_of`), for a read or a write (`key_use`).
+fn resolve_one(ctx: &ToolContext, field: &str, text: &str, key_use: KeyUse) -> Result<String> {
     let reference = match classify(field, text)? {
         Input::Hex(id) => return Ok(id),
         Input::Document(reference) => reference,
@@ -207,10 +224,14 @@ fn resolve_one(ctx: &ToolContext, field: &str, text: &str) -> Result<String> {
     let resolved = {
         let cat = ctx.catalog.lock();
         match project.main_root.as_deref() {
-            None => document_id_of(&cat.conn, &project.git_root, None, &reference),
-            Some(main_root) => {
-                document_id_of(&cat.conn, main_root, Some(&project.git_root), &reference)
-            }
+            None => document_id_of(&cat.conn, &project.git_root, None, &reference, key_use),
+            Some(main_root) => document_id_of(
+                &cat.conn,
+                main_root,
+                Some(&project.git_root),
+                &reference,
+                key_use,
+            ),
         }
     };
     resolved.map_err(|e| name_the_field(field, e))
@@ -577,8 +598,9 @@ mod tests {
         }
     }
 
-    /// A catalog with one row per `(id, rel)` under `root`, and a context whose session is plain
-    /// in `root` (no active project when `project` is false).
+    /// A catalog with one row per `(id, rel)` under `root`, the file of each on disk, and a context
+    /// whose session is plain in `root` (no active project when `project` is false). The files are
+    /// there because a write by key refuses a row whose file is gone (bug 9cc05c1207754967).
     fn ctx_with_rows(root: &Path, rows: &[(&str, &str)], project: bool) -> ToolContext {
         let cat = Catalog::open_in_memory().unwrap();
         for (id, rel) in rows {
@@ -589,6 +611,9 @@ mod tests {
                     .build(),
             )
             .unwrap();
+            let file = root.join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "# Doc\n").unwrap();
         }
         let builder = TestToolContextBuilder::new(cat);
         if project {
@@ -1438,6 +1463,93 @@ mod tests {
         }
     }
 
+    /// Bug 9cc05c1207754967 (ruling P17): a file moved without `doc(move)` and before a reindex
+    /// leaves one old-catalog row with its key, at the old path. A write by that key is refused
+    /// with the `reindex` remedy and records nothing: `event_create` by top-level `id`, in
+    /// `also_mutates` and in a `superseded_by` target, `update`, and `link`. A read by the key
+    /// still reaches the row (`get` reports the missing file in `body_error`). Once a file is at
+    /// the row's path again, the key resolves for a write too.
+    #[tokio::test]
+    async fn a_write_by_a_key_whose_one_old_row_has_no_file_is_refused_with_the_reindex_remedy() {
+        let (_tmp, root, ctx) = fixture();
+        make(&ctx, "src.md", "## Src\n\nx\n").await;
+        let stale = make(&ctx, "old/plan.md", "## P\n\nx\n").await;
+        std::fs::rename(root.join("old/plan.md"), root.join("plan.md")).unwrap();
+        let links_before = link_rows(&ctx, &root);
+
+        let expected = |field: &str| {
+            format!(
+                "`{field}`: the key `plan` names a catalogued document whose file old/plan.md is \
+                 not on disk; if it was moved or deleted, run librarian(action=\"reindex\") and \
+                 retry, or pass the 16-hex id of the document you mean"
+            )
+        };
+        let cases = [
+            (
+                json!({"action": "event_create", "id": "src",
+                       "event": {"kind": "note", "payload": {"text": "x"},
+                                 "also_mutates": ["plan"]}}),
+                "event.also_mutates[0]",
+            ),
+            (
+                json!({"action": "event_create", "id": "plan",
+                       "event": {"kind": "note", "payload": {"text": "x"}}}),
+                "id",
+            ),
+            (
+                json!({"action": "update", "id": "plan", "patch": {"status": "done"}}),
+                "id",
+            ),
+            (
+                json!({"action": "event_create", "id": "src",
+                       "event": {"kind": "superseded_by",
+                                 "payload": {"target_artifact_id": "plan"}}}),
+                "event.payload.target_artifact_id",
+            ),
+            (
+                json!({"action": "link", "src_id": "src", "dst_id": "plan", "rel": "cites"}),
+                "dst_id",
+            ),
+        ];
+        for (args, field) in cases {
+            let err = Artifact
+                .call(&ctx, args.clone())
+                .await
+                .expect_err("a write by the key of a row with no file must be refused");
+            let rec = err
+                .downcast_ref::<LibrarianRecoverableError>()
+                .unwrap_or_else(|| panic!("not recoverable: {err:#}"));
+            assert_eq!(rec.message, expected(field), "{args}");
+        }
+        assert_eq!(event_count(&ctx), 0, "no event was recorded");
+        assert_eq!(mutates_edges(&ctx), Vec::<String>::new());
+        assert_eq!(link_rows(&ctx, &root), links_before, "no link was written");
+
+        // A read by the key still reaches the row, as before the guard.
+        let got = Artifact
+            .call(&ctx, json!({"action": "get", "id": "plan"}))
+            .await
+            .unwrap_or_else(|e| panic!("get by key: {e:#}"));
+        assert_eq!(got["id"], json!(stale), "{got}");
+        assert!(
+            got["body_error"]
+                .as_str()
+                .is_some_and(|e| e.contains("No such file")),
+            "{got}"
+        );
+
+        // Control: with a file at the row's path again, the key resolves for a write.
+        std::fs::rename(root.join("plan.md"), root.join("old/plan.md")).unwrap();
+        let updated = Artifact
+            .call(
+                &ctx,
+                json!({"action": "update", "id": "plan", "patch": {"status": "done"}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("update by key once the file is back: {e:#}"));
+        assert_eq!(updated["id"], json!(stale), "{updated}");
+    }
+
     /// M11: an `event` that is not an object, an `also_mutates` that is not an array, and an item
     /// or a target that is not a non-empty string are left as they came, for the verb's own error;
     /// a well-formed sibling still resolves. An action other than `event_create` does not read
@@ -1859,11 +1971,12 @@ mod tests {
         );
     }
     /// Review Focus 6 (E4c2-R6, until E6): a write action resolves a key over the old catalog even
-    /// when the call reads the derived index. A key the derived index holds once is refused when
-    /// the old catalog holds a stale row with that key beside the live one, or no row with it, and
-    /// the refusal is the old resolver's, which names `reindex` and the 16-hex id.
+    /// when the call reads the derived index. A key the derived index holds once is refused for a
+    /// write when the old catalog holds a stale row with that key beside the live one, holds no row
+    /// with it, or holds one row whose file is gone (bug 9cc05c1207754967). Each refusal is the old
+    /// resolver's, which names `reindex` and the 16-hex id.
     #[test]
-    fn a_key_unique_in_the_derived_index_with_a_stale_old_row_is_refused_with_the_reindex_remedy() {
+    fn a_write_by_a_derived_unique_key_is_refused_while_its_old_rows_are_two_none_or_gone() {
         let (_tmp, root) = opted_in(&[("docs/plan.md", "# Plan\n")]);
         let live = id_at(&root, "docs/plan.md");
         let stale = id_at(&root, "docs/old/plan.md");
@@ -1881,7 +1994,8 @@ mod tests {
             true,
         );
         let no_row = ctx_at(&root, &[], true);
-        for ctx in [&with_stale, &no_row] {
+        let lone_stale = ctx_at(&root, &[(&stale, abs(&root, "docs/old/plan.md"))], true);
+        for ctx in [&with_stale, &no_row, &lone_stale] {
             assert!(derived_checkout(ctx).unwrap().is_some(), "precondition");
             assert_eq!(
                 read_at(ctx, &fresh_of(&root), "plan").unwrap(),
@@ -1906,6 +2020,13 @@ mod tests {
                  exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id",
                 "{action}"
             );
+            assert_eq!(
+                refusal(&lone_stale, json!({"action": action, "id": "plan"})),
+                "`id`: the key `plan` names a catalogued document whose file docs/old/plan.md is \
+                 not on disk; if it was moved or deleted, run librarian(action=\"reindex\") and \
+                 retry, or pass the 16-hex id of the document you mean",
+                "{action}"
+            );
         }
         assert_eq!(
             refusal(
@@ -1914,6 +2035,12 @@ mod tests {
             ),
             "`dst_id`: no catalogued document of this repository has the key `plan`; if the file \
              exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id"
+        );
+        // `gather` reads, and it resolves over the old catalog on the derived path too: a read is
+        // not refused for the gone file.
+        assert_eq!(
+            resolved(&lone_stale, json!({"action": "gather", "id": "plan"})).unwrap()["id"],
+            json!(stale)
         );
     }
 
