@@ -79,20 +79,23 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
 }
 
 /// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
-/// the `link` twin note and the location `name_the_target` puts on a bare answer.
-const ACK_KEYS: [&str; 6] = [
+/// the `link` twin note and the location `name_the_target` puts on a bare answer (`abs_path` and
+/// `rel_path` on the old path, `key` and `rel_path` on the derived path).
+const ACK_KEYS: [&str; 7] = [
     "status",
     "ok",
     "text_twin",
     "abs_path",
     "rel_path",
+    "key",
     "requested_id",
 ];
 
 /// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once
-/// `name_the_target` has named where the write landed (`{status:"ok", abs_path, rel_path}`), or the
-/// `{ok:true, text_twin, ..}` of a `link` whose text twin was skipped. An object that carries any
-/// other key says something more (a `superseded` block, an `id`) and is not one.
+/// `name_the_target` has named where the write landed (`{status:"ok", abs_path, rel_path}`, or
+/// `{status:"ok", key, rel_path}` on the derived path), or the `{ok:true, text_twin, ..}` of a
+/// `link` whose text twin was skipped. An object that carries any other key says something more
+/// (a `superseded` block, an `id`) and is not one.
 fn is_write_ack(v: &Value) -> bool {
     if v.as_str() == Some("ok") {
         return true;
@@ -134,8 +137,8 @@ pub(crate) fn write_value<W: Write>(value: &Value, opts: &OutputOpts, w: &mut W)
 }
 
 fn write_ack<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
-    // "ok" string → "ok". {"status":"ok", abs_path, rel_path} → "ok": the landed path is in
-    // `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
+    // "ok" string → "ok". {"status":"ok", abs_path, rel_path} or {"status":"ok", key, rel_path}
+    // → "ok": the landed path is in `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
     // written, which the answer exists to give. An answer that carries an `id` is not an
     // acknowledgement (`is_write_ack` refuses it) and does not come here.
     if let Some(obj) = value.as_object() {
@@ -491,6 +494,28 @@ mod tests {
             s.contains("\"rel_path\": \"docs/a.md\"") && s.contains("\"abs_path\""),
             "{s}"
         );
+    }
+    // On the derived path `name_the_target` names a `link` or `augment` target by `key` and
+    // `rel_path` (E4c2-R3, R6): `{status:"ok", key, rel_path}` is still only an acknowledgement and
+    // prints `ok`. Where the key cannot address the file the answer also carries `id`, which says
+    // more, and prints as JSON.
+    #[test]
+    fn a_derived_named_ok_prints_ok_in_human_mode() {
+        let v = json!({"status": "ok", "key": "2026-11-19-a-thing", "rel_path": "docs/a.md"});
+        assert!(matches!(infer_shape(&v), Shape::WriteAck), "{v}");
+        assert_eq!(human(&v), "ok\n");
+
+        let null_key = json!({"status": "ok", "key": null, "rel_path": "docs/A.md"});
+        assert!(
+            matches!(infer_shape(&null_key), Shape::WriteAck),
+            "{null_key}"
+        );
+
+        let with_id = json!({
+            "status": "ok", "key": "a-thing", "rel_path": "docs/a.md", "id": "0123456789abcdef",
+        });
+        assert!(matches!(infer_shape(&with_id), Shape::Unknown), "{with_id}");
+        assert!(human(&with_id).contains("0123456789abcdef"));
     }
 
     // A `link` whose text twin was skipped answers `{ok:true, text_twin}` with no `status`, and

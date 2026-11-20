@@ -1824,3 +1824,48 @@ fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
         "{graph}"
     );
 }
+/// On an opted-in checkout `link` and `augment` answer `{status:"ok", key, rel_path}`: the
+/// dispatcher names the written file by key and path (E4c2-R6). That is still only an
+/// acknowledgement, so the human view prints `ok`, not the JSON.
+#[test]
+fn doc_link_and_augment_print_ok_in_human_mode_in_an_opted_in_repository() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    create_note(&tmp, &root, "docs/alpha.md");
+    create_note(&tmp, &root, "docs/beta.md");
+
+    let human = |args: &[&str]| -> String {
+        let out = run_cmd(&tmp)
+            .current_dir(&root)
+            .arg("doc")
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    assert_eq!(
+        human(&["augment", "alpha", "--prompt", "p"]),
+        "ok\n",
+        "augment, human mode"
+    );
+    assert_eq!(
+        human(&[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "beta",
+            "--rel",
+            "implements"
+        ]),
+        "ok\n",
+        "link, human mode"
+    );
+    // The same answer in `--json` is the derived shape the human view collapsed.
+    let augmented = doc_json(&tmp, &root, &["augment", "beta", "--prompt", "q"]);
+    assert_eq!(
+        augmented,
+        serde_json::json!({"status": "ok", "key": "beta", "rel_path": "docs/beta.md"}),
+        "{augmented}"
+    );
+}
