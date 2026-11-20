@@ -24,7 +24,7 @@ the file.
   render_template table.
 - SHIPPED (re-verified 2026-10-19, was "green-lit, not yet built" in the original
   finding): server-computed provenance envelope keys `refreshed_at_commit`,
-  `commits_behind_head`, `head_commit`. Live in `doc(action="get")`'s `provenance`
+  `commits_behind_head`, `head_commit`. Live in `codescout call doc '{"action":"get",…}'`'s `provenance`
   object — `src/librarian/tools/get.rs:554-559` ("Finding 7: server-computed
   provenance keys (unforgeable staleness signal)"), with `refreshed_at_commit`
   falling back from the augmentation's own field to the tracker's latest `reviewed`

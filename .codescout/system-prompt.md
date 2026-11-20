@@ -30,14 +30,14 @@
 2. Know only the concept → `semantic_search(query)`; exact string → `grep(pattern, glob=...)`
 3. Who calls it → `references(symbol, path)`, never `grep`
 4. Before any structural edit → `call_graph(symbol, path, direction="callers")` for blast radius; `direction="callees"` to trace flow
-5. Bug work → `doc(action="find", kind="bug", filter={"status": {"in": ["open","taken","investigating","zombie"]}})` before filing a new one
-6. Markdown → `read_file` (heading-addressed) / `edit_file` (heading+action); a librarian-managed tracker needs `doc(action="update", patch={body_edits:[...]})` instead
+5. Bug work → `codescout call doc '{"action":"find","kind":"bug","filter":{"status":{"in":["open","taken","investigating","zombie"]}}}'` before filing a new one
+6. Markdown → `read_file` (heading-addressed) / `edit_file` (heading+action); a librarian-managed tracker needs `codescout call doc` with `{"action":"update","id":…,"patch":{"body_edits":[…]}}` instead
 
 ## Project Rules
 
 - Run `./scripts/gate.sh`: Python lane, `./scripts/fmt-mine.sh`, clippy, `cargo nextest run --workspace --no-default-features` (lean), `cargo nextest run --workspace` (default), each followed by `cargo test --workspace --doc`, in a leased `target/`. Detail: memory `development-commands`
 - `cargo build` (dev) does not refresh the live MCP binary — only `cargo build --release`/`cargo rb`, then `/mcp`
-- `doc` advertises 9 actions in `tools/list` but accepts all 18 by name; a hidden action also runs through the door, `codescout call doc '<json>'`. Change the advertised set in `advertised.rs`, not in the callable schema
+- `doc` is not in `tools/list` in this project (`[librarian] doc_over_mcp = false`). Call it as `codescout call doc '<json>'`: inline JSON, `@file`, or `-` with a quoted heredoc for a markdown body. The fields are those of `doc(action=...)`, so every `doc(action=...)` in a guide or memory is that JSON. With the switch on it advertises 9 of 18 actions and accepts all 18 by name; change the advertised set in `advertised.rs`, not in the callable schema
 - Keep write-tool responses compact: acknowledgements or operation metadata, without echoing file contents
 - `RecoverableError` for expected failures, `anyhow::bail!` for genuine bugs
 - Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); bump `ONBOARDING_VERSION` for the `onboarding_prompt` slice or `builders.rs`, never for the server-instructions slice

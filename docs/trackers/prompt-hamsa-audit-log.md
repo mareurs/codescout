@@ -142,6 +142,16 @@ Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated.
 
 **Not verified:** whether another mechanism adapts guide text by `advertised.rs` or by hints; only `doc_over_mcp` was searched.
 
+**Measurement baseline (2026-11-20 15:53 UTC, `usage.db`):** the only binary with `doc_over_mcp = false` in force is `744c9a513`. It has 30 rows, 1 of them `doc`-related: the `A-53` write through the door (`call:doc`, success), made by the session that wrote this audit. That is no evidence about other agents: one session, three minutes, and it already knew the door. The other binaries seen in the last two days still advertise `doc`.
+
+**Close the question when:** at least 5 distinct sessions ran on binaries that carry `744c9a513`, and at least one of them had no part in this audit. Then run:
+
+```
+sqlite3 -readonly .codescout/usage.db "select codescout_sha, tool_name, outcome, count(*) n, count(distinct cc_session_id) sessions from tool_calls where called_at > '<first row of 744c9a513>' and tool_name like '%doc%' group by 1,2,3;"
+```
+
+**Limit of that query:** `usage.db` records calls that were made. An agent that read `doc(...)` in a guide and gave up leaves no row, so an absence of `doc` rows does not show that the guides worked. Closing the question also needs a read of those sessions' transcripts (the `claude-traces` skill) for a doc task that was dropped or rerouted.
+
 **Outcome:** empty.
 
 ## A-52 — Server instructions: the line "Subagents inherit these rules" contradicts law 6 and is removed

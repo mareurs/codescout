@@ -1,5 +1,5 @@
 ---
-id: be1321a7959b5b23
+id: c1d2c957f73638f1
 kind: tracker
 status: active
 title: Frictions ledger — where agents lose calls to codescout

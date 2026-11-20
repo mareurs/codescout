@@ -207,7 +207,7 @@ def test_the_readme_of_the_box_never_counts_as_an_entry(world, monkeypatch, caps
 
 def test_candidates_are_capped_at_three(world, monkeypatch, capsys):
     world.bug_rows = [row(f"Edit tool drops the final newline variant {i}", rid=f"b{i}") for i in range(5)]
-    world.friction_rows = [row("Edit tool newline friction", path="docs/trackers/frictions/f.md", rid="f")]
+    world.friction_rows = [row("Edit tool newline friction", path="docs/trackers/ledgers/frictions/2026-11-11-f.md", rid="f")]
     code, out = run(world, monkeypatch, capsys, good())
     assert code == 0, out
     lines = out.splitlines()
@@ -240,7 +240,7 @@ def test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filt
     bug = [f for f in world.finds if f.get("kind") == "bug"]
     assert len(bug) == 1
     assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating"}
-    assert any("docs/trackers/frictions" in json.dumps(f) for f in world.finds)
+    assert any("docs/trackers/ledgers/frictions" in json.dumps(f) for f in world.finds)
 
 
 def test_the_status_is_passed_through_and_never_chosen(world, monkeypatch, capsys):
@@ -452,10 +452,9 @@ def test_an_unreadable_stdin_is_a_refusal_not_a_traceback(world, monkeypatch, ca
     assert out.startswith(REFUSAL)
 
 
-def test_index_and_statistics_rows_among_the_frictions_are_ignored(world, monkeypatch, capsys):
+def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsys):
     world.friction_rows = [
-        row("Edit tool drops the final newline", path="docs/trackers/frictions/index.md", rid="i"),
-        row("Edit tool drops the final newline", path="docs/trackers/frictions/statistics.md", rid="s"),
+        row("Edit tool drops the final newline", path="docs/trackers/ledgers/frictions/readme.md", rid="r"),
     ]
     code, out = run(world, monkeypatch, capsys, good())
     assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
