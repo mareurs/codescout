@@ -83,7 +83,7 @@ The `## Resume` of bug `75cf05ec401150d3` (`docs/issues/2026-11-17-event-also-mu
 
 ## Fix
 
-Open. The plans that remove the field: E5/E6, as named by the E4c-2 controller (their plan texts were not read for this file). Smaller options before then: list `artifact_id` beside `id` in `key_fields` for these two actions, or refuse `artifact_id` when it is given at the `doc` level. Either option needs `id_as_artifact_id`'s precedence (an explicit `artifact_id` over a resolved `id`) settled first.
+Open. The plan that removes the field: no plan names it; owner unknown (the Plan E scout, `docs/research/2026-11-15-artifact-identity-plan-e-scout.md` § E5 and § E6, defines E5 as the search and reindex flip and E6 as the write flip, and neither names the `artifact_id` alias of `state_at` or `event_list`). Smaller options before then: list `artifact_id` beside `id` in `key_fields` for these two actions, or refuse `artifact_id` when it is given at the `doc` level. Either option needs `id_as_artifact_id`'s precedence (an explicit `artifact_id` over a resolved `id`) settled first.
 
 ## Tests added
 
