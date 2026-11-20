@@ -38,8 +38,15 @@ How the script behaves, so you read its output right:
   gate prints what a green run does NOT cover (heavy Python suites, `server-stack`, the ONNX
   path).
 - For a targeted run lease your own slot: `scripts/with-slot.sh cargo test --lib -- <filter>`
-  (`--slot N` leases exactly slot-N). Do not reuse the path gate.sh printed by hand: it was
-  leased for that run only.
+  (`--slot N` leases exactly slot-N; `--slot ram-N` leases exactly RAM slot-N). Do not reuse the
+  path gate.sh printed by hand: it was leased for that run only.
+- The RAM tier is opt-in per machine. `scripts/slot-pool.sh` reads it from
+  `${XDG_CONFIG_HOME:-$HOME/.config}/codescout/gate-pool.env` (seven `CODESCOUT_GATE_RAM_*` keys,
+  matched line by line, never sourced) or from the environment. It needs a zram mount, and it skips
+  itself with a `RAM tier skipped: <why>` line when the mount, the memory floor or the pool budget
+  fails. A named `--slot ram-N` never falls back to a disk slot: with the tier not configured, not
+  admitted or N out of range, it exits 2 and runs nothing. Calibration:
+  memory `research/gate-ram-tier-calibration-20261101`.
 
 **Why the order matters, not just the commands.** A shared `target/` and
 `tests/cli_doc.rs` resolving `target/debug/codescout` at run time make a terminal lean lane
