@@ -266,35 +266,39 @@ fn build_hints(
         );
     }
 
-    let here = count_for_scope(
-        cat,
-        base,
-        ws,
-        current,
-        applied.scope,
-        exclude_worktrees,
-        cutoff_ms,
-    )?;
-    // Overlay dedup (see `call`) drops main twins whose shadow lives under
-    // this worktree session's own root before `items` is built, but `here` is
-    // a raw scope COUNT that still counts both the shadow and its main twin.
-    // Subtract however many of the deduped main ids are themselves counted in
-    // `here` so `more_in_scope` reflects the post-dedup page, not the
-    // pre-dedup union. A worktree session's own root is never excluded from
-    // scope (see `exclude_worktrees`), so a deduped main id counted here
-    // always has its shadow counted here too — the adjustment never
-    // over-subtracts.
-    let deduped_here = count_deduped_main_ids(
-        cat,
-        base,
-        ws,
-        current,
-        applied.scope,
-        exclude_worktrees,
-        deduped_main_ids,
-        cutoff_ms,
-    )?;
-    let here = here.saturating_sub(deduped_here);
+    // Every count below is in the post-dedup frame, the one `items` is in. Overlay dedup (see
+    // `call`) drops the main twins whose shadow lives under this worktree session's own root, but
+    // a raw scope COUNT still counts both the shadow and its main twin. `deduped_main_ids` holds
+    // every twin of this worktree, so for any (`filter`, `scope`) the number of them that the
+    // count includes is exactly what to take off. A worktree session's own root is never excluded
+    // from scope (see `exclude_worktrees`), so a twin counted in a scope always has its shadow
+    // counted there too: the subtraction never over-subtracts. Before this closure only `here`
+    // was corrected, and the other counts over-reported by the number of twins (bug
+    // 3da0c4251d56a2b9): `hidden_archived` and `more_in_repo` named a row the caller could never
+    // be shown.
+    let post_dedup_count = |filter: Option<&FilterNode>, scope: Scope| -> Result<usize> {
+        let raw = count_for_scope(
+            cat,
+            filter,
+            ws,
+            current,
+            scope,
+            exclude_worktrees,
+            cutoff_ms,
+        )?;
+        let twins = count_deduped_main_ids(
+            cat,
+            filter,
+            ws,
+            current,
+            scope,
+            exclude_worktrees,
+            deduped_main_ids,
+            cutoff_ms,
+        )?;
+        Ok(raw.saturating_sub(twins))
+    };
+    let here = post_dedup_count(base, applied.scope)?;
 
     // More matched in THIS scope than were returned on this page? The result
     // set is capped by `limit`/`offset`; without this signal an agent reads the
@@ -314,15 +318,7 @@ fn build_hints(
     }
 
     if !matches!(applied.scope, Scope::Repo | Scope::All) && current.is_some() {
-        let in_repo = count_for_scope(
-            cat,
-            base,
-            ws,
-            current,
-            Scope::Repo,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
+        let in_repo = post_dedup_count(base, Scope::Repo)?;
         let extra = in_repo.saturating_sub(here);
         if extra > 0 {
             hints.insert("more_in_repo".into(), json!(extra));
@@ -355,29 +351,13 @@ fn build_hints(
     if !matches!(applied.scope, Scope::Umbrella | Scope::All)
         && current.and_then(|c| c.umbrella.as_deref()).is_some()
     {
-        let in_umbrella = count_for_scope(
-            cat,
-            base,
-            ws,
-            current,
-            Scope::Umbrella,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
+        let in_umbrella = post_dedup_count(base, Scope::Umbrella)?;
         let reachable = in_umbrella.saturating_sub(here);
         if reachable > 0 {
             hints.insert("more_in_umbrella".into(), json!(reachable));
         }
 
-        let in_workspace = count_for_scope(
-            cat,
-            base,
-            ws,
-            current,
-            Scope::All,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
+        let in_workspace = post_dedup_count(base, Scope::All)?;
         let beyond_umbrella = in_workspace.saturating_sub(in_umbrella);
         if beyond_umbrella > 0 {
             hints.insert("more_in_workspace".into(), json!(beyond_umbrella));
@@ -393,15 +373,7 @@ fn build_hints(
 
     if !user_constrains_status && !include_archived {
         let stripped = base.cloned().map(strip_status_clause);
-        let with_archived = count_for_scope(
-            cat,
-            stripped.as_ref(),
-            ws,
-            current,
-            applied.scope,
-            exclude_worktrees,
-            cutoff_ms,
-        )?;
+        let with_archived = post_dedup_count(stripped.as_ref(), applied.scope)?;
         let hidden = with_archived.saturating_sub(here);
         if hidden > 0 {
             hints.insert("hidden_archived".into(), json!(hidden));
@@ -2354,6 +2326,44 @@ mod tests {
             unique, expected,
             "paging must return the visible rows exactly"
         );
+    }
+    /// Every count of the hints is in the post-dedup frame, not only `more_in_scope`. A worktree
+    /// session with one shadow pair, no archived row and nothing outside its project must report
+    /// none of `hidden_archived`, `more_in_repo` and `more_in_umbrella`: the twin is not hidden, not
+    /// elsewhere in the repository and not in the umbrella, it is the row the shadow replaces.
+    /// Bug 3da0c4251d56a2b9.
+    #[tokio::test]
+    async fn worktree_hints_do_not_count_the_main_twin_a_shadow_replaces() {
+        use crate::librarian::ids::artifact_id_from_abs;
+        use crate::librarian::tools::worktree::resolve_write_target;
+        use crate::librarian::tools::worktree::test_support::wt_ctx;
+
+        let ctx = wt_ctx(Catalog::open_in_memory().unwrap());
+        {
+            let mut c = ctx.catalog.lock();
+            let path = "/repo/docs/trackers/t0.md";
+            let twin = artifact_id_from_abs(std::path::Path::new(path));
+            artifact::upsert(
+                &c,
+                &TestArtifactRowBuilder::new(&twin)
+                    .with_abs_path(path.to_string())
+                    .with_updated_at(1_000_000)
+                    .build(),
+            )
+            .unwrap();
+            resolve_write_target(&mut c, &ctx, &twin).unwrap();
+        }
+
+        let out = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+        assert_eq!(out["count"], 1, "only the shadow is shown: {out}");
+        for key in ["hidden_archived", "more_in_repo", "more_in_umbrella"] {
+            assert!(
+                out["hints"].get(key).is_none(),
+                "`{key}` counts the main twin the shadow replaces: {:?}",
+                out["hints"]
+            );
+        }
     }
 
     /// A worktree session's twin exclusion is AND-merged with the caller's filter, never put in
