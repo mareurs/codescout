@@ -2763,6 +2763,10 @@ mod tests {
     /// (`load_project_umbrellas`). A project that declares an umbrella only locally therefore has
     /// one in a server call and none in a CLI call. Both are pinned so that changing either is a
     /// decision.
+    ///
+    /// This pins the NAME only. It is not a feature: the server cannot serve that umbrella either,
+    /// because `umbrella_of` looks the name up in the global registry alone
+    /// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
     #[tokio::test]
     async fn a_project_local_umbrella_is_the_servers_and_not_the_clis() {
         use crate::librarian::derived::testkit::opted_in;

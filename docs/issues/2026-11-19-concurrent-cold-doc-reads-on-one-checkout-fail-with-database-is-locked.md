@@ -10,13 +10,13 @@ tags:
 kind: bug
 ---
 
-# BUG: concurrent cold `codescout doc` processes on one opted-in checkout each build the whole index, and the last in the write queue exits 1 with `database is locked`
+# BUG: concurrent cold `codescout doc` processes on one opted-in checkout each build the whole index, and one that waits past 5 s for the write lock exits 1 with `database is locked`
 
 ## Summary
-When the CLI reads the derived index (E4c-1 Task 4) and several processes start on one checkout that has no `derived.db`, each builds the full index on its own and then waits for the one write lock. A process that waits longer than the 5 s busy timeout exits 1 with `database is locked` and prints no answer. Measured on this repository: it fails from 5 concurrent processes in a release build and from 5 in a dev build; it did not fail with 2 or 3 in a release build (25 runs) or a dev build (3 runs, N=3). A hook that runs the CLI on a fresh checkout, or a test harness that runs many CLI processes in a checkout, can hit it. A repeat call succeeds, because the index exists by then.
+When the CLI reads the derived index (E4c-1 Task 4) and several processes start on one checkout that has no `derived.db`, each builds the full index on its own and then waits for the one write lock. A process that waits longer than the 5 s busy timeout exits 1 with `database is locked` and prints no answer. Measured on this repository, release build: no failure in 25 runs of 2 or 3 processes; at 5 processes, 3 of 15 runs had one failed process (3 of 75 processes); at 8 processes, 2 of 2 runs had 3 of 8 processes fail. Dev build (the build the tests use): no failure in 3 runs of 3 processes; at 5 processes, 3 of 3 runs had 2 of 5 processes fail. So the failure is a matter of chance from 5 processes in a release build and likely from 5 in a dev build, and the more processes there are the more of them fail (Evidence has the table). A hook that runs the CLI on a fresh checkout, or a test harness that runs many CLI processes in a checkout, can hit it. A repeat call succeeds, because the index exists by then.
 
 ## Class fit
-The first callers of a cold index pay for the deferred build, and with several of them the bill is not shared: each pays the whole of it, and the ones at the back of the write queue are refused instead of served. The refusal reads as a broken index, not as "cold", which is the class's blind-party trait. It differs from the class's other members in that the bill is not charged to one first caller but to all concurrent ones, and the failure comes from a lock timeout, not from a missing warm-up result.
+The first callers of a cold index pay for the deferred build, and with several of them the bill is not shared: each pays the whole of it, and the ones the write lock passes over for 5 s are refused instead of served. The refusal reads as a broken index, not as "cold", which is the class's blind-party trait. It differs from the class's other members in that the bill is not charged to one first caller but to all concurrent ones, and the failure comes from a lock timeout, not from a missing warm-up result.
 
 ## Symptom (Effect)
 One process of N exits 1, stdout empty, after about the build time plus 5 s:
@@ -45,7 +45,7 @@ codescout doc find --limit 5 --json &   # x N
 Linux 7.2 zen, 64 cores, `/dev/shm` tmpfs, rustc 1.99.1, codescout 0.15.0. Load average about 7 at the start. A shared or a separate catalog (`LIBRARIAN_DB`) per process makes no difference to the result.
 
 ## Root cause
-Mechanism: every cold process runs the whole build (history walk, parse, `prepare`) outside any lock, then opens a deferred write transaction and runs `DELETE FROM checkout` as its first write (`src/librarian/derived/build.rs:465-467`, in `rebuild_from`). That statement takes the write lock; SQLite waits up to `BUSY_TIMEOUT_MS` = 5000 ms for it (`src/librarian/derived/schema.rs:22`, set at `schema.rs:308`). The write transaction of a full build holds the lock for about 1.2 s in a release build here, so the k-th process in the queue waits about (k-1) x 1.2 s (inferred from the gaps in Evidence): with 5 processes the last waits more than 5 s and gets `SQLITE_BUSY`. In a dev build the cold build takes 19 to 24 s with 3 to 5 processes (not measured: the hold); 5 processes failed in 3 of 3 runs. The refresh path of a warm index does not fail in the same way (see Evidence).
+Mechanism: every cold process runs the whole build (history walk, parse, `prepare`) outside any lock, then opens a deferred write transaction and runs `DELETE FROM checkout` as its first write (`src/librarian/derived/build.rs:465-467`, in `rebuild_from`). That statement takes the write lock; SQLite waits up to `BUSY_TIMEOUT_MS` = 5000 ms for it (`src/librarian/derived/schema.rs:22`, set at `schema.rs:308`). The write transaction of a full build holds the lock for about 1.2 s in a release build here (the gaps between the `derived index refreshed` lines in Evidence are 1.17 to 1.34 s), and the other processes wait for it. They do not wait in a queue: SQLite's busy handler sleeps and polls (the bundled `sqliteDefaultBusyCallback` sleeps 1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50 and then 100 ms between tries, `sqlite3.c` in `libsqlite3-sys`), so which waiting process takes the lock when it is released is not decided by who arrived first, and a process can be passed over again and again until its 5000 ms are used. With N processes the total time to write is about N x 1.2 s, so a process that is passed over until its 5 s end fails; from N=5 that is a matter of chance (3 of 15 runs in release), at N=8 it was 3 of 8 in each of 2 runs, and in a dev build (cold build of 19 to 24 s, hold not measured) 2 of 5 in 3 of 3 runs. The refresh path of a warm index did not fail in the same way (see Evidence). The first draft of this record modelled a first-come queue ("the k-th process waits about (k-1) x 1.2 s"); the run-to-run spread at N=5 (a failure in 3 runs of 15, not in every run) does not fit that, and the polling does.
 
 The statement was identified by measurement, not by reading: a throwaway copy of the code with `.context("STMT ...")` on each statement of `rebuild_from` reported `STMT delete checkout: database is locked: Error code 5` on every failure (8 processes, 2 runs, 6 failures). The unmodified binary's failure text has no statement name, because those statements carry no `.context`.
 
@@ -67,7 +67,7 @@ Dev build (opt-level 0), N=3: 0 of 3 runs failed (wall 19 to 23 s). N=5: 3 of 3 
 
 Warm index after one uncommitted edit (the refresh runs concurrently): N=2, 6 runs: 0 failed (wall 0.15 to 0.17 s); N=5, 6 runs: 0 failed (wall 0.16 to 0.26 s).
 
-The write queue, from the `derived index refreshed` log lines of one N=5 release run (separate catalogs): the four successful processes logged at 18.298, 19.465, 20.809 and 22.089 (seconds of the minute), gaps of 1.17, 1.34 and 1.28 s; the failing process, started at 12.40, logged its error at 21.99, before the fourth writer finished.
+The order of the writes, from the `derived index refreshed` log lines of one N=5 release run (separate catalogs): the four successful processes logged at 18.298, 19.465, 20.809 and 22.089 (seconds of the minute), gaps of 1.17, 1.34 and 1.28 s; the failing process, started at 12.40, logged its error at 21.99, before the fourth writer finished.
 
 The first sighting was in this task's own test run: three `cli_doc` tests that did not set a cwd ran the dev-build CLI in the checkout itself, on a loaded machine with a 182 MB index. Two of them failed with the text above after about 25 s (the third's failure was not read). That was attributed to `derived.db` before it was measured; the measurements above support it.
 
@@ -80,7 +80,7 @@ The first sighting was in this task's own test run: three `cli_doc` tests that d
 Not started. A remedy changes the lock design, the busy timeout or the build, which is an operator ruling.
 
 ## Tests added
-None. A test would need N processes and a cold index of a repository big enough that the write hold times the queue past 5 s; the probe script is the instrument.
+None. A test would need N processes and a cold index of a repository big enough that the writes of N processes together outlast the 5 s timeout of one that is passed over; the probe script is the instrument.
 
 ## Workarounds
 Run the CLI once on a fresh checkout before running many at once (`codescout doc find --limit 1`), or retry a call that exits 1 with `database is locked`. A test harness should run each CLI process in its own temporary directory, not in the checkout (`tests/cli_doc.rs::run_cmd` does since E4c-1 Task 4).

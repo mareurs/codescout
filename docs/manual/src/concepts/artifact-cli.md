@@ -117,7 +117,7 @@ skips with `not a single-writer document`, `document unreadable: <why>` or
 codescout doc find --kind tracker --status active
 
 # Machine-readable JSON
-codescout doc find --kind tracker --status active --json | jq '.[] | .id'
+codescout doc find --kind tracker --status active --json | jq '.items[] | .id'
 
 # Body of one artifact
 codescout doc get abc123 --full

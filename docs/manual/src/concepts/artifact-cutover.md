@@ -560,18 +560,30 @@ it is on MCP, and a refused key leaves no audit stamp.
 | `doc(create)` result, in every repository | string, or `null` when the name gives none | path of the new file |
 
 `rel_path` is relative to the git root, with `/` separators. At scope `umbrella` and
-`all` it is relative to the git root of the item's own `repo`. A `create` result is
-`{id, abs_path, rel_path, key}`; a create of an entry in a collection adds `collection`.
+`all` it is relative to the git root of the item's own `repo`. In a write result
+(`create`, `link`, `augment`, `append_entry`, `update_entry`) it is relative to the first
+managed root that contains the file: the session's git root, then its project root, then
+the workspace roots. In an ordinary session that is the git root. It is left out when no
+managed root holds the file. A `create` result is `{id, abs_path, rel_path, key}`; when
+no managed root holds the new file, `rel_path` is left out and `key` is `null`. A create
+of an entry in a collection adds `collection`.
 `doc(update)` results, `doc(state_at)` results and `doc(graph)` nodes do not change,
 and a read of the old catalog gains no field. `id` and `abs_path` remain in every output
 that has them until the cutover window (E4c-2) removes them.
 
-`doc(link)` and `doc(augment)` name the file they wrote, so their answer may carry
-`abs_path` and `rel_path`: `{"status": "ok", "abs_path": …, "rel_path": …}`. In
+`doc(link)`, `doc(augment)`, `doc(append_entry)` and `doc(update_entry)` name the file they
+wrote, so their answer carries `abs_path` and `rel_path`. `link` and `augment` answered the
+bare string `"ok"`; the answer is now `{"status": "ok", "abs_path": …, "rel_path": …}`, and in
 `codescout doc link --json` and `codescout doc augment --json` that replaces the string
-`"ok"`. `rel_path` is left out when no managed root holds the file, a session in a linked
-worktree adds `requested_id`, and a `supersedes` link answers its own object (`ok`,
-`superseded`, `text_twin`) with the paths added. A `link` whose text twin was skipped
+`"ok"`. `append_entry` and `update_entry` already answered with an object (`id` or `entry_id`,
+`artifact_id`, …), and the two paths are added to it. A `link` names its source's file; a
+`supersedes` link names the destination's file, whose `status` it changes, and answers its own
+object (`ok`, `superseded`, `text_twin`) with the paths added. `rel_path` is left out when no
+managed root holds the file. `requested_id` is added only when the write landed on another row
+than the id passed: a session in a linked worktree that writes to a main-checkout id lands on
+the worktree's own copy, a row with another id, and the answer names the id that was passed.
+A write that lands on the row it named adds none, and an answer that has a `requested_id` of
+its own keeps it. A `link` whose text twin was skipped
 answers `{"ok": true, "text_twin": …, "abs_path": …, "rel_path": …}`. The human mode of
 the CLI still prints `ok`.
 
@@ -592,8 +604,13 @@ Three things differ from a server call:
   is the repository's. `--project` naming another repository reads that repository.
   From a linked worktree the CLI gives the ids and paths the server gives.
 - **Umbrellas.** The CLI takes umbrellas from the global registry only. The server also
-  reads the project's own `.codescout/workspace.toml`. A project that declares its
-  umbrella only there has no umbrella in the CLI, and `scope="umbrella"` is refused.
+  reads the project's own `.codescout/workspace.toml`, but only to name the project's
+  umbrella: the members of an umbrella are looked up in the global registry on the server
+  too. A project that declares its umbrella only in its own file has no umbrella in the
+  CLI, and `scope="umbrella"` is refused ("scope=umbrella but no umbrella declared"). On
+  the server it has an umbrella name that nothing can serve, and the same scope is refused
+  ("umbrella `<name>` not found"). Both doors refuse; the record is
+  `docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md`.
 - **The timeout.** The CLI does not read the project's `tool_timeout_secs`; it uses the
   default, 60 seconds. At scope `umbrella` or `all` the member opens share a deadline of
   half of it: 30 seconds (see Partial answers).
@@ -619,10 +636,14 @@ process that a hook runs on a fresh checkout can pay the first build; whether th
 hook's timeout covers it is not checked here.
 
 Several processes that start together on a checkout with no `derived.db` each build
-the whole index and then wait for one write lock. A process that waits longer than 5
-seconds exits 1 with `database is locked` and prints no answer. In a release build, 3
-of 15 runs of 5 processes had one such failure; 25 runs of 2 or 3 processes had none.
-A repeat call succeeds, because the index exists by then; run one read first when you
+the whole index and then wait for one write lock. SQLite does not queue the waiters: it
+polls for the lock, so a process can be passed over again and again. One that waits longer
+than 5 seconds exits 1 with `database is locked` and prints no answer. Measured on this
+repository, in a release build: 25 runs of 2 or 3 processes had no failure; 3 of 15 runs
+of 5 processes had one failed process each (3 of 75 processes); 2 of 2 runs of 8 processes
+had 3 failed processes each. In a dev build, which is the build the tests use: 3 runs of 3
+processes had no failure, and 3 of 3 runs of 5 processes had 2 failed processes each. A
+repeat call succeeds, because the index exists by then; run one read first when you
 start many. The remedy is not decided. The record is
 `docs/issues/2026-11-19-concurrent-cold-doc-reads-on-one-checkout-fail-with-database-is-locked.md`,
 and the probe is `scripts/probe-cli-derived-timing.py`.
