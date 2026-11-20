@@ -16,6 +16,21 @@
 //! derived path until its plan): semantic `find` and `librarian(context)` (E5); `delete`,
 //! `gather`, `refresh` and `list_stale` (E6); `move`, `graft` and `rekey_prefix` (E7); `doctor`
 //! and `audit_log` (E8).
+//!
+//! What the sweep does not see, within the actions it runs:
+//!
+//! - What the MCP dispatch adds: the sweep calls `Artifact::call` and `Librarian::call`, so
+//!   nothing `Tool::call_content` (`src/tools/core/types.rs`) does runs, such as the `wrote_to`
+//!   checkout path that `annotate_write_root` puts on a write in a repository with linked
+//!   worktrees, or the guide-hint blocks (`src/tools/core/guide_emit.rs`).
+//! - Refusals: every call here succeeds, so no refusal message is read.
+//! - The `withheld` text that `read_door::withhold_row_fields` puts on a `find` item whose file
+//!   the read door refuses.
+//! - E4c2-R3 cases (c) and (d): every document is uniquely keyed and in the session's
+//!   repository, and every check runs, so no output keeps `id` for another repository or for a
+//!   check that could not run. Umbrella scope is not reached either: `find` runs at its default
+//!   scope.
+//! - The CLI human renderers (`src/cli/format.rs`), which print these outputs in another shape.
 
 use std::path::{Path, PathBuf};
 
@@ -143,6 +158,10 @@ const NEW_PLAN: &str = "docs/specs/new-plan.md";
 const PRIOR_PLAN: &str = "docs/specs/prior-plan.md";
 const TRACKER_REL: &str = "docs/trackers/ledger.md";
 const BUG: &str = "docs/issues/open-bug.md";
+
+/// The items a structured `find` lists in the fixture before any write: its documents but
+/// `old-plan`, whose `status: superseded` the default `find` leaves out (measured 2026-11-20).
+const FIND_ITEMS: usize = 6;
 
 fn spec_text(title: &str, status: &str, body: &str) -> String {
     format!("---\nkind: spec\ntitle: {title}\nstatus: {status}\n---\n\n# {title}\n\n{body}\n")
@@ -428,8 +447,9 @@ fn findings(outputs: &Value, root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every object of `v` that names a document (it has a `rel_path`), and the `state_at` top level,
-/// that carries neither a non-empty `key` nor a non-empty `id`.
+/// Every object of `v` that names a document (it has a `rel_path`, or it is a `graph` artifact
+/// node, `{node_type: "artifact"}`, which has none), and the `state_at` top level, that carries
+/// neither a non-empty `key` nor a non-empty `id`.
 fn unaddressable(v: &Value, pointer: &str, acc: &mut Vec<String>) {
     let named = |obj: &serde_json::Map<String, Value>, field: &str| {
         obj.get(field)
@@ -443,7 +463,9 @@ fn unaddressable(v: &Value, pointer: &str, acc: &mut Vec<String>) {
             }
         }
         Value::Object(map) => {
-            let names_a_document = map.contains_key("rel_path") || pointer == "/state_at";
+            let names_a_document = map.contains_key("rel_path")
+                || map.get("node_type").and_then(Value::as_str) == Some("artifact")
+                || pointer == "/state_at";
             if names_a_document && !named(map, "key") && !named(map, "id") {
                 acc.push(pointer.to_owned());
             }
@@ -457,7 +479,8 @@ fn unaddressable(v: &Value, pointer: &str, acc: &mut Vec<String>) {
 
 // mutation (run 2026-11-20): skip `DocNames::put` in get_derived.rs, in workspace_state_at.rs, or
 // in create.rs: the sweep reports `/get/id` and `/get/abs_path`, `/workspace_state_at/artifacts/N/id`,
-// or `/create/id`.
+// or `/create/id`. Drop `key` from a derived `graph` artifact node (graph.rs `derived_graph`): the
+// walk reports `/graph/nodes/N`; give it a wrong key: the graph-key assertion reds (fix wave F5).
 #[tokio::test]
 async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
     let (_tmp, root, ctx) = fixture();
@@ -499,6 +522,45 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         gaps.is_empty(),
         "objects that name a document carry neither `key` nor `id`: {gaps:?}\n(outputs: \
          {outputs:#})"
+    );
+
+    // The walks above have something to walk: `find` lists the fixture's documents, `find` of
+    // bugs its one bug, and the `graph` of `alpha` has artifact nodes named by key and an edge.
+    let items = |name: &str| -> Vec<Value> {
+        outputs[name]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} items: {outputs:#}"))
+            .clone()
+    };
+    let keys_of =
+        |list: &[Value]| -> Vec<Value> { list.iter().map(|i| i["key"].clone()).collect() };
+    assert_eq!(items("find").len(), FIND_ITEMS, "{outputs:#}");
+    assert!(
+        keys_of(&items("find")).contains(&json!("alpha")),
+        "a find item names `alpha` by key: {outputs:#}"
+    );
+    assert_eq!(
+        keys_of(&items("find_bugs")),
+        [json!("open-bug")],
+        "{outputs:#}"
+    );
+    let graph_nodes = outputs["graph"]["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("graph nodes: {outputs:#}"));
+    let artifact_keys: Vec<&Value> = graph_nodes
+        .iter()
+        .filter(|n| n["node_type"] == "artifact")
+        .map(|n| &n["key"])
+        .collect();
+    assert!(
+        artifact_keys.contains(&&json!("alpha")) && artifact_keys.contains(&&json!("beta")),
+        "the graph of `alpha` names its artifact nodes by key: {outputs:#}"
+    );
+    assert!(
+        outputs["graph"]["edges"]
+            .as_array()
+            .is_some_and(|edges| !edges.is_empty()),
+        "the graph of `alpha` has an edge: {outputs:#}"
     );
 
     // The sweep is not vacuous: each output that names a document by key does so.
