@@ -111,6 +111,36 @@ mod tests {
         );
         assert_eq!(store.read("notes").unwrap().unwrap(), dropped.content);
     }
+    /// A `drop` that would balance a topic whose own fences do not balance is refused, and the
+    /// topic is left as it was: removing the section that holds the stray fence (or one fence of a
+    /// pair) would turn a real sibling into code inside another section, where a later write
+    /// deletes it.
+    #[test]
+    fn a_topic_drop_that_would_balance_the_fences_is_refused_and_writes_nothing() {
+        let d1 = "# T\n\n## Now\n\n```\n## code\n```\n\n## Other\n\n```\nstray\n";
+        let xyz = "# T\n\n## X\n\n```\nstray\n\n## Y\n\n```\n\n## Z\n\nz\n\n```\n";
+        for (doc, subject, open) in [(d1, "Now", 11), (xyz, "X", 16), (xyz, "Y", 16)] {
+            let (_dir, store) = store_with(doc);
+            let err = apply(&store, None, "notes", TopicVerb::Drop { subject }).unwrap_err();
+            let GuardedWriteError::Failed(e) = err else {
+                panic!("expected Failed, got {err}");
+            };
+            let refusal = e
+                .downcast_ref::<RecoverableError>()
+                .expect("a RecoverableError");
+            assert!(
+                refusal.message.contains(&format!(
+                    "the fence opened on its line {open} is never closed"
+                )) && refusal.message.contains("would balance them"),
+                "{subject}: {refusal}"
+            );
+            assert_eq!(
+                store.read("notes").unwrap().unwrap(),
+                doc,
+                "{subject}: nothing written"
+            );
+        }
+    }
 
     #[test]
     fn topic_apply_adds_the_topic_name_to_a_not_found_error_and_keeps_the_hint() {
