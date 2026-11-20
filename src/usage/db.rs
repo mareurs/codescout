@@ -1503,7 +1503,7 @@ fn backfill_legacy_rows(conn: &Connection, project_root: &str) -> Result<()> {
         rows.collect::<std::result::Result<_, _>>()?
     };
     for (id, tool_name, msg) in unclassified {
-        if let Some(family) = normalize_err_family(&tool_name, &msg) {
+        if let Some(family) = normalize_err_family(super::door::underlying_tool(&tool_name), &msg) {
             conn.execute(
                 "UPDATE tool_calls SET err_family = ?1 WHERE id = ?2",
                 params![family, id],
@@ -5722,6 +5722,36 @@ mod tests {
             1,
             "the marker is forced odd so it can never be 0"
         );
+    }
+
+    /// A door row is `call:<tool>`, but the message is classified by the tool it called, as the
+    /// write path does (`door::record_call`): else the backfill leaves a family empty, or gives it
+    /// another one, the day a rule keyed on a tool name matches that tool (residual
+    /// `2026-11-19-test-strength-and-classification-minors-deferred-from-the`). The rule used here is
+    /// keyed on `read_file`; the door calls only `doc` today, and no `doc` rule exists yet.
+    #[test]
+    fn the_backfill_classifies_a_door_row_by_the_tool_it_called() {
+        let msg = "section \"a\" spans 9 lines — exceeds inline threshold";
+        // The precondition: the rule is tool-keyed, so the prefixed name must not match it.
+        assert!(normalize_err_family("read_file", msg).is_some());
+        assert!(normalize_err_family("call:read_file", msg).is_none());
+
+        let dir = TempDir::new().unwrap();
+        let conn = open_db(dir.path()).unwrap();
+        conn.execute(
+            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, error_msg, project_root, err_family) \
+             VALUES ('call:read_file', 5, 'recoverable_error', ?1, '/repo', NULL)",
+            params![msg],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 0;").unwrap();
+        drop(conn);
+
+        let conn = open_db(dir.path()).unwrap();
+        let fam: Option<String> = conn
+            .query_row("SELECT err_family FROM tool_calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fam.as_deref(), normalize_err_family("read_file", msg));
     }
 
     #[test]

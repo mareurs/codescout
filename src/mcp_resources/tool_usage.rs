@@ -7,7 +7,7 @@
 //!
 //! Returns JSON with fields: `window`, `scope` (what the recorder can and cannot
 //! see: codescout MCP calls only), `total_calls`, `tools[]`,
-//! `prune_candidates[]` (known tools called < LOW_CALL_THRESHOLD times),
+//! `prune_candidates[]` (tools recorded with fewer than LOW_CALL_THRESHOLD calls, by stored name),
 //! `unused_tools[]` (registered tools with zero calls in the window).
 
 use super::{ResourceBytes, ResourceDescriptor, ResourceError, ResourceProvider};
@@ -82,7 +82,9 @@ struct Report<'a> {
     low_call_threshold: i64,
     total_calls: i64,
     tools: Vec<ReportEntry<'a>>,
-    /// Known tools whose call count is below `low_call_threshold`.
+    /// Tools recorded in the window with fewer than `low_call_threshold` calls (and more than
+    /// none), by the name stored in the row: the registered set is not checked, so a retired tool
+    /// name still appears. Door rows (`call:<tool>`) are left out.
     prune_candidates: Vec<&'a str>,
     /// Registered tools not present in usage stats at all (zero calls).
     unused_tools: Vec<String>,
