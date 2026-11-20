@@ -33,7 +33,7 @@ Unverified. Read by the reviewer of that branch: `stub()` in `src/cli/boxes/run_
 - The reviewer's reading of `run_verb.rs` (lines above). The commit that fixed `768aba4b6416840c` adds no child process to these tests.
 
 ## Hypotheses tried
-None beyond the reading above.
+Loop run, 2026-11-20: 25 runs of `scripts/with-slot.sh cargo test -p codescout --lib -- cli::boxes::run_verb --test-threads=16`. A forced recompile (`touch src/cli/boxes/run_verb.rs`) preceded runs 1, 6, 11, 16 and 21. Result: 25 of 25 exit 0, no panic text. This does not confirm or reject the `ETXTBSY` suspicion: the race did not occur in 25 runs, and the earlier two failures stay unexplained. Total without a reproduction: more than 55 runs.
 
 ## Fix
 None yet. If the race is real, a way out is to write the script and keep no writable fd open across a fork (for example write to a temporary name and `rename`, or serialize the tests that fork while a script is open), but that is not decided and not tested.
