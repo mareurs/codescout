@@ -12,7 +12,7 @@ tags:
 - worktree
 opened: 2026-11-19
 severity: medium
-unverified: The fix is covered by two tests with a mock language server and has no live check on a rebuilt binary. The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s, what calls 2 and 3 waited on in runs 1 and 2, and what call 2 of run 3 waited on during 21 s of silence are NOT shown.
+unverified: The live check is two runs on one machine; call 1 ended at the budget in both (55.1 s and 55.0 s). The seed document_symbols wait before the walk has no bound of its own. Why rust-analyzer cancelled the requests at 42.7 s in the first debug run and which progress token stayed open are NOT shown. The wait of the 3 hops is bug d90f74144f1022c7.
 ---
 
 # BUG: call_graph on a cold language server has no time bound, so its first call ends at the 60 s tool timeout with no result
@@ -101,7 +101,37 @@ Ask again after about a minute: a second call took 26.7 s in run 3 and gave a fu
 
 ## Resume
 
-Rebuild (`./scripts/rb.sh`), restart, and repeat the reproduction above on a fresh worktree: call 1 should end near 55 s with the partial result and the warning, not at the 60 s tool timeout. Compare only call 1 across runs. Then decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change.
+Live check, 2026-11-19, rebuilt binary (built 19:55:23, after `4bd546161`), fresh detached worktree, `scripts/probe-mcp-call.py` with `call_graph` `lsp_root_for` `callers`, 7 calls, script `run_cg_fixcheck_20261119.sh`:
+
+| call | took | result |
+|---|---|---|
+| 1 | 55.1 s | `isError: false`; warning `call_graph could not analyze 3 hop(s)` naming `get_lsp_client` and `list_overview` (and a third hop cut off by the probe's 400-character limit): `the call ran out of time waiting for the language server` + hint |
+| 2 | 40.6 s | 9 edges across 6 files |
+| 3 | 14.6 s | 9 edges across 6 files |
+| 4-7 | 5.5 to 7.4 s | 9 edges across 6 files |
+
+Call 1 ended at the 55 s budget with a warning and no tool timeout, so the fix does what the tests say on a real server. It does not remove the cold cost: call 2 still waited 40.6 s. Server log: `call-graph-fixcheck-20261119.server.log` (3592 lines, scratchpad of the session, not kept).
+
+Still open: decide whether the seed `document_symbols` wait and a tree-sitter fallback for the hop that ran out of time are worth a change; find what call 2 waits on.
+
+## What calls 2 to 4 of the live check waited on
+
+Read from the debug server log of the live check (`call-graph-fixcheck-20261119.server.log`, scratchpad, not kept):
+
+- Call 2 (40.6 s): after its first second the log holds only `textDocument/references` requests. 600 answers, every one `response_bytes=4` (`null`), at a steady 15 per second. 15 per second is 3 hops that each ask again every 200 ms.
+- Call 3 (14.6 s): the same, 15 per second, all `null`. The call ended at 17:59:08.7, one second after 2 `$/progress` notifications at 17:59:07, which fits the 1 s `PROGRESS_DEBOUNCE`.
+- Call 4 (5.4 s): the same 3 hops ask `references` every 200 ms, all `null`, for 5 s. That is the 5 s `not_answered_budget` of `request_until_answered`, so those hops wait 5 s on every call even when the server is ready (calls 4 to 7 took 5.4 to 7.4 s).
+- In each call 8 hops ran `prepareCallHierarchy`; 3 answered `[]` (2 bytes). A hop with no hierarchy item goes to `resolve_via_ts`, which calls `references()`. That is where the repeated asks come from.
+- Call 2 ended at 40.6 s, which is `PROGRESS_CEILING`. `keep_waiting` extends a `null` wait past 5 s only while `progress.busy` is true, so a progress token was open from before 17:58:10 on; the log shows `$/progress` only at 17:58:15 to 17:58:16 (67 notifications) in call 2, and does not print token names.
+- Call 2 and call 4 returned the same 9 edges (all depth 1): the extra 35 s of call 2 added no edge that call 4 lacks.
+
+NOT shown: which 3 symbols are the hops that wait (a guess, the `#[test]` functions of `path_security.rs`, is not confirmed: `references` on one of them from the main checkout answered with its own definition, not `null`); which progress token stayed open; why the server answers `null` to `references` at those positions; whether the answer ever turns into data for them (it did not in 54 s of this run). The log does not name the hop's symbol, so the next step is a debug line in `one_hop_at` with the symbol, the `prepareCallHierarchy` answer and the time each hop took.
+
+One run on the warm main checkout (not the probe) gave 53 edges, all `lsp`, and one hop `call` direction=callers: `LSP request timed out after 30s: callHierarchy/incomingCalls`, reported in the warning.
+
+## The 3 hops, named (2026-11-20)
+
+A second live run on a binary with the per-hop debug lines (`3924d249a`) named them: `list_overview`, `get_lsp_client` and `resolve_range_via_document_symbols`, each at col 0 of its declaration (`pub(super) async fn …`), not at its name. The seed `lsp_root_for` itself also had no call hierarchy item in the fresh worktree, and its `references` call took 22.3 s on the cold call. This second defect (wrong position, and 0 edges at depth 2 with no warning) is bug `d90f74144f1022c7`. The earlier guess in this file that the 3 hops were `#[test]` functions is refuted.
 
 ## References
 

@@ -46,7 +46,7 @@ pub async fn run(args: PyArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::MODULE_TEXT;
-    use crate::librarian::tools::artifact::advertised_actions;
+    use crate::librarian::tools::artifact::callable_actions;
 
     /// The names of the `_Doc` methods written as `    def <name>(self, **args):`.
     fn action_methods() -> Vec<&'static str> {
@@ -61,19 +61,19 @@ mod tests {
 
     #[test]
     fn the_module_has_a_method_for_every_advertised_doc_action() {
-        let actions = advertised_actions();
-        assert!(!actions.is_empty(), "doc advertises no actions");
+        let actions = callable_actions();
+        assert!(!actions.is_empty(), "doc has no callable actions");
         for name in actions {
             let signature = format!("    def {name}(self, **args):");
             assert!(
                 MODULE_TEXT.contains(&signature),
-                "codescout.py has no `{signature}` for the advertised doc action `{name}`"
+                "codescout.py has no `{signature}` for the doc action `{name}`"
             );
         }
         for method in action_methods() {
             assert!(
                 actions.iter().any(|a| a == method),
-                "codescout.py defines `_Doc.{method}`, which is not an advertised doc action"
+                "codescout.py defines `_Doc.{method}`, which is not a doc action"
             );
         }
     }

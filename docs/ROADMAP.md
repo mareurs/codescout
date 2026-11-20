@@ -519,8 +519,8 @@ JSON map — while the librarian type carries only `message` + a plain `hint:
 Option<String>` and its constructors return `anyhow::Error` directly rather than
 `Self`. `src/librarian/adapter.rs::bridge_recoverable_error` converts the librarian
 type into the host type so `route_tool_error` (which downcasts to the host type
-only) can render it; `src/librarian/server.rs` is a second, unbridged serving path
-that downcasts to the librarian type natively.
+only) can render it. `src/librarian/server.rs`, a second serving path that downcast to
+the librarian type natively, had no caller and was removed on 2026-11-19.
 
 **Why not done now:** collapsing means folding the librarian type's `hint` into
 `Guidance::Hint` and deleting both the librarian type and the bridge — but the two

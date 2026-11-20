@@ -6,7 +6,10 @@ usage notes on demand via the `doc://codescout-tool-guide` resource.
 
 ## Motivation
 
-The MCP tool list is sent to the LLM on every turn. Bloated descriptions waste
+Claude Code 2.1.328 defers MCP tools: its first request lists only their names,
+and `ToolSearch` loads a tool's description and schema on demand (measured
+2026-11-19, see `docs/trackers/claude-code-tool-schema-wire-measurements.md`).
+After a tool loads, its bytes travel in later requests. Bloated descriptions waste
 context tokens with prose that is only occasionally useful. This feature separates
 *what the tool does* (short, always paid) from *how to use it well* (long, paid
 only when the agent asks).
@@ -19,9 +22,9 @@ A new optional method on the `Tool` trait:
 fn long_docs(&self) -> Option<&str> { None }
 ```
 
-Tools with long documentation override it. Currently populated for the five most
-complex tools: `symbols`, `symbols`, `semantic_search`, `run_command`,
-`memory`.
+Tools with long documentation override it. Currently populated for six tools:
+`edit_file`, `memory`, `run_command`, `semantic_search`, `symbol_at` and
+`symbols`.
 
 ## doc://codescout-tool-guide
 
@@ -39,6 +42,8 @@ the current tool set.
 
 ## Guard test
 
-`tool_descriptions_stay_under_budget` in `src/server.rs` asserts that every
-registered tool's `description().len() <= 300`. The test fails at compile time if
-a future tool exceeds the budget.
+`every_tool_description_is_under_its_cap` in `src/server.rs` asserts that every
+registered tool's description is within `Tool::description_cap()`, counted in
+characters. The default cap is 300. Only `doc` and `librarian` raise it, and
+`only_the_two_dispatchers_raise_the_description_cap` pins that set. The test fails
+the test run if a tool exceeds its cap.

@@ -593,7 +593,8 @@ pub(crate) fn key_below(root: &std::path::Path, rel_path: &str) -> Option<String
     key_of(rel_path).ok().map(|k| k.as_str().to_owned())
 }
 
-/// The actions a tool's schema advertises: its `action` enum.
+/// The actions a tool's callable schema accepts: its `action` enum (the full callable list,
+/// not the shorter list the MCP surface advertises).
 ///
 /// The enum is the one list of valid actions that a test already holds against each tool's
 /// dispatch arms (`every_advertised_action_reaches_a_dispatch_arm`), so the unknown-action check
@@ -616,14 +617,14 @@ pub(crate) fn schema_actions(schema: &serde_json::Value) -> Vec<String> {
 /// adapter's `is_write` says so, and a read-only activation then names the action instead of
 /// answering "File writes are disabled".
 ///
-/// An arm that is not advertised is therefore unreachable, not unguarded: adding a mutating
-/// action means advertising it, and the write guard then applies to it.
+/// An arm that is not in the schema enum is therefore unreachable, not unguarded: adding a
+/// mutating action means adding it to the enum, and the write guard then applies to it.
 /// docs/issues/archive/2026-11-08-unknown-doc-action-is-refused-as-a-read-only-write.md
 pub(crate) fn action_is_unknown(known: &[String], action: &str) -> bool {
     !known.is_empty() && !known.iter().any(|a| a == action)
 }
 
-/// The answer to an action a tool does not advertise. The list is the schema enum's, so it
+/// The answer to an action a tool does not accept. The list is the schema enum's, so it
 /// cannot drift from what the schema says.
 pub(crate) fn unknown_action_error(action: &str, known: &[String]) -> anyhow::Error {
     LibrarianRecoverableError::new(format!(
@@ -656,6 +657,23 @@ pub(crate) fn action_required_error(known: &[String]) -> anyhow::Error {
 /// sites is `observer-blindness:OB-20`'s fifth shape — the copies drift and only one gets
 /// fixed.
 ///
+/// **Four cases, told apart by serde's own text.** `unknown field` gets the accepted-set
+/// message. `missing field` keeps the `requires …` lead, which lists the action's own
+/// required parameters: serde reports a missing field of a NESTED object the same way
+/// (`missing field \`prompt\`` inside `create`'s `augment`), so there the lead still names the
+/// action's own parameters and only the tail names the real field. `duplicate field` (a key
+/// given twice, or under an alias such as `id` and `artifact_id`) says so in its hint.
+/// Everything else (`invalid type`, `invalid value`, an unknown variant) is a value that
+/// arrived and was refused: it keeps the tool and action as its lead, drops `requires`, and
+/// the hint says a parameter has the wrong type or value. A wrongly typed optional parameter
+/// used to be refused as `requires 'id'` with a valid `id` in the call.
+/// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+///
+/// The lead of the last two cases is the text of `required_message` before ` requires `, which
+/// is `doc(action="x")` or `librarian(action="x")` at every call site; `action` is the
+/// fallback for a `required_message` that does not follow that shape. serde's text does not
+/// name the parameter, so the hint cannot either.
+///
 /// **The type is `crate::tools::RecoverableError`, the HOST one, and this module imports
 /// neither** — so it is spelled in full here on purpose. The librarian's own
 /// `LibrarianRecoverableError` (line 45) is a different type with a different shape
@@ -671,6 +689,12 @@ pub(crate) fn deser_error(
     required_hint: &str,
 ) -> anyhow::Error {
     let msg = e.to_string();
+    let lead = || {
+        required_message.split_once(" requires ").map_or_else(
+            || format!("doc(action=\"{action}\")"),
+            |(l, _)| l.to_string(),
+        )
+    };
     if msg.starts_with("unknown field") {
         crate::tools::RecoverableError::with_hint(
             format!("doc(action=\"{action}\"): {msg}"),
@@ -680,10 +704,28 @@ pub(crate) fn deser_error(
              source's own fields (uri/kind/payload), not the event's.",
         )
         .into()
-    } else {
+    } else if msg.starts_with("missing field") {
         crate::tools::RecoverableError::with_hint(
             format!("{required_message}: {msg}"),
             required_hint,
+        )
+        .into()
+    } else if msg.starts_with("duplicate field") {
+        crate::tools::RecoverableError::with_hint(
+            format!("{}: {msg}", lead()),
+            format!(
+                "A parameter was given twice, or under two names (an alias counts as the same \
+                 parameter). Send it once. {required_hint}"
+            ),
+        )
+        .into()
+    } else {
+        crate::tools::RecoverableError::with_hint(
+            format!("{}: {msg}", lead()),
+            format!(
+                "A parameter has the wrong type or value: the message gives the value and what \
+                 was expected. {required_hint}"
+            ),
         )
         .into()
     }
@@ -1067,5 +1109,265 @@ mod required_param_routing_tests {
                  restatement of the field name; got hint: {hint}"
             );
         }
+    }
+
+    /// docs/issues/2026-11-20-a-wrongly-typed-doc-parameter-is-refused-under-a-message-that-says-the-action-requires-id.md
+    ///
+    /// A wrongly typed argument must not be refused as a missing one. With a valid `id` in the
+    /// call, `requires 'id'` sends the reader to audit a parameter that is correct, while the real
+    /// answer sits in serde's own text behind it. One row per entry point that parses `Args`:
+    /// its required parameters well typed, and ONE other value of the wrong type. The sibling
+    /// test above keeps the other direction: a missing parameter still gets the `requires` lead.
+    ///
+    /// Table-driven on purpose: the defect is a CLASS (the lead was written once per site, and
+    /// only the sites that went through `deser_error` could ever tell the two cases apart).
+    #[tokio::test]
+    async fn a_wrongly_typed_argument_is_not_refused_as_a_missing_one() {
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        const ID: &str = "0000000000000000";
+
+        // (the action's name as the caller writes it, the refusal)
+        let cases: Vec<(&str, anyhow::Error)> = vec![
+            (
+                "get",
+                get::call(&c, json!({"id": ID, "include_links": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "graph",
+                graph::call(&c, json!({"id": ID, "depth": "2"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "link",
+                link::call(&c, json!({"src_id": ID, "dst_id": ID, "rel": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "gather",
+                refresh::call(&c, json!({"id": 5})).await.unwrap_err(),
+            ),
+            (
+                "rekey_prefix",
+                rekey_prefix::call(
+                    &c,
+                    json!({"id": ID, "from": "T", "to": "SRI", "force": "true"}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "state_at",
+                state_at::call(&c, json!({"id": ID, "timestamp": "5"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "event_list",
+                timeline::call(&c, json!({"artifact_id": ID, "since": "5"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "update_entry",
+                update_entry::call(
+                    &c,
+                    json!({"id": 5, "entry_collection": "c", "entry_id": "T-1"}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "append_entry",
+                append_entry::call(&c, json!({"id": ID, "id_prefix": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "create",
+                create::call(
+                    &c,
+                    json!({"rel_path": "docs/x.md", "kind": "plan", "title": "t", "body": 5}),
+                )
+                .await
+                .unwrap_err(),
+            ),
+            (
+                "delete",
+                delete::call(&c, json!({"id": ID, "force": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "graft",
+                graft::call(&c, json!({"from_id": ID, "into_id": ID, "force": "true"}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "move",
+                mv::call(&c, json!({"id": ID, "new_rel_path": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+            (
+                "update",
+                update::call(&c, json!({"id": 5})).await.unwrap_err(),
+            ),
+            (
+                "merge_worktree",
+                merge_worktree::call(&c, json!({"root": 5}))
+                    .await
+                    .unwrap_err(),
+            ),
+        ];
+        assert_eq!(cases.len(), 15, "anti-vacuity: every row was built");
+
+        for (action, e) in cases {
+            let r = e.downcast_ref::<RecoverableError>().unwrap_or_else(|| {
+                panic!(
+                    "{action}: a refusal must arrive as `crate::tools::RecoverableError`; got: {e}"
+                )
+            });
+            let msg = r.to_string();
+            assert!(
+                !msg.contains("requires"),
+                "{action}: a wrong type is not a missing parameter; got: {msg}"
+            );
+            assert!(
+                msg.contains("invalid type"),
+                "{action}: the refusal must carry serde's own account of the value; got: {msg}"
+            );
+            assert!(
+                msg.contains(&format!("(action=\"{action}\")")),
+                "{action}: the refusal must name THIS action; got: {msg}"
+            );
+            let hint = r.hint().unwrap_or_default();
+            assert!(
+                hint.contains("wrong type"),
+                "{action}: the hint must say a parameter has the wrong type; got: {hint}"
+            );
+            assert!(
+                hint.contains("e.g.") || hint.contains("doc("),
+                "{action}: the hint must keep its corrected call; got: {hint}"
+            );
+        }
+    }
+
+    /// `deser_error` is the one place serde's refusals are told apart. Tested here on serde's own
+    /// errors, not through an action, so that a branch no action can reach (the lead fallback for
+    /// a `required_message` without ` requires `) and the serde texts no row of the table above
+    /// produces (`invalid value`, `unknown variant`, `duplicate field`) are still covered.
+    #[test]
+    fn deser_error_tells_serde_refusals_apart() {
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(rename_all = "lowercase")]
+        #[allow(dead_code)]
+        enum Mode {
+            Fast,
+        }
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Probe {
+            id: String,
+            #[serde(default, alias = "also_n")]
+            n: Option<i64>,
+            #[serde(default)]
+            small: Option<u8>,
+            #[serde(default)]
+            mode: Option<Mode>,
+        }
+        const REQUIRED: &str = "doc(action=\"probe\") requires 'id'";
+        const HINT: &str = "e.g. doc(action=\"probe\", id=\"<16-hex>\").";
+        let refuse = |args: serde_json::Value, required: &str| -> RecoverableError {
+            let e = serde_json::from_value::<Probe>(args).unwrap_err();
+            deser_error(e, "probe", required, HINT)
+                .downcast::<RecoverableError>()
+                .expect("the host RecoverableError")
+        };
+
+        // A missing field keeps the `requires` lead and the caller's own hint.
+        let r = refuse(json!({"n": 1}), REQUIRED);
+        assert!(r
+            .to_string()
+            .starts_with(&format!("{REQUIRED}: missing field")));
+        assert_eq!(r.hint(), Some(HINT));
+
+        // An unknown field keeps its accepted-set message.
+        let r = refuse(json!({"id": "x", "zzz": 1}), REQUIRED);
+        assert!(r
+            .to_string()
+            .starts_with("doc(action=\"probe\"): unknown field"));
+        assert!(r
+            .hint()
+            .unwrap_or_default()
+            .contains("additionalProperties:false"));
+
+        // Every other refusal drops `requires`, keeps the action as its lead, and says wrong type.
+        for (args, serde_text) in [
+            (json!({"id": 5}), "invalid type"),
+            (json!({"id": "x", "n": "five"}), "invalid type"),
+            (json!({"id": "x", "small": 300}), "invalid value"),
+            (json!({"id": "x", "mode": "slow"}), "unknown variant"),
+        ] {
+            let r = refuse(args.clone(), REQUIRED);
+            let msg = r.to_string();
+            assert!(
+                msg.starts_with(&format!("doc(action=\"probe\"): {serde_text}")),
+                "{args}: {msg}"
+            );
+            assert!(!msg.contains("requires"), "{args}: {msg}");
+            let hint = r.hint().unwrap_or_default();
+            assert!(hint.contains("wrong type or value"), "{args}: {hint}");
+            assert!(
+                hint.ends_with(HINT),
+                "the caller's own hint is kept: {hint}"
+            );
+        }
+
+        // A key given under two names is a duplicate, and says so instead of "wrong type".
+        let r = refuse(json!({"id": "x", "n": 1, "also_n": 2}), REQUIRED);
+        assert!(r
+            .to_string()
+            .starts_with("doc(action=\"probe\"): duplicate field"));
+        let hint = r.hint().unwrap_or_default();
+        assert!(hint.contains("given twice"), "{hint}");
+        assert!(!hint.contains("wrong type"), "{hint}");
+
+        // A `required_message` without ` requires ` falls back to `doc(action="<action>")`.
+        let r = refuse(json!({"id": 5}), "probe needs an id");
+        assert!(r
+            .to_string()
+            .starts_with("doc(action=\"probe\"): invalid type"));
+    }
+
+    /// The case that gave `deser_error` its `duplicate field` branch, through a real action:
+    /// `state_at` reads `artifact_id` and accepts `id` as an alias, so a call that carries both
+    /// names the same parameter twice. The refusal says so, names the action, and does not claim
+    /// that a parameter is missing or has the wrong type.
+    #[tokio::test]
+    async fn a_parameter_given_under_two_names_is_refused_as_a_duplicate() {
+        let c = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let e = state_at::call(
+            &c,
+            json!({"id": "0000000000000000", "artifact_id": "0000000000000000", "commit": "abc"}),
+        )
+        .await
+        .unwrap_err();
+        let r = e
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal must arrive as the host RecoverableError: {e}"));
+        let msg = r.to_string();
+        assert!(msg.contains("duplicate field"), "{msg}");
+        assert!(msg.contains("(action=\"state_at\")"), "{msg}");
+        assert!(!msg.contains("requires"), "{msg}");
+        assert!(
+            r.hint().unwrap_or_default().contains("given twice"),
+            "{msg}"
+        );
     }
 }

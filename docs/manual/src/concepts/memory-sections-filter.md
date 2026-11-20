@@ -55,4 +55,4 @@ contains the filtered content. When a heading is requested but not found, a
   headings are part of the preamble or carried inside a section body.
 - Sections are returned in **file order**, not request order.
 - The filter applies to topic-based reads only (`action="read"`). Semantic
-  recall (`action="recall"`) is unaffected.
+  search (`action="read"` with `query`) is unaffected.

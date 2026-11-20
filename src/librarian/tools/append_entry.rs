@@ -59,7 +59,7 @@ fn default_entry() -> Value {
 /// first, and [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"append_entry\") requires 'id' and 'id_prefix': {e}"), "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<16-hex>\", id_prefix=\"R\"). For a PROSE ledger pass anchor_heading + title + body TOGETHER and the section is written for you; for a params ledger pass entry_collection + entry + title + body + anchor_heading (the entry is written into the markdown too).")
+        super::deser_error(e, "append_entry", "doc(action=\"append_entry\") requires 'id' and 'id_prefix'", "Name the ledger and its id namespace, e.g. doc(action=\"append_entry\", id=\"<16-hex>\", id_prefix=\"R\"). For a PROSE ledger pass anchor_heading + title + body TOGETHER and the section is written for you; for a params ledger pass entry_collection + entry + title + body + anchor_heading (the entry is written into the markdown too).")
     })?;
     if !a.entry.is_object() {
         return Err(LibrarianRecoverableError::new(

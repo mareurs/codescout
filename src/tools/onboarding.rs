@@ -50,7 +50,12 @@ use super::{parse_bool_param, Tool, ToolContext};
 // embedder can answer a query, so the slice now says "built" and names the `grep` fallback.
 // Already-onboarded projects cache the rendered prompt, so they need this bump to get it.
 // docs/issues/2026-11-10-semantic-ready-banner-unreachable-embedder.md
-pub(crate) const ONBOARDING_VERSION: u32 = 34;
+// Bumped 2026-11-19 (memory by intent): the memory tool's advertised actions are now read, list,
+// add, edit, now, close, drop, write, delete, reviewed. The stored system prompt (`builders.rs`)
+// and the onboarding slice taught `memory(action="recall")` and `remember`; they now teach
+// `read` with `query` and `add`. Already-onboarded projects cache the rendered prompt.
+// docs/superpowers/specs/2026-11-19-memory-intent-core-design.md
+pub(crate) const ONBOARDING_VERSION: u32 = 35;
 
 /// Returns true if the stored onboarding version is stale (needs refresh).
 /// `None` means pre-versioning project — always stale.
@@ -1503,7 +1508,7 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
         "Onboarding already performed. Available shared memories: {}. \
          Use `memory(action=\"read\", topic=...)` to read relevant ones as needed for your current task. \
          Do not read all memories at once — only read those relevant to what you're working on. \
-         Use `memory(action=\"recall\", query=\"...\")` to search memories by meaning when the topic name isn't known. \
+         Use `memory(action=\"read\", query=\"...\")` to search memories by meaning when the topic name isn't known. \
          To rebuild this project's stored system prompt from the current templates (e.g. after prompt-source or memory edits), call `onboarding(refresh_prompt=true)`.",
         memories.join(", ")
     );

@@ -446,7 +446,16 @@ impl CodeScoutServer {
                 // The write-side twin: a direct frontmatter edit moves catalog-indexed
                 // columns, and nothing else brings the row back into step. BL-48.
                 crate::librarian::install_catalog_frontmatter_sync(&lib_ctx);
-                tools.extend(crate::librarian::adapters_for(lib_ctx));
+                let adapters = crate::librarian::adapters_for(lib_ctx);
+                // The box route of `memory` calls `doc` in-process, so it gets the registered
+                // tool itself. Without the runtime the slot stays empty and box actions refuse.
+                match adapters.iter().find(|t| t.name() == "doc") {
+                    Some(doc) => agent.set_box_doc(Arc::clone(doc)),
+                    None => tracing::warn!(
+                        "the librarian adapters hold no `doc` tool; memory box actions will refuse"
+                    ),
+                }
+                tools.extend(adapters);
             }
         }
         let output_buffer = Arc::new(server_output_buffer());
@@ -904,11 +913,12 @@ impl CodeScoutServer {
 
     /// Build the exact `Tool` payloads `list_tools` advertises for `caps`.
     ///
-    /// **Four things happen between a tool's raw `input_schema()` and the wire** — the
-    /// `availability` filter, the `workspace` pin injection, the description pairing, and
-    /// the annotation attachment. Each is a place a re-implementation can fall out of
-    /// step, and the failure is silent: the surface still serialises, just differently
-    /// from what any gate measured.
+    /// **Five things happen between a tool's raw `input_schema()` and the wire** — the
+    /// `availability` filter, the schema subtraction (`advertised_schema` drops the hidden
+    /// `doc` actions from the callable schema), the `workspace` pin injection, the
+    /// description pairing, and the annotation attachment. Each is a place a
+    /// re-implementation can fall out of step, and the failure is silent: the surface still
+    /// serialises, just differently from what any gate measured.
     ///
     /// Extracted 2026-09-03 when annotations were added, because **no test called
     /// `ServerHandler::list_tools`** — every "advertised" helper re-derived the filter, so
@@ -923,7 +933,10 @@ impl CodeScoutServer {
             .iter()
             .filter(|t| t.availability(caps).is_available(caps))
             .map(|t| {
-                let schema = t.input_schema();
+                // The advertised schema, not the callable one: `doc` lists nine of its eighteen
+                // actions here, and all eighteen stay callable (`input_schema()` is unchanged).
+                let schema =
+                    crate::librarian::advertised::advertised_schema(t.name(), t.input_schema());
                 let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
                 if t.pinnable() {
                     Self::inject_workspace_param(&mut schema_obj);
@@ -5881,17 +5894,15 @@ mod tests {
 
     // ---------- Tool surface budget (spec 2026-08-18-tool-surface-budget-design) ----------
 
-    /// Reproduce the tool surface exactly as `list_tools` advertises it.
+    /// Count the tool surface exactly as `list_tools` advertises it.
     ///
-    /// `list_tools` does three things between a tool's raw `input_schema()` and the
-    /// wire: filters on `availability(&caps)`, injects the `workspace` pin for
-    /// `pinnable()` tools, and pairs each schema with its description. A budget
-    /// computed from bare `input_schema()` would miss ~6.2 KB of injected `workspace`
-    /// prose and count tools the client never sees — measuring a string nobody
-    /// receives, which is exactly the defect
+    /// Calls `CodeScoutServer::advertised_mcp_tools`, the function `list_tools` delegates
+    /// to, so the count is of the payload the wire carries: the availability filter, the
+    /// `workspace` pin injection, the description pairing and the annotation attachment
+    /// all happen there. A budget computed from bare `input_schema()` would measure a
+    /// string nobody receives, which is the defect
     /// `prompts::redesign_invariants::production_render_fits_the_client_channel`
-    /// exists to prevent on the sibling surface. **Keep this in step with
-    /// `list_tools` or the gate is decorative.**
+    /// exists to prevent on the sibling surface.
     ///
     /// Measured against ALL capabilities true: that is the maximal advertised
     /// surface, and the only one that must be guaranteed to fit.
@@ -5906,29 +5917,22 @@ mod tests {
             shell_enabled: true,
         };
         server
-            .tools
-            .iter()
-            .filter(|t| t.availability(&caps).is_available(&caps))
+            .advertised_mcp_tools(&caps)
+            .into_iter()
             .map(|t| {
-                let schema = t.input_schema();
-                let mut schema_obj = schema.as_object().cloned().unwrap_or_default();
-                if t.pinnable() {
-                    CodeScoutServer::inject_workspace_param(&mut schema_obj);
-                }
-                let schema_chars = Value::Object(schema_obj).to_string().chars().count();
-                // The FOURTH thing `list_tools` does between `input_schema()` and the
-                // wire. Counted here because a payload the gate cannot see is a payload
-                // that can grow without limit — exactly the failure the doc comment
-                // above warns about, and the reason annotations were added to both
-                // sites in one commit.
+                let schema_chars = Value::Object((*t.input_schema).clone())
+                    .to_string()
+                    .chars()
+                    .count();
                 let annot_chars = t
-                    .annotations()
-                    .and_then(|a| serde_json::to_string(&a).ok())
+                    .annotations
+                    .as_ref()
+                    .and_then(|a| serde_json::to_string(a).ok())
                     .map(|s| s.chars().count())
                     .unwrap_or(0);
                 (
-                    t.name().to_string(),
-                    t.description().chars().count(),
+                    t.name.to_string(),
+                    t.description.as_deref().unwrap_or("").chars().count(),
                     schema_chars,
                     annot_chars,
                 )
@@ -6620,6 +6624,28 @@ mod tests {
     /// the change measured 57_578 (headroom 86: earlier rewordings had come out shorter without
     /// lowering this constant), so 86 of the 90 returned bytes were headroom already free and 4
     /// are this change; the `doc` row (19_605 → 19_601) is the only one that moves.
+    ///
+    /// **Kept 2026-11-19, 57_574, after nine `doc` actions left the advertised list.** `doc`
+    /// advertises 9 of its 18 actions in `list_tools` now (`1d1ceccbb`); the other nine and the 17 parameters only they use are
+    /// out of the advertised schema. Measured: `tool_surface_report_lengths` reports TOTAL
+    /// 57_443 (headroom 131) before and 55_008 (headroom 2_566) after, 2_435 characters
+    /// freed: 2_351 are the nine enum entries (94) plus the 17 parameters (2_257), measured
+    /// on the callable schema before the change, and 84 are hidden action names stripped
+    /// from the labels of kept parameters. **`doc` is the only row that moves: schema
+    /// 18_119 → 15_684, row 19_601 → 17_166**; descriptions (7_003) and annotations (757)
+    /// are identical. The constant is NOT lowered: the freed room is headroom for the next
+    /// project (later additions to the tool surface), not a ratchet to spend. The nine
+    /// actions stay callable: the door, the MCP call path and `codescout py` accept all 18.
+    ///
+    /// **Kept 2026-11-19, 57_574, after seven description edits and one nested property left
+    /// the advertised `doc` schema.** `DOC_TEXT_EDITS` (`src/librarian/advertised.rs`) removes
+    /// the references to hidden parameters and the clauses for hidden actions from `limit`,
+    /// `force`, `augment`, `augment.prompt` and `augment.params`, and `DOC_HIDDEN_NESTED`
+    /// removes `augment.params_path`, which `create` always refuses; all on the advertised copy
+    /// only. Measured: `tool_surface_report_lengths` reports TOTAL 53_843 (headroom 3_731),
+    /// 1_165 characters below the entry above; the `doc` schema 15_684 → 14_519, row
+    /// 17_166 → 16_001; no other row moves. The constant is NOT lowered, for the reason given
+    /// above.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
     const TOOL_SURFACE_CHAR_BUDGET: usize = 57_574;
 
@@ -6706,6 +6732,27 @@ mod tests {
             "  budget {}, headroom {}",
             TOOL_SURFACE_CHAR_BUDGET,
             TOOL_SURFACE_CHAR_BUDGET.saturating_sub(total)
+        );
+    }
+    /// The box route of `memory` calls the registered `doc` tool in-process, through the slot on
+    /// `Agent` the server fills after it registers the librarian adapters. The slot must hold that
+    /// same tool, not a second instance over another context.
+    #[tokio::test]
+    async fn the_server_hands_the_registered_doc_tool_to_the_memory_box_route() {
+        let (_dir, server) = make_server().await;
+        let registered = server
+            .tools
+            .iter()
+            .find(|t| t.name() == "doc")
+            .expect("make_server starts the librarian runtime");
+        let slot = server
+            .agent
+            .box_doc()
+            .expect("the server filled the box_doc slot");
+        assert_eq!(
+            Arc::as_ptr(registered) as *const (),
+            Arc::as_ptr(&slot) as *const (),
+            "the slot holds the registered `doc` tool"
         );
     }
 
@@ -12938,6 +12985,180 @@ mod tests {
             .await;
         assert!(err.is_err(), "unknown tool must error");
     }
+    /// The nine `doc` actions in `DOC_HIDDEN` are not advertised by `list_tools`; the full
+    /// eighteen stay in the callable schema. Asserted on `advertised_mcp_tools` (the function
+    /// `list_tools` delegates to) and on the registered tool's own `input_schema()`, so a wiring
+    /// that subtracted in the wrong place (the callable schema, or neither) is red.
+    #[tokio::test]
+    async fn list_tools_advertises_nine_doc_actions() {
+        let (_dir, server) = make_server().await;
+        let caps = crate::tools::ToolCapabilities {
+            has_lsp: true,
+            has_embeddings: true,
+            has_git_remote: true,
+            has_libraries: true,
+            shell_enabled: true,
+        };
+        let enum_len = |schema: &Value| -> usize {
+            schema["properties"]["action"]["enum"]
+                .as_array()
+                .expect("the doc schema has an action enum")
+                .len()
+        };
+        let advertised = server.advertised_mcp_tools(&caps);
+        let doc = advertised
+            .iter()
+            .find(|t| t.name == "doc")
+            .expect("`doc` is advertised");
+        let advertised_schema = Value::Object((*doc.input_schema).clone());
+        assert_eq!(enum_len(&advertised_schema), 9, "{advertised_schema}");
+        let callable = server
+            .find_tool("doc")
+            .expect("`doc` is registered")
+            .input_schema();
+        assert_eq!(enum_len(&callable), 18, "the callable schema keeps all 18");
+        // Another tool's schema is untouched by the subtraction.
+        let lib_adv = advertised
+            .iter()
+            .find(|t| t.name == "librarian")
+            .map(|t| Value::Object((*t.input_schema).clone()))
+            .expect("`librarian` is advertised");
+        let lib = server
+            .find_tool("librarian")
+            .expect("`librarian` is registered");
+        let mut expected = lib.input_schema().as_object().cloned().unwrap_or_default();
+        if lib.pinnable() {
+            CodeScoutServer::inject_workspace_param(&mut expected);
+        }
+        assert_eq!(lib_adv, Value::Object(expected));
+        // The pin is injected after the subtraction, so the subtracted schema keeps it.
+        assert!(
+            advertised_schema["properties"]["workspace"].is_object(),
+            "the advertised doc schema lost its `workspace` property: {advertised_schema}"
+        );
+    }
+
+    /// The budget gate counts what `list_tools` sends, so the subtraction must show in the
+    /// `doc` row of `advertised_surface`. If the helper re-derived the payload from
+    /// `input_schema()`, this row would equal the full schema and the test would be red.
+    #[tokio::test]
+    async fn the_budget_counts_the_subtracted_doc_schema() {
+        let (_dir, server) = make_server().await;
+        let doc = server.find_tool("doc").expect("`doc` is registered");
+        let mut full = doc.input_schema().as_object().cloned().unwrap_or_default();
+        if doc.pinnable() {
+            CodeScoutServer::inject_workspace_param(&mut full);
+        }
+        let full_chars = Value::Object(full).to_string().chars().count();
+        let row = advertised_surface(&server)
+            .into_iter()
+            .find(|r| r.0 == "doc")
+            .expect("the `doc` row");
+        assert!(
+            row.2 + 2351 <= full_chars,
+            "the doc schema row is {} chars; the full callable schema with the pin is {full_chars}; \
+             the subtraction must save at least 2351",
+            row.2
+        );
+    }
+
+    /// A hidden action is not advertised and still dispatches: each of the nine, called with the
+    /// arguments that get it past `LibrarianAdapter`'s preflight (`probe_required`, the one table
+    /// of an action's minimum type-valid arguments, plus `depth` for `graph`), is answered by
+    /// ITS OWN handler, never with `unknown action`. Called with `action` alone, `link`,
+    /// `rekey_prefix` and `augment` are refused by the preflight that runs ahead of the handler,
+    /// so their rows would stay green even if the action left the callable enum.
+    /// Goes through `call_tool_by_name`, the path a tool call takes (`call_tool_inner`).
+    #[tokio::test]
+    async fn a_hidden_action_still_reaches_its_arm_over_the_server_call_path() {
+        // What only that action's handler says for these arguments: every id is a nonexistent
+        // one, so each handler answers from its own lookup or its own argument check.
+        const OWN_ANSWER: &[(&str, &str)] = &[
+            ("graft", "unknown from_id"),
+            ("state_at", "supply exactly one of `commit` or `timestamp`"),
+            ("rekey_prefix", "durable_outbound_repointed"),
+            ("gather", "no augmentation for artifact"),
+            ("link", "src artifact `0000000000000000` not found"),
+            ("graph", "\"nodes\""),
+            ("list_stale", "No stale augmented artifacts in scope."),
+            ("event_list", "\"truncated\""),
+            ("augment", "artifact '0000000000000000' not found"),
+        ];
+        let (_dir, server) = make_server().await;
+        assert_eq!(crate::librarian::advertised::DOC_HIDDEN.len(), 9);
+        assert_eq!(OWN_ANSWER.len(), 9);
+        for (action, _) in crate::librarian::advertised::DOC_HIDDEN {
+            let mut args = crate::librarian::tools::artifact::tests::probe_required(action);
+            args.insert("action".into(), serde_json::json!(action));
+            if *action == "graph" {
+                args.insert("depth".into(), serde_json::json!(1));
+            }
+            let result = server
+                .call_tool_by_name("doc", serde_json::Value::Object(args))
+                .await
+                .unwrap_or_else(|e| panic!("`{action}` was refused by the server: {e:?}"));
+            let body = serde_json::to_string(&result).expect("a result serialises");
+            assert!(
+                !body.contains("unknown action"),
+                "`{action}` is callable but fell to the unknown-action arm: {body}"
+            );
+            let (_, own) = OWN_ANSWER
+                .iter()
+                .find(|(a, _)| a == action)
+                .unwrap_or_else(|| panic!("no expected answer for `{action}`"));
+            let text = result.content[0]
+                .as_text()
+                .unwrap_or_else(|| panic!("`{action}` answered no text: {body}"))
+                .text
+                .clone();
+            assert!(
+                text.contains(own),
+                "`{action}` was not answered by its own handler (wanted `{own}`): {text}"
+            );
+        }
+    }
+
+    /// Hiding an action from `list_tools` changes no guard: the four write-capable hidden
+    /// actions are still writes, and the destructive ones are still held on their EFFECT. The
+    /// oracle for the full matrix is `the_gate_holds_exactly_the_applied_destructive_shapes`
+    /// and `doc_call_can_write` tests in `librarian/adapter.rs`; this pins the registered `doc`
+    /// tool the server dispatches.
+    #[tokio::test]
+    async fn a_hidden_write_action_keeps_its_guard() {
+        let (_dir, server) = make_server().await;
+        let doc = server.find_tool("doc").expect("`doc` is registered");
+        // The write guard is keyed on "not a read": every hidden mutating action is a write,
+        // `graft` included even unforced (`librarian_call_is_write`'s read set is closed).
+        for action in ["graft", "link", "rekey_prefix", "augment"] {
+            assert!(
+                doc.is_write(&serde_json::json!({ "action": action })),
+                "doc({action}) is a write"
+            );
+        }
+        // The hidden reads stay reads: hiding them must not make them take the write lock.
+        for action in ["graph", "state_at", "gather", "list_stale", "event_list"] {
+            assert!(
+                !doc.is_write(&serde_json::json!({ "action": action })),
+                "doc({action}) is a read"
+            );
+        }
+        // Held by the pre-call gate on the effect: forced graft/rekey_prefix, never link/augment.
+        for (action, forced, held) in [
+            ("graft", false, false),
+            ("graft", true, true),
+            ("rekey_prefix", false, false),
+            ("rekey_prefix", true, true),
+            ("link", true, false),
+            ("augment", true, false),
+        ] {
+            assert_eq!(
+                doc.is_destructive(&serde_json::json!({ "action": action, "force": forced })),
+                held,
+                "doc({action}, force={forced}) is_destructive"
+            );
+        }
+    }
+
     #[test]
     fn parse_idle_shutdown_disables_on_anything_but_a_positive_integer() {
         // Every shape that is not a positive integer must DISABLE the watchdog rather than

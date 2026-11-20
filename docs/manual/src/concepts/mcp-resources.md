@@ -23,7 +23,8 @@ In Claude Code, `@`-mention the URIs to include them in the prompt.
 
 ## Tool-description diet + conditional exposure
 
-Tool descriptions sent to the model every turn are capped at **300 characters**.
+Tool descriptions are capped at **300 characters** by default. Only `doc` and
+`librarian` have a higher cap.
 Longer usage notes (examples, tradeoffs, gotchas) live in
 `doc://codescout-tool-guide` and are fetched only when the agent needs them.
 
@@ -80,8 +81,10 @@ Three sentinel-bearing surfaces (tool description, resource description,
 resource body) let each layer be measured independently.
 ## Why this matters
 
-Claude Code re-sends every MCP tool description and server-instruction block
-**every turn** with no delta caching on the client side. Codescout ships 22
+In Claude Code 2.1.328, MCP tools are deferred. The request carries only the
+tool names and the server instructions. `ToolSearch` loads a tool's description
+and schema, and that tool's bytes then travel in later requests. We have not yet
+measured the size of a loaded codescout tool on the wire. Codescout advertises 21
 tools. Shrinking descriptions and moving reference material into on-demand
-resources compounds into a significant per-turn token saving on long sessions,
-without losing any information the agent might need.
+resources still saves tokens once a tool is loaded, without losing any
+information the agent might need.

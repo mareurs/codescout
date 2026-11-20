@@ -3246,7 +3246,7 @@ mod tests {
             (json!({"action": "delete"}), "requires 'id'"),
             (
                 json!({"action": "delete", "id": "0000000000000000", "force": "true"}),
-                "requires 'id'",
+                r#"invalid type: string "true", expected a boolean"#,
             ),
             (
                 json!({"action": "graft"}),
@@ -3254,7 +3254,7 @@ mod tests {
             ),
             (
                 json!({"action": "graft", "from_id": "0000000000000000", "into_id": "1111111111111111", "force": "true"}),
-                "requires 'from_id' and 'into_id'",
+                r#"invalid type: string "true", expected a boolean"#,
             ),
             (json!({"action": "link"}), "requires 'src_id'"),
             (

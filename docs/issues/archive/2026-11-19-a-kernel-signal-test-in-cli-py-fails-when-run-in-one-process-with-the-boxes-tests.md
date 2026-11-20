@@ -1,10 +1,11 @@
 ---
-id: '05989cf41a693a4e'
+id: 5e06d45c6cdb1d8b
 kind: bug
-status: open
+status: fixed
 title: 'BUG: a signal test in cli::py fails when run in one cargo test process with the boxes:: tests'
 tags:
 - cluster/repro-env-diverges-from-gate-env
+closed: 2026-11-19
 opened: 2026-11-19
 owner: marius
 severity: low
@@ -48,17 +49,26 @@ Mechanism read from the code; the interleaving itself was not observed. Narrowed
 None.
 
 ## Fix
-None yet.
+
+A test-only process-wide lock. `Forwarding::install()` takes `SERIAL` (a `Mutex<()>` under `#[cfg(test)]`, `src/cli/py/signals.rs`) before it resets the statics, and the guard lives in the `Forwarding` until it drops, so tests that install signal forwarding run one at a time. Production code is unchanged. Reviewed by an Opus reviewer (Approved, no Critical or Important findings); gate green on the rebased tree; `cli::py::signals cli::py::env --test-threads=4` failed before and passed 10 of 10 after (implementer's run), and once in the reviewer's run.
+
+## Fix provenance
+
+- **SHA:** `d16fefa41` (`experiments`)
+- **patch-id:** `4c7698cf5475`
+- **SHA:** `eeae15076` (`experiments`)
+- **patch-id:** `e92deed76e36`
 
 ## Tests added
-N/A: not fixed.
+
+None new: the existing test `cli::py::signals::unix::tests::a_kernel_signal_before_the_child_is_sent_on_and_one_after_is_not` is the regression test; it failed 10 of 10 with `cli::py::signals cli::py::env` at 4 threads before the fix.
 
 ## Workarounds
 Run the test alone, or run the suite through `./scripts/gate.sh` (nextest).
 
 ## Resume
 
-Prove the sequence before fixing: print `MASK` after `install()` in a scratch copy, or run the signal test with exactly one `env` test that calls `run` (for example `every_installer_step_runs_in_the_container`) 10 times. Then choose the fix with the operator: (a) a process-wide test lock held by every test that calls `Watch::start()` (or `Forwarding::install()`), or (b) read `MASK` per `Forwarding` instance and not from statics. Option (b) changes production code; option (a) is test-only. Workaround for now: run the test alone, or run the suite through `./scripts/gate.sh` (nextest, one process per test).
+Closed. Residual, not filed: the lock serializes `Forwarding`s with each other, not with `tokio::signal` handlers in the `lsp` client tests, where a `Forwarding` drop can restore `SIG_DFL` over tokio's handler (matters only if a real signal arrives).
 
 ## References
 - `src/cli/py/signals.rs:354-386`

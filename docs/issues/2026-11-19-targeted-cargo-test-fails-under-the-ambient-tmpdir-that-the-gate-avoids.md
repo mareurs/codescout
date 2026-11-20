@@ -1,13 +1,14 @@
 ---
 id: '171ecb0b8c6ffdf8'
 kind: bug
-status: open
+status: mitigated
 title: 'BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR'
 tags:
 - cluster/unclassified
+closed: 2026-11-20
 opened: 2026-11-19
 severity: low
-unverified: 'Root cause not established: which tests read the `.git` at the temp root, and who creates it, were not measured. The 2026-11-19 failure (`a_link_names_the_row_whose_file_it_wrote_...`) was not tied to the `.git` directory.'
+unverified: Targeted runs through with-slot.sh are protected and tested; the creator of the .git at the temp root, the code path of 12 of the 13 failing tests, and the three deferred review Minors are not established or not done.
 ---
 
 # BUG: targeted cargo test fails under the ambient TMPDIR (a .git directory sits at its root), tests the gate runs green with its own TMPDIR
@@ -36,7 +37,7 @@ Linux, `TMPDIR=/home/marius/.cache/cc-tmp` (set for the Claude Code session), a 
 
 ## Root cause
 
-Not established. Observed: an empty `.git` directory at the root of the ambient `TMPDIR`, and a modification time of today, so something creates or touches it. A grep of `src`, `tests`, `scripts` and `crates` for a join of the temp directory with `.git` found nothing. For the 2026-11-19 test the failing step is a link-text read of `[[t]]`, which is not obviously about `.git`.
+Shown at the level of the variable, not of each test: an empty `.git` directory at the root of `TMPDIR` makes exactly the same 13 tests fail that fail under the ambient `TMPDIR`; without it all pass. For the artifact link test the mechanism is read in code (`lookup_git_root` in `src/librarian/current_project.rs:55-63` takes any ancestor whose `.git` `exists()`; `plan_relation_line` in `src/librarian/tools/link.rs` then reads a source file that the test never creates). The mechanism of the other 12 was not read. Who creates `/home/marius/.cache/cc-tmp/.git` is not known.
 
 ## Evidence
 
@@ -48,23 +49,38 @@ Not established. Observed: an empty `.git` directory at the root of the ambient 
 
 ## Hypotheses tried
 
-None beyond the grep above.
+A second A/B, 2026-11-19 (session `9ba5c9a4`): `TMPDIR=/dev/shm/gitab-marked scripts/with-slot.sh cargo nextest run --no-fail-fast -p codescout --lib -E 'test(/^librarian::tools/) | test(/^server::schema_reads/)'`, a directory whose only content is an empty `.git`, gave 1891 passed and 13 failed of 1904. The 13 names equal the 13 of the ambient-`TMPDIR` run (artifact link test; 3 in `event_create`; 6 in `link_dir_tests`; `link::a_supersedes_link_reports_a_skipped_twin_too`; `reindex_response_reports_reclaimed_and_kept_escaping_rows`; `read_door_site_table`), and the earlier clean-`TMPDIR` run gave 1902 of 1902. So the one variable that separates a pass from 13 failures is an empty `.git` at the temp root. Only the artifact link test was read to find its mechanism; for the other 12 the shared variable is shown, their own code path is not.
+
+The first A/B (one test): `TMPDIR=/dev/shm/gitab-clean` gave 1 passed; `TMPDIR=/dev/shm/gitab-marked` gave 1 failed with `cannot read [[t]]`.
 
 ## Fix
 
-Open. Options: make the tests build their own root (a tempdir that holds its own `.git` marker or none) instead of reading the ambient one; make `scripts/with-slot.sh` set a clean `TMPDIR` as the gate does, so a targeted run matches the gate; or both.
+Mitigated for targeted runs (2026-11-20), root cause not addressed. `scripts/with-slot.sh` now walks from the effective `${TMPDIR:-/tmp}` up to `/` as `scripts/gate.sh` does; when a `.git` or `.jj` is found it exports `TMPDIR=<base>/codescout-targeted-tmp-<uid>` (base `CODESCOUT_WITH_SLOT_TMP_BASE`, default `/dev/shm`) and prints one stderr line, then runs the command by `exec` as before. The directory is created `mkdir -m 700`; an existing one that is not mode 700, is a symlink, is not a directory or is not ours, an absent or unwritable base, a relative base, and a base that has a marker above it only warn and leave `TMPDIR` alone. `CODESCOUT_GATE_TMP_PREFLIGHT=off` skips it. `tests/gate-slot.sh` went from 481 to 535 cases, all passing; the mutants that drop `-m 700`, the `.jj` half, the absolute-path guard or invert the off switch are caught; the one that drops the symlink refusal is caught by its reason text only (the mode check refuses a link too). Review: Opus, Approved three times, one Important (relative base) fixed. `./scripts/gate.sh` green at `911cd9e92`; the later commit changes comments only.
+
+Still open: the 13 tests stay fragile (each fails if a `.git` lies above its tempdir; only the artifact link test was read in code), the creator of `/home/marius/.cache/cc-tmp/.git` is unknown, and these review Minors were deferred: no free-space check on the `/dev/shm` base (a small `/dev/shm` could give ENOSPC), the directory is never swept so test leftovers build up in RAM, and the marker walk uses the physical path while `lookup_git_root` uses the logical one (`gate.sh` has the same gap).
+
+## Fix provenance
+
+- **SHA:** `19902746e` (`experiments`)
+- **patch-id:** `d1473734b3ca`
+- **SHA:** `f8080641c` (`experiments`)
+- **patch-id:** `e6dbc9568f1e`
+- **SHA:** `911cd9e92` (`experiments`)
+- **patch-id:** `b2b25bf9fe5f`
+- **SHA:** `3ce7b088f` (`experiments`)
+- **patch-id:** `edaa5d415168`
 
 ## Tests added
 
-N/A: not fixed.
+None added in Rust. `tests/gate-slot.sh` gained 54 cases (481 to 535) for `with-slot.sh`; see `## Fix`.
 
 ## Workarounds
 
-Run targeted tests with a clean `TMPDIR`: `TMPDIR=/dev/shm/<dir> scripts/with-slot.sh cargo test --lib -- <filter>`. Treat a red targeted run as unproven until it also fails there or in the gate.
+Targeted runs through `scripts/with-slot.sh` are covered. A test run that does not use it (a bare `cargo test`) still sees the ambient `TMPDIR`: set `TMPDIR=/dev/shm/<dir>` by hand.
 
 ## Resume
 
-Find who creates `/home/marius/.cache/cc-tmp/.git` (watch it with `inotifywait`, or bisect by running test groups and checking its mtime). Then decide between fixing the tests and giving `with-slot.sh` a clean `TMPDIR`. The same decision may cover the `tools::grep` "outside a git repo" tests.
+Open parts: (1) find who creates `/home/marius/.cache/cc-tmp/.git` (`inotifywait` on it); (2) read the other 12 tests' code paths, then decide whether to make them independent of a `.git` above their tempdir; (3) the three deferred Minors in `## Fix`. Same hazard as bug `3c5fa35d9d2754a7`, whose `unverified: STANDING` note named the `with-slot.sh` gap that this fix closes.
 
 ## References
 

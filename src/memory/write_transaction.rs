@@ -8,6 +8,11 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// The message of the error [`WriteTransaction::begin`] returns when another process held the
+/// store's write lock for its whole wait. A caller that can tell the agent to retry matches on it.
+pub(crate) const LOCK_TIMED_OUT: &str =
+    "memory write lock timed out; another process is writing this store";
+
 pub(super) struct WriteTransaction {
     // Independent open-file descriptions contend even inside the same process.
     // Keep this stable inode; unlinking it would split the lock population.
@@ -53,7 +58,7 @@ impl WriteTransaction {
                 Ok(()) => break,
                 Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
                     if started.elapsed() >= Duration::from_secs(5) {
-                        bail!("memory write lock timed out; another process is writing this store");
+                        bail!(LOCK_TIMED_OUT);
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }

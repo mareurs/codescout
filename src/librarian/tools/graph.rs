@@ -23,7 +23,7 @@ struct Args {
 }
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"graph\") requires 'id': {e}"), "e.g. doc(action=\"graph\", id=\"<16-hex>\", depth=2). Get an id from doc(action=\"find\", ...).")
+        super::deser_error(e, "graph", "doc(action=\"graph\") requires 'id'", "e.g. doc(action=\"graph\", id=\"<16-hex>\", depth=2). Get an id from doc(action=\"find\", ...).")
     })?;
     // Before any derived work: the range is the same whichever catalog answers.
     if a.depth < 1 || a.depth > 3 {

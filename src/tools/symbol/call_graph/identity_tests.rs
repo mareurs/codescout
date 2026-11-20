@@ -463,6 +463,31 @@ async fn call_graph_reports_a_caller_added_in_a_file_the_cached_result_does_not_
 async fn call_graph_reports_a_new_caller_once_a_write_invalidates_the_cached_edges() {
     callers_after_a_caller_appears_in_an_unnamed_file(true).await;
 }
+/// Bug d90f74144f1022c7, the silent shortfall, through the tool's real call surface. The server
+/// gives no call hierarchy item and no `references` for `target`: the hop has no answer, and the
+/// result must say which hop and what was not answered, not show an empty caller list as if
+/// the symbol had no callers.
+#[tokio::test]
+async fn a_hop_the_server_gave_no_references_for_is_named_in_the_warning() {
+    let dir = write_project(&[("src/lib.rs", "pub fn target() {}\n")]);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let ctx = context_with_references(&root, &["src/lib.rs"], "src/lib.rs", &[]).await;
+
+    let out = CallGraph
+        .call(
+            json!({"symbol":"target","path":"src/lib.rs","direction":"callers","max_depth":1}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let warning = out["completeness_warning"].as_str().unwrap_or_default();
+    assert!(
+        warning.contains("`target`") && warning.contains("references"),
+        "the result must name the hop that got no answer: {out}"
+    );
+}
+
 /// The epoch only stats and hashes the source files, where the workspace scan parses them, so it
 /// has a cap of its own. A tree with more source files than the workspace-scan cap must still get
 /// an epoch: its resolutions are stored under one, and are not left without any (bug
@@ -539,6 +564,67 @@ async fn a_codescout_write_to_a_markdown_file_keeps_the_stored_resolutions() {
         .invalidate_call_edges_for(None, &root.join("src/lib.rs"))
         .await;
     assert_eq!(stored(), 0, "a write to src/lib.rs must delete them");
+}
+/// `query_position(name, (line, col))` over a file holding `source`: the `(line, col)` it returns.
+fn name_position_in(source: &str, name: &str, line: u32, col: u32) -> (u32, u32) {
+    use crate::tools::symbol::call_edges::resolver::Definition;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lib.rs");
+    std::fs::write(&file, source).unwrap();
+    let at = super::identity::query_position(name, &Definition { file, line, col });
+    (at.line, at.col)
+}
+
+/// BUG d90f74144f1022c7. A declaration found by tree-sitter starts at `pub` or `async`, where
+/// rust-analyzer has no call hierarchy item: the query position is the name.
+#[test]
+fn a_declaration_start_moves_to_its_name() {
+    let source = "pub(super) async fn list_overview(input: u32) {}\n";
+    let name_col = source.find("list_overview").unwrap() as u32;
+    assert_eq!(
+        name_position_in(source, "list_overview", 0, 0),
+        (0, name_col)
+    );
+    let method = "impl A {\n    async fn do_rename(&self) {}\n}\n";
+    let method_col = method.lines().nth(1).unwrap().find("do_rename").unwrap() as u32;
+    assert_eq!(name_position_in(method, "do_rename", 1, 4), (1, method_col));
+}
+
+/// A name already at the query position stays there, so a position that came from a call
+/// hierarchy item (its selection range is the name) is not moved.
+#[test]
+fn a_position_already_at_the_name_does_not_move() {
+    let source = "pub fn caller() { seed(); }\n";
+    let name_col = source.find("caller").unwrap() as u32;
+    assert_eq!(
+        name_position_in(source, "caller", 0, name_col),
+        (0, name_col)
+    );
+}
+
+/// The declaration may begin on an attribute line, with the name on a later line.
+#[test]
+fn the_name_is_found_below_an_attribute_line() {
+    let source = "#[test]\nfn works() {}\n";
+    assert_eq!(name_position_in(source, "works", 0, 0), (1, 3));
+}
+
+/// A longer identifier that merely contains the name is not the name, and a name that is
+/// not in the declaration's first lines leaves the position as it was.
+#[test]
+fn a_longer_identifier_or_a_missing_name_leaves_the_position() {
+    let source = "fn do_rename_all() {}\n";
+    assert_eq!(name_position_in(source, "do_rename", 0, 0), (0, 0));
+    assert_eq!(name_position_in(source, "absent", 0, 0), (0, 0));
+}
+
+/// A name written as a path (`Type::method`, `Type.method`) is found by its last segment.
+#[test]
+fn a_path_name_is_found_by_its_last_segment() {
+    let source = "    pub fn method(&self) {}\n";
+    let col = source.find("method").unwrap() as u32;
+    assert_eq!(name_position_in(source, "Type::method", 0, 4), (0, col));
+    assert_eq!(name_position_in(source, "Type.method", 0, 4), (0, col));
 }
 
 mod review;

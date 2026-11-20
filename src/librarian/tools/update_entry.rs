@@ -45,7 +45,7 @@ fn parse_args(args: Value) -> Result<Args> {
         ));
     }
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"update_entry\") requires 'id', 'entry_collection' and 'entry_id': {e}"), "e.g. doc(action=\"update_entry\", id=\"<16-hex>\", entry_collection=\"observations\", entry_id=\"T-17\", fields={\"status\": \"closed\"}). This patches ONE row; patch={params:...} would replace the whole collection.")
+        super::deser_error(e, "update_entry", "doc(action=\"update_entry\") requires 'id', 'entry_collection' and 'entry_id'", "e.g. doc(action=\"update_entry\", id=\"<16-hex>\", entry_collection=\"observations\", entry_id=\"T-17\", fields={\"status\": \"closed\"}). This patches ONE row; patch={params:...} would replace the whole collection.")
     })?;
     if !a.fields.is_object() {
         return Err(LibrarianRecoverableError::new(

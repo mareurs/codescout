@@ -524,7 +524,7 @@ fn parse_args(args: Value) -> Result<Args> {
         super::deser_error(
             e,
             "update",
-            "doc(action=\"update\") requires 'id' and well-typed patch fields",
+            "doc(action=\"update\") requires 'id'",
             "e.g. doc(action=\"update\", id=\"<16-hex>\", patch={\"status\": \"fixed\"}). Get an id from doc(action=\"find\", ...).",
         )
     })

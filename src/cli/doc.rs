@@ -930,10 +930,12 @@ mod tests {
     // them to `Artifact::call`'s action names, so a rename there (`move` → `mv`) would leave the
     // tests above green while the CLI and the MCP tool drifted apart (an unknown action fails
     // only when that verb runs). This asserts each action the CLI sends through the dispatcher
-    // is one `doc` still advertises, read from the schema enum `Artifact::call` dispatches on.
+    // is one `doc` still accepts, read from the full callable schema enum `Artifact::call`
+    // dispatches on (the MCP-advertised list is shorter: `graph`, `state_at`, `link`,
+    // `event_list`, `augment` and `gather` are callable but not listed).
     #[test]
     fn every_action_the_cli_stamps_is_a_doc_action() {
-        let advertised = crate::librarian::tools::artifact::advertised_actions();
+        let callable = crate::librarian::tools::artifact::callable_actions();
         for action in [
             "find",
             "get",
@@ -949,8 +951,8 @@ mod tests {
             "gather",
         ] {
             assert!(
-                advertised.iter().any(|a| a == action),
-                "the CLI sends `doc(action={action})` but `doc` advertises no `{action}` action: {advertised:?}"
+                callable.iter().any(|a| a == action),
+                "the CLI sends `doc(action={action})` but `doc` accepts no `{action}` action: {callable:?}"
             );
         }
     }

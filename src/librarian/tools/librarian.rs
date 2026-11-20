@@ -6,9 +6,10 @@ use super::{Tool, ToolContext};
 
 pub struct Librarian;
 
-/// The actions `librarian` advertises, read once from its own schema enum.
+/// The actions `librarian` accepts, read once from its own schema enum. Every one is also
+/// advertised: unlike `doc`, `librarian` hides no action.
 /// See [`super::schema_actions`] for why the enum is the source.
-fn advertised_actions() -> &'static [String] {
+fn callable_actions() -> &'static [String] {
     static ACTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     ACTIONS.get_or_init(|| super::schema_actions(&Librarian.input_schema()))
 }
@@ -20,7 +21,7 @@ fn advertised_actions() -> &'static [String] {
 /// See [`super::action_is_unknown`].
 /// docs/issues/archive/2026-11-09-unknown-librarian-action-is-refused-as-a-read-only-write.md
 pub(crate) fn is_unknown_action(action: &str) -> bool {
-    super::action_is_unknown(advertised_actions(), action)
+    super::action_is_unknown(callable_actions(), action)
 }
 
 #[async_trait]
@@ -144,9 +145,9 @@ impl Tool for Librarian {
     async fn call(&self, ctx: &ToolContext, args: Value) -> Result<Value> {
         let action = args["action"]
             .as_str()
-            .ok_or_else(|| super::action_required_error(advertised_actions()))?;
+            .ok_or_else(|| super::action_required_error(callable_actions()))?;
         if is_unknown_action(action) {
-            return Err(super::unknown_action_error(action, advertised_actions()));
+            return Err(super::unknown_action_error(action, callable_actions()));
         }
         // Best-effort: identity enrichment must never fail a tool call; a failed
         // stamp degrades the row to verb=NULL, which audit_log surfaces honestly.
@@ -176,7 +177,7 @@ impl Tool for Librarian {
             "doctor" => super::doctor::call(ctx, args).await,
             "merge_worktree" => super::merge_worktree::call(ctx, args).await,
             "audit_log" => super::audit_log::call(ctx, args).await,
-            other => Err(super::unknown_action_error(other, advertised_actions())),
+            other => Err(super::unknown_action_error(other, callable_actions())),
         }?;
         if let (false, Some(obj)) = (
             ignored.is_empty() && not_read.is_empty(),
@@ -374,11 +375,11 @@ mod tests {
 
         let unknown = format!(
             "{:#}",
-            crate::librarian::tools::unknown_action_error("frobnicate", advertised_actions())
+            crate::librarian::tools::unknown_action_error("frobnicate", callable_actions())
         );
         let required = format!(
             "{:#}",
-            crate::librarian::tools::action_required_error(advertised_actions())
+            crate::librarian::tools::action_required_error(callable_actions())
         );
         assert!(unknown.contains("unknown action 'frobnicate'"), "{unknown}");
         for action in &advertised {

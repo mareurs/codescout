@@ -28,7 +28,7 @@ fn default_limit() -> usize {
 }
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args).map_err(|e| {
-        crate::tools::RecoverableError::with_hint(format!("doc(action=\"event_list\") requires 'id': {e}"), "e.g. doc(action=\"event_list\", id=\"<16-hex>\"). Add kinds=[...] to filter, or since/until (ms epoch) to bound the window.")
+        super::deser_error(e, "event_list", "doc(action=\"event_list\") requires 'id'", "e.g. doc(action=\"event_list\", id=\"<16-hex>\"). Add kinds=[...] to filter, or since/until (ms epoch) to bound the window.")
     })?;
     // E4b2-R3: over the checkout's derived index the events are the sections of the document's file
     // (E4b2-R4); otherwise the old catalog's rows, by the id as given or as `with_subject` resolved it.

@@ -244,7 +244,7 @@ pub(crate) fn build_system_prompt_draft(
             "2. `semantic_search(\"your concept\")` — find relevant code across projects\n",
         );
         draft.push_str(
-            "3. `memory(action=\"recall\", query=\"...\")` — search memories by meaning\n\n",
+            "3. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
         );
         draft.push_str("**Per-project navigation:**\n\n");
         for p in projects_slice {
@@ -309,7 +309,7 @@ pub(crate) fn build_system_prompt_draft(
             "5. `call_graph(symbol=\"Name\", path=\"...\", direction=\"callers\")` — transitive blast radius; `direction=\"callees\"` for flow tracing\n",
         );
         draft.push_str(
-            "6. `memory(action=\"recall\", query=\"...\")` — search memories by meaning\n\n",
+            "6. `memory(action=\"read\", query=\"...\")` — search memories by meaning\n\n",
         );
         draft.push_str(
             "7. `read_file(\"path/to/file.md\")` — heading-addressed by default, returns heading map + `@file_ref` for large files. \

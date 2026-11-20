@@ -328,7 +328,7 @@ fn unpinnable_tools() -> HashSet<String> {
 /// Tool name → the values its `action` parameter declares in `"enum"`.
 ///
 /// **This exists to keep the bare-identifier scan from firing on the corpus's dominant idiom.**
-/// `doc(get)`, `librarian(reindex)`, `workspace(activate)` and `memory(recall)` are
+/// `doc(get)`, `librarian(reindex)`, `workspace(activate)` and `memory(reviewed)` are
 /// action-dispatch shorthand for `doc(action="get")` and friends — house style throughout the
 /// manual, the guides and `CLAUDE.md` itself. Measured 2026-09-12 over the 132 present-tense
 /// surfaces at `408709ea`: **45 of the 48** bare identifiers that are not parameters are this
@@ -1556,7 +1556,7 @@ fn an_action_dispatch_value_is_not_billed_as_a_parameter() {
         "`doc(get)`",
         "`librarian(reindex)`",
         "`workspace(activate)`",
-        "`memory(recall)`",
+        "`memory(reviewed)`",
     ] {
         let c = &calls_on_line(line)[0];
         assert!(!c.bare.is_empty(), "the walker still SEES it: {line}");

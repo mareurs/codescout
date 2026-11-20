@@ -55,6 +55,55 @@ pub(super) fn canonical(name: &str, original: Definition) -> Definition {
         .map(position)
         .unwrap_or(original)
 }
+/// Where a language server is asked about `definition`: at the declaration's NAME. A declaration
+/// that tree-sitter finds starts at its first token (`pub`, `async`, `fn`), and rust-analyzer
+/// answers `prepareCallHierarchy` with `[]` there, so the hop falls back to `references`, waits
+/// on `null` and returns no callers (bug d90f74144f1022c7). The identity key stays the
+/// declaration start (see `canonical`), so this does not change what counts as the same
+/// declaration. Returns `definition` unchanged when the name is not on one of the declaration's
+/// first four lines.
+pub(super) fn query_position(name: &str, definition: &Definition) -> Definition {
+    // `name` can be a path (`Type::method`, `Type.method`); the declaration carries its last segment.
+    let leaf = name.rsplit([':', '.', '/']).next().unwrap_or(name);
+    if leaf.is_empty() {
+        return definition.clone();
+    }
+    let Ok(source) = std::fs::read_to_string(&definition.file) else {
+        return definition.clone();
+    };
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    for (offset, text) in source
+        .lines()
+        .skip(definition.line as usize)
+        .take(4)
+        .enumerate()
+    {
+        let from = if offset == 0 {
+            definition.col as usize
+        } else {
+            0
+        };
+        if text.get(from..).is_none() {
+            continue;
+        }
+        let mut search = from;
+        while let Some(found) = text[search..].find(leaf) {
+            let start = search + found;
+            let end = start + leaf.len();
+            let word_before = text[..start].chars().next_back().is_some_and(is_word);
+            let word_after = text[end..].chars().next().is_some_and(is_word);
+            if !word_before && !word_after {
+                return Definition {
+                    file: definition.file.clone(),
+                    line: definition.line + offset as u32,
+                    col: start as u32,
+                };
+            }
+            search = end;
+        }
+    }
+    definition.clone()
+}
 
 fn unique(symbols: &[SymbolInfo], name: &str) -> Placement {
     let mut positions = matching(symbols, name)
