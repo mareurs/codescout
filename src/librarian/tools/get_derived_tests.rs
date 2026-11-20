@@ -62,12 +62,10 @@ async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
 
     for text in ["plan", "[[plan]]", " [[ plan ]] "] {
         let v = got(&ctx, json!({"id": text})).await;
-        assert_eq!(v["id"], json!(id_at(&root, "docs/plan.md")), "{text:?}");
+        // E4c2-R3: the key `plan` names one document, so the head drops the old id.
+        assert!(v.get("id").is_none(), "{text:?}: {v}");
         assert_eq!(v["key"], "plan");
-        assert_eq!(
-            v["abs_path"],
-            json!(root.join("docs/plan.md").display().to_string())
-        );
+        assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
         assert_eq!(
             (&v["kind"], &v["status"], &v["title"]),
             (&json!("spec"), &json!("active"), &json!("Plan A"))
@@ -90,8 +88,8 @@ async fn a_committed_document_the_old_catalog_lacks_is_got_by_its_key() {
     }
 }
 
-/// E4c1-R4: a derived `get` shows the document's `key` and its git-root-relative `rel_path`
-/// beside `id` and `abs_path`, also for a session in a subdirectory of the checkout.
+/// E4c1-R4: a derived `get` shows the document's `key` and its git-root-relative `rel_path`, also
+/// for a session in a subdirectory of the checkout; a uniquely keyed one shows no `id` (E4c2-R3).
 // mutation: `put` skips `rel_path`; the path is relative to the session's project directory.
 #[tokio::test]
 async fn get_derived_shows_key_and_rel_path_for_a_keyed_document() {
@@ -105,12 +103,7 @@ async fn get_derived_shows_key_and_rel_path_for_a_keyed_document() {
         let v = got(&ctx, json!({"id": "plan"})).await;
         assert_eq!(v["key"], "plan", "{v}");
         assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
-        assert_eq!(v["id"], json!(id_at(&root, "docs/plan.md")), "{v}");
-        assert_eq!(
-            v["abs_path"],
-            json!(root.join("docs/plan.md").display().to_string()),
-            "{v}"
-        );
+        assert!(v.get("id").is_none(), "{v}");
 
         let nested = got(&ctx, json!({"id": "[[nested]]"})).await;
         assert_eq!(nested["key"], "nested", "{nested}");
@@ -129,6 +122,121 @@ async fn get_derived_shows_a_null_key_and_a_rel_path_when_the_name_gives_no_key(
     assert!(v["key"].is_null(), "{v}");
     assert!(v.as_object().unwrap().contains_key("key"), "{v}");
     assert_eq!(v["rel_path"], "docs/Bad_Name.md", "{v}");
+}
+
+/// The key set of the JSON object `v`.
+fn key_set(v: &Value) -> std::collections::BTreeSet<&str> {
+    v.as_object()
+        .unwrap_or_else(|| panic!("not an object: {v}"))
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// E4c2-R3: a derived `get` of a document whose key one document holds names it by `key` and
+/// `rel_path`: no `id`, no `abs_path`. The whole key set.
+// mutation: `put` keeps `abs_path`; `put` keeps `id` for a uniquely keyed document.
+#[tokio::test]
+async fn get_derived_of_a_uniquely_keyed_document_shows_key_and_rel_path_and_no_id_or_abs_path() {
+    let (_tmp, root) = opted_in(&[("docs/plan.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    for text in ["plan".to_owned(), id_at(&root, "docs/plan.md")] {
+        let mut v = got(&ctx, json!({"id": text})).await;
+        if let Some(obj) = v.as_object_mut() {
+            // A hex input adds its note (E4a-R11); the rest is the same answer.
+            obj.remove("id_note");
+        }
+        assert_eq!(
+            key_set(&v),
+            std::collections::BTreeSet::from([
+                "augmentation",
+                "created_at",
+                "freshness",
+                "frontmatter_lines",
+                "key",
+                "kind",
+                "latest_event",
+                "owners",
+                "preview",
+                "provenance",
+                "rel_path",
+                "status",
+                "tags",
+                "time_scope",
+                "title",
+                "topic",
+                "updated_at",
+            ]),
+            "{text}: {v}"
+        );
+        assert_eq!(
+            (&v["key"], &v["rel_path"]),
+            (&json!("plan"), &json!("docs/plan.md"))
+        );
+    }
+}
+
+/// E4c2-R3 (b), M7: a document whose key another document of the checkout holds keeps `id`, and a
+/// hex input gets no `id_note`, which would send the caller to a `[[key]]` that names two
+/// documents.
+// mutation: `shared` ignores `holders`; show the `id_note` whatever `needs_id`.
+#[tokio::test]
+async fn get_derived_of_a_shared_key_document_keeps_id_and_gives_no_id_note() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/agents/cursor.md", PLAN),
+        ("docs/manual/src/agents/cursor.md", PLAN),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    for rel in ["docs/agents/cursor.md", "docs/manual/src/agents/cursor.md"] {
+        let hex = id_at(&root, rel);
+        let v = got(&ctx, json!({"id": hex})).await;
+        assert_eq!(
+            (&v["id"], &v["key"], &v["rel_path"]),
+            (&json!(hex), &json!("cursor"), &json!(rel)),
+            "{v}"
+        );
+        assert!(v.get("id_note").is_none(), "{v}");
+        assert!(v.get("abs_path").is_none(), "{v}");
+    }
+}
+
+/// E4c2-R3 (a): a document whose name gives no key keeps `id` beside `key: null`.
+// mutation: `new` leaves `needs_id` false for a `None` key.
+#[tokio::test]
+async fn get_derived_of_a_keyless_document_keeps_id() {
+    let (_tmp, root) = opted_in(&[("docs/PROGRESSIVE_DISCOVERABILITY.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let hex = id_at(&root, "docs/PROGRESSIVE_DISCOVERABILITY.md");
+    let v = got(&ctx, json!({"id": hex})).await;
+    assert_eq!(v["id"], json!(hex), "{v}");
+    assert_eq!(v.get("key"), Some(&Value::Null), "{v}");
+    assert_eq!(v["rel_path"], "docs/PROGRESSIVE_DISCOVERABILITY.md", "{v}");
+    assert!(v.get("abs_path").is_none(), "{v}");
+}
+
+/// Review Focus 3, M1: a hex-shaped file name gives no key (`KeyError::HexShaped`), so its
+/// document is keyless and keeps `id` by condition (a); there is no separate condition.
+#[tokio::test]
+async fn get_derived_of_a_hex_named_file_has_a_null_key_and_keeps_id() {
+    let (_tmp, root) = opted_in(&[("docs/DEADBEEFCAFE1234.md", PLAN)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let hex = id_at(&root, "docs/DEADBEEFCAFE1234.md");
+    let v = got(&ctx, json!({"id": hex})).await;
+    assert_eq!(
+        (v.get("key"), &v["id"], &v["rel_path"]),
+        (
+            Some(&Value::Null),
+            &json!(hex),
+            &json!("docs/DEADBEEFCAFE1234.md")
+        ),
+        "{v}"
+    );
+    assert!(v.get("abs_path").is_none(), "{v}");
+    assert!(v.get("id_note").is_none(), "no key, no note: {v}");
 }
 
 #[tokio::test]
@@ -174,7 +282,10 @@ async fn a_document_made_by_doc_create_is_got_by_its_key_before_any_commit() {
 
     let v = got(&ctx, json!({"id": "fresh-note"})).await;
     assert_eq!(v["key"], "fresh-note");
-    assert_eq!(v["id"], made["id"], "the id is the one create returned");
+    assert_eq!(
+        v["rel_path"], made["rel_path"],
+        "the document create wrote: {v}"
+    );
     assert_eq!(v["title"], "Fresh note");
     assert_eq!(v["uncommitted"], json!(true));
     assert!(
@@ -259,14 +370,15 @@ async fn a_worktree_session_reads_its_own_checkout() {
     let v = got(&ctx, json!({"id": "plan", "full": true})).await;
     assert_eq!(v["title"], "Worktree", "the worktree's title: {v}");
     assert_eq!(v["uncommitted"], json!(true));
+    assert_eq!(v["rel_path"], "docs/plan.md", "{v}");
+    // E4c2-R3: the key `plan` names one document of the worktree's index, so the head drops the
+    // old id; that id is still the main row's (E4a-R8): it reads the same document.
+    assert!(v.get("id").is_none(), "{v}");
+    let by_old = got(&ctx, json!({"id": id_at(&main, "docs/plan.md")})).await;
     assert_eq!(
-        v["abs_path"],
-        json!(wt.join("docs/plan.md").display().to_string())
-    );
-    assert_eq!(
-        v["id"],
-        json!(id_at(&main, "docs/plan.md")),
-        "the old id is the main row's (E4a-R8)"
+        (&by_old["title"], &by_old["rel_path"]),
+        (&json!("Worktree"), &json!("docs/plan.md")),
+        "the main row's old id reads the worktree's document: {by_old}"
     );
 
     for text in ["gone".to_string(), id_at(&main, "docs/gone.md")] {
@@ -350,7 +462,10 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
         json!({"id": "plan", "include_observations": true, "include_links": true}),
     )
     .await;
-    assert_eq!(v["id"], json!(old));
+    // E4c2-R3: the head names the document by its unique key; the old catalog's facts below are
+    // still read by its old id.
+    assert!(v.get("id").is_none(), "{v}");
+    assert_eq!(v["key"], "plan", "{v}");
     assert_eq!(
         v["title"], "Plan A",
         "the head is the index's, not the row's"
@@ -370,19 +485,20 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
 /// In a worktree session that has forked a main document (a worktree row linked `worktree_of` to
 /// the main row), the main row's hex id reads the worktree's document by the worktree row's id
 /// (E4a-R8), and the overlay hint, which points a read of the main id at the shadow, compares the
-/// subject's id, not the caller's text, so it does not fire: the read is already the shadow's.
+/// subject's id, not the caller's text, so it does not fire: the read is already the shadow's. The
+/// document is keyless, so the head shows the subject's id (E4c2-R3 (a)).
 #[tokio::test]
 async fn a_forked_main_id_reads_the_worktree_row_without_an_overlay_hint() {
     use crate::librarian::tools::worktree::LINEAGE_REL;
 
-    let (_tmp, main, wt, project) = linked_worktree(&[("docs/plan.md", PLAN)]);
-    let main_id = id_at(&main, "docs/plan.md");
-    let shadow_id = id_at(&wt, "docs/plan.md");
+    let (_tmp, main, wt, project) = linked_worktree(&[("docs/Plan_Doc.md", PLAN)]);
+    let main_id = id_at(&main, "docs/Plan_Doc.md");
+    let shadow_id = id_at(&wt, "docs/Plan_Doc.md");
     let ctx = derived_ctx(
         project,
         &[
-            old_row(&main_id, &main, "docs/plan.md", "Main row"),
-            old_row(&shadow_id, &wt, "docs/plan.md", "Shadow row"),
+            old_row(&main_id, &main, "docs/Plan_Doc.md", "Main row"),
+            old_row(&shadow_id, &wt, "docs/Plan_Doc.md", "Shadow row"),
         ],
     );
     links::insert(
@@ -431,7 +547,9 @@ async fn a_hex_id_copied_from_a_derived_find_is_got() {
 
     let hex = id_at(&root, "docs/plan.md");
     let v = got(&ctx, json!({"id": hex})).await;
-    assert_eq!((&v["id"], &v["key"]), (&json!(hex), &json!("plan")));
+    // E4c2-R3: the key `plan` names one document, so the head drops the id and the note names
+    // the key.
+    assert_eq!((v.get("id"), &v["key"]), (None, &json!("plan")), "{v}");
     assert_eq!(v["title"], "Plan A");
     assert!(v["id_note"].is_string(), "{v}");
 

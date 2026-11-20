@@ -50,32 +50,44 @@ async fn found(ctx: &ToolContext, args: Value) -> Value {
         .unwrap_or_else(|e| panic!("find {args}: {e:#}"))
 }
 
-/// The items' paths relative to `root`, in page order.
-fn rels(v: &Value, root: &Path) -> Vec<String> {
+/// The path of item `i` relative to `root`: its `rel_path` (a derived item, E4c1-R4; relative to
+/// its own checkout's git root), else its `abs_path` with `root/` stripped (an old-catalog item,
+/// which shows no `rel_path`).
+pub(crate) fn rel_of(i: &Value, root: &Path) -> String {
+    if let Some(rel) = i["rel_path"].as_str() {
+        return rel.to_owned();
+    }
     let prefix = format!("{}/", root.display());
+    i["abs_path"]
+        .as_str()
+        .and_then(|p| p.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("{i} has no rel_path and is not under {prefix}"))
+        .to_string()
+}
+
+/// The items' paths relative to `root` ([`rel_of`]), in page order.
+fn rels(v: &Value, root: &Path) -> Vec<String> {
     v["items"]
         .as_array()
         .unwrap_or_else(|| panic!("no items: {v}"))
         .iter()
-        .map(|i| {
-            i["abs_path"]
-                .as_str()
-                .and_then(|p| p.strip_prefix(&prefix))
-                .unwrap_or_else(|| panic!("{i} is not under {prefix}"))
-                .to_string()
-        })
+        .map(|i| rel_of(i, root))
         .collect()
 }
 
-/// The item at `root/rel`.
+/// The one item at `rel` ([`rel_of`] against `root`). A derived item names no absolute path, so
+/// on a page of several checkouts `rel` must be unique on the page; two items at `rel` panic.
 fn item<'a>(v: &'a Value, root: &Path, rel: &str) -> &'a Value {
-    let abs = json!(root.join(rel).display().to_string());
-    v["items"]
+    let mut at = v["items"]
         .as_array()
-        .unwrap()
+        .unwrap_or_else(|| panic!("no items: {v}"))
         .iter()
-        .find(|i| i["abs_path"] == abs)
-        .unwrap_or_else(|| panic!("{rel} is not listed: {v}"))
+        .filter(|i| rel_of(i, root) == rel);
+    let found = at
+        .next()
+        .unwrap_or_else(|| panic!("{rel} is not listed: {v}"));
+    assert!(at.next().is_none(), "{rel} is listed twice: {v}");
+    found
 }
 
 /// An old-catalog row at `root/rel` with the id E3's rule gives it and a title only the old
@@ -197,7 +209,13 @@ async fn committed_documents_the_old_catalog_lacks_are_listed_with_their_keys() 
     assert_eq!(v["count"], 3);
     for rel in ["docs/Bad_Name.md", "docs/notes.md", "docs/plan.md"] {
         let i = item(&v, &root, rel);
-        assert_eq!(i["id"], json!(id_at(&root, rel)), "the old id: {i}");
+        // E4c2-R3: the keyless document keeps its old id; a uniquely keyed one is named by its key.
+        let id = (rel == "docs/Bad_Name.md").then(|| json!(id_at(&root, rel)));
+        assert_eq!(
+            i.get("id"),
+            id.as_ref(),
+            "the old id where the key cannot name it: {i}"
+        );
         assert_eq!(i["updated_at"], json!(at), "the commit's time: {i}");
         assert!(i.get("uncommitted").is_none(), "committed: {i}");
     }
@@ -240,13 +258,12 @@ async fn find_derived_items_always_carry_key_and_rel_path() {
         let listed = rels(&v, &root);
         assert!(listed.contains(&"docs/deep/nested.md".to_owned()), "{v}");
         for i in v["items"].as_array().unwrap() {
-            let rel = i["abs_path"]
-                .as_str()
-                .unwrap()
-                .strip_prefix(&format!("{}/", root.display()))
-                .unwrap()
-                .to_owned();
-            assert_eq!(i["rel_path"], json!(rel), "{i}");
+            // Relative to the git root, whatever the session's directory: the file is there.
+            let rel = i["rel_path"].as_str().unwrap_or_else(|| panic!("{i}"));
+            assert!(
+                root.join(rel).is_file(),
+                "{rel} is not under the git root: {i}"
+            );
             assert!(i.as_object().unwrap().contains_key("key"), "{i}");
         }
         let nested = item(&v, &root, "docs/deep/nested.md");
@@ -384,6 +401,314 @@ async fn the_old_catalog_read_paths_gain_no_new_field() {
     );
 }
 
+/// The key set of the JSON object `v`.
+fn key_set(v: &Value) -> BTreeSet<&str> {
+    v.as_object()
+        .unwrap_or_else(|| panic!("not an object: {v}"))
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// E4c2-R3: a derived item carries `id` exactly when its key cannot address the document: (a) the
+/// key is `null` (an invalid name, or a hex-shaped one `key_of` refuses), (b) another document of
+/// the checkout holds the key, counted over the whole checkout and not over the scope. No derived
+/// item carries `abs_path`.
+// mutation: `put` keeps `abs_path`; `shared` ignores `holders`; count the holders over the scope.
+#[tokio::test]
+async fn find_derived_items_drop_id_only_where_the_key_addresses_the_document() {
+    let (_tmp, root) = opted_in(&[
+        ("docs/plan.md", PLAN),
+        ("docs/agents/cursor.md", PLAN),
+        ("docs/manual/src/agents/cursor.md", PLAN),
+        ("docs/PROGRESSIVE_DISCOVERABILITY.md", PLAN),
+        ("docs/DEADBEEFCAFE1234.md", PLAN),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 5, "{v}");
+    for i in v["items"].as_array().unwrap() {
+        assert!(
+            i.get("abs_path").is_none(),
+            "no abs_path on the derived path: {i}"
+        );
+    }
+    let plan = item(&v, &root, "docs/plan.md");
+    assert_eq!(
+        key_set(plan),
+        BTreeSet::from(["key", "kind", "rel_path", "status", "title", "updated_at"]),
+        "a key one document holds names it: no id: {plan}"
+    );
+    assert_eq!(plan["key"], "plan", "{plan}");
+    for rel in ["docs/agents/cursor.md", "docs/manual/src/agents/cursor.md"] {
+        let i = item(&v, &root, rel);
+        assert_eq!(
+            (&i["key"], &i["id"]),
+            (&json!("cursor"), &json!(id_at(&root, rel))),
+            "a key two documents hold keeps the id: {i}"
+        );
+    }
+    for rel in [
+        "docs/PROGRESSIVE_DISCOVERABILITY.md",
+        "docs/DEADBEEFCAFE1234.md",
+    ] {
+        let i = item(&v, &root, rel);
+        assert_eq!(
+            (i.get("key"), &i["id"]),
+            (Some(&Value::Null), &json!(id_at(&root, rel))),
+            "a null key keeps the id: {i}"
+        );
+    }
+
+    // The other holder is outside the project: the key is still shared in the checkout.
+    let ctx = derived_ctx(subdirectory(&root, "docs/manual"), &[]);
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(rels(&v, &root), ["docs/manual/src/agents/cursor.md"], "{v}");
+    assert_eq!(
+        v["items"][0]["id"],
+        json!(id_at(&root, "docs/manual/src/agents/cursor.md")),
+        "holders are counted over the checkout, not the scope: {v}"
+    );
+}
+
+/// E4c2-R3 (c), Review Focus 2: at scope `umbrella` (and `all`) an item of another repository keeps
+/// `id`, though its key is unique there: a key qualified by another repository addresses nothing.
+// mutation: decide `foreign` by `repo.is_some()` the other way round; never mark an item foreign.
+#[tokio::test]
+async fn find_derived_at_scope_umbrella_keeps_id_on_items_of_another_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", PLAN)]);
+    let beta = member(
+        &base,
+        "beta-dir",
+        "beta",
+        &[("docs/b.md", PLAN), ("notes/a.md", PLAN)],
+    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    for scope in ["umbrella", "all"] {
+        let v = found(&ctx, json!({"scope": scope})).await;
+        for rel in ["docs/b.md", "notes/a.md"] {
+            let i = item(&v, &beta, rel);
+            assert_eq!(
+                (&i["repo"], &i["id"]),
+                (&json!("beta"), &json!(id_at(&beta, rel))),
+                "{scope}: an item of another repository keeps its id: {v}"
+            );
+            assert!(i.get("abs_path").is_none(), "{scope}: {i}");
+        }
+    }
+}
+
+/// E4c2-R3, Review Focus 2: at scope `umbrella` an item of the session's OWN repository drops `id`
+/// though it carries `repo`: foreignness is the comparison of checkout roots, not `repo`. A key
+/// another repository also holds is still unique in this checkout; a key two documents of this
+/// checkout hold keeps the id.
+// mutation: decide `foreign` by `repo.is_some()`; count holders across all members.
+#[tokio::test]
+async fn find_derived_at_scope_umbrella_drops_id_on_items_of_the_sessions_own_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[
+            ("docs/a.md", PLAN),
+            ("docs/x/dup.md", PLAN),
+            ("docs/y/dup.md", PLAN),
+        ],
+    );
+    let beta = member(&base, "beta-dir", "beta", &[("notes/a.md", PLAN)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &beta], &[], true);
+
+    for scope in ["umbrella", "all"] {
+        let v = found(&ctx, json!({"scope": scope})).await;
+        let a = item(&v, &alpha, "docs/a.md");
+        assert_eq!(
+            key_set(a),
+            BTreeSet::from([
+                "key",
+                "kind",
+                "rel_path",
+                "repo",
+                "status",
+                "title",
+                "updated_at"
+            ]),
+            "{scope}: the session's own repository, `repo` set and no id: {a}"
+        );
+        assert_eq!(
+            (&a["repo"], &a["key"]),
+            (&json!("alpha"), &json!("a")),
+            "{a}"
+        );
+        for rel in ["docs/x/dup.md", "docs/y/dup.md"] {
+            assert_eq!(
+                item(&v, &alpha, rel)["id"],
+                json!(id_at(&alpha, rel)),
+                "{scope}: shared in this checkout: {v}"
+            );
+        }
+    }
+}
+
+/// E4c2-R3, M13: a linked-worktree session at scope `umbrella` reads its own checkout for its main
+/// checkout's member, and that checkout's root is the session's: its items drop `id`; another
+/// member's items keep it.
+// mutation: compare the member's root with the session's main root; decide `foreign` by `repo`.
+#[tokio::test]
+async fn find_derived_in_a_linked_worktree_session_at_umbrella_scope_follows_the_root_comparison() {
+    let (tmp, main, wt, project) = linked_worktree(&[
+        (".codescout/repo.toml", "name = \"alpha\"\n"),
+        ("docs/a.md", PLAN),
+    ]);
+    let base = base_of(&tmp);
+    let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
+    std::fs::write(wt.join("docs/w.md"), PLAN).unwrap();
+    let project = CurrentProject {
+        umbrella: Some("u".into()),
+        ..project
+    };
+    let ctx = umbrella_ctx(project, &[&main, &beta], &[], true);
+
+    let v = found(&ctx, json!({"scope": "umbrella"})).await;
+    for rel in ["docs/a.md", "docs/w.md"] {
+        let i = item(&v, &wt, rel);
+        assert_eq!(i["repo"], "alpha", "{v}");
+        assert!(
+            i.get("id").is_none() && i.get("abs_path").is_none(),
+            "the session's own checkout: no id: {i}"
+        );
+    }
+    assert_eq!(
+        item(&v, &beta, "docs/b.md")["id"],
+        json!(id_at(&beta, "docs/b.md")),
+        "{v}"
+    );
+}
+
+/// E4c2-R1: the claim hint of a derived `find` lists each unclaimed bug by the reference a
+/// follow-up call takes: its `id` when the item keeps one, else its `key`.
+// mutation: read `i["id"]` only (the keyed bug drops out of `unclaimed`).
+#[tokio::test]
+async fn find_derived_claim_hint_names_references() {
+    let open = md("bug", "open", "B", "");
+    let (_tmp, root) = opted_in(&[
+        ("docs/one-bug.md", &open),
+        ("docs/Two_Bug.md", &open),
+        ("docs/held.md", &md("bug", "taken", "H", "")),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let v = found(&ctx, json!({"kind": "bug"})).await;
+    let mut unclaimed: Vec<String> = v["hints"]["claimable"]["unclaimed"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a claim hint: {v}"))
+        .iter()
+        .map(|r| r.as_str().unwrap().to_owned())
+        .collect();
+    unclaimed.sort();
+    let mut want = vec!["one-bug".to_owned(), id_at(&root, "docs/Two_Bug.md")];
+    want.sort();
+    assert_eq!(unclaimed, want, "{v}");
+}
+
+/// E4c2-R5, Review Focus 5: a project that is not opted in reads the old catalog, and its `find`
+/// items, `get` head and `workspace_state_at` artifacts keep today's exact key sets, `id` and
+/// `abs_path` included, for a uniquely keyed document and for one whose key is shared alike.
+// mutation: apply the reference rule on the old path (drop `id` or `abs_path` there).
+#[tokio::test]
+async fn the_old_catalog_read_paths_are_unchanged() {
+    let rels = [
+        "docs/plan.md",
+        "docs/agents/cursor.md",
+        "docs/manual/src/agents/cursor.md",
+    ];
+    let (_tmp, root) = opted_in(&rels.map(|rel| (rel, PLAN)));
+    let rows: Vec<ArtifactRow> = rels.iter().map(|rel| old_row(&root, rel, "Old")).collect();
+    let ctx = old_ctx(plain(&root), &rows, "r");
+    assert!(derived_checkout(&ctx).unwrap().is_none(), "precondition");
+
+    let v = found(&ctx, json!({})).await;
+    assert_eq!(v["count"], 3, "{v}");
+    for rel in rels {
+        let i = item(&v, &root, rel);
+        assert_eq!(
+            key_set(i),
+            BTreeSet::from(["abs_path", "id", "kind", "status", "title", "updated_at"]),
+            "{i}"
+        );
+        assert_eq!(
+            (&i["id"], &i["abs_path"]),
+            (
+                &json!(id_at(&root, rel)),
+                &json!(root.join(rel).display().to_string())
+            ),
+            "{i}"
+        );
+    }
+
+    let got = Artifact
+        .call(
+            &ctx,
+            json!({"action": "get", "id": id_at(&root, "docs/plan.md")}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        key_set(&got),
+        BTreeSet::from([
+            "abs_path",
+            "augmentation",
+            "created_at",
+            "freshness",
+            "frontmatter_lines",
+            "id",
+            "kind",
+            "latest_event",
+            "owners",
+            "preview",
+            "provenance",
+            "status",
+            "tags",
+            "time_scope",
+            "title",
+            "topic",
+            "updated_at",
+        ]),
+        "{got}"
+    );
+
+    let wsa = crate::librarian::tools::workspace_state_at::call(
+        &ctx,
+        json!({"timestamp": 1_900_000_000_000i64}),
+    )
+    .await
+    .unwrap();
+    let artifacts = wsa["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3, "{wsa}");
+    for a in artifacts {
+        assert_eq!(
+            key_set(a),
+            BTreeSet::from([
+                "abs_path",
+                "freshness_at_as_of",
+                "freshness_changed",
+                "freshness_now",
+                "id",
+                "kind",
+                "latest_event_at_as_of",
+                "status_at_as_of",
+                "supersession_chain",
+            ]),
+            "{wsa}"
+        );
+    }
+}
+
 /// Review Focus 3: a status edited in the working tree, and a document `doc(create)` wrote and
 /// nothing committed, are what a status filter sees.
 #[tokio::test]
@@ -421,7 +746,13 @@ async fn a_working_tree_status_edit_is_seen_by_the_filter() {
     let v = found(&ctx, json!({"kind": "note", "status": "open"})).await;
     assert_eq!(rels(&v, &root), ["docs/fresh-note.md"], "{v}");
     let fresh = &v["items"][0];
-    assert_eq!(fresh["id"], made["id"], "the id create returned: {fresh}");
+    // E4c2-R3: a key one document holds names it, so the item drops the id create returned and
+    // names the same document by the `rel_path` create returned.
+    assert_eq!(
+        fresh["rel_path"], made["rel_path"],
+        "the document create wrote: {fresh}"
+    );
+    assert!(fresh.get("id").is_none(), "{fresh}");
     assert_eq!(fresh["key"], "fresh-note");
     assert_eq!(fresh["uncommitted"], json!(true));
     assert!(fresh["updated_at"].is_null(), "no history yet: {fresh}");
@@ -785,12 +1116,16 @@ async fn a_stale_worktree_registration_does_not_hide_the_checkouts_own_files() {
 }
 
 /// Review Focus 4 for `find`: a worktree session lists its own checkout (a file deleted there is
-/// not listed, an edited one shows the worktree's title) with the main row's old id (E4a-R8), and
-/// no overlay dedup runs (a worktree is its own checkout).
+/// not listed, an edited one shows the worktree's title) with the main row's old id (E4a-R8) where
+/// an item shows one (a keyless document, E4c2-R3), and no overlay dedup runs (a worktree is its
+/// own checkout).
 #[tokio::test]
 async fn a_worktree_session_lists_its_own_checkout() {
-    let (_tmp, main, wt, project) =
-        linked_worktree(&[("docs/plan.md", PLAN), ("docs/gone.md", PLAN)]);
+    let (_tmp, main, wt, project) = linked_worktree(&[
+        ("docs/plan.md", PLAN),
+        ("docs/gone.md", PLAN),
+        ("docs/Keyless_Doc.md", PLAN),
+    ]);
     let ctx = derived_ctx(
         project,
         &[
@@ -806,12 +1141,25 @@ async fn a_worktree_session_lists_its_own_checkout() {
     std::fs::remove_file(wt.join("docs/gone.md")).unwrap();
 
     let v = found(&ctx, json!({})).await;
-    assert_eq!(rels(&v, &wt), ["docs/plan.md"], "{v}");
+    assert_eq!(
+        rels(&v, &wt),
+        ["docs/plan.md", "docs/Keyless_Doc.md"],
+        "{v}"
+    );
     let plan = &v["items"][0];
     assert_eq!(plan["title"], "Worktree");
     assert_eq!(plan["uncommitted"], json!(true));
-    assert_eq!(plan["id"], json!(id_at(&main, "docs/plan.md")));
+    // E4c2-R3: the key `plan` is unique in the worktree's index, so the item names the document
+    // by it and drops the main row's old id (which `get` still resolves).
+    assert!(plan.get("id").is_none(), "{plan}");
+    assert_eq!(plan["key"], "plan", "{plan}");
     assert!(plan.get("overlay").is_none(), "{plan}");
+    let keyless = &v["items"][1];
+    assert_eq!(
+        keyless["id"],
+        json!(id_at(&main, "docs/Keyless_Doc.md")),
+        "the main checkout's old id: {keyless}"
+    );
 }
 
 /// `semantic` reads the old catalog; scope `repo` reads the checkout's index (E4b2-R9, E4b2-R11;
@@ -980,9 +1328,9 @@ async fn find_scope_repo_lists_the_whole_checkout_not_just_the_project_subdirect
     assert_eq!(item(&v, &root, "new.md")["uncommitted"], json!(true));
     let top = item(&v, &root, "top.md");
     assert_eq!(
-        (&top["key"], &top["title"], &top["id"]),
-        (&json!("top"), &json!("D"), &json!(id_at(&root, "top.md"))),
-        "the derived document, shown with its old id: {v}"
+        (&top["key"], &top["title"], top.get("id")),
+        (&json!("top"), &json!("D"), None),
+        "the derived document, named by its unique key (E4c2-R3): {v}"
     );
     assert!(
         v["hints"].get("unindexed_files").is_none(),
@@ -1089,8 +1437,9 @@ async fn find_more_in_repo_at_project_scope_is_the_count_scope_repo_delivers() {
 
 /// E4b2-R11: the derived path counts no main twins. A linked worktree's index holds its own
 /// documents only, so `scope=repo` there lists the worktree's checkout once (a file deleted in the
-/// worktree is gone, one added there is listed), with the main rows' old ids, and `more_in_repo` at
-/// project scope is that count less the project's (bug `3da0c4251d56a2b9` does not arise).
+/// worktree is gone, one added there is listed), its items named by their keys (E4c2-R3), and
+/// `more_in_repo` at project scope is that count less the project's (bug `3da0c4251d56a2b9` does
+/// not arise).
 // mutation: count the main checkout's documents too; dedup or read the old catalog in a worktree.
 #[tokio::test]
 async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
@@ -1131,11 +1480,8 @@ async fn find_scope_repo_in_a_linked_worktree_counts_no_main_twins() {
     assert_eq!(v["count"], 3, "{v}");
     for rel in ["other/d.md", "other/b.md", "sub/a.md"] {
         let i = item(&v, &wt, rel);
-        assert_eq!(
-            i["id"],
-            json!(id_at(&main, rel)),
-            "the main row's old id: {i}"
-        );
+        // E4c2-R3: each key is unique in the worktree's index, so no old id is shown.
+        assert!(i.get("id").is_none(), "named by its key: {i}");
         assert!(i.get("overlay").is_none(), "{i}");
     }
     assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
@@ -1515,8 +1861,28 @@ pub(crate) fn umbrella_ctx_with(
     builder.build()
 }
 
-/// Each item's `repo` (`-` when it has none) and its absolute path, in page order.
+/// Each derived item's `repo` (`-` when it has none) and its `rel_path` (relative to its own
+/// checkout, E4c1-R4), in page order.
 fn repo_paths(v: &Value) -> Vec<(String, String)> {
+    v["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {v}"))
+        .iter()
+        .map(|i| {
+            (
+                i["repo"].as_str().unwrap_or("-").to_string(),
+                i["rel_path"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("a derived item has a rel_path: {i}"))
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Each old-catalog item's `repo` (`-` when it has none) and its absolute path, in page order: the
+/// old catalog's items show no `rel_path`.
+fn old_repo_paths(v: &Value) -> Vec<(String, String)> {
     v["items"]
         .as_array()
         .unwrap_or_else(|| panic!("no items: {v}"))
@@ -1530,8 +1896,15 @@ fn repo_paths(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `(repo, root/rel)` as [`repo_paths`] lists it.
-fn at(repo: &str, root: &Path, rel: &str) -> (String, String) {
+/// `(repo, rel)` as [`repo_paths`] lists it. `root` is the item's checkout: it names which
+/// member the item is from at the call site, and a derived item shows no absolute path to check
+/// it against.
+fn at(repo: &str, _root: &Path, rel: &str) -> (String, String) {
+    (repo.to_string(), rel.to_string())
+}
+
+/// `(repo, root/rel)` as [`old_repo_paths`] lists it.
+fn old_at(repo: &str, root: &Path, rel: &str) -> (String, String) {
     (repo.to_string(), root.join(rel).display().to_string())
 }
 
@@ -1577,10 +1950,9 @@ async fn find_scope_umbrella_merges_checkouts_in_the_total_order_with_repo_on_ea
         json!(id_at(&beta, "docs/a.md")),
         "a member's item carries its own checkout's old id: {v}"
     );
-    assert_eq!(
-        item(&v, &alpha, "docs/z.md")["id"],
-        json!(id_at(&alpha, "docs/z.md")),
-        "{v}"
+    assert!(
+        item(&v, &alpha, "docs/z.md").get("id").is_none(),
+        "the session's own checkout names it by its unique key (E4c2-R3): {v}"
     );
     assert_eq!(item(&v, &alpha, "docs/z.md")["key"], "z", "{v}");
     assert_eq!(
@@ -1625,8 +1997,8 @@ async fn find_scope_umbrella_with_one_repo_not_opted_in_reads_the_old_catalog_an
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
     assert_eq!(
-        repo_paths(&v),
-        [at("-", &alpha, "docs/old-only.md")],
+        old_repo_paths(&v),
+        [old_at("-", &alpha, "docs/old-only.md")],
         "the old catalog's rows, no derived document, no `repo`: {v}"
     );
     assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
@@ -1662,7 +2034,11 @@ async fn find_scope_umbrella_with_a_no_git_member_names_it_and_suggests_git_init
     );
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    assert_eq!(repo_paths(&v), [at("-", &notes, "docs/n.md")], "{v}");
+    assert_eq!(
+        old_repo_paths(&v),
+        [old_at("-", &notes, "docs/n.md")],
+        "{v}"
+    );
     assert_eq!(v["hints"]["scope_store"], "old_catalog", "{v}");
     assert_eq!(v["hints"]["not_opted_in"], json!(["notes"]), "{v}");
     let hint = v["hints"]["not_opted_in_hint"]
@@ -1965,13 +2341,13 @@ async fn find_on_a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope(
     );
 
     let v = found(&ctx, json!({"scope": "umbrella"})).await;
-    let mut got = repo_paths(&v);
+    let mut got = old_repo_paths(&v);
     got.sort();
     assert_eq!(
         got,
         [
-            at("-", &alpha, "docs/old-a.md"),
-            at("-", &beta, "docs/old-b.md")
+            old_at("-", &alpha, "docs/old-a.md"),
+            old_at("-", &beta, "docs/old-b.md")
         ],
         "{v}"
     );
@@ -1984,18 +2360,20 @@ async fn find_on_a_non_checkout_context_reads_the_old_catalog_at_umbrella_scope(
 /// E4b2-R9 and the old ids (E4a-R8): a session in a linked worktree reads its OWN checkout for its
 /// main checkout's member, and that checkout's items carry the ids of the session's own rule
 /// (`old_ids`: the main checkout's path), not `OldIds::for_root` of the worktree; another
-/// member's items carry that member's ids.
+/// member's items carry that member's ids. The session's documents are keyless, so their items
+/// keep `id` (E4c2-R3 (a)); a keyed one drops it
+/// (`find_derived_in_a_linked_worktree_session_at_umbrella_scope_follows_the_root_comparison`).
 // mutation: use `OldIds::for_root` for the session's own linked-worktree checkout; read the main
 // checkout instead of the worktree.
 #[tokio::test]
 async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_the_sessions_ids() {
     let (tmp, main, wt, project) = linked_worktree(&[
         (".codescout/repo.toml", "name = \"alpha\"\n"),
-        ("docs/a.md", PLAN),
+        ("docs/A_Doc.md", PLAN),
     ]);
     let base = base_of(&tmp);
     let beta = member(&base, "beta", "beta", &[("docs/b.md", PLAN)]);
-    std::fs::write(wt.join("docs/w.md"), PLAN).unwrap();
+    std::fs::write(wt.join("docs/W_Doc.md"), PLAN).unwrap();
     let project = CurrentProject {
         umbrella: Some("u".into()),
         ..project
@@ -2008,13 +2386,13 @@ async fn find_scope_umbrella_in_a_linked_worktree_reads_its_own_checkout_with_th
     assert_eq!(
         got,
         [
-            at("alpha", &wt, "docs/a.md"),
-            at("alpha", &wt, "docs/w.md"),
+            at("alpha", &wt, "docs/A_Doc.md"),
+            at("alpha", &wt, "docs/W_Doc.md"),
             at("beta", &beta, "docs/b.md"),
         ],
         "the worktree's own checkout, with its uncommitted file: {v}"
     );
-    for rel in ["docs/a.md", "docs/w.md"] {
+    for rel in ["docs/A_Doc.md", "docs/W_Doc.md"] {
         assert_eq!(
             item(&v, &wt, rel)["id"],
             json!(id_at(&main, rel)),

@@ -181,11 +181,13 @@ fn claim_hint(items: &[Value], self_session: Option<&str>, today: &str) -> Optio
     // claim on finished work trains the reader to dismiss the hint.
     const CLAIMABLE: [&str; 3] = ["open", "investigating", "zombie"];
 
-    let unclaimed: Vec<&str> = items
+    // Each bug by the reference a follow-up call takes: its `id` when the item keeps one, else
+    // its `key` (a derived item drops `id` where the key addresses the document, E4c2-R3).
+    let unclaimed: Vec<String> = items
         .iter()
         .filter(|i| i["kind"].as_str() == Some("bug"))
         .filter(|i| i["status"].as_str().is_some_and(|s| CLAIMABLE.contains(&s)))
-        .filter_map(|i| i["id"].as_str())
+        .filter_map(super::derived_read::reference_of)
         .collect();
     if unclaimed.is_empty() {
         return None;
@@ -1281,9 +1283,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 });
                 if let Some(facts) = derived {
                     // `key` (`null` when the file name gives none) and the `rel_path` relative to
-                    // the item's own checkout (E4c1-R4).
+                    // the item's own checkout (E4c1-R4); no `abs_path`, and `id` only where the
+                    // key cannot address the document (E4c2-R3).
                     if let Some(obj) = item.as_object_mut() {
-                        super::derived_read::DocNames::new(facts.rel_path, facts.key).put(obj);
+                        // `shared`: another document holds the key, so at least two do.
+                        let holders = if facts.shared { 2 } else { 1 };
+                        super::derived_read::DocNames::new(facts.rel_path, facts.key)
+                            .shared(holders)
+                            .foreign(facts.foreign)
+                            .put(obj);
                     }
                     if facts.uncommitted {
                         item["uncommitted"] = json!(true);

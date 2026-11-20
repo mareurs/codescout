@@ -69,23 +69,36 @@ pub(super) async fn with_subject<T: Send + 'static>(
 /// that key, else the form's own text (a document the index lacks or shares the key of, another
 /// repository, an entry `[[key:TOKEN]]`).
 pub(super) fn old_id_of_form(conn: &Connection, ids: &OldIds, form: &str) -> Result<String> {
+    Ok(match sole_holder(conn, form)? {
+        Some((_, rel_path)) => ids.id_for(&rel_path),
+        None => form.to_owned(),
+    })
+}
+
+/// The key and path of the one document of the index that a form `[[key]]` (or `[[repo/key]]` of
+/// this checkout's committed name) names; `None` when the form names a document the index lacks
+/// or shares the key of, another repository, or an entry `[[key:TOKEN]]`.
+fn sole_holder(conn: &Connection, form: &str) -> Result<Option<(String, String)>> {
     let inner = form
         .strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
         .unwrap_or(form);
     let Reference::File { repo, key } = parse_target(inner) else {
-        return Ok(form.to_owned());
+        return Ok(None);
     };
     if let Some(qualifier) = repo {
         let (name, source) = query::checkout_name(conn)?;
         if source != NAME_COMMITTED || name != qualifier.as_str() {
-            return Ok(form.to_owned());
+            return Ok(None);
         }
     }
-    match query::documents_with_key(conn, key.as_str())?.as_slice() {
-        [rel_path] => Ok(ids.id_for(rel_path)),
-        _ => Ok(form.to_owned()),
-    }
+    let mut holders = query::documents_with_key(conn, key.as_str())?;
+    Ok(match holders.len() {
+        1 => holders
+            .pop()
+            .map(|rel_path| (key.as_str().to_owned(), rel_path)),
+        _ => None,
+    })
 }
 
 /// What names the document a `find` item, a `get` head, a `create` result or a graph artifact node
@@ -130,29 +143,96 @@ pub(crate) fn old_id_of_item(
     }
 }
 
-/// The names a derived read shows for one document beside its old id: its `key` (`None` when the
-/// file name gives none) and its `rel_path`, relative to the document's own git root with forward
-/// slashes (E4c1-R4). `get`, `find` and `workspace_state_at` put them in their items through
-/// [`DocNames::put`], so the two fields have one shape in every derived read.
+/// The names a derived read shows for one document: its `key` (`None` when the file name gives
+/// none) and its `rel_path`, relative to the document's own git root with forward slashes
+/// (E4c1-R4), and whether the output also carries the old `id` (E4c2-R3). `get`, `find` and
+/// `workspace_state_at` put them in their items through [`DocNames::put`], so the fields have one
+/// shape in every derived read.
+///
+/// The reference rule (E4c2-R3, R4): an object that names a document carries `key` and `rel_path`,
+/// never `abs_path`, and carries `id` exactly when the key cannot address the document: (a) the key
+/// is `None` ([`DocNames::new`]); (b) another document of the same checkout holds it
+/// ([`DocNames::shared`]); (c) the document belongs to another repository than the session's
+/// ([`DocNames::foreign`]); (d) the check could not run ([`DocNames::unsure`]). "Addressable" is
+/// judged against the derived index, which the reads resolve over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocNames {
     pub key: Option<String>,
     pub rel_path: String,
+    /// The output keeps `id`: the key cannot address the document.
+    pub needs_id: bool,
 }
 
 impl DocNames {
+    /// The names of the document at `rel_path` with `key`; it needs its `id` when `key` is `None`.
     pub(crate) fn new(rel_path: String, key: Option<String>) -> DocNames {
-        DocNames { key, rel_path }
+        let needs_id = key.is_none();
+        DocNames {
+            key,
+            rel_path,
+            needs_id,
+        }
     }
 
     pub(crate) fn from_row(row: &query::DocumentRow) -> DocNames {
         DocNames::new(row.rel_path.clone(), row.key.clone())
     }
 
-    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`.
+    /// `holders` documents of the checkout hold the key (this one among them): with more than
+    /// one, the key names none of them alone, so the output keeps `id` (E4c2-R3 (b)).
+    pub(crate) fn shared(mut self, holders: usize) -> DocNames {
+        self.needs_id |= holders > 1;
+        self
+    }
+
+    /// The document belongs to another repository than the session's (`yes`): a key of another
+    /// repository addresses nothing, so the output keeps `id` (E4c2-R3 (c)).
+    pub(crate) fn foreign(mut self, yes: bool) -> DocNames {
+        self.needs_id |= yes;
+        self
+    }
+
+    /// Whether the key addresses the document could not be told: the output keeps `id`, the way
+    /// it named the document before the key did (E4c2-R3 (d)).
+    pub(crate) fn unsure(mut self) -> DocNames {
+        self.needs_id = true;
+        self
+    }
+
+    /// Insert `"key"` (the key, or `null`) and `"rel_path"` into `obj`, remove its `"abs_path"`,
+    /// and remove its `"id"` unless the key cannot address the document ([`DocNames::needs_id`]).
     pub(crate) fn put(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
         obj.insert("key".into(), serde_json::json!(self.key));
         obj.insert("rel_path".into(), serde_json::json!(self.rel_path));
+        obj.remove("abs_path");
+        if !self.needs_id {
+            obj.remove("id");
+        }
+    }
+
+    /// The one string that names the document where a field holds references (E4c2-R7): the key
+    /// when the output drops `id` for it, else `old_id`.
+    // E4c-2 Task 4 fills `graph`, `state_at` and `event_list` reference fields with it.
+    #[allow(dead_code)]
+    pub(crate) fn reference(&self, old_id: &str) -> String {
+        match (&self.key, self.needs_id) {
+            (Some(key), false) => key.clone(),
+            _ => old_id.to_owned(),
+        }
+    }
+
+    /// What a `mutates` or `supersedes` form names, as one reference string (E4c2-R7): the bare
+    /// key when exactly one document of the index holds it (`[[key]]`, or `[[repo/key]]` of this
+    /// checkout's committed name), else the form's own text (a document the index lacks or shares
+    /// the key of, another repository, an entry `[[key:TOKEN]]`). [`old_id_of_form`] with the
+    /// key in place of the old id.
+    // E4c-2 Task 4 fills `graph`, `state_at` and `event_list` reference fields with it.
+    #[allow(dead_code)]
+    pub(crate) fn reference_of_form(conn: &Connection, form: &str) -> Result<String> {
+        Ok(match sole_holder(conn, form)? {
+            Some((key, _)) => key,
+            None => form.to_owned(),
+        })
     }
 }
 
@@ -206,6 +286,131 @@ mod tests {
         for (item, want) in cases {
             assert_eq!(reference_of(&item).as_deref(), want, "{item}");
         }
+    }
+
+    /// E4c2-R3: `id` is needed exactly when the key cannot address the document: a `None` key, more
+    /// than one holder, another repository, or an unsure check; each condition only adds.
+    // mutation: `new` ignores a `None` key; `shared` ignores `holders` or counts `>= 1`; `foreign`
+    // ignores `yes`; `shared`/`foreign` assign instead of or-ing.
+    #[test]
+    fn doc_names_needs_id_exactly_when_the_key_cannot_address_the_document() {
+        let keyed = || DocNames::new("docs/plan.md".into(), Some("plan".into()));
+        assert!(!keyed().needs_id);
+        assert!(DocNames::new("docs/Bad.md".into(), None).needs_id);
+        assert!(!keyed().shared(0).needs_id, "no holder is not two");
+        assert!(!keyed().shared(1).needs_id);
+        assert!(keyed().shared(2).needs_id);
+        assert!(!keyed().foreign(false).needs_id);
+        assert!(keyed().foreign(true).needs_id);
+        assert!(keyed().unsure().needs_id);
+        assert!(
+            keyed().shared(2).foreign(false).needs_id,
+            "foreign(false) clears nothing"
+        );
+        assert!(
+            keyed().foreign(true).shared(1).needs_id,
+            "shared(1) clears nothing"
+        );
+        assert!(
+            DocNames::new("docs/Bad.md".into(), None)
+                .shared(1)
+                .foreign(false)
+                .needs_id
+        );
+    }
+
+    /// `put` inserts `key` and `rel_path`, removes `abs_path` always and `id` unless it is needed;
+    /// every other field stays.
+    // mutation: `put` keeps `abs_path`; `put` drops `id` whatever `needs_id`.
+    #[test]
+    fn put_drops_abs_path_and_drops_id_unless_it_is_needed() {
+        use serde_json::json;
+        let item = || {
+            json!({"id": "0123456789abcdef", "abs_path": "/r/docs/plan.md", "kind": "spec"})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let mut unique = item();
+        DocNames::new("docs/plan.md".into(), Some("plan".into())).put(&mut unique);
+        assert_eq!(
+            serde_json::Value::Object(unique),
+            json!({"key": "plan", "rel_path": "docs/plan.md", "kind": "spec"})
+        );
+        let mut shared = item();
+        DocNames::new("docs/plan.md".into(), Some("plan".into()))
+            .shared(2)
+            .put(&mut shared);
+        assert_eq!(
+            serde_json::Value::Object(shared),
+            json!({"id": "0123456789abcdef", "key": "plan", "rel_path": "docs/plan.md",
+                   "kind": "spec"})
+        );
+        let mut keyless = item();
+        DocNames::new("docs/Bad.md".into(), None).put(&mut keyless);
+        assert_eq!(
+            serde_json::Value::Object(keyless),
+            json!({"id": "0123456789abcdef", "key": null, "rel_path": "docs/Bad.md",
+                   "kind": "spec"})
+        );
+    }
+
+    /// E4c2-R7: the reference is the key when the output drops `id`, else the old id.
+    // mutation: `reference` returns the key whatever `needs_id`.
+    #[test]
+    fn reference_is_the_key_unless_the_id_is_needed() {
+        let keyed = || DocNames::new("docs/plan.md".into(), Some("plan".into()));
+        assert_eq!(keyed().reference("0123456789abcdef"), "plan");
+        assert_eq!(
+            keyed().shared(2).reference("0123456789abcdef"),
+            "0123456789abcdef"
+        );
+        assert_eq!(
+            keyed().foreign(true).reference("0123456789abcdef"),
+            "0123456789abcdef"
+        );
+        assert_eq!(
+            DocNames::new("docs/Bad.md".into(), None).reference("0123456789abcdef"),
+            "0123456789abcdef"
+        );
+    }
+
+    /// E4c2-R7: a form gives the bare key when exactly one document of the index holds it (also
+    /// qualified by this checkout's committed name), else its own text.
+    // mutation: return the key of a shared form; accept any repo qualifier.
+    #[test]
+    fn reference_of_form_is_the_key_of_a_sole_holder_else_the_form() {
+        let (_tmp, root) = opted_in(&[
+            (".codescout/repo.toml", "name = \"alpha\"\n"),
+            ("docs/plan.md", "# Plan\n"),
+            ("docs/agents/cursor.md", "# A\n"),
+            ("docs/manual/agents/cursor.md", "# B\n"),
+        ]);
+        let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
+        for (form, want) in [
+            ("[[plan]]", "plan"),
+            ("[[alpha/plan]]", "plan"),
+            ("[[beta/plan]]", "[[beta/plan]]"),
+            ("[[cursor]]", "[[cursor]]"),
+            ("[[nothing]]", "[[nothing]]"),
+            ("[[plan:BUG-1]]", "[[plan:BUG-1]]"),
+        ] {
+            assert_eq!(
+                DocNames::reference_of_form(&fresh.conn, form).unwrap(),
+                want,
+                "{form}"
+            );
+        }
+        let ids = old_ids(&derived_ctx(plain(&root), &[]), &plain(&root)).unwrap();
+        assert_eq!(
+            old_id_of_form(&fresh.conn, &ids, "[[plan]]").unwrap(),
+            id_at(&root, "docs/plan.md"),
+            "the old id of the same sole holder"
+        );
+        assert_eq!(
+            old_id_of_form(&fresh.conn, &ids, "[[cursor]]").unwrap(),
+            "[[cursor]]"
+        );
     }
 
     /// A context in `root` that does NOT read the derived index, its old catalog holding `rows`.

@@ -1734,8 +1734,9 @@ mod tests {
 
     /// I7: on the derived path a `rel_path` filter value is compared with the repository-relative
     /// path, so a box folder written as an absolute prefix matched no row and a box looked empty.
-    /// Here `doc` answers with every field it has today (`id` and `abs_path` too), and the entries
-    /// of the box are found; the files of a nested folder and the readme are not entries.
+    /// Here `doc` answers as the derived path does (E4c2-R3: a uniquely keyed entry has no `id` and
+    /// no `abs_path`), and the entries of the box are found; the files of a nested folder and the
+    /// readme are not entries.
     #[tokio::test]
     async fn live_entries_find_the_entries_of_a_box_by_a_repository_relative_prefix() {
         let fx = derived_fixture().await;
@@ -1758,8 +1759,8 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .all(|e| e.path.starts_with(&format!("{}/", box_dir(&fx, "notes")))),
-            "today's output still has `abs_path`, and the entry's path is the absolute one: {:?}",
+                .all(|e| on_disk(&fx, &e.path).starts_with(box_dir(&fx, "notes"))),
+            "each entry's path, read under the checkout, is in the box: {:?}",
             entries.iter().map(|e| &e.path).collect::<Vec<_>>()
         );
     }
@@ -1785,7 +1786,12 @@ mod tests {
             .await,
         );
 
-        assert!(err.contains(&path_of(&first)), "{err}");
+        // The refusal names the entry by the path the derived listing gives (repository-relative,
+        // E4c2-R3), whichever form `create` answered with.
+        let first_rel = path_of(&first)
+            .trim_start_matches(&format!("{}/", fx.root.display()))
+            .to_owned();
+        assert!(err.contains(&first_rel), "{err}");
         assert_eq!(
             files_in(&fx, "notes").len(),
             2,

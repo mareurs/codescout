@@ -1247,20 +1247,17 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            found["items"][0]["id"],
-            json!(created_id),
-            "precondition: today's item has the old id"
+        assert!(
+            found["items"][0].get("id").is_none() && found["items"][0].get("abs_path").is_none(),
+            "precondition: the backlog's key is unique, so the derived item names it by key and \
+             rel_path only (E4c2-R3): {found}"
         );
-        let mut keyed_only = found.clone();
-        for item in keyed_only["items"].as_array_mut().unwrap() {
-            let item = item.as_object_mut().unwrap();
-            item.remove("id");
-            item.remove("abs_path");
-        }
+        // The shape of an item that keeps its id (a shared key, or the old catalog's item).
+        let mut with_old_id = found.clone();
+        with_old_id["items"][0]["id"] = json!(created_id);
 
-        let with_id = tracker_of_hit(&ctx, &found).unwrap();
-        let without_id = tracker_of_hit(&ctx, &keyed_only).unwrap();
+        let with_id = tracker_of_hit(&ctx, &with_old_id).unwrap();
+        let without_id = tracker_of_hit(&ctx, &found).unwrap();
 
         assert_eq!(
             with_id,

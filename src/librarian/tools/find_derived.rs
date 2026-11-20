@@ -13,7 +13,7 @@
 //! read by them.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -48,6 +48,13 @@ pub(super) struct DerivedFacts {
     /// The repo name of the document's checkout on a page of several checkouts (scope
     /// `umbrella`, E4b2-R11), which the item shows as `repo`; `None` on a page of one.
     pub repo: Option<String>,
+    /// Another document of the same checkout holds the key, counted over every document of the
+    /// checkout whatever the scope (E4c2-R3 (b)).
+    pub shared: bool,
+    /// The document's checkout is not the session's: its root differs from the session's git root
+    /// (E4c2-R3 (c)). Decided by the roots, not by `repo`, which an item of the session's own
+    /// checkout also carries at scope `umbrella`.
+    pub foreign: bool,
 }
 
 /// One page of the derived documents that match, with what the rest of `find` needs of the whole
@@ -162,7 +169,7 @@ pub(super) async fn derived_page(
     };
     let documents = read_fresh(project, |fresh| Ok(query::documents(&fresh.conn)?)).await?;
     let ids = old_ids(ctx, project)?;
-
+    let holders = key_holders(&documents);
     let CheckoutMatches {
         mut matched,
         unhidden: unhidden_matches,
@@ -196,7 +203,8 @@ pub(super) async fn derived_page(
         .into_iter()
         .skip(offset)
         .take(limit)
-        .map(|(document, id)| page_item(&project.git_root, document, id, None))
+        // The session's own checkout: never foreign (E4c2-R3 (c)).
+        .map(|(document, id)| page_item(&project.git_root, document, id, None, &holders, false))
         .collect();
     Ok(DerivedPage {
         items,
@@ -349,8 +357,8 @@ pub(super) async fn derived_page_scoped(
     .await;
 
     let current = ctx.current_project.as_deref();
-    // The root and repo name of each answering member, and each match with its member's index.
-    let mut answering: Vec<(PathBuf, String)> = Vec::new();
+    // Each answering member, and each match with its member's index.
+    let mut answering: Vec<Answering> = Vec::new();
     let mut matched: Vec<(DocumentRow, String, usize)> = Vec::new();
     let mut unhidden_matches = 0usize;
     for answered in fanout.answered {
@@ -361,11 +369,15 @@ pub(super) async fn derived_page_scoped(
         else {
             anyhow::bail!("internal: a member checkout answered that the scope does not hold");
         };
-        let ids = match current {
-            Some(cp) if cp.git_root == member.git_root => old_ids(ctx, cp)?,
-            _ => OldIds::for_root(&member.git_root),
+        // The session's own checkout is the member whose root is the session's git root (in a
+        // linked worktree the worktree, which the scope gives for its main checkout's member).
+        let own = current.filter(|cp| cp.git_root == member.git_root);
+        let ids = match own {
+            Some(cp) => old_ids(ctx, cp)?,
+            None => OldIds::for_root(&member.git_root),
         };
         let (documents, repo) = answered.value;
+        let holders = key_holders(&documents);
         let found = match_checkout(
             documents,
             &member.git_root,
@@ -380,7 +392,12 @@ pub(super) async fn derived_page_scoped(
             unhidden,
         )?;
         let at = answering.len();
-        answering.push((member.git_root.clone(), repo));
+        answering.push(Answering {
+            root: member.git_root.clone(),
+            repo,
+            holders,
+            foreign: own.is_none(),
+        });
         unhidden_matches += found.unhidden;
         matched.extend(
             found
@@ -390,12 +407,11 @@ pub(super) async fn derived_page_scoped(
         );
     }
     matched.sort_by(|(a, _, at_a), (b, _, at_b)| {
-        let (root_a, repo_a) = &answering[*at_a];
-        let (root_b, repo_b) = &answering[*at_b];
+        let (one, other) = (&answering[*at_a], &answering[*at_b]);
         by_recency(a, b)
-            .then_with(|| repo_a.cmp(repo_b))
+            .then_with(|| one.repo.cmp(&other.repo))
             .then_with(|| a.rel_path.cmp(&b.rel_path))
-            .then_with(|| root_a.cmp(root_b))
+            .then_with(|| one.root.cmp(&other.root))
     });
 
     let total = matched.len();
@@ -414,8 +430,15 @@ pub(super) async fn derived_page_scoped(
         .skip(offset)
         .take(limit)
         .map(|(document, id, at)| {
-            let (root, repo) = &answering[at];
-            page_item(root, document, id, Some(repo.clone()))
+            let member = &answering[at];
+            page_item(
+                &member.root,
+                document,
+                id,
+                Some(member.repo.clone()),
+                &member.holders,
+                member.foreign,
+            )
         })
         .collect();
     let notes = FanoutNotes {
@@ -432,6 +455,18 @@ pub(super) async fn derived_page_scoped(
         },
         notes,
     ))
+}
+
+/// One answering member of a scoped page.
+struct Answering {
+    /// The member's checkout root.
+    root: PathBuf,
+    /// The repo name its index was built with.
+    repo: String,
+    /// How many of its documents hold each key ([`key_holders`]).
+    holders: HashMap<String, usize>,
+    /// Its root is not the session's git root (E4c2-R3 (c)).
+    foreign: bool,
 }
 
 /// The opener of a scoped page's fan-out: [`open_fresh`], or in a test the opener the test scoped
@@ -561,14 +596,29 @@ fn document_json(document: &DocumentRow, id: &str, abs_path: &Path) -> Map<Strin
 
 /// The [`PageItem`] of a matched document of the checkout at `root`: its row carries the old id,
 /// the absolute path and the index's metadata (the row's two times are 0: rendering reads
-/// [`DerivedFacts`] instead); `repo` names its checkout on a page of several (E4b2-R11).
-fn page_item(root: &Path, document: DocumentRow, id: String, repo: Option<String>) -> PageItem {
+/// [`DerivedFacts`] instead); `repo` names its checkout on a page of several (E4b2-R11). `holders`
+/// counts the keys of every document of that checkout ([`key_holders`]); `foreign` says that the
+/// checkout is not the session's.
+fn page_item(
+    root: &Path,
+    document: DocumentRow,
+    id: String,
+    repo: Option<String>,
+    holders: &HashMap<String, usize>,
+    foreign: bool,
+) -> PageItem {
+    let shared = document
+        .key
+        .as_deref()
+        .is_some_and(|key| holders.get(key).copied().unwrap_or(0) > 1);
     let derived = DerivedFacts {
         key: document.key,
         rel_path: document.rel_path.clone(),
         uncommitted: document.uncommitted,
         updated_at_ms: document.updated_at_ms,
         repo,
+        shared,
+        foreign,
     };
     PageItem {
         row: ArtifactRow {
@@ -592,6 +642,16 @@ fn page_item(root: &Path, document: DocumentRow, id: String, repo: Option<String
         chunk: None,
         derived: Some(derived),
     }
+}
+
+/// How many documents of `documents` (every document of one checkout) hold each key: the
+/// documents are in memory already, so the count costs no query (E4c2-R4).
+fn key_holders(documents: &[DocumentRow]) -> HashMap<String, usize> {
+    let mut holders = HashMap::new();
+    for key in documents.iter().filter_map(|d| d.key.as_deref()) {
+        *holders.entry(key.to_owned()).or_insert(0) += 1;
+    }
+    holders
 }
 
 #[cfg(test)]
