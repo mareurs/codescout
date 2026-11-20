@@ -851,20 +851,68 @@ fn doc_event_create_and_augment_send_the_mcp_shape() {
 }
 
 /// Two files with one key: a key naming both is refused naming both holders, on every verb that
-/// takes one; the 16-hex id of either still works.
+/// takes one, in every field the verb reads (`link` reads two); the 16-hex id of either still
+/// works.
 #[test]
 fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
     let tmp = TempDir::new().unwrap();
     let work = keyed_project(&tmp);
     let a = create_note(&tmp, &work, "docs/a/notes.md");
     create_note(&tmp, &work, "docs/b/notes.md");
+    let a_id = a["id"].as_str().unwrap();
 
-    for args in [
-        vec!["get", "notes"],
-        vec!["update", "notes", "--status", "done"],
-        vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
-        vec!["refresh", "gather", "notes"],
-        vec!["event", "list", "--id", "notes"],
+    // Each case: the verb's arguments and the field the refusal must name (`id` where the verb
+    // reads one document, `src_id` / `dst_id` for the two ends of a link).
+    for (args, field) in [
+        (vec!["get", "notes"], "id"),
+        (vec!["update", "notes", "--status", "done"], "id"),
+        (
+            vec!["move", "notes", "--new-rel-path", "docs/c/moved.md"],
+            "id",
+        ),
+        (vec!["refresh", "gather", "notes"], "id"),
+        (vec!["event", "list", "--id", "notes"], "id"),
+        (
+            vec![
+                "event",
+                "create",
+                "--id",
+                "notes",
+                "--kind",
+                "note",
+                "--payload",
+                r#"{"text":"shared-key-marker"}"#,
+            ],
+            "id",
+        ),
+        (
+            vec!["augment", "notes", "--prompt", "shared-key-marker"],
+            "id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                "notes",
+                "--dst",
+                a_id,
+                "--rel",
+                "implements",
+            ],
+            "src_id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                a_id,
+                "--dst",
+                "notes",
+                "--rel",
+                "implements",
+            ],
+            "dst_id",
+        ),
     ] {
         let out = doc_in(&tmp, &work, &args).failure();
         let err = stderr_of(&out);
@@ -873,13 +921,104 @@ fn a_shared_key_is_refused_by_the_cli_naming_both_holders() {
             "`doc {}` must name both holders; got: {err}",
             args.join(" ")
         );
+        assert!(
+            err.contains(&format!("`{field}`")),
+            "`doc {}` must name the field `{field}`; got: {err}",
+            args.join(" ")
+        );
     }
     // The id of one of them is not ambiguous.
-    let got = doc_json(&tmp, &work, &["get", a["id"].as_str().unwrap()]);
+    let got = doc_json(&tmp, &work, &["get", a_id]);
     assert_eq!(got["id"], a["id"]);
+    // And nothing the refused verbs name was written: no status change, no augmentation, no event.
+    assert_ne!(got["status"], "done", "{got}");
+    let all =
+        doc_json(&tmp, &work, &["event", "list", "--id", a_id]).to_string() + &got.to_string();
+    assert!(!all.contains("shared-key-marker"), "{all}");
 }
 
-/// `codescout doc get <not a key>`: the dispatcher's text, which names the field and what it takes.
+/// A key that no file holds is refused with the resolver's text, which names the scope the key was
+/// looked up in ("of this repository"), on every verb and in every field that takes one. A key the
+/// repository does hold still works in the same project.
+#[test]
+fn a_key_nobody_holds_is_refused_by_the_cli_naming_the_scope() {
+    let tmp = TempDir::new().unwrap();
+    let work = keyed_project(&tmp);
+    let held = create_note(&tmp, &work, "docs/held.md");
+    let held_id = held["id"].as_str().unwrap();
+
+    for (args, field) in [
+        (vec!["get", "nobody-holds-this"], "id"),
+        (
+            vec!["update", "nobody-holds-this", "--status", "done"],
+            "id",
+        ),
+        (
+            vec!["move", "nobody-holds-this", "--new-rel-path", "docs/m.md"],
+            "id",
+        ),
+        (vec!["refresh", "gather", "nobody-holds-this"], "id"),
+        (vec!["event", "list", "--id", "nobody-holds-this"], "id"),
+        (
+            vec![
+                "event",
+                "create",
+                "--id",
+                "nobody-holds-this",
+                "--kind",
+                "note",
+                "--payload",
+                r#"{"text":"x"}"#,
+            ],
+            "id",
+        ),
+        (vec!["augment", "nobody-holds-this", "--prompt", "p"], "id"),
+        (
+            vec![
+                "link",
+                "--src",
+                "nobody-holds-this",
+                "--dst",
+                held_id,
+                "--rel",
+                "implements",
+            ],
+            "src_id",
+        ),
+        (
+            vec![
+                "link",
+                "--src",
+                held_id,
+                "--dst",
+                "[[nobody-holds-this]]",
+                "--rel",
+                "implements",
+            ],
+            "dst_id",
+        ),
+    ] {
+        let out = doc_in(&tmp, &work, &args).failure();
+        let err = stderr_of(&out);
+        assert!(
+            err.contains(
+                "no catalogued document of this repository has the key `nobody-holds-this`"
+            ),
+            "`doc {}` must name the scope and the key; got: {err}",
+            args.join(" ")
+        );
+        assert!(
+            err.contains(&format!("`{field}`")),
+            "`doc {}` must name the field `{field}`; got: {err}",
+            args.join(" ")
+        );
+    }
+    let got = doc_json(&tmp, &work, &["get", "held"]);
+    assert_eq!(got["id"], held["id"], "{got}");
+}
+
+/// `codescout doc event list --id <not a key>`: the dispatcher's text, which names the field and what
+/// it takes.
 #[test]
 fn input_that_is_neither_hex_nor_a_key_is_refused_with_the_resolve_text() {
     let tmp = TempDir::new().unwrap();
@@ -1362,7 +1501,8 @@ fn cli_with_project_naming_another_repository_reads_that_repository() {
 /// R7: the CLI's project takes umbrellas from the global registry only. A project that declares
 /// an umbrella in its own `.codescout/workspace.toml` has one in a server call (the lib test
 /// `a_project_local_umbrella_is_the_servers_and_not_the_clis` pins that side) and none here, so
-/// scope `umbrella` is refused.
+/// scope `umbrella` is refused. The server's umbrella is only a name: it cannot serve it either
+/// (docs/issues/2026-11-20-scope-umbrella-cannot-find-an-umbrella-the-project-declares-only-in-its-own-workspace-toml.md).
 #[test]
 fn cli_ignores_a_project_local_umbrella_and_refuses_scope_umbrella() {
     let tmp = TempDir::new().unwrap();
@@ -1522,5 +1662,74 @@ fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {
     assert!(
         derived_db(&root).is_file(),
         "`event list` reads the checkout's event sections"
+    );
+}
+
+/// Through the CLI in an opted-in repository, `update <key>` and `link <key>` resolve the key,
+/// write, and answer the dispatcher's shape. The other key tests run in a repository with no
+/// opt-in (`keyed_project`), where every verb reads the old catalog. A verb that is not a derived
+/// read (`update`, `link`) resolves its key over the old catalog's rows even here, so the two
+/// documents are created through the CLI, which writes both the file and the row.
+#[test]
+fn cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/seed.md", PLAN)]);
+    let alpha = create_note(&tmp, &root, "docs/alpha.md");
+    let beta = create_note(&tmp, &root, "docs/beta.md");
+    assert_eq!(alpha["key"], "alpha", "{alpha}");
+    assert_eq!(alpha["rel_path"], "docs/alpha.md", "{alpha}");
+
+    // `update <key>`: the write lands in the file, and the answer is the update result.
+    let updated = doc_json(&tmp, &root, &["update", "alpha", "--status", "done"]);
+    assert_eq!(updated["id"], alpha["id"], "{updated}");
+    let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
+    assert!(file.contains("status: done"), "the file holds it: {file}");
+    // The same document is read back through the derived index, by key.
+    let got = doc_json(&tmp, &root, &["get", "alpha"]);
+    assert_eq!(got["status"], "done", "{got}");
+    assert_eq!(got["rel_path"], "docs/alpha.md", "{got}");
+    assert!(
+        derived_db(&root).is_file(),
+        "the get read the derived index"
+    );
+
+    // `link <key>` with a key at each end: the answer names the file written (the source's) and
+    // its path, the relation line is in that file, and the derived graph shows the edge.
+    let linked = doc_json(
+        &tmp,
+        &root,
+        &[
+            "link",
+            "--src",
+            "alpha",
+            "--dst",
+            "[[beta]]",
+            "--rel",
+            "implements",
+        ],
+    );
+    assert_eq!(linked["status"], "ok", "{linked}");
+    assert_eq!(linked["rel_path"], "docs/alpha.md", "{linked}");
+    assert!(
+        linked["abs_path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("docs/alpha.md")),
+        "{linked}"
+    );
+    assert_eq!(
+        linked.as_object().unwrap().len(),
+        3,
+        "status, abs_path and rel_path, nothing else: {linked}"
+    );
+    let file = std::fs::read_to_string(root.join("docs/alpha.md")).unwrap();
+    assert!(
+        file.contains("**Implements:** [[beta]]"),
+        "the relation line is written: {file}"
+    );
+    let graph = doc_json(&tmp, &root, &["graph", "alpha", "--depth", "1"]);
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([{"src": alpha["id"], "dst": beta["id"], "rel": "implements"}]),
+        "{graph}"
     );
 }

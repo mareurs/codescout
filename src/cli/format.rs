@@ -75,16 +75,14 @@ pub(crate) fn infer_shape(v: &Value) -> Shape {
 }
 
 /// The keys a write acknowledgement may carry and still be only an acknowledgement: the status,
-/// the `link` twin note, the location `name_the_target` puts on a bare answer, and the document's
-/// `key` (a string, or `null` when the file name gives none).
-const ACK_KEYS: [&str; 7] = [
+/// the `link` twin note and the location `name_the_target` puts on a bare answer.
+const ACK_KEYS: [&str; 6] = [
     "status",
     "ok",
     "text_twin",
     "abs_path",
     "rel_path",
     "requested_id",
-    "key",
 ];
 
 /// Is `v` a write acknowledgement: the bare `"ok"` of a no-echo write, or that answer once
@@ -134,13 +132,8 @@ pub(crate) fn write_value<W: Write>(value: &Value, opts: &OutputOpts, w: &mut W)
 fn write_ack<W: Write>(value: &Value, _no_color: bool, w: &mut W) -> Result<()> {
     // "ok" string → "ok". {"status":"ok", abs_path, rel_path} → "ok": the landed path is in
     // `--json`. {"ok":true, "text_twin":"skipped: …"} → "ok" and the reason the twin line was not
-    // written, which the answer exists to give. An answer that names the document's `key` →
-    // "ok: <key>" (a `null` key names nothing); one that carries an `id` → "ok: <id>".
+    // written, which the answer exists to give. One that carries an `id` → "ok: <id>".
     if let Some(obj) = value.as_object() {
-        if let Some(key) = obj.get("key").and_then(|v| v.as_str()) {
-            writeln!(w, "ok: {key}")?;
-            return Ok(());
-        }
         if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
             writeln!(w, "ok: {id}")?;
             return Ok(());
@@ -514,23 +507,12 @@ mod tests {
         assert_eq!(human(&named), "ok\ntext twin: skipped: already present\n");
     }
 
-    // A write answer that names the document's key shows it in the human view; a key that is
-    // `null` (the file name gives none) shows nothing and does not break the view.
+    // A `get` that names the document's key shows it in the human view; a key that is `null` (the
+    // file name gives none) shows nothing and does not break the view. (`create` answers
+    // `{id, abs_path, rel_path, key}` with no `status`, so it is not an acknowledgement and prints
+    // as JSON.)
     #[test]
-    fn human_output_shows_the_key_in_the_write_ack_and_get_view() {
-        let keyed = json!({
-            "status": "ok",
-            "abs_path": "/r/docs/a.md",
-            "rel_path": "docs/a.md",
-            "key": "2026-11-19-a-thing",
-        });
-        assert!(matches!(infer_shape(&keyed), Shape::WriteAck));
-        assert_eq!(human(&keyed), "ok: 2026-11-19-a-thing\n");
-
-        let keyless = json!({"status": "ok", "rel_path": "docs/a.md", "key": null});
-        assert!(matches!(infer_shape(&keyless), Shape::WriteAck));
-        assert_eq!(human(&keyless), "ok\n");
-
+    fn human_get_view_shows_the_key() {
         let get = json!({
             "id": "0123456789abcdef", "title": "T", "kind": "spec", "status": "draft",
             "key": "2026-11-19-a-thing", "rel_path": "docs/a.md", "body": "Body text",

@@ -889,6 +889,14 @@ mod tests {
         let ctx = mk_ctx();
         let out = via_artifact(&ctx, "gather", json!({"id": "conventions"})).await;
         refused("gather", out, &ctx);
+        let ctx = mk_ctx();
+        let out = via_artifact(
+            &ctx,
+            "augment",
+            json!({"id": "conventions", "augment": {"prompt": "p"}}),
+        )
+        .await;
+        refused("augment", out, &ctx);
     }
 
     // `doc event list --id x`: text that is neither a 16-hex id nor a key is refused with the
@@ -918,11 +926,6 @@ mod tests {
         assert!(format!("{err:#}").contains("not an object"));
     }
 
-    // The stamped verbs are spelled as literals here and in the `*_call` seams. Nothing
-    // else ties them to `Artifact::call`'s action names, so a rename there (`move` → `mv`)
-    // would leave every test above green while the CLI and the MCP tool drifted apart.
-    // This asserts each action the CLI stamps is one `doc` still advertises, read from
-    // the schema enum `Artifact::call` dispatches on.
     // The actions are spelled as literals here and at each `via_artifact` call. Nothing else ties
     // them to `Artifact::call`'s action names, so a rename there (`move` → `mv`) would leave the
     // tests above green while the CLI and the MCP tool drifted apart (an unknown action fails

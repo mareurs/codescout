@@ -204,7 +204,7 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
 
 /// Create an entry in the collection `a.collection` names: load the collection from the
 /// session's checkout, render the entry with `new_entry`, check its key, then write it with
-/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "key", "collection"}`; the
+/// [`write_new`] in exclusive mode. Returns `{"id", "abs_path", "rel_path", "key", "collection"}`; the
 /// `collection` field also keeps the flat-tracker guide sections from matching the entry.
 pub(super) async fn entry_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let Some(collection) = a.collection.as_deref() else {
@@ -449,7 +449,7 @@ fn check_folder_is_free(root: &Path, dir: &str) -> Result<()> {
 /// collection in a free folder, render the readme from `title`, the schema keys in `extra` and
 /// the prose in `body`, check the collection's key against every key of the checkout, then write
 /// it with [`write_new`] in exclusive mode. The catalog row has kind `collection` and status
-/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "key"}`.
+/// `active`; the file carries no `id:`. Returns `{"id", "abs_path", "rel_path", "key"}`.
 pub(super) async fn collection_mode(ctx: &ToolContext, a: &Args) -> Result<Value> {
     let input = collection_args(a)?;
     let (placement, rel_path) = place_readme(input.rel_path)?;
