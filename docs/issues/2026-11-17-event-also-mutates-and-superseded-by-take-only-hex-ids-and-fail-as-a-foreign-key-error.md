@@ -1,10 +1,11 @@
 ---
 id: '75cf05ec401150d3'
 kind: bug
-status: open
+status: fixed
 title: a key in event.also_mutates or in a superseded_by target_artifact_id fails as a non-recoverable foreign-key error
 tags:
 - cluster/unclassified
+closed: 2026-11-20
 opened: 2026-11-17
 ---
 
@@ -46,6 +47,11 @@ None.
 ## Fix
 
 Plan E4c-2 Task 6 (E4c2-R8). `resolve_doc_refs` has one action-specific branch beside `key_fields`: for `event_create`, `resolve_event_refs` resolves each string of `event.also_mutates[]` and, when `event.kind` is `superseded_by`, `event.payload.target_artifact_id`, with the same rules as `id` (a 16-hex id passes, a key or `[[key]]` resolves in the session's repository, everything else is refused with the correction). A refusal is led by the nested field (`event.also_mutates[1]`, `event.payload.target_artifact_id`), comes before the audit stamp, and leaves `args` unchanged. An `event` that is not an object, an `also_mutates` that is not an array, and an item or target that is not a non-empty string are left for the verb's own error. The `also_mutates` schema text and the CLI `--also-mutates` help say that each item takes a key.
+
+## Fix provenance
+
+- **SHA:** `bc6f36511` (`feat/e4c2-contract-20261120`)
+- **patch-id:** `85de461b36f61913291c4c8c0c50875448f8affe`
 
 ## Tests added
 
