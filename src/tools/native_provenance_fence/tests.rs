@@ -206,3 +206,84 @@ fn a_lock_kept_by_a_child_of_a_dead_owner_is_named_as_such() {
         "the owner that took the lock has exited and must be called not running: {message}"
     );
 }
+
+/// An exported `GIT_WORK_TREE` names another directory as the work tree, so a `git rev-parse
+/// --show-toplevel` that keeps it answers with that directory instead of the checkout
+/// (bug 08ee16941a0b5db2). The fence would then be taken on the wrong root, silently.
+///
+/// The control comes first: a bare `git` that keeps the variable prints the other directory, so
+/// the variable matters in this fixture. The fixture is built with the six names removed by the
+/// test itself, not by the code under test.
+#[cfg(unix)]
+#[test]
+fn an_exported_work_tree_does_not_move_the_canonical_checkout() {
+    let fixture_git = |dir: &Path, args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("LC_ALL", "C");
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    // Built in the parent: the child's environment names the empty directory. The child builds
+    // its own copy of this one (the body runs after it) and reads the real one from the variable.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere_path = elsewhere.path().to_string_lossy().into_owned();
+    crate::platform::test_child::run(
+        module_path!(),
+        "an_exported_work_tree_does_not_move_the_canonical_checkout",
+        &[
+            ("GIT_WORK_TREE", Some(&elsewhere_path)),
+            ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+            ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ("LC_ALL", Some("C")),
+        ],
+        || {
+            let repo = tempfile::tempdir().unwrap();
+            fixture_git(repo.path(), &["init", "-q"]);
+
+            let control = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(["rev-parse", "--show-toplevel"])
+                .output()
+                .unwrap();
+            assert!(
+                control.status.success(),
+                "control: {}",
+                String::from_utf8_lossy(&control.stderr)
+            );
+            let printed = String::from_utf8_lossy(&control.stdout);
+            assert_eq!(
+                Path::new(printed.trim_end()).canonicalize().unwrap(),
+                Path::new(&std::env::var("GIT_WORK_TREE").unwrap())
+                    .canonicalize()
+                    .unwrap(),
+                "GIT_WORK_TREE did not change `rev-parse --show-toplevel`"
+            );
+
+            assert_eq!(
+                canonical_checkout(repo.path()).unwrap(),
+                repo.path().canonicalize().unwrap(),
+                "an exported GIT_WORK_TREE moved the canonical checkout"
+            );
+        },
+    );
+}

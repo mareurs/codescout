@@ -26,10 +26,17 @@ struct Args {
 /// breaks exactly as hard as a committed one, and on a shared checkout that is the common
 /// case rather than the exotic one.
 fn files_mentioning(root: &std::path::Path, stem: &str, exclude: &str) -> Option<Vec<String>> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
+    // The environment of this process without the variables that redirect git, which the caller
+    // may export: the answer is about the repository at `root`, not about the one a variable names
+    // (bug 08ee16941a0b5db2).
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(root)
-        .args(["grep", "--untracked", "-l", "-F", "-e", stem])
+        .args(["grep", "--untracked", "-l", "-F", "-e", stem]);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    let out = cmd
         .output()
         // UNCOVERED, and deliberately labelled rather than left to look guarded: this `?`
         // fires only when the git BINARY cannot be spawned, and no test reaches it —
@@ -3283,5 +3290,137 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{rel} ({status}) -> {dest} must move ({why}): {e:#}"));
         }
+    }
+
+    /// The stem the `files_mentioning` fixtures hold in every file.
+    #[cfg(unix)]
+    const REDIRECT_STEM: &str = "needle-stem";
+
+    /// A fixture `git` command in `dir`: the machine's git configuration shut out, and the six
+    /// names of `GIT_REDIRECTING_ENV` removed by the test itself, not by the code under test, so
+    /// the fixture is built the same way whatever the child exports. Every call must succeed.
+    #[cfg(unix)]
+    fn fixture_git(dir: &std::path::Path, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("LC_ALL", "C");
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// Runs, in a child that exports `variable` as the git directory of a second repository whose
+    /// `info/exclude` holds `*.md`, a fixture repository with two tracked files and one untracked
+    /// file that all mention [`REDIRECT_STEM`]. `name` is the calling test's own function name.
+    ///
+    /// The control comes first: a `git grep` that keeps the variable finds nothing (exit 1, empty
+    /// output), so the variable matters in this fixture. Then `files_mentioning` must still list
+    /// the three files.
+    #[cfg(unix)]
+    fn files_mentioning_ignores_exported(name: &str, variable: &str) {
+        let write = |root: &std::path::Path, rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        // Built in the parent and, harmlessly, again in the child: the child's environment names
+        // this repository, so it must exist before the child starts.
+        let other = tempfile::tempdir().unwrap();
+        fixture_git(other.path(), &["init", "-q"]);
+        write(other.path(), ".git/info/exclude", "*.md\n");
+        let redirect = other.path().join(".git").to_string_lossy().into_owned();
+        // Where git looks for its default global ignore file.
+        let xdg = tempfile::tempdir().unwrap();
+        let xdg_home = xdg.path().to_string_lossy().into_owned();
+        crate::platform::test_child::run(
+            module_path!(),
+            name,
+            &[
+                (variable, Some(&redirect)),
+                ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+                ("GIT_CONFIG_NOSYSTEM", Some("1")),
+                ("XDG_CONFIG_HOME", Some(&xdg_home)),
+                ("LC_ALL", Some("C")),
+            ],
+            || {
+                let repo = tempfile::tempdir().unwrap();
+                fixture_git(repo.path(), &["init", "-q"]);
+                for rel in ["tracked.md", "sub/s.md", "untracked.md"] {
+                    write(repo.path(), rel, &format!("cites {REDIRECT_STEM}\n"));
+                }
+                fixture_git(repo.path(), &["add", "tracked.md", "sub/s.md"]);
+                fixture_git(repo.path(), &["commit", "-q", "-m", "one"]);
+
+                // Control: a git that keeps the variable reads the other repository's index and
+                // exclude file, and finds nothing.
+                let control = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(repo.path())
+                    .args(["grep", "--untracked", "-l", "-F", "-e", REDIRECT_STEM])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    control.status.code(),
+                    Some(1),
+                    "{variable} did not change `git grep`: {}",
+                    String::from_utf8_lossy(&control.stderr)
+                );
+                assert!(
+                    control.stdout.is_empty(),
+                    "{variable} did not change `git grep`: {}",
+                    String::from_utf8_lossy(&control.stdout)
+                );
+
+                assert_eq!(
+                    super::files_mentioning(repo.path(), REDIRECT_STEM, ""),
+                    Some(vec![
+                        "sub/s.md".to_string(),
+                        "tracked.md".to_string(),
+                        "untracked.md".to_string()
+                    ]),
+                    "an exported {variable} changed what files_mentioning scans"
+                );
+            },
+        );
+    }
+
+    /// An exported `GIT_DIR` that names another repository must not decide which repository
+    /// `files_mentioning` scans (bug 08ee16941a0b5db2).
+    #[cfg(unix)]
+    #[test]
+    fn exported_git_dir_does_not_change_files_mentioning() {
+        files_mentioning_ignores_exported(
+            "exported_git_dir_does_not_change_files_mentioning",
+            "GIT_DIR",
+        );
+    }
+
+    /// An exported `GIT_COMMON_DIR` that names another repository makes `git grep --untracked`
+    /// read that repository's `info/exclude`, so it must not reach `files_mentioning` (bug
+    /// 08ee16941a0b5db2).
+    #[cfg(unix)]
+    #[test]
+    fn exported_git_common_dir_does_not_change_files_mentioning() {
+        files_mentioning_ignores_exported(
+            "exported_git_common_dir_does_not_change_files_mentioning",
+            "GIT_COMMON_DIR",
+        );
     }
 }
