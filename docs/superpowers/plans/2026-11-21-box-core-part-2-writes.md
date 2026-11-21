@@ -55,7 +55,7 @@ Input classes the spec implies and no single task would think of. The task that 
 - Test: `src/memory/intent/boxes.rs` tests, `src/cli/boxes/door.rs` tests
 
 **Interfaces:**
-- Produces: `pub trait DocDoor: Send + Sync { async fn call(&self, input: Value) -> Result<Value>; fn root(&self) -> &Path; }` in `src/memory/intent/boxes.rs`. Every `box_*` function takes `door: &dyn DocDoor` in place of `doc: &dyn Tool, ctx: &ToolContext`. Same names, same other parameters, same results.
+- Produces: `#[async_trait::async_trait] pub trait DocDoor: Send + Sync { async fn call(&self, input: Value) -> Result<Value>; fn root(&self) -> &Path; }` in `src/memory/intent/boxes.rs` (`async_trait`, as `Tool` does, so `&dyn DocDoor` works). Every `box_*` function takes `door: &dyn DocDoor` in place of `doc: &dyn Tool, ctx: &ToolContext`. Same names, same other parameters, same results.
 - Produces: `AdapterDoor` (memory route: wraps `Arc<dyn crate::tools::Tool>` and `&ToolContext`) in `src/tools/memory/intent.rs`; `LibrarianDoor` (CLI route: wraps the librarian `doc` tool and `librarian::tools::ToolContext` from `cli::open_ctx`) in `src/cli/boxes/door.rs`.
 - Produces: `open_box(door, key) -> Result<BoxInfo>` reads the readme file with `load_collection(door.root(), key)`, not `doc get`.
 
@@ -71,12 +71,12 @@ Input classes the spec implies and no single task would think of. The task that 
 
 **Files:**
 - Create: `src/cli/boxes/write.rs` (the write verbs; Task 3 and 4 extend it)
-- Modify: `src/cli/boxes/core.rs` (`CORE`, `CARD`), `src/cli/boxes/mod.rs` (`run_a_verb`: `add` arm, which today answers `not built`), `src/cli/boxes/names.rs` if the script guard lists core names by hand
+- Modify: `src/cli/boxes/core.rs` (`CORE`, `CARD`), `src/cli/boxes/mod.rs` (`show` refuses a write verb in the sync path; `run` and a `make_run`-style async path run it), `src/cli/boxes/names.rs` if the script guard lists core names by hand
 - Test: `src/cli/boxes/write.rs` tests; `tests/cli_box.rs` (real binary)
 
 **Interfaces:**
 - Consumes: `DocDoor`, `LibrarianDoor` (Task 1); `read::{rows, resolve}`; `text_fields::{check_stdin_use, read_source, apply_text, find_control_escape, guard_refusal, TextArg}`; `commit::commit_new_entries(root, dir, schema, key, verb, run: &VerbRun)`.
-- Produces: `pub fn add(root: &Path, key: &str, args: &[String], json: bool, stdin: &mut dyn Read) -> Result<Outcome>` in `write.rs`.
+- Produces: `pub async fn add(root: &Path, key: &str, args: &[String], json: bool, stdin: &mut dyn Read) -> Result<Outcome>` in `write.rs`. It is async because the door is. **Dispatch follows `new`:** `evaluate` (`show` in `mod.rs`) is sync, so for a write verb it returns a `not_done` that says the write runs in `run`, as it does for `(Some("new"), Some(_))`; `run` sends a write verb to an async `make_run`-style path, which calls `write::add(...).await` and shares the tail (usage row, print, exit) with every other answer. Read `run`, `make_run` and `new::create` first and copy their shape. Tasks 3 and 4 add their verbs to the same path.
 - Input grammar: `--title T`, `--kind K`, `--status S`, `--text <field> <source>`, `--encoded`, or one JSON object as the first argument or on stdin. The object accepts `entry_kind` or `kind`, `title`, `body`, `status`, `fields` (sent as `extra` to `doc create`). `kind` may be left out when the box declares exactly one entry kind.
 
 - [ ] **Step 1: Write the failing tests** in `write.rs` (temp repo as `Repo` in `mod.rs` tests, a fake door that records its input):
@@ -90,8 +90,8 @@ Input classes the spec implies and no single task would think of. The task that 
   - `add_commits_the_new_entry_when_the_readme_says_commit_new_entries_and_only_then`.
   - `a_core_write_is_recorded_as_a_call_box_row_with_its_verb` — through the dispatcher (`record_box_run`): the row's `input.verb` is `add`, the key is the box's, and a refusal puts its reason in the row. Task 3 and 4 add the same assertion for `now`, `edit` and `close`.
 - [ ] **Step 2: Run them to see them fail.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL (no module).
-- [ ] **Step 3: Implement `add`** in `write.rs`. The duplicate check runs over `read::rows(&loaded)` with `normalise`, live rows only. Reuse the worktree test of `refuse_box_write_in_a_worktree` through a function both routes call; move it next to `DocDoor` rather than copying it. The write lock is taken once per verb run, as Step 1 of Task 1 decided.
-- [ ] **Step 4: Add `add` to `CORE`** with usage `codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]` and one summary line. Add the input forms and the meaning of exit 2 to `CARD`; the 800-byte test must stay green. Replace the `not built` arm of `run_a_verb` for `add`.
+- [ ] **Step 3: Implement `add`** in `write.rs`. The duplicate check runs over `read::rows(&loaded)` with `normalise`, live rows only. `commit_new_entries` takes a `&VerbRun`: build one by hand with `created` = the new entry's repo-relative path (read `VerbRun` in `run_verb.rs`). Reuse the worktree test of `refuse_box_write_in_a_worktree` through a function both routes call; move it next to `DocDoor` rather than copying it. The write lock is taken once per verb run, as Step 1 of Task 1 decided.
+- [ ] **Step 4: Add `add` to `CORE`** with usage `codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]` and one summary line. **Rewrite `CARD` compactly:** it is 771 bytes today (limit 800), with one `codescout box <key> <verb>` prefix per line, so four more verbs do not fit. Print the prefix once (`codescout box <key> <verb>:`), then one short line per verb, then the three input forms (JSON object as first argument or on stdin; `--text <field> <source>` for a raw body; `--encoded` for JSON a program made), then the meaning of exit 2. The card must keep naming every `CORE` verb and stay at most 800 bytes after Task 4 too; Tasks 3 and 4 add one short line each. The `build the dispatch` change is the one Step 3 names (async path), not an edit of the `not built` arm.
 - [ ] **Step 5: Write the real-binary test** `core_add_files_an_entry_in_residuals_and_commits_it` in `tests/cli_box.rs`: a scratch repository with a `commit: new-entries` readme, one `add` run, one commit that holds only the new file.
 - [ ] **Step 6: Run `cli::boxes::` and `cli_box`.** PASS. Commit `feat(box): codescout box <key> add files an entry in the binary`.
 
