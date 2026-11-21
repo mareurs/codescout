@@ -106,7 +106,11 @@ fn show(
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
         (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
         (Some("new"), None) => Ok(new::list(root, json)),
-        (Some("new"), Some(_)) => Ok(not_done(json, "not built")),
+        // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
+        (Some("new"), Some(_)) => Ok(not_done(
+            json,
+            "a make runs in `run`, not in `evaluate`: nothing is made here",
+        )),
         // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
         (Some(key), None) if args.help => help(json, root, Some(key), None),
         (Some(key), None) => open::open_box(root, key, today, json),
@@ -395,6 +399,27 @@ fn evaluate_run(
         reason,
     }
 }
+/// Whether the call makes a box: the key is `new`, a template follows, and it is not a request for
+/// the help of `new` (any spelling of that is [`new_asks_for_help`], and makes nothing).
+fn is_make(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("new") && args.verb.is_some() && !new_asks_for_help(args)
+}
+
+/// [`evaluate_run`] for a make, which is async because it goes through the `doc` door. It takes the
+/// same card, the same root and the same refusal reason, and its answer is `Answer::Whole`, so
+/// `run` shares the tail (the usage row, the print and the exit) with every other answer.
+async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = wants_json(args);
+    let card = core::first_box_call(session);
+    let root = project_root(args, cwd).ok();
+    let out = new::create(args, cwd).await;
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
 
 /// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object
 /// `--json` prints), and an empty text for any other output.
@@ -524,13 +549,17 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let session = Session::from_env();
     let started_at = crate::usage::db::now_timestamp();
     let timer = std::time::Instant::now();
-    let done = evaluate_run(
-        &args,
-        &cwd,
-        Utc::now().date_naive(),
-        exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
-        &session,
-    );
+    let done = if is_make(&args) {
+        make_run(&args, &cwd, &session).await
+    } else {
+        evaluate_run(
+            &args,
+            &cwd,
+            Utc::now().date_naive(),
+            exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
+            &session,
+        )
+    };
     record_box_run(
         &args,
         &done,
@@ -1684,7 +1713,11 @@ mod tests {
         );
         assert_eq!(out.code, 2, "{out:?}");
         let v = parse(&out);
-        assert_eq!(v["not_done"], "not built", "{v}");
+        assert_eq!(v["done"], false, "{v}");
+        assert!(
+            v["not_done"].as_str().unwrap().contains("runs in `run`"),
+            "{v}"
+        );
     }
 
     #[test]
@@ -1714,6 +1747,42 @@ mod tests {
         );
         let some = call(&r, Some("k"), Some("help"), &["new"], false, false);
         assert_eq!(some.stdout, "Makes a new thing.\n");
+    }
+
+    // mutation: drop `!new_asks_for_help(args)` from `is_make`: `new worklog x --title T -h` would
+    // make the box `x` (the binary test `every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing`
+    // reads the same guard through the real make path).
+    #[test]
+    fn only_a_template_after_new_without_a_help_request_is_a_make() {
+        let make = |key, verb, rest: &[&str], help| is_make(&args_of(key, verb, rest, help));
+        assert!(make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T"],
+            false
+        ));
+        assert!(make(Some("new"), Some("worklog"), &[], false));
+        // The list, and each spelling of the help of `new`, make nothing.
+        assert!(!make(Some("new"), None, &[], false));
+        assert!(!make(Some("new"), None, &[], true));
+        assert!(!make(Some("new"), None, &["--help"], false));
+        assert!(!make(Some("new"), Some("worklog"), &["--help"], false));
+        assert!(!make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T", "-h"],
+            false
+        ));
+        assert!(!make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T", "--help"],
+            false
+        ));
+        // `new` is reserved at the key position only: a box's verb `new` is a script verb.
+        assert!(!make(Some("l"), Some("new"), &["x"], false));
+        assert!(!make(Some("help"), Some("new"), &[], false));
+        assert!(!make(None, None, &[], false));
     }
 
     #[test]

@@ -47,10 +47,14 @@ fn boxed(fx: &Fixture, args: &[&str]) -> Output {
 /// `codescout box <args>` in the fixture project, in the Claude Code session `session` (`None`:
 /// none). The session's ledgers go under the fixture's state directory.
 fn boxed_in(fx: &Fixture, session: Option<&str>, args: &[&str]) -> Output {
+    boxed_at(fx, &fx.root, session, args)
+}
+/// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
+fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.arg("box")
         .args(args)
-        .current_dir(&fx.root)
+        .current_dir(dir)
         .env("CODESCOUT_PY_INSTALLER", "pip")
         .env("XDG_STATE_HOME", fx.state.path())
         .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
@@ -1217,5 +1221,293 @@ fn the_row_never_changes_the_output_and_no_usage_db_means_no_row_and_no_file() {
         box_rows(&fx).len(),
         1,
         "the run with a database leaves its row"
+    );
+}
+// ---- `codescout box new` ---------------------------------------------------------------------
+
+/// A fixture whose `.git` is a real repository: the door lists the files of the checkout with git
+/// to check a key, and an empty `.git` folder would let git search the parent folders.
+fn repo_fixture() -> Fixture {
+    let fx = fixture();
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q"]);
+    fx
+}
+
+/// How many rows of `usage.db` have the tool `tool`.
+fn rows_of(fx: &Fixture, tool: &str) -> i64 {
+    let path = fx.root.join(".codescout/usage.db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    conn.query_row(
+        "SELECT COUNT(*) FROM tool_calls WHERE tool_name = ?1",
+        [tool],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
+    let fx = repo_fixture();
+    let out = boxed(
+        &fx,
+        &["new", "worklog", "my-stream", "--title", "My stream"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let rel = "docs/trackers/streams/my-stream/readme.md";
+    assert!(
+        shown.starts_with(&format!("created {rel} from template worklog")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("open it:    codescout box my-stream\n")
+            && shown.contains(&format!("commit it:  git add {rel}\n"))
+            && shown.contains(&format!(
+                "            git commit -m \"docs(trackers): the box my-stream, made from the template worklog\" -- {rel}\n"
+            )),
+        "{shown}"
+    );
+    let readme = std::fs::read_to_string(fx.root.join(rel)).unwrap();
+    for needle in [
+        "title: My stream",
+        "template: worklog",
+        "promoted: terminal",
+        "exit_when: every entry is terminal",
+        "# My stream",
+        "## Entry template",
+    ] {
+        assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
+    }
+    assert!(!readme.contains("lifetime:") && !readme.contains("{title}"));
+    let open = boxed(&fx, &["my-stream"]);
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+    let check = boxed(&fx, &["my-stream", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+#[test]
+fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
+    let fx = repo_fixture();
+    assert_eq!(
+        boxed(&fx, &["new", "worklog", "s", "--title", "One"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let path = fx.root.join("docs/trackers/streams/s/readme.md");
+    let before = std::fs::read(&path).unwrap();
+    let out = boxed(&fx, &["new", "worklog", "s", "--title", "Two"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn new_refuses_on_one_line_and_writes_nothing() {
+    let fx = repo_fixture();
+    for (args, needle) in [
+        // The templates that exist are named.
+        (&["new", "nope", "k", "--title", "T"][..], "worklog"),
+        (&["new", "worklog", "k"][..], "--title"),
+        (&["new", "worklog", "--title", "T"][..], "key"),
+        (&["new", "worklog", "new", "--title", "T"][..], "new"),
+        (&["new", "worklog", "help", "--title", "T"][..], "help"),
+        (
+            &["new", "worklog", "scratch", "--title", "T"][..],
+            "scratch",
+        ),
+        (&["new", "worklog", "Bad_Key", "--title", "T"][..], "key"),
+        (
+            &["new", "worklog", "k", "--title", "two\nlines"][..],
+            "line",
+        ),
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.lines().count() == 1
+                && shown.contains(needle),
+            "{args:?}: {shown}"
+        );
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+#[test]
+fn a_key_taken_in_another_lifecycle_folder_is_refused() {
+    let fx = repo_fixture();
+    let ledger = fx.root.join("docs/trackers/ledgers/taken");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::write(
+        ledger.join("readme.md"),
+        "---\nkind: collection\ntitle: Taken\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["new", "worklog", "taken", "--title", "T"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(!fx.root.join("docs/trackers/streams/taken").exists());
+}
+
+#[test]
+fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let other = boxed(&fx, &["new", "notes", "other", "--title", "N"]);
+    assert_eq!(other.status.code(), Some(2), "{}", text(&other.stdout));
+    assert!(
+        text(&other.stdout).contains("notes"),
+        "{}",
+        text(&other.stdout)
+    );
+    let with_exit = boxed(&fx, &["new", "notes", "--title", "N", "--exit-when", "x"]);
+    assert_eq!(
+        with_exit.status.code(),
+        Some(2),
+        "{}",
+        text(&with_exit.stdout)
+    );
+    assert!(
+        text(&with_exit.stdout).contains("ledger"),
+        "{}",
+        text(&with_exit.stdout)
+    );
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// BUG docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md: the door's key
+/// check finds the key `notes` in the template file `.codescout/templates/notes.md`.
+#[test]
+#[ignore = "bug: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md"]
+fn a_repository_singleton_template_makes_its_one_ledger() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let made = boxed(&fx, &["new", "notes", "--title", "N"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    assert!(fx
+        .root
+        .join("docs/trackers/ledgers/notes/readme.md")
+        .is_file());
+}
+
+/// The repository template `notes`: a ledger, and one per repository.
+fn singleton_notes_template(fx: &Fixture) {
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("notes.md"),
+        "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "worklog", "from-sub", "--title", "T", "--json"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap();
+    assert_eq!(v["done"], true);
+    assert_eq!(v["key"], "from-sub");
+    assert_eq!(v["rel_path"], "docs/trackers/streams/from-sub/readme.md");
+    assert_eq!(v["template"], "worklog");
+    assert!(fx
+        .root
+        .join("docs/trackers/streams/from-sub/readme.md")
+        .is_file());
+    assert!(!sub.join("docs").exists());
+}
+
+#[test]
+fn a_refusal_under_json_is_one_not_done_object() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "new", "--title", "T", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+    assert_eq!(v["done"], false);
+    assert!(v["not_done"].as_str().unwrap().contains("new"), "{v}");
+}
+
+// mutation: route a help request of `new` to the make, as `new worklog x --title T -h`.
+#[test]
+fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
+    let fx = repo_fixture();
+    for help in ["-h", "--help"] {
+        let out = boxed(&fx, &["new", "worklog", "x", "--title", "T", help]);
+        assert_eq!(out.status.code(), Some(0), "{help}: {}", text(&out.stdout));
+        assert_eq!(
+            text(&out.stdout),
+            codescout::cli::boxes::new::NEW_USAGE,
+            "{help}"
+        );
+        assert!(
+            !fx.root.join("docs/trackers/streams/x").exists(),
+            "{help} made a box"
+        );
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+#[test]
+fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
+    let fx = repo_fixture();
+    with_usage_db(&fx);
+    let out = boxed_in(
+        &fx,
+        Some("sess-new"),
+        &["new", "worklog", "my-stream", "--title", "My stream"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one call:box row for one make: {rows:?}");
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[0].error_msg, None, "{:?}", rows[0]);
+    assert_eq!(rows[0].cc_session_id.as_deref(), Some("sess-new"));
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": null,
+            "verb": "new",
+            "args": ["worklog", "my-stream", "--title", "My stream"],
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows_of(&fx, "call:doc"),
+        1,
+        "the door's own row is there too"
+    );
+    // A refused make is one error row naming the reason, and the door writes no row for it.
+    let refused = boxed_in(
+        &fx,
+        Some("sess-new"),
+        &["new", "worklog", "help", "--title", "T"],
+    );
+    let reason = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{reason}");
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    let reason = reason.trim_end().strip_prefix("NOT DONE — ").unwrap();
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
     );
 }

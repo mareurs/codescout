@@ -5,8 +5,14 @@
 
 use std::path::Path;
 
-use super::templates::{self, Origin};
+use serde_json::{json, Value};
+
+use super::core::RESERVED_KEYS;
+use super::templates::{self, Lifetime, Origin, Template};
+use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
+use crate::librarian::lifecycle::layout::TRACKERS_DIR;
+use crate::librarian::lifecycle::schema::KEY_TEMPLATE;
 
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
@@ -88,5 +94,338 @@ fn origin_name(origin: Origin) -> &'static str {
     match origin {
         Origin::Builtin => "builtin",
         Origin::Repo => "repo",
+    }
+}
+/// What `codescout box new <template> …` takes after the template name.
+#[derive(Debug, PartialEq)]
+pub struct NewArgs {
+    pub key: Option<String>,
+    pub title: String,
+    pub owner: Option<String>,
+    pub exit_when: Option<String>,
+}
+
+/// The arguments after the template name. The first argument that is not a flag is the key.
+/// `--title` is required; `--owner` and `--exit-when` take a value; `--json` is the call's own and
+/// is dropped here. An unknown flag, a flag with no value, a flag given twice and a second
+/// positional argument are each an `Err` that names the flags.
+pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
+    const FLAGS: &str = "the flags are --title (required), --owner, --exit-when and --json";
+    let mut key: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut owner: Option<String> = None;
+    let mut exit_when: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let slot = match arg.as_str() {
+            "--json" => continue,
+            "--title" => &mut title,
+            "--owner" => &mut owner,
+            "--exit-when" => &mut exit_when,
+            flag if flag.starts_with('-') && flag.len() > 1 => {
+                return Err(format!("unknown flag {flag}; {FLAGS}"));
+            }
+            positional => {
+                if let Some(first) = &key {
+                    return Err(format!(
+                        "a second key {positional:?} after {first:?}; a box has one key, and {FLAGS}"
+                    ));
+                }
+                key = Some(positional.to_string());
+                continue;
+            }
+        };
+        let value = it
+            .next()
+            .filter(|v| !matches!(v.as_str(), "--title" | "--owner" | "--exit-when" | "--json"))
+            .ok_or_else(|| format!("{arg} needs a value; {FLAGS}"))?;
+        if slot.replace(value.clone()).is_some() {
+            return Err(format!("{arg} is given twice; {FLAGS}"));
+        }
+    }
+    let title = title.ok_or_else(|| format!("--title is required; {FLAGS}"))?;
+    Ok(NewArgs {
+        key,
+        title,
+        owner,
+        exit_when,
+    })
+}
+
+/// The argument object of `doc(action="create", kind="collection")` for this template and these
+/// arguments, with the key of the new box.
+pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> {
+    let Some(lifecycle) = t.lifetime.lifecycle() else {
+        return Err("a scratch box is not made with new".into());
+    };
+    let key = match (t.singleton, a.key.as_deref()) {
+        (true, None) => t.name.clone(),
+        (true, Some(k)) if k == t.name => t.name.clone(),
+        (true, Some(k)) => {
+            return Err(format!(
+            "the template {name} makes one box, with the key {name}; {k:?} is not it (give no key)",
+            name = t.name
+        ))
+        }
+        (false, Some(k)) => k.to_string(),
+        (false, None) => {
+            return Err(format!(
+            "the template {name} needs a key: codescout box new {name} <key> --title \"<title>\"",
+            name = t.name
+        ))
+        }
+    };
+    if RESERVED_KEYS.contains(&key.as_str()) {
+        return Err(format!(
+            "the key {key:?} is reserved ({}); give another key",
+            RESERVED_KEYS.join(", ")
+        ));
+    }
+    if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
+        return Err("a ledger has no end condition: --exit-when belongs to a stream".into());
+    }
+    let mut extra = t.extra.clone();
+    extra.insert(KEY_TEMPLATE.to_string(), json!(t.name));
+    if let Some(owner) = &a.owner {
+        extra.insert("owner".to_string(), json!(owner));
+    }
+    if let Some(exit_when) = &a.exit_when {
+        extra.insert("exit_when".to_string(), json!(exit_when));
+    }
+    let rel_path = format!("{TRACKERS_DIR}/{}/{key}/readme.md", lifecycle.dir_name());
+    // `str::replace` reads the template body once: a `{title}` inside the title stays as typed.
+    let body = t.body.replace("{title}", &a.title);
+    let input = json!({
+        "action": "create",
+        "kind": "collection",
+        "rel_path": rel_path,
+        "title": a.title,
+        "extra": extra,
+        "body": body,
+    });
+    Ok((key, input))
+}
+
+/// Make the box `args` names, through the `doc` door.
+pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
+    let json = wants_json(args);
+    match make(args, cwd, json).await {
+        Ok(done) => done,
+        Err(reason) => not_done(json, &on_one_line(&reason)),
+    }
+}
+
+/// `text` with each line break turned into a space: a refusal is one line.
+fn on_one_line(text: &str) -> String {
+    text.split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The make itself. `Err` is the reason of a refusal, before or after the door.
+async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String> {
+    let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
+    let name = args.verb.as_deref().ok_or("`new` needs a template name")?;
+    let loaded = templates::load(&root);
+    if let Some((file, reason)) = loaded
+        .broken
+        .iter()
+        .find(|(f, _)| f == &format!("{name}.md"))
+    {
+        return Err(format!("the template {name} is broken ({file}): {reason}"));
+    }
+    let template = loaded
+        .templates
+        .iter()
+        .find(|t| t.name == name)
+        .ok_or_else(|| {
+            let names: Vec<&str> = loaded.templates.iter().map(|t| t.name.as_str()).collect();
+            format!(
+                "no template named {name:?}; the templates are: {}",
+                names.join(", ")
+            )
+        })?;
+    let new_args = parse_args(&args.args)?;
+    let (key, input) = door_input(template, &new_args)?;
+    let rel_path = input["rel_path"].as_str().unwrap_or_default().to_string();
+    let opts = crate::cli::CommonOpts {
+        project: Some(root.clone()),
+        json: false,
+        no_color: true,
+    };
+    let ctx = crate::cli::open_ctx(&opts)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let answer = crate::cli::call::call_tool(
+        &ctx,
+        "doc",
+        &input.to_string(),
+        &[],
+        false,
+        &mut std::io::empty(),
+    )
+    .await;
+    if answer.code != 0 {
+        let error = serde_json::from_str::<Value>(&answer.stdout)
+            .ok()
+            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or(answer.stdout);
+        return Err(error);
+    }
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({"done": true, "key": key, "rel_path": rel_path, "template": name})
+        )
+    } else {
+        format!(
+            concat!(
+                "created {rel} from template {name}\n",
+                "open it:    codescout box {key}\n",
+                "commit it:  git add {rel}\n",
+                "            git commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {rel}\n",
+            ),
+            rel = rel_path,
+            name = name,
+            key = key,
+        )
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+    fn worklog() -> Template {
+        templates::builtin().remove(0)
+    }
+    fn args_of(key: Option<&str>, title: &str) -> NewArgs {
+        NewArgs {
+            key: key.map(str::to_string),
+            title: title.into(),
+            owner: None,
+            exit_when: None,
+        }
+    }
+
+    #[test]
+    fn parse_args_takes_a_key_and_the_flags_and_refuses_the_rest() {
+        assert_eq!(
+            parse_args(&a(&["my-stream", "--title", "My stream", "--owner", "me"])).unwrap(),
+            NewArgs {
+                key: Some("my-stream".into()),
+                title: "My stream".into(),
+                owner: Some("me".into()),
+                exit_when: None
+            }
+        );
+        assert_eq!(parse_args(&a(&["--title", "T"])).unwrap().key, None);
+        assert_eq!(
+            parse_args(&a(&["k", "--title", "T", "--json"]))
+                .unwrap()
+                .key
+                .as_deref(),
+            Some("k")
+        );
+        assert_eq!(
+            parse_args(&a(&["--exit-when", "never", "--title", "T", "k"]))
+                .unwrap()
+                .exit_when
+                .as_deref(),
+            Some("never")
+        );
+        for bad in [
+            &["k"][..],
+            &["k", "--title"][..],
+            &["k", "--title", "T", "--colour", "red"][..],
+            &["k", "second", "--title", "T"][..],
+            &["k", "--title", "T", "--title", "U"][..],
+            &["k", "--title", "--owner", "me"][..],
+        ] {
+            let err = parse_args(&a(bad)).unwrap_err();
+            assert!(err.contains("--title"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn door_input_builds_the_create_call_of_a_stream() {
+        let args = NewArgs {
+            key: Some("my-stream".into()),
+            title: "My stream".into(),
+            owner: Some("me".into()),
+            exit_when: None,
+        };
+        let (key, v) = door_input(&worklog(), &args).unwrap();
+        assert_eq!(key, "my-stream");
+        assert_eq!(v["action"], "create");
+        assert_eq!(v["kind"], "collection");
+        assert_eq!(v["rel_path"], "docs/trackers/streams/my-stream/readme.md");
+        assert_eq!(v["title"], "My stream");
+        assert_eq!(v["extra"]["template"], "worklog");
+        assert_eq!(v["extra"]["owner"], "me");
+        assert_eq!(v["extra"]["exit_when"], "every entry is terminal");
+        assert!(v["extra"].get("lifetime").is_none() && v["extra"].get("summary").is_none());
+        assert!(v["body"].as_str().unwrap().starts_with("# My stream\n"));
+    }
+
+    #[test]
+    fn exit_when_of_the_call_replaces_the_one_of_the_template() {
+        let args = NewArgs {
+            exit_when: Some("the quarter ends".into()),
+            ..args_of(Some("k"), "T")
+        };
+        let (_, v) = door_input(&worklog(), &args).unwrap();
+        assert_eq!(v["extra"]["exit_when"], "the quarter ends");
+    }
+
+    #[test]
+    fn the_title_is_put_in_once_and_never_expanded_again() {
+        let title = "A {title} of \"quotes\" and $HOME";
+        let (_, v) = door_input(&worklog(), &args_of(Some("k"), title)).unwrap();
+        assert!(v["body"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("# {title}\n")));
+        assert_eq!(v["title"], title);
+    }
+
+    #[test]
+    fn door_input_refuses_what_only_new_can_know() {
+        let stream = worklog();
+        let no_key = args_of(None, "T");
+        assert!(door_input(&stream, &no_key).unwrap_err().contains("key"));
+        for reserved in ["new", "help", "scratch"] {
+            let err = door_input(&stream, &args_of(Some(reserved), "T")).unwrap_err();
+            assert!(err.contains(reserved), "{reserved}: {err}");
+        }
+        let mut ledger = worklog();
+        ledger.name = "notes".into();
+        ledger.lifetime = Lifetime::Ledger;
+        ledger.singleton = true;
+        ledger.extra.remove("exit_when");
+        assert_eq!(door_input(&ledger, &no_key).unwrap().0, "notes");
+        assert_eq!(
+            door_input(&ledger, &args_of(Some("notes"), "T")).unwrap().0,
+            "notes"
+        );
+        let other = args_of(Some("other"), "T");
+        assert!(door_input(&ledger, &other).unwrap_err().contains("notes"));
+        let with_exit = NewArgs {
+            exit_when: Some("x".into()),
+            ..args_of(None, "T")
+        };
+        assert!(door_input(&ledger, &with_exit)
+            .unwrap_err()
+            .contains("ledger"));
+        let mut scratch = worklog();
+        scratch.lifetime = Lifetime::Scratch;
+        assert!(door_input(&scratch, &other)
+            .unwrap_err()
+            .contains("scratch"));
     }
 }
