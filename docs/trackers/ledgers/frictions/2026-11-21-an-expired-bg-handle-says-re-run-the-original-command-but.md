@@ -1,0 +1,34 @@
+---
+kind: entry
+status: inbox
+title: An expired `@bg_` handle says "re-run the original command", but the background job may still be running after an `/mcp` reconnect
+created: 2026-11-21
+entry_kind: friction
+friction_kind: other
+log:
+- '2026-11-21 inbox created codescout:9052a7f8-b1d8-425a-ab8b-066e65511c27'
+session: 9052a7f8-b1d8-425a-ab8b-066e65511c27
+severity: med
+status_since: 2026-11-21
+tool: run_command
+---
+
+**What happened:** A background `run_command` (the full gate, about 40 minutes) returned a handle `@bg_00000053`. The operator ran `/mcp` to reconnect the server. The next call that used the handle failed with `background job ref not found: @bg_00000053` and the hint `Buffer refs expire when the session resets. Re-run the original command to get a fresh handle.` The job itself had not stopped. Its process group survived as an orphan, still wrote its log file and still held its leased `target/` slot.
+
+**Why it matters:** Following the hint starts a second copy of a long job next to the first. For the gate that means two leased slots and two full builds. The hint is right about the handle and wrong about the job.
+
+**Expected:** The refusal should say that the job may still run, and name where its log is (or give the process id), so the caller can wait for the old job or stop it before a re-run.
+
+**What I did:** Found the orphan by its working directory and its log file under the cache directory, then waited on its process id. No second gate was started.
+
+**Second finding, same call:** Filing this very note failed once. The shell command line held the literal handle text, and the gate that scans for `@bg_` handles ran before the shell and refused the call with the same expired-handle error. The hint does offer a quoted heredoc, which is what this note uses. A note about a handle cannot be written with `--body` on the command line.
+
+**Repro:** Start `run_command` with `run_in_background=true` on a long command, run `/mcp`, call `run_command` with the old handle.
+
+## Evidence (auto)
+
+- row 393492 · run_command · buffer_ref_expired · 2026-11-21 14:23:50.596 · background job ref not found: @bg_00000053 — hint: Buffer refs expire when the session resets. Re-run the original command to get a fresh handle. To MENTION @bg_00000053 literally instead of resolving
+- row 393481 · grep · param_not_applied · 2026-11-21 14:23:31.821 · 'output_mode' is not a parameter of grep — 'files' was not applied — hint: grep's own spelling is mode="files" (ranked files + per-file counts, no line content); the default mode="lines" returns the m
+- row 393480 · grep · param_not_applied · 2026-11-21 14:23:31.287 · 'output_mode' is not a parameter of grep — 'files' was not applied — hint: grep's own spelling is mode="files" (ranked files + per-file counts, no line content); the default mode="lines" returns the m
+- row 393473 · read_file · il1_read_overlaps_symbol · 2026-11-21 14:22:55.559 · source range overlaps named symbol(s): 'list' — hint: Use symbols(name='list', include_body=true) to read the body directly. Pass force=true to read the raw line range anyway.
+- row 393326 · memory · - · 2026-11-21 14:16:54.274 · box `frictions` has no live entry titled `2026-11-21-codescout-box-key-verb-help-prints-the-help-of-box-and-a`; nearest live titles: 106 of 254 unrecovered failure windows in 3 days start with a nativ
