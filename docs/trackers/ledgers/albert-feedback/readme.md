@@ -50,13 +50,13 @@ One entry per finding. The entry kind says what it is:
 ## Statuses
 
 - `open`: not dealt with. Open entries show in the session-start hot view.
-- `known`: already filed elsewhere. The entry cites the file (`docs/issues/...` or `docs/trackers/frictions/...`). Terminal.
+- `known`: already filed elsewhere. The entry cites a bug by its file (`docs/issues/...`) and a friction by its entry key (`[[<entry key>]]`: the file name of the entry in `docs/trackers/ledgers/frictions/`, without `.md`). Terminal.
 - `fixed`: fixed and re-checked. Terminal.
 - `wontfix`: decided against. The entry says why. Terminal.
 
 ## Rules
 
-- Duplicate search: `codescout box albert-feedback file` searches the open bugs and the frictions, files the entry, and lists up to three candidates; if a candidate is the same finding, update the new entry to `known` and cite the file.
+- Duplicate search: `codescout box albert-feedback file` searches the open bugs and the frictions, files the entry, and lists up to three candidates; if a candidate is the same finding, update the new entry to `known` and cite it: a bug by its file, a friction by its entry key.
 - Severity: `high` is data loss, a wrong result shown as right, or work blocked. `med` costs two or more calls, or a retry. `low` is cosmetic or recovers in one call.
 - Scrub: `codescout box albert-feedback file` swaps the checkout root for `<project>` and refuses a path under `/home/`, `/Users/` or `/tmp/` and a Windows drive path; you still leave out other absolute paths, such as `/usr/` or `~/`, and client or third-party names, secrets and private-project content.
 - Raw transcripts and logs stay with the sender and are not filed here.
@@ -77,6 +77,6 @@ One entry per finding. The entry kind says what it is:
 
 **Cost:** time, a wrong edit, a retry.
 
-**Known?** no, or yes with the file: `docs/issues/...` or `docs/trackers/frictions/...`.
+**Known?** no, or yes with the bug file (`docs/issues/...`) or the friction key (`[[<entry key>]]`).
 
 **Idea:** optional.

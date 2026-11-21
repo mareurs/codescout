@@ -43,6 +43,6 @@ The error in 1 says 8000 although the request said 1000: the backend asks for mo
 
 **Cost:** An agent cannot tell a good hit from filler. The first two cases cost a confusing detour into embedder configuration.
 
-**Known?** Related, not the same tool: `docs/issues/archive/2026-10-16-sqlite-artifact-knn-rejects-topic-context-widening.md` (same backend limit, other trigger) and `docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md` (same symptom for `doc find`). Albert compared those by title only. Related friction: `docs/trackers/frictions/semantic-search-is-almost-unused.md`.
+**Known?** Related, not the same tool: `docs/issues/archive/2026-10-16-sqlite-artifact-knn-rejects-topic-context-widening.md` (same backend limit, other trigger) and `docs/issues/archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md` (same symptom for `doc find`). Albert compared those by title only. Related friction: [[2026-11-10-semantic-search-is-almost-unused]].
 
 **Idea:** Clamp `limit` to the backend maximum and say so. Reject `limit=0`. Return the similarity score per result and an optional floor.
