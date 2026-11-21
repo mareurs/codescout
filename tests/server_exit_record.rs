@@ -147,6 +147,36 @@ async fn a_server_that_is_sent_sigterm_writes_that_into_its_slot() {
     assert!(slot_after["exit_at"].is_string(), "{slot_after}");
 }
 
+/// docs/trackers/codescout-usage-frictions.md U-63: after a handled SIGTERM the server finished its
+/// shutdown and then stayed alive, because the runtime waited for the blocked read of stdin; only a
+/// SIGKILL, or the client closing the pipe, ended it. A client that waits for a graceful exit waited
+/// for ever.
+#[tokio::test]
+async fn a_server_sent_sigterm_exits_while_its_client_still_holds_stdin_open() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut server = start_server(project.path(), state.path()).await;
+    // Past the handshake the serve loop is waiting on its select; give it a moment to get there.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    signal(server.pid, "TERM").await;
+    let status = match tokio::time::timeout(Duration::from_secs(10), server.child.wait()).await {
+        Ok(status) => status.unwrap(),
+        Err(_) => {
+            signal(server.pid, "KILL").await;
+            ended(&mut server).await;
+            panic!("the server did not exit within 10 s of SIGTERM while stdin was open");
+        }
+    };
+    assert!(
+        status.success(),
+        "a handled SIGTERM is a clean exit: {status:?}"
+    );
+    assert!(
+        server.stdin.is_some(),
+        "the client's end of stdin was still open the whole time"
+    );
+}
+
 #[tokio::test]
 async fn a_server_whose_client_closes_stdin_writes_that_the_service_ended() {
     let project = tempfile::tempdir().unwrap();

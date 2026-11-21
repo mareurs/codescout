@@ -434,8 +434,24 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
     Ok((k.to_string(), v.to_string()))
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// The process entry. The runtime is built here, and not by `#[tokio::main]`, so that its shutdown
+/// can be bounded: the MCP server reads stdin on a blocking thread, which cannot be cancelled, and a
+/// runtime that is dropped waits for it for ever while the client keeps the pipe open. After a
+/// handled SIGTERM or SIGINT the server had finished its shutdown and then never exited, so a client
+/// that waits for a graceful exit waited for ever (docs/trackers/codescout-usage-frictions.md U-63).
+/// Two seconds is long enough for tasks that are about to finish and short enough not to be noticed.
+fn main() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to build the tokio runtime")?;
+    let result = runtime.block_on(run_main());
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+    result
+}
+
+// The body of the process, run by `main` above inside its runtime.
+async fn run_main() -> Result<()> {
     // Logging init happens before CLI parsing so startup errors are captured, so it reads the raw
     // arguments. `--debug` and `--diagnostic` are defined by `start` alone, and only its
     // arguments are read; another subcommand's free-form arguments (a script's, a JSON
