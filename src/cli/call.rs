@@ -365,6 +365,7 @@ pub(crate) async fn call_tool(
         run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
     outcome_of_result(result)
 }
+
 /// A librarian tool by name, or `None` when `tool` is not registered.
 fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::tools::Tool>> {
     all_tools().into_iter().find(|t| t.name() == tool)
@@ -378,13 +379,20 @@ fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::to
 /// `input` is the tool's argument object, already complete. A tool that errs and a refusal at the
 /// write lock come back as `Err` after the failed row is written; a `tool` that is not registered
 /// comes back as `Err` and leaves no row.
-#[allow(dead_code)] // the `codescout doc` verbs are its callers (the plan's next tasks)
+///
+/// This is the tail of the door, not all of it: the control-character guard, the `--text` fields
+/// and the `workspace` refusal run only in [`call_tool`], not here, and so does the
+/// [`CALLABLE_TOOLS`] check (a debug build asserts it).
 pub(crate) async fn run_recorded(
     ctx: &ToolContext,
     tool: &str,
     input: Value,
     via: &'static str,
 ) -> anyhow::Result<Value> {
+    debug_assert!(
+        CALLABLE_TOOLS.contains(&tool),
+        "`{tool}` is not in CALLABLE_TOOLS: a caller of `run_recorded` must name a tool the door runs"
+    );
     let Some(inner) = registered_tool(tool) else {
         anyhow::bail!("`{tool}` is not a registered tool");
     };
@@ -617,6 +625,7 @@ pub async fn run(args: CallArgs) -> Result<()> {
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod guide_tests {
     use super::*;
@@ -718,6 +727,7 @@ mod guide_tests {
         assert_eq!(a, json!(["x"]));
     }
 }
+
 #[cfg(test)]
 mod annotated_tests {
     use super::*;

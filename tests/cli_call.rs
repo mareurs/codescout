@@ -1915,3 +1915,294 @@ fn invalid_json_at_a_backslash_carries_the_text_hint() {
     );
     assert!(v["hint"].as_str().unwrap().contains("--text"), "{v}");
 }
+// ---- the short form: `codescout doc get|find|create|update` run through the door's recorded path ----
+
+/// `codescout doc <verb args> --project <fixture project>`, stdin from `stdin`.
+fn short(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
+    let mut all = vec!["doc"];
+    all.extend_from_slice(args);
+    door_with(fx, &all, stdin)
+}
+
+/// The `_door` object of the recorded input of row `n` (oldest first).
+fn recorded_door(rows: &[(String, String, Option<String>, String)], n: usize) -> Value {
+    let recorded: Value = serde_json::from_str(&rows[n].3).unwrap();
+    recorded["_door"].clone()
+}
+
+// mutation: make `run_get` call `get::call` below the door again (no row, no guide).
+#[test]
+fn short_form_get_equals_the_door_answer() {
+    let fx = fixture(5);
+    let id = create_spec(&fx, "docs/g.md", "G");
+    let short_out = short(&fx, &["get", &id, "--full"], b"");
+    assert_eq!(
+        short_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&short_out.stderr)
+    );
+    let door_out = door(&fx, &json!({"action": "get", "id": id, "full": true}));
+    // Stdout is a pipe here, so the short form printed JSON without `--json`.
+    assert_eq!(printed(&short_out), printed(&door_out));
+}
+
+// mutation: make `short_form_json` ignore a pipe (table when `--json` is absent).
+#[test]
+fn short_form_find_equals_the_door_answer() {
+    let fx = fixture(5);
+    create_spec(&fx, "docs/f.md", "F");
+    let short_out = short(&fx, &["find", "--kind", "spec"], b"");
+    assert_eq!(
+        short_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&short_out.stderr)
+    );
+    let door_out = door(
+        &fx,
+        &json!({"action": "find", "filter": {"kind": {"eq": "spec"}}, "scope": "project",
+                "include_archived": false, "limit": 50, "offset": 0}),
+    );
+    let (a, b) = (printed(&short_out), printed(&door_out));
+    assert!(a["items"].as_array().is_some_and(|i| i.len() == 1), "{a}");
+    assert_eq!(a, b);
+}
+
+// Review Focus 1.
+// mutation: trim or re-encode the body in `build_create_tool_args`, or in the door path.
+#[test]
+fn short_form_body_from_stdin_keeps_the_bytes() {
+    let fx = fixture(5);
+    let first = "a `b` $c\r\nend";
+    let second = "x `y` $z\r\nlast";
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/b.md",
+            "--body",
+            "-",
+        ],
+        first.as_bytes(),
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    let read = || {
+        let got = door(&fx, &json!({"action": "get", "id": id, "full": true}));
+        printed(&got)["body"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(read(), format!("{first}\n"));
+    let out = short(&fx, &["update", &id, "--body", "-"], second.as_bytes());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(read(), format!("{second}\n"));
+}
+
+// mutation: leave `via` out of the verbs' call to `run_recorded`, or pass `Some` text/encoded.
+#[test]
+fn short_form_rows_name_their_form() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/r.md",
+            "--body",
+            "-",
+        ],
+        b"body",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    for args in [
+        vec!["get", id.as_str()],
+        vec!["find", "--kind", "spec"],
+        vec!["update", id.as_str(), "--title", "t2"],
+    ] {
+        let out = short(&fx, &args, b"");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for (n, (name, outcome, _, _)) in rows.iter().enumerate() {
+        assert_eq!(name, "call:doc", "{rows:?}");
+        assert_eq!(outcome, "success", "{rows:?}");
+        assert_eq!(
+            recorded_door(&rows, n),
+            json!({"text": [], "encoded": false, "via": "doc-verb"}),
+            "row {n}: {rows:?}"
+        );
+    }
+    let actions: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            let v: Value = serde_json::from_str(&r.3).unwrap();
+            v["action"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(actions, ["create", "get", "find", "update"]);
+}
+
+// Review Focus 2.
+// mutation: record into the cwd's project instead of the one the context resolved.
+#[test]
+fn short_form_row_lands_in_the_named_project() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let out = codescout(&fx, &["doc", "find", "--kind", "spec", "--project", &dir])
+        .current_dir(elsewhere.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert!(
+        !elsewhere.path().join(".codescout").exists(),
+        "the cwd took no state"
+    );
+}
+
+// Review Focus 3.
+// mutation: print the failure body on stdout, or skip the row for an `Err`.
+#[test]
+fn short_form_failure_leaves_a_failed_row() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(&fx, &["get", "nosuchid"], b"");
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!out.stderr.is_empty(), "the error is on stderr");
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+}
+// mutation: print the key refusal on stdout, or skip the row for an `Err` of the key resolution.
+#[test]
+fn short_form_get_with_a_non_hex_missing_id_is_refused_as_a_key() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(&fx, &["get", "definitely-not-a-real-id"], b"");
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("has the key `definitely-not-a-real-id`"),
+        "the key refusal: {stderr}"
+    );
+    assert!(
+        stderr.contains("librarian(action=\"reindex\")"),
+        "names the reindex repair: {stderr}"
+    );
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+    assert_eq!(recorded_door(&rows, 0)["via"], "doc-verb", "{rows:?}");
+}
+
+// Review Focus 4.
+// mutation: skip `attach_door_guide` for the verbs, or write no ledger.
+#[test]
+fn short_form_first_call_carries_the_guide() {
+    let fx = fixture(5);
+    let id = create_spec(&fx, "docs/guide.md", "Guide");
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let call = || {
+        let out = codescout(&fx, &["doc", "get", &id, "--project", &dir])
+            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        printed(&out)
+    };
+    let first = call();
+    assert!(
+        first["_guide"]
+            .as_str()
+            .is_some_and(|g| !g.trim().is_empty()),
+        "the first call carries a guide: {first}"
+    );
+    assert!(first.get("id").is_some(), "the answer is still there");
+    let second = call();
+    assert!(
+        second.get("_guide").is_none(),
+        "the second does not: {second}"
+    );
+}
+
+// mutation: make `run_create` call `create::call` directly again; the stamp is lost.
+#[test]
+fn short_form_create_stamps_doc_create() {
+    let fx = fixture(5);
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/s.md",
+            "--body",
+            "b",
+        ],
+        b"",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (verb, _) = newest_artifact_audit(&fx);
+    assert_eq!(verb.as_deref(), Some("doc.create"));
+}

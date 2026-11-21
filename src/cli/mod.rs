@@ -47,6 +47,13 @@ pub struct CommonOpts {
     pub no_color: bool,
 }
 
+/// Whether the short-form doc verbs (`get`, `find`, `create`, `update`) print JSON: when `--json`
+/// is given, or when stdout is not a terminal (a script, a pipe or an agent reads it). A person at
+/// a terminal gets the table.
+pub fn short_form_json(json_flag: bool, stdout_is_terminal: bool) -> bool {
+    json_flag || !stdout_is_terminal
+}
+
 impl CommonOpts {
     pub fn output(&self) -> format::OutputOpts {
         format::OutputOpts {

@@ -214,12 +214,12 @@ fn doc_get_missing_id_errors_and_names_both_recovery_paths() {
     // null return as the contract, so it went red when 9a71357e fixed the tool.
     // That is the CLI-side half of the same fix, not a separate regression.
     let assert = run_cmd(&tmp)
-        .args(["doc", "get", "definitely-not-a-real-id", "--json"])
+        .args(["doc", "get", "0123456789abcdef", "--json"])
         .assert()
         .failure();
     let err = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
     assert!(
-        err.contains("definitely-not-a-real-id"),
+        err.contains("0123456789abcdef"),
         "the error must name the id it could not resolve; got: {err}"
     );
     // Both branches, deliberately. A re-keyed id and a never-indexed one need

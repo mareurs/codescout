@@ -156,7 +156,6 @@ fn semantic_search_needs_an_embedder(
 
 pub(crate) async fn run_find(args: FindArgs) -> Result<()> {
     let common = args.common();
-    let output = common.output();
 
     let lib_env = crate::librarian::LibrarianEnv::from_env();
     if semantic_search_needs_an_embedder(&args.semantic, &lib_env) {
@@ -169,9 +168,14 @@ pub(crate) async fn run_find(args: FindArgs) -> Result<()> {
     }
 
     let ctx = open_ctx(&common).await?;
+    let v = through_the_door(&ctx, "find", build_find_tool_args(&args)?).await?;
+    print_short_form(v, &common)
+}
 
+/// The MCP argument object of `doc find` (without `action`) for these flags.
+fn build_find_tool_args(args: &FindArgs) -> Result<Value> {
     let mut tool_args = serde_json::Map::new();
-    if let Some(f) = compile_filter(&args)? {
+    if let Some(f) = compile_filter(args)? {
         tool_args.insert("filter".into(), f);
     }
     if let Some(s) = &args.semantic {
@@ -187,9 +191,55 @@ pub(crate) async fn run_find(args: FindArgs) -> Result<()> {
     }
     tool_args.insert("limit".into(), Value::Number(args.limit.into()));
     tool_args.insert("offset".into(), Value::Number(args.offset.into()));
+    Ok(Value::Object(tool_args))
+}
 
-    let v = crate::librarian::tools::find::call(&ctx, Value::Object(tool_args)).await?;
-    crate::cli::format::print(&v, &output)?;
+/// Run one `doc` action as the door runs it (`call doc`): the usage row (`_door.via` is
+/// `doc-verb`), the write lock for a write, the audit verb `doc.<action>` and the door's guide all
+/// come from [`crate::cli::call::run_recorded`]. `tool_args` is the argument object without
+/// `action`.
+async fn through_the_door(
+    ctx: &crate::librarian::tools::ToolContext,
+    action: &str,
+    tool_args: Value,
+) -> Result<Value> {
+    let mut input = tool_args;
+    if let Some(object) = input.as_object_mut() {
+        object.insert("action".into(), Value::String(action.to_string()));
+    }
+    crate::cli::call::run_recorded(ctx, "doc", input, "doc-verb").await
+}
+
+/// Print the answer of a short-form verb: JSON when `--json` is given or stdout is not a terminal
+/// ([`crate::cli::short_form_json`]), the table on a terminal.
+fn print_short_form(v: Value, common: &CommonOpts) -> Result<()> {
+    use std::io::IsTerminal;
+    let stdout = std::io::stdout();
+    let json = crate::cli::short_form_json(common.json, stdout.is_terminal());
+    write_short_form(v, json, common.no_color, &mut stdout.lock())
+}
+
+/// Write the answer of a short-form verb. JSON keeps the door's `_guide` inside the object. The
+/// table does not hold it: the guide prints after the table, after a blank line.
+fn write_short_form<W: std::io::Write>(
+    mut v: Value,
+    json: bool,
+    no_color: bool,
+    w: &mut W,
+) -> Result<()> {
+    let opts = crate::cli::format::OutputOpts { json, no_color };
+    if json {
+        return crate::cli::format::write_value(&v, &opts, w);
+    }
+    let guide = v
+        .as_object_mut()
+        .and_then(|o| o.remove("_guide"))
+        .and_then(|g| g.as_str().map(str::to_owned));
+    crate::cli::format::write_value(&v, &opts, w)?;
+    if let Some(guide) = guide {
+        writeln!(w)?;
+        writeln!(w, "{}", guide.trim_end())?;
+    }
     Ok(())
 }
 
@@ -236,9 +286,13 @@ impl GetArgs {
 
 pub(crate) async fn run_get(args: GetArgs) -> Result<()> {
     let common = args.common();
-    let output = common.output();
     let ctx = open_ctx(&common).await?;
+    let v = through_the_door(&ctx, "get", build_get_tool_args(&args)).await?;
+    print_short_form(v, &common)
+}
 
+/// The MCP argument object of `doc get` (without `action`) for these flags.
+fn build_get_tool_args(args: &GetArgs) -> Value {
     let mut tool_args = serde_json::Map::new();
     tool_args.insert("id".into(), Value::String(args.id.clone()));
     tool_args.insert("full".into(), Value::Bool(args.full));
@@ -266,10 +320,7 @@ pub(crate) async fn run_get(args: GetArgs) -> Result<()> {
     if args.include_events {
         tool_args.insert("include_events".into(), Value::Bool(true));
     }
-
-    let v = crate::librarian::tools::get::call(&ctx, Value::Object(tool_args)).await?;
-    crate::cli::format::print(&v, &output)?;
-    Ok(())
+    Value::Object(tool_args)
 }
 
 #[derive(Debug, clap::Args)]
@@ -510,25 +561,9 @@ pub(crate) fn stamp_audit_verb(ctx: &crate::librarian::tools::ToolContext, actio
 
 pub(crate) async fn run_create(args: CreateArgs) -> Result<()> {
     let common = args.common();
-    let output = common.output();
     let ctx = open_ctx(&common).await?;
-
-    let tool_args = build_create_tool_args(&args)?;
-
-    let _lock = crate::cli::write_lock::take(&ctx, "doc create").await?;
-    let v = create_call(&ctx, tool_args).await?;
-    crate::cli::format::print(&v, &output)?;
-    Ok(())
-}
-
-/// The write itself, after the lock: stamps `doc.create`, then calls `create::call`. A seam so a
-/// test can run it against an in-memory catalog (`run_create` opens an on-disk one).
-async fn create_call(
-    ctx: &crate::librarian::tools::ToolContext,
-    tool_args: Value,
-) -> Result<Value> {
-    stamp_audit_verb(ctx, "create");
-    crate::librarian::tools::create::call(ctx, tool_args).await
+    let v = through_the_door(&ctx, "create", build_create_tool_args(&args)?).await?;
+    print_short_form(v, &common)
 }
 
 #[derive(Debug, clap::Args)]
@@ -658,24 +693,9 @@ fn build_update_tool_args(args: &UpdateArgs) -> Result<Value> {
 
 pub(crate) async fn run_update(args: UpdateArgs) -> Result<()> {
     let common = args.common();
-    let output = common.output();
     let ctx = open_ctx(&common).await?;
-
-    let tool_args = build_update_tool_args(&args)?;
-
-    let _lock = crate::cli::write_lock::take(&ctx, "doc update").await?;
-    let v = update_call(&ctx, tool_args).await?;
-    crate::cli::format::print(&v, &output)?;
-    Ok(())
-}
-
-/// The write itself, after the lock. See [`create_call`].
-async fn update_call(
-    ctx: &crate::librarian::tools::ToolContext,
-    tool_args: Value,
-) -> Result<Value> {
-    stamp_audit_verb(ctx, "update");
-    crate::librarian::tools::update::call(ctx, tool_args).await
+    let v = through_the_door(&ctx, "update", build_update_tool_args(&args)?).await?;
+    print_short_form(v, &common)
 }
 
 #[derive(Debug, clap::Args)]
@@ -709,7 +729,8 @@ pub(crate) async fn run_move(args: MoveArgs) -> Result<()> {
     Ok(())
 }
 
-/// The write itself, after the lock. See [`create_call`].
+/// The write itself, after the lock: stamps the audit verb, then calls the tool function. A seam
+/// so a test can run it against an in-memory catalog (`run_*` opens an on-disk one).
 async fn move_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
     stamp_audit_verb(ctx, "move");
     crate::librarian::tools::mv::call(ctx, tool_args).await
@@ -751,7 +772,8 @@ pub(crate) async fn run_link(args: LinkArgs) -> Result<()> {
     Ok(())
 }
 
-/// The write itself, after the lock. See [`create_call`].
+/// The write itself, after the lock: stamps the audit verb, then calls the tool function. A seam
+/// so a test can run it against an in-memory catalog (`run_*` opens an on-disk one).
 async fn link_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value) -> Result<Value> {
     stamp_audit_verb(ctx, "link");
     crate::librarian::tools::link::call(ctx, tool_args).await
@@ -783,13 +805,142 @@ mod tests {
         let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
         crate::librarian::tools::TestToolContextBuilder::new(cat).build()
     }
+    /// A context over an in-memory catalog that has a project (a write verb takes the project's
+    /// write lock, which needs one). The directory lives as long as the returned guard.
+    fn mk_project_ctx() -> (tempfile::TempDir, crate::librarian::tools::ToolContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
+            abs_path: root.clone(),
+            git_root: root,
+            main_root: None,
+            umbrella: None,
+        });
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+            .with_current_project(project)
+            .build();
+        (dir, ctx)
+    }
+
+    #[test]
+    fn short_form_json_table() {
+        use crate::cli::short_form_json;
+        assert!(short_form_json(false, false), "a pipe gets JSON");
+        assert!(!short_form_json(false, true), "a terminal gets the table");
+        assert!(short_form_json(true, true), "--json on a terminal");
+        assert!(short_form_json(true, false), "--json on a pipe");
+    }
+
+    fn get_args(id: &str) -> GetArgs {
+        GetArgs {
+            id: id.into(),
+            full: false,
+            heading: None,
+            start_line: None,
+            end_line: None,
+            include_links: false,
+            links_direction: None,
+            links_rel: None,
+            include_observations: false,
+            include_events: false,
+            common: CommonOpts::default(),
+        }
+    }
+
+    #[test]
+    fn build_get_tool_args_carries_every_flag() {
+        let mut a = get_args("abc");
+        // The always-present keys, and nothing else, for a bare get.
+        assert_eq!(build_get_tool_args(&a), json!({"id": "abc", "full": false}));
+        a.full = true;
+        a.heading = Some("## A".into());
+        a.start_line = Some(3);
+        a.end_line = Some(9);
+        a.include_links = true;
+        a.links_direction = Some("out".into());
+        a.links_rel = Some("supersedes".into());
+        a.include_observations = true;
+        a.include_events = true;
+        assert_eq!(
+            build_get_tool_args(&a),
+            json!({
+                "id": "abc", "full": true, "heading": "## A", "start_line": 3, "end_line": 9,
+                "include_links": true, "links_direction": "out", "links_rel": "supersedes",
+                "include_observations": true, "include_events": true
+            })
+        );
+    }
+
+    #[test]
+    fn build_find_tool_args_matches_the_old_translation() {
+        let mut a = args_with_tag(&["goal"]);
+        a.kind = Some("spec".into());
+        a.semantic = Some("why".into());
+        a.augmented = Some(true);
+        a.include_archived = true;
+        a.limit = 7;
+        a.offset = 2;
+        let v = build_find_tool_args(&a).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "filter": compile_filter(&a).unwrap().unwrap(),
+                "semantic": "why",
+                "scope": "project",
+                "include_archived": true,
+                "augmented": true,
+                "limit": 7,
+                "offset": 2
+            })
+        );
+        let bare = build_find_tool_args(&args_with_tag(&[])).unwrap();
+        assert_eq!(
+            bare,
+            json!({"scope": "project", "include_archived": false, "limit": 50, "offset": 0})
+        );
+    }
+
+    fn table_answer() -> Value {
+        json!({"items": [], "total": 0, "_guide": "GUIDE TEXT for the shape"})
+    }
+
+    #[test]
+    fn write_short_form_prints_the_guide_after_the_table() {
+        let mut out = Vec::new();
+        write_short_form(table_answer(), false, true, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.ends_with("GUIDE TEXT for the shape\n"), "{text}");
+        let (before, _) = text.split_once("GUIDE TEXT").unwrap();
+        assert!(!before.contains("_guide"), "no key text before it: {text}");
+        assert!(before.ends_with("\n\n"), "a blank line first: {text:?}");
+    }
+
+    #[test]
+    fn write_short_form_json_keeps_the_guide_in_the_object() {
+        let mut out = Vec::new();
+        write_short_form(table_answer(), true, true, &mut out).unwrap();
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["_guide"], "GUIDE TEXT for the shape");
+        assert_eq!(v["total"], 0);
+    }
+
+    #[test]
+    fn write_short_form_without_a_guide_prints_only_the_table() {
+        let mut out = Vec::new();
+        write_short_form(json!({"items": [], "total": 0}), false, true, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.ends_with("\n\n"), "{text:?}");
+    }
 
     #[tokio::test]
     async fn create_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let ctx = mk_ctx();
+        let (_dir, ctx) = mk_project_ctx();
         assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = create_call(
+        let _ = through_the_door(
             &ctx,
+            "create",
             json!({"kind": "note", "title": "t", "rel_path": "docs/t.md", "body": ""}),
         )
         .await;
@@ -798,11 +949,14 @@ mod tests {
 
     #[tokio::test]
     async fn update_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let ctx = mk_ctx();
+        let (_dir, ctx) = mk_project_ctx();
         assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = update_call(
+        // A 16-hex id that names nothing: it is not a key, so the door does not refuse it before
+        // the stamp (a refused key leaves no trace by design), and the update fails below it.
+        let _ = through_the_door(
             &ctx,
-            json!({"id": "nonexistent", "patch": {"status": "done"}}),
+            "update",
+            json!({"id": "0123456789abcdef", "patch": {"status": "done"}}),
         )
         .await;
         assert_eq!(audit_ctx_verb(&ctx).as_deref(), Some("doc.update"));
