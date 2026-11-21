@@ -24,6 +24,7 @@ use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, SCHEMA_KEYS};
 pub const TEMPLATES_DIR: &str = ".codescout/templates";
 
 /// The longest `summary`, in characters.
+// cap-class: NOT_A_CAP — bounds the length of an INPUT field of a template file; a longer summary makes the template broken, refused by name, and nothing is shortened
 const SUMMARY_MAX: usize = 100;
 
 /// How long a box lives, and so where it sits.
