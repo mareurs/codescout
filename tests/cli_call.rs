@@ -1931,6 +1931,8 @@ fn recorded_door(rows: &[(String, String, Option<String>, String)], n: usize) ->
 }
 
 // mutation: make `run_get` call `get::call` below the door again (no row, no guide).
+// mutation: make `short_form_json` ignore a pipe (table when `--json` is absent): the `get`
+// answer has a table shape, so it would print a table here and the parse in `printed` fails.
 #[test]
 fn short_form_get_equals_the_door_answer() {
     let fx = fixture(5);
@@ -1947,7 +1949,11 @@ fn short_form_get_equals_the_door_answer() {
     assert_eq!(printed(&short_out), printed(&door_out));
 }
 
-// mutation: make `short_form_json` ignore a pipe (table when `--json` is absent).
+// Pins that the `find` verb prints the door's answer. It does NOT pin the pipe-means-JSON rule:
+// a find answer carries `catalog.total`, not a top-level `total`, so `infer_shape` never returns
+// `FindResult` and `write_value` falls back to JSON either way. That the verb goes through the
+// recorded path is pinned by `short_form_rows_name_their_form`, the pipe rule by
+// `short_form_get_equals_the_door_answer` and the unit test `short_form_json_table`.
 #[test]
 fn short_form_find_equals_the_door_answer() {
     let fx = fixture(5);

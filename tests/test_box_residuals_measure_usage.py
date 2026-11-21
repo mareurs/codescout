@@ -205,7 +205,7 @@ def test_the_door_rows_are_a_section_of_their_own(world, tmp_path):
     assert result["door"] == {"calls": 2, "sessions": 2, "failed": 1, "actions": {"create": 1, "get": 1}}
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
     assert "**`doc` through MCP:** 3 calls from 2 root sessions." in body
-    assert "**`doc` through the door (`codescout call doc`):** 2 calls from 2 root sessions, 1 failed." in body
+    assert "**`doc` through the door (`codescout call doc` and the short form):** 2 calls from 2 root sessions, 1 failed." in body
     assert "- get: 1" in body and "- create: 1" in body
 
 
@@ -222,7 +222,7 @@ def test_a_database_with_no_door_rows_says_none(world, tmp_path):
     result = measure(world, tmp_path, [r for r in DOOR_ROWS if r[0] == "doc"])
     assert result["door"] == {"calls": 0, "sessions": 0, "failed": 0, "actions": {}}
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
-    assert "**`doc` through the door (`codescout call doc`):** none." in body
+    assert "**`doc` through the door (`codescout call doc` and the short form):** none." in body
 
 
 def test_the_door_section_names_what_the_door_cannot_see(world, tmp_path):
@@ -532,7 +532,7 @@ VERB_ROWS = [
     verb_row("get", "s9", days_ago=30),  # outside the window: not counted
 ]
 
-SHORT_FORM_LINE = "- by the short form (`codescout doc get|find|create|update`): "
+SHORT_FORM_LINE = "- of which by the short form (`codescout doc get|find|create|update`): "
 
 
 def test_it_counts_the_short_form_apart_from_the_json_form(world, tmp_path):
@@ -545,6 +545,10 @@ def test_it_counts_the_short_form_apart_from_the_json_form(world, tmp_path):
 def test_the_short_form_line_is_in_the_rendered_entry(world, tmp_path):
     _, body = world.verb.render(measure(world, tmp_path, VERB_ROWS), 14, "usage.db", "cmd", NOW)
     assert SHORT_FORM_LINE + "2 (1 failed)" in body
+def test_the_short_form_failed_count_is_named_a_floor_because_early_failures_leave_no_row(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, VERB_ROWS), 14, "usage.db", "cmd", NOW)
+    assert "writes no row" in body and "is a floor" in body
+    assert "`--semantic`" in body
 
 
 def test_a_window_with_door_calls_and_none_from_a_verb_prints_zero_for_the_short_form(world, tmp_path):

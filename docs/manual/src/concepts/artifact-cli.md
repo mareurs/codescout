@@ -134,7 +134,8 @@ subcommands print the table unless `--json` is given.
 `get`, `find`, `create` and `update` are the short form of `codescout call doc`.
 They run through the same path: the call leaves a `call:doc` usage row, marked
 `_door.via = "doc-verb"` so the measure counts it apart from the JSON form, and
-the first call of a shape in a session adds the guide for that shape. The other
+the first call of a shape in a Claude Code session (`CLAUDE_CODE_SESSION_ID` set) adds the
+guide for that shape; a script or CI job has no session id and gets no guide. The other
 subcommands (`move`, `link`, `graph`, `state-at`, `event`, `refresh`, `augment`)
 are unchanged, and the status of the whole surface stays experimental.
 
@@ -145,7 +146,8 @@ from stdin:
 
 ```bash
 echo "# New spec\n\nDraft body." | codescout doc create \
-    --kind spec --title "Retrieval rewrite" --body -
+    --kind spec --title "Retrieval rewrite" \
+    --rel-path docs/specs/retrieval-rewrite.md --body -
 ```
 
 This lets you compose bodies from `cat` chains, heredocs, or upstream

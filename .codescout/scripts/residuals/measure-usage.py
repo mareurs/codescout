@@ -262,13 +262,13 @@ def render(result, days, db_label, command_line, now):
     if door["calls"]:
         lines += [
             "",
-            f"**`doc` through the door (`codescout call doc`):** {door['calls']} calls from "
+            f"**`doc` through the door (`codescout call doc` and the short form):** {door['calls']} calls from "
             f"{door['sessions']} root sessions, {door['failed']} failed. By `action`:",
             "",
         ]
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
     else:
-        lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
+        lines += ["", "**`doc` through the door (`codescout call doc` and the short form):** none."]
     if door["calls"]:
         door_input = result["door_input"]
         lines += [
@@ -278,8 +278,11 @@ def render(result, days, db_label, command_line, now):
             f"- with `--text`: {door_input['text_calls']} ({door_input['text_failed']} failed)",
             f"- with `--encoded`: {door_input['encoded_calls']}",
             f"- refused by the control-character guard: {door_input['guard_refusals']}",
-            f"- by the short form (`codescout doc get|find|create|update`): {door_input['short_form_calls']} "
+            f"- of which by the short form (`codescout doc get|find|create|update`): {door_input['short_form_calls']} "
             f"({door_input['short_form_failed']} failed)",
+            "",
+            "A short-form verb that fails before it reaches the door (the `--semantic` embedder check, an "
+            "invalid `--extra`, a stdin error) writes no row, so the short form's failed count is a floor.",
         ]
     if result.get("door_unparsed"):
         lines += [

@@ -551,8 +551,9 @@ fn build_create_tool_args(args: &CreateArgs) -> Result<Value> {
 }
 
 /// Stamp `doc.<action>` into `audit_ctx`, as `Artifact::call` does for the MCP tool
-/// and the door. The CLI write verbs call the tool functions directly and would
-/// otherwise leave the audit row's verb NULL: one operation under two names.
+/// and the door. The CLI verbs that call a tool function directly (move, link, event
+/// create) would otherwise leave the audit row's verb NULL: one operation under two names.
+/// `doc create` and `doc update` go through `Artifact::call` ([`through_the_door`]), which stamps.
 ///
 /// The verb must equal `Artifact::call`'s `format!("doc.{action}")` exactly, so `action`
 /// is the MCP action name (`event_create`, not `event-create`). Best-effort, like the
@@ -788,9 +789,10 @@ async fn link_call(ctx: &crate::librarian::tools::ToolContext, tool_args: Value)
 mod tests {
     use super::*;
 
-    // The CLI write verbs call the tool functions directly, bypassing `Artifact::call`
-    // (`src/librarian/tools/artifact.rs`), which stamps `doc.<action>` into `audit_ctx`
-    // before dispatch. Without a stamp of their own, a `codescout doc create` write is
+    // The CLI verbs that call a tool function directly (move, link, event create) bypass
+    // `Artifact::call` (`src/librarian/tools/artifact.rs`), which stamps `doc.<action>` into
+    // `audit_ctx` before dispatch (create and update go through it, via `through_the_door`).
+    // Without a stamp of their own, such a write is
     // recorded with a NULL verb — the same operation under no name from the CLI and
     // `doc.create` from the MCP tool and the door. The exact VALUE is the assertion,
     // not non-nullness: it must equal what `Artifact::call` stamps for the action.

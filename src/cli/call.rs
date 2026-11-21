@@ -29,7 +29,9 @@
 //! any other: it prints `{"ok":false,"error":…}` and leaves a `call:doc` row. The guard always
 //! carries the `--text` form under `hint`, and so does a parse error at a backslash; the other
 //! refusals carry no `hint`. The row's input is the effective input plus a reserved
-//! `_door` key (`{"text":[pointers],"encoded":bool}`, absent when neither flag was used; on a
+//! `_door` key (`{"text":[pointers],"encoded":bool}`, absent when neither flag was used and no
+//! verb made the call; a verb call (`codescout doc get|find|create|update`) always carries it, with
+//! `"via":"doc-verb"` added; on a
 //! refusal `text` lists every requested field); an
 //! input that is not JSON is recorded as `{"_door":{"unparsed":"<first 2000 characters>"}}`.
 
@@ -398,11 +400,11 @@ fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::to
 ///
 /// `input` is the tool's argument object, already complete. A tool that errs and a refusal at the
 /// write lock come back as `Err` after the failed row is written; a `tool` that is not registered
-/// comes back as `Err` and leaves no row.
+/// comes back as `Err` and leaves no row; so does a `tool` that is not in [`CALLABLE_TOOLS`], in
+/// every build, before anything runs or is written.
 ///
 /// This is the tail of the door, not all of it: the control-character guard, the `--text` fields
-/// and the `workspace` refusal run only in [`call_tool`], not here, and so does the
-/// [`CALLABLE_TOOLS`] check (a debug build asserts it).
+/// and the `workspace` refusal run only in [`call_tool`], not here.
 ///
 /// The session id is the process's `CLAUDE_CODE_SESSION_ID` and the guide ledger is the process's
 /// own ([`guide_hints_dir`]); [`run_recorded_in`] takes both as arguments.
@@ -428,10 +430,12 @@ pub(crate) async fn run_recorded_in(
     session: Option<String>,
     hints_dir: Option<PathBuf>,
 ) -> anyhow::Result<Value> {
-    debug_assert!(
-        CALLABLE_TOOLS.contains(&tool),
-        "`{tool}` is not in CALLABLE_TOOLS: a caller of `run_recorded` must name a tool the door runs"
-    );
+    if !CALLABLE_TOOLS.contains(&tool) {
+        anyhow::bail!(
+            "`{tool}` is not callable through the door; callable tools: {}",
+            CALLABLE_TOOLS.join(", ")
+        );
+    }
     let Some(inner) = registered_tool(tool) else {
         anyhow::bail!("`{tool}` is not a registered tool");
     };
@@ -799,5 +803,65 @@ mod annotated_tests {
             json!({"text": ["/body"], "encoded": true})
         );
         assert!(recorded["_door"].get("via").is_none());
+    }
+}
+#[cfg(test)]
+mod uncallable_tool_tests {
+    use super::*;
+
+    /// A scratch project with a `usage.db` (so a row WOULD be written) and a context over an
+    /// in-memory catalog. The directory lives as long as the guard.
+    fn project_with_usage_db() -> (tempfile::TempDir, ToolContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        drop(crate::usage::db::open_db(&root).unwrap());
+        let project = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
+            abs_path: root.clone(),
+            git_root: root,
+            main_root: None,
+            umbrella: None,
+        });
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+            .with_current_project(project)
+            .build();
+        (dir, ctx)
+    }
+
+    fn rows(dir: &tempfile::TempDir) -> i64 {
+        rusqlite::Connection::open(dir.path().join(".codescout/usage.db"))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    // mutation: turn the hard check in `run_recorded_in` back into a `debug_assert!` (a release
+    // build then runs the registered `librarian` tool and writes a row), or move the check below
+    // `CallRecord::start_with`/`run_recorded_tail`; the `librarian` case then fails (a debug build
+    // panics on the assert, which is the same defect seen from a debug build).
+    #[tokio::test]
+    async fn a_tool_outside_callable_tools_is_refused_before_a_row_or_a_ledger_file_exists() {
+        for tool in ["librarian", "no_such_tool"] {
+            let (dir, ctx) = project_with_usage_db();
+            let ledger = dir.path().join("guide_hints");
+            assert_eq!(rows(&dir), 0, "control: no row before the call");
+            let result = run_recorded_in(
+                &ctx,
+                tool,
+                json!({"action": "get", "id": "x"}),
+                "doc-verb",
+                Some("sess".to_string()),
+                Some(ledger.clone()),
+            )
+            .await;
+            let err = result
+                .expect_err("an uncallable tool is an error")
+                .to_string();
+            assert!(err.contains(tool), "the error names the tool: {err}");
+            assert_eq!(rows(&dir), 0, "{tool}: no usage row");
+            assert!(!ledger.exists(), "{tool}: no guide ledger file");
+        }
     }
 }
