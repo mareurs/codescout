@@ -628,7 +628,12 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
 
 ### Summary
 
-(what was built / what differs / what stays open: filled by the controller at the end)
+Findings of the live runs:
+
+- The temp-write guard refused the write run rooted under `TMPDIR` (`~/.cache/cc-tmp`); the rerun used an isolated `LIBRARIAN_DB` (a future live run needs the same).
+- The make leaves `.codescout/write.lock` and `.codescout/write.lock.holder` untracked in the target repository (door behaviour, not part of this plan).
+
+what was built / what differs / what stays open: filled by the controller at the end
 
 ### Live run, reads (this repository)
 
@@ -670,7 +675,31 @@ A singleton template of a repository needs .codescout/templates under exclude in
 [exit 0]
 ```
 
-Also run, to check the new usage line: `codescout box new -h` and `codescout box new worklog --title --help` both print exactly the usage above, exit 0.
+Also run, to check the new usage line (read only, nothing made; `git status --short` showed no file made by them):
+
+```
+$ codescout box new -h
+codescout box new                                       the templates
+codescout box new <template> <key> --title "<title>"    make a box from a template
+  [--owner "<who>"]        the owner line of the readme
+  [--exit-when "<text>"]   a stream's end condition, in place of the template's
+  [--json]                 one JSON object
+A template is built in, or a file .codescout/templates/<name>.md of the repository.
+A -h or --help after new asks for this help, also when it stands where a value would.
+A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.
+[exit 0]
+
+$ codescout box new worklog --title --help
+codescout box new                                       the templates
+codescout box new <template> <key> --title "<title>"    make a box from a template
+  [--owner "<who>"]        the owner line of the readme
+  [--exit-when "<text>"]   a stream's end condition, in place of the template's
+  [--json]                 one JSON object
+A template is built in, or a file .codescout/templates/<name>.md of the repository.
+A -h or --help after new asks for this help, also when it stands where a value would.
+A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.
+[exit 0]
+```
 
 ### Live run, writes (a scratch repository)
 
