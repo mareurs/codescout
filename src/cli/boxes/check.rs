@@ -18,14 +18,14 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
-use super::names::{plain_name, verbs};
+use super::names::{plain_name, script, shadowed};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::librarian::lifecycle::collection::load_collection;
 use crate::librarian::lifecycle::log::log_disagreement;
 
-/// What the check found in the collection folder.
+/// What the check found in the collection folder and among the box's scripts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Findings {
     /// The first line of the report: the box and what the check covers.
@@ -34,11 +34,13 @@ pub struct Findings {
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
+    /// The repo-relative scripts of the box that never run because a core verb has their name.
+    pub shadowed: Vec<String>,
 }
 
 impl Findings {
     pub fn is_empty(&self) -> bool {
-        self.problems.is_empty() && self.log_disagreements.is_empty()
+        self.problems.is_empty() && self.log_disagreements.is_empty() && self.shadowed.is_empty()
     }
 }
 
@@ -64,11 +66,12 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         .collect();
     Ok(Findings {
         scope: format!(
-            "check: {key} ({}). Scope: this collection folder only; a cited target in another folder is not checked.",
+            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked.",
             loaded.dir
         ),
         problems,
         log_disagreements,
+        shadowed: shadowed(root, key),
     })
 }
 
@@ -79,9 +82,19 @@ fn render_text(f: &Findings) -> String {
         text.push_str("no findings.\n");
         return text;
     }
+    let shadowed: Vec<String> = f
+        .shadowed
+        .iter()
+        .map(|file| {
+            format!(
+                "{file}: a script with the name of a core verb is never run; give it another name"
+            )
+        })
+        .collect();
     for (label, list) in [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
+        ("shadowed scripts", &shadowed),
     ] {
         if !list.is_empty() {
             text.push_str(&format!("{label} ({}):\n", list.len()));
@@ -108,7 +121,7 @@ pub fn check_box(
     out: &mut dyn Write,
 ) -> Result<Outcome> {
     let f = findings(root, key)?;
-    let has_script = verbs(root, Some(key)).iter().any(|v| v.name == "check");
+    let has_script = script(root, Some(key), "check").is_some();
     let exe = match (has_script, exe) {
         (true, Err(why)) => {
             return Ok(not_done(json, &format!("no codescout binary: {why}")));
@@ -153,6 +166,7 @@ pub fn check_box(
                 "scope": f.scope,
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
+                "shadowed": f.shadowed,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
         )
@@ -270,7 +284,7 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/trackers/ledgers/l). Scope: this collection folder only; a cited target in another folder is not checked."
+            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked."
         );
     }
 
@@ -297,6 +311,28 @@ mod tests {
         assert_eq!(o.code, 2);
         assert_eq!(text, "", "nothing printed before the refusal");
         assert!(o.stdout.starts_with("NOT DONE — "), "{o:?}");
+    }
+
+    #[test]
+    fn a_script_with_a_core_name_is_a_finding_and_check_py_is_not() {
+        let r = Repo::new();
+        r.write(".codescout/scripts/l/find.py", "\"\"\"Shadow.\"\"\"\n");
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.shadowed, [".codescout/scripts/l/find.py".to_string()]);
+        assert!(!f.is_empty(), "a shadowed script alone is a finding");
+        let text = render_text(&f);
+        assert!(
+            text.contains(
+                "- .codescout/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"
+            ),
+            "{text}"
+        );
+        // `check.py` runs after the findings: it is no shadowed script.
+        std::fs::remove_file(r.0.path().join(".codescout/scripts/l/find.py")).unwrap();
+        r.write(".codescout/scripts/l/check.py", "print(1)\n");
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.shadowed.is_empty(), "{f:?}");
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::core;
+
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
 /// Where a box keeps its state, repo-relative.
@@ -54,10 +56,10 @@ fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
     }
 }
 
-/// The verbs of `box_key` (`None`: the root box), sorted by name. A key that is not a plain name
-/// has none. Only regular `*.py` files directly in the folder count, and a file whose stem is not
-/// a plain name is left out.
-pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
+/// Every script of `box_key` (`None`: the root box), core names included, sorted by name. A key
+/// that is not a plain name has none. Only regular `*.py` files directly in the folder count, and a
+/// file whose stem is not a plain name is left out.
+fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     if box_key.is_some_and(|k| plain_name(k).is_err()) {
         return Vec::new();
     }
@@ -88,6 +90,31 @@ pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// The own verbs of `box_key` (`None`: the root box), sorted by name: its scripts without the ones
+/// named like a core verb, which the binary answers.
+pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
+    scripts(root, box_key)
+        .into_iter()
+        .filter(|v| !core::is_core(&v.name))
+        .collect()
+}
+
+/// The scripts of the box `key` that never run because a core verb has their name, as
+/// repo-relative paths, sorted. `check.py` is not one of them: it runs after the core findings.
+pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
+    scripts(root, Some(key))
+        .into_iter()
+        .filter(|v| core::never_runs_a_script(&v.name))
+        .map(|v| format!("{SCRIPTS_DIR}/{key}/{}.py", v.name))
+        .collect()
+}
+
+/// The script `name` of `box_key` (`None`: the root box), core names included: `check` finds
+/// `check.py` through it.
+pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
+    scripts(root, box_key).into_iter().find(|v| v.name == name)
 }
 
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
@@ -346,5 +373,33 @@ mod tests {
         std::fs::write(sibling.join("x.py"), "").unwrap();
         assert!(verbs(d.path(), Some("../l")).is_empty());
         assert!(verbs(d.path(), None).is_empty());
+    }
+
+    #[test]
+    fn verbs_leave_out_core_names_and_shadowed_names_the_scripts_that_never_run() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".codescout/scripts/l");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["check", "list", "note", "show"] {
+            std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
+        }
+        let names: Vec<String> = verbs(d.path(), Some("l"))
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["note"]);
+        // `check.py` runs after the core `check`, so it is not shadowed.
+        assert_eq!(
+            shadowed(d.path(), "l"),
+            [
+                ".codescout/scripts/l/list.py",
+                ".codescout/scripts/l/show.py"
+            ]
+        );
+        assert_eq!(
+            script(d.path(), Some("l"), "check").map(|v| v.name),
+            Some("check".to_string())
+        );
+        assert!(shadowed(d.path(), "../l").is_empty());
     }
 }

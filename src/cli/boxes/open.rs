@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
-use super::names::{folders, plain_name, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use super::names::{folders, plain_name, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
@@ -17,6 +17,7 @@ use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+use crate::librarian::lifecycle::schema::StatusClass;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// The index of the root box, repo-relative.
@@ -28,6 +29,16 @@ fn lifecycle_word(l: Lifecycle) -> &'static str {
         Lifecycle::Ledger => "ledger",
         Lifecycle::Stream => "stream",
         Lifecycle::Temp => "temp",
+    }
+}
+
+/// The word a schema uses for the status class `c`.
+fn class_word(c: StatusClass) -> &'static str {
+    match c {
+        StatusClass::Open => "open",
+        StatusClass::Blocked => "blocked",
+        StatusClass::Deferred => "deferred",
+        StatusClass::Terminal => "terminal",
     }
 }
 
@@ -71,8 +82,10 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
     })
 }
 
-/// Open the box of the collection `key`: the readme body, the hot view as `codescout hot-view`
-/// prints it, then the verbs. An error is a `NOT SHOWN` reason.
+/// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
+/// statuses), its own verbs and the scripts a core verb shadows, the hot view as `codescout
+/// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
+/// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
     plain_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection(root, key)?;
@@ -89,29 +102,70 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     if hot.code != 0 {
         return Ok(hot);
     }
+    let schema = loaded.schema();
     let list = verbs(root, Some(key));
+    let shadowed = shadowed(root, key);
+    let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     let stdout = if json {
         let hot: Value = serde_json::from_str(&hot.stdout)?;
+        let statuses: serde_json::Map<String, Value> = schema
+            .statuses
+            .iter()
+            .map(|(name, class)| (name.clone(), json!(class_word(*class))))
+            .collect();
         let value = json!({
             "shown": true,
             "key": key,
-            "readme": readme,
-            "hot_view": hot,
+            "schema": {
+                "title": schema.title,
+                "kinds": schema.entry_kinds,
+                "fields": fields,
+                "statuses": statuses,
+                "initial_status": schema.initial_status,
+            },
             "verbs": list.iter().map(verb_json).collect::<Vec<_>>(),
+            "shadowed": shadowed,
+            "hot_view": hot,
+            "readme": readme,
         });
         format!("{value}\n")
     } else {
-        let mut text = String::new();
-        if !readme.is_empty() {
-            text.push_str(&readme);
-            text.push_str("\n\n");
+        let mut text = format!(
+            "{key} ({}): {}\n",
+            lifecycle_word(loaded.lifecycle),
+            schema.title
+        );
+        if !schema.entry_kinds.is_empty() {
+            let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
         }
+        if !fields.is_empty() {
+            let _ = writeln!(text, "fields: {}", fields.join(", "));
+        }
+        let statuses: Vec<String> = schema
+            .statuses
+            .iter()
+            .map(|(name, class)| format!("{name} ({})", class_word(*class)))
+            .collect();
+        let _ = writeln!(
+            text,
+            "statuses: {}; a new entry starts as {}",
+            statuses.join(", "),
+            schema.initial_status
+        );
+        text.push_str(&verb_lines("own verbs", &list));
+        if !shadowed.is_empty() {
+            let _ = writeln!(text, "shadowed scripts, never run: {}", shadowed.join(", "));
+        }
+        text.push('\n');
         text.push_str(&hot.stdout);
         if !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push('\n');
-        text.push_str(&verb_lines("verbs", &list));
+        if !readme.is_empty() {
+            text.push('\n');
+            text.push_str(&readme);
+            text.push('\n');
+        }
         text
     };
     Ok(Outcome { code: 0, stdout })

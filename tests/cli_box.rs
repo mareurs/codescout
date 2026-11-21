@@ -39,10 +39,16 @@ fn fixture() -> Fixture {
     }
 }
 
-/// `codescout box <args>` in the fixture project.
+/// `codescout box <args>` in the fixture project, outside any Claude Code session.
 fn boxed(fx: &Fixture, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_codescout"))
-        .arg("box")
+    boxed_in(fx, None, args)
+}
+
+/// `codescout box <args>` in the fixture project, in the Claude Code session `session` (`None`:
+/// none). The session's ledgers go under the fixture's state directory.
+fn boxed_in(fx: &Fixture, session: Option<&str>, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("box")
         .args(args)
         .current_dir(&fx.root)
         .env("CODESCOUT_PY_INSTALLER", "pip")
@@ -58,9 +64,12 @@ fn boxed(fx: &Fixture, args: &[&str]) -> Output {
         .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
         .env_remove("LIBRARIAN_EMBED_MODEL")
         .env_remove("LIBRARIAN_EMBED_URL")
-        .env_remove("LIBRARIAN_EMBED_API_KEY")
-        .output()
-        .unwrap()
+        .env_remove("LIBRARIAN_EMBED_API_KEY");
+    match session {
+        Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
+        None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
+    };
+    cmd.output().unwrap()
 }
 
 #[test]
@@ -619,4 +628,48 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
         assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
         assert!(stdout.contains("is not a plain name"), "{args:?}: {stdout}");
     }
+}
+
+const CARD_START: &str = "box core: the verbs every box has";
+const CORE_LINE: &str = "core: check find help list show (codescout box help)\n";
+
+#[test]
+fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    // A script verb writes to the terminal itself: the card is on stdout before its text.
+    let out = boxed_in(&fx, Some("sess-bin"), &["l", "note"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    assert!(stdout.starts_with(CARD_START), "{stdout}");
+    let ran = stdout.find("RAN note").expect(&stdout);
+    assert!(
+        stdout[..ran].ends_with("\n\n"),
+        "the card, a blank line, then the verb: {stdout}"
+    );
+    assert!(
+        fx.state
+            .path()
+            .join("codescout/guide_hints/box-sess-bin.json")
+            .is_file(),
+        "the ledger is under the state directory"
+    );
+    // The same session (a subagent shares it) gets the one line; another session the card.
+    let out = boxed_in(&fx, Some("sess-bin"), &["l"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.starts_with(CORE_LINE), "{stdout}");
+    assert!(!stdout.contains(CARD_START), "{stdout}");
+    assert!(stdout.contains("own verbs:\n- note:\n"), "{stdout}");
+    let out = boxed_in(&fx, Some("sess-other"), &["l", "list", "--all", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert!(
+        v["core_card"].as_str().unwrap().starts_with(CARD_START),
+        "{v}"
+    );
 }

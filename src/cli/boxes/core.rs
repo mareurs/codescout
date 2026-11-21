@@ -5,12 +5,16 @@
 //! of the five, the card that teaches them and the text of `help`. `run_a_verb`
 //! (`src/cli/boxes/mod.rs`) asks it first.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use super::names;
 use super::run_verb::NotDone;
+use crate::tools::guide_ledger::GuideLedger;
+
+/// The topic the session's box ledger records once the card is printed.
+const CARD_TOPIC: &str = "box-core";
 
 /// One core verb: its name, its usage line and what it does in one line.
 pub struct CoreVerb {
@@ -53,6 +57,12 @@ pub fn is_core(name: &str) -> bool {
     CORE.iter().any(|v| v.name == name)
 }
 
+/// Whether a script named `name` never runs: a core verb has its name. `check` is the exception:
+/// the core `check` reports its findings and then runs the box's `check.py`.
+pub fn never_runs_a_script(name: &str) -> bool {
+    is_core(name) && name != "check"
+}
+
 /// The card that teaches the core. At most 800 bytes (a test holds the number).
 pub const CARD: &str = concat!(
     "box core: the verbs every box has (shown once per session; `codescout box help` shows it again)\n",
@@ -76,6 +86,50 @@ pub fn core_line() -> String {
     format!("core: {} (codescout box help)\n", core_names())
 }
 
+/// The Claude Code session a `codescout box` call runs in, and where its ledgers live.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Session {
+    /// The session id; `None` outside a session.
+    pub id: Option<String>,
+    /// The directory of the guide ledgers; `None` when there is none.
+    pub hints_dir: Option<PathBuf>,
+}
+
+impl Session {
+    /// A session with `id` (an empty one is no session) and its ledgers under `hints_dir`.
+    pub fn new(id: Option<String>, hints_dir: Option<PathBuf>) -> Session {
+        Session {
+            id: id.filter(|s| !s.is_empty()),
+            hints_dir,
+        }
+    }
+
+    /// No session: the card is never printed unasked, and nothing is recorded.
+    pub fn none() -> Session {
+        Session::default()
+    }
+
+    /// The session of this process: `CLAUDE_CODE_SESSION_ID`, and the directory the MCP server
+    /// keeps its guide ledgers in. A subagent shares its parent's id, so it shares its ledger.
+    pub fn from_env() -> Session {
+        Session::new(
+            std::env::var("CLAUDE_CODE_SESSION_ID").ok(),
+            crate::cli::call::guide_hints_dir(),
+        )
+    }
+}
+
+/// Whether this is the first `codescout box` call of `session`, which records it. `false` with no
+/// session id. The record is a guide ledger of its own, `box-<session id>`, beside the door's
+/// `door-<session id>`: one writer per file. Each call refreshes its stamp, so the ledger's idle
+/// age is the time since the last box call, which is what the ledger's garbage collection reads.
+pub fn first_box_call(session: &Session) -> bool {
+    let Some(id) = session.id.as_deref() else {
+        return false;
+    };
+    GuideLedger::load(&format!("box-{id}"), session.hints_dir.clone()).insert(CARD_TOPIC.into())
+}
+
 /// The text of `help`. Without `verb` it is the [`CARD`]; a core verb gives its usage and
 /// summary; a script verb of `key` (`None`: the root box) gives its module docstring. Any other
 /// verb is a [`NotDone`] naming the verbs the box has.
@@ -86,11 +140,8 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         return Ok(format!("{}\n  {}\n", core.usage, core.summary));
     }
-    // A script named like a core verb is never run, so it is no verb of the box.
-    let scripts: Vec<names::Verb> = names::verbs(root, key)
-        .into_iter()
-        .filter(|v| !is_core(&v.name))
-        .collect();
+    // `verbs` leaves out a script named like a core verb: it is never run, so it is no verb.
+    let scripts = names::verbs(root, key);
     if let Some(script) = scripts.iter().find(|v| v.name == verb) {
         let bytes = std::fs::read(&script.path)
             .with_context(|| format!("cannot read {}", script.path.display()))?;

@@ -391,7 +391,7 @@ async fn run_tool(
 }
 
 /// Where the guide ledgers live: the directory the MCP server keeps its own in.
-fn guide_hints_dir() -> Option<PathBuf> {
+pub(crate) fn guide_hints_dir() -> Option<PathBuf> {
     crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("guide_hints"))
 }
 

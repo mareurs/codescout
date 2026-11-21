@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use super::commit::{commit_new_entries, CommitOutcome};
-use super::names::{plain_name, verbs, STATE_DIR};
+use super::names::{plain_name, script, verbs, STATE_DIR};
 use crate::librarian::lifecycle::collection::load_collection;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
@@ -135,8 +135,10 @@ pub fn run_verb_with(
     plain_name(key).map_err(refuse)?;
     plain_name(verb).map_err(refuse)?;
     let loaded = load_collection(root, key).map_err(|e| refuse(format!("{e}")))?;
-    let list = verbs(root, Some(key));
-    let Some(found) = list.iter().find(|v| v.name == verb) else {
+    // `check.py` runs here too, so the script is looked up among every script of the box; a
+    // refusal names the own verbs.
+    let Some(found) = script(root, Some(key), verb) else {
+        let list = verbs(root, Some(key));
         let have = if list.is_empty() {
             "none".to_string()
         } else {
@@ -360,7 +362,8 @@ mod tests {
         let exe = stub(r.path(), 0);
         let reason = not_done(run_verb(&exe, r.path(), "l", "nope", &[]));
         assert!(reason.contains("\"nope\""), "{reason}");
-        assert!(reason.contains("check, file"), "{reason}");
+        // The own verbs: `check.py` runs under the core `check`, so it is no verb of its own.
+        assert!(reason.ends_with("its verbs: file"), "{reason}");
         assert!(!r.path().join(".codescout/state").exists(), "nothing ran");
         assert!(!r.path().join("stub.sh.record").exists(), "nothing ran");
     }

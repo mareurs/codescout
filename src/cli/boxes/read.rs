@@ -64,7 +64,7 @@ fn usage(verb: &str) -> &'static str {
 /// `args` without any `--json`, and whether the caller asked for JSON: `json`, or a `--json` found
 /// among `args`. The parser takes every token after the first value of a verb as a value, so
 /// `find x --json`, `list --all --json` and `show <entry> --full --json` bring the flag here.
-fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
+pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
     let rest: Vec<String> = args.iter().filter(|a| *a != "--json").cloned().collect();
     let json = json || rest.len() != args.len();
     (rest, json)
