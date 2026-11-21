@@ -277,26 +277,36 @@ fn persistent_status_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
         .collect()
 }
 
-/// The `Substitutable` segments, rendered for the tool-response channel.
+/// The segments of `## Project Status` that the 2048-character instructions channel could not
+/// carry, rendered for the tool-response channel: the `Substitutable` ones, and a `UserAuthored`
+/// one that did not fit.
 ///
-/// Returns `None` when there is nothing to say. These are the segments whose own tier
-/// definition is *"reachable on demand elsewhere"*, which is exactly the property that
+/// Returns `None` when there is nothing to say. The `Substitutable` segments are those whose own
+/// tier definition is *"reachable on demand elsewhere"*, which is exactly the property that
 /// makes them safe to deliver in conversation content rather than in the system prompt:
 /// if a compaction eats them, the cost is a `memory(action="list")` call, not a wrong
 /// write. They are also the segments that today are dropped FIRST and therefore often
 /// never arrive at all — on a Kotlin project with custom instructions, several never fit.
 /// Ephemeral-and-complete beats absent.
 ///
+/// A `UserAuthored` segment is here only when it did not fit the persistent channel, and then it
+/// is carried whole: the trim note still says it left, and this block is where it went. A prompt
+/// that fits stays persistent and is NOT repeated here, because the same text in both channels
+/// would spend the budget twice.
+///
 /// No length cap and no fitting. That is the point of moving them: the response channel
 /// has no 2048-character ceiling, so the memory list arrives in full — the 8-name cap that
 /// used to truncate it was deleted once this move falsified its rationale — and the
 /// workspace table arrives whole.
 pub fn build_status_response_block(status: &ProjectStatus) -> Option<String> {
-    let body: String = build_project_status_segments(status)
+    let mut body: String = build_project_status_segments(status)
         .iter()
         .filter(|s| s.priority == StatusPriority::Substitutable)
         .map(|s| s.text.as_str())
         .collect();
+    for segment in overflowed_segments(status) {
+        body.push_str(&segment.text);
+    }
     if body.trim().is_empty() {
         return None;
     }
@@ -326,26 +336,28 @@ fn build_project_status_block(status: &ProjectStatus) -> String {
         .collect()
 }
 
-/// Trim the `## Project Status` segments so `static_part + status` fits the channel,
-/// dropping whole segments **by priority** and naming what went.
-///
-/// The client cuts from the tail at a fixed char count, mid-token, and says nothing — so
-/// anything not fitted here vanishes silently. Dropping producer-side is strictly better:
-/// the same content goes, but the agent learns that it went, and now *which* went.
-///
-/// BL-37: the drop order used to be the tail, and the tail is where the user's own text
-/// lives — `## Custom Instructions` was sacrificed first, the memories list last. Priority
-/// now dominates; within one priority the LATER segment still goes first, so this change
-/// only ever reorders *across* tiers and reproduces the old behaviour inside one.
-fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
-    let budget = CLIENT_INSTRUCTIONS_CHAR_LIMIT
+/// The room the dynamic status block has in the instructions channel, after the static slice
+/// and the safety margin.
+fn channel_budget(static_part: &str) -> usize {
+    CLIENT_INSTRUCTIONS_CHAR_LIMIT
         .saturating_sub(CHANNEL_SAFETY_MARGIN)
-        .saturating_sub(static_part.chars().count());
+        .saturating_sub(static_part.chars().count())
+}
+
+/// Which segments `fit_dynamic_block` drops, and what it names in the trim note: `None` when every
+/// segment fits. The first vector marks a dropped segment by its index; the labels are in the order
+/// the segments were dropped. Shared with the response channel (`overflowed_segments`), so the two
+/// halves cannot disagree about what left the instructions channel.
+fn drop_plan(
+    static_part: &str,
+    segments: &[StatusSegment],
+) -> Option<(Vec<bool>, Vec<&'static str>)> {
+    let budget = channel_budget(static_part);
 
     let len = |i: usize| segments[i].text.chars().count();
     let total: usize = (0..segments.len()).map(len).sum();
     if total <= budget {
-        return segments.iter().map(|s| s.text.as_str()).collect();
+        return None;
     }
 
     let mut order: Vec<usize> = (0..segments.len()).collect();
@@ -367,6 +379,28 @@ fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
         used -= len(i);
         labels.push(segments[i].label);
     }
+    Some((dropped, labels))
+}
+
+/// Trim the `## Project Status` segments so `static_part + status` fits the channel,
+/// dropping whole segments **by priority** and naming what went.
+///
+/// The client cuts from the tail at a fixed char count, mid-token, and says nothing — so
+/// anything not fitted here vanishes silently. Dropping producer-side is strictly better:
+/// the same content goes, but the agent learns that it went, and now *which* went.
+///
+/// BL-37: the drop order used to be the tail, and the tail is where the user's own text
+/// lives — `## Custom Instructions` was sacrificed first, the memories list last. Priority
+/// now dominates; within one priority the LATER segment still goes first, so this change
+/// only ever reorders *across* tiers and reproduces the old behaviour inside one.
+///
+/// What is dropped here is not lost: `overflowed_segments` gives it to the response channel.
+fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
+    let budget = channel_budget(static_part);
+
+    let Some((dropped, labels)) = drop_plan(static_part, segments) else {
+        return segments.iter().map(|s| s.text.as_str()).collect();
+    };
 
     let kept: String = (0..segments.len())
         .filter(|&i| !dropped[i])
@@ -399,6 +433,23 @@ fn fit_dynamic_block(static_part: &str, segments: &[StatusSegment]) -> String {
     }
     out.push_str(SHORT_NOTE);
     out
+}
+
+/// The persistent segments that did not fit the instructions channel and so ride the response
+/// channel instead. Only `UserAuthored` can be here: `Anchor` is never dropped and `Substitutable`
+/// is not persistent. The doc of `persistent_status_segments` always promised this overflow; until
+/// it existed, the user's own project text, when longer than the dynamic budget, was named in the
+/// trim note and never arrived (friction U-58).
+fn overflowed_segments(status: &ProjectStatus) -> Vec<StatusSegment> {
+    let segments = persistent_status_segments(status);
+    match drop_plan(SERVER_INSTRUCTIONS, &segments) {
+        None => Vec::new(),
+        Some((dropped, _)) => segments
+            .into_iter()
+            .zip(dropped)
+            .filter_map(|(segment, gone)| gone.then_some(segment))
+            .collect(),
+    }
 }
 
 /// The trim note: keeps the phrase `status trimmed` — two channel invariants assert on
@@ -1633,6 +1684,56 @@ mod tests {
             "and the hard guarantee still holds under the new tiering; got {} chars",
             rendered.chars().count()
         );
+    }
+
+    /// `persistent_status_segments` promises that `UserAuthored` "can still overflow to the response
+    /// channel when it does not fit". Until it did, a custom prompt larger than the dynamic budget
+    /// (a few hundred characters) was named in the trim note and never arrived. This repository's
+    /// own `.codescout/system-prompt.md` is 3966 bytes and holds the way to call `doc` when
+    /// `[librarian] doc_over_mcp = false`: no session read it, and the tool refusals, the guides and
+    /// the taxonomy all say `doc(action=...)` (friction U-58).
+    ///
+    /// Asserted from both sides: the text is NOT in the persistent channel (the trim note stays),
+    /// and it arrives WHOLE in the response block, once. A fixture that fits is covered by
+    /// `the_response_block_carries_no_anchor_or_user_authored_segments`.
+    #[test]
+    fn a_custom_prompt_that_does_not_fit_the_instructions_channel_arrives_in_the_response_block() {
+        let prompt = "Always run the integration suite before pushing. ".repeat(20);
+        let status = ProjectStatus {
+            name: "my-project".into(),
+            path: "/tmp/my-project".into(),
+            languages: vec!["rust".into()],
+            memories: vec![],
+            has_index: true,
+            system_prompt: Some(prompt.clone()),
+            workspace: None,
+            worktree: None,
+        };
+
+        let rendered = build_server_instructions(Some(&status));
+        assert!(
+            rendered.contains("status trimmed: custom instructions"),
+            "the fixture must overflow the persistent channel, or this test proves nothing; \
+             got:\n{rendered}"
+        );
+        assert!(
+            !rendered.contains("Always run the integration suite"),
+            "a prompt that was dropped must not also sit in the persistent channel; \
+             got:\n{rendered}"
+        );
+
+        let block = build_status_response_block(&status).expect("a response block");
+        assert!(
+            block.contains(prompt.trim_end()),
+            "the prompt that left the persistent channel must arrive in the response block, \
+             whole: {block}"
+        );
+        assert_eq!(
+            block.matches("Always run the integration suite").count(),
+            20,
+            "and exactly once, not twice: {block}"
+        );
+        assert!(block.contains("## Custom Instructions"), "{block}");
     }
 
     /// A trim that says only "something went" tells the agent to distrust the whole block.
