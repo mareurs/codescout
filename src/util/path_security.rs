@@ -2062,8 +2062,9 @@ fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
 ///
 /// - An unquoted `<<` / `<<-` whose delimiter is bare: [`DoorShellHazard::UnquotedHeredoc`].
 ///   `<<'EOF'`, `<<"EOF"` and `<<\EOF` are safe and pass; `<<<` takes no body.
-/// - A double-quoted word that starts with `{` and holds an unescaped backtick or `$`:
-///   [`DoorShellHazard::DoubleQuotedJson`].
+/// - A double-quoted word that starts with `{` and holds an unescaped backtick or `$`, in a
+///   `codescout call` / `codescout box` command: [`DoorShellHazard::DoubleQuotedJson`]. A doc
+///   verb takes no JSON argument word, so this check does not run for `codescout doc …`.
 /// - For `codescout doc create|update`, a double-quoted word that directly follows `--body`
 ///   (`--body "…"` or `--body="…"`) and holds an unescaped backtick or `$`:
 ///   [`DoorShellHazard::DoubleQuotedBody`]. `--body -` (stdin) and `--body '…'` pass.
@@ -2108,7 +2109,7 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => {
                 in_double = !in_double;
-                json_word = if in_double && s[i + step..].starts_with('{') {
+                json_word = if in_double && found.call_or_box && s[i + step..].starts_with('{') {
                     Some(i + step)
                 } else {
                     None
@@ -2142,11 +2143,7 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
                 continue;
             }
             '`' | '$' if in_double => {
-                if let Some(start) = json_word {
-                    return Some(DoorShellHazard::DoubleQuotedJson {
-                        excerpt: s[start..].chars().take(40).collect(),
-                    });
-                }
+                // The body word is the more specific diagnosis: it wins over the JSON wording.
                 if let Some(start) = body_word {
                     return Some(DoorShellHazard::DoubleQuotedBody {
                         excerpt: s[start..]
@@ -2154,6 +2151,11 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
                             .take_while(|&ch| ch != '"')
                             .take(40)
                             .collect(),
+                    });
+                }
+                if let Some(start) = json_word {
+                    return Some(DoorShellHazard::DoubleQuotedJson {
+                        excerpt: s[start..].chars().take(40).collect(),
                     });
                 }
             }
@@ -9899,7 +9901,24 @@ EOF"#;
             ("codescout doc get ID <<EOF\nx\nEOF", None),
             ("echo \"run codescout doc create\"", None),
             ("codescout call doc '{}' --body \"$HOME\"", None),
+            // Only call/box judge a double-quoted JSON word; a doc verb's other
+            // arguments stay unexamined, and a `{`-led body is judged as a body.
+            ("codescout doc update ID --patch-params \"{\\\"a\\\":\\\"$V\\\"}\"", None),
+            ("codescout doc update ID --title \"{$X}\"", None),
+            (
+                "codescout doc update ID --body \"{$x}\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body \"a `x`\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
             ];
+        let mut wrong = Vec::new();
         for (cmd, want) in rows {
             let got = door_shell_hazard(cmd);
             // The excerpt text is pinned separately; the table pins the variant.
@@ -9908,8 +9927,11 @@ EOF"#;
                 (Some(DoubleQuotedBody { .. }), Some(DoubleQuotedBody { .. })) => true,
                 (g, w) => g == w,
             };
-            assert!(same, "command {cmd:?}: expected {want:?}, got {got:?}");
+            if !same {
+                wrong.push(format!("command {cmd:?}: expected {want:?}, got {got:?}"));
+            }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// The excerpt names the start of the JSON argument, capped at 40 characters, so the
