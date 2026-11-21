@@ -1,7 +1,8 @@
 //! The read verbs of a box: `list`, `show` and `find`, and what they share: the rows of a box with
 //! their liveness ([`rows`]), the resolution of an entry from a key or title fragment
 //! ([`resolve`]) and the one-line clip of a title. They read the folder of the collection through
-//! `load_collection` and the entry files in it, so they need no catalog, no server and no Python.
+//! `load_collection_lenient` and the entry files in it, so they need no catalog, no server and no
+//! Python. An entry file that cannot be read does not close the box: it is named, with its reason.
 
 use std::path::Path;
 
@@ -12,7 +13,7 @@ use super::core::CORE;
 use super::not_done;
 use crate::cli::hot_view::Outcome;
 use crate::librarian::frontmatter;
-use crate::librarian::lifecycle::collection::{load_collection, LoadedCollection};
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
 use crate::memory::intent::boxes::{entry_section_heading, normalise};
@@ -26,6 +27,8 @@ const TIE_LIST: usize = 8;
 const HEADING_LIST: usize = 40;
 /// The longest matching line a `find` hit shows, in characters, the `…` that marks a cut included.
 const MATCH_CLIP: usize = 120;
+/// The longest path an unread-file line shows, in characters, the `…` that marks a cut included.
+const UNREAD_PATH_CLIP: usize = 200;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -96,6 +99,59 @@ fn clipped_to(text: &str, max: usize) -> String {
     let mut cut: String = flat.chars().take(max - 1).collect();
     cut.push('…');
     cut
+}
+/// The files of `node().unparsed` that `loaded.unread` does not name: an unread file is in both
+/// lists, and the read verbs say it once, with its reason, as unread.
+fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
+    loaded
+        .node()
+        .unparsed
+        .iter()
+        .filter(|path| !loaded.unread.iter().any(|u| &u.rel_path == *path))
+        .collect()
+}
+
+/// The `unread` array of a `--json` answer: `{path, reason}` per file.
+fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
+    unread
+        .iter()
+        .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
+        .collect()
+}
+
+/// `<path>: <reason>` of an unread file, on one line.
+fn unread_line(file: &Unread) -> String {
+    format!(
+        "{}: {}",
+        clipped_to(&file.rel_path, UNREAD_PATH_CLIP),
+        clipped(&file.reason)
+    )
+}
+
+/// The unread file that `wanted` names: the file name without `.md` (the entry's key) equal to it
+/// in lowercase when `whole` is set, holding it otherwise. The first in path order.
+fn unread_named<'a>(unread: &'a [Unread], wanted: &str, whole: bool) -> Option<&'a Unread> {
+    let fragment = wanted.trim().to_lowercase();
+    if fragment.is_empty() {
+        return None;
+    }
+    unread.iter().find(|u| {
+        let name = u.rel_path.rsplit('/').next().unwrap_or(&u.rel_path);
+        let stem = name.strip_suffix(".md").unwrap_or(name).to_lowercase();
+        if whole {
+            stem == fragment
+        } else {
+            stem.contains(&fragment)
+        }
+    })
+}
+
+/// The refusal for `wanted` naming the entry file `file`, which the box could not read.
+fn unread_refusal(wanted: &str, file: &Unread) -> String {
+    format!(
+        "{wanted:?} fits the entry file {}, which was not read; the other entries of the box show",
+        unread_line(file)
+    )
 }
 
 /// The entry that `wanted` names. The first of four rules with a match decides: the key equal to
@@ -204,14 +260,15 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
 /// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
 /// counts what is not shown and names the flag that shows it. `--status S` keeps one status (a
 /// terminal one is shown when asked for by name; archived entries still need `--all`). An entry
-/// file that does not parse is counted in the footer, which names `check`.
+/// file that does not parse is counted in the footer, which names `check`; an entry file that
+/// cannot be read is counted and named there with its reason (and in `unread` of `--json`).
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let opts = match list_args(&args) {
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
-    let loaded = load_collection(root, key)?;
+    let loaded = load_collection_lenient(root, key)?;
     let node = loaded.node();
     if let Some(word) = &opts.status {
         if !node.schema.statuses.contains_key(word) {
@@ -277,7 +334,8 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             "key": key,
             "entries": entries,
             "hidden": {"terminal": hidden_terminal, "archived": hidden_archived},
-            "unparsed": node.unparsed,
+            "unparsed": unparsed_only(&loaded),
+            "unread": unread_json(&loaded.unread),
         });
         format!("{value}\n")
     } else {
@@ -310,11 +368,23 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             )
         };
         text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
-        if !node.unparsed.is_empty() {
+        let unparsed = unparsed_only(&loaded);
+        if !unparsed.is_empty() {
             text.push_str(&format!(
                 "{} files do not parse: codescout box {key} check\n",
-                node.unparsed.len()
+                unparsed.len()
             ));
+        }
+        if !loaded.unread.is_empty() {
+            let files = if loaded.unread.len() == 1 {
+                "file"
+            } else {
+                "files"
+            };
+            text.push_str(&format!("{} {files} not read:\n", loaded.unread.len()));
+            for file in &loaded.unread {
+                text.push_str(&format!("  {}\n", unread_line(file)));
+            }
         }
         text
     };
@@ -327,11 +397,22 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
-    let loaded = load_collection(root, key)?;
+    let loaded = load_collection_lenient(root, key)?;
     let all = rows(&loaded);
+    // An entry file that was not read has no row. A name that is its whole key is refused as such
+    // before any fragment of another entry's key is tried.
+    if let Some(file) = unread_named(&loaded.unread, &opts.entry, true) {
+        return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
+    }
     let row = match resolve(&all, &opts.entry, key) {
         Ok(row) => row,
-        Err(why) => return Ok(not_done(json, &why)),
+        Err(why) => {
+            // A fragment that fits no entry but fits an unread file is that file's.
+            if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
+                return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
+            }
+            return Ok(not_done(json, &why));
+        }
     };
     let node = row.node;
     let file = std::fs::read_to_string(root.join(&node.rel_path))
@@ -546,7 +627,8 @@ fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, S
 
 /// `find` over the loaded box `key`: the entries searched, as [`find`] says, in the order of
 /// [`rows`]. An entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
-/// no body hit, and is counted in the scope line.
+/// no body hit, and is counted in the scope line: so is an entry file that the load could not read
+/// (`loaded.unread`), which is also named, with its reason, on a line of its own.
 fn find_in(
     root: &Path,
     key: &str,
@@ -554,7 +636,6 @@ fn find_in(
     opts: &FindArgs,
     json: bool,
 ) -> Outcome {
-    let node = loaded.node();
     let all = rows(loaded);
     // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
     let needle = opts.text.to_lowercase();
@@ -564,7 +645,9 @@ fn find_in(
     let not_terminal = left_out.iter().filter(|row| !row.node.archived).count();
     let not_archived = left_out.len() - not_terminal;
 
-    let mut not_read = 0usize;
+    // The files that the lenient load did not read are not searched; they count as not read with
+    // the files that cannot be read now.
+    let mut not_read = loaded.unread.len();
     // The row, and the line of the body that holds the text (`None`: the title does).
     let mut hits: Vec<(&Row<'_>, Option<(usize, String)>)> = Vec::new();
     for row in &searched {
@@ -608,7 +691,8 @@ fn find_in(
             "searched": searched.len(),
             "not_searched": {"terminal": not_terminal, "archived": not_archived},
             "not_read": not_read,
-            "unparsed": node.unparsed,
+            "unparsed": unparsed_only(loaded),
+            "unread": unread_json(&loaded.unread),
         });
         format!("{value}\n")
     } else {
@@ -624,13 +708,16 @@ fn find_in(
                 text.push_str(&format!("  L{n}: {}\n", clipped_to(line, MATCH_CLIP)));
             }
         }
+        for file in &loaded.unread {
+            text.push_str(&format!("not read: {}\n", unread_line(file)));
+        }
         // The scope: what was searched, what was left out and the flag that adds it.
         let mut scope = vec!["title and body".to_string()];
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
         }
-        match node.unparsed.len() {
+        match unparsed_only(loaded).len() {
             0 => {}
             1 => scope.push(format!("1 file does not parse: codescout box {key} check")),
             n => scope.push(format!("{n} files do not parse: codescout box {key} check")),
@@ -667,7 +754,7 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
-    let loaded = load_collection(root, key)?;
+    let loaded = load_collection_lenient(root, key)?;
     Ok(find_in(root, key, &loaded, &opts, json))
 }
 
@@ -970,6 +1057,7 @@ mod tests {
             serde_json::json!({"terminal": 1, "archived": 1})
         );
         assert_eq!(v["unparsed"], serde_json::json!([]));
+        assert_eq!(v["unread"], serde_json::json!([]));
 
         let out = call(&r, Some("k"), Some("list"), &["--all"], false, true);
         let v = parse(&out);
@@ -1520,9 +1608,13 @@ mod tests {
                 "{unit}: one over the clip loses one more character for the ellipsis"
             );
         }
-        // A cut that falls between the characters of a combining pair splits no byte sequence.
-        let cut = clipped_to("ae\u{301}ae\u{301}ae\u{301}", 4);
-        assert_eq!(cut, "ae\u{301}…");
+        // The cut counts characters (`char`s), not graphemes. With `max = 4` it keeps three
+        // characters, `a`, `e` and the combining mark, so it falls after the mark and splits no
+        // grapheme; with `max = 3` it keeps two, `a` and `e`, and drops the mark that belongs to
+        // the `e`.
+        let text = "ae\u{301}ae\u{301}ae\u{301}";
+        assert_eq!(clipped_to(text, 4), "ae\u{301}…");
+        assert_eq!(clipped_to(text, 3), "ae…");
     }
 
     #[test]
@@ -1691,9 +1783,9 @@ mod tests {
 
     #[test]
     fn find_reads_an_entry_whose_body_is_not_utf8_as_no_match_and_counts_it() {
-        // The loader refuses a box that holds a file that is not UTF-8, so a file that cannot be
-        // read by `find` is one that changed after the box was loaded. The file is changed here
-        // between the two.
+        // The lenient loader refuses no box for an entry file that is not UTF-8, so a file that
+        // `find_in` cannot read is one that changed after the box was loaded. The file is changed
+        // here between the two.
         let r = Repo::new();
         r.ledger("k");
         entry_with_body(&r, "2026-11-05-bad", "Bad", false, "needle\n");
@@ -1721,21 +1813,197 @@ mod tests {
         assert!(!last.contains("1 files not read"), "{last}");
     }
 
-    #[test]
-    fn find_on_a_box_that_holds_a_file_that_is_not_utf8_is_not_shown() {
-        // The loader reads every entry file as UTF-8 and refuses the box when one is not, so the
-        // `file not read` count above is for a file that changed after the load.
-        let r = Repo::new();
-        r.ledger("k");
+    /// The path of the file that `write_bad_entry` writes.
+    const BAD_ENTRY: &str = "docs/trackers/ledgers/k/2026-11-05-bad.md";
+
+    /// An entry file of the box `k` that is not UTF-8: a whole frontmatter, then bytes that are
+    /// no text.
+    fn write_bad_entry(r: &Repo) {
         std::fs::write(
-            r.path().join("docs/trackers/ledgers/k/2026-11-05-bad.md"),
-            b"---\ntitle: x\n---\n\xff\xfe\n",
+            r.path().join(BAD_ENTRY),
+            b"---\nentry_kind: f\ntitle: Bad\nstatus: open\nstatus_since: 2026-11-05\n\
+              created: 2026-11-05\n---\nneedle \xff\xfe\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn find_on_a_box_that_holds_a_file_that_is_not_utf8_reads_the_rest_and_names_the_file() {
+        // The lenient loader reads the box without the file, so the file is counted in `not read`
+        // with the files that changed after the load, and named with its reason.
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-04-ok", "Ok", false, "a needle\n");
+        write_bad_entry(&r);
         let out = find_of(&r, &["needle"]);
-        assert_eq!(out.code, 2, "{out:?}");
-        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
-        assert!(out.stdout.contains("2026-11-05-bad.md"), "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("2026-11-04-ok"), "{out:?}");
+        assert!(!out.stdout.contains("  Bad\n"), "{out:?}");
+        let last = out.stdout.lines().last().unwrap();
+        assert!(last.contains("1 of 1 live entries"), "{last}");
+        assert!(last.contains("1 file not read"), "{last}");
+        assert!(!last.contains("1 files not read"), "{last}");
+        assert!(!last.contains("do not parse"), "said once: {last}");
+        let named = out
+            .stdout
+            .lines()
+            .find(|l| l.contains(BAD_ENTRY))
+            .unwrap_or_else(|| panic!("the file is named: {out:?}"));
+        assert!(
+            named.starts_with(&format!("not read: {BAD_ENTRY}: ")),
+            "{named}"
+        );
+        assert!(
+            named.len() > BAD_ENTRY.len() + 12,
+            "a reason follows: {named}"
+        );
+
+        let json = parse(&call(&r, Some("k"), Some("find"), &["needle"], false, true));
+        assert_eq!(json["not_read"], 1);
+        assert_eq!(json["unparsed"], serde_json::json!([]));
+        assert_eq!(json["unread"].as_array().unwrap().len(), 1, "{json}");
+        assert_eq!(json["unread"][0]["path"], BAD_ENTRY);
+        assert!(!json["unread"][0]["reason"].as_str().unwrap().is_empty());
+        assert_eq!(json["hits"].as_array().unwrap().len(), 1, "{json}");
+    }
+
+    #[test]
+    fn find_counts_an_unread_file_and_a_file_that_changed_after_the_load_together() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-03-changed", "Changed", false, "needle\n");
+        entry_with_body(&r, "2026-11-04-ok", "Ok", false, "needle\n");
+        write_bad_entry(&r);
+        let loaded =
+            crate::librarian::lifecycle::collection::load_collection_lenient(r.path(), "k")
+                .unwrap();
+        std::fs::write(
+            r.path()
+                .join("docs/trackers/ledgers/k/2026-11-03-changed.md"),
+            b"---\nentry_kind: f\ntitle: Changed\nstatus: open\nstatus_since: 2026-11-05\n\
+              created: 2026-11-03\n---\nneedle \xff\n",
+        )
+        .unwrap();
+        let opts = FindArgs {
+            text: "needle".to_string(),
+            all: false,
+        };
+        let out = find_in(r.path(), "k", &loaded, &opts, false);
+        let last = out.stdout.lines().last().unwrap();
+        assert!(last.contains("2 files not read"), "{last}");
+        assert!(out.stdout.contains(BAD_ENTRY), "{out:?}");
+    }
+
+    #[test]
+    fn list_of_a_box_that_holds_a_file_that_is_not_utf8_lists_the_rest_and_names_the_file() {
+        let r = box_of_four();
+        write_bad_entry(&r);
+        let out = list_of(&r, &[]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-11-05-new  open  New one\n"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("2 live of 4 entries;"), "{out:?}");
+        let tail: Vec<&str> = out.stdout.lines().rev().take(2).collect();
+        assert!(tail[1].starts_with("1 file not read"), "{out:?}");
+        assert!(
+            tail[0].starts_with(&format!("  {BAD_ENTRY}: ")) && tail[0].len() > BAD_ENTRY.len() + 8,
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("do not parse"), "said once: {out:?}");
+        assert_eq!(
+            out.stdout.matches(BAD_ENTRY).count(),
+            1,
+            "said once: {out:?}"
+        );
+
+        let v = parse(&call(&r, Some("k"), Some("list"), &[], false, true));
+        assert_eq!(v["unparsed"], serde_json::json!([]));
+        assert_eq!(v["unread"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["unread"][0]["path"], BAD_ENTRY);
+        assert!(!v["unread"][0]["reason"].as_str().unwrap().is_empty());
+        assert_eq!(v["entries"].as_array().unwrap().len(), 2, "{v}");
+    }
+
+    #[test]
+    fn list_says_files_not_read_in_the_plural_and_keeps_the_files_that_do_not_parse() {
+        let r = box_of_four();
+        write_bad_entry(&r);
+        std::fs::write(
+            r.path().join("docs/trackers/ledgers/k/2026-11-06-bad2.md"),
+            b"---\nentry_kind: f\ntitle: Bad2\nstatus: open\nstatus_since: 2026-11-05\n\
+              created: 2026-11-06\n---\n\xff\n",
+        )
+        .unwrap();
+        r.write(
+            "docs/trackers/ledgers/k/2026-11-07-nofields.md",
+            "---\nentry_kind: f\nstatus: open\n---\n",
+        );
+        let out = list_of(&r, &[]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("2 files not read"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("1 files do not parse: codescout box k check"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("2026-11-06-bad2.md"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-07-nofields"), "{out:?}");
+    }
+
+    #[test]
+    fn show_of_a_box_that_holds_a_file_that_is_not_utf8_shows_the_rest_and_refuses_the_file() {
+        let r = box_of_four();
+        write_bad_entry(&r);
+        let ok = call(&r, Some("k"), Some("show"), &["new"], false, false);
+        assert_eq!(ok.code, 0, "{ok:?}");
+        assert!(
+            ok.stdout.starts_with("2026-11-05-new  [open since"),
+            "{ok:?}"
+        );
+
+        for wanted in ["2026-11-05-bad", "bad"] {
+            let out = show_of(&r, &[wanted]);
+            assert_eq!(out.code, 2, "{wanted}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{wanted}: {out:?}");
+            assert!(out.stdout.contains(BAD_ENTRY), "{wanted}: {out:?}");
+            assert!(out.stdout.contains("was not read"), "{wanted}: {out:?}");
+            assert!(
+                !out.stdout.contains("no entry matches"),
+                "{wanted}: {out:?}"
+            );
+            assert_eq!(out.stdout.lines().count(), 1, "{wanted}: {out:?}");
+        }
+        let json = parse(&call(&r, Some("k"), Some("show"), &["bad"], false, true));
+        assert_eq!(json["done"], false);
+        assert!(json["not_done"].as_str().unwrap().contains(BAD_ENTRY));
+
+        // A text that no entry and no unread file fits is still `no entry matches`.
+        let none = show_of(&r, &["zzz"]);
+        assert!(none.stdout.contains("no entry matches"), "{none:?}");
+    }
+
+    #[test]
+    fn list_without_status_counts_terminal_and_archived_entries_apart() {
+        // Two terminal entries and one archived: the two hidden numbers differ, so a swap shows.
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "2026-11-05-live", "Live", "open", "2026-11-05", false);
+        r.entry_with("k", "2026-11-04-d1", "D1", "fixed", "2026-11-04", false);
+        r.entry_with("k", "2026-11-03-d2", "D2", "fixed", "2026-11-03", false);
+        r.entry_with("k", "2026-10-01-gone", "Gone", "open", "2026-10-01", true);
+        let out = list_of(&r, &[]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-live  open  Live\n\
+             1 live of 4 entries; 2 terminal and 1 archived are not shown (--all)\n"
+        );
+        let v = parse(&call(&r, Some("k"), Some("list"), &[], false, true));
+        assert_eq!(
+            v["hidden"],
+            serde_json::json!({"terminal": 2, "archived": 1})
+        );
     }
 
     #[test]
@@ -1777,6 +2045,7 @@ mod tests {
                 "not_searched": {"terminal": 1, "archived": 1},
                 "not_read": 0,
                 "unparsed": [],
+                "unread": [],
             })
         );
     }
