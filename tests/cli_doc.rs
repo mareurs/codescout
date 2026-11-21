@@ -142,6 +142,17 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // entirely and could never catch the bug again.
     // docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md
     cmd.env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
+    // The `get`, `find`, `create` and `update` verbs run through the door's recorded path
+    // (`cli::call::run_recorded`): they write a `call:doc` usage row into the resolved
+    // project's `usage.db` (only when one exists there) and, with a session id, serve the guide
+    // from a ledger under `XDG_STATE_HOME`. So the child runs in a private state directory,
+    // outside the developer's session, and, unless a test names its own `current_dir`, in the
+    // scratch directory instead of the package root (which resolves to the real checkout's
+    // database). `tests/cli_write_lock.rs` and `tests/cli_call.rs` do the same.
+    cmd.env_remove("CLAUDE_CODE_SESSION_ID");
+    cmd.env_remove("CODESCOUT_SESSION_ID");
+    cmd.env("XDG_STATE_HOME", tmp.path().join("state"));
+    cmd.current_dir(tmp.path());
     cmd
 }
 

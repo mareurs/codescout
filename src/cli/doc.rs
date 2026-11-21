@@ -203,11 +203,16 @@ async fn through_the_door(
     action: &str,
     tool_args: Value,
 ) -> Result<Value> {
+    crate::cli::call::run_recorded(ctx, "doc", door_input(action, tool_args), "doc-verb").await
+}
+
+/// The argument object of one `doc` call: `tool_args` with `action` inserted.
+fn door_input(action: &str, tool_args: Value) -> Value {
     let mut input = tool_args;
     if let Some(object) = input.as_object_mut() {
         object.insert("action".into(), Value::String(action.to_string()));
     }
-    crate::cli::call::run_recorded(ctx, "doc", input, "doc-verb").await
+    input
 }
 
 /// Print the answer of a short-form verb: JSON when `--json` is given or stdout is not a terminal
@@ -934,11 +939,33 @@ mod tests {
         assert!(!text.ends_with("\n\n"), "{text:?}");
     }
 
+    /// [`through_the_door`] in a private state: no session id (the process's
+    /// `CLAUDE_CODE_SESSION_ID` is not read) and a guide ledger under the scratch directory, so a
+    /// test neither tags a row with the live session nor marks guide sections served for it. The
+    /// scratch project has no `usage.db`, so no row is written at all.
+    async fn private_door(
+        dir: &tempfile::TempDir,
+        ctx: &crate::librarian::tools::ToolContext,
+        action: &str,
+        tool_args: Value,
+    ) -> Result<Value> {
+        crate::cli::call::run_recorded_in(
+            ctx,
+            "doc",
+            door_input(action, tool_args),
+            "doc-verb",
+            None,
+            Some(dir.path().join("guide_hints")),
+        )
+        .await
+    }
+
     #[tokio::test]
     async fn create_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let (_dir, ctx) = mk_project_ctx();
+        let (dir, ctx) = mk_project_ctx();
         assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
-        let _ = through_the_door(
+        let _ = private_door(
+            &dir,
             &ctx,
             "create",
             json!({"kind": "note", "title": "t", "rel_path": "docs/t.md", "body": ""}),
@@ -949,11 +976,12 @@ mod tests {
 
     #[tokio::test]
     async fn update_stamps_the_same_audit_verb_as_the_mcp_path() {
-        let (_dir, ctx) = mk_project_ctx();
+        let (dir, ctx) = mk_project_ctx();
         assert_eq!(audit_ctx_verb(&ctx), None, "control: nothing stamped yet");
         // A 16-hex id that names nothing: it is not a key, so the door does not refuse it before
         // the stamp (a refused key leaves no trace by design), and the update fails below it.
-        let _ = through_the_door(
+        let _ = private_door(
+            &dir,
             &ctx,
             "update",
             json!({"id": "0123456789abcdef", "patch": {"status": "done"}}),

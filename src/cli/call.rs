@@ -153,18 +153,38 @@ struct CallRecord<'a> {
     started_at: String,
     timer: std::time::Instant,
     cc_session_id: Option<String>,
+    /// Where the door's guide ledger lives. The process's own ([`guide_hints_dir`]) unless a test
+    /// names another.
+    hints_dir: Option<PathBuf>,
 }
 
 impl<'a> CallRecord<'a> {
     fn start(ctx: &'a ToolContext, tool: &'a str) -> Self {
+        Self::start_with(
+            ctx,
+            tool,
+            std::env::var("CLAUDE_CODE_SESSION_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            guide_hints_dir(),
+        )
+    }
+
+    /// [`CallRecord::start`] with the session id and the ledger directory given, not read from the
+    /// process's environment.
+    fn start_with(
+        ctx: &'a ToolContext,
+        tool: &'a str,
+        cc_session_id: Option<String>,
+        hints_dir: Option<PathBuf>,
+    ) -> Self {
         Self {
             ctx,
             tool,
             started_at: crate::usage::db::now_timestamp(),
             timer: std::time::Instant::now(),
-            cc_session_id: std::env::var("CLAUDE_CODE_SESSION_ID")
-                .ok()
-                .filter(|s| !s.is_empty()),
+            cc_session_id,
+            hints_dir,
         }
     }
 
@@ -383,11 +403,30 @@ fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::to
 /// This is the tail of the door, not all of it: the control-character guard, the `--text` fields
 /// and the `workspace` refusal run only in [`call_tool`], not here, and so does the
 /// [`CALLABLE_TOOLS`] check (a debug build asserts it).
+///
+/// The session id is the process's `CLAUDE_CODE_SESSION_ID` and the guide ledger is the process's
+/// own ([`guide_hints_dir`]); [`run_recorded_in`] takes both as arguments.
 pub(crate) async fn run_recorded(
     ctx: &ToolContext,
     tool: &str,
     input: Value,
     via: &'static str,
+) -> anyhow::Result<Value> {
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
+    run_recorded_in(ctx, tool, input, via, session, guide_hints_dir()).await
+}
+
+/// [`run_recorded`] with the session id and the guide ledger directory given, so a test neither
+/// reads the live session from the environment nor writes the real ledger.
+pub(crate) async fn run_recorded_in(
+    ctx: &ToolContext,
+    tool: &str,
+    input: Value,
+    via: &'static str,
+    session: Option<String>,
+    hints_dir: Option<PathBuf>,
 ) -> anyhow::Result<Value> {
     debug_assert!(
         CALLABLE_TOOLS.contains(&tool),
@@ -396,7 +435,7 @@ pub(crate) async fn run_recorded(
     let Some(inner) = registered_tool(tool) else {
         anyhow::bail!("`{tool}` is not a registered tool");
     };
-    let record = CallRecord::start(ctx, tool);
+    let record = CallRecord::start_with(ctx, tool, session, hints_dir);
     run_recorded_tail(ctx, &record, tool, &*inner, input, &[], false, Some(via)).await
 }
 
@@ -427,7 +466,7 @@ async fn run_recorded_tail(
             tool,
             &input,
             record.cc_session_id.as_deref(),
-            guide_hints_dir(),
+            record.hints_dir.clone(),
         );
         answer
     })
