@@ -10,6 +10,11 @@
 //! starts the interpreter when the environment is current. Every view starts with the one line of
 //! the core, and the first box call of a session with the core card in its place.
 //!
+//! The core is `check`, `find`, `help`, `list` and `show`: the binary answers them before it looks
+//! for a script, and the names are reserved in every box. A script with a core name is never run,
+//! except `check.py`, which runs after the core `check`; the open view lists the others as
+//! `shadowed scripts, never run:`. `help` is also a reserved key (`codescout box help`).
+//!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
 //! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds

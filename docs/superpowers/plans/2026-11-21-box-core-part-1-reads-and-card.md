@@ -230,3 +230,27 @@ For the root (`codescout box`): item 1, then the output of today unchanged. For 
 - [ ] Integrate into `experiments` by `docs/RELEASE.md` (read the tip, read the delta, re-gate when code moved, `--ff-only`). No push.
 - [ ] `./scripts/rb.sh`, so the installed binary has the core; the operator tests it live. Post a notice: the core read verbs exist, `verbs:` is `own verbs:` in the open view, `help` is a reserved key and the five names are reserved verb names.
 - [ ] Remove the worktree with `scripts/worktree-remove.sh`. Close frictions entry `2026-11-21-codescout-box-key-verb-help-prints-the-help-of-box-and-a` only after a live `codescout box frictions note --help` prints the docstring of `note.py`; cite the commit by SHA and `git patch-id --stable`.
+
+
+## Outcome
+
+Live run of Task 7, 2026-11-21: the binary built from the worktree (`cargo build --no-default-features`, leased slot, build and runs in one `with-slot.sh` command), run with `--project` on the main checkout. Each box ran under its own `CLAUDE_CODE_SESSION_ID`, so the open view is the first call of a session and carries the core card.
+
+| Box | open: exit, bytes | list | list --all: exit, rows | folder entries | find the | show first key | show bytes |
+|---|---|---|---|---|---|---|---|
+| albert-feedback | 0, 4564 | 0, 3 rows | 0, 25 | 25 | 0 | 0 | 388 |
+| context-migration | 0, 3079 | 0, 4 rows | 0, 4 | 4 | 0 | 0 | 368 |
+| frictions | 0, 14413 | 0, 43 rows | 0, 43 | 43 | 0 | 0 | 387 |
+| horizon | 0, 7063 | 0, 15 rows | 0, 16 | 16 (see below) | 0 | 0 | 382 |
+| residuals | 0, 4610 | 0, 5 rows | 0, 39 | 39 | 0 | 0 | 1004 |
+| work-streams | 0, 3288 | 0, 4 rows | 0, 4 | 4 | 0 | 0 | 690 |
+
+Rows are the lines of the output without the footer line. No footer named an unparsed entry. The folder count is `ls docs/trackers/<lifecycle>/<key>/` without `readme.md`, taken as the exact name `readme.md`.
+
+Finding, `horizon`: `ls <dir> | grep -v readme.md | wc -l` prints 15 while `list --all` prints 16 rows and its footer says `15 live of 16 entries`. The folder holds 17 files: `readme.md` and 16 entries. The substring filter `grep -v readme.md` also drops two entry files whose names contain `readme.md` (`2026-11-18-a-box-template-is-a-readme-schema-and-a-list-of-verb-names.md`, `2026-11-18-box-to-box-edges-are-relation-lines-in-the-readme.md`); both are in the `list --all` output. With the exact exclusion the counts agree (16 and 16). The other five boxes agree under both filters.
+
+`frictions` size: 12,922 bytes measured on 2026-11-21 before this part; now 14,413 bytes on a first call (card, 719 bytes more than the one-line core) and 13,694 bytes without a session id (the one `core:` line). In both, `own verbs:` starts at byte 1045 (card) or 326 (core line) and `hot view:` at byte 1547 or 828, so the first 1,900 bytes hold the core (card or line), the schema lines and the four own verbs. The total stays above the inline budget; the readme is not shortened in this part.
+
+Latency of `box frictions` (milliseconds, debug build, three runs each): no session id 89, 88, 87; a fresh session id (card printed, ledger file written) 151, 174, 166; a session id already seen 156, 153, 155. `~/.local/state/codescout/guide_hints/` held 2,471 files before the run (2,481 after nine fake sessions, removed afterwards). Nothing was changed for this.
+
+Prompt gates run and passed: `prompt_surfaces_reference_only_real_tools`, `reader_docs_contain_no_retired_call_forms`, `claude_md_stays_within_its_byte_budget` (3 of 3). `ONBOARDING_VERSION` is not bumped: `src/prompts/README.md` § Versioning bumps it for the `onboarding_prompt` slice and `build_system_prompt_draft()` only, and `.codescout/system-prompt.md` is neither.

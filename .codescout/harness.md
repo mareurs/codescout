@@ -15,9 +15,15 @@ Committed:
 
 Regenerable, and not committed: the databases (`*.db`), the logs and the locks, which `.gitignore` names, and `state/<key>/`, the state of the verbs, which holds its own `.gitignore`. The Python environment is outside the checkout, in `<state dir>/codescout/venvs/<project key>/`; `codescout py status` shows it.
 
+## The core verbs
+
+Every box has five verbs that the binary answers itself, with no script and no Python: `check`, `find`, `help`, `list` and `show`. `codescout box <key> list|show|find` read a box; `codescout box <key> check` reports its findings. The five names are reserved verb names in every box. `help` is also a reserved key: `codescout box help` prints the core card, and `codescout box <key> <verb> --help` prints the docstring of a script verb. The first `codescout box` call of a Claude Code session prints the card once; later calls print one `core:` line that names `codescout box help`. A trailing `--json` is honoured by the core verbs. Each core verb run and each open writes one `call:box` row in `usage.db` when the project has one.
+
+A script with a core name never answers to that name, with one exception: `check.py` runs after the core `check` as the box's own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A script named after any other core verb is never run; the open view lists it as `shadowed scripts, never run:`, and `codescout box <key> check` reports it.
+
 ## Add a verb
 
-1. Write `.codescout/scripts/<key>/<verb>.py`. The first line of its module docstring is the description that `codescout box <key>` prints.
+1. Write `.codescout/scripts/<key>/<verb>.py`. The verb's name must not be a core name (`check`, `find`, `help`, `list`, `show`); `check.py` is the one core-named script that runs, after the core `check`. The first line of its module docstring is the description that `codescout box <key>` prints.
 2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this. A verb that takes a JSON object reads it with `codescout.read_input()`, which gives `--text <field> <source>` and `--encoded` to every verb that calls it.
 3. Add its test under `tests/`, as `tests/test_box_<key>_<verb>.py`.
 4. Run it with `codescout box <key> <verb> [args...]`. The arguments reach the verb as they are.
