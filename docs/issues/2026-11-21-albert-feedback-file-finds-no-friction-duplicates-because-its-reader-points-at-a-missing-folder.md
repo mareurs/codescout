@@ -1,0 +1,78 @@
+---
+id: '84b8087754e20965'
+kind: bug
+status: open
+title: albert-feedback file finds no friction duplicates, because its reader points at a folder that does not exist yet
+owners:
+- marius
+tags:
+- cluster/selector-narrower-than-its-population
+- boxes
+opened: 2026-11-21
+owner: marius
+severity: medium
+unverified: The verb was not run end to end; the defect is shown through its selector only.
+---
+
+# BUG: albert-feedback file finds no friction duplicates, because its reader points at a folder that does not exist yet
+
+## Summary
+
+`codescout box albert-feedback file` searches the frictions for duplicates under `docs/trackers/ledgers/frictions/` (`FRICTIONS_DIR`, `.codescout/scripts/albert-feedback/file.py:27`). That folder does not exist. The 16 friction records and their evidence files are still in `docs/trackers/frictions/`, because the migration that would move them has not run. So the verb returns no friction candidates and reports no error.
+
+## Class fit
+
+The selector `rel_path contains docs/trackers/ledgers/frictions/` is narrower than the population it names, which is every friction record. It runs to completion and returns a well-formed empty candidate list. Nothing marks the excluded records, so a zero reads as "no duplicate" rather than "not looked at". It differs from the other members because the selector was correct for a planned future layout and became wrong only because the migration that creates that layout is blocked.
+
+## Symptom (Effect)
+
+An agent that files a friction through `codescout box albert-feedback file` gets candidate bugs but never candidate frictions. It may then file a duplicate of an existing `FR-N` entry, with status `open` instead of `known`.
+
+## Reproduction
+
+Read-only, through the same selector the verb uses (`codescout.doc.find_iter(filter={"rel_path": {"contains": FRICTIONS_DIR}})`), run on 2026-11-21:
+
+```
+codescout call doc '{"action":"find","filter":{"rel_path":{"contains":"docs/trackers/ledgers/frictions/"}},"limit":50}'   -> count 0
+codescout call doc '{"action":"find","filter":{"rel_path":{"contains":"docs/trackers/frictions/"}},"limit":50}'           -> count 18
+```
+
+`ls -d docs/trackers/ledgers/frictions` -> `No such file or directory`. The verb itself was not run, because it writes an entry.
+
+## Environment
+
+`experiments` at `29fe4d447`, installed codescout 0.15.0, Linux.
+
+## Root cause
+
+Commit `39346472c` switched the reader to the migration target in the same change as the rename `b8e4528f6` (an operator decision given to session `192a36bd`). The migration `apply` then refused twice with exit 2 (old catalog side files, per that session), so the target folder was never written. The mapping is at `.git/tracker-migration/frictions.toml` (uncommitted, inside `.git/`).
+
+## Evidence
+
+The two counts above; `FRICTIONS_DIR` at `.codescout/scripts/albert-feedback/file.py:27` and its use at line 150. The state of the migration is the answer of session `192a36bd` to an `ask_session` question on 2026-11-21; I did not read its refusal JSON.
+
+## Hypotheses tried
+
+N/A. The selector and the folder were read directly.
+
+## Fix
+
+Two ways. (1) Run the frictions migration, which creates the folder the reader expects; session 764cde1f plans this as part of a frictions box. (2) Until then, make the reader search both folders, or make it fail when its folder does not exist, so a zero cannot mean "not looked at".
+
+## Tests added
+
+None yet. `tests/test_box_albert_feedback_file.py` exists (changed in `39346472c`); it was not read here, so whether it pins the folder against the real tree is unknown.
+
+## Workarounds
+
+Search `docs/trackers/frictions/` by hand before filing a friction through the verb.
+
+## Resume
+
+Found by session 764cde1f on 2026-11-21 while it planned a unified frictions box. Not fixed.
+
+## References
+
+- `.codescout/scripts/albert-feedback/file.py`
+- `b8e4528f6`, `39346472c`
+- `docs/superpowers/specs/2026-11-15-tracker-migration-design.md`
