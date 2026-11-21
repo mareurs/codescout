@@ -61,6 +61,14 @@ pub fn rows(loaded: &LoadedCollection) -> Vec<Row<'_>> {
 fn usage(verb: &str) -> &'static str {
     CORE.iter().find(|v| v.name == verb).map_or("", |v| v.usage)
 }
+/// `args` without any `--json`, and whether the caller asked for JSON: `json`, or a `--json` found
+/// among `args`. The parser takes every token after the first value of a verb as a value, so
+/// `find x --json`, `list --all --json` and `show <entry> --full --json` bring the flag here.
+fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
+    let rest: Vec<String> = args.iter().filter(|a| *a != "--json").cloned().collect();
+    let json = json || rest.len() != args.len();
+    (rest, json)
+}
 
 /// `text` on one line (every control character, newline and tab included, becomes a space) and cut
 /// to [`TITLE_CLIP`] characters with `…`.
@@ -190,7 +198,8 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
 /// terminal one is shown when asked for by name; archived entries still need `--all`). An entry
 /// file that does not parse is counted in the footer, which names `check`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    let opts = match list_args(args) {
+    let (args, json) = without_json(args, json);
+    let opts = match list_args(&args) {
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
@@ -305,7 +314,8 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 }
 /// `show`: the entry of the box `key` that `args` names.
 pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    let opts = match show_args(args) {
+    let (args, json) = without_json(args, json);
+    let opts = match show_args(&args) {
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
@@ -640,7 +650,8 @@ fn find_in(
 /// entry file). The last line is always the scope: how many of how many entries were searched, what
 /// was left out and the flag that adds it. No hit is exit 0.
 pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
-    let opts = match find_args(args) {
+    let (args, json) = without_json(args, json);
+    let opts = match find_args(&args) {
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
@@ -1640,6 +1651,78 @@ mod tests {
                 "unparsed": [],
             })
         );
+    }
+
+    /// `--json` after the first argument of a verb reaches the verb as an argument (the parser takes
+    /// every token after the first value as a value), so each read verb honours it there.
+    #[test]
+    fn a_json_flag_after_the_arguments_of_a_read_verb_is_honoured() {
+        let r = box_of_four();
+        let find = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["one", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(find.code, 0, "{find:?}");
+        let v = parse(&find);
+        assert_eq!(v["shown"], true, "{find:?}");
+        assert_eq!(v["text"], "one", "{find:?}");
+        assert_eq!(v["hits"].as_array().unwrap().len(), 2, "{find:?}");
+
+        let list = call(
+            &r,
+            Some("k"),
+            Some("list"),
+            &["--all", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(list.code, 0, "{list:?}");
+        let v = parse(&list);
+        assert_eq!(v["shown"], true, "{list:?}");
+        assert_eq!(v["entries"].as_array().unwrap().len(), 4, "{list:?}");
+
+        let show = call(
+            &r,
+            Some("k"),
+            Some("show"),
+            &["new", "--full", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(show.code, 0, "{show:?}");
+        let v = parse(&show);
+        assert_eq!(v["shown"], true, "{show:?}");
+        assert_eq!(v["key"], "2026-11-05-new", "{show:?}");
+
+        // A refusal keeps the shape that was asked for.
+        let refused = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["--all", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(refused.code, 2, "{refused:?}");
+        assert_eq!(parse(&refused)["done"], false, "{refused:?}");
+    }
+
+    #[test]
+    fn without_json_takes_every_json_flag_out_and_keeps_the_rest_in_order() {
+        let args: Vec<String> = ["a", "--json", "b", "--json"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            without_json(&args, false),
+            (vec!["a".into(), "b".into()], true)
+        );
+        assert_eq!(without_json(&args[..1], false), (vec!["a".into()], false));
+        assert_eq!(without_json(&args[..1], true), (vec!["a".into()], true));
     }
 
     #[test]
