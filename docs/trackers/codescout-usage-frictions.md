@@ -916,13 +916,19 @@ anchoring commit
 
 **Observed (`$git_dir/session-stage-log`):** two paths got a row under this session, `docs/PROBES.md` (`named`) and `scripts/gate-ram-evict.sh` (`named`). Four got `-` with the route `not-staging`: `scripts/gate_pool_log.py`, `scripts/slot-pool.sh`, `tests/gate-slot.sh`, `tests/test_gate_pool_log.py`. The pathspec commit was then refused: `it captures content another session wrote ... theirs: <those four>`. Staging them again with identical content changed nothing. After I changed each file's content (a real comment edit) and ran `git add` again, the new blobs got rows `named` under this session, and the commit passed.
 
-**Not found:** why one command gave two attributed and four unattributed paths. The guard says `an unreadable or unrecognised parent`. Not tested: whether the parent chain of `run_command` after an MCP reconnect matters.
+**Mechanism, reproduced 2026-11-21** in a throwaway repo with the real hook (`scripts/post-index-change-stage-log.sh`) and 60 new files added one by one by one session: with no other process, 60 of 60 rows are `named`. With three other processes calling the hook in a tight loop (a stand-in for peers' index writes, parent not a staging verb), 58 of 60 rows are `-` with route `not-staging`. The hook records a pair that is in the index and not in the log under the route of whoever runs first. When an observer's run lands between the stager's index write and the stager's own run, the stager's later run finds the row and carries it over (`[ -n "$owner" ]` keeps it; only a `retained` row yields to a named claim). That is why re-adding identical content changed nothing and a new blob did.
+
+**A lock is not the remedy:** the same run with a private copy of the hook that holds an exclusive `flock` for its whole run gave 60 of 60 `-`/`not-staging`. The cause is the order of two runs, not a lost update on the `mv`.
+
+**Rejected:** a pathspec commit of content edited after `git add` leaving such a row. Measured: the commit passed and no row was written (consistent with the early return for a foreign `GIT_INDEX_FILE` at the top of the hook; not traced).
+
+**Not shown:** which process wrote the four unattributed rows in my own incident, and how often an overlap happens without the artificial observer load. The mechanism fits the incident; it is not proven to be its cause. 334 `-`/`not-staging` rows (all `retained`) are in this checkout's log now.
 
 **Cost:** about six calls and one operator decision (re-stage with changed content, or `--no-verify`). The commit sequence doc lists the repair for a split hunk, not for a whole file.
 
 **Severity:** med.
 
-**Status:** open.
+**Status:** mechanism found, remedy not chosen. A fix that lets a stager's claim replace an observer's row must tell "the observer ran first" from "an unseen actor staged this pair earlier"; the row has no time to tell them apart.
 
 ### U-62 — The codescout MCP server ended after a background job finished: every tool, `run_command` included, was gone until `/mcp`, and the job's exit code was lost
 
