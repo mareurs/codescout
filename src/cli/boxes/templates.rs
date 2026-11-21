@@ -1,0 +1,360 @@
+//! Box templates: the file format and where templates come from.
+//!
+//! A template is one Markdown file. Its frontmatter holds the header keys `lifetime`,
+//! `singleton` and `summary`, then the schema keys of a collection readme; its body is the
+//! readme body, which may hold `{title}`. The binary ships `worklog`; a repository adds its own
+//! as `.codescout/templates/<name>.md`, and a repository file replaces a built-in one of the
+//! same name. The name of a template is the file stem and is a key.
+//!
+//! A template is checked when it is read: [`parse`] renders it as a readme and reads the schema
+//! back, so a template that parses is one `box new` can write.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::librarian::frontmatter::{self, Frontmatter};
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::collection::collection_readme;
+use crate::librarian::lifecycle::layout::Lifecycle;
+use crate::librarian::lifecycle::schema::{KEY_TEMPLATE, SCHEMA_KEYS};
+
+/// Where a repository keeps its templates, relative to the repository root.
+pub const TEMPLATES_DIR: &str = ".codescout/templates";
+
+/// The longest `summary`, in characters.
+const SUMMARY_MAX: usize = 100;
+
+/// How long a box lives, and so where it sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifetime {
+    Scratch,
+    Stream,
+    Ledger,
+}
+
+impl Lifetime {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lifetime::Scratch => "scratch",
+            Lifetime::Stream => "stream",
+            Lifetime::Ledger => "ledger",
+        }
+    }
+
+    /// The lifecycle folder of a box in git; `None` for `Scratch` (it is not in git).
+    pub fn lifecycle(self) -> Option<Lifecycle> {
+        match self {
+            Lifetime::Scratch => None,
+            Lifetime::Stream => Some(Lifecycle::Stream),
+            Lifetime::Ledger => Some(Lifecycle::Ledger),
+        }
+    }
+
+    fn from_name(s: &str) -> Option<Lifetime> {
+        [Lifetime::Scratch, Lifetime::Stream, Lifetime::Ledger]
+            .into_iter()
+            .find(|l| l.name() == s)
+    }
+}
+
+/// Where a template came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Builtin,
+    Repo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Template {
+    pub name: String,
+    pub lifetime: Lifetime,
+    pub singleton: bool,
+    pub summary: String,
+    /// The schema keys, as `doc(create)` takes them.
+    pub extra: BTreeMap<String, Value>,
+    /// The readme body; may hold `{title}`.
+    pub body: String,
+    pub origin: Origin,
+}
+
+/// What [`load`] found: the templates that parse, and the files that do not.
+pub struct Loaded {
+    pub templates: Vec<Template>,
+    /// `(file name, reason)` of each repository file [`parse`] refused.
+    pub broken: Vec<(String, String)>,
+}
+
+/// Read one template from `text`; `name` is the file stem. The error is the reason, in one line.
+pub fn parse(name: &str, text: &str, origin: Origin) -> Result<Template, String> {
+    Key::parse(name).map_err(|e| format!("the template name {name:?} is not a key: {e}"))?;
+    let (fm, body) =
+        frontmatter::parse(text).map_err(|e| format!("the header does not parse: {e}"))?;
+    let mut fm = fm.ok_or("a template starts with a frontmatter block; this file has none")?;
+    refuse_typed_keys(&fm)?;
+    let mut extra = std::mem::take(&mut fm.extra);
+    if extra.contains_key(KEY_TEMPLATE) {
+        return Err(
+            "`template` is not allowed in a template: `box new` sets it on the box it makes".into(),
+        );
+    }
+    let lifetime = take_lifetime(&mut extra)?;
+    let summary = take_summary(&mut extra)?;
+    let singleton = take_singleton(&mut extra)?;
+    if let Some(k) = extra.keys().find(|k| !SCHEMA_KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "unknown key {k:?}; a template takes lifetime, singleton, summary and {}",
+            SCHEMA_KEYS.join(", ")
+        ));
+    }
+    let body = body.trim_start_matches(['\r', '\n']).to_string();
+    let lifecycle = lifetime.lifecycle().unwrap_or(Lifecycle::Temp);
+    collection_readme(lifecycle, "x", &extra, &body).map_err(|errs| {
+        errs.iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    })?;
+    Ok(Template {
+        name: name.to_string(),
+        lifetime,
+        singleton,
+        summary,
+        extra,
+        body,
+        origin,
+    })
+}
+
+/// The keys the document store types: a template may set none of them. `title` is the caller's;
+/// the others belong to a document, not to a readme schema.
+fn refuse_typed_keys(fm: &Frontmatter) -> Result<(), String> {
+    let set = [
+        ("id", fm.id.is_some()),
+        ("kind", fm.kind.is_some()),
+        ("status", fm.status.is_some()),
+        ("title", fm.title.is_some()),
+        ("owners", !fm.owners.is_empty()),
+        ("tags", !fm.tags.is_empty()),
+        ("topic", fm.topic.is_some()),
+        ("time_scope", fm.time_scope.is_some()),
+    ];
+    match set.iter().find(|(_, is_set)| *is_set) {
+        Some((key, _)) => Err(format!(
+            "`{key}` is not allowed in a template: the caller gives the title, and `box new` writes `kind` and the rest"
+        )),
+        None => Ok(()),
+    }
+}
+
+fn take_lifetime(extra: &mut BTreeMap<String, Value>) -> Result<Lifetime, String> {
+    let v = extra
+        .remove("lifetime")
+        .ok_or("`lifetime` is required: scratch, stream or ledger")?;
+    v.as_str()
+        .and_then(Lifetime::from_name)
+        .ok_or_else(|| format!("`lifetime` {v} must be scratch, stream or ledger"))
+}
+
+fn take_summary(extra: &mut BTreeMap<String, Value>) -> Result<String, String> {
+    let v = extra
+        .remove("summary")
+        .ok_or("`summary` is required: one line saying what the template is for")?;
+    let s = v.as_str().map(str::trim).unwrap_or_default();
+    if s.is_empty() || s.contains('\n') || s.chars().count() > SUMMARY_MAX {
+        return Err(format!(
+            "`summary` must be one non-empty line of at most {SUMMARY_MAX} characters"
+        ));
+    }
+    Ok(s.to_string())
+}
+
+fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
+    match extra.remove("singleton") {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(b),
+        Some(other) => Err(format!("`singleton` {other} must be true or false")),
+    }
+}
+
+/// The templates the binary ships.
+pub fn builtin() -> Vec<Template> {
+    let worklog = parse(
+        "worklog",
+        include_str!("templates/worklog.md"),
+        Origin::Builtin,
+    )
+    .expect("the built-in worklog template parses");
+    vec![worklog]
+}
+
+/// The built-in templates and the `*.md` files directly in `<root>/.codescout/templates`, sorted
+/// by name. A repository file replaces a built-in one of the same name. A file [`parse`] refuses
+/// goes to `broken` and stops nothing; a folder that does not exist leaves the built-in set.
+pub fn load(root: &Path) -> Loaded {
+    let dir = root.join(TEMPLATES_DIR);
+    let mut by_name: BTreeMap<String, Template> =
+        builtin().into_iter().map(|t| (t.name.clone(), t)).collect();
+    let mut broken = Vec::new();
+    for (file, stem) in repo_files(&dir) {
+        let read =
+            std::fs::read_to_string(dir.join(&file)).map_err(|e| format!("cannot read it: {e}"));
+        match read.and_then(|text| parse(&stem, &text, Origin::Repo)) {
+            Ok(t) => {
+                by_name.insert(t.name.clone(), t);
+            }
+            Err(reason) => broken.push((file, reason)),
+        }
+    }
+    Loaded {
+        templates: by_name.into_values().collect(),
+        broken,
+    }
+}
+
+/// `(file name, stem)` of each `*.md` file directly in `dir`, sorted; empty when `dir` is absent.
+fn repo_files(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, String)> = entries
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|file| {
+            let stem = file.strip_suffix(".md")?.to_string();
+            Some((file, stem))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_builtin_set_is_worklog_and_it_parses() {
+        let all = builtin();
+        assert_eq!(
+            all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["worklog"]
+        );
+        let w = &all[0];
+        assert_eq!(
+            (w.lifetime, w.singleton, w.origin),
+            (Lifetime::Stream, false, Origin::Builtin)
+        );
+        assert!(w.extra.contains_key("statuses") && w.extra.contains_key("exit_when"));
+        assert!(!w.extra.contains_key("lifetime") && !w.extra.contains_key("summary"));
+        assert!(w.body.starts_with("# {title}"));
+    }
+
+    #[test]
+    fn the_worklog_statuses_are_one_open_and_three_terminal() {
+        let w = &builtin()[0];
+        assert_eq!(
+            w.extra["statuses"],
+            serde_json::json!({"open": "open", "done": "terminal", "promoted": "terminal", "dropped": "terminal"})
+        );
+    }
+
+    #[test]
+    fn the_worklog_entry_template_is_read_by_the_lifecycle_reader() {
+        let w = &builtin()[0];
+        let t = crate::librarian::lifecycle::write::entry_template(&w.body).unwrap();
+        assert!(
+            t.starts_with("**What happened:**") && t.contains("**Worth keeping:**"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn parse_refuses_each_broken_header_with_its_reason() {
+        let ok = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        assert!(parse("notes", ok, Origin::Repo).is_ok());
+        for (text, needle) in [
+            (ok.replace("lifetime: ledger\n", ""), "lifetime"),
+            (
+                ok.replace("lifetime: ledger", "lifetime: forever"),
+                "scratch, stream or ledger",
+            ),
+            (ok.replace("summary: s\n", ""), "summary"),
+            (ok.replace("summary: s", "title: T\nsummary: s"), "title"),
+            (
+                ok.replace("summary: s", "template: x\nsummary: s"),
+                "template",
+            ),
+            (
+                ok.replace("summary: s", "colour: red\nsummary: s"),
+                "colour",
+            ),
+            (
+                ok.replace("initial_status: open", "initial_status: nope"),
+                "initial_status",
+            ),
+            ("no frontmatter here\n".to_string(), "frontmatter"),
+        ] {
+            let err = parse("notes", &text, Origin::Repo).unwrap_err();
+            assert!(err.contains(needle), "{needle:?} not in {err:?}");
+        }
+        assert!(parse("Bad Name", ok, Origin::Repo)
+            .unwrap_err()
+            .contains("name"));
+    }
+
+    #[test]
+    fn a_stream_template_without_exit_when_is_refused() {
+        let text = "---\nlifetime: stream\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n";
+        assert!(parse("s", text, Origin::Repo)
+            .unwrap_err()
+            .contains("exit_when"));
+    }
+
+    #[test]
+    fn load_merges_the_repository_templates_and_keeps_going_past_a_broken_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join(TEMPLATES_DIR);
+        std::fs::create_dir_all(&t).unwrap();
+        let ledger = "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        std::fs::write(t.join("notes.md"), ledger).unwrap();
+        std::fs::write(
+            t.join("worklog.md"),
+            ledger.replace("repo notes", "the repo's worklog"),
+        )
+        .unwrap();
+        std::fs::write(t.join("broken.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+        std::fs::write(t.join("readme.txt"), "not a template").unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded
+                .templates
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            ["notes", "worklog"]
+        );
+        let w = loaded
+            .templates
+            .iter()
+            .find(|t| t.name == "worklog")
+            .unwrap();
+        assert_eq!(
+            (w.origin, w.summary.as_str()),
+            (Origin::Repo, "the repo's worklog")
+        );
+        assert_eq!(loaded.broken.len(), 1);
+        assert_eq!(loaded.broken[0].0, "broken.md");
+        assert!(loaded.broken[0].1.contains("lifetime"));
+    }
+
+    #[test]
+    fn load_without_a_templates_folder_is_the_builtin_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.templates, builtin());
+        assert!(loaded.broken.is_empty());
+    }
+}

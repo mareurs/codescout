@@ -27,6 +27,7 @@ mod names;
 pub mod open;
 pub mod read;
 pub mod run_verb;
+pub mod templates;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
