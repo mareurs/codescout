@@ -145,8 +145,8 @@ pub fn run_verb_with(
     plain_name(key).map_err(refuse)?;
     plain_name(verb).map_err(refuse)?;
     let loaded = load_collection(root, key).map_err(|e| refuse(format!("{e}")))?;
-    // `check.py` runs here too, so the script is looked up among every script of the box; a
-    // refusal names the own verbs.
+    // `check.py` runs here too, so the script is looked up among the scripts that can run: `script`
+    // leaves out `find`, `help`, `list` and `show`, and finds `check.py`. A refusal names the own verbs.
     let Some(found) = script(root, Some(key), verb) else {
         let list = verbs(root, Some(key));
         let have = if list.is_empty() {
