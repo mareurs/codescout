@@ -22,6 +22,9 @@ pub mod hot_view;
 pub mod key_gate;
 pub mod py;
 pub mod tee;
+// Wired into `call` by a later step; its items are unused until then.
+#[allow(dead_code)]
+mod text_fields;
 pub mod trackers;
 
 pub mod doctor;
