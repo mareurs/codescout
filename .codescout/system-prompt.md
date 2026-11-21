@@ -38,6 +38,7 @@
 - Run `./scripts/gate.sh`: Python lane, `./scripts/fmt-mine.sh`, clippy, `cargo nextest run --workspace --no-default-features` (lean), `cargo nextest run --workspace` (default), each followed by `cargo test --workspace --doc`, in a leased `target/`. Detail: memory `development-commands`
 - `doc` is not in `tools/list` in this project (`[librarian] doc_over_mcp = false`). Call it as `codescout call doc '<json>'`: inline JSON, `@file`, or `-` with a quoted heredoc for a markdown body. The fields are those of `doc(action=...)`, so every `doc(action=...)` in a guide or memory is that JSON. With the switch on it advertises 9 of 18 actions and accepts all 18 by name; change the advertised set in `advertised.rs`, not in the callable schema
 - Keep write-tool responses compact: acknowledgements or operation metadata, without echoing file contents
+- When a codescout tool, verb or hook costs you calls, file it with `codescout box frictions note --title "..." --tool <name>`: it attaches the failed calls of your session. `codescout box frictions recent` lists them first
 - `RecoverableError` for expected failures, `anyhow::bail!` for genuine bugs
 - Tool rename/addition touches FOUR prompt surfaces (two `source.md` slices, `builders.rs`, this file); bump `ONBOARDING_VERSION` for the `onboarding_prompt` slice or `builders.rs`, never for the server-instructions slice
 - Subagents MUST restore the home project after activating a different workspace project

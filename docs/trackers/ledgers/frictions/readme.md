@@ -93,6 +93,23 @@ lost work, or no recovery.
    (`codescout_sha` is a column of `tool_calls`).
 5. **Language:** English.
 
+
+## Statuses
+
+- `inbox`: one observation, filed with `note`. The verb attached your session's failed calls; nothing is measured yet. It shows in the hot view.
+- `open`: promoted with `promote`. It has an `FR-N` and meets the rules above.
+- `fixing`: someone works on the fix.
+- `fixed-verified`: fixed and re-measured (rule 4). Terminal.
+- `wontfix`: decided against; the entry says why. Terminal.
+- `not-a-friction`: the measurement shows a healthy case. Terminal.
+- `duplicate`: another entry covers it. Close it with `memory(action="close", box="frictions", subject="<its title>", status="duplicate", content="duplicate of <other key>")`, then commit the file by pathspec. Terminal.
+
+## Verbs
+
+- `note`: files one `inbox` entry and attaches the failed calls of your root session from the last 30 minutes. `codescout box frictions note --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--no-evidence]`, or one JSON object on stdin. It prints the key, the evidence line and up to three entries or bugs that look like the same finding. The box commits the new entry.
+- `recent`: shows the failed calls of your session, grouped by tool and family, with the runs of failures that had no success between them and the rows an entry already cites. `codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS'] [--all-sessions]`. It writes nothing.
+- `promote`: moves an `inbox` entry to `open` with the next `FR-N`. `codescout box frictions promote <key>`. It refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with five `- ` lines. It prints the commit to run and does not commit.
+
 ## First mining pass — 2026-11-11
 
 **Method.** Three Sonnet investigators (transcripts, `usage.db` adoption, a code and LSP-capability audit) and ten Haiku miners, one per slice of `usage.db`: `replace`, other `edit_code`, `edit_file`, `read_file`, `run_command`, search tools, `doc`/`memory`/`create_file`, LSP tools with `lsp_events`, hint follow-through, refactor sequences. Instruments: `scripts/friction-probe.py` and direct SQL, read-only. Corpus: 117,391 calls from 2026-10-12 to 2026-11-10 UTC, 462 sessions. Transcripts: 1,487 files from 4 profiles, 2026-09-19 to 2026-11-10.
