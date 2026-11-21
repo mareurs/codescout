@@ -25,10 +25,12 @@
 //! escape decoded to (a `\t` from `C:\temp` written by hand); `--encoded` declares that an encoder
 //! (`jq`, `json.dumps`) wrote the input and skips that check. The grammar and the guard are in
 //! `text_fields`. A refusal of the input stage (invalid JSON, the guard, a source that cannot be
-//! read, a pointer that misses, a field given twice) is a
-//! failed call like any other: it prints `{"ok":false,"error":…}` with the `--text` form under
-//! `hint`, and leaves a `call:doc` row. The row's input is the effective input plus a reserved
-//! `_door` key (`{"text":[pointers],"encoded":bool}`, absent when neither flag was used); an
+//! read, a pointer that misses, a field given twice, two names of one field) is a failed call like
+//! any other: it prints `{"ok":false,"error":…}` and leaves a `call:doc` row. The guard always
+//! carries the `--text` form under `hint`, and so does a parse error at a backslash; the other
+//! refusals carry no `hint`. The row's input is the effective input plus a reserved
+//! `_door` key (`{"text":[pointers],"encoded":bool}`, absent when neither flag was used; on a
+//! refusal `text` lists every requested field); an
 //! input that is not JSON is recorded as `{"_door":{"unparsed":"<first 2000 characters>"}}`.
 
 use std::path::PathBuf;
@@ -63,7 +65,7 @@ pub struct CallArgs {
     /// The tool to call. Callable: `doc`.
     pub tool: String,
     /// The tool's argument object, as the MCP tool takes it: a JSON object, `@<file>` to read it
-    /// from a file, or `-` to read it from stdin.
+    /// from a file, or `-` to read it from stdin. A markdown field goes after it, raw, with `--text`.
     pub input: Option<String>,
     /// Print the tool's input schema (a JSON object) and exit 0. Needs no project.
     #[arg(long)]
@@ -73,7 +75,12 @@ pub struct CallArgs {
     pub project: Option<PathBuf>,
     /// Fill a string field raw from SOURCE (`-` = stdin, or a file), with no JSON escaping. FIELD
     /// is a key (`body`) or a JSON Pointer (`/patch/body_edits/0/content`). Repeatable.
-    /// Example: codescout call doc '{"action":"update","id":"…","patch":{}}' --text /patch/body - <<'EOF'
+    ///
+    /// A top-level field from stdin: codescout call doc '{"action":"create","kind":"…","title":"…","rel_path":"docs/…"}' --text body - <<'EOF'
+    ///
+    /// A `body_edits` item from a file: codescout call doc '{"action":"update","id":"…","patch":{"body_edits":[{"heading":"## A","action":"replace"}]}}' --text /patch/body_edits/0/content f.md
+    ///
+    /// A whole body overwritten: codescout call doc '{"action":"update","id":"…","patch":{}}' --text /patch/body - <<'EOF'
     #[arg(
         long = "text",
         num_args = 2,
@@ -279,7 +286,8 @@ fn alias_collision(
 /// the source holds is never refused, and before the aliases, so `--text query -` reaches
 /// `semantic` like an inline `query`.
 ///
-/// Every failure from the parse onward but the two "not an object" and `workspace` refusals is
+/// Every failure from the parse onward but the "not an object", "not a registered tool" and
+/// `workspace` refusals is
 /// recorded like a tool result (see [`CallRecord`]).
 pub(crate) async fn call_tool(
     ctx: &ToolContext,
@@ -313,18 +321,24 @@ pub(crate) async fn call_tool(
             ),
         );
     }
+    // What a refused row records under `_door.text`: every field the call asked for, as a pointer
+    // (the raw string when it is not a valid field), whether or not its source was reached.
+    let requested: Vec<String> = texts
+        .iter()
+        .map(|t| field_pointer(&t.field).unwrap_or_else(|_| t.field.clone()))
+        .collect();
     if !encoded {
         if let Some(hit) = find_control_escape(&input) {
             let (error, hint) = guard_refusal(&hit);
-            return record.refuse(&annotated(&input, &[], encoded), error, Some(hint));
+            return record.refuse(&annotated(&input, &requested, encoded), error, Some(hint));
         }
     }
     let mut filled: Vec<String> = Vec::new();
     if let Err(error) = fill_text_fields(&mut input, texts, stdin, &mut filled) {
-        return record.refuse(&annotated(&input, &filled, encoded), error, None);
+        return record.refuse(&annotated(&input, &requested, encoded), error, None);
     }
     if let Some(error) = alias_collision(librarian_param_aliases(tool), &input, &filled) {
-        return record.refuse(&annotated(&input, &filled, encoded), error, None);
+        return record.refuse(&annotated(&input, &requested, encoded), error, None);
     }
     // The MCP server resolves a `workspace` pin and fails loudly when it cannot; the door has one
     // project, so it refuses the key rather than answer from another project in silence.

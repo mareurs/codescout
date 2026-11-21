@@ -223,6 +223,39 @@ fn arguments_and_stdin_reach_the_verb() {
     );
 }
 
+// mutation: let the binary or the runner take `--text` for itself, or drop it before the verb.
+#[test]
+fn text_reaches_a_verb_that_reads_its_input_through_the_helper() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "take",
+        "import json\nimport codescout\n\
+         data, rest = codescout.read_input()\n\
+         print(json.dumps(data))\nprint(rest)\n",
+    );
+    let body = "a `tick`, $HOME, C:\\temp\\new, \"q\", 'a'\n\ttabbed\n";
+    let out = boxed_stdin(
+        &fx,
+        &["l", "take", r#"{"entry_kind":"f"}"#, "--text", "body", "-"],
+        body,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let mut lines = stdout.lines();
+    let data: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(data["entry_kind"], "f", "{stdout}");
+    assert_eq!(
+        data["body"], body,
+        "the body reached the verb raw: {stdout}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some("[]"),
+        "no argument is left over: {stdout}"
+    );
+}
+
 #[test]
 fn the_verb_sees_its_box() {
     let fx = fixture();

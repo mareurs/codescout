@@ -2023,6 +2023,10 @@ async fn run_command_refuses_a_door_call_with_an_unquoted_heredoc() {
         hint.contains("--text body - <<'EOF'"),
         "the refusal must show the quoted form: {hint}"
     );
+    assert!(
+        hint.contains("\"rel_path\":\"docs/…\""),
+        "the taught create form carries the `rel_path` the tool requires: {hint}"
+    );
 }
 
 /// Paired control: the same door call with a quoted delimiter is not refused by this gate.
@@ -2032,6 +2036,30 @@ async fn run_command_runs_a_door_call_with_a_quoted_heredoc_past_the_gate() {
     let (_dir, ctx) = project_ctx().await;
     let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<'EOF'\nrun `ls` and $HOME\nEOF";
     let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+}
+/// `acknowledge_risk=true` lifts this gate like the others: the unquoted heredoc is not refused.
+/// The binary path does not exist, so the command fails after the gate and runs nothing of the
+/// door.
+#[tokio::test]
+async fn acknowledge_risk_lifts_the_door_shell_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let refused = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("without the acknowledgement the gate refuses");
+    assert!(
+        refused.to_string().contains("is unquoted"),
+        "got: {refused}"
+    );
+    let outcome = RunCommand
+        .call(json!({"command": cmd, "acknowledge_risk": true}), &ctx)
+        .await;
     let text = match outcome {
         Ok(v) => v.to_string(),
         Err(e) => e.to_string(),

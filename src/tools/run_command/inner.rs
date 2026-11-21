@@ -720,7 +720,7 @@ pub(crate) async fn run_command_inner(
                 error,
                 "Put the body after the command with a quoted delimiter, and keep the JSON in \
                  single quotes:\n  \
-                 codescout call doc '{\"action\":\"create\",\"kind\":\"…\",\"title\":\"…\"}' --text body - <<'EOF'\n  \
+                 codescout call doc '{\"action\":\"create\",\"kind\":\"…\",\"title\":\"…\",\"rel_path\":\"docs/…\"}' --text body - <<'EOF'\n  \
                  <markdown>\n  EOF\n\
                  An update that overwrites a whole body:\n  \
                  codescout call doc '{\"action\":\"update\",\"id\":\"…\",\"patch\":{}}' --text /patch/body - <<'EOF'\n\

@@ -1947,6 +1947,7 @@ pub fn commit_message_backtick_hazard(command: &str) -> Option<String> {
     }
     None
 }
+
 /// What the shell would expand in a `codescout call` / `codescout box` command before
 /// codescout reads its text. See [`door_shell_hazard`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1959,6 +1960,31 @@ pub enum DoorShellHazard {
     DoubleQuotedJson { excerpt: String },
 }
 
+/// Whether byte `pos` of `s` sits inside a quoted span, by the quote rules the door scan uses:
+/// single quotes take every character literally, double quotes open and close outside single
+/// quotes, and a backslash outside single quotes escapes the next character.
+fn is_quoted_at(s: &str, pos: usize) -> bool {
+    let (mut in_single, mut in_double) = (false, false);
+    let mut i = 0;
+    while i < pos && i < s.len() {
+        let Some(c) = s[i..].chars().next() else {
+            break;
+        };
+        i += c.len_utf8();
+        match c {
+            '\\' if !in_single => {
+                if let Some(next) = s[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+    }
+    in_single || in_double
+}
+
 /// The shell expansion hazard in a `codescout call` / `codescout box` command, or `None`
 /// when there is none.
 ///
@@ -1969,7 +1995,8 @@ pub enum DoorShellHazard {
 /// [`commit_message_backtick_hazard`], so the scan is built the same way.
 ///
 /// **Checked** (only when the command, heredoc bodies stripped, runs `codescout call` or
-/// `codescout box`, with or without a path prefix):
+/// `codescout box` at an unquoted position, with or without a path prefix; the words inside
+/// an `echo "see codescout box docs"` are not an invocation):
 ///
 /// - An unquoted `<<` / `<<-` whose delimiter is bare: [`DoorShellHazard::UnquotedHeredoc`].
 ///   `<<'EOF'`, `<<"EOF"` and `<<\EOF` are safe and pass; `<<<` takes no body.
@@ -1987,10 +2014,14 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
 
     static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let invocation = DOOR_INVOCATION.get_or_init(|| {
-        Regex::new(r"(?:^|[\s;&|(])(?:\S*/)?codescout\s+(?:call|box)\b")
+        Regex::new(r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:call|box)\b")
             .expect("DOOR_INVOCATION regex compiles")
     });
-    if !invocation.is_match(s) {
+    if !invocation
+        .captures_iter(s)
+        .filter_map(|cap| cap.get(1))
+        .any(|word| !is_quoted_at(s, word.start()))
+    {
         return None;
     }
 
@@ -9755,6 +9786,12 @@ EOF"#;
             ),
             ("cat <<EOF > notes.md\nx\nEOF", None),
             ("codescout call doc <<\\EOF\n{}\nEOF", None),
+            ("codescout call doc '{}' <<< x", None),
+            ("codescout call doc - <<\"EOF\"\n{}\nEOF", None),
+            (
+                "echo \"see codescout box docs\"; cat <<EOF >f\nx\nEOF",
+                None,
+            ),
         ];
         for (cmd, want) in rows {
             let got = door_shell_hazard(cmd);
