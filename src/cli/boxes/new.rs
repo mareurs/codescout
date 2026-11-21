@@ -11,6 +11,7 @@ use super::core::RESERVED_KEYS;
 use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
 use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
+use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::lifecycle::layout::TRACKERS_DIR;
 use crate::librarian::lifecycle::schema::KEY_TEMPLATE;
 
@@ -21,6 +22,7 @@ pub const NEW_USAGE: &str = concat!(
     "  [--owner \"<who>\"]        the owner line of the readme\n",
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
+    "A --project <dir> goes before the template name: codescout box new --project <dir> <template> ...\n",
     "A template is built in, or a file .codescout/templates/<name>.md of the repository.\n",
     "A -h or --help after new asks for this help, also when it stands where a value would.\n",
     "A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.\n",
@@ -124,6 +126,11 @@ pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
             "--title" => &mut title,
             "--owner" => &mut owner,
             "--exit-when" => &mut exit_when,
+            "--project" => {
+                return Err(format!(
+                    "--project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template> <key> --title \"<title>\"; {FLAGS}"
+                ));
+            }
             flag if flag.starts_with('-') && flag.len() > 1 => {
                 return Err(format!("unknown flag {flag}; {FLAGS}"));
             }
@@ -158,7 +165,7 @@ pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
 /// arguments, with the key of the new box.
 pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> {
     let Some(lifecycle) = t.lifetime.lifecycle() else {
-        return Err("a scratch box is not made with new".into());
+        return Err("a scratch box is not made with new; give a template whose lifetime is stream or ledger (codescout box new lists them)".into());
     };
     let key = match (t.singleton, a.key.as_deref()) {
         (true, None) => t.name.clone(),
@@ -184,7 +191,7 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         ));
     }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
-        return Err("a ledger has no end condition: --exit-when belongs to a stream".into());
+        return Err("a ledger has no end condition: --exit-when belongs to a stream; drop --exit-when, or give a stream template".into());
     }
     let mut extra = t.extra.clone();
     extra.insert(KEY_TEMPLATE.to_string(), json!(t.name));
@@ -237,9 +244,6 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
 /// from the index and `HEAD`, so the file goes into the same commit as the box.
 const KEY_SPACE_HINT: &str = "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
 
-/// The key-space file of the repository, relative to its root.
-const KEY_SPACE_FILE: &str = ".codescout/key-space.toml";
-
 /// Whether `reason` names a file of the repository's template folder: a word of it that STARTS
 /// with `.codescout/templates/` (a word ends at a space, a quote, a comma or a bracket), so
 /// `foo/.codescout/templates/x.md` is another file.
@@ -260,7 +264,7 @@ fn key_space_uncommitted(root: &Path) -> bool {
         "status",
         "--porcelain",
         "--",
-        KEY_SPACE_FILE,
+        KEY_SPACE_FILE_REL,
     ]);
     for var in crate::util::git_env::GIT_REDIRECTING_ENV {
         git.env_remove(var);
@@ -290,7 +294,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
         .iter()
         .find(|(f, _)| f == &format!("{name}.md"))
     {
-        return Err(format!("the template {name} is broken ({file}): {reason}"));
+        return Err(format!("the template {name} is broken ({file}): {reason}; fix or delete that file in the templates folder of the repository"));
     }
     let template = loaded
         .templates
@@ -333,14 +337,21 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
     // The key gate reads the key-space file from the index, so a change of it that is not
     // committed yet goes into the commit of the box.
     let also_commit: Vec<&str> = if key_space_uncommitted(&root) {
-        vec![KEY_SPACE_FILE]
+        vec![KEY_SPACE_FILE_REL]
     } else {
         Vec::new()
     };
+    // The paths are relative to the git root, and git reads a pathspec from the directory it runs
+    // in: from any other directory (a subfolder, or `--project` at another repository) the lines
+    // carry `git -C <root>`.
+    let from_root = std::fs::canonicalize(cwd).is_ok_and(|c| c == root);
     let stdout = if json {
         let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
         if !also_commit.is_empty() {
             v["also_commit"] = json!(also_commit);
+        }
+        if !from_root {
+            v["root"] = json!(root.to_string_lossy());
         }
         format!("{v}\n")
     } else {
@@ -348,17 +359,26 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
             .chain(also_commit.iter().copied())
             .collect::<Vec<_>>()
             .join(" ");
+        let git = if from_root {
+            "git".to_string()
+        } else {
+            let shown = root.to_string_lossy();
+            let quoted =
+                crate::util::text::shell_quote(&shown).unwrap_or_else(|| format!("{shown:?}"));
+            format!("git -C {quoted}")
+        };
         format!(
             concat!(
                 "created {rel} from template {name}\n",
                 "open it:    codescout box {key}\n",
-                "commit it:  git add {paths}\n",
-                "            git commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {paths}\n",
+                "commit it:  {git} add {paths}\n",
+                "            {git} commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {paths}\n",
             ),
             rel = rel_path,
             name = name,
             key = key,
             paths = paths,
+            git = git,
         )
     };
     Ok(Outcome { code: 0, stdout })
@@ -494,6 +514,55 @@ mod tests {
         assert!(!names_a_template_file(
             "the key is in the .codescout/templates folder"
         ));
+    }
+
+    /// Every refusal of `door_input` and `parse_args` is one line with a `; <what to do>` part.
+    #[test]
+    fn each_refusal_has_a_remedy_after_a_semicolon() {
+        let mut scratch = worklog();
+        scratch.lifetime = Lifetime::Scratch;
+        let mut ledger = worklog();
+        ledger.lifetime = Lifetime::Ledger;
+        let mut single = worklog();
+        single.singleton = true;
+        for (what, err) in [
+            ("scratch", door_input(&scratch, &args_of(Some("k"), "T"))),
+            (
+                "exit-when",
+                door_input(
+                    &ledger,
+                    &NewArgs {
+                        exit_when: Some("x".into()),
+                        ..args_of(Some("k"), "T")
+                    },
+                ),
+            ),
+            (
+                "reserved",
+                door_input(&worklog(), &args_of(Some("new"), "T")),
+            ),
+            (
+                "singleton",
+                door_input(&single, &args_of(Some("other"), "T")),
+            ),
+        ] {
+            let err = err.unwrap_err();
+            assert!(err.contains("; ") && !err.contains('\n'), "{what}: {err}");
+        }
+        for bad in [&["k"][..], &["k", "--title"], &["k", "--colour", "x"]] {
+            let err = parse_args(&a(bad)).unwrap_err();
+            assert!(err.contains("; ") && !err.contains('\n'), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn project_in_the_arguments_of_the_template_says_where_it_goes() {
+        let err = parse_args(&a(&["x", "--title", "T", "--project", "d"])).unwrap_err();
+        assert!(
+            err.contains("--project") && err.contains("before the template name"),
+            "{err}"
+        );
+        assert!(NEW_USAGE.contains("--project <dir> goes before the template name"));
     }
 
     #[test]

@@ -632,6 +632,7 @@ Findings of the live runs:
 
 - The temp-write guard refused the write run rooted under `TMPDIR` (`~/.cache/cc-tmp`); the rerun used an isolated `LIBRARIAN_DB` (a future live run needs the same).
 - The make leaves `.codescout/write.lock` and `.codescout/write.lock.holder` untracked in the target repository (door behaviour, not part of this plan).
+- The key-space hint of ruling (a') is a second line (and a `hint` JSON key) on purpose: the one exception to "every refusal is one line".
 
 what was built / what differs / what stays open: filled by the controller at the end
 

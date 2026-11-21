@@ -198,14 +198,29 @@ pub fn load(root: &Path) -> Loaded {
     let mut by_name: BTreeMap<String, Template> =
         builtin().into_iter().map(|t| (t.name.clone(), t)).collect();
     let mut broken = Vec::new();
-    for (file, stem) in repo_files(&dir) {
-        let read =
-            std::fs::read_to_string(dir.join(&file)).map_err(|e| format!("cannot read it: {e}"));
-        match read.and_then(|text| parse(&stem, &text, Origin::Repo)) {
+    // Repository configuration under `.codescout/` is read through the read door: a link that
+    // leaves the repository, and a file the door refuses, are never read into a committed readme.
+    let door = crate::librarian::read_door::for_project(root);
+    for candidate in repo_files(&dir) {
+        let (file, stem) = match candidate {
+            Candidate::Template { file, stem } => (file, stem),
+            Candidate::Unnamed { file, reason } => {
+                broken.push((file, reason));
+                continue;
+            }
+        };
+        match read_template(&door, &dir.join(&file), root)
+            .and_then(|t| parse(&stem, &t, Origin::Repo))
+        {
             Ok(t) => {
                 by_name.insert(t.name.clone(), t);
             }
-            Err(reason) => broken.push((file, reason)),
+            Err(reason) => {
+                // A broken file claims its name: a built-in of that name is not offered beside it,
+                // so the list and the make agree.
+                by_name.remove(&stem);
+                broken.push((file, reason));
+            }
         }
     }
     Loaded {
@@ -214,21 +229,69 @@ pub fn load(root: &Path) -> Loaded {
     }
 }
 
-/// `(file name, stem)` of each `*.md` file directly in `dir`, sorted; empty when `dir` is absent.
-fn repo_files(dir: &Path) -> Vec<(String, String)> {
+/// The text of the template file `path` through the read door. The reason of a refusal names the
+/// file relative to `root`, never the content.
+fn read_template(
+    door: &crate::librarian::read_door::ReadDoor,
+    path: &Path,
+    root: &Path,
+) -> Result<String, String> {
+    use crate::librarian::read_door::ReadError;
+    match door.text(path) {
+        Ok(text) => Ok(text),
+        Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+                Err("cannot read it: it is a symbolic link whose target does not exist".into())
+            } else {
+                Err(format!("cannot read it: {e}"))
+            }
+        }
+        Err(e) => {
+            let shown = e.to_string().replace(&format!("{}/", root.display()), "");
+            Err(format!("cannot read it: {}", shown.replace('\n', " ")))
+        }
+    }
+}
+
+/// A `*.md` entry of the template folder.
+enum Candidate {
+    /// A file with a name that can be a template name: `(file name, stem)`.
+    Template { file: String, stem: String },
+    /// An entry that cannot be a template, with the reason (a name that is not UTF-8).
+    Unnamed { file: String, reason: String },
+}
+
+fn candidate_file(c: &Candidate) -> &str {
+    match c {
+        Candidate::Template { file, .. } | Candidate::Unnamed { file, .. } => file,
+    }
+}
+
+/// Each `*.md` entry directly in `dir` that is not a folder, sorted by name; empty when `dir` is
+/// absent. A link is an entry too (the read door judges where it points). A name that is not valid
+/// UTF-8 is an `Unnamed` entry named by its lossy spelling.
+fn repo_files(dir: &Path) -> Vec<Candidate> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut files: Vec<(String, String)> = entries
+    let mut files: Vec<Candidate> = entries
         .flatten()
-        .filter(|e| e.path().is_file())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|file| {
-            let stem = file.strip_suffix(".md")?.to_string();
-            Some((file, stem))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink() || t.is_file()))
+        .filter_map(|e| match e.file_name().into_string() {
+            Ok(file) => {
+                let stem = file.strip_suffix(".md")?.to_string();
+                Some(Candidate::Template { file, stem })
+            }
+            Err(raw) => {
+                let file = raw.to_string_lossy().into_owned();
+                file.ends_with(".md").then(|| Candidate::Unnamed {
+                    file,
+                    reason: "the file name is not valid UTF-8, and a template name is a key".into(),
+                })
+            }
         })
         .collect();
-    files.sort();
+    files.sort_by(|a, b| candidate_file(a).cmp(candidate_file(b)));
     files
 }
 
@@ -372,6 +435,125 @@ mod tests {
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "broken.md");
         assert!(loaded.broken[0].1.contains("lifetime"));
+    }
+
+    const LEDGER: &str = "---\nlifetime: ledger\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+
+    fn folder() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join(TEMPLATES_DIR);
+        std::fs::create_dir_all(&t).unwrap();
+        (dir, t)
+    }
+
+    /// A broken repository file claims its name: the built-in of that name is not offered beside it.
+    #[test]
+    fn a_broken_repository_file_removes_the_builtin_of_its_name() {
+        let (dir, t) = folder();
+        std::fs::write(t.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+        std::fs::write(t.join("notes.md"), LEDGER).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(
+            loaded
+                .templates
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            ["notes"]
+        );
+        assert_eq!(loaded.broken.len(), 1);
+        assert_eq!(loaded.broken[0].0, "worklog.md");
+        assert!(
+            loaded.broken[0].1.contains("lifetime"),
+            "{:?}",
+            loaded.broken
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_repository_is_broken_and_its_content_is_never_read() {
+        let (dir, t) = folder();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, LEDGER.replace("# {title}", "# OUTSIDE-SECRET")).unwrap();
+        std::os::unix::fs::symlink(&secret, t.join("linked.md")).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.templates, builtin());
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert_eq!(loaded.broken[0].0, "linked.md");
+        assert!(
+            loaded.broken[0].1.starts_with("cannot read it: "),
+            "{:?}",
+            loaded.broken
+        );
+        assert!(
+            !loaded.broken[0].1.contains("OUTSIDE-SECRET"),
+            "{:?}",
+            loaded.broken
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_and_a_name_that_is_not_utf8_are_broken() {
+        use std::os::unix::ffi::OsStrExt;
+        let (dir, t) = folder();
+        std::os::unix::fs::symlink(dir.path().join("nowhere.md"), t.join("dangling.md")).unwrap();
+        std::fs::write(t.join(std::ffi::OsStr::from_bytes(b"bad\xff.md")), LEDGER).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.templates, builtin());
+        let by_file: std::collections::BTreeMap<&str, &str> = loaded
+            .broken
+            .iter()
+            .map(|(f, r)| (f.as_str(), r.as_str()))
+            .collect();
+        assert_eq!(loaded.broken.len(), 2, "{:?}", loaded.broken);
+        assert!(
+            by_file["dangling.md"].contains("symbolic link whose target does not exist"),
+            "{by_file:?}"
+        );
+        let bad = loaded
+            .broken
+            .iter()
+            .find(|(f, _)| f.starts_with("bad"))
+            .unwrap();
+        assert!(bad.1.contains("not valid UTF-8"), "{bad:?}");
+    }
+
+    #[test]
+    fn a_summary_that_is_not_one_short_line_makes_the_file_broken_with_its_reason() {
+        let (dir, t) = folder();
+        let long = "x".repeat(SUMMARY_MAX + 1);
+        let exact = "y".repeat(SUMMARY_MAX);
+        for (file, summary) in [
+            ("multi.md", "\"two\\nlines\"".to_string()),
+            ("long.md", long),
+            ("empty.md", "\"\"".to_string()),
+            ("exact.md", exact),
+        ] {
+            std::fs::write(
+                t.join(file),
+                LEDGER.replace("summary: repo notes", &format!("summary: {summary}")),
+            )
+            .unwrap();
+        }
+        let loaded = load(dir.path());
+        let broken: Vec<&str> = loaded.broken.iter().map(|(f, _)| f.as_str()).collect();
+        assert_eq!(
+            broken,
+            ["empty.md", "long.md", "multi.md"],
+            "{:?}",
+            loaded.broken
+        );
+        for (file, reason) in &loaded.broken {
+            assert!(
+                reason.contains("`summary` must be one non-empty line"),
+                "{file}: {reason}"
+            );
+        }
+        // The longest allowed summary is a template.
+        assert!(loaded.templates.iter().any(|t| t.name == "exact"));
     }
 
     #[test]

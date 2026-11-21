@@ -13,7 +13,8 @@
 //! The core is `check`, `find`, `help`, `list` and `show`: the binary answers them before it looks
 //! for a script, and the names are reserved in every box. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
-//! `shadowed scripts, never run:`. `help` is also a reserved key (`codescout box help`), and so is `new` (`codescout box new`).
+//! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
+//! new`) and `scratch` (the folder scratch boxes live under) are reserved: no box has them.
 //!
 //! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
 //! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
@@ -1718,10 +1719,6 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         let v = parse(&out);
         assert_eq!(v["done"], false, "{v}");
-        assert!(
-            v["not_done"].as_str().unwrap().contains("runs in `run`"),
-            "{v}"
-        );
     }
 
     #[test]

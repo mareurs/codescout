@@ -1482,6 +1482,255 @@ fn singleton_notes_template(fx: &Fixture) {
     )
     .unwrap();
 }
+/// The words of the printed `git add` line, without the leading `commit it:`.
+fn printed_add(shown: &str) -> Vec<String> {
+    shown
+        .lines()
+        .find_map(|l| l.strip_prefix("commit it:  "))
+        .unwrap_or_else(|| panic!("no commit line in {shown}"))
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Run the printed `git add` line (its words after `git`) in `dir`.
+fn run_printed_add(words: &[String], dir: &std::path::Path) -> std::process::Output {
+    assert_eq!(words[0], "git", "{words:?}");
+    Command::new("git")
+        .args(&words[1..])
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// From a subfolder the printed lines carry `git -C <root>`, and the printed `git add` works there:
+/// the old root-relative line fails in the same folder (control).
+// mutation: print the paths without `git -C <root>` (drop the `from_root` test in `make`).
+#[test]
+fn the_printed_commit_line_runs_from_a_subdirectory() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "worklog", "from-sub", "--title", "T"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let root = fx.root.canonicalize().unwrap();
+    let words = printed_add(&shown);
+    let rel = "docs/trackers/streams/from-sub/readme.md";
+    assert_eq!(
+        words,
+        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        "{shown}"
+    );
+    let commit = shown.lines().nth(3).unwrap();
+    assert!(
+        commit.trim_start().starts_with(&format!(
+            "git -C {} commit -m \"docs(trackers): the box from-sub, made from the template worklog\" -- {rel}",
+            root.display()
+        )),
+        "{shown}"
+    );
+    let added = run_printed_add(&words, &sub);
+    assert!(added.status.success(), "{}", text(&added.stderr));
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", rel]),
+        format!("A  {rel}")
+    );
+
+    // Control: the root-relative line, run in the same subfolder, does not find the file.
+    let old = Command::new("git")
+        .args(["add", rel])
+        .current_dir(&sub)
+        .output()
+        .unwrap();
+    assert!(
+        !old.status.success(),
+        "the old line worked from the subfolder"
+    );
+}
+
+/// With `--project` at another repository, from a folder outside it, the printed line names it.
+#[test]
+fn the_printed_commit_line_names_the_repository_given_by_project() {
+    let fx = repo_fixture();
+    let outside = fx.state.path();
+    let root = fx.root.canonicalize().unwrap();
+    let out = boxed_at(
+        &fx,
+        outside,
+        None,
+        &[
+            "new",
+            "--project",
+            root.to_str().unwrap(),
+            "worklog",
+            "y",
+            "--title",
+            "T",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let words = printed_add(&shown);
+    let rel = "docs/trackers/streams/y/readme.md";
+    assert_eq!(
+        words,
+        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        "{shown}"
+    );
+    let added = run_printed_add(&words, outside);
+    assert!(added.status.success(), "{}", text(&added.stderr));
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", rel]),
+        format!("A  {rel}")
+    );
+    // `--json` names the root too, and only then.
+    let json = boxed_at(
+        &fx,
+        outside,
+        None,
+        &[
+            "new",
+            "--project",
+            root.to_str().unwrap(),
+            "worklog",
+            "z",
+            "--title",
+            "T",
+            "--json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(text(&json.stdout).trim()).unwrap();
+    assert_eq!(v["root"], root.to_str().unwrap(), "{v}");
+}
+
+/// `--project` after the template name is among the template's arguments: the refusal says to put
+/// it before the name.
+#[test]
+fn project_after_the_template_name_is_refused_with_where_it_goes() {
+    let fx = repo_fixture();
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            "worklog",
+            "x",
+            "--title",
+            "T",
+            "--project",
+            fx.root.to_str().unwrap(),
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
+/// of the name refuses with the file and what to do; another valid template beside it still makes.
+#[test]
+fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_makes() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    std::fs::write(
+        dir.join("ledgerish.md"),
+        "---\nlifetime: ledger\nsummary: a ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        !shown
+            .lines()
+            .any(|l| l.trim_start().starts_with("worklog ")),
+        "worklog is offered beside its broken file: {shown}"
+    );
+    assert!(shown.contains("broken: worklog.md: "), "{shown}");
+    assert!(shown.contains("  ledgerish"), "{shown}");
+
+    let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
+    let shown = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("; fix or delete that file in the templates folder of the repository"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+
+    let made = boxed(&fx, &["new", "ledgerish", "my-ledger", "--title", "L"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    assert!(fx
+        .root
+        .join("docs/trackers/ledgers/my-ledger/readme.md")
+        .is_file());
+}
+
+/// The refusal about a key that a template file holds is one `hint` key under `--json`.
+#[test]
+fn the_key_space_hint_is_a_json_key_under_json() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap();
+    assert_eq!(v["done"], false, "{v}");
+    assert!(
+        v["not_done"]
+            .as_str()
+            .unwrap()
+            .contains(".codescout/templates/notes.md"),
+        "{v}"
+    );
+    assert_eq!(
+        v["hint"],
+        "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box",
+        "{v}"
+    );
+}
+
+/// A title with `{title}`, quotes and `$HOME` is written as typed: the parsed `title:` and the
+/// heading of the body on disk hold exactly that text, with no second expansion.
+#[test]
+fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
+    let fx = repo_fixture();
+    let title = "A {title} of \"quotes\" and $HOME";
+    let out = boxed(&fx, &["new", "worklog", "tt", "--title", title]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let readme =
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams/tt/readme.md")).unwrap();
+    let mut parts = readme.splitn(3, "---\n");
+    assert_eq!(parts.next(), Some(""), "{readme}");
+    let front: serde_json::Value = serde_yml::from_str(parts.next().unwrap()).unwrap();
+    assert_eq!(front["title"], title, "{readme}");
+    assert!(
+        parts
+            .next()
+            .unwrap()
+            .lines()
+            .any(|l| l == format!("# {title}")),
+        "{readme}"
+    );
+}
+
 const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
 const KEY_SPACE_TOML: &str = ".codescout/key-space.toml";
 const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/templates\"]\n";
@@ -1542,6 +1791,10 @@ fn json_names_the_key_space_file_only_when_it_is_not_committed() {
         assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
         let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
         assert_eq!(v["done"], true, "{state}");
+        assert!(
+            v.get("root").is_none(),
+            "from the root there is no `root`: {v}"
+        );
         match also {
             Some(path) => assert_eq!(v["also_commit"], serde_json::json!([path]), "{state}"),
             None => assert!(v.get("also_commit").is_none(), "{state}: {v}"),
@@ -1607,6 +1860,11 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
     assert_eq!(v["key"], "from-sub");
     assert_eq!(v["rel_path"], "docs/trackers/streams/from-sub/readme.md");
     assert_eq!(v["template"], "worklog");
+    assert_eq!(
+        v["root"],
+        fx.root.canonicalize().unwrap().to_str().unwrap(),
+        "from a subfolder the object names the root: {v}"
+    );
     assert!(fx
         .root
         .join("docs/trackers/streams/from-sub/readme.md")

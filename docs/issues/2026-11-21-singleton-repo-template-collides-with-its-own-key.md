@@ -66,7 +66,8 @@ parse is refused by name. A repository that has singleton templates lists `.code
 under `exclude` in its `.codescout/key-space.toml` (this repository now does); `codescout box new`
 adds a line to the refusal when the door's text names a file under `.codescout/templates/`:
 `list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a
-document`. The commit that fixes it has the subject "fix(box): the door's key check honours
+document, and commit that file together with the new box` (a second line, and a `"hint"` key under
+`--json`). The commit that fixes it has the subject "fix(box): the door's key check honours
 .codescout/key-space.toml, so a singleton template can make its box".
 
 Consequence to know: a malformed `.codescout/key-space.toml` now refuses every `doc` create of an
