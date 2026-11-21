@@ -293,12 +293,24 @@ mod tests {
     }
 
     // mutation: drop the OWED_MAX_BYTES test from `finish`, so a stream that never stops giving bytes
-    // holds the runner for as long as the process that writes it lives.
+    // holds the runner for as long as the process that writes it lives. The sink takes 5 ms a write,
+    // so the thread is busy writing when `finish` looks and the idle rule cannot end the wait: with an
+    // instant sink the mutation survives (checked), because the thread is often in `read`.
     #[test]
     fn finish_gives_up_on_a_stream_a_process_keeps_writing() {
+        struct Throttled;
+        impl Write for Throttled {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
         let (sent, got) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let tee = Tee::start(Endless, Sink::Null);
+            let tee = Tee::start_into(Endless, Throttled);
             let _ = sent.send(tee.finish());
         });
         let tail = got
