@@ -1,6 +1,6 @@
 # Box core part 1: what was deferred, what costs what (2026-11-21)
 
-Box core part 1 (plan `docs/superpowers/plans/2026-11-21-box-core-part-1-reads-and-card.md`, spec `docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`) is on `experiments` at `af7c7c896` (fast-forward, local, not pushed). Seven tasks, each reviewed by Opus with fix rounds, a whole-branch review and one final fix wave. This page keeps what the review loop deferred; the code and the commit history keep the rest.
+Box core part 1 (plan `docs/superpowers/plans/2026-11-21-box-core-part-1-reads-and-card.md`, spec `docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`) is on `experiments` at `af7c7c896` (fast-forward, local, not pushed). Seven tasks, each reviewed by Opus with fix rounds, a whole-branch review and one final fix wave. This page keeps what the review loop deferred; the code and the commit history keep the rest. A residuals wave (plan `docs/superpowers/plans/2026-11-21-box-core-part-1-residuals.md`, on `experiments` at `e36455f09`, local, not pushed) closed the items marked fixed below.
 
 ## Part-2 prerequisites (do these before add/now/edit/close)
 
@@ -15,22 +15,22 @@ Box core part 1 (plan `docs/superpowers/plans/2026-11-21-box-core-part-1-reads-a
 - The card shows once per session id. A subagent, a session after compaction, and a script verb under `--json` on a first call get only the `core:` line or nothing. An unwritable hints directory prints the card on every call.
 - `help` is a reserved key; nothing stops a collection named `help`, and it could not be opened.
 - A `check.py` that exits 1 records as a success row, like a `check` with findings.
-- `run_verb_with` (`pub`, `src/cli/boxes/run_verb.rs`) finds scripts through `names::script`, which includes core names; only the dispatcher guards the reservation. A future caller would run `list.py`. Guard with `core::never_runs_a_script`.
+- `run_verb_with` (`pub`, `src/cli/boxes/run_verb.rs`) finds scripts through `names::script`. Fixed in `9ace0ecbb` (2026-11-21): `names::script` returns `None` for `find`, `help`, `list` and `show`, so a caller cannot run `list.py`; `check.py` is found.
 
 ## Bugs filed (docs/issues/, commit `ce940e2bf`)
 
-- `show` can take the wrong section as Now for a differently spelled Now heading (latent: no such heading under docs/ or .codescout/).
-- One non-UTF-8 entry file makes `list`, `show`, `find` and `check` refuse the whole box; the refusal names the file.
+- `show` can take the wrong section as Now for a differently spelled Now heading. Fixed in `725cc06a0` (patch-id `905627db92888e4f211b2a57d3f9465a0dc17529`); the bug file is closed.
+- One non-UTF-8 entry file makes `list`, `show`, `find` and `check` refuse the whole box; the refusal names the file. Open: it needs a choice between option A (lenient `check` only) and option B (a lenient load for every read verb) and a change in `check.rs`. Option A has the smaller blast radius.
 
 ## Deferred minors (cosmetic or test gaps, none blocks)
 
 - Two renderers of `box --help` (`src/main.rs` intercept and a library fallback); `box --help --json` lacks the safety notes. A text-mode `box --help` writes no usage row.
 - `box nope --help` exits 0 with the card; `box help <verb>` describes root-box scripts that `box` cannot run.
-- `list`: the no-hit note under `--status S` says `--all searches the N archived ones too` with N counting only archived entries of status S (`src/cli/boxes/read.rs` near line 269). Test gaps: no multibyte title at the clip boundary; U+2028 and U+2029 survive `clipped`; the terminal and archived counts are not separated by a fixture.
-- `show`: `--section` is fuzzy (the tiers of the `read_file` section reader), a duplicate `## Now` takes the first, `show --json` has no `archived` key, the usage line prints the literal `<key>`, the module doc of `read.rs` still says "`show` and `find` join it".
+- `list`: the no-hit note under `--status S` names only the archived entries of status S. That is complete: under `--status` a terminal status is searched and shown, so no terminal entry is hidden (checked 2026-11-21). Open test gap: a fixture without `--status` whose terminal and archived counts differ (for example 2 and 1). The comment in `clipped_cuts_between_characters_and_keeps_the_ellipsis_rule_at_the_boundary` says the cut falls inside a combining pair; with `max = 4` it falls after the mark, and `max = 3` (which splits the grapheme) is not pinned.
+- `show`: `--section` is fuzzy (the tiers of the `read_file` section reader), a duplicate `## Now` at one level takes the first while `now` refuses it, the usage line of `show`, `list` and `find` prints the literal `<key>` (a command template, asserted on purpose in `mod.rs` tests), `show` parses the headings more than once.
 - `find`: `to_lowercase` is not full case folding (`ẞ`/`ss`, final `Σ`); the exact tokens `--all` and `--json` cannot be searched for; a file without parsable frontmatter is searched whole instead of counted as not read.
-- `check` appears under "own verbs" in the open view while `names::verbs`, the unknown-verb refusal and the `help_text` comment treat `check.py` as no verb. `box <key> help check` returns only the core usage, not the `check.py` docstring.
-- `src/main.rs` doc of `Commands::Box` says the binary answers the core verbs "with no script and no Python" while `check` then runs `check.py`; the root-view clause is incomplete. `src/cli/py/run.rs:252-253` says "the box writes the run's row", false until plan B Task 3.
+- `check` appears under "own verbs" in the open view as "(runs after the core check)", and `box <key> help check` adds the first docstring line of `check.py` for a box with a key (fixed in `9ace0ecbb` and `e36455f09`). An unreadable `check.py` reads as "no module docstring".
+- `src/main.rs` doc of `Commands::Box` now says that `check` runs `check.py` (fixed in `9ace0ecbb`). Its root-view clause leaves out the `repository:` line that `open_root` prints first. The comment at `run_verb.rs` "the script is looked up among every script of the box" is false since `9ace0ecbb`. `.codescout/harness.md` still says the five verbs run "with no script and no Python"; line 22 states the `check.py` exception.
 - `l help show --help` records `["help","show"]` while `l help show` records `["show"]`.
 
 ## Plan defects found
@@ -41,7 +41,7 @@ Box core part 1 (plan `docs/superpowers/plans/2026-11-21-box-core-part-1-reads-a
 
 ## Contract for frictions plan B Task 3
 
-Row `call:box`, input `{"key": <key|null>, "verb": <verb|"open">, "args": [...]}` through `record_run`, `run_result` and `capped_args` (`src/usage/door.rs`). A help request is verb `help`, key the box key, args `[<verb>, ...rest]` without the help flag. A trailing `--json` is not in args. `check` with exit 1 is a success row. Script verbs write no row today (`codescout py` skips `call:py` under `CODESCOUT_BOX_KEY`, `src/cli/py/run.rs` near line 268); the test `a_script_verb_run_leaves_no_call_box_row` (`tests/cli_box.rs`) must be inverted or narrowed when Task 3 writes one.
+Row `call:box`, input `{"key": <key|null>, "verb": <verb|"open">, "args": [...]}` through `record_run`, `run_result` and `capped_args` (`src/usage/door.rs`). A help request is verb `help`, key the box key, args `[<verb>, ...rest]` without the help flag. A trailing `--json` is not in args. `check` with exit 1 is a success row. Script verbs write a `call:box` row since `8409a7be0` (frictions plan B Task 3): the test `a_script_verb_run_leaves_no_call_box_row` was removed and replaced by eight tests in `tests/cli_box.rs`. A failed run records `exit code N: <reason>`.
 
 ## Gate state at the merge
 

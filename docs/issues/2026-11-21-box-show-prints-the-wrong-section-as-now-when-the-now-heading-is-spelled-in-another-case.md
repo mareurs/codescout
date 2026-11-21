@@ -1,16 +1,16 @@
 ---
-status: open
-opened: 2026-11-21
-closed:
-severity: low
-owner: marius
-related: []
+kind: bug
+status: fixed
 tags:
 - cluster/selector-narrower-than-its-population
 - box
 - cli
-kind: bug
-unverified: 'the wrong-section result is traced through the four tiers of resolve_section_range, not run; no test pins it yet'
+closed: 2026-11-21
+opened: 2026-11-21
+owner: marius
+related: []
+severity: low
+unverified: 'CLEARED 2026-11-21. Was: the wrong-section result is traced through the four tiers of resolve_section_range, not run; no test pins it yet.'
 ---
 
 # BUG: `codescout box <key> show` can print the wrong section as an entry's Now when the Now heading is spelled in another case
@@ -71,11 +71,16 @@ Found by the whole-branch review of `feat/box-core-part-1-20261121`, by tracing 
 
 ## Fix
 
-Plan, not implemented: pick the heading in `parse_all_headings(body)` with `entry_section`'s own predicate, and hand the reader its raw heading text with the occurrence number of that raw text, so tier 1 matches exactly. A second way is a function next to `entry_section` that returns the section range itself. Status stays `open` until a test pins it.
+`show` no longer builds the heading from `entry_section`'s canonical spelling. The new `entry_section_heading` (`src/memory/intent/boxes.rs`, next to `entry_section`, which now calls it) picks the Now heading with `entry_section`'s own predicate and returns the heading the entry has. `show` (`src/cli/boxes/read.rs`) passes the reader that heading's raw text and its number among the headings with the same raw text, so tier 1 of `resolve_section_range` (raw equality) matches it. The writer `now` finds the section with `locate` in the same way. The guard for an entry with no Now heading is kept: the bare name is not asked of the reader.
+
+One difference stays: an entry with two Now headings at one level. `show` takes the first; `now` refuses ("found 2 times"). It was so before this fix.
 
 ## Tests added
 
-N/A: not fixed yet. Proposed: the body above must give `real`; a `## NOW` heading followed by a child `### Now` must give the top-level section.
+- `show_takes_the_now_heading_the_entry_has_not_the_first_that_starts_with_now` (`src/cli/boxes/read.rs`): the body of this file's Symptom prints `real`.
+- `show_of_a_now_heading_in_capitals_takes_the_top_level_section_over_its_child`: a `## NOW` heading over a child `### Now` prints the top-level section.
+
+Both were red on the old code and green after the fix (implementer's RED and GREEN output; the whole-branch reviewer traced both through the four tiers). The merged commit passes `./scripts/gate.sh`: Python 2253 passed, fmt, clippy, lean and default lanes exit 0.
 
 ## Workarounds
 
@@ -83,7 +88,13 @@ N/A: not fixed yet. Proposed: the body above must give `real`; a `## NOW` headin
 
 ## Resume
 
-Add the test `show_takes_the_now_heading_the_entry_has_not_the_first_that_starts_with_now` to the tests of `src/cli/boxes/read.rs` with the body above, run `scripts/with-slot.sh cargo nextest run --no-default-features -E 'test(show_takes_the_now_heading)'` and see it fail, then change the lookup at `src/cli/boxes/read.rs:364`.
+None. Fixed; archive this file once the fix is verified on `experiments`.
+
+
+## Fix provenance
+
+- **SHA:** `725cc06a0` (`experiments`)
+- **patch-id:** `905627db92888e4f211b2a57d3f9465a0dc17529`
 
 ## References
 
