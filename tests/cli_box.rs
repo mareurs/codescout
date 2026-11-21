@@ -673,3 +673,235 @@ fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
         "{v}"
     );
 }
+
+// ---- the usage row of a core verb run ------------------------------------------------------------
+
+/// Give the project a `usage.db`, made the way a server makes it. `codescout box` records only into
+/// a database that exists and never creates one.
+fn with_usage_db(fx: &Fixture) {
+    drop(codescout::usage::db::open_db(&fx.root).unwrap());
+}
+
+/// One `tool_calls` row as these tests read it.
+#[derive(Debug)]
+struct UsageRow {
+    tool_name: String,
+    outcome: String,
+    error_msg: Option<String>,
+    cc_session_id: Option<String>,
+    input: serde_json::Value,
+}
+
+/// Every row of the project's `usage.db` whose tool is `call:box`, oldest first.
+fn box_rows(fx: &Fixture) -> Vec<UsageRow> {
+    let path = fx.root.join(".codescout/usage.db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT tool_name, outcome, error_msg, cc_session_id, COALESCE(input_json, 'null') \
+             FROM tool_calls WHERE tool_name = 'call:box' ORDER BY id",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            let input: String = r.get(4)?;
+            Ok(UsageRow {
+                tool_name: r.get(0)?,
+                outcome: r.get(1)?,
+                error_msg: r.get(2)?,
+                cc_session_id: r.get(3)?,
+                input: serde_json::from_str(&input).unwrap(),
+            })
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    rows
+}
+
+#[test]
+fn a_core_verb_run_leaves_one_call_box_row_with_its_key_and_verb() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    let out = boxed_in(&fx, Some("sess-row"), &["l", "list", "--all"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one row for one run: {rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.tool_name, "call:box");
+    assert_eq!(row.outcome, "success", "{row:?}");
+    assert_eq!(row.error_msg, None, "{row:?}");
+    assert_eq!(row.cc_session_id.as_deref(), Some("sess-row"), "{row:?}");
+    assert_eq!(
+        row.input,
+        serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+        "{row:?}"
+    );
+    // The other core verbs and `help`, in the two spellings of `help`, each leave one row.
+    for args in [
+        &["l", "show"][..],
+        &["l", "find", "zzz"],
+        &["l", "help"],
+        &["help"],
+        &["help", "show"],
+        &["l", "check"],
+    ] {
+        boxed(&fx, args);
+    }
+    let rows = box_rows(&fx);
+    let seen: Vec<(String, String, serde_json::Value)> = rows[1..]
+        .iter()
+        .map(|r| {
+            (
+                r.input["key"].to_string(),
+                r.input["verb"].as_str().unwrap().to_string(),
+                r.input["args"].clone(),
+            )
+        })
+        .collect();
+    let want =
+        |key: &str, verb: &str, args: serde_json::Value| (key.to_string(), verb.to_string(), args);
+    assert_eq!(
+        seen,
+        vec![
+            want("\"l\"", "show", serde_json::json!([])),
+            want("\"l\"", "find", serde_json::json!(["zzz"])),
+            want("\"l\"", "help", serde_json::json!([])),
+            want("null", "help", serde_json::json!([])),
+            want("null", "help", serde_json::json!(["show"])),
+            want("\"l\"", "check", serde_json::json!([])),
+        ],
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_refused_core_verb_leaves_a_row_with_the_reason() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    // The first call of a session prints the card before the refusal: the row keeps the reason
+    // alone.
+    let out = boxed_in(&fx, Some("sess-ref"), &["l", "show"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(CARD_START),
+        "the card came first: {stdout}"
+    );
+    let reason = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("NOT DONE — "))
+        .unwrap_or_else(|| panic!("a refusal line: {stdout}"));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "show", "args": []})
+    );
+    // The same refusal under `--json`, with the card as a key: the reason is the same text.
+    let out = boxed_in(&fx, Some("sess-ref2"), &["l", "show", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap();
+    let rows = box_rows(&fx);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+    // A box that cannot be shown is a refusal too, and its row names the key it was asked for.
+    let out = boxed(&fx, &["nope"]);
+    assert_eq!(out.status.code(), Some(2));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(
+        rows[2].input,
+        serde_json::json!({"key": "nope", "verb": "open", "args": []})
+    );
+    assert!(
+        rows[2]
+            .error_msg
+            .as_deref()
+            .is_some_and(|m| m.starts_with("exit code 2: ") && m.contains("nope")),
+        "{:?}",
+        rows[2]
+    );
+}
+
+#[test]
+fn a_script_verb_run_leaves_no_call_box_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "note"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(text(&out.stdout).contains("RAN note"));
+    assert_eq!(
+        box_rows(&fx).len(),
+        0,
+        "a script verb records its own calls"
+    );
+}
+
+#[test]
+fn the_open_view_of_a_box_and_of_the_root_each_leave_a_row_with_verb_open() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let inputs: Vec<&serde_json::Value> = rows.iter().map(|r| &r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            &serde_json::json!({"key": "l", "verb": "open", "args": []}),
+            &serde_json::json!({"key": null, "verb": "open", "args": []}),
+        ],
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn the_row_never_changes_the_output_and_no_usage_db_means_no_row_and_no_file() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    let without = boxed(&fx, &["l", "list"]);
+    assert_eq!(without.status.code(), Some(0));
+    let leaked: Vec<_> = std::fs::read_dir(fx.root.join(".codescout"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("usage.db"))
+        .collect();
+    assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
+    with_usage_db(&fx);
+    let with = boxed(&fx, &["l", "list"]);
+    assert_eq!(with.status.code(), without.status.code());
+    assert_eq!(text(&with.stdout), text(&without.stdout));
+    assert_eq!(text(&with.stderr), text(&without.stderr));
+    assert_eq!(
+        box_rows(&fx).len(),
+        1,
+        "the run with a database leaves its row"
+    );
+}

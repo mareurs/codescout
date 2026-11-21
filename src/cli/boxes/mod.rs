@@ -71,29 +71,34 @@ fn not_done(json: bool, reason: &str) -> Outcome {
     Outcome { code: 2, stdout }
 }
 
+/// The git root the call works in: `--project` (or `.`) taken from `cwd`, then the git root at or
+/// above it. The one place a call resolves its root, so a row of the usage log names the same one.
+fn project_root(args: &BoxArgs, cwd: &Path) -> Result<PathBuf> {
+    let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
+    let start = std::fs::canonicalize(&start)
+        .with_context(|| format!("cannot resolve {}", start.display()))?;
+    lookup_git_root(&start)
+        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))
+}
+
 fn show(
     args: &BoxArgs,
-    cwd: &Path,
+    root: &Path,
     today: NaiveDate,
     exe: Result<&Path, &str>,
     json: bool,
 ) -> Result<Outcome> {
-    let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
-    let start = std::fs::canonicalize(&start)
-        .with_context(|| format!("cannot resolve {}", start.display()))?;
-    let root = lookup_git_root(&start)
-        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
         (None, None) if args.help => Ok(box_help(json)),
-        (None, None) => open::open_root(&root, exe, today, json),
+        (None, None) => open::open_root(root, exe, today, json),
         // `help` is a reserved key: `codescout box help [verb]`.
-        (Some("help"), verb) => help(json, &root, None, verb),
+        (Some("help"), verb) => help(json, root, None, verb),
         // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
-        (Some(key), None) if args.help => help(json, &root, Some(key), None),
-        (Some(key), None) => open::open_box(&root, key, today, json),
+        (Some(key), None) if args.help => help(json, root, Some(key), None),
+        (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (Some(key), Some(verb)) => run_a_verb(args, &root, key, verb, exe, json),
+        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json),
         (None, Some(_)) => Ok(not_done(json, "a verb needs a box key")),
     }
 }
@@ -309,6 +314,28 @@ pub fn evaluate_in(
     exe: Result<&Path, &str>,
     session: &Session,
 ) -> Outcome {
+    evaluate_run(args, cwd, today, exe, session).outcome
+}
+
+/// What [`evaluate_run`] decided, and what the usage row of the run needs to know about it.
+struct Evaluated {
+    /// What the call prints and exits with.
+    outcome: Outcome,
+    /// The git root the call worked in; `None` when it could not be resolved.
+    root: Option<PathBuf>,
+    /// The one-line reason of a refusal (`NOT DONE` or `NOT SHOWN`), else empty. Taken before the
+    /// card is put in front, so the card is never part of it.
+    reason: String,
+}
+
+/// [`evaluate_in`], and the root and the refusal reason the call used.
+fn evaluate_run(
+    args: &BoxArgs,
+    cwd: &Path,
+    today: NaiveDate,
+    exe: Result<&Path, &str>,
+    session: &Session,
+) -> Evaluated {
     let json = wants_json(args);
     let answer = answer_of(args);
     let card = core::first_box_call(session);
@@ -318,25 +345,123 @@ pub fn evaluate_in(
         let _ = writeln!(stdout, "{}", core::CARD);
         let _ = stdout.flush();
     }
-    let out = show(args, cwd, today, exe, json).unwrap_or_else(|e| not_shown(json, &one_line(&e)));
-    with_core(out, answer, card, json)
+    let (out, root) = match project_root(args, cwd) {
+        Ok(root) => {
+            let out = show(args, &root, today, exe, json)
+                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            (out, Some(root))
+        }
+        Err(e) => (not_shown(json, &one_line(&e)), None),
+    };
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, answer, card, json),
+        root,
+        reason,
+    }
+}
+
+/// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object
+/// `--json` prints), and an empty text for any other output.
+fn refusal_reason(stdout: &str) -> String {
+    for prefix in ["NOT DONE — ", "NOT SHOWN — "] {
+        if let Some(rest) = stdout.strip_prefix(prefix) {
+            return rest.lines().next().unwrap_or_default().to_string();
+        }
+    }
+    serde_json::from_str::<serde_json::Value>(stdout)
+        .ok()
+        .and_then(|v| {
+            let reason = v.get("not_done").or_else(|| v.get("not_shown"))?;
+            reason.as_str().map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// The `input` of the `call:box` row of a run of `args`: `{"key", "verb", "args"}`, or `None` for a
+/// run that has no row here. A core verb is recorded under its name with the key of the box
+/// (`null` for a verb of the root box); the view of a box or of the root is `"open"`; `help` is the
+/// verb of `codescout box help [verb]` (key `null`), of `codescout box <key> help` and of
+/// `codescout box <key> --help` (the key). A script verb is `None`: the script records its own
+/// calls.
+fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
+    let rest = || args.args.clone();
+    let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
+        match (args.key.as_deref(), args.verb.as_deref()) {
+            (None, None) if args.help => (None, "help", rest()),
+            (None, None) => (None, "open", rest()),
+            // `codescout box help show`: the verb the help is asked for is the first argument.
+            (Some("help"), verb) => (
+                None,
+                "help",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
+            (Some(key), None) if args.help => (Some(key), "help", rest()),
+            (Some(key), None) => (Some(key), "open", rest()),
+            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
+            _ => return None,
+        };
+    Some(json!({
+        "key": key,
+        "verb": verb,
+        "args": crate::usage::door::capped_args(&rest),
+    }))
+}
+
+/// Write the `call:box` row of a run, after the run and before its output is printed. It never
+/// changes the run: a failure to write goes to `tracing::warn!`, and no `usage.db` means no row.
+fn record_box_run(
+    args: &BoxArgs,
+    done: &Evaluated,
+    started_at: &str,
+    elapsed: std::time::Duration,
+    cc_session_id: Option<&str>,
+) {
+    let (Some(input), Some(root)) = (usage_input(args), done.root.as_deref()) else {
+        return;
+    };
+    let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
+    let result = crate::usage::door::run_result(done.outcome.code, &done.reason);
+    if let Err(e) = crate::usage::door::record_run(
+        root,
+        "box",
+        &input,
+        started_at,
+        latency_ms,
+        cc_session_id,
+        &result,
+    ) {
+        tracing::warn!("the usage record of this run was not written: {e:#}");
+    }
 }
 
 /// Evaluate with the current directory, today's date, this binary and the session of this process
-/// ([`Session::from_env`]), print, and exit with the code when it is not `0`.
+/// ([`Session::from_env`]), write the usage row of a core verb run or an open, print, and exit
+/// with the code when it is not `0`.
 pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
-    let out = evaluate_in(
+    let session = Session::from_env();
+    let started_at = crate::usage::db::now_timestamp();
+    let timer = std::time::Instant::now();
+    let done = evaluate_run(
         &args,
         &cwd,
         Utc::now().date_naive(),
         exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
-        &Session::from_env(),
+        &session,
     );
+    record_box_run(
+        &args,
+        &done,
+        &started_at,
+        timer.elapsed(),
+        session.id.as_deref(),
+    );
+    let out = done.outcome;
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.stdout.as_bytes());
     let _ = stdout.flush();
@@ -439,6 +564,120 @@ mod tests {
     pub(crate) fn parse(out: &Outcome) -> Value {
         serde_json::from_str(&out.stdout)
             .unwrap_or_else(|e| panic!("stdout is JSON ({e}): {out:?}"))
+    }
+    fn args_of(key: Option<&str>, verb: Option<&str>, rest: &[&str], help: bool) -> BoxArgs {
+        BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| s.to_string()).collect(),
+            project: None,
+            json: false,
+            help,
+        }
+    }
+
+    #[test]
+    fn the_input_of_a_row_names_the_key_and_the_verb_of_each_core_form() {
+        let input = |key, verb, rest: &[&str], help| usage_input(&args_of(key, verb, rest, help));
+        let want = |key: Option<&str>, verb: &str, rest: &[&str]| {
+            Some(json!({"key": key, "verb": verb, "args": rest}))
+        };
+        assert_eq!(input(None, None, &[], false), want(None, "open", &[]));
+        assert_eq!(
+            input(Some("l"), None, &[], false),
+            want(Some("l"), "open", &[])
+        );
+        assert_eq!(input(None, None, &[], true), want(None, "help", &[]));
+        assert_eq!(
+            input(Some("l"), None, &[], true),
+            want(Some("l"), "help", &[])
+        );
+        assert_eq!(
+            input(Some("help"), None, &[], false),
+            want(None, "help", &[])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &[], false),
+            want(None, "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("find"), &["a b", "--all"], false),
+            want(Some("l"), "find", &["a b", "--all"])
+        );
+        // A script verb has no row here, with or without a `--help`.
+        assert_eq!(input(Some("l"), Some("note"), &["x"], false), None);
+        assert_eq!(input(Some("l"), Some("note"), &[], true), None);
+    }
+
+    #[test]
+    fn a_very_long_argument_is_cut_in_the_input_of_a_row() {
+        let long = "x".repeat(5000);
+        let input = usage_input(&args_of(Some("l"), Some("find"), &[&long], false)).unwrap();
+        let kept = input["args"][0].as_str().unwrap();
+        assert_eq!(
+            kept.chars().count(),
+            1001,
+            "1,000 characters and the ellipsis"
+        );
+    }
+
+    #[test]
+    fn the_reason_of_a_refusal_is_its_line_and_never_the_card() {
+        assert_eq!(refusal_reason("NOT DONE — no entry\n"), "no entry");
+        assert_eq!(refusal_reason("NOT SHOWN — no box\n"), "no box");
+        assert_eq!(
+            refusal_reason("{\"done\":false,\"not_done\":\"no entry\"}\n"),
+            "no entry"
+        );
+        assert_eq!(
+            refusal_reason("{\"shown\":false,\"not_shown\":\"no box\"}\n"),
+            "no box"
+        );
+        // Shown output has no reason.
+        assert_eq!(refusal_reason("a view\n"), "");
+        assert_eq!(refusal_reason("{\"shown\":true}\n"), "");
+        assert_eq!(refusal_reason(""), "");
+    }
+
+    #[test]
+    fn the_evaluation_hands_back_the_root_and_the_reason_without_the_card() {
+        let r = Repo::new();
+        r.ledger("l");
+        let args = args_of(Some("l"), Some("show"), &[], false);
+        // A session with no ledger directory never gets the card, so the card is made by a
+        // session with a ledger of its own.
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new(Some("s-eval".into()), Some(dir.path().to_path_buf()));
+        let done = evaluate_run(&args, r.path(), today(), Err("none"), &session);
+        assert!(
+            done.outcome.stdout.starts_with(core::CARD),
+            "{:?}",
+            done.outcome
+        );
+        assert_eq!(done.outcome.code, 2);
+        assert!(!done.reason.is_empty() && !done.reason.contains(core::CARD));
+        assert_eq!(
+            done.root.as_deref().map(|p| p.canonicalize().unwrap()),
+            Some(r.path().canonicalize().unwrap())
+        );
+        let outside = tempfile::tempdir().unwrap();
+        let done = evaluate_run(
+            &args,
+            outside.path(),
+            today(),
+            Err("none"),
+            &Session::none(),
+        );
+        assert_eq!(done.root, None);
+        assert!(
+            done.reason.contains("not inside a git repository"),
+            "{}",
+            done.reason
+        );
     }
 
     #[test]
