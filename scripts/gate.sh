@@ -321,6 +321,20 @@ echo "GATE SECONDS -> TOTAL=$T_TOTAL PYTHON=$T_PYTHON FMT=$T_FMT CLIPPY=$T_CLIPP
 echo "gate.sh: PYTHON ran beside the Rust lanes, so TOTAL is not the sum of the lane times"
 echo "PYTHON LIGHT EXIT -> PYTHON_LIGHT=$PYTHON_LIGHT"
 echo "GATE EXITS -> FMT=$FMT CLIPPY=$CLIPPY LEAN=$LEAN DEFAULT=$DEFAULT FMT_STATE=$FMT_STATE"
+# One result line in the pool log, read by scripts/gate_runs.py: the lane exits and seconds printed above, and the kind of
+# checkout. The rule of 2026-11-21 (a linked worktree gates once, at integration) is judged by how often that gate is red,
+# and the two summary lines above reach stdout only. Best effort and silent like every pool-log line; a fixture whose
+# slot-pool.sh defines no gate_pool_event skips it (tests/gate-slot.sh case Z, W4).
+if declare -F gate_pool_event >/dev/null 2>&1; then
+    GATE_KIND=linked
+    [ "$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null)" != "$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)" ] || GATE_KIND=main
+    gate_pool_event result who=gate.sh pid="$$" checkout="$ROOT" kind="$GATE_KIND" \
+        head="$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo none)" \
+        dirty_tracked="$(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) ))" \
+        check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" \
+        exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_lean="$LEAN" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
+        seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_lean="$T_LEAN" seconds_default="$T_DEFAULT"
+fi
 # A red lane in a RAM slot may be the tier, not the code. The gate does not read lane output, so this
 # is printed on every red RAM run, with the figures a reader needs to judge it.
 if [ "${GATE_TIER:-}" = ram ] && { [ "$PYTHON_LIGHT" -ne 0 ] || [ "$FMT" -ne 0 ] || [ "$CLIPPY" -ne 0 ] || [ "$LEAN" -ne 0 ] || [ "$DEFAULT" -ne 0 ]; }; then
