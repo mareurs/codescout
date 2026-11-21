@@ -520,9 +520,10 @@ impl CodeScoutServer {
         // Published ONLY here — see `src/tools/rendezvous.rs` module doc for why
         // this must not move into any shared init path that `codescout mux` also
         // runs (W-47, docs/trackers/bug-fix-session-log.md).
-        let servers_dir = env.servers_dir.clone().or_else(|| {
-            crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("servers"))
-        });
+        let servers_dir = env
+            .servers_dir
+            .clone()
+            .or_else(crate::tools::rendezvous::default_servers_dir);
         let rendezvous = Arc::new(parking_lot::Mutex::new(
             crate::tools::rendezvous::Rendezvous::publish(servers_dir, session_key.id()),
         ));
@@ -3672,19 +3673,26 @@ pub async fn run(
                 .await
                 .map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?;
 
-            // Wait for service to end OR shutdown signal OR the idle window to elapse
-            tokio::select! {
+            // Wait for service to end OR shutdown signal OR the idle window to elapse. The reason is
+            // also written into this server's slot on the way out, so a server that is later found
+            // gone can be told apart from one that left by a path it saw (U-62).
+            let exit_reason: String = tokio::select! {
                 result = service.waiting() => {
                     match result {
-                        Ok(reason) => tracing::info!(instance = %instance_tag, ?reason, "service_exit"),
+                        Ok(reason) => {
+                            tracing::info!(instance = %instance_tag, ?reason, "service_exit");
+                            format!("service:{reason:?}")
+                        }
                         Err(e) => {
                             tracing::info!(instance = %instance_tag, %e, "service_exit join_error");
+                            crate::tools::rendezvous::mark_exit_for_this_server(&format!("join_error:{e}"));
                             return Err(anyhow::anyhow!("MCP server exited: {}", e));
                         }
                     }
                 }
                 reason = shutdown_signal() => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
+                    reason.to_string()
                 }
                 _ = idle_watchdog(idle_after, last_activity) => {
                     tracing::info!(
@@ -3693,8 +3701,10 @@ pub async fn run(
                         idle_shutdown_secs = idle_after.map(|d| d.as_secs()),
                         "service_exit"
                     );
+                    "idle_timeout".to_string()
                 }
-            }
+            };
+            crate::tools::rendezvous::mark_exit_for_this_server(&exit_reason);
 
             // Gracefully shut down all LSP servers. Bounded: a wedged LSP client must
             // never keep this process alive past a signal that asked it to exit — see
