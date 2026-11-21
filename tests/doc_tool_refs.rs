@@ -2275,3 +2275,26 @@ fn the_sidecar_prompt_scan_is_not_reading_an_empty_corpus() {
         scan.suppressed
     );
 }
+
+/// docs/trackers/codescout-usage-frictions.md U-58: TAXONOMY writes every ledger recipe as
+/// `doc(action=…)`, the field notation. In a project where `doc` is not an MCP tool
+/// (`[librarian] doc_over_mcp = false`) a reader who meets the first form without the mapping
+/// looks for a tool that is not there. The mapping must come BEFORE the first form: the
+/// reader acts on the first recipe it reaches.
+///
+/// Fails when the sentence is removed, and when it moves below the first `doc(action=`.
+#[test]
+fn taxonomy_says_how_to_send_a_doc_call_before_its_first_doc_call() {
+    let text = std::fs::read_to_string(repo_root().join("docs/TAXONOMY.md"))
+        .expect("docs/TAXONOMY.md is the surface under test");
+    let first_form = text
+        .find("doc(action=")
+        .expect("control: TAXONOMY holds `doc(action=` forms, or this test reads the wrong file");
+    let door = text.find("codescout call doc");
+    assert!(
+        door.is_some_and(|at| at < first_form),
+        "docs/TAXONOMY.md must say, before its first `doc(action=` form (byte {first_form}), \
+         that those forms are sent as `codescout call doc '<json>'` where `doc` is not an MCP \
+         tool. `codescout call doc` first appears at {door:?}."
+    );
+}

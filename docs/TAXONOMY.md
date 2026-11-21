@@ -14,6 +14,11 @@ follow the links for the controlling convention.
 > append. See [`architecture/augmented-artifacts.md`](architecture/augmented-artifacts.md)
 > for the mental model.
 
+> **Reading the `doc` calls** — Where `doc` is not an MCP tool (`[librarian] doc_over_mcp = false`,
+> the setting in this repo), send a call as JSON: `codescout call doc '{"action": …}'`. The command
+> `codescout call doc --schema` lists the fields. Every call on this page is written as
+> `doc(action=…)`, which gives those fields. Where `doc` is an MCP tool, call it by that name.
+
 ## Main taxonomy
 
 A **declared ledger** carries `entry_prefix: <PREFIX>` in its frontmatter (committed,
