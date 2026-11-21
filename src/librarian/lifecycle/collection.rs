@@ -62,7 +62,9 @@ pub struct LoadedCollection {
     /// loaders, which refuse the collection instead; the lenient loaders put each such file in
     /// the tree with empty text and name it here. An entry file of the collection folder is in
     /// `node().unparsed`; one below a nested readme is a `NestedCollection` problem of the tree
-    /// and is not in `unparsed`. The tree holds no other problem for an unread file.
+    /// and is not in `unparsed`. The loader drops the missing-fields problem that the empty text
+    /// of an unread file would give; the problems that come from the file's name stay (an unread
+    /// entry whose name is not a valid key still has its `Placement` problem).
     pub unread: Vec<Unread>,
 }
 

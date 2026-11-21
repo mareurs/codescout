@@ -19,12 +19,12 @@ use std::io::Write;
 use std::path::Path;
 
 use super::names::{plain_name, script, shadowed};
-use super::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
+use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, Unread};
 use crate::librarian::lifecycle::log::log_disagreement;
 
 /// What the check found in the collection folder and among the box's scripts.
@@ -38,9 +38,10 @@ pub struct Findings {
     pub log_disagreements: Vec<String>,
     /// The repo-relative scripts of the box that never run because a core verb has their name.
     pub shadowed: Vec<String>,
-    /// `<entry path>: not read: <reason>` for each entry file the check could not read. The rest of
-    /// the box is still checked; a box with an unread file is incomplete, so this is a finding.
-    pub unread: Vec<String>,
+    /// The entry files the check could not read. The rest of the box is still checked; a box with
+    /// an unread file is incomplete, so each is a finding. The text report says
+    /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
+    pub unread: Vec<Unread>,
 }
 
 impl Findings {
@@ -80,17 +81,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         problems,
         log_disagreements,
         shadowed: shadowed(root, key),
-        unread: loaded
-            .unread
-            .iter()
-            .map(|u| {
-                format!(
-                    "{}: not read: {}",
-                    clipped_to(&u.rel_path, UNREAD_PATH_CLIP),
-                    clipped(&u.reason)
-                )
-            })
-            .collect(),
+        unread: loaded.unread,
     })
 }
 
@@ -110,10 +101,21 @@ fn render_text(f: &Findings) -> String {
             )
         })
         .collect();
+    let unread: Vec<String> = f
+        .unread
+        .iter()
+        .map(|u| {
+            format!(
+                "{}: not read: {}",
+                clipped_to(&u.rel_path, UNREAD_PATH_CLIP),
+                clipped(&u.reason)
+            )
+        })
+        .collect();
     for (label, list) in [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
-        ("unread files", &f.unread),
+        ("unread files", &unread),
         ("shadowed scripts", &shadowed),
     ] {
         if !list.is_empty() {
@@ -183,7 +185,7 @@ pub fn check_box(
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
-                "unread": f.unread,
+                "unread": unread_json(&f.unread),
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
         )
@@ -370,7 +372,9 @@ mod tests {
         assert!(!f.is_empty(), "{f:?}");
         assert_eq!(f.unread.len(), 1, "{f:?}");
         assert!(
-            f.unread[0].starts_with("docs/trackers/ledgers/l/bad.md: not read: "),
+            f.unread[0]
+                .rel_path
+                .starts_with("docs/trackers/ledgers/l/bad.md"),
             "{f:?}"
         );
         assert_eq!(
@@ -398,13 +402,12 @@ mod tests {
         let (_, o) = r.check(true);
         assert_eq!(o.code, 1);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
-        let unread = v["unread"].as_array().unwrap();
-        assert_eq!(unread.len(), 1, "{v}");
-        assert!(
-            unread[0]
-                .as_str()
-                .unwrap()
-                .starts_with("docs/trackers/ledgers/l/bad.md: not read: "),
+        // The same shape and texts as `list --json`: `{path, reason}`, the reason whole.
+        let loaded = load_collection_lenient(r.0.path(), "l").unwrap();
+        assert_eq!(loaded.unread.len(), 1);
+        assert_eq!(
+            v["unread"],
+            json!([{"path": "docs/trackers/ledgers/l/bad.md", "reason": loaded.unread[0].reason}]),
             "{v}"
         );
         // A clean box has an empty `unread` and exits 0.

@@ -25,6 +25,7 @@ use chrono::{NaiveDate, Utc};
 use clap::Args;
 use serde_json::{json, Value};
 
+use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
@@ -131,21 +132,14 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> 
             for u in &loaded.unread {
                 text.push_str(&format!(
                     "  {}: {}\n",
-                    one_line_text(&u.rel_path),
-                    one_line_text(&u.reason)
+                    clipped_to(&u.rel_path, UNREAD_PATH_CLIP),
+                    clipped(&u.reason)
                 ));
             }
         }
         text
     };
     Ok(Outcome { code: 0, stdout })
-}
-
-/// `text` on one line: every control character becomes a space.
-fn one_line_text(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
 }
 
 /// Evaluate with the current directory and today's date, print, and exit with the code when it is
@@ -391,6 +385,41 @@ mod tests {
         let clean = Repo::new();
         clean.ledger("l");
         assert_eq!(parse(&clean.run("l", true))["unread"], json!([]));
+    }
+
+    // mutation: print the path and reason of an unread file raw (no flattening, no clip). A line
+    // separator in a file name would split the footer into lines of its own, in the context a
+    // session starts with.
+    #[test]
+    fn an_unread_file_with_a_line_separator_and_a_long_name_reads_on_one_clipped_line() {
+        let r = Repo::new();
+        r.ledger("l");
+        let name = format!("a\u{2028}b\u{2029}c{}", "x".repeat(230));
+        std::fs::write(
+            r.path().join(format!("docs/trackers/ledgers/l/{name}.md")),
+            [0xffu8, 0xfe, b'\n'],
+        )
+        .unwrap();
+        let out = r.run("l", false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            !out.stdout.contains(['\u{2028}', '\u{2029}']),
+            "no line separator reaches the text: {out:?}"
+        );
+        let footer = out
+            .stdout
+            .lines()
+            .skip_while(|l| *l != "1 file not read:")
+            .collect::<Vec<_>>();
+        assert_eq!(footer.len(), 2, "the footer is two lines: {out:?}");
+        let (path, reason) = footer[1].trim_start().split_once(": ").unwrap();
+        assert!(
+            path.starts_with("docs/trackers/ledgers/l/a b c"),
+            "separators read as spaces: {path:?}"
+        );
+        assert_eq!(path.chars().count(), 200, "{path:?}");
+        assert!(path.ends_with('…'), "{path:?}");
+        assert!(reason.chars().count() <= 100, "{reason:?}");
     }
 
     #[test]

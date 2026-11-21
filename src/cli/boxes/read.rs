@@ -28,7 +28,7 @@ const HEADING_LIST: usize = 40;
 /// The longest matching line a `find` hit shows, in characters, the `…` that marks a cut included.
 const MATCH_CLIP: usize = 120;
 /// The longest path an unread-file line shows, in characters, the `…` that marks a cut included.
-pub(super) const UNREAD_PATH_CLIP: usize = 200;
+pub(crate) const UNREAD_PATH_CLIP: usize = 200;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -77,12 +77,12 @@ pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
 /// `text` on one line (every control character, newline and tab included, and the Unicode line and
 /// paragraph separators U+2028 and U+2029, which line-based readers split on, become a space) and
 /// cut to [`TITLE_CLIP`] characters with `…`.
-pub(super) fn clipped(text: &str) -> String {
+pub(crate) fn clipped(text: &str) -> String {
     clipped_to(text, TITLE_CLIP)
 }
 
 /// `text` on one line, as [`clipped`], and cut to `max` characters with `…`.
-pub(super) fn clipped_to(text: &str, max: usize) -> String {
+pub(crate) fn clipped_to(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| {
@@ -112,7 +112,7 @@ fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
 }
 
 /// The `unread` array of a `--json` answer: `{path, reason}` per file.
-fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
+pub(super) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
     unread
         .iter()
         .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
@@ -644,7 +644,9 @@ fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, S
 /// `find` over the loaded box `key`: the entries searched, as [`find`] says, in the order of
 /// [`rows`]. An entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
 /// no body hit, and is counted in the scope line: so is an entry file that the load could not read
-/// (`loaded.unread`), which is also named, with its reason, on a line of its own.
+/// (`loaded.unread`), which is also named, with its reason, on a line of its own. An unread file
+/// is counted as not read whatever its liveness: an archived or terminal one is counted without
+/// `--all`, because its liveness is unknown.
 fn find_in(
     root: &Path,
     key: &str,
