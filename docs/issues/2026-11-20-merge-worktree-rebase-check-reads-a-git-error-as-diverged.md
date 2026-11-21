@@ -1,11 +1,13 @@
 ---
 id: '8d8fdf59c300277d'
 kind: bug
-status: open
+status: fixed
 title: merge_worktree's rebase check reads any git failure as not-an-ancestor, so an unknown branch or a bad GIT_DIR gives a false diverged refusal
 tags:
 - cluster/unclassified
+closed: 2026-11-21
 opened: 2026-11-20
+unverified: 'The GIT_DIR trigger is handled but pinned by no test: the function inherits the process environment and does not scrub GIT_*, so a test would need a child process or env handling inside the function. The review probed it by hand with GIT_DIR=/nonexistent exported and the fixed function skipped.'
 ---
 
 ## Summary
@@ -48,11 +50,18 @@ None.
 
 ## Fix
 
-Treat any exit code other than 0 and 1 as `None` (skip), as the doc comment says. Add a test with a registration whose branch does not exist and assert `Ok`.
+`is_ancestor` maps exit 0 to `Some(true)`, exit 1 to `Some(false)` and every other outcome (another exit code, death by signal, spawn failure) to `None`, which both `match` arms already skip. The error text, the hint and the signature are unchanged.
+
+## Fix provenance
+
+- **SHA:** `8ba525857f60` (`experiments`)
+- **patch-id:** `cf383f8e29ce`
+
+Fast-forward merge, no merge commit. Full gate green on the tree rebased onto `995959a32`; `experiments` then moved by six documents that no test names, and the branch was rebased again before the merge.
 
 ## Tests added
 
-Unknown — under investigation.
+Five tests in the inline `tests` module of `src/librarian/tools/merge_worktree.rs`: the recorded branch does not exist (`Ok`; fails before the fix), the branch is merged into HEAD (`Ok`), the branch is ahead of HEAD (`Ok`), the branch has diverged (`Err` naming `has diverged`; control) and no branch is recorded (`Ok`). Mutation: `s.success()` again turns the missing-branch test red; exit 1 mapped to `None` turns the diverged test red. Not pinned: the `GIT_DIR` trigger.
 
 ## Workarounds
 
@@ -60,7 +69,7 @@ None needed when the branch exists and the process exports no `GIT_*` variable.
 
 ## Resume
 
-Found during the audit of git spawn sites (2026-11-20). Not fixed.
+Fixed. Open point: `check_rebase_invariant` does not scrub `GIT_*` from its two git calls, so a hook-exported variable decides what it asks. Whether any real caller runs with one exported is not established.
 
 ## References
 
