@@ -5,7 +5,7 @@ Input is one JSON object, as the first argument or on stdin:
      "fields": {"severity": "med", "surface": "...", "build": "..."}}
 `status` is optional and goes through unchanged; the verb never picks `known` or `fixed`.
 The body comes raw from stdin with `--text`, so it never passes through JSON escaping:
-    codescout box albert-feedback file '{"entry_kind": "bug", "title": "...", "fields": {...}}'
+    codescout box albert-feedback file '{"entry_kind": "bug", "title": "...", "fields": {...}}' \
         --text body - <<'EOF'
     **Did:** ... Backslashes and tabs stay as they are.
     EOF

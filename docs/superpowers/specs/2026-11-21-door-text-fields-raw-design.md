@@ -107,7 +107,7 @@ An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output decl
 
 ### D6 — what teaches it
 
-- `.codescout/system-prompt.md`, the Project Rules line about the door: a markdown body goes `codescout call doc '<json without the body>' --text body - <<'EOF'` … `EOF`; several bodies go through files with `--text <field> <file>`. The current heredoc-of-JSON form is no longer given for a markdown body.
+- `.codescout/system-prompt.md`, the Project Rules line about the door: a markdown body goes `codescout call doc '<json without the body>' --text body - <<'EOF'` … `EOF` for `create` (and `append_entry`), and `--text /patch/body - <<'EOF'` for an `update` that overwrites a whole body (`update` takes `body` only under `patch`; a top-level `body` is `create`'s field; surgical edits use `--text /patch/body_edits/<i>/content <source>`); several bodies go through files with `--text <field> <file>`. The current heredoc-of-JSON form is no longer given for a markdown body.
 - The door's `--help` for `input` and `--text`, with one example for a top-level field from stdin and one for a `body_edits` item from a file.
 - `src/prompts/guides/scripting.md` (`get_guide("scripting")`): one line saying that a body in a `codescout py` script goes in a raw string (`r"""…"""`) or is read from a file, because `"C:\temp"` is a TAB in a Python literal as in JSON. Raised by the Code Mode research session (764cde1f, 2026-11-21), which also judged `--text` the right layer: Code Mode's point is that the model never hand-encodes the transport, and `--text body -` applies it to the shell door, while `codescout py` stays the layer for composing several calls.
 - The answer of a successful `--text` call is unchanged (the tool's result). *(Builder's call: whether to report which fields came from `--text`.)*
@@ -122,7 +122,7 @@ An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output decl
 
 ## Success
 
-- A body holding a backtick, `$HOME`, `"`, `'`, `\` and three lines is written verbatim by **one** `run_command` call of the form `codescout call doc '<json>' --text body - <<'EOF'`, and by `codescout box horizon add '<json>' --text body - <<'EOF'`. A test asserts the bytes.
+- A body holding a backtick, `$HOME`, `"`, `'`, `\` and three lines is written verbatim by **one** `run_command` call of the form `codescout call doc '{"action":"create",…}' --text body - <<'EOF'` (or `update` with `--text /patch/body -`), and by `codescout box horizon add '<json>' --text body - <<'EOF'`. A test asserts the bytes.
 - Two `body_edits` sections from two files land verbatim in one call.
 - The reproduction of `C:\temp\new` through `codescout call doc - <<'EOF'` (JSON on stdin) is refused, names `/body` and TAB, and its hint shows `--text body -`.
 - The same body sent with `<<EOF` (unquoted) is refused by `run_command` before it runs.
