@@ -1,7 +1,7 @@
 ---
 id: ca034537efc6bc83
 kind: plan
-status: draft
+status: done
 title: 'Frictions box, inbox tier: implementation plan (plan A of the frictions box design)'
 tags:
 - frictions

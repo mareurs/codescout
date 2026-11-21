@@ -1,7 +1,7 @@
 ---
 id: d384dbeaff30e70d
 kind: plan
-status: draft
+status: done
 title: 'Frictions box, usage rows: implementation plan (plan B of the frictions box design)'
 tags:
 - frictions
