@@ -1,0 +1,310 @@
+---
+kind: spec
+status: draft
+title: 'Box lifetimes, templates and promotion: a session scratch box, boxes made from templates, and one rule for how an entry ends: design'
+tags:
+- boxes
+- trackers
+- lifecycle
+- cli
+topic: box lifetimes, templates and promotion
+---
+
+# Box lifetimes, templates and promotion
+
+**Status:** draft for the operator's review. Written by session `150acfa9` on 2026-11-21.
+**Source:** a conversation with the operator on 2026-11-21 (held in Romanian; the decisions are given in English below). It follows the box core design (`docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`) and a measurement of the flat trackers made the same day.
+**Rests on:** the box core, parts 1 and 2. Part 1 is in execution (session `9052a7f8`, branch `feat/box-core-part-1-20261121`). Part 2 (the write verbs) has no plan yet.
+
+## Intent
+
+The operator wants three things.
+
+1. A box that is very easy to create, from a template with a name.
+2. A tracker that belongs to one session and disappears with that session.
+3. A way to distil what is worth keeping into knowledge, in a box that lasts.
+
+Why: the repository has many session trackers. Nothing ends them, and nothing moves their lessons to a place where a later session finds them. The measurement below shows the size of that loss.
+
+## Operator decisions (2026-11-21)
+
+1. The templates replace the old systems (the archetypes of `tracker_design`, the copied `docs/templates/session-log.md`). They do not sit beside them.
+2. The set of templates is measured from the trackers and the history of this repository, not designed from a list of ideas.
+3. A session scratch box lives **outside git** and disappears. Only what was promoted enters git (option A of the conversation).
+4. A work log lives **in git**, under `streams/`, and is archived at its end (option B).
+
+Earlier decisions that still hold: entry identity is the file name, with no `F-N` counters ("forget ids for now"); the design is for this machine and these sessions first.
+
+## Evidence (measured 2026-11-21 at `experiments` `5be8babde`)
+
+Instrument: `codescout trackers inventory --json` over every file `docs/trackers/*.md` and `docs/trackers/archive/*.md` at `HEAD`, grouped by a script by file name and record shape. Git history per file from `git log --follow`. The scripts are in the session scratchpad and are not committed.
+
+**The 82 flat trackers at the top level, by shape:**
+
+| Shape | Live files | Records | Real lifetime |
+|---|---:|---:|---|
+| ledger with a prefix (`R`, `OB`, `T`, `CAP`, ...) | 23 | 627 | never ends |
+| page of prose, no records | 18 | 0 | not clear |
+| work log with `F-N` and `W-N` (named "session log") | 17, and 30 archived | 808, and 232 | one work stream |
+| queue of remaining work (`resume-*`, residuals) | 12 | 168 | one work stream |
+| dated note written once (handoff, audit) | 12 | 40 | one session |
+
+**The 1040 `F-N` and `W-N` records of the 47 work logs:**
+
+- About 5% carry a promotion status: 32 `promoted-to-bug-tracker`, about 17 promoted to permanent documents.
+- 324 are `validated` wins that stayed in the log.
+- 107 are `open`; 13 of those are in logs that were archived.
+- 130 have no status.
+
+**How the work logs end:**
+
+- A "session log" is not of one session. `bug-fix-session-log.md` has 425 commits from at least 64 sessions.
+- 11 of the 17 live logs have had no commit for 28 days or more.
+- Most of the 30 archived logs have their last commit on 2026-08-24 or 2026-10-30: two clean-ups made by hand.
+
+**The current target of distillation does not work as knowledge:** `reconnaissance-patterns.md` has 8849 lines and 140 entries, and 92 of them are `open`.
+
+**A case from the same day:** the operator closed four idle sessions. The open questions of session `39db8aaf` were only in its conversation. Session `150acfa9` wrote them by hand into the `residuals` box (`f7d77ae4f21e`).
+
+**Limits of these numbers.** Promotion was counted by the status word, so an entry that was promoted with no status change is not counted. The status sums take the 8 most frequent values of each file. The 82 files were grouped by name and record shape; they were not each read. The shape of research material (75 files in `.codescout/memories/research/`, 102 in `docs/research/`) was not measured.
+
+## What exists (read 2026-11-21)
+
+- **The folder is the lifecycle.** `Lifecycle::{Ledger, Stream, Temp}` and `TRACKERS_DIR = "docs/trackers"` (`src/librarian/lifecycle/layout.rs`). `Stream` and `Temp` require an exit condition (`requires_exit`). `temp/` is parked: the lifecycle spec waits for data (`docs/superpowers/specs/2026-11-11-tracker-lifecycle-design.md`, D2).
+- **A box is loaded from a root and a key.** `load_collection(root, key)` looks for `docs/trackers/<lifecycle>/<key>/` with a readme under `root`; `load_collection_dir(root, dir)` loads one folder (`src/librarian/lifecycle/collection.rs`).
+- **A stream ends by a move.** The whole folder goes to `streams/archive/`; no key changes (the same spec, D3). The check `stream_all_terminal` exists (`src/librarian/lifecycle/checks.rs`). No command does the move: `doctor` reports and never moves.
+- **Promotion is two labelled lines, and no verb writes them.** `Promoted from` is a backward label (`BACKWARD_LABELS`, `src/librarian/lifecycle/relations.rs`). A test there names `Promoted to` as "declared-not-wired".
+- **One promotion verb exists, inside one box.** `frictions/promote.py` moves an inbox entry to `open` in the same box.
+- **An entry template exists.** The section `## Entry template` of a readme is the body of a new entry (`entry_template`, `src/librarian/lifecycle/write.rs`).
+- **Session liveness exists in the binary.** `SessionRegistry::resolve(session_id, probe) -> ClaimLiveness` (`src/librarian/session_registry.rs`) reads `$HOME/.claude*/sessions/*.json` and checks the socket, the process and `procStart`. `CLAUDE_CODE_SESSION_ID` names the caller's session (`src/tools/session_key.rs`); a subagent shares it with its parent.
+- **A place outside the repository exists, with its reason.** Scratch goes under `${CODESCOUT_RESIDENT_ROOT:-$XDG_CACHE_HOME/codescout-resident}/<repo>/`, where `<repo>` is the base name of the main checkout, so a linked worktree shares it (`scripts/resident-scratch.sh`, `docs/conventions/resident-scratch-location.md`). Scratch inside the repository broke rust-analyzer's watcher (bug `35bcf086deeb7cbe`).
+- **The template idea is recorded.** Horizon entry `2026-11-18-a-box-template-is-a-readme-schema-and-a-list-of-verb-names`. It names three missing things: a place, a command, and verbs by name instead of by copy. The box core removes the third: the core verbs come from the binary, so a template copies no code.
+- **The rule that joins creation and ending is recorded.** Horizon entry `2026-11-18-an-auto-created-box-is-a-stream-with-a-mechanical-end`: a mechanism may create a box only when the same mechanism can end it; ending is an archive move, never a delete.
+- **Two older template systems exist.** `src/librarian/tools/tracker_design.rs` has 8 archetypes for flat trackers. `docs/templates/session-log.md` is copied by hand and by the `reconnaissance` skill.
+
+## Goals, non-goals, anti-goals
+
+**Goals**
+
+- One command makes a box from a named template.
+- Three lifetimes, each with a place and a mechanical end: session, work stream, permanent.
+- One rule for how an entry of a session box or a stream ends. The rule makes the end of the box a check on its entries.
+- One verb moves an entry to a box that lasts and records the link in both places.
+- A dead session's scratch stays readable until its open entries are promoted or dropped.
+
+**Non-goals**
+
+- Moving the 82 flat trackers. That is a later, operational step with `codescout trackers apply`.
+- The templates `issues`, `research` and `lessons`. They come in a second wave, each after its own measurement.
+- Maintenance that acts without a caller (project 3 of the box pattern spec).
+- Entry counters such as `F-N`.
+
+**Anti-goals** (the design has failed if one of these happens, even if every command works)
+
+- A box is created faster than it is ended, so boxes pile up as the 90 trackers did.
+- A scratch entry that nobody decided about is deleted silently.
+- A session scratch box makes commits, or writes a file inside a checkout.
+- A second place to describe a box appears beside its readme (a registry, a catalog row that must agree).
+- A template is added to the binary because it sounds useful, with no existing instances.
+
+## Approaches
+
+**A. Lifetime is a place; a template is one Markdown file; promotion is a core verb.** (chosen) The three lifetimes map to three places: outside git, `streams/`, `ledgers/`. A template is a readme with a small header. The core gets three verbs: `new`, `promote`, `end`. Cost: the box loader must read a box from a root outside the repository, and the write path of a scratch box must not need the catalog.
+
+**B. Keep everything in git and delete scratch boxes with a commit at the end.** Rejected by the operator's decision 3. It also makes one commit for each note (26 commits named "note filed 1 entry" landed in one hour on 2026-11-21), and a delete breaks every citation of the box.
+
+**C. No session box; a session writes to the work log, and a sweep distils later.** Rejected because it is what exists. 11 of 17 live logs are quiet for 28 days or more, and 324 validated wins were never moved. A sweep that depends on a person's care is the shape that failed.
+
+**D. Use Claude Code's own memory or the conversation transcript as the session scratch.** Rejected: neither is readable by a peer session through the box verbs, and the personal instructions of this machine forbid durable facts in the per-profile memory. The four sessions closed on 2026-11-21 showed the cost of state that lives only in a conversation.
+
+## Decisions
+
+### D1 — Three lifetimes, each a place
+
+**Decision:** a box has one of three lifetimes, and the place of its folder states it.
+
+| Lifetime | Place | Ends when | Ending is |
+|---|---|---|---|
+| `scratch` (one session) | `<resident root>/<repo>/boxes/<session id>/`, outside every checkout | its session is not live and every entry is terminal, or the session runs `end` | removal of the folder |
+| `stream` (one work stream) | `docs/trackers/streams/<key>/`, in git | every entry is terminal and a caller runs `end` | a move to `streams/archive/` |
+| `ledger` (permanent) | `docs/trackers/ledgers/<key>/`, in git | never | entries close one at a time |
+
+**Context:** the lifecycle spec has two working lifetimes and one parked (`temp/`). The measurement shows a third in practice: 12 dated notes and the state of every session.
+**Alternatives considered:** `temp/` inside the repository as the session place (rejected: in git, so it makes commits, and files inside a checkout are walked by rust-analyzer's watcher); a lifetime key in the readme (rejected by the lifecycle spec, anti-goal 4: the folder and the key could disagree).
+**Consequences:** now easier: a session has a place for a note that costs no commit and no clean-up. Now harder: the binary reads boxes from two roots, and a scratch box is not visible from another machine.
+**Change scenarios absorbed:** a session is killed and its open items must survive on disk; the scratch root moves again (as it did after bug `35bcf086deeb7cbe`) and only one path rule changes.
+**Revisit-when:** the resident cache is cleared and open scratch entries are lost; or work moves between machines within one session.
+**Confidence:** medium. The place is settled by an existing convention. Whether the write path works outside a project root is not verified (see "Not verified").
+
+`temp/` inside the repository keeps its parked state. This design gives it no new meaning.
+
+### D2 — One rule for how an entry ends
+
+**Decision:** in a scratch box and in a stream, an entry is terminal in exactly three ways.
+
+- `done`: the work is finished and nothing is worth keeping (a fixed friction, a completed step).
+- `promoted`: the content went to a box that lasts, or to a file; the entry carries a `**Promoted to:**` line.
+- `dropped`: nobody will act on it; the entry carries a reason of one line.
+
+`validated` is not a status. A win that was confirmed is still `open` until someone promotes or drops it.
+
+**Context:** 324 wins stopped at `validated`, which read as finished. 130 records have no status.
+**Alternatives considered:** each template names its own terminal statuses (rejected: the end of a box would then need to know each template; today's logs have at least 14 status words); a `promoted` status without a required target (rejected: it is what `promoted-to-permanent-docs` is today, a word with no link).
+**Consequences:** now easier: "can this box end" is the existing check `stream_all_terminal`, for every template. Now harder: a writer must decide about each win; the work log loses its fine status words (`mitigated`, `fixed-verified`).
+**Change scenarios absorbed:** a new template is added and `end` needs no change; a status word is misread as terminal.
+**Revisit-when:** writers put the lost distinction back into titles or tags (for example "mitigated:" in many titles).
+**Confidence:** medium. The rule is simple; whether one `done` is enough for frictions is a guess to check on the first migrated logs.
+
+A ledger keeps its own statuses. This rule does not apply to it.
+
+### D3 — `promote` is a core verb, and it writes both ends
+
+**Decision:** `codescout box <key> promote <entry> --to <box>` creates an entry in the target box through that box's own `add` path, so the target schema is checked. It then sets the source entry to `promoted`. It writes `**Promoted to:** [[<target entry>]]` in the source and `**Promoted from:** <source>` in the target. `--to-file <path>` records a file as the target without writing to it; the file must exist.
+
+- The caller may pass `--kind`, `--title` and a new body. Without them, the title and body of the source are used.
+- For a source in a scratch box, the target gets the full content, and `Promoted from` names the session id as text. A link to a path outside git would not resolve.
+- The verb refuses, and writes nothing, when the target box does not exist, when the target schema refuses the entry, or when the source is already terminal.
+
+**Context:** promotion exists as two labels in a spec and as status words in 49 records. No verb does it.
+**Alternatives considered:** promotion as a status edit plus a manual `add` (rejected: it is two calls that can stop after the first, which leaves a `promoted` entry with no target); a `distill` verb that walks every open entry (rejected for now: it is a loop over `promote` and `close` that a caller can run; add it when the loop is shown to be the cost).
+**Consequences:** now easier: one call per lesson, and the link is checked. Now harder: `promote` writes in two boxes, so a failure between the two writes must leave the source unchanged.
+**Change scenarios absorbed:** `issues` becomes a box later, and `--to issues` replaces `--to-file docs/issues/...` with no change to the sources; a cross-box graph reads the two labels.
+**Revisit-when:** most promotions need a rewritten body, which would mean the verb saves little.
+**Confidence:** high for the shape. The order of the two writes is left to the builder, under the constraint above.
+
+### D4 — `end` is a core verb; a mechanism ends only what is decided
+
+**Decision:** `codescout box <key> end` ends a scratch box or a stream.
+
+- It refuses while one entry is not terminal, and it prints those entries. That list is the work of distillation.
+- For a stream it moves the folder to `streams/archive/` and commits the move.
+- For a scratch box it removes the folder.
+- For a ledger it refuses.
+
+The root box (`codescout box` with no key) reports what can end and what is stuck:
+
+- each stream whose entries are all terminal;
+- each stream with no commit for its `stale_after` period and with open entries;
+- each scratch box of a session that is not live, with its count of open entries.
+
+A scratch box of a dead session with **no** open entry is removed by the root box when it reports. A scratch box of a dead session **with** open entries is never removed by a mechanism. A live session reads it with `codescout box scratch --session <id>` and promotes or drops its entries.
+
+**Context:** the horizon rule allows a mechanism to create only what it can end. The four sessions closed on 2026-11-21 are the case of a session that cannot end its own box.
+**Alternatives considered:** a hook at session end that runs `end` (rejected as the only route: a killed session runs no hook; it may be added later as a reminder); an age limit that removes old scratch boxes (rejected: it is the silent loss named in the anti-goals).
+**Consequences:** now easier: the stale logs become a short list at every session start. Now harder: the root box does a removal, which is the first action of a report command; it is limited to folders whose every entry is terminal.
+**Change scenarios absorbed:** sessions die without notice; a new lifetime needs a different ending.
+**Revisit-when:** dead scratch boxes with open entries pile up (more than about 10 on this machine), which would show that nobody distils them.
+**Confidence:** medium. Removal by a report command is the part most likely to be changed in review.
+
+### D5 — A template is one Markdown file, and a box owns its readme
+
+**Decision:** a template is a Markdown file that is a readme plus a short header. `codescout box new <template> [<key>] --title <text>` makes a box from it.
+
+- The header gives `lifetime` (`scratch`, `stream` or `ledger`) and `singleton` (true when the repository has one such box, and then the key is the template name).
+- The rest is the readme of the new box: its schema keys, its prose, and its `## Entry template` section.
+- The binary carries a default set. A repository adds or replaces templates in `.codescout/templates/<name>.md`.
+- `codescout box new` with no argument lists the templates with one line each.
+- The new readme records `template: <name>`. Nothing reads it to change the box: a box owns its readme from its creation, and a later change of the template does not reach it.
+- A stream needs a key and a title from the caller. A scratch box needs nothing: the key is `scratch` and the session id comes from `CLAUDE_CODE_SESSION_ID`. The first `codescout box scratch add` creates it.
+
+**Context:** the horizon entry on templates; `horizon` itself was made by hand with one `doc(create)` call and a copied verb.
+**Alternatives considered:** a template as a folder with code (rejected: creation must write no new code, and the core verbs make code unnecessary); a registry of boxes and their templates (rejected: anti-goal, a second description beside the readme).
+**Consequences:** now easier: a new box is one command and a title. Now harder: an improvement of a template does not reach existing boxes.
+**Change scenarios absorbed:** a repository needs a template this one does not have; a template changes and old boxes must keep obeying the readme their entries were written under.
+**Revisit-when:** the second and third box of one template each need a schema change at creation (the test the horizon entry names).
+**Confidence:** high.
+
+### D6 — The first templates are the two with measured instances
+
+**Decision:** the binary ships two templates first.
+
+| Template | Lifetime | Entry kinds | Instances that justify it |
+|---|---|---|---|
+| `scratch` | scratch | `note`, `todo`, `handoff`, `question` | 12 dated notes written once; the open items of every closed session |
+| `worklog` | stream | `friction`, `win`, `residual` | 47 work logs; 12 queues of remaining work; the `residuals` stream |
+
+A template enters the binary only with two or more existing instances and the measurement that counted them. `issues` (one ledger; `docs/issues/` has 621 live files and a `_TEMPLATE.md`), `research` and `lessons` are candidates for the second wave. Their schemas are not fixed here.
+
+**Context:** operator decision 2; the Snow Lion rule "no interface before two concretes".
+**Alternatives considered:** ship five templates now, as the operator's examples suggest (rejected for now: the research shape was not measured, and `issues` needs a migration of 1807 files to be more than a name).
+**Consequences:** now easier: both templates can be checked against real files on the day they ship. Now harder: `issues` and `research`, which the operator named, wait.
+**Change scenarios absorbed:** a template turns out wrong and only two exist to correct.
+**Revisit-when:** the measurement for the second wave is done.
+**Confidence:** high for `worklog`; medium for the kinds of `scratch`, which come from 12 files and one day's case.
+
+### D7 — The old template systems leave when the new one covers their use
+
+**Decision:** `worklog` replaces `docs/templates/session-log.md`. The `reconnaissance` skill then writes a friction or a win with `codescout box <key> add --kind friction`. The archetypes of `tracker_design` leave after a measurement of their calls in `usage.db`, under the rule of horizon entry `2026-11-21-project-2-step-6-...` (an action leaves when it had at most 3 calls in 14 days from root sessions that did not build the path).
+
+**Context:** operator decision 1.
+**Not decided here:** the order against frictions plan C of session `764cde1f` ("the `reconnaissance` skill"), which changes the same skill.
+
+## How the parts connect
+
+```
+session            work stream                 permanent
+scratch box   -->  worklog (streams/<key>)  --> ledger (frictions, horizon, ...)
+ outside git        in git                      in git
+    |                  |                           ^
+    +---- promote -----+---------- promote --------+
+    |                  |
+   end: remove        end: move to streams/archive/
+```
+
+An entry moves to the right by `promote` only. A box on the left can end only when each of its entries is `done`, `promoted` or `dropped`.
+
+## Constraints
+
+- A scratch box writes no file inside any checkout and makes no commit.
+- A scratch box does not use the catalog (`librarian.db`). Its truth is its folder.
+- `promote` leaves the source unchanged when the write to the target fails.
+- No mechanism removes a folder that holds a non-terminal entry.
+- Every refusal prints one line with the reason and the next step, as the box core does (`NOT DONE — <reason>`).
+- The core card stays within its 800 bytes. `new`, `promote` and `end` are named in `codescout box help`, and the card gains at most one line for `scratch`.
+- Agent-facing text states the current situation only, with no history (`src/prompts/README.md`).
+
+## Tests that decide it
+
+1. `codescout box new worklog <key> --title <t>` in a temporary repository creates `docs/trackers/streams/<key>/readme.md` that `load_collection` loads with no finding, and a second run with the same key refuses.
+2. `codescout box scratch add` with `CLAUDE_CODE_SESSION_ID` set creates the box under a resident root given by `CODESCOUT_RESIDENT_ROOT`; `git status` of the checkout is unchanged, and no file of the checkout changed.
+3. `promote` from a stream to a ledger writes both labelled lines, and the relations parser reads `Promoted from` in the target as a backward relation.
+4. `promote` to a box whose schema refuses the entry leaves the source byte-identical.
+5. `end` on a stream with one `open` entry refuses and prints that entry; with every entry terminal it moves the folder to `streams/archive/` and every key still resolves.
+6. With a registry that reports a session dead: a scratch box with one open entry is listed by the root box and stays on disk; a scratch box with only terminal entries is removed.
+7. A subagent call (the same `CLAUDE_CODE_SESSION_ID`) writes into its parent's scratch box.
+8. A scratch entry promoted to a ledger names the session id in `Promoted from` and holds the full content.
+
+## Build order (proposal)
+
+1. **`promote` and `end` on streams, with the three terminal statuses.** It needs the write verbs of box core part 2. It acts on the boxes that exist and needs no new place.
+2. **Templates and `new`, with `worklog`.** Then `docs/templates/session-log.md` and the skill text change.
+3. **The scratch box.** The second root, the session key, the report and removal in the root box.
+4. **Migration of the 17 live work logs** with `codescout trackers apply`, one at a time. Operational, with the operator.
+5. **Second-wave templates,** each after its measurement.
+
+Each step ships working software on its own, so each gets its own plan.
+
+## Left to the builder
+
+- The order of the two writes of `promote`, under the constraint that a failure leaves the source unchanged.
+- Whether the scratch box reuses `load_collection_dir` with the resident folder as root, or a small loader of its own.
+- The names of flags beyond those written here, and the exact text of each refusal.
+- Where the default templates live in the source tree (`include_str!` files or constants).
+- How `end` commits the archive move under the shared-checkout rules (`docs/conventions/shared-checkout-commit-sequence.md`).
+
+## Not verified
+
+- Whether the write functions of the box core can write a box outside a project root. The frictions box holds an entry on `doc(create)` refusing in a temp-rooted workspace, so the door may refuse this root.
+- Whether `SessionRegistry` sees sessions of every profile on this machine at the time of the call; its own comment says a registry row is not liveness and gives the three-part check.
+- How many calls the `tracker_design` archetypes had in the last 14 days.
+- The shape of research material.
+- Whether one `done` status is enough for frictions.
+- Whether the resident root is ever cleared by a tool on this machine.
+
+## Writer's calls (to check while reading)
+
+- I chose removal of a fully decided scratch box by the root box, a report command. The alternative is a separate `codescout box sweep`.
+- I dropped `validated`, `mitigated` and `fixed-verified` as statuses in new work logs.
+- I put `issues` and `research`, which the operator named, in the second wave.
+- I made `residual` a kind of `worklog` instead of a template of its own, so the `residuals` stream becomes an instance of `worklog`.
+- I proposed the build order with `promote` and `end` first, before the scratch box.
