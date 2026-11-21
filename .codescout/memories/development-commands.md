@@ -9,6 +9,11 @@ Cargo commands below, inside a `target/` **leased from a pool for that one run**
 (`~/.cache/codescout-gate`, `scripts/slot-pool.sh`). `docs/conventions/gate-ordering.md`
 carries the full evidence for each command; this is the executable summary.
 
+**A linked worktree gates once, at integration** (operator 2026-11-21, for now): per commit it runs the
+targeted tests (`scripts/with-slot.sh cargo test …`); the full gate runs once on the rebased branch,
+before `git merge --ff-only`. Steps: `docs/RELEASE.md` § Integrating a Branch into a Moving
+`experiments`; what it gives up: `docs/conventions/gate-ordering.md` § A linked worktree gates once.
+
 ```bash
 ./scripts/fmt-mine.sh                           # replaces bare `cargo fmt`: formats only own/CLEAN paths
 cargo clippy --workspace --all-targets --features local-embed -- -D warnings
