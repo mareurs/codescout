@@ -1630,18 +1630,15 @@ fn a_refusal_under_json_is_one_not_done_object() {
 
 // mutation: route a help request of `new` to the make, as `new worklog x --title T -h`.
 //
-// Which assertion guards which spelling: `-h`/`--help` after the key and `--title T` are refused by
-// `parse_args` (unknown flag) if they reach the make, so there the exit code and the stdout bite and
-// no folder is made. In `x --title -h` the `-h` is the VALUE of `--title`: a make without the help
-// guard (`is_make` not asking `new_asks_for_help`) would take it as the title and make the box `x`,
-// so only that case makes the folder assertion fail, and it is asserted first.
+// `-h`/`--help` after the key and `--title T` would be refused by `parse_args` (unknown flag) if
+// they reached the make, so for them the exit code and the stdout are the guard; no folder is made
+// either way. The case where the folder is the guard is `x --title -h`, in its own test below.
 #[test]
 fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
     let fx = repo_fixture();
     for tail in [
         &["x", "--title", "T", "-h"][..],
         &["x", "--title", "T", "--help"],
-        &["x", "--title", "-h"],
     ] {
         let mut args = vec!["new", "worklog"];
         args.extend_from_slice(tail);
@@ -1662,6 +1659,22 @@ fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
             "{tail:?}"
         );
     }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+// mutation: `is_make` without `!new_asks_for_help(args)`. Here `-h` is the VALUE of `--title`, so a
+// make that ignores the help request takes it as the title and makes the box `x`: the folder
+// assertion comes first, so it is the one that fails.
+#[test]
+fn a_help_flag_in_the_place_of_the_title_value_makes_nothing() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "x", "--title", "-h"]);
+    assert!(
+        !fx.root.join("docs/trackers/streams/x").exists(),
+        "`-h` was taken as the title and made the box x"
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert_eq!(text(&out.stdout), codescout::cli::boxes::new::NEW_USAGE);
     assert!(!fx.root.join("docs/trackers").exists());
 }
 
