@@ -225,6 +225,27 @@ def test_a_database_with_no_door_rows_says_none(world, tmp_path):
 def test_the_door_section_names_what_the_door_cannot_see(world, tmp_path):
     _, body = world.verb.render(measure(world, tmp_path, DOOR_ROWS), 14, "usage.db", "cmd", NOW)
     assert "refused before the tool" in body
+
+
+def unparsed_door_row(session, days_ago=1):
+    """A door call whose input was not JSON: no `action`, the text kept under `_door.unparsed`."""
+    recorded = json.dumps({"_door": {"unparsed": "{not json"}})
+    return ("call:doc", stamp(days_ago), recorded, session, "recoverable_error")
+
+
+def test_door_calls_with_an_input_that_was_not_json_are_counted_apart_from_tool_errors(world, tmp_path):
+    result = measure(world, tmp_path, DOOR_ROWS + [unparsed_door_row("s5")])
+    assert result["door_unparsed"] == 1
+    assert result["door"]["failed"] == 2, "an input-stage refusal is a failed row"
+    assert result["door"]["actions"]["(no action)"] == 1
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "**Door calls whose input was not JSON:** 1" in body
+    (tmp_path / "plain").mkdir()
+    plain = measure(world, tmp_path / "plain", DOOR_ROWS)
+    assert plain["door_unparsed"] == 0
+    _, plain_body = world.verb.render(plain, 14, "usage.db", "cmd", NOW)
+    assert "**Door calls whose input was not JSON:**" not in plain_body
+
 def other_door_row(tool, session):
     return (f"call:{tool}", stamp(1), '{"path": "a"}', session)
 

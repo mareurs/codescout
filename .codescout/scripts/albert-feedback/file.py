@@ -64,9 +64,11 @@ def refuse(reason):
 
 def read_input():
     try:
-        data, _ = codescout.read_input()
+        data, rest = codescout.read_input()
     except codescout.InputError as e:
         raise refuse(str(e))
+    if rest:
+        raise refuse("unexpected argument(s): " + " ".join(rest))
     for name in ("entry_kind", "title", "body"):
         value = data.get(name)
         if not isinstance(value, str) or not value.strip():

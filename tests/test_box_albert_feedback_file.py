@@ -422,6 +422,8 @@ def test_an_unreadable_stdin_is_a_refusal_not_a_traceback(world, monkeypatch, ca
     out = capsys.readouterr().out
     assert code == 2
     assert out.startswith(REFUSAL)
+
+
 MARKDOWN = "**Did:** a tab\there, a regex \\d+\\n\\t, and a CRLF\r\nline, with é.\n"
 
 
@@ -446,6 +448,12 @@ def test_albert_feedback_file_refuses_a_mis_escaped_body(world, monkeypatch, cap
     assert code == 2
     assert out.splitlines()[0].startswith(REFUSAL)
     assert "/body" in out and "--text body -" in out
+    assert world.creates == []
+def test_albert_feedback_file_refuses_an_unexpected_argument(world, monkeypatch, capsys):
+    head = json.dumps(good())
+    code, out = run(world, monkeypatch, capsys, "", args=(head, "--encode"))
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL + "unexpected argument(s): --encode")
     assert world.creates == []
 
 

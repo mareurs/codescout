@@ -90,6 +90,8 @@ def test_call_sends_action_and_args_on_stdin(module, stub):
     (call,) = stub.calls()
     assert call["argv"][:3] == ["call", "doc", "-"]
     assert json.loads(call["stdin"]) == {"action": "append_entry", "id": "a", "title": "t"}
+
+
 def test_call_passes_encoded(module, stub):
     """`call` sends `json.dumps` output, so the door must not guard it (D4)."""
     stub.reply({"stdout": "{}"})
@@ -420,6 +422,8 @@ def test_only_create_records_created_files(module, stub, tmp_path, monkeypatch):
     module.doc.update(id="x", patch={})
     module.doc.get(id="x")
     assert not channel.exists()
+
+
 class NoRead(io.StringIO):
     """A stdin that fails the test when anything reads it."""
 
@@ -516,6 +520,10 @@ def test_a_first_argument_that_starts_with_a_brace_but_is_not_an_object_is_refus
 def test_json_argument_false_reads_json_from_stdin_and_leaves_a_brace_argument_to_the_verb(module):
     data, rest = module.read_input(['{"x": 1}'], io.StringIO('{"b": 2}'), json_argument=False)
     assert (data, rest) == ({"b": 2}, ['{"x": 1}'])
+def test_a_json_argument_with_leading_whitespace_is_the_input(module):
+    # The Rust door accepts leading whitespace before the object; so does `read_input`.
+    data, rest = module.read_input(['  \n{"x": 1}', "--days", "3"], NoRead())
+    assert (data, rest) == ({"x": 1}, ["--days", "3"])
 
 
 def test_text_from_stdin_while_the_json_comes_from_stdin_is_refused(module):

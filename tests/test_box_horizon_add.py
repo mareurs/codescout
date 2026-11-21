@@ -164,6 +164,8 @@ def test_an_answer_without_a_key_is_a_refusal(world, monkeypatch, capsys):
     world.create_result = {"id": "x"}
     code, out = run(world, monkeypatch, capsys, GOOD)
     assert code == 2 and out.startswith(REFUSAL + "the entry was created but the answer names no key")
+
+
 MARKDOWN = "# Why\n\nA tab\there, a path C:\\temp\\new, and a CRLF\r\nline, with é.\n"
 
 
@@ -183,4 +185,9 @@ def test_horizon_add_refuses_a_mis_escaped_body(world, monkeypatch, capsys):
     code, out = run(world, monkeypatch, capsys, text)
     assert code == 2 and out.startswith(REFUSAL)
     assert "/body" in out and "--text body -" in out
+    assert world.creates == []
+def test_horizon_add_refuses_an_unexpected_argument(world, monkeypatch, capsys):
+    head = json.dumps(GOOD)
+    code, out = run(world, monkeypatch, capsys, "", args=(head, "--encode"))
+    assert code == 2 and out.startswith(REFUSAL + "unexpected argument(s): --encode")
     assert world.creates == []

@@ -48,6 +48,8 @@ class CodescoutError(Exception):
         self.hint = hint
         self.stderr = stderr
         self.body = body
+
+
 class InputError(CodescoutError):
     """`read_input` refused the input: the JSON, a `--text` argument or a `--text` source."""
 
@@ -143,6 +145,8 @@ def hot_view(key):
         if is_json and isinstance(value, dict):
             return value
     raise _failure(proc)
+
+
 def _text_hint(field):
     return (
         f"Send the text raw instead: give the JSON without `{field}`, and add `--text {field} -` "
@@ -488,7 +492,7 @@ def read_input(argv=None, stdin=None, *, json_argument=True):
                 "text once"
             )
         seen[pointer] = field
-    argument = rest.pop(0) if json_argument and rest and rest[0].startswith("{") else None
+    argument = rest.pop(0) if json_argument and rest and rest[0].lstrip().startswith("{") else None
     terminal = argument is None and _is_tty(stdin)
     _check_stdin_use(argument is None and not terminal, texts)
     if argument is not None:

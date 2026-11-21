@@ -168,6 +168,11 @@ def measure(conn, since, exclude=()):
         ).fetchall()
     )
     door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
+    door_unparsed = conn.execute(
+        "select count(*) from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json) "
+        f"and json_extract(input_json, '$._door.unparsed') is not null{ex}",
+        (DOOR_TOOL, since, *ex_params),
+    ).fetchone()[0]
     other_door_calls = conn.execute(
         f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?{ex}",
         (since, DOOR_TOOL, *ex_params),
@@ -191,6 +196,7 @@ def measure(conn, since, exclude=()):
         "doc_actions": doc_actions,
         "doc_sessions": doc_sessions,
         "door": door,
+        "door_unparsed": door_unparsed,
         "other_door_calls": other_door_calls,
         "excluded": {"sessions": excluded_sessions, "rows": excluded_rows},
         "run_command": tools.get("run_command", 0),
@@ -245,6 +251,12 @@ def render(result, days, db_label, command_line, now):
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
     else:
         lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
+    if result.get("door_unparsed"):
+        lines += [
+            "",
+            f"**Door calls whose input was not JSON:** {result['door_unparsed']} (failed calls of the input "
+            "stage, counted in `failed` above; they are not tool errors and have no `action`).",
+        ]
     if result["other_door_calls"]:
         lines += [
             "",
@@ -284,8 +296,11 @@ def render(result, days, db_label, command_line, now):
         "a count, not a proof for each row. The counts overlap: a command with two phrases is in both.",
         "- A row whose `input_json` is missing or is not valid JSON has no `action` and is counted "
         "as `(no action)`.",
-        "- The door records a call that reaches the tool. A call refused before the tool (an unknown tool, "
-        "input that is not an object, no project) and a run that never starts are not rows. The window "
+        "- The door records a call from the parse of its input onward. An input that is not JSON, a control "
+        "character decoded from an escape, and a `--text` source that cannot be read are failed rows; a row "
+        "whose input was not JSON has no `action` and is counted as `(no action)`. A call refused before the tool "
+        "without a row (an unknown tool, input that is not an object, a `workspace` key, no project) and a run "
+        "that never starts are not rows. The window "
         "counts and the tool list above are MCP calls only; the door rows are in their own section. "
         "A binary built before the door recorded usage writes no door row, so \"none\" there may be "
         "\"not recorded\".",
