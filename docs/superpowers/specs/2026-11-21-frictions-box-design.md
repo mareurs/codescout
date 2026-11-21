@@ -1,7 +1,7 @@
 ---
 id: '99e350847a96cc16'
 kind: spec
-status: draft
+status: active
 title: 'Frictions box: one box for every tool friction, an inbox tier and a verified tier: design'
 tags:
 - frictions
@@ -178,3 +178,13 @@ A fresh reviewer (Opus) read this design as a builder and checked its claims in 
 - **A row after a `py` run is possible:** `run_script` waits for the child and returns its code (`src/cli/py/run.rs:193-220`). `run_verb_with` lets the verb write to the terminal's stderr (`src/cli/boxes/run_verb.rs:126-185`), so capturing the end of stderr changes that function (left to the builder).
 
 **Open, for the operator:** whether this project builds a cutover limited to the friction files, or waits for the whole-repository cutover.
+
+
+## Amendments after approval (2026-11-21)
+
+The operator approved this design on 2026-11-21. What changed since it was written:
+
+- **The migration ran** (step 4 of § 8): `669c76ebc` wrote `docs/trackers/ledgers/frictions/` (readme and `FR-1` to `FR-16`, `check` clean) and deleted `frictions.md`; `e40d64b46` repointed the links and the `FR-N` row of `docs/TAXONOMY.md`. The cutover refusal of 07:42Z did not recur on a snapshot of 08:17Z, so no scoped `cutover export` was built (the cause stays unexplained). `apply` read the old catalog from a fresh snapshot (`LIBRARIAN_DB`), because the clients of live sessions restart a stopped server within 4 to 10 seconds. The untracked `ecc-integration` files went to `~/.local/share/codescout-archive/ecc-integration-untracked-20261121/` (D9).
+- **Retracted: "the box commits updated entries".** The box commit step is built for new files only: `refusal` (`src/cli/boxes/commit.rs:89`) refuses a path that existed before the verb ran, and `commit_with` refuses one already in `HEAD`. Changing that is a change of the `commit: new-entries` contract, out of scope here. `promote` (and `memory(action="close")` for `duplicate`) therefore leave the entry uncommitted, and `promote` prints the path and the pathspec commit to run, as a `doc(update)` on a box entry needs today.
+- **Two constraints found in planning.** A verb may not use `subprocess` (`tests/test_box_verbs_write_only_through_the_door.py`), so `note` finds the main checkout's `usage.db` by reading the `.git` file of a linked worktree, not by running git. `codescout py` starts Python with `-P`, so a verb cannot `import` a sibling module, and a `_common.py` would be listed as a verb (`plain_name` accepts it); `recent.py` loads the helpers of `note.py` by path with `importlib`.
+- **Plans.** This design splits into three plans: A, the box (schema, verbs, Watchlist, teaching): `docs/superpowers/plans/2026-11-21-frictions-box-inbox.md`; B, the usage row for box verbs and `codescout py` (§ 3); C, the `reconnaissance` skill (§ 5, in `claude-plugins`).
