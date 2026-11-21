@@ -206,24 +206,27 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 row.live
             }
     };
+    // The status asked for, when there is one: the rows of other statuses are not what `--all`
+    // would add, so they are counted in neither hidden number.
+    let of_status = |row: &Row<'_>| {
+        opts.status
+            .as_deref()
+            .is_none_or(|word| row.node.meta.status == word)
+    };
     let shown: Vec<&Row<'_>> = all
         .iter()
         .filter(|row| searched(row))
-        .filter(|row| {
-            opts.status
-                .as_deref()
-                .is_none_or(|word| row.node.meta.status == word)
-        })
+        .filter(|row| of_status(row))
         .collect();
     let live = all.iter().filter(|row| row.live).count();
     // A row that is not live and not archived is terminal.
     let hidden_terminal = all
         .iter()
-        .filter(|row| !searched(row) && !row.node.archived)
+        .filter(|row| of_status(row) && !searched(row) && !row.node.archived)
         .count();
     let hidden_archived = all
         .iter()
-        .filter(|row| !searched(row) && row.node.archived)
+        .filter(|row| of_status(row) && !searched(row) && row.node.archived)
         .count();
 
     let stdout = if json {
@@ -398,7 +401,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             "2026-11-03-done  fixed  Done one\n\
-             2 live of 4 entries; 0 terminal and 1 archived are not shown (--all)\n"
+             2 live of 4 entries; 0 terminal and 0 archived are not shown (--all)\n"
         );
         let out = list_of(&r, &["--status", "open"]);
         assert!(out
@@ -435,6 +438,74 @@ mod tests {
                 .starts_with("no entry has the status fixed among the 1 entries searched"),
             "{out:?}"
         );
+    }
+    /// Under `--status S` the footer and `hidden` count only what `--all` would add: the archived
+    /// entries of status `S`.
+    #[test]
+    fn a_status_footer_counts_only_the_archived_entries_of_that_status() {
+        let r = box_of_four();
+        r.entry_with(
+            "k",
+            "2026-09-01-old-fixed",
+            "Old fixed",
+            "fixed",
+            "2026-09-01",
+            true,
+        );
+
+        let out = list_of(&r, &["--status", "fixed"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-03-done  fixed  Done one\n\
+             2 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n"
+        );
+        let out = call(
+            &r,
+            Some("k"),
+            Some("list"),
+            &["--status", "fixed"],
+            false,
+            true,
+        );
+        assert_eq!(
+            parse(&out)["hidden"],
+            serde_json::json!({"terminal": 0, "archived": 1})
+        );
+        // The count is what `--all` adds: one more row.
+        let out = list_of(&r, &["--status", "fixed", "--all"]);
+        assert_eq!(
+            out.stdout
+                .lines()
+                .filter(|l| l.contains("  fixed  "))
+                .count(),
+            2
+        );
+
+        // `gone` is the one archived entry with status `open`.
+        let out = list_of(&r, &["--status", "open"]);
+        assert!(
+            out.stdout.ends_with(
+                "2 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_tries_the_normalised_title_equal_before_the_title_holding_it() {
+        let r = Repo::new();
+        r.ledger("k");
+        // No key holds `cache`; one title is `cache`, another only holds it.
+        r.entry_with(
+            "k",
+            "2026-11-01-aaa",
+            "Cache policy",
+            "open",
+            "2026-11-01",
+            false,
+        );
+        r.entry_with("k", "2026-11-02-bbb", "Cache", "open", "2026-11-02", false);
+        assert_eq!(resolved(&r, "cache").unwrap(), "2026-11-02-bbb");
     }
 
     #[test]
