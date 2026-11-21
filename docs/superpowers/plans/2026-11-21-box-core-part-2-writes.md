@@ -179,11 +179,12 @@ Input classes the spec implies and no single task would think of. The task that 
 
 - [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push.
 
-## Decisions for the operator
+## Decisions of the operator (2026-11-21)
 
-1. **`memory(box=…)` leaves MCP in the same wave?** The spec marks this as the writer's reading, not the operator's words, and asks for confirmation before that wave. This plan does not remove it. The plan leaves it for a later change.
-2. **One implementation for both routes (Task 1) or two?** Recommended: one, through `DocDoor`. The cost is a signature change across `src/memory/intent/boxes.rs` and its tests; the gain is that a fix of a core write reaches both routes.
-3. **Does the budget finding turn a box red?** Task 9 makes it a finding (exit 1), as the spec says, and orders it after the diet. Say if it should be a note instead.
+1. **`memory(box=…)` stays on MCP.** This plan does not remove it, and the wave that makes the core writes live does not either.
+2. **One implementation for both routes** (Task 1, `DocDoor`).
+3. **The budget finding is a finding** (exit 1), ordered after the diet (Task 9 after Task 8).
+4. **Execution: subagent-driven**, in a linked worktree; the final whole-branch review runs on Opus.
 
 ## Not verified
 
