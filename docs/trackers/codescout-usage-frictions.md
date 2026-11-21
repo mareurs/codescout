@@ -879,7 +879,13 @@ anchoring commit
 
 **Severity:** low.
 
-**Status:** open. Not verified: which checker the warning comes from.
+**Status:** fixed in `466646394`.
+
+**Root cause (verified):** the warning comes from `crate::ast::has_syntax_errors`, a tree-sitter parse of the whole file. tree-sitter-bash mis-parses valid constructs such as `$((10#$x))` and `${V:+$V;}`, so a file that holds one of them reports an error before and after every edit. `finalize_edit_content` already classified that case as `Clean`, but `perform_edit` ran its own check and ignored the classification.
+
+**Fix:** `perform_edit` warns only when `finalize_edit_content` returns `Introduced`, or when the edit breaks indentation that was clean before it. Red test `edit_file_stays_silent_on_a_file_tree_sitter_already_cannot_parse` (fixture: the real `slot_stamp_older_than` block of `slot-pool.sh`), guard `edit_file_still_warns_when_an_edit_breaks_a_bash_file_that_parsed`. Gate: every lane exit 0.
+
+**Not verified:** whether a batch (`edits[]`) call skips the check. The "larger batch edits gave no warning" observation above may be that, or the pre-existing-error rule; the code path was not read.
 
 ### U-60 — The commit guard's own provenance tool, `scripts/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
 
