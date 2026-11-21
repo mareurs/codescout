@@ -859,7 +859,7 @@ anchoring commit
 
 **Correction, found 2026-11-21:** `.codescout/system-prompt.md` (3966 bytes) DOES say it, at lines 33, 34 and 39, with the rule that every `doc(action=...)` in a guide or memory is the door's JSON. It never reached the agent. The persistent instructions channel holds 2048 characters and the dynamic budget is a few hundred, so a custom prompt that does not fit was named in the trim note (`status trimmed: custom instructions`) and dropped. `persistent_status_segments` had promised an overflow to the response channel that no code did.
 
-**Fixed in `335eb81a8`:** the prompt now arrives whole in the first tool response, once per activation, and a prompt that fits stays in the persistent channel only. Test `a_custom_prompt_that_does_not_fit_the_instructions_channel_arrives_in_the_response_block`, red before the change. Not checked live: a session after `cargo rb` and `/mcp`, whose first tool response must carry the text.
+**Fixed in `335eb81a8`:** the prompt now arrives whole in the first tool response, once per activation, and a prompt that fits stays in the persistent channel only. Test `a_custom_prompt_that_does_not_fit_the_instructions_channel_arrives_in_the_response_block`, red before the change. **Live check, 2026-11-21 13:3x, after `/mcp` with a binary built after `ae5c84086`:** the whole project prompt (`.codescout/system-prompt.md`, including the rule that names `codescout call doc`) arrived in a tool response, under `## Custom Instructions`, after the status block. It rode the third call after the reconnect (a `grep`); the first two calls (`run_command`) carried no block. Why the third and not the first is not shown.
 
 **Still open:** the refusal hints in `src/util/librarian_guard.rs` (22 `doc(action=` forms) and in `src/tools/read_file.rs`, and `docs/TAXONOMY.md` (23), name the MCP form and rely on that mapping rule.
 
@@ -962,7 +962,9 @@ anchoring commit
 
 **Checked:** unit cases in `src/tools/rendezvous.rs`, and `tests/server_exit_record.rs` with the real binary: SIGTERM leaves `exit=SIGTERM`, a closed stdin leaves `service:Closed`, SIGKILL leaves none and the next start logs it. Live probe: a binary without the change leaves no `exit` field, the new one does.
 
-**Not shown:** whether the disconnects recur, and what `ended.log` will say when they do.
+**Live, 2026-11-21 13:3x:** two `ended.log` lines from two `/mcp` reconnects. The first is my previous server (an old binary, so `exit` null, `ppid_alive` true). The second is the first server with the change: `exit` `SIGINT`, `ppid_alive` true, and the client's own log has `Sending SIGINT to MCP server process` at the same second, with the in-flight call failing `Connection closed`. That restart was the client's, not a crash.
+
+**Not shown:** whether the original unexplained disconnects recur, and what `ended.log` will say when they do. A line with `"exit":null` and `"ppid_alive":true` and no matching `Sending SIGINT` in the client log would be one.
 
 ### U-63 — After a handled SIGTERM or SIGINT the stdio server finishes its shutdown, but the process stays alive while the client holds stdin open
 
