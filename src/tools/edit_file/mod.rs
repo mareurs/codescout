@@ -1149,15 +1149,17 @@ async fn perform_edit(
     }
 
     let candidate = content.replace(old_string, new_string);
-    let (new_content, repair_note) = match finalize_edit_content(
+    let (new_content, repair_note, introduced) = match finalize_edit_content(
         std::path::Path::new(path),
         &content,
         candidate,
         new_string,
         |decoded| content.replace(old_string, decoded),
     ) {
-        RepairResult::Repaired(c) => (c, Some(REPAIR_NOTE)),
-        RepairResult::Clean(c) | RepairResult::Introduced(c) => (c, None),
+        RepairResult::Repaired(c) => (c, Some(REPAIR_NOTE), false),
+        RepairResult::Clean(c) => (c, None, false),
+        // The edit made a parse error the file did not have, and escape-decoding cannot fix it.
+        RepairResult::Introduced(c) => (c, None, true),
     };
     commit_edit(ctx, &resolved, &new_content).await?;
     // With `replace_all` the answer carries the number of replaced sites (see `with_replaced`).
@@ -1169,13 +1171,18 @@ async fn perform_edit(
         ));
     }
 
-    // Syntax check: warn if the edit introduced parse errors (non-fatal). Python also asks the
-    // indentation scanner, because tree-sitter recovers from a dedent to a column no block has
-    // and from a tab/space mix without an ERROR node, and CPython refuses both at import. This
-    // is the warn-don't-refuse site, so a scanner false positive costs a note, not a rewrite.
+    // Syntax check: warn if the edit introduced parse errors (non-fatal). "Introduced" is read from
+    // `finalize_edit_content`, which answers `Clean` for a file that already had errors: tree-sitter
+    // cannot parse `$((10#$x))` or `${V:+$V;}`, and asking only about the file after the edit made
+    // every single edit to such a script warn about an error the edit did not make (friction U-59).
+    // Python also asks the indentation scanner, because tree-sitter recovers from a dedent to a
+    // column no block has and from a tab/space mix without an ERROR node, and CPython refuses both
+    // at import; it is compared with the file before the edit for the same reason. This is the
+    // warn-don't-refuse site, so a scanner false positive costs a note, not a rewrite.
     if let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) {
-        if crate::ast::has_syntax_errors(&new_content, lang)
-            || crate::ast::has_indentation_errors(&new_content, lang)
+        if introduced
+            || (crate::ast::has_indentation_errors(&new_content, lang)
+                && !crate::ast::has_indentation_errors(&content, lang))
         {
             return Ok(with_replaced(
                 json!({
