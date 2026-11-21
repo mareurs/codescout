@@ -150,7 +150,8 @@ fn run_a_verb(
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
     }
-    // The core is asked before a script, so a script with a core name is never run. `check` is the
+    // The core is asked before a script, so a script with a core name is never run as a verb; the
+    // exception is `check.py`, which runs after the findings of the core `check`. `check` is the
     // box's own command: it reports first, and never commits.
     match verb {
         "check" => {
@@ -1058,6 +1059,73 @@ mod tests {
         assert_eq!(first["core_card"], core::CARD, "{first}");
         let second = parse(&call_in(&r, &s, Some("k"), None, &[], true));
         assert!(second["core_card"].is_null(), "{second}");
+    }
+
+    #[test]
+    fn a_box_with_check_py_lists_it_among_its_own_verbs_in_text_and_json() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(
+            ".codescout/scripts/k/check.py",
+            "\"\"\"Checks more.\n\nDetails.\"\"\"\n",
+        );
+        let out = r.run(Some("k"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let t = &out.stdout;
+        let at = |needle: &str| {
+            t.find(needle)
+                .unwrap_or_else(|| panic!("no {needle:?}: {t}"))
+        };
+        let order = [
+            at("\nstatuses: "),
+            at("\nown verbs:\n- check: Checks more. (runs after the core check)\n- note: N.\n"),
+            at("\nhot view: k "),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}: {t}");
+        assert!(!t.contains("shadowed"), "{t}");
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"],
+            json!([
+                {"name": "check", "description": "Checks more.", "runs_after_core_check": true},
+                {"name": "note", "description": "N."},
+            ]),
+            "{v}"
+        );
+        assert_eq!(v["shadowed"], json!([]), "{v}");
+
+        // Without a docstring the line holds the note alone.
+        r.write(".codescout/scripts/k/check.py", "print(1)\n");
+        let out = r.run(Some("k"), false);
+        assert!(
+            out.stdout
+                .contains("own verbs:\n- check: (runs after the core check)\n- note: N.\n"),
+            "{out:?}"
+        );
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"][0],
+            json!({"name": "check", "description": "", "runs_after_core_check": true}),
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn a_box_without_check_py_has_no_check_line_and_its_own_verbs_are_unchanged() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let out = r.run(Some("k"), false);
+        assert!(out.stdout.contains("own verbs:\n- note: N.\n\n"), "{out:?}");
+        assert!(!out.stdout.contains("- check:"), "{out:?}");
+        assert!(!out.stdout.contains("runs after the core check"), "{out:?}");
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"],
+            json!([{"name": "note", "description": "N."}]),
+            "{v}"
+        );
     }
 
     #[test]

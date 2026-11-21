@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
-use super::names::{folders, plain_name, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use super::names::{folders, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
@@ -82,8 +82,24 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
     })
 }
 
+/// What the open view adds to the description of a box's `check.py`.
+const AFTER_CHECK: &str = "(runs after the core check)";
+
+/// The own verbs of the box `key` as the open view lists them, sorted by name: its verbs, and its
+/// `check.py`, which the core `check` runs after its findings (`true` marks it).
+fn own_verbs(root: &Path, key: &str) -> Vec<(Verb, bool)> {
+    let mut list: Vec<(Verb, bool)> = verbs(root, Some(key))
+        .into_iter()
+        .map(|v| (v, false))
+        .chain(script(root, Some(key), "check").map(|v| (v, true)))
+        .collect();
+    list.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    list
+}
+
 /// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
-/// statuses), its own verbs and the scripts a core verb shadows, the hot view as `codescout
+/// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
+/// and the scripts a core verb shadows, the hot view as `codescout
 /// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
 /// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
@@ -103,7 +119,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         return Ok(hot);
     }
     let schema = loaded.schema();
-    let list = verbs(root, Some(key));
+    let list = own_verbs(root, key);
     let shadowed = shadowed(root, key);
     let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     let stdout = if json {
@@ -123,7 +139,13 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
                 "statuses": statuses,
                 "initial_status": schema.initial_status,
             },
-            "verbs": list.iter().map(verb_json).collect::<Vec<_>>(),
+            "verbs": list.iter().map(|(v, after_check)| {
+                let mut value = verb_json(v);
+                if *after_check {
+                    value["runs_after_core_check"] = json!(true);
+                }
+                value
+            }).collect::<Vec<_>>(),
             "shadowed": shadowed,
             "hot_view": hot,
             "readme": readme,
@@ -152,7 +174,23 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             statuses.join(", "),
             schema.initial_status
         );
-        text.push_str(&verb_lines("own verbs", &list));
+        let lines: Vec<Verb> = list
+            .iter()
+            .map(
+                |(v, after_check)| match (after_check, v.description.is_empty()) {
+                    (false, _) => v.clone(),
+                    (true, true) => Verb {
+                        description: AFTER_CHECK.to_string(),
+                        ..v.clone()
+                    },
+                    (true, false) => Verb {
+                        description: format!("{} {AFTER_CHECK}", v.description),
+                        ..v.clone()
+                    },
+                },
+            )
+            .collect();
+        text.push_str(&verb_lines("own verbs", &lines));
         if !shadowed.is_empty() {
             let _ = writeln!(text, "shadowed scripts, never run: {}", shadowed.join(", "));
         }

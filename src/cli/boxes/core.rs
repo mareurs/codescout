@@ -1,7 +1,8 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
 //! `check`, `find`, `help`, `list` and `show` are reserved names in every box: a script
-//! `.codescout/scripts/<key>/<name>.py` with one of them is never run. This module holds the table
+//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
+//! is `check.py`, which runs after the findings of the core `check`. This module holds the table
 //! of the five, the card that teaches them and the text of `help`. `run_a_verb`
 //! (`src/cli/boxes/mod.rs`) asks it first.
 
@@ -140,7 +141,8 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         return Ok(format!("{}\n  {}\n", core.usage, core.summary));
     }
-    // `verbs` leaves out a script named like a core verb: it is never run, so it is no verb.
+    // `verbs` leaves out a script named like a core verb: the core answers that name (`check.py`
+    // runs only after the core `check`), so it is no verb of its own here.
     let scripts = names::verbs(root, key);
     if let Some(script) = scripts.iter().find(|v| v.name == verb) {
         let bytes = std::fs::read(&script.path)
