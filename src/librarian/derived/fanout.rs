@@ -160,8 +160,9 @@ pub(crate) async fn read_members<T: Send + 'static>(
 /// The message a failed member is named with: [`BUSY`] when SQLite reported a lock held past the
 /// busy timeout anywhere in the chain; a refusal's own text; otherwise the outermost message only
 /// (an inner git message can name an absolute path), its full chain logged at `warn`. A text that
-/// still names `root` is replaced by [`COULD_NOT_READ`].
-fn failure_text(e: &anyhow::Error, root: &Path) -> String {
+/// still names `root` is replaced by [`COULD_NOT_READ`]. Doctor words its `not_run` reasons with it
+/// (E4d-R14), by the same rule.
+pub(crate) fn failure_text(e: &anyhow::Error, root: &Path) -> String {
     if is_busy(e) {
         return BUSY.to_owned();
     }

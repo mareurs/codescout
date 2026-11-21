@@ -936,8 +936,8 @@ fn scan_rendered_region_drift(
 /// document's old id from the session's own old ids (`old_ids`, which takes the catalog lock for
 /// the one read a linked-worktree session needs, and releases it).
 ///
-/// A derived index that will not open is the refusal `read_fresh` gives, passed on: a later task
-/// turns it into a `not_run` entry beside the old-catalog checks (E4d-R14).
+/// A derived index that will not open, an `old_ids` read that fails, or a `problem` row that does
+/// not decode is the error returned; [`read_derived_checks`] records it as `not_run` (E4d-R14).
 async fn read_key_violations(
     ctx: &ToolContext,
     project: &current_project::CurrentProject,
@@ -948,6 +948,79 @@ async fn read_key_violations(
     .await?;
     let ids = super::doc_ref::old_ids(ctx, project)?;
     Ok(key_violations(&problems, &ids))
+}
+
+/// A check that tried the derived path and could not run (E4d-R14): its name, why, and the
+/// checkout it did not cover, by [`checkout_name`] (never a path). Published in
+/// `summary.not_run`.
+///
+/// [`checkout_name`]: crate::librarian::derived::fanout::checkout_name
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct NotRun {
+    check: String,
+    reason: String,
+    scope: String,
+}
+
+/// What the derived half of a report gathered before the catalog lock (E4d-R14, R17).
+#[derive(Debug)]
+enum DerivedChecks {
+    /// The repository has not opted in (`derived_checkout` is `None`): the old path, whose
+    /// `by_check` key set and rows are what they were before the derived checks existed (C1).
+    OldPath,
+    /// The derived path was tried: the rows of the derived checks that ran, the checks that ran,
+    /// and the checks that did not, each with its reason.
+    Tried {
+        rows: Vec<Violation>,
+        ran: Vec<Check>,
+        not_run: Vec<NotRun>,
+    },
+}
+
+/// Run doctor's derived checks (the key checks, `Check::is_derived_path_only`) before the catalog
+/// lock, and never refuse the report for them (E4d-R14): a repository that has not opted in is
+/// [`DerivedChecks::OldPath`]; one whose opt-in git cannot read, or whose derived index will not
+/// open or read, gets a `not_run` entry per derived check while the catalog checks still run.
+///
+/// A refusal of [`derived_checkout`](super::derived_checkout) counts as a run that tried the derived
+/// path: whether the repository opted in is not known, and a quiet old-path answer would hide that
+/// the key checks of an opted-in repository did not run. A check that did not run is not a key of
+/// `by_check`, whose zero means "ran and found nothing" (E4d-R10).
+async fn read_derived_checks(ctx: &ToolContext) -> DerivedChecks {
+    let derived: Vec<Check> = Check::ALL
+        .iter()
+        .copied()
+        .filter(|c| c.is_derived_path_only())
+        .collect();
+    let not_run = |e: &anyhow::Error, root: &Path| DerivedChecks::Tried {
+        rows: Vec::new(),
+        ran: Vec::new(),
+        not_run: derived
+            .iter()
+            .map(|c| NotRun {
+                check: c.as_str().to_string(),
+                reason: crate::librarian::derived::fanout::failure_text(e, root),
+                scope: crate::librarian::derived::fanout::checkout_name(root),
+            })
+            .collect(),
+    };
+    match super::derived_checkout(ctx) {
+        Ok(None) => DerivedChecks::OldPath,
+        Ok(Some(project)) => match read_key_violations(ctx, project).await {
+            Ok(rows) => DerivedChecks::Tried {
+                rows,
+                ran: derived.clone(),
+                not_run: Vec::new(),
+            },
+            Err(e) => not_run(&e, &project.git_root),
+        },
+        // `derived_checkout` refuses only with a current project (it answers `None` first
+        // without one), so the checkout to name is there.
+        Err(e) => match ctx.current_project.as_deref() {
+            Some(cp) => not_run(&e, &cp.git_root),
+            None => DerivedChecks::OldPath,
+        },
+    }
 }
 
 /// The key checks' rows for `problems` (the `problem` rows of one checkout), in the order the
@@ -1081,22 +1154,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Backend state, and it AWAITS — so it must run before the `parking_lot` catalog lock below,
     // never inside it. See `scan_retired_vector_collections`.
     let retired_vector_violations = scan_retired_vector_collections(ctx).await;
-    // The key checks read the derived index, which is opened (and refreshed, when the checkout has
-    // moved) on a blocking thread, so they run here, before the catalog lock below, never under it
-    // (E4d-R17): a refresh behind that lock would block every other catalog user. `None` is a
-    // repository that has not opted in, and it is also what keeps the two checks out of
-    // `summary.by_check` (E4d-R10).
-    let key_violations = match super::derived_checkout(ctx)? {
-        Some(project) => Some(read_key_violations(ctx, project).await?),
-        None => None,
-    };
-    // Task 7 (review round 1, Commit B): `DoctorScope::new` no longer locks
-    // `ctx.catalog` internally — its cross-root-cites query takes a `&Connection`
-    // directly instead, so the catalog is locked exactly once, here, and the
-    // connection is threaded into `DoctorScope::new`. The earlier form locked
-    // twice (once inside `DoctorScope::new`, once here) relying on hoisting the
-    // first lock above the second to dodge `parking_lot::Mutex`'s non-reentrancy;
-    // this form has only one lock, so there is nothing to dodge.
+    // The derived checks read the derived index, which is opened (and refreshed, when the checkout
+    // has moved) on a blocking thread, so they run here, before the catalog lock below, never under
+    // it (E4d-R17): a refresh behind that lock would block every other catalog user. They never
+    // refuse the report (E4d-R14): what could not run is named in `summary.not_run`, and the
+    // catalog checks below run either way. `OldPath` is a repository that has not opted in, and it
+    // is also what keeps the derived checks out of `summary.by_check` (E4d-R10).
+    let derived_checks = read_derived_checks(ctx).await;
+    // `DoctorScope::new` takes the connection rather than locking `ctx.catalog` itself, so the
+    // report holds the catalog lock once, from here to the `drop` below. In a linked-worktree
+    // session `old_ids` (inside `read_derived_checks`) took and released its own short lock before
+    // this one; `parking_lot::Mutex` is not reentrant, so no lock may be held across that call.
     let cat = ctx.catalog.lock();
     let mut doctor_scope = scope::DoctorScope::new(effective_scope, ctx, &cat.conn)?;
     // A report only reads, and its ~25 scans read the same files again and again.
@@ -1111,11 +1179,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(unregistered_worktree_violations);
     all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
-    let derived_run = key_violations.is_some();
-    all_violations.extend(key_violations.into_iter().flatten()); // Roots that belong to a workspace this machine knows about but is not
-                                                                 // managing this session — the discriminator that lets the outside-roots check
-                                                                 // separate "another workspace's row" from "orphan". Needs the connection, so
-                                                                 // it runs inside the lock.
+    // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
+    let (derived_rows, derived_ran, not_run) = match derived_checks {
+        DerivedChecks::OldPath => (Vec::new(), Vec::new(), None),
+        DerivedChecks::Tried { rows, ran, not_run } => (rows, ran, Some(not_run)),
+    };
+    all_violations.extend(derived_rows);
+    // Roots that belong to a workspace this machine knows about but is not
+    // managing this session — the discriminator that lets the outside-roots check
+    // separate "another workspace's row" from "orphan". Needs the connection, so
+    // it runs inside the lock.
     let known_elsewhere = known_workspace_roots(ctx, &cat.conn);
     let (artifact_path_violations, mut outside_scoped_by_project) =
         scan_artifact_paths(&cat.conn, &roots, &known_elsewhere, &mut doctor_scope)?;
@@ -1538,11 +1611,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     //
     // `total == by_check.values().sum()` still holds — zeros add nothing —
     // which `summary_total_partitions_by_check` asserts.
-    // E4d-R10: the two key checks are keys only on a run that read the derived index; the old path's
-    // key set is what it was before they existed.
+    // E4d-R10, R14: a derived check is a key only when it ran; one that tried and could not is in
+    // `summary.not_run` instead, and the old path's key set is what it was before they existed.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
-        .filter(|c| derived_run || !c.is_derived_path_only())
+        .filter(|c| !c.is_derived_path_only() || derived_ran.contains(c))
         .map(|c| (c.as_str().to_string(), 0usize))
         .collect();
     for v in &all_violations {
@@ -1990,7 +2063,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     catalog_health.insert("audit".to_string(), audit_health);
     catalog_health.insert("hint".to_string(), json!(health_hint));
 
-    Ok(json!({
+    let mut report = json!({
         "violations": all_violations,
         "summary": {
             "total": total_violations,
@@ -2026,7 +2099,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
         .to_json(),
         "scope_fallback": scope_fallback,
-    }))
+    });
+    // Present exactly on a run that tried the derived path (E4d-R14): `[]` when every derived
+    // check ran. Inserted after the object is built, so the old path's summary is untouched.
+    if let Some(not_run) = not_run {
+        report["summary"]["not_run"] = json!(not_run);
+    }
+    Ok(report)
 }
 
 /// `doctor(fix="rehome", old_root=<old>, new_root=<new>)`, the call a move-candidate hint tells the
@@ -15709,6 +15788,715 @@ mod tests {
             id_at(&main, "docs/b/dup.md"),
             "no row: the id of <main>/<rel_path>"
         );
+    }
+
+    // ---- E4d Task 3: the file-grain fixture and the old-path snapshot ------------------------
+
+    /// The rows of the file-grain fixture: (id, rel_path, kind, status). Fixed ids, so the
+    /// old path's rows do not depend on the machine.
+    const FG_ROWS: &[(&str, &str, &str, &str)] = &[
+        (
+            "f000000000000001",
+            "docs/trackers/log.md",
+            "tracker",
+            "active",
+        ),
+        ("f000000000000002", "docs/notes/cite-1.md", "spec", "active"),
+        ("f000000000000003", "docs/notes/cite-2.md", "spec", "active"),
+        ("f000000000000004", "docs/notes/cite-3.md", "spec", "active"),
+        ("f000000000000005", "docs/notes/cite-4.md", "spec", "active"),
+        ("f000000000000006", "docs/notes/cite-5.md", "spec", "active"),
+        (
+            "f000000000000007",
+            "docs/trackers/q1.md",
+            "tracker",
+            "active",
+        ),
+        (
+            "f000000000000008",
+            "docs/trackers/q2.md",
+            "tracker",
+            "active",
+        ),
+        ("f000000000000009", "docs/notes/zz.md", "spec", "active"),
+        (
+            "f00000000000000a",
+            "docs/issues/2026-01-01-caveat.md",
+            "bug",
+            "fixed",
+        ),
+        (
+            "f00000000000000b",
+            "docs/issues/2026-01-02-sha-only.md",
+            "bug",
+            "fixed",
+        ),
+        (
+            "f00000000000000c",
+            "docs/issues/2026-01-03-open-anchored.md",
+            "bug",
+            "open",
+        ),
+        (
+            "f00000000000000d",
+            "docs/issues/2026-01-04-taken.md",
+            "bug",
+            "taken",
+        ),
+        (
+            "f00000000000000e",
+            "docs/issues/archive/2026-01-05-archived.md",
+            "bug",
+            "fixed",
+        ),
+        ("f00000000000000f", "docs/notes/fence.md", "spec", "active"),
+        (
+            "f000000000000010",
+            "docs/notes/premature.md",
+            "spec",
+            "active",
+        ),
+    ];
+
+    /// A document of the fixture: frontmatter (`kind`, `status`, `title`, plus `extra` lines)
+    /// and a body.
+    fn fg_doc(kind: &str, status: &str, title: &str, extra: &str, body: &str) -> String {
+        format!(
+            "---\nkind: {kind}\nstatus: {status}\ntitle: {title}\n{extra}---\n# {title}\n\n{body}"
+        )
+    }
+
+    /// The file-grain fixture (E4d Task 3): one committed checkout whose files make the
+    /// file-grain checks fire, and the old catalog's rows for its documents. `opt_in` commits
+    /// the catalog's ignore line, so the repository reads its derived index; without it the
+    /// repository has not opted in and doctor takes the old path. The root is
+    /// `<canonical temp dir>/checkout`.
+    fn file_grain_fixture(
+        opt_in: bool,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        use crate::librarian::derived::guard::IGNORE_LINE;
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        let ledger = fg_doc(
+            "tracker",
+            "active",
+            "Log",
+            "entry_prefix: LG\n",
+            "## LG-1 — conditional entry\n\n**Valid:** conditional — the release ships\n\n\
+             ## LG-2 — dated entry\n\n**Valid:** dated 2020-01-01\n\n\
+             ## LG-3 — undeclared entry\n\nBody.\n\n\
+             ## LG-4 — bad validity\n\n**Valid:** sometimes\n\n\
+             ## LG-5 — first\n\nOne.\n\n## LG-5 — second\n\nTwo.\n",
+        );
+        let mut files: Vec<(String, String)> = vec![("docs/trackers/log.md".into(), ledger)];
+        for n in 1..=5 {
+            files.push((
+                format!("docs/notes/cite-{n}.md"),
+                fg_doc(
+                    "spec",
+                    "active",
+                    &format!("Cite {n}"),
+                    "",
+                    "See LG-1, LG-2, LG-3 and LG-4.\n",
+                ),
+            ));
+        }
+        files.extend([
+            (
+                "docs/trackers/q1.md".to_string(),
+                fg_doc(
+                    "tracker",
+                    "active",
+                    "Q1",
+                    "entry_prefix: QQ\n",
+                    "## QQ-1 — a\n",
+                ),
+            ),
+            (
+                "docs/trackers/q2.md".to_string(),
+                fg_doc(
+                    "tracker",
+                    "active",
+                    "Q2",
+                    "entry_prefix: QQ\n",
+                    "Nothing yet.\n",
+                ),
+            ),
+            (
+                "docs/notes/zz.md".to_string(),
+                fg_doc("spec", "active", "ZZ", "", "See ZZ-7 and ZZ-8.\n"),
+            ),
+            (
+                "docs/issues/2026-01-01-caveat.md".to_string(),
+                fg_doc(
+                    "bug",
+                    "fixed",
+                    "Caveat",
+                    "unverified: \"not reproduced on CI\"\n",
+                    "Body.\n",
+                ),
+            ),
+            (
+                "docs/issues/2026-01-02-sha-only.md".to_string(),
+                fg_doc(
+                    "bug",
+                    "fixed",
+                    "Sha only",
+                    "",
+                    "## Fix provenance\n\n- **SHA:** `1234567`\n",
+                ),
+            ),
+            (
+                "docs/issues/2026-01-03-open-anchored.md".to_string(),
+                fg_doc(
+                    "bug",
+                    "open",
+                    "Open anchored",
+                    "",
+                    "## Fix provenance\n\n- **SHA:** `1234567`\n\
+                     - **patch-id:** `abcdef0123456789abcdef0123456789abcdef01`\n",
+                ),
+            ),
+            (
+                "docs/issues/2026-01-04-taken.md".to_string(),
+                fg_doc("bug", "taken", "Taken", "", "Body.\n"),
+            ),
+            (
+                "docs/issues/archive/2026-01-05-archived.md".to_string(),
+                fg_doc(
+                    "bug",
+                    "fixed",
+                    "Archived",
+                    "",
+                    "## Fix provenance\n\n\
+                     - **SHA:** `0123456789abcdef0123456789abcdef01234567`\n\
+                     - **patch-id:** `abcdef0123456789abcdef0123456789abcdef01`\n",
+                ),
+            ),
+            (
+                "docs/notes/fence.md".to_string(),
+                fg_doc("spec", "active", "Fence", "", "```\nnever closed\n"),
+            ),
+            (
+                "docs/notes/premature.md".to_string(),
+                fg_doc(
+                    "spec",
+                    "active",
+                    "Premature",
+                    "",
+                    "See docs/issues/archive/2026-01-03-open-anchored.md for the fix.\n",
+                ),
+            ),
+            (
+                "src/lib.rs".to_string(),
+                "// docs/issues/2026-01-03-open-anchored.md\npub fn f() {}\n".to_string(),
+            ),
+        ]);
+        if opt_in {
+            files.push((".gitignore".into(), format!("{IGNORE_LINE}\n")));
+        }
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(rel, text)| (rel.as_str(), text.as_str()))
+            .collect();
+        committed_checkout(&root, &refs);
+        let rows = FG_ROWS
+            .iter()
+            .map(|(id, rel, kind, status)| {
+                TestArtifactRowBuilder::new(id)
+                    .with_abs_path(root.join(rel))
+                    .with_kind(kind)
+                    .with_status(status)
+                    .build()
+            })
+            .collect();
+        (tmp, root, rows)
+    }
+
+    /// The context of a session in the fixture's checkout at `root`, its old catalog holding
+    /// `rows`, built as the MCP server builds it (`with_derived_reads`): whether the derived
+    /// index is read is the repository's own opt-in.
+    fn file_grain_ctx(
+        root: &std::path::Path,
+        rows: &[crate::librarian::catalog::artifact::ArtifactRow],
+    ) -> ToolContext {
+        let cat = Catalog::open_in_memory().unwrap();
+        for row in rows {
+            art_upsert(&cat, row).unwrap();
+        }
+        TestToolContextBuilder::new(cat)
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: root.to_path_buf(),
+            })
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::tools::testfixture::plain(root),
+            ))
+            .with_derived_reads()
+            .build()
+    }
+
+    /// `text` with every occurrence of the fixture's root written `$ROOT`, so a snapshot does not
+    /// depend on the temp directory.
+    fn rooted(text: &str, root: &std::path::Path) -> String {
+        text.replace(&*root.to_string_lossy(), "$ROOT")
+    }
+
+    /// E4d Task 3, the old-path snapshot (C1), written and run green BEFORE Task 3's code: a
+    /// repository that has not opted in keeps `violations`, `summary.by_check` and
+    /// `summary.total` byte for byte, over a fixture whose files make 14 of the 20 file-grain
+    /// checks fire. Only those named fields are compared (`catalog_health` holds maps that depend
+    /// on the machine). The temp root is written `$ROOT` and the age of a `dated` entry
+    /// `<N>d old` (it moves with the clock); every other byte of the serialized rows is pinned by
+    /// its SHA-256, and each row's check, id and path are spelled out so a failure says which
+    /// row moved.
+    #[tokio::test]
+    async fn the_old_doctor_report_is_byte_identical_when_not_opted_in() {
+        use sha2::{Digest, Sha256};
+
+        let (_tmp, root, rows) = file_grain_fixture(false);
+        let ctx = file_grain_ctx(&root, &rows);
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_none(),
+            "precondition: the repository has not opted in"
+        );
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        assert_eq!(report["summary"]["total"], 17);
+        assert_eq!(
+            serde_json::to_string(&report["summary"]["by_check"]).unwrap(),
+            concat!(
+                r#"{"abs_path_must_be_absolute":0,"abs_path_outside_managed_roots":0,"#,
+                r#""active_worktree_registration_root_missing":0,"ads_colon_in_abs_path":0,"#,
+                r#""archived_fix_sha_unresolvable":3,"augmentation_declaration_unparseable":0,"#,
+                r#""augmentation_declared_but_absent":0,"backslash_in_abs_path":0,"#,
+                r#""backslash_in_git_root":0,"cited_prefix_with_no_definer":0,"#,
+                r#""claim_held_by_dead_session":0,"claim_held_by_live_session":0,"#,
+                r#""claim_unresolvable_here":0,"claim_without_claimant":1,"#,
+                r#""declared_root_missing":0,"dotdot_segment_in_abs_path":0,"#,
+                r#""entry_cited_from_outside_but_undeclared":1,"entry_conditional_past_due":1,"#,
+                r#""entry_dated_stale":1,"entry_defined_twice":1,"#,
+                r#""entry_prefix_declared_twice":2,"entry_without_definition":0,"#,
+                r#""fix_anchor_missing_patch_id":1,"frontmatter_id_is_not_a_catalog_id":0,"#,
+                r#""frontmatter_id_mismatch":0,"frontmatter_status_mismatch":0,"#,
+                r#""ledger_defines_nothing":0,"missing_file":0,"#,
+                r#""non_terminal_status_with_fix_anchor":1,"open_bug_cited_from_source":0,"#,
+                r#""open_bug_under_live_edit":0,"params_behind_body":0,"params_status_drift":0,"#,
+                r#""premature_archive_citation":1,"rendered_region_drift":0,"#,
+                r#""retired_object_still_present":0,"retired_vector_collection_present":0,"#,
+                r#""row_behind_file":0,"sidecar_shape_drift":0,"sidecar_unparseable":0,"#,
+                r#""snapshot_drift":0,"terminal_status_with_caveat":1,"#,
+                r#""terminal_status_without_fix_anchor":1,"unregistered_worktree_dir":0,"#,
+                r#""unterminated_fence":1,"validity_unparseable":1,"worktree_scoped_row":0}"#,
+            ),
+            "the old path's by_check, keys and counts"
+        );
+        let shape: Vec<(String, String, String)> = report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    v["check"].as_str().unwrap().to_string(),
+                    v["artifact_id"].as_str().unwrap_or("null").to_string(),
+                    rooted(v["path"].as_str().unwrap(), &root),
+                )
+            })
+            .collect();
+        let expected: Vec<(String, String, String)> = [
+            (
+                "entry_defined_twice",
+                "f000000000000001",
+                "docs/trackers/log.md",
+            ),
+            (
+                "entry_prefix_declared_twice",
+                "f000000000000007",
+                "docs/trackers/q1.md",
+            ),
+            (
+                "entry_prefix_declared_twice",
+                "f000000000000008",
+                "docs/trackers/q2.md",
+            ),
+            (
+                "premature_archive_citation",
+                "null",
+                "docs/notes/premature.md",
+            ),
+            (
+                "terminal_status_with_caveat",
+                "f00000000000000a",
+                "docs/issues/2026-01-01-caveat.md",
+            ),
+            (
+                "entry_conditional_past_due",
+                "f000000000000001",
+                "docs/trackers/log.md",
+            ),
+            (
+                "entry_dated_stale",
+                "f000000000000001",
+                "docs/trackers/log.md",
+            ),
+            (
+                "entry_cited_from_outside_but_undeclared",
+                "f000000000000001",
+                "docs/trackers/log.md",
+            ),
+            (
+                "validity_unparseable",
+                "f000000000000001",
+                "docs/trackers/log.md",
+            ),
+            (
+                "archived_fix_sha_unresolvable",
+                "f00000000000000b",
+                "docs/issues/2026-01-02-sha-only.md",
+            ),
+            (
+                "archived_fix_sha_unresolvable",
+                "f00000000000000c",
+                "docs/issues/2026-01-03-open-anchored.md",
+            ),
+            (
+                "archived_fix_sha_unresolvable",
+                "f00000000000000e",
+                "docs/issues/archive/2026-01-05-archived.md",
+            ),
+            (
+                "terminal_status_without_fix_anchor",
+                "f00000000000000a",
+                "docs/issues/2026-01-01-caveat.md",
+            ),
+            (
+                "fix_anchor_missing_patch_id",
+                "f00000000000000b",
+                "docs/issues/2026-01-02-sha-only.md",
+            ),
+            (
+                "non_terminal_status_with_fix_anchor",
+                "f00000000000000c",
+                "docs/issues/2026-01-03-open-anchored.md",
+            ),
+            (
+                "unterminated_fence",
+                "f00000000000000f",
+                "docs/notes/fence.md",
+            ),
+            (
+                "claim_without_claimant",
+                "f00000000000000d",
+                "docs/issues/2026-01-04-taken.md",
+            ),
+        ]
+        .iter()
+        .map(|(c, i, p)| (c.to_string(), i.to_string(), format!("$ROOT/{p}")))
+        .collect();
+        assert_eq!(shape, expected, "each row's check, id and path, in order");
+        let days = regex::Regex::new(r"\b\d+d old\b").unwrap();
+        let normalized = days
+            .replace_all(
+                &rooted(
+                    &serde_json::to_string(&report["violations"]).unwrap(),
+                    &root,
+                ),
+                "<N>d old",
+            )
+            .into_owned();
+        let digest = format!("{:x}", Sha256::digest(normalized.as_bytes()));
+        assert_eq!(
+            digest, "382f226bcd5eaf9152f58a2730a49e9ba1d55e3266385d9462fd38f423e2f97c",
+            "the old path's serialized rows changed; they now read:\n{normalized}"
+        );
+    }
+
+    /// The 24 checks that read the old catalog on every path (E4d-R9: rows, overlay, params,
+    /// augmentation and schema), and the three that read no catalog (45-47).
+    const CATALOG_AND_NO_CATALOG_CHECKS: [&str; 27] = [
+        "abs_path_must_be_absolute",
+        "backslash_in_abs_path",
+        "ads_colon_in_abs_path",
+        "dotdot_segment_in_abs_path",
+        "abs_path_outside_managed_roots",
+        "missing_file",
+        "row_behind_file",
+        "frontmatter_id_mismatch",
+        "frontmatter_id_is_not_a_catalog_id",
+        "frontmatter_status_mismatch",
+        "backslash_in_git_root",
+        "worktree_scoped_row",
+        "active_worktree_registration_root_missing",
+        "retired_object_still_present",
+        "snapshot_drift",
+        "params_behind_body",
+        "params_status_drift",
+        "rendered_region_drift",
+        "ledger_defines_nothing",
+        "entry_without_definition",
+        "augmentation_declared_but_absent",
+        "augmentation_declaration_unparseable",
+        "sidecar_shape_drift",
+        "sidecar_unparseable",
+        "declared_root_missing",
+        "unregistered_worktree_dir",
+        "retired_vector_collection_present",
+    ];
+
+    /// A report that refused nothing: checks 1-24 and 45-47 are each a key of `by_check` (they
+    /// ran), and the fixture's unterminated fence, a file-grain row of the old catalog, is
+    /// reported.
+    fn assert_the_catalog_checks_ran(report: &Value) {
+        let by_check = report["summary"]["by_check"].as_object().unwrap();
+        for check in CATALOG_AND_NO_CATALOG_CHECKS {
+            assert!(
+                by_check.contains_key(check),
+                "{check} must have run: {by_check:?}"
+            );
+        }
+        assert_eq!(by_check["unterminated_fence"], 1, "{by_check:?}");
+    }
+
+    /// `summary.not_run` as (check, scope, reason) triples, in order.
+    fn not_run_of(report: &Value) -> Vec<(String, String, String)> {
+        report["summary"]["not_run"]
+            .as_array()
+            .unwrap_or_else(|| panic!("summary.not_run must be a list: {}", report["summary"]))
+            .iter()
+            .map(|e| {
+                (
+                    e["check"].as_str().unwrap().to_string(),
+                    e["scope"].as_str().unwrap().to_string(),
+                    e["reason"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// The two key checks did not run on the checkout `checkout`, each for a reason that holds
+    /// `reason_part` and names no absolute path; neither is then a key of `by_check`, whose
+    /// zero means "ran and found nothing" (E4d-R10, R14).
+    fn assert_the_key_checks_did_not_run(
+        report: &Value,
+        root: &std::path::Path,
+        reason_part: &str,
+    ) {
+        let not_run = not_run_of(report);
+        let checks: Vec<&str> = not_run.iter().map(|(c, _, _)| c.as_str()).collect();
+        assert_eq!(checks, ["duplicate_key", "invalid_key"], "{not_run:?}");
+        for (_, scope, reason) in &not_run {
+            assert_eq!(scope, "checkout", "the checkout, by its name: {not_run:?}");
+            assert!(reason.contains(reason_part), "{reason}");
+            assert!(
+                !reason.contains(&*root.to_string_lossy()),
+                "no absolute path in a reason: {reason}"
+            );
+        }
+        let by_check = report["summary"]["by_check"].as_object().unwrap();
+        assert!(!by_check.contains_key("duplicate_key"), "{by_check:?}");
+        assert!(!by_check.contains_key("invalid_key"), "{by_check:?}");
+    }
+
+    /// R14: an opted-in repository whose derived index will not open (bytes that are not a
+    /// database at the catalog path) still gets its report: checks 1-24 and 45-47 run against the
+    /// old catalog, and the key checks are named in `summary.not_run` with the refusal and the
+    /// checkout they did not cover.
+    // mutation: pass the refusal on (`?`) instead of recording it.
+    #[tokio::test]
+    async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_open() {
+        use crate::librarian::tools::testfixture::{break_derived_index, BROKEN_INDEX_REFUSAL};
+
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        break_derived_index(&root);
+        let ctx = file_grain_ctx(&root, &rows);
+
+        let report = call(&ctx, json!({}))
+            .await
+            .expect("a broken index must not refuse the report");
+
+        assert_the_catalog_checks_ran(&report);
+        assert_the_key_checks_did_not_run(&report, &root, BROKEN_INDEX_REFUSAL);
+    }
+
+    /// R14 with an index a newer build wrote (`user_version` above this build's schema): the
+    /// report exists and says the key checks did not run, and why.
+    #[tokio::test]
+    async fn doctor_reports_not_run_when_the_derived_index_schema_is_newer() {
+        use crate::librarian::derived::guard::CATALOG_NAMES;
+        use crate::librarian::derived::schema::{derived_catalog_in, SCHEMA_VERSION};
+
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        for name in CATALOG_NAMES {
+            let _ = std::fs::remove_file(root.join(name));
+        }
+        let path = derived_catalog_in(&root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        let ctx = file_grain_ctx(&root, &rows);
+
+        let report = call(&ctx, json!({}))
+            .await
+            .expect("an index of a newer schema must not refuse the report");
+
+        assert_the_catalog_checks_ran(&report);
+        assert_the_key_checks_did_not_run(&report, &root, "made by a newer codescout");
+    }
+
+    /// R14 with a repository git cannot open (its config does not parse), opted in at the commit:
+    /// whether it reads its derived index is not known, so the key checks did not run, and the
+    /// report says so beside the catalog checks.
+    #[tokio::test]
+    async fn doctor_reports_not_run_when_git_cannot_open_an_opted_in_repository() {
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        std::fs::write(
+            root.join(".git/config"),
+            "[core\n\trepositoryformatversion = x\n",
+        )
+        .unwrap();
+        let ctx = file_grain_ctx(&root, &rows);
+
+        let report = call(&ctx, json!({}))
+            .await
+            .expect("a repository git cannot open must not refuse the report");
+
+        assert_the_catalog_checks_ran(&report);
+        assert_the_key_checks_did_not_run(&report, &root, "git cannot open the repository");
+    }
+
+    /// The same broken repository, NOT opted in at its commit (Task 2 review I1): doctor gave a
+    /// report here before E4d and must still give one. The old path's `by_check` key set is kept
+    /// (the key checks did not run, so they are not keys); `not_run` says they were not run,
+    /// because whether the repository opted in could not be read.
+    #[tokio::test]
+    async fn doctor_gives_a_report_when_git_cannot_open_a_repository_that_has_not_opted_in() {
+        let (_tmp, root, rows) = file_grain_fixture(false);
+        std::fs::write(
+            root.join(".git/config"),
+            "[core\n\trepositoryformatversion = x\n",
+        )
+        .unwrap();
+        let ctx = file_grain_ctx(&root, &rows);
+
+        let report = call(&ctx, json!({}))
+            .await
+            .expect("a repository git cannot open must not refuse the report");
+
+        assert_the_catalog_checks_ran(&report);
+        assert_eq!(
+            report["summary"]["by_check"].as_object().unwrap().len(),
+            Check::ALL.len() - 2,
+            "the old path's key set"
+        );
+        assert_the_key_checks_did_not_run(&report, &root, "git cannot open the repository");
+    }
+
+    /// `summary.not_run` is present exactly on a run that tried the derived path (R14): an empty
+    /// list when every derived check ran, and absent on the old path.
+    // mutation: always publish `not_run`; publish it only when non-empty.
+    #[tokio::test]
+    async fn not_run_is_an_empty_list_on_a_derived_run_and_absent_on_the_old_path() {
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        let derived = call(&file_grain_ctx(&root, &rows), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(
+            derived["summary"]["not_run"],
+            json!([]),
+            "{}",
+            derived["summary"]
+        );
+        assert_eq!(derived["summary"]["by_check"]["duplicate_key"], 0);
+        assert_eq!(derived["summary"]["by_check"]["invalid_key"], 0);
+
+        let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
+        let old = call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+            .await
+            .unwrap();
+        assert!(
+            old["summary"].get("not_run").is_none(),
+            "the old path publishes no not_run: {}",
+            old["summary"]
+        );
+    }
+
+    /// The branches of `key_violations` no index can produce or no other test reaches (Task 2
+    /// review M3): a problem kind the key checks do not report is ignored; an `invalid_key` row
+    /// naming no path names no document, so it gives no row; a path whose file name the key rule
+    /// accepts gets the generic sentence with the key the build gave; a `duplicate_key` row with
+    /// no key still gives a row per holder, each keeping its id (`needs_id`, no key).
+    // mutation: report an unknown kind; index `rel_paths[0]` unguarded; drop the `Ok(_)` arm's key.
+    #[test]
+    fn key_violations_ignores_unknown_kinds_and_rows_that_name_no_document() {
+        use crate::librarian::derived::query::ProblemRecord;
+        use crate::librarian::tools::doc_ref::OldIds;
+
+        let root = std::path::Path::new("/srv/r");
+        let ids = OldIds::for_root(root);
+        let problem = |kind: &str, key: Option<&str>, paths: &[&str]| ProblemRecord {
+            kind: kind.to_string(),
+            key: key.map(str::to_string),
+            rel_paths: paths.iter().map(|p| p.to_string()).collect(),
+            origin: None,
+        };
+
+        let rows = key_violations(
+            &[
+                problem("entry_unparsed", None, &["docs/a.md"]),
+                problem("sidecar_missing", Some("a"), &["docs/a.md"]),
+                problem("invalid_key", Some("x"), &[]),
+            ],
+            &ids,
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+
+        let rows = key_violations(
+            &[problem("invalid_key", Some("fine"), &["docs/fine.md"])],
+            &ids,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "docs/fine.md");
+        assert_eq!(rows[0].key, None);
+        assert_eq!(
+            rows[0].artifact_id.as_deref(),
+            Some(ids.id_for("docs/fine.md").as_str())
+        );
+        assert_eq!(
+            rows[0].detail,
+            "the file name of \"docs/fine.md\" gives no valid document key (it gave \"fine\")"
+        );
+
+        let rows = key_violations(
+            &[problem(
+                "duplicate_key",
+                None,
+                &["docs/a/x.md", "docs/b/x.md"],
+            )],
+            &ids,
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for (row, rel) in rows.iter().zip(["docs/a/x.md", "docs/b/x.md"]) {
+            assert_eq!(row.check, "duplicate_key");
+            assert_eq!(row.path, rel);
+            assert_eq!(row.key, None);
+            assert_eq!(row.artifact_id.as_deref(), Some(ids.id_for(rel).as_str()));
+            assert!(
+                row.detail.contains("docs/a/x.md, docs/b/x.md"),
+                "{}",
+                row.detail
+            );
+        }
     }
 
     /// Seed an augmented tracker: a real file with `body`, plus an augmentation
