@@ -9,7 +9,7 @@ tags:
 - symbols
 opened: 2026-11-20
 severity: low
-unverified: 'The message change has tests and a gate whose default lane was run in a second run (11975 passed, 1 red that passed alone afterwards; its cause not shown by content); the first run of that lane failed on a full RAM-tier slot. NOT shown: which of hidden(true) and git_ignore(true) excludes .worktrees (both apply); the walk still skips the directory; the hint is not given for a hidden directory behind a wildcard or a git-ignored visible one. No live check of the new hint.'
+unverified: 'The message change has tests and a gate whose default lane was run in a second run (11975 passed, 1 red that passed alone afterwards; its cause not shown by content); the first run of that lane failed on a full RAM-tier slot. Live check 2026-11-21 (private release build of HEAD 182021468, default features, a plain directory with `.wt/src/a.txt` and `vis/b.txt`, tool `symbols`): the glob `.wt/src/*.txt` answered `no files matched glob pattern: .wt/src/*.txt` with the new hint naming `.wt`, and `vis/*.rs` answered the generic hint. That is the message only: the file in `.wt` exists and the walk still does not list it. NOT shown: which of hidden(true) and git_ignore(true) excludes .worktrees (both apply); the walk still skips the directory; the hint is not given for a hidden directory behind a wildcard or a git-ignored visible one; a live run inside a real `.worktrees` directory.'
 ---
 
 # BUG: a glob under `.worktrees` says no files matched, although the same files read by path, and the error does not say the walk skips hidden and git-ignored entries
@@ -63,6 +63,7 @@ Not done, a decision for the owner: let a glob whose literal prefix names a hidd
 - `fs::tests::a_glob_into_a_hidden_directory_says_the_walk_skips_it`: red on the old code (the hint was the generic text), green after.
 - `fs::tests::a_glob_with_no_match_in_a_visible_directory_does_not_blame_hidden_entries`: a guard, green before and after.
 - Gate of 2026-11-20: format, clippy, the lean lane (11878) and Python (2056) green in the first run; its default lane could not run (ENOSPC in the full RAM-tier slot, not the code), so it ran again on a disk slot: 11975 passed and 1 failed, `tools::run_command::attribution::tests::embedded_scripts_are_the_repo_copies`, which passed when run alone on the current sources (the file `scripts/write_targets.py` was rewritten on disk during that run; the cause was not compared by content); the doc tests passed.
+- Live check 2026-11-21 with a private release build of HEAD `182021468` (build removed afterwards): through the MCP server over stdio, `symbols` with the glob `.wt/src/*.txt` in a plain directory returned the zero error with the hint "The glob walk skips hidden (dot) directories and git-ignored entries, and `.wt` is hidden: …"; `vis/*.rs` returned the generic hint. The file `.wt/src/a.txt` existed, so the zero is the walk, as the bug says.
 
 ## Workarounds
 
