@@ -617,6 +617,8 @@ mod tests {
                 code: 0,
                 created: paths.iter().map(|p| p.to_string()).collect(),
                 before: before.iter().map(|p| p.to_string()).collect(),
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
             };
             commit_with(git, DIR, &self.schema(), "l", "file", &run)
         }

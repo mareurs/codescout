@@ -694,6 +694,12 @@ struct UsageRow {
 
 /// Every row of the project's `usage.db` whose tool is `call:box`, oldest first.
 fn box_rows(fx: &Fixture) -> Vec<UsageRow> {
+    tool_rows(fx, "call:box")
+}
+
+/// Every row of the project's `usage.db` whose tool is `tool` (a stored name, `call:` included),
+/// oldest first.
+fn tool_rows(fx: &Fixture, tool: &str) -> Vec<UsageRow> {
     let path = fx.root.join(".codescout/usage.db");
     let conn =
         rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -701,11 +707,11 @@ fn box_rows(fx: &Fixture) -> Vec<UsageRow> {
     let mut stmt = conn
         .prepare(
             "SELECT tool_name, outcome, error_msg, cc_session_id, COALESCE(input_json, 'null') \
-             FROM tool_calls WHERE tool_name = 'call:box' ORDER BY id",
+             FROM tool_calls WHERE tool_name = ?1 ORDER BY id",
         )
         .unwrap();
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([tool], |r| {
             let input: String = r.get(4)?;
             Ok(UsageRow {
                 tool_name: r.get(0)?,
@@ -947,11 +953,11 @@ fn a_json_flag_is_never_part_of_the_recorded_args() {
 }
 
 #[test]
-fn a_script_verb_run_leaves_no_call_box_row() {
+fn a_script_verb_run_leaves_one_call_box_row_with_key_verb_and_arguments() {
     let fx = fixture();
-    box_with_verb(&fx, "note", "print('RAN note')\n");
+    box_with_verb(&fx, "file", "import sys\nprint(sys.argv[1:])\n");
     with_usage_db(&fx);
-    let out = boxed(&fx, &["l", "note"]);
+    let out = boxed_in(&fx, Some("sess-verb"), &["l", "file", "--x", "two words"]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -959,11 +965,190 @@ fn a_script_verb_run_leaves_no_call_box_row() {
         text(&out.stdout),
         text(&out.stderr)
     );
-    assert!(text(&out.stdout).contains("RAN note"));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one row for one run: {rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.outcome, "success", "{row:?}");
+    assert_eq!(row.error_msg, None, "{row:?}");
+    assert_eq!(row.cc_session_id.as_deref(), Some("sess-verb"), "{row:?}");
     assert_eq!(
-        box_rows(&fx).len(),
+        row.input,
+        serde_json::json!({"key": "l", "verb": "file", "args": ["--x", "two words"]}),
+        "a script verb keeps its own `--x`, and a `--help` or `--json` among its arguments stays: {row:?}"
+    );
+}
+
+#[test]
+fn a_refused_verb_row_holds_the_not_done_line_of_its_stdout() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "print('NOT DONE — a live entry has this title')\nraise SystemExit(2)\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some("exit code 2: NOT DONE — a live entry has this title"),
+        "{:?}",
+        rows[0]
+    );
+}
+
+#[test]
+fn a_traceback_row_holds_the_end_of_stderr() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "raise RuntimeError('boom here')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("RuntimeError: boom here"),
+        "the traceback still reaches the caller: {}",
+        text(&out.stderr)
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(msg.starts_with("exit code 1: "), "{:?}", rows[0]);
+    assert!(msg.contains("RuntimeError: boom here"), "{:?}", rows[0]);
+    assert!(msg.chars().count() <= "exit code 1: ".len() + 400, "{msg}");
+}
+
+#[test]
+fn the_py_process_a_box_starts_writes_no_py_row() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "import codescout\ncodescout.doc.find(collection=codescout.box.key())\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(tool_rows(&fx, "call:doc").len(), 1, "the one door call");
+    assert_eq!(box_rows(&fx).len(), 1, "the one row of the box");
+    assert_eq!(
+        tool_rows(&fx, "call:py").len(),
         0,
-        "a script verb run through `box` leaves no row: `codescout py` writes none under a box"
+        "the `py` the box starts writes no row of its own"
+    );
+}
+
+#[test]
+fn a_missing_verb_leaves_a_row_with_the_refusal() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "print('RAN file')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "nope"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(
+        msg.starts_with("exit code 2: ") && msg.contains("has no verb"),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "nope", "args": []})
+    );
+}
+
+#[test]
+fn the_verbs_output_reaches_the_terminal_unchanged_in_both_streams() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "import sys\nsys.stdout.write('out\\npartial')\nsys.stdout.flush()\n\
+         sys.stderr.buffer.write(b'err \\xff\\n')\nsys.stderr.flush()\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        out.stdout, b"out\npartial",
+        "stdout is the verb's bytes, with the last line still unterminated"
+    );
+    let want: &[u8] = b"err \xff\n";
+    assert!(
+        out.stderr.windows(want.len()).any(|w| w == want),
+        "stderr holds the verb's bytes, the invalid one included: {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn a_box_failed_record_does_not_change_the_run() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "print('RAN file')\nraise SystemExit(3)\n");
+    // An empty file is a `usage.db` that has no table: the insert fails.
+    std::fs::write(fx.root.join(".codescout/usage.db"), "").unwrap();
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "RAN file\n");
+}
+
+#[test]
+fn a_long_body_argument_is_cut_in_the_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "import sys\nprint(len(sys.argv[2]))\n");
+    with_usage_db(&fx);
+    let body = "x".repeat(50_000);
+    let out = boxed(&fx, &["l", "file", "--body", &body]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "50000\n",
+        "the verb received the whole body"
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let args = rows[0].input["args"].as_array().unwrap();
+    assert_eq!(args[0], "--body");
+    assert_eq!(
+        args[1].as_str().unwrap().chars().count(),
+        1001,
+        "1,000 characters and the mark of the cut"
+    );
+}
+#[test]
+fn the_help_of_a_script_verb_is_a_help_row_and_its_own_flags_stay_in_a_run_row() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "\"\"\"File one.\"\"\"\nimport sys\nprint(sys.argv[1:])\n",
+    );
+    with_usage_db(&fx);
+    // The flag the box parser takes before the verb's arguments: the box prints the verb's help.
+    let out = boxed(&fx, &["l", "file", "--help"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The same words after an argument are the script's own, and the script runs.
+    let out = boxed(&fx, &["l", "file", "x", "--help", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "['x', '--help', '--json']\n");
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            serde_json::json!({"key": "l", "verb": "help", "args": ["file"]}),
+            serde_json::json!({"key": "l", "verb": "file", "args": ["x", "--help", "--json"]}),
+        ]
     );
 }
 

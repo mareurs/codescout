@@ -12,7 +12,9 @@
 //! | `CODESCOUT_BOX_STATE` | the absolute state folder, created with a self-ignoring `.gitignore` |
 //! | `CODESCOUT_BOX_CREATED` | a temporary file outside the repository; `doc.create` in the helper appends the repo-relative path of each file it creates, one per line |
 //!
-//! Stdin, stdout and stderr are the caller's. The verb's exit code is the result.
+//! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
+//! byte, and the last bytes of each are kept in the [`VerbRun`] for the usage row of the run. The
+//! verb's exit code is the result.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -23,6 +25,7 @@ use anyhow::{Context, Result};
 
 use super::commit::{commit_new_entries, CommitOutcome};
 use super::names::{plain_name, script, verbs, STATE_DIR};
+use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::lifecycle::collection::load_collection;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
@@ -46,6 +49,10 @@ pub struct VerbRun {
     pub created: Vec<String>,
     /// The regular files directly in the box folder before the run, repo-relative.
     pub before: BTreeSet<String>,
+    /// The last bytes the verb wrote to its stdout (at most 4,096), for the reason of a failed run.
+    pub stdout_tail: String,
+    /// The last bytes the verb wrote to its stderr (at most 4,096), for the reason of a failed run.
+    pub stderr_tail: String,
 }
 
 /// The exit code of `status`: its own code, or `128 + signal` on Unix.
@@ -117,19 +124,22 @@ pub fn run_verb(
     verb: &str,
     args: &[String],
 ) -> Result<VerbRun> {
-    run_verb_with(exe, root, key, verb, args, Stdio::inherit())
+    run_verb_with(exe, root, key, verb, args, Sink::Stdout)
 }
 
 /// [`run_verb`] with the verb's stdout sent to `stdout`: a caller whose own stdout is one JSON
-/// document passes the stderr of this process, so the verb's text does not break it. Stderr and
-/// stdin are always inherited.
+/// document passes [`Sink::Stderr`], so the verb's text does not break it. The verb's stderr goes
+/// to this process's stderr, and its stdin is inherited. Both streams pass through a [`Tee`]
+/// unchanged, and the last bytes of each are in the returned [`VerbRun`]. Because the verb's streams
+/// are pipes and not the caller's own, a verb that tests `isatty` on them sees a pipe, and a process
+/// the verb leaves running loses them when this process exits.
 pub fn run_verb_with(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
-    stdout: Stdio,
+    stdout: Sink,
 ) -> Result<VerbRun> {
     let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
     plain_name(key).map_err(refuse)?;
@@ -160,7 +170,7 @@ pub fn run_verb_with(
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
-    let status = Command::new(exe)
+    let mut child = Command::new(exe)
         .arg("py")
         .arg("--project")
         .arg(root)
@@ -170,9 +180,18 @@ pub fn run_verb_with(
         .env("CODESCOUT_BOX_DIR", &loaded.dir)
         .env("CODESCOUT_BOX_STATE", &state)
         .env("CODESCOUT_BOX_CREATED", created.path())
-        .stdout(stdout)
-        .status()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .with_context(|| format!("cannot run {}", exe.display()))?;
+    let out_tee = child.stdout.take().map(|s| Tee::start(s, stdout));
+    let err_tee = child.stderr.take().map(|s| Tee::start(s, Sink::Stderr));
+    let status = child
+        .wait()
+        .with_context(|| format!("cannot wait for {}", exe.display()))?;
+    // Only after the child ended: its streams are closed then, and `finish` does not wait long.
+    let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();
+    let stderr_tail = err_tee.map(Tee::finish).unwrap_or_default();
 
     let text = std::fs::read_to_string(created.path()).unwrap_or_default();
     Ok(VerbRun {
@@ -183,6 +202,8 @@ pub fn run_verb_with(
             .map(str::to_string)
             .collect(),
         before,
+        stdout_tail,
+        stderr_tail,
     })
 }
 /// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
@@ -190,14 +211,18 @@ pub fn run_verb_with(
 /// exit code: the verb's own, or 1 when a commit was attempted and failed, when the commit stands
 /// but a later step failed, or when the step could not run. What the commit step did is printed on
 /// stderr, so the verb's stdout stays its own.
+///
+/// `reason` is set to the one line [`reason_of`] makes of the end of the verb's output when the verb
+/// exited non-zero, and left as it was otherwise: a failed commit step has no reason of this kind.
 pub fn run_and_commit(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
+    reason: &mut String,
 ) -> Result<i32> {
-    run_and_commit_to(exe, root, key, verb, args, &mut std::io::stderr())
+    run_and_commit_to(exe, root, key, verb, args, &mut std::io::stderr(), reason)
 }
 
 /// [`run_and_commit`] printing what the commit step did to `out`.
@@ -208,6 +233,7 @@ pub(super) fn run_and_commit_to(
     verb: &str,
     args: &[String],
     out: &mut dyn std::io::Write,
+    reason: &mut String,
 ) -> Result<i32> {
     // Read before the verb runs: a verb cannot switch its own commit on. A box that cannot be
     // loaded is `run_verb`'s refusal to word.
@@ -221,6 +247,7 @@ pub(super) fn run_and_commit_to(
     });
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
+        *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
         say_failed_verb(&ran, out);
         return Ok(ran.code);
     }
@@ -228,7 +255,8 @@ pub(super) fn run_and_commit_to(
         return Ok(ran.code);
     };
     // From here the verb has run and may have created files: whatever goes wrong is reported with
-    // those paths and is never a `NOT DONE`, which would invite a second run and duplicates.
+    // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. The
+    // reason stays empty: the commit text goes to `out`, not through the tee.
     let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
     Ok(conclude(result, &ran, out))
 }
@@ -567,6 +595,8 @@ mod tests {
             code: 0,
             created: vec!["d/a.md".into(), "d/b.md".into()],
             before: BTreeSet::new(),
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
         };
         let mut out = Vec::new();
         let code = conclude(
@@ -606,6 +636,8 @@ mod tests {
             code: 0,
             created: vec!["d/a.md".into()],
             before: BTreeSet::new(),
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
         };
         let mut out = Vec::new();
         let failed = Ok(CommitOutcome::Failed {
@@ -666,7 +698,10 @@ mod tests {
     fn a_failing_verb_is_not_committed_and_its_code_passes_through() {
         let r = repo();
         let exe = stub(r.path(), 3);
-        assert_eq!(run_and_commit(&exe, r.path(), "l", "file", &[]).unwrap(), 3);
+        assert_eq!(
+            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            3
+        );
     }
 
     #[test]
@@ -675,6 +710,8 @@ mod tests {
             code: 3,
             created: vec!["d/a.md".into()],
             before: Default::default(),
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
         };
         let mut out = Vec::new();
         say_failed_verb(&ran, &mut out);
@@ -697,7 +734,16 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 3);
         let mut out = Vec::new();
-        let code = run_and_commit_to(&exe, r.path(), "l", "file", &[], &mut out).unwrap();
+        let code = run_and_commit_to(
+            &exe,
+            r.path(),
+            "l",
+            "file",
+            &[],
+            &mut out,
+            &mut String::new(),
+        )
+        .unwrap();
         assert_eq!(code, 3);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("not committed: the verb exited 3"), "{text}");
@@ -713,14 +759,24 @@ mod tests {
         // is committed and that is no failure.
         let r = repo();
         let exe = stub(r.path(), 0);
-        assert_eq!(run_and_commit(&exe, r.path(), "l", "file", &[]).unwrap(), 0);
+        assert_eq!(
+            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            0
+        );
     }
 
     #[test]
     fn run_and_commit_keeps_the_refusal_of_a_missing_verb() {
         let r = repo();
         let exe = stub(r.path(), 0);
-        let reason = not_done_code(run_and_commit(&exe, r.path(), "l", "nope", &[]));
+        let reason = not_done_code(run_and_commit(
+            &exe,
+            r.path(),
+            "l",
+            "nope",
+            &[],
+            &mut String::new(),
+        ));
         assert!(reason.contains("\"nope\""), "{reason}");
     }
 

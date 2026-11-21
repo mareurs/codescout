@@ -16,12 +16,12 @@ use anyhow::{anyhow, Result};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 
 use super::names::{plain_name, script, shadowed};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
+use crate::cli::tee::Sink;
 use crate::librarian::lifecycle::collection::load_collection;
 use crate::librarian::lifecycle::log::log_disagreement;
 
@@ -137,11 +137,7 @@ pub fn check_box(
         None => None,
         Some(exe) => {
             // In JSON mode our stdout is one document: the script's text goes to stderr.
-            let stdout = if json {
-                Stdio::from(std::io::stderr())
-            } else {
-                Stdio::inherit()
-            };
+            let stdout = if json { Sink::Stderr } else { Sink::Stdout };
             match run_verb_with(exe, root, key, "check", args, stdout) {
                 Ok(run) => Some(run.code),
                 Err(e) => {

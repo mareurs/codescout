@@ -92,6 +92,7 @@ fn show(
     today: NaiveDate,
     exe: Result<&Path, &str>,
     json: bool,
+    reason: &mut String,
 ) -> Result<Outcome> {
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
@@ -103,7 +104,7 @@ fn show(
         (Some(key), None) if args.help => help(json, root, Some(key), None),
         (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json),
+        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason),
         (None, Some(_)) => Ok(not_done(json, "a verb needs a box key")),
     }
 }
@@ -146,9 +147,10 @@ fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Resul
     }
 }
 
-/// Run the verb `verb` of the box `key`. The verb's own output goes straight to the terminal, so
+/// Run the verb `verb` of the box `key`. The verb's own output goes to the terminal unchanged, so
 /// the outcome carries its exit code and no text; a refusal is a `NOT DONE` outcome. `json` is the
-/// call's `--json` ([`wants_json`]).
+/// call's `--json` ([`wants_json`]). When the verb ran and exited non-zero, `reason` is set to the
+/// one line its usage row keeps ([`run_verb::run_and_commit`]); a refusal's reason is in its text.
 fn run_a_verb(
     args: &BoxArgs,
     root: &Path,
@@ -156,6 +158,7 @@ fn run_a_verb(
     verb: &str,
     exe: Result<&Path, &str>,
     json: bool,
+    reason: &mut String,
 ) -> Result<Outcome> {
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
@@ -183,7 +186,7 @@ fn run_a_verb(
         Ok(exe) => exe,
         Err(why) => return Ok(not_done(json, &format!("no codescout binary: {why}"))),
     };
-    match run_verb::run_and_commit(exe, root, key, verb, &args.args) {
+    match run_verb::run_and_commit(exe, root, key, verb, &args.args, reason) {
         Ok(code) => Ok(Outcome {
             code,
             stdout: String::new(),
@@ -344,6 +347,7 @@ fn evaluate_run(
     let json = wants_json(args);
     let answer = answer_of(args);
     let card = core::first_box_call(session);
+    let mut ran_reason = String::new();
     if card && !json && matches!(answer, Answer::Script | Answer::Check) {
         use std::io::Write;
         let mut stdout = std::io::stdout();
@@ -352,13 +356,18 @@ fn evaluate_run(
     }
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let out = show(args, &root, today, exe, json)
+            let out = show(args, &root, today, exe, json, &mut ran_reason)
                 .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
     };
-    let reason = refusal_reason(&out.stdout);
+    // A verb that ran has its reason from the end of its output; a refusal has it in its text.
+    let reason = if ran_reason.is_empty() {
+        refusal_reason(&out.stdout)
+    } else {
+        ran_reason
+    };
     Evaluated {
         outcome: with_core(out, answer, card, json),
         root,
@@ -384,7 +393,7 @@ fn refusal_reason(stdout: &str) -> String {
 }
 
 /// The `input` of the `call:box` row of a run of `args`: `{"key", "verb", "args"}`, or `None` for a
-/// run that has no row here. A core verb is recorded under its name with the key of the box
+/// call that has no row here. A core verb is recorded under its name with the key of the box
 /// (`null` for a verb of the root box); the view of a box or of the root is `"open"`.
 ///
 /// A help request is one row whichever way it is typed, and the row says `help` exactly when the
@@ -393,8 +402,11 @@ fn refusal_reason(stdout: &str) -> String {
 /// of and what followed it, without the help flag. So `box <key> help show`, `box <key> show
 /// --help`, `box <key> show -h` and `box help show` carry `["show"]` (the last with a `null` key).
 /// A `--json` belongs to the call, not to the verb, and is never recorded, wherever it stands
-/// ([`read::without_json`], the reading [`wants_json`] makes). A script verb is `None`: a run of
-/// one through `codescout box` leaves no row at all, because `codescout py` writes none under a box.
+/// ([`read::without_json`], the reading [`wants_json`] makes).
+///
+/// A script verb is recorded under its own name with its arguments as the box received them: a
+/// `--json`, `--help` or `-h` among them is the script's own and stays. The reason of such a run is
+/// the one [`run_a_verb`] hands back, not a part of the input.
 fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
     let rest = || -> Vec<String> {
         read::without_json(&args.args, false)
@@ -415,12 +427,13 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             ),
             (Some(key), None) if args.help => (Some(key), "help", rest()),
             (Some(key), None) => (Some(key), "open", rest()),
-            (Some(key), Some(verb)) if core::is_core(verb) && asks_for_help(args) => (
+            (Some(key), Some(verb)) if asks_for_help(args) => (
                 Some(key),
                 "help",
                 std::iter::once(verb.to_string()).chain(rest()).collect(),
             ),
             (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
+            (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
             _ => return None,
         };
     Some(json!({
@@ -471,8 +484,8 @@ fn record_box_run(
 }
 
 /// Evaluate with the current directory, today's date, this binary and the session of this process
-/// ([`Session::from_env`]), write the usage row of a core verb run or an open, print, and exit
-/// with the code when it is not `0`.
+/// ([`Session::from_env`]), write the usage row of a core verb run, a script verb run or an open,
+/// print, and exit with the code when it is not `0`.
 pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
@@ -687,9 +700,20 @@ mod tests {
             input(Some("help"), Some("show"), &["--json"], false),
             want(None, "help", &["show"])
         );
-        // A script verb has no row here, with or without a `--help`.
-        assert_eq!(input(Some("l"), Some("note"), &["x"], false), None);
-        assert_eq!(input(Some("l"), Some("note"), &[], true), None);
+        // A script verb has a row under its own name, with its arguments as given: a `--help` or a
+        // `--json` among them is the script's own. Only the parser's `--help` is a help request.
+        assert_eq!(
+            input(Some("l"), Some("note"), &["x"], false),
+            want(Some("l"), "note", &["x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("note"), &["x", "--help", "--json"], false),
+            want(Some("l"), "note", &["x", "--help", "--json"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("note"), &[], true),
+            want(Some("l"), "help", &["note"])
+        );
     }
 
     #[test]
