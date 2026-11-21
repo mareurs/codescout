@@ -137,6 +137,16 @@ Three confounds must be handled every time, and a fourth is unhandled:
   `promptId`s (system-triggered pseudo-turns).
 - **Turn/token axes are transcript-only by construction** — codescout sees one
   `call_content()`; `promptId` is never sent to the server and tokens live in the API response.
+- **Box verb and `codescout py` runs are rows of `usage.db`** (from 2026-11-21): `call:box`
+  (`input_json` `{"key","verb","args"}`) for every box verb run, script verbs included, and
+  `call:py` (`{"script","args"}`) for a script run by hand; the `py` a box starts writes none.
+  `error_msg` is `exit code N: <reason>`, the reason at most 400 characters (a `NOT DONE` line
+  of stdout, else the last three non-empty stderr lines joined with ` | `); each argument is
+  cut at 1,000 characters. Blind spots: no `usage.db` means no row, and an old run has none; a
+  refusal printed on stdout with exit 0 is a success row; a failed commit step after a verb
+  that exited 0 is `exit code 1` with no reason; a `check` that reports findings (exit 1) is a
+  success row. Every older reader leaves `call:` rows out, so their counts omit these runs.
+  Read them with `codescout box frictions recent`; `docs/PROBES.md` holds the full list.
 
 ## Where the work lives
 

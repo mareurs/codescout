@@ -107,7 +107,7 @@ lost work, or no recovery.
 ## Verbs
 
 - `note`: files one `inbox` entry and attaches the failed calls of your root session from the last 30 minutes. `codescout box frictions note --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--no-evidence]`, or one JSON object on stdin. It prints the key, the evidence line and up to three entries or bugs that look like the same finding. The box commits the new entry.
-- `recent`: shows the failed calls of your session, grouped by tool and family, with the runs of failures that had no success between them and the rows an entry already cites. `codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS'] [--all-sessions]`. It writes nothing.
+- `recent`: shows the failed calls of your session, grouped by tool and family, with the runs of failures that had no success between them and the rows an entry already cites. A failed run of a box verb (a `call:box` row, shown as `<key>/<verb>`) or of a `codescout py` script (a `call:py` row, shown by script) is one of the calls; its row holds `exit code N:` and at most 400 characters of the end of its output. `codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS'] [--all-sessions]`. It writes nothing.
 - `promote`: moves an `inbox` entry to `open` with the next `FR-N`. `codescout box frictions promote <key>`. It refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with five `- ` lines. It prints the commit to run and does not commit.
 
 ## First mining pass — 2026-11-11
