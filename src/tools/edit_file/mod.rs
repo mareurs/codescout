@@ -294,6 +294,26 @@ fn match_lines_csv(content: &str, old_string: &str) -> String {
         .join(", ")
 }
 
+/// The warning an edit gets when it leaves the file unable to parse. One text for the single edit
+/// and the `edits[]` batch.
+const SYNTAX_WARNING: &str =
+    "syntax error detected after edit — file may be malformed. Use read_file to inspect and fix.";
+
+/// Whether the edit that turned `before` into `after` introduced a parse error. A file that already
+/// failed to parse stays silent: tree-sitter-bash cannot read `$((10#$x))` or `${V:+$V;}`, so asking
+/// only about `after` warned on every edit to such a script (friction U-59). Python also asks the
+/// indentation scanner, which sees a dedent to a column no block has and a tab/space mix that
+/// tree-sitter recovers from. Used by the `edits[]` batch, which never goes through
+/// `finalize_edit_content`; the single edit reads the same answer from it.
+fn edit_broke_syntax(path: &str, before: &str, after: &str) -> bool {
+    let Some(lang) = crate::ast::detect_language(std::path::Path::new(path)) else {
+        return false;
+    };
+    (crate::ast::has_syntax_errors(after, lang) && !crate::ast::has_syntax_errors(before, lang))
+        || (crate::ast::has_indentation_errors(after, lang)
+            && !crate::ast::has_indentation_errors(before, lang))
+}
+
 /// For edit `i` of a batch, the clause saying which content its line numbers count. The batch
 /// applies edits to an in-memory copy, so for `i > 0` the numbers follow the earlier edits and
 /// not the file on disk; edit 0 sees the file as it is, and needs no clause.
@@ -614,6 +634,8 @@ impl Tool for EditFile {
                     super::WriteOutcome::Pending(env) => return Ok(env),
                 };
             let mut content = read_edit_target(&resolved, path)?;
+            // The file as it was, for the syntax check after the last edit (friction U-59).
+            let original = content.clone();
 
             // Pre-pass: identify structural edits before applying any. When the
             // batch mixes safe edits with structural ones, the caller benefits
@@ -720,6 +742,9 @@ impl Tool for EditFile {
             }
 
             // All edits passed — write once (atomic to prevent corruption on crash).
+            // A batch that leaves the file unable to parse is still written, with a warning: the
+            // single edit does the same, and a refusal here would discard the other edits.
+            let broke_syntax = edit_broke_syntax(path, &original, &content);
             crate::util::fs::atomic_write(&resolved, &content)?;
             ctx.agent
                 .reload_config_if_project_toml_for(ctx.workspace_override.as_deref(), &resolved)
@@ -731,12 +756,19 @@ impl Tool for EditFile {
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
                 .await;
-            if any_replace_all {
+            let mut answer = if any_replace_all {
                 // A replace_all edit reports how many sites it replaced, so a caller who
                 // meant two sites can see three (docs/issues/2026-11-02-edit-file-replace-all-…).
-                return Ok(json!({ "status": "ok", "replaced": replaced_counts }));
+                json!({ "status": "ok", "replaced": replaced_counts })
+            } else if broke_syntax {
+                json!({ "status": "ok" })
+            } else {
+                json!("ok")
+            };
+            if broke_syntax {
+                answer["warning"] = json!(SYNTAX_WARNING);
             }
-            return Ok(json!("ok"));
+            return Ok(answer);
         }
 
         // Prepend/append mode — no string match needed.
@@ -1187,7 +1219,7 @@ async fn perform_edit(
             return Ok(with_replaced(
                 json!({
                     "status": "ok",
-                    "warning": "syntax error detected after edit — file may be malformed. Use read_file to inspect and fix."
+                    "warning": SYNTAX_WARNING
                 }),
                 replaced,
             ));

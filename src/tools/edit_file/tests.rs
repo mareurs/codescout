@@ -7585,3 +7585,115 @@ fn a_non_enoent_read_failure_is_not_reported_as_a_missing_file() {
         "an IsADirectory error must not be relabelled as a missing file; got: {msg}"
     );
 }
+
+/// docs/trackers/codescout-usage-frictions.md U-59, the batch half: the single-edit path warns when an
+/// edit introduces a parse error, but the `edits[]` branch applied every edit in memory, wrote once and
+/// answered a bare `"ok"`, so the same breakage went unreported. The write still happens: this is a
+/// warn-don't-refuse site.
+#[tokio::test]
+async fn a_batch_that_breaks_a_bash_file_that_parsed_warns_and_still_writes() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("run.sh");
+    std::fs::write(&path, "x=1\necho \"$x\"\n").unwrap();
+
+    let result = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "edits": [
+                    { "old_string": "x=1", "new_string": "if [ 1 -eq 1 ]; then" },
+                    { "old_string": "echo \"$x\"", "new_string": "echo done" }
+                ]
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(result["status"], "ok", "the warning is non-fatal: {result}");
+    assert!(
+        result["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("syntax")),
+        "a batch that opens an `if` and never closes it must warn, got: {result}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "if [ 1 -eq 1 ]; then\necho done\n",
+        "the batch is written even when it warns"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_on_a_file_tree_sitter_already_cannot_parse_stays_silent() {
+    // Guard for the opposite direction, the same fixture as the single-edit test: without the
+    // "before" comparison a batch would warn on every edit to such a script.
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("pool.sh");
+    let pre = concat!(
+        "slot_stamp_older_than() {\n",
+        "    case \"$2\" in ''|*[!0-9]*) return 1 ;; esac\n",
+        "    [ \"$((10#$2))\" -gt 0 ] || return 1\n",
+        "}\n",
+        "marker=1\n",
+        "other=1\n",
+    );
+    assert!(
+        crate::ast::has_syntax_errors(pre, "bash"),
+        "fixture is no longer tree-sitter-invisible; pick a new one"
+    );
+    std::fs::write(&path, pre).unwrap();
+
+    let result = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "edits": [
+                    { "old_string": "marker=1", "new_string": "marker=2" },
+                    { "old_string": "other=1", "new_string": "other=2" }
+                ]
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result,
+        json!("ok"),
+        "a batch that adds no parse error to an already unparseable file must not warn: {result}"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_warning_keeps_the_replaced_counts_of_its_replace_all_edits() {
+    let (dir, ctx) = project_ctx().await;
+    let path = dir.path().join("run.sh");
+    std::fs::write(&path, "x=1\necho \"$x\"\necho \"$x\"\n").unwrap();
+
+    let result = EditFile
+        .call(
+            json!({
+                "path": path.to_str().unwrap(),
+                "edits": [
+                    { "old_string": "echo \"$x\"", "new_string": "echo ok", "replace_all": true },
+                    { "old_string": "x=1", "new_string": "if [ 1 -eq 1 ]; then" }
+                ]
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result["replaced"],
+        json!([2, 1]),
+        "the counts of each edit stay in the answer: {result}"
+    );
+    assert!(
+        result["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("syntax")),
+        "and the warning rides with them: {result}"
+    );
+}
