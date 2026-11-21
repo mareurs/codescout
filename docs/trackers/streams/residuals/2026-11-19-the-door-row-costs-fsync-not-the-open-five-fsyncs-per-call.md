@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'The door row costs fsync, not the open: five fsyncs per call when the door is the last connection, and the server is not a connection that stays'
+closed: 2026-11-21
 created: 2026-11-19
 entry_kind: measurement
 log:
 - '2026-11-19 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
-status_since: 2026-11-19
+- '2026-11-21 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+status_since: 2026-11-21
 ---
 
 **Question.** Where does the cost of the door's usage row go, how does it scale on a real-size database and on slow or busy hosts, and what limit is sound? (Follows [[2026-11-19-the-door-row-costs-33-to-195-ms-per-call-on-a-small-scratch]].)
@@ -25,3 +27,5 @@ status_since: 2026-11-19
 **Proposed limit (not yet adopted).** Median added by the row at most max(+10 ms, +25 % of the old door's median on the same machine), measured with and without a connection that stays open; added latency under a lock holder at most the 250 ms busy timeout plus 100 ms; stdout and exit code identical in every call.
 
 **What this cannot see.** One noisy btrfs host (load 24 to 150); identical code differed by 14 % between runs, so ratios under about 1.15 are not distinguishable. A copy of the database, not the live file. Slowness emulated by core sharing and a disk writer, not a slow machine, no frequency scaling. `synchronous=OFF` and `NO_CKPT_ON_CLOSE` behaviour after an OS crash, and a leftover `-wal` read by a tool that copies only `usage.db`, are reasoned from the SQLite documentation, not tested. A detached writer is reasoning from a python `Popen` spawn cost (0.3 ms), not a Rust measurement.
+
+**Closed 2026-11-21:** the lean write this measurement led to is built: `open_db_door`, a checkpoint when the log passes `DOOR_WAL_CHECKPOINT_BYTES` (4 MiB) and `wal_autocheckpoint = 0` (read in `src/usage/db.rs` on 2026-11-21). The next measurement used the limit proposed here as its criterion: [[2026-11-19-the-lean-door-write-meets-the-ratio-limit-in-every-condition]]. The two points this entry left as reasoned and not tested have their own entries: [[2026-11-19-the-lean-door-write-s-integrity-after-an-os-crash-is]] and [[2026-11-19-the-door-s-checkpoint-shows-one-slow-call-in-about-400-200]].

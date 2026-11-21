@@ -61,6 +61,14 @@ Measured 2026-11-19, `slot-0` of the RAM pool, after the failed run:
 
 The pins are swept by age (6 hours, `tests/cli_doc.rs`) and are not the bulk.
 
+### Measured 2026-11-21 (session `22ef6ed8`)
+
+- **Distinct checkouts do not make build variants.** The real `slot_evict_foreign_members` was run over a two-file workspace in four checkout paths and six leases (`a b a c b d`): one test binary, one `libm` rlib and `deps/` at 14148 KB after every lease, with the eviction removing 3 units each time. Cargo hashes a path package relative to the workspace, so a new worktree path does not change the hash. The hypothesis "each lessee leaves a generation" is rejected.
+- **The variants come from the lanes of one run.** In `slot-0` the 29 `codescout-*.d` files in `deps/` appear in bursts of seconds (11-20 19:50 and 19:51, 11-21 08:50 and 08:51), not one per checkout. The live fingerprints name the cause: `features=[]` against `default, http, local-embed, remote-embed`, each over `lib`, `bin`, `test-lib` and `test-bin`, and the two profile hashes. The pool log shows 34 distinct `codescout` hashes in `slot-0` at 09:33.
+- **A cold full tree is 11057 MB, not 10240.** A private build with the RAM tier's cargo env (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, `CARGO_INCREMENTAL=0`) at `ba197b338`, lanes as in `gate.sh`: clippy `--features local-embed` 1264 MB, clippy `--no-default-features` 1389 MB, `test --no-run --no-default-features` 6007 MB, `test --no-run` 11057 MB. Doc tests were not built. `COLD_MB` is 10240; the calibration of 2026-11-01 measured 9985 to 10022 MiB.
+- **The ENOSPC of 2026-11-20 was the logical limit.** The gate's closing line in `gate-20261120-c.out`: `zram1; 43.3G logical, 13.6G RAM of 20.0G cap, 0.0G free`. The 44 GiB logical size was full while RAM held 13.6 of 20.0 GiB. The ratio is 3.0 to 3.2 (`mm_stat` on 2026-11-21: 29.4 GB logical in 9.35 GB), against the 2.2 that the pool rule assumes. Which slots held the 43.3 GB at that moment was not recorded.
+- **One slot grew from 15 to 32 GB in under an hour.** `slot-0` was 15 GiB by `du -sh` at 08:44, 22503 MiB at 09:33 (`evict_scan` and `lease`), and `tree size 32G` in the closing lines of one full `./scripts/gate.sh` at 09:43 (RAM pool total 33G). The first `admit` line says `own_mb=22504 own_need_mb=4096`: the admission test assumes at most 4096 MiB of growth for a warm slot that is already 22.5 GB.
+
 ## Hypotheses tried
 
 1. The lease was admitted at `0.0G free`. Rejected: the `0.0G free` line is printed after the run (`scripts/gate.sh:312-318`), and the lease line says the budget was covered.
@@ -69,7 +77,7 @@ The pins are swept by age (6 hours, `tests/cli_doc.rs`) and are not the bulk.
 
 ## Fix
 
-Not started. Options, none designed or measured. Each costs a cold build of about 20 minutes when it empties a warm slot.
+Instrumentation shipped 2026-11-21 in `e006248e0` (the pool log, see Tests added); the fix itself is not chosen. Options, none designed or measured. Each costs a cold build of about 20 minutes when it empties a warm slot.
 
 - Apply a size ceiling to a kept RAM lease, set below the pool size divided by the slot count, not the disk default.
 - Recalibrate `COLD_MB` and `GROWTH_MB` to a full gate run of today.
@@ -78,7 +86,7 @@ Not started. Options, none designed or measured. Each costs a cold build of abou
 
 ## Tests added
 
-None. The bug is open. A red test would lease a RAM slot over the RAM ceiling in the fake pools of `tests/gate-slot.sh` and expect it to be emptied.
+For the pool log only, not for the fix: `tests/test_gate_pool_log.py` (27 cases; the lock case was checked red by removing `os.closerange`) and case Y of `tests/gate-slot.sh` (Y1 was red, 15 of 20 short leases left the lock held, until the watcher closed the lock fd in the child; the suite is then 539 passed, 0 failed). No test pins the RAM ceiling. The bug is open. A red test would lease a RAM slot over the RAM ceiling in the fake pools of `tests/gate-slot.sh` and expect it to be emptied.
 
 ## Workarounds
 
@@ -86,7 +94,7 @@ None. The bug is open. A red test would lease a RAM slot over the RAM ceiling in
 
 ## Resume
 
-First read `tests/gate-slot.sh` for the RAM cases and decide where the RAM ceiling lives. Then read the `.fingerprint` units of the other 59 test crates to confirm the 13-versus-live gap, and find what made the 13 variants.
+Read the pool log after some days of ordinary use: `grep event=end ~/.local/state/codescout/gate-pool.log`, sorted by `growth_mb`, with `new_variants` and `cmd` on the same line, then the `admit` lines before any ENOSPC. That says which lane or command grows a slot and whether the admission test was wrong or the build outgrew it. Then choose among the options under Fix. Two numbers already point the same way and need no log: a cold full tree is 11057 MB against `COLD_MB` 10240, and the logical size of the zram (44 GiB) binds before its RAM cap (20 GiB) at the real ratio of about 3. The second is machine configuration, not repo code.
 
 ## References
 

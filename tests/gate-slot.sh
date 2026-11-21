@@ -81,6 +81,8 @@ cleanup() {
     rm -rf "$WORK"
 }
 trap cleanup EXIT
+# The pool log (scripts/gate_pool_log.py) goes into $WORK, never into the operator's real state directory.
+export CODESCOUT_GATE_POOL_LOG="$WORK/gate-pool.log"
 
 POOL="$WORK/pool"
 mkdir -p "$WORK/repo/scripts" "$WORK/bin" "$WORK/home"
@@ -1740,6 +1742,23 @@ if [ "$(id -u)" != 0 ]; then
     eq "X14 and says on stderr which slot" "$(x_err x14 "could not empty $RAM_X/slot-0")" "1"
 fi
 ram_cfg; rm -rf "$RAM_X" "$POOL" "$WORK/x-target"
+
+echo "Y. the pool log: the watcher beside a lease never holds the lease's lock, and every lease leaves a lease line and an end line (bug 1a6ad4aa9d098477)"
+# The watcher starts beside the lease and takes tens of milliseconds to start. A copy of the lock fd that it
+# inherited and had not yet closed would show the slot as held after a short command had ended: the next lease
+# would take another slot, and a named one would refuse. Twenty short leases in a row make that visible.
+# The log of every other case is the file exported at the top of this suite; Y gives its own, so its line counts are its own.
+POOL="$WORK/pool-y"; YLOG="$WORK/pool-y.log"; busy=0
+for i in $(seq 1 20); do
+    run_with y$i CODESCOUT_GATE_POOL_LOG="$YLOG" bash "$WITH" true
+    ( exec {yfd}>"$POOL/slot-0.lock" && flock -n "$yfd" ) || busy=$((busy + 1))
+done
+eq "Y1 the slot lock is free the moment the command has ended, 20 times of 20" "$busy" "0"
+for _ in $(seq 1 100); do [ "$(grep -c 'event=end' "$YLOG" 2>/dev/null)" -ge 20 ] && break; sleep 0.1; done
+eq "Y2 every lease left a lease line" "$(grep -c 'event=lease' "$YLOG" 2>/dev/null)" "20"
+eq "Y3 and an end line, so no watcher outlived its leader" "$(grep -c 'event=end' "$YLOG" 2>/dev/null)" "20"
+eq "Y4 the lease line names who leased and from which tier" "$(grep 'event=lease' "$YLOG" 2>/dev/null | head -1 | grep -c 'who=with-slot.sh tier=disk' )" "1"
+rm -rf "$POOL" "$YLOG"
 
 echo
 echo "  $PASS passed, $FAIL failed"

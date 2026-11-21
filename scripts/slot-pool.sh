@@ -56,6 +56,44 @@ SLOT_CEILING_MB_DEFAULT=49152
 # rewritten by every build, the stamp only by a lease.
 SLOT_IDLE_DAYS_DEFAULT=3
 
+# The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
+# full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
+GATE_POOL_LOG_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/gate_pool_log.py"
+
+# gate_pool_event <event> [key=value ...] — append one line to the pool log. Best effort: it prints nothing, takes no
+# lock and never changes a return status. CODESCOUT_GATE_POOL_LOG=off turns it off.
+gate_pool_event() {
+    [ "${CODESCOUT_GATE_POOL_LOG:-}" = off ] && return 0
+    [ -r "$GATE_POOL_LOG_PY" ] && command -v python3 >/dev/null 2>&1 || return 0
+    python3 -I "$GATE_POOL_LOG_PY" event "$@" </dev/null >/dev/null 2>&1 || true
+    return 0
+}
+
+# gate_pool_watch <who> — follow THIS lease until the process that holds it ends: a `lease` line now, a `sample` line
+# every 30 s with the sizes of the slots, an `end` line with the growth and the build variants it made. The watcher is
+# detached, closes every inherited descriptor (one may be the slot lock, which it must never hold), and stops when
+# this shell, or the command it `exec`s into, is gone. The leader is `$$`: with-slot.sh `exec`s the command, which keeps
+# the pid, so the watcher follows the command and not a shell that no longer exists. Call it holding a lease, after
+# SLOT_DIR, GATE_POOL and GATE_TIER are set.
+gate_pool_watch() {
+    local launcher=()
+    [ "${CODESCOUT_GATE_POOL_LOG:-}" = off ] && return 0
+    [ -r "$GATE_POOL_LOG_PY" ] && command -v python3 >/dev/null 2>&1 || return 0
+    [ -n "${SLOT_DIR:-}" ] && [ -n "${GATE_POOL:-}" ] && [ -n "${GATE_TIER:-}" ] || return 0
+    ! command -v setsid >/dev/null 2>&1 || launcher=(setsid)
+    # The lock fd is closed in the child BEFORE python starts: a copy that lived through python's start-up (tens of
+    # milliseconds) showed the slot as held after a short command had ended (tests/gate-slot.sh case Y).
+    if [ -n "${SLOT_FD:-}" ]; then
+        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
+            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 {SLOT_FD}>&- &
+    else
+        ${launcher[@]+"${launcher[@]}"} python3 -I "$GATE_POOL_LOG_PY" watch --pid "$$" --pool "$GATE_POOL" \
+            --tier "$GATE_TIER" --slot-dir "$SLOT_DIR" --who "${1:-}" </dev/null >/dev/null 2>&1 &
+    fi
+    disown 2>/dev/null || true
+    return 0
+}
+
 # slot_lease <pool> <prefix> <who> [slot] [max] — take the lowest free slot, or exactly <slot>,
 # and hold it on an fd every child inherits. Sets SLOT, SLOT_FD and SLOT_DIR. Returns 2,
 # holding nothing, when flock cannot run, or when a named slot is held, absent or malformed.
@@ -328,9 +366,12 @@ ram_slot_need_mb() {
 # of need over the own slot and every other RAM slot whose lock is held; 1 when one of them does
 # not, with RAM_SKIP naming both budgets and both sums; 2, with RAM_SKIP, when df or mm_stat cannot
 # be read, so the caller can tell "short" (empty slots) from "unknown" (empty nothing).
-ram_pool_fits() {
-    local who="$1" n lock fd rc sum held=1 free used cap left ram_need
+ram_pool_fits_measure() {
+    local who="$1" n lock fd rc sum held=1 free used cap left ram_need own_need own_size need_n others=""
+    RAM_FITS_FIGURES=""
     sum="$(ram_slot_need_mb "$SLOT_DIR")"
+    own_need="$sum"
+    own_size="$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)"
     for ((n = 0; n < RAM_SLOTS; n++)); do
         [ "$n" -ne "$SLOT" ] || continue
         lock="$RAM_POOL/slot-$n.lock"
@@ -339,7 +380,9 @@ ram_pool_fits() {
         if flock -n "$fd"; then rc=0; else rc=$?; fi
         exec {fd}>&-
         [ "$rc" -eq 1 ] || continue         # taken (idle) or not testable: not counted
-        sum=$((sum + $(ram_slot_need_mb "$RAM_POOL/slot-$n"))); held=$((held + 1))
+        need_n="$(ram_slot_need_mb "$RAM_POOL/slot-$n")"
+        sum=$((sum + need_n)); held=$((held + 1))
+        others="$others${others:+,}$n:$(du -sm "$RAM_POOL/slot-$n" 2>/dev/null | cut -f1):$need_n"
     done
     free="$(df -Pm -- "$RAM_POOL" 2>/dev/null | awk 'NR == 2 { print $4; exit }')"
     used="$(ram_mmstat_field 3)"; cap="$(ram_mmstat_field 4)"
@@ -353,12 +396,25 @@ ram_pool_fits() {
     fi
     left=$(((cap - used) / 1048576))
     ram_need=$(((sum * 10 + 21) / 22))
+    RAM_FITS_FIGURES="own_mb=$own_size own_need_mb=$own_need others=$others held=$held free_mb=$free left_mb=$left sum_mb=$sum ram_need_mb=$ram_need"
     if [ "$free" -ge "$sum" ] && [ $((left * 22)) -ge $((sum * 10)) ]; then
         RAM_SKIP=""
         return 0
     fi
     RAM_SKIP="$who: RAM tier skipped: the pool budget does not cover the $held held RAM slot(s): logical (df) ${free}M free, ${sum}M needed; RAM (mm_stat) ${left}M left, ${ram_need}M needed (CODESCOUT_GATE_RAM_GROWTH_MB, CODESCOUT_GATE_RAM_COLD_MB)"
     return 1
+}
+
+# ram_pool_fits <who> — ram_pool_fits_measure's verdict, plus one `admit` line in the pool log with what the test saw:
+# the own slot's size and need, each other held slot as slot:size_mb:need_mb, df free, mm_stat left, the sum it needed.
+ram_pool_fits() {
+    local who="$1" rc=0 verdict
+    ram_pool_fits_measure "$who" || rc=$?
+    case "$rc" in 0) verdict=admitted ;; 1) verdict=refused ;; *) verdict=unknown ;; esac
+    # The figures hold no space, so they split into one word each.
+    # shellcheck disable=SC2086
+    gate_pool_event admit who="$who" slot="${SLOT:-}" verdict="$verdict" ${RAM_FITS_FIGURES:-} reason="${RAM_SKIP:-}"
+    return "$rc"
 }
 
 # ram_pool_make_room <who> — empty idle RAM slots until ram_pool_fits holds, the slot leased longest
@@ -379,6 +435,7 @@ ram_pool_make_room() {
             if [ "$m" -gt 0 ] 2>/dev/null; then when="last leased $(date -d "@$m" '+%F %T' 2>/dev/null || echo unknown)"
             else when="never stamped"; fi
             echo "$who: emptying idle RAM slot-$n ($when) to make room in the pool" >&2
+            gate_pool_event make_room who="$who" slot="$n" size_mb="$(du -sm "$dir" 2>/dev/null | cut -f1)" idle="$when" for_slot="${SLOT:-}"
             rm -rf -- "$dir"
             exec {fd}>&-
             rc=0; ram_pool_fits "$who" || rc=$?
@@ -633,7 +690,7 @@ lease_gate_target() {
             if ram_tier_load_config "$who" && [ "$RAM_SLOTS" -gt 0 ]; then
                 if ram_tier_admit "$who"; then lease_ram_target "$who" || true; fi
             fi
-            [ -z "$RAM_SKIP" ] || echo "$RAM_SKIP" >&2
+            [ -z "$RAM_SKIP" ] || { echo "$RAM_SKIP" >&2; gate_pool_event ram_skip who="$who" reason="$RAM_SKIP"; }
             ;;
     esac
     # A RAM lease is admitted against the pool AFTER the lessee evictions, which shrink the own slot
@@ -648,6 +705,7 @@ lease_gate_target() {
             if [ "$rc" -eq 1 ]; then rc=0; ram_pool_make_room "$who" || rc=1; fi
             if [ "$rc" -ne 0 ]; then
                 echo "$RAM_SKIP" >&2
+                gate_pool_event ram_skip who="$who" reason="$RAM_SKIP"
                 exec {SLOT_FD}>&-
                 unset SLOT SLOT_DIR SLOT_FD
                 GATE_POOL="$disk_pool"; GATE_TIER=disk
@@ -669,6 +727,7 @@ lease_gate_target() {
         [ -n "${CARGO_INCREMENTAL+x}" ] || export CARGO_INCREMENTAL=0
     fi
     export CARGO_TARGET_DIR="$SLOT_DIR"
+    gate_pool_watch "$who"
 }
 
 # ram_gib <bytes> — print <bytes> in GiB with one decimal and a G, or ? when it is not a whole number (an

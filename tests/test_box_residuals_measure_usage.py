@@ -102,11 +102,11 @@ ROWS = [
 ]
 
 
-def measure(world, tmp_path, rows=ROWS, days=14):
+def measure(world, tmp_path, rows=ROWS, days=14, exclude=()):
     db = make_db(tmp_path / "usage.db", rows)
     conn = sqlite3.connect(db)
     try:
-        return world.verb.measure(conn, stamp(days))
+        return world.verb.measure(conn, stamp(days), exclude)
     finally:
         conn.close()
 
@@ -251,6 +251,85 @@ def test_the_entry_names_the_door_calls_of_other_tools(world, tmp_path):
     (tmp_path / "quiet").mkdir()
     _, quiet = world.verb.render(measure(world, tmp_path / "quiet", doc_only), 14, "usage.db", "cmd", NOW)
     assert "tools other than `doc`" not in quiet
+def two_session_rows():
+    return [
+        doc_row("get", "builder"),
+        doc_row("update", "builder/agent1"),  # a subagent counts under its root session
+        doc_row("get", "other"),
+        ("doc", stamp(1), '{"action": "find"}', None),  # no session id at all
+        command_row("codescout py x.py", "builder"),
+        door_row("get", "builder"),
+        door_row("get", "other"),
+    ]
+
+
+def test_an_excluded_session_and_its_subagents_leave_every_count(world, tmp_path):
+    result = measure(world, tmp_path, two_session_rows(), exclude=("builder",))
+    assert result["doc_actions"] == {"get": 1, "find": 1}
+    assert result["doc_sessions"] == 1
+    assert result["runs"]["codescout py"]["runs"] == 0
+    assert result["door"]["calls"] == 1
+    assert result["door"]["sessions"] == 1
+    assert result["sessions"] == 1
+
+
+def test_a_row_without_a_session_id_is_not_taken_for_an_excluded_session(world, tmp_path):
+    kept = measure(world, tmp_path, two_session_rows(), exclude=("builder",))
+    assert kept["rows"] == 2, "the 'other' doc row and the row with no session id remain"
+
+
+def test_the_entry_counts_and_names_what_the_exclusion_removed(world, tmp_path):
+    rows = two_session_rows()
+    result = measure(world, tmp_path, rows, exclude=("builder",))
+    assert result["excluded"] == {"sessions": ["builder"], "rows": 4}
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "**Excluded root sessions:** `builder` (4 rows in the window)." in body
+    (tmp_path / "plain").mkdir()
+    plain = measure(world, tmp_path / "plain", rows)
+    assert plain["excluded"] == {"sessions": [], "rows": 0}
+    _, plain_body = world.verb.render(plain, 14, "usage.db", "cmd", NOW)
+    assert "Excluded root sessions" not in plain_body
+
+
+def test_the_entry_gives_the_rate_per_day_of_the_window(world, tmp_path):
+    rows = [doc_row("get", "a", days_ago=1)] * 4 + [door_row("get", "b", days_ago=1)] * 2
+    _, body = world.verb.render(measure(world, tmp_path, rows, days=2), 2, "usage.db", "cmd", NOW)
+    assert "**Rate per day:** `doc` through MCP 2.00, through the door 1.00 (window of 2.0 days)." in body
+
+
+def test_since_starts_the_window_at_a_date_and_excludes_sessions(world, tmp_path, capsys):
+    rows = [
+        doc_row("get", "a", days_ago=10),
+        doc_row("get", "a", days_ago=2),
+        doc_row("get", "b", days_ago=1),
+    ]
+    db = make_db(tmp_path / "usage.db", rows)
+    since = (NOW - datetime.timedelta(days=3)).strftime("%Y-%m-%d")
+    world.verb.run(["--db", str(db), "--since", since, "--exclude-session", "b", "--dry-run"], now=NOW)
+    out = capsys.readouterr().out
+    assert "1 calls from 1 root sessions" in out
+    assert f"at or after {since} 00:00:00" in out
+    assert "**Excluded root sessions:** `b` (1 rows in the window)." in out
+    assert f"--since {since}" in out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--days", "3", "--since", "2026-11-10"],
+        ["--since", "yesterday"],
+        ["--since", "2026-13-40"],
+        ["--exclude-session", ""],
+        ["--since", "2099-01-01"],
+    ],
+)
+def test_a_bad_since_or_exclusion_is_a_refusal_and_files_nothing(world, tmp_path, argv, capsys):
+    db = make_db(tmp_path / "usage.db", ROWS)
+    assert world.verb.main(["--db", str(db), *argv]) == 2
+    assert capsys.readouterr().out.startswith(REFUSAL)
+    assert world.creates == []
+
+
 
 
 

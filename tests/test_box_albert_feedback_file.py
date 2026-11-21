@@ -53,7 +53,10 @@ class FakeCodescout(types.ModuleType):
                 if filters.get("kind") == "bug":
                     rows = fake.bug_rows
                 elif "frictions" in text:
-                    rows = fake.friction_rows
+                    # A find names one folder; return only the rows that folder holds, so a
+                    # search of the wrong folder finds nothing, as the real catalog does.
+                    folder = filters["filter"]["rel_path"]["contains"]
+                    rows = [r for r in fake.friction_rows if folder in r["abs_path"]]
                 elif "albert-feedback" in text:
                     rows = fake.box_rows
                 else:
@@ -457,4 +460,42 @@ def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsy
         row("Edit tool drops the final newline", path="docs/trackers/ledgers/frictions/readme.md", rid="r"),
     ]
     code, out = run(world, monkeypatch, capsys, good())
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
+
+
+def test_a_friction_still_in_the_old_folder_is_a_candidate(world, monkeypatch, capsys):
+    # Until the frictions migration runs, the records live in docs/trackers/frictions/, and a
+    # search of the migration target alone finds none of them (bug 84b8087754e20965).
+    world.friction_rows = [
+        row("Evidence — edit tool drops the final newline", path="docs/trackers/frictions/edit-newline.md", rid="f"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert out.splitlines()[1:] == [
+        "candidates:",
+        "- docs/trackers/frictions/edit-newline.md: Evidence — edit tool drops the final newline",
+    ]
+
+
+def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, capsys):
+    world.friction_rows = [
+        row("Edit tool drops the final newline", path="docs/trackers/ledgers/frictions/2026-11-11-f.md", rid="f"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert out.splitlines()[1:] == [
+        "candidates:",
+        "- docs/trackers/ledgers/frictions/2026-11-11-f.md: Edit tool drops the final newline",
+    ]
+
+
+def test_the_old_ledger_and_its_statistics_are_not_candidates(world, monkeypatch, capsys):
+    # The old folder holds the ledger itself and a statistics page beside the evidence files;
+    # neither is one friction.
+    world.friction_rows = [
+        row("Edit tool drops the final newline ledger", path="docs/trackers/frictions/frictions.md", rid="l"),
+        row("Edit tool drops the final newline statistics", path="docs/trackers/frictions/statistics.md", rid="s"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
     assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]

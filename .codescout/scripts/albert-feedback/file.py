@@ -25,7 +25,12 @@ import codescout
 COLLECTION = "albert-feedback"
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"
-NOT_ENTRIES = {"readme.md"}
+# Until the frictions migration runs, the records are still here (bug 84b8087754e20965).
+OLD_FRICTIONS_DIR = "docs/trackers/frictions/"
+# A collection readme is no entry; neither are the old frictions ledger and its statistics page,
+# which sit beside the evidence files in OLD_FRICTIONS_DIR. Entry keys start with a date, so no
+# entry of a box carries one of these names.
+NOT_ENTRIES = {"readme.md", "frictions.md", "statistics.md"}
 MAX_CANDIDATES = 3
 REFUSAL = "NOT DONE — "
 
@@ -157,7 +162,11 @@ def candidates(title):
     bugs = codescout.doc.find_iter(
         kind="bug", filter={"status": {"in": OPEN_BUG_STATUSES}}
     )
-    frictions = codescout.doc.find_iter(filter={"rel_path": {"contains": FRICTIONS_DIR}})
+    frictions = [
+        r
+        for folder in (FRICTIONS_DIR, OLD_FRICTIONS_DIR)
+        for r in codescout.doc.find_iter(filter={"rel_path": {"contains": folder}})
+    ]
     scored = []
     for row in list(bugs) + [r for r in frictions if is_entry(r)]:
         row_title = row.get("title")

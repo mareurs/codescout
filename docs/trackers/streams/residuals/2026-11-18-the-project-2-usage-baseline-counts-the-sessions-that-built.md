@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: done
 title: The project 2 usage baseline counts the sessions that built the runner
+closed: 2026-11-21
 created: 2026-11-18
 direction: memory-and-surface
 entry_kind: finding
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-21 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 source: .codescout/usage.db
-status_since: 2026-11-18
+status_since: 2026-11-21
 ---
 
 **What we learned:** the baseline [[2026-11-18-usage-doc-actions-through-mcp-and-codescout-py-runs-14-days]] cannot yet answer the question "do agents use the script path". Three reasons follow. Each was read from `.codescout/usage.db` on 2026-11-18 between 19:00 and 19:10 UTC.
@@ -28,3 +30,5 @@ status_since: 2026-11-18
 **Where it bears:** the open residual [[2026-11-18-project-2-has-a-baseline-but-no-decision-rule]].
 
 **What would close it:** the decision entry for project 2 says how its rule treats the availability window and the builder sessions.
+
+**Closed 2026-11-21:** the decision entry [[2026-11-21-project-2-step-6-an-action-leaves-the-mcp-list-when-it-had]] says how the rule treats both: the window starts on the first day of the path and the rate is per day, and the builder root sessions are left out. `measure-usage` has `--since` and `--exclude-session` for this (landed at `c032220ce`). The third point of this entry, a look at the sessions with long chains of `doc` calls, is not built.

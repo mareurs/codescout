@@ -204,7 +204,11 @@ fn check_rebase_invariant(registration: &reg::RegistrationRow) -> Result<()> {
             .args(["merge-base", "--is-ancestor", ancestor, descendant])
             .status()
             .ok()
-            .map(|s| s.success())
+            .and_then(|s| match s.code() {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            })
     };
     match is_ancestor(branch, "HEAD") {
         Some(true) => return Ok(()),
@@ -1757,5 +1761,119 @@ mod tests {
         let c = s.ctx.catalog.lock();
         assert_eq!(reg::get(&c, &s.wt_root).unwrap().unwrap().status, "active");
         assert!(artifact::get(&c, &s.shadow_id).unwrap().is_some());
+    }
+    /// `git` for the rebase-check fixtures: the machine's git configuration shut out (this
+    /// machine signs commits, and a global config would change what the fixture does), English
+    /// messages, and none of the variables that redirect git to another repository.
+    fn rc_git(dir: &std::path::Path, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("LC_ALL", "C");
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A repository with one commit on `main` and a directory standing in for the worktree.
+    fn rc_repo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        let wt = tmp.path().join("wt");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        rc_git(&main, &["init", "-q", "-b", "main"]);
+        rc_git(&main, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        (tmp, main, wt)
+    }
+
+    fn rc_row(
+        main: &std::path::Path,
+        wt: &std::path::Path,
+        branch: Option<&str>,
+    ) -> reg::RegistrationRow {
+        reg::RegistrationRow {
+            worktree_root: wt.to_string_lossy().into_owned(),
+            main_root: main.to_string_lossy().into_owned(),
+            branch: branch.map(str::to_string),
+            created_at: 0,
+            status: "active".to_string(),
+            closed_at: None,
+        }
+    }
+
+    /// git cannot answer when the recorded branch is not in `main_root` (exit 128): the check
+    /// skips instead of reporting a divergence.
+    /// Mutation: map every non-success exit to `Some(false)`.
+    #[test]
+    fn rebase_check_skips_when_the_recorded_branch_does_not_exist() {
+        let (_tmp, main, wt) = rc_repo();
+        let row = rc_row(&main, &wt, Some("no-such-branch"));
+        super::check_rebase_invariant(&row).expect("a git error must not block the merge");
+    }
+
+    /// The branch is an ancestor of HEAD (already merged): allowed.
+    #[test]
+    fn rebase_check_allows_a_branch_already_merged_into_head() {
+        let (_tmp, main, wt) = rc_repo();
+        rc_git(&main, &["branch", "feat"]);
+        rc_git(
+            &main,
+            &["commit", "-q", "--allow-empty", "-m", "main moves"],
+        );
+        let row = rc_row(&main, &wt, Some("feat"));
+        super::check_rebase_invariant(&row).expect("an ancestor of HEAD is merged");
+    }
+
+    /// HEAD is an ancestor of the branch (the branch is ahead): allowed.
+    #[test]
+    fn rebase_check_allows_a_branch_ahead_of_head() {
+        let (_tmp, main, wt) = rc_repo();
+        rc_git(&main, &["branch", "feat"]);
+        rc_git(&main, &["checkout", "-q", "feat"]);
+        rc_git(&main, &["commit", "-q", "--allow-empty", "-m", "feat work"]);
+        rc_git(&main, &["checkout", "-q", "main"]);
+        let row = rc_row(&main, &wt, Some("feat"));
+        super::check_rebase_invariant(&row).expect("a branch ahead of HEAD is rebased");
+    }
+
+    /// Each side has a commit the other lacks: refused, and the error names the divergence.
+    /// Mutation: map exit 1 to `None`.
+    #[test]
+    fn rebase_check_refuses_a_branch_that_has_diverged_from_head() {
+        let (_tmp, main, wt) = rc_repo();
+        rc_git(&main, &["branch", "feat"]);
+        rc_git(&main, &["checkout", "-q", "feat"]);
+        rc_git(&main, &["commit", "-q", "--allow-empty", "-m", "feat work"]);
+        rc_git(&main, &["checkout", "-q", "main"]);
+        rc_git(&main, &["commit", "-q", "--allow-empty", "-m", "main work"]);
+        let row = rc_row(&main, &wt, Some("feat"));
+        let err = super::check_rebase_invariant(&row).expect_err("a diverged branch is refused");
+        assert!(err.to_string().contains("has diverged"), "{err}");
+    }
+
+    /// No branch recorded: nothing to compare, allowed.
+    #[test]
+    fn rebase_check_skips_when_no_branch_is_recorded() {
+        let (_tmp, main, wt) = rc_repo();
+        let row = rc_row(&main, &wt, None);
+        super::check_rebase_invariant(&row).expect("no branch means no check");
     }
 }

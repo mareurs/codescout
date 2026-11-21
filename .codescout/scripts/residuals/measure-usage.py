@@ -6,9 +6,13 @@ the door (`tool_name 'call:doc'`, written by `codescout call`) in a section of t
 root sessions: a subagent counts under its root. A run is a command that starts with the phrase; a row that
 only names it is a mention.
 
-Usage: codescout box residuals measure-usage [--days N] [--db PATH] [--dry-run]
+Usage: codescout box residuals measure-usage [--days N | --since DATE] [--exclude-session ID]... [--db PATH] [--dry-run]
 
-`--days` is the window, 14 by default. `--db` names another usage.db; the default is
+`--days` is the window, 14 by default. `--since` starts the window at a UTC date (`YYYY-MM-DD`) or time
+(`'YYYY-MM-DD HH:MM:SS'`) instead, for a window that begins on the day a path became available; it
+excludes `--days`. `--exclude-session` names a root session whose rows, and those of its subagents, are
+left out of every count (repeat it for more); the entry names the sessions and how many rows it removed.
+The entry gives the rate per day of the window. `--db` names another usage.db; the default is
 `.codescout/usage.db` of this checkout. `--dry-run` prints the entry and files nothing.
 
 The database is opened read-only. The entry is created through `codescout.doc.create`, the one
@@ -29,6 +33,7 @@ import codescout
 
 REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
+DEFAULT_DAYS = 14
 DIRECTION = "memory-and-surface"
 # The `tool_name` of a call through `codescout call doc`: the door writes it, the MCP server never does.
 DOOR_TOOL = "call:doc"
@@ -85,39 +90,57 @@ def invocations(command):
 
 
 
-def measure(conn, since):
-    """The numbers for the rows of `tool_calls` called at or after `since` (UTC, `YYYY-MM-DD HH:MM:SS`)."""
+def exclusion(sessions):
+    """The SQL and the parameters that leave out every row of the given root sessions.
+
+    A subagent counts under its root session, so excluding the root excludes its subagents. A row with
+    no session id is never excluded: `coalesce` keeps it where a bare `not in` would drop it.
+    """
+    if not sessions:
+        return "", ()
+    marks = ", ".join("?" for _ in sessions)
+    return f" and coalesce({ROOT_SESSION}, '') not in ({marks})", tuple(sessions)
+
+
+def measure(conn, since, exclude=()):
+    """The numbers for the rows of `tool_calls` called at or after `since` (UTC, `YYYY-MM-DD HH:MM:SS`).
+
+    `exclude` names root sessions whose rows are left out of every count of the window; the rows left
+    out are counted apart, in `excluded`.
+    """
+    excluded_sessions = list(dict.fromkeys(exclude))
+    ex, ex_params = exclusion(excluded_sessions)
     first_ever = conn.execute("select min(called_at) from tool_calls").fetchone()[0]
     rows, session_ids, sessions, first, last = conn.execute(
         f"select count(*), count(distinct cc_session_id), count(distinct {ROOT_SESSION}), "
-        f"min(called_at), max(called_at) from tool_calls where called_at >= ? and not ({DOOR_ROW})",
-        (since,),
+        f"min(called_at), max(called_at) from tool_calls where called_at >= ? and not ({DOOR_ROW}){ex}",
+        (since, *ex_params),
     ).fetchone()
     tools = dict(
         conn.execute(
-            f"select tool_name, count(*) from tool_calls where called_at >= ? and not ({DOOR_ROW}) "
+            f"select tool_name, count(*) from tool_calls where called_at >= ? and not ({DOOR_ROW}){ex} "
             "group by tool_name order by count(*) desc, tool_name",
-            (since,),
+            (since, *ex_params),
         ).fetchall()
     )
     doc_actions = dict(
         conn.execute(
             "select coalesce(case when json_valid(input_json) then json_extract(input_json, '$.action') end, "
-            "'(no action)'), count(*) from tool_calls where tool_name = 'doc' and called_at >= ? "
+            f"'(no action)'), count(*) from tool_calls where tool_name = 'doc' and called_at >= ?{ex} "
             "group by 1 order by count(*) desc, 1",
-            (since,),
+            (since, *ex_params),
         ).fetchall()
     )
     doc_sessions = conn.execute(
-        f"select count(distinct {ROOT_SESSION}) from tool_calls where tool_name = 'doc' and called_at >= ?",
-        (since,),
+        f"select count(distinct {ROOT_SESSION}) from tool_calls where tool_name = 'doc' and called_at >= ?{ex}",
+        (since, *ex_params),
     ).fetchone()[0]
     runs = {label: {"runs": 0, "sessions": set(), "mentions": 0} for label, _ in PHRASES}
     command = _command_clause()
     rows_with_command = conn.execute(
         f"select {ROOT_SESSION}, {command} from tool_calls "
-        f"where tool_name = 'run_command' and called_at >= ? and {command} like '%codescout%'",
-        (since,),
+        f"where tool_name = 'run_command' and called_at >= ? and {command} like '%codescout%'{ex}",
+        (since, *ex_params),
     ).fetchall()
     for session, text in rows_with_command:
         ran = invocations(text)
@@ -133,22 +156,29 @@ def measure(conn, since):
     }
     door_calls, door_sessions, door_failed = conn.execute(
         f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0) "
-        "from tool_calls where tool_name = ? and called_at >= ?",
-        (DOOR_TOOL, since),
+        f"from tool_calls where tool_name = ? and called_at >= ?{ex}",
+        (DOOR_TOOL, since, *ex_params),
     ).fetchone()
     door_actions = dict(
         conn.execute(
             "select coalesce(case when json_valid(input_json) then json_extract(input_json, '$.action') end, "
-            "'(no action)'), count(*) from tool_calls where tool_name = ? and called_at >= ? "
+            f"'(no action)'), count(*) from tool_calls where tool_name = ? and called_at >= ?{ex} "
             "group by 1 order by count(*) desc, 1",
-            (DOOR_TOOL, since),
+            (DOOR_TOOL, since, *ex_params),
         ).fetchall()
     )
     door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
     other_door_calls = conn.execute(
-        f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?",
-        (since, DOOR_TOOL),
+        f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?{ex}",
+        (since, DOOR_TOOL, *ex_params),
     ).fetchone()[0]
+    excluded_rows = 0
+    if excluded_sessions:
+        marks = ", ".join("?" for _ in excluded_sessions)
+        excluded_rows = conn.execute(
+            f"select count(*) from tool_calls where called_at >= ? and coalesce({ROOT_SESSION}, '') in ({marks})",
+            (since, *excluded_sessions),
+        ).fetchone()[0]
     return {
         "since": since,
         "first_row_in_database": first_ever,
@@ -162,9 +192,26 @@ def measure(conn, since):
         "doc_sessions": doc_sessions,
         "door": door,
         "other_door_calls": other_door_calls,
+        "excluded": {"sessions": excluded_sessions, "rows": excluded_rows},
         "run_command": tools.get("run_command", 0),
         "runs": runs,
     }
+
+
+def span_days(since, now):
+    """The length of the window in days: from `since` (UTC text) to `now`."""
+    start = datetime.datetime.strptime(since, "%Y-%m-%d %H:%M:%S")
+    return (now.replace(tzinfo=None) - start).total_seconds() / 86400
+
+
+def excluded_lines(result):
+    """The paragraph that names the excluded root sessions, or nothing when none was excluded."""
+    excluded = result["excluded"]
+    if not excluded["sessions"]:
+        return []
+    named = ", ".join(f"`{session}`" for session in excluded["sessions"])
+    return [f"**Excluded root sessions:** {named} ({excluded['rows']} rows in the window).", ""]
+
 
 
 def render(result, days, db_label, command_line, now):
@@ -182,6 +229,7 @@ def render(result, days, db_label, command_line, now):
         f"and counts under its root session). The first row of the whole database is from "
         f"{result['first_row_in_database']}.",
         "",
+        *excluded_lines(result),
         f"**`doc` through MCP:** {doc_total} calls from {result['doc_sessions']} root sessions. By `action`:",
         "",
     ]
@@ -202,6 +250,13 @@ def render(result, days, db_label, command_line, now):
             "",
             f"**Other door calls:** {result['other_door_calls']} calls through the door to tools other than `doc` "
             "(`call:<tool>` rows). They are in neither the window counts nor the lists above.",
+        ]
+    span = span_days(result["since"], now)
+    if span > 0:
+        lines += [
+            "",
+            f"**Rate per day:** `doc` through MCP {doc_total / span:.2f}, through the door "
+            f"{door['calls'] / span:.2f} (window of {span:.1f} days).",
         ]
     lines += [
         "",
@@ -238,14 +293,33 @@ def render(result, days, db_label, command_line, now):
     return title, "\n".join(lines) + "\n"
 
 
+def parse_since(text):
+    """`--since` as the UTC text `YYYY-MM-DD HH:MM:SS`: a date alone means midnight."""
+    for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(text, pattern).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    raise Refusal(f"--since {text!r} is not a UTC date or time: use YYYY-MM-DD or 'YYYY-MM-DD HH:MM:SS'")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="codescout box residuals measure-usage", add_help=True)
-    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--days", type=int, default=None)
+    parser.add_argument("--since", default=None)
+    parser.add_argument("--exclude-session", action="append", default=[])
     parser.add_argument("--db", default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.days is not None and args.since is not None:
+        raise Refusal("--days and --since both set the start of the window; give one")
+    if args.days is None:
+        args.days = DEFAULT_DAYS
     if args.days < 1:
         raise Refusal("--days must be 1 or more")
+    args.since_text = parse_since(args.since) if args.since is not None else None
+    if any(not session.strip() for session in args.exclude_session):
+        raise Refusal("--exclude-session needs a non-empty root session id")
     return args
 
 
@@ -261,16 +335,23 @@ def open_db(args):
 def run(argv, now=None):
     args = parse_args(argv)
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    since = (now - datetime.timedelta(days=args.days)).strftime("%Y-%m-%d %H:%M:%S")
+    if args.since_text is not None:
+        since = args.since_text
+        if span_days(since, now) <= 0:
+            raise Refusal(f"--since {args.since!r} is not in the past")
+        days = round(span_days(since, now), 1)
+    else:
+        since = (now - datetime.timedelta(days=args.days)).strftime("%Y-%m-%d %H:%M:%S")
+        days = args.days
     conn, label = open_db(args)
     try:
-        result = measure(conn, since)
+        result = measure(conn, since, args.exclude_session)
     except sqlite3.Error as e:
         raise Refusal(f"the usage database could not be read: {e}")
     finally:
         conn.close()
     command_line = "codescout box residuals measure-usage " + " ".join(argv)
-    title, body = render(result, args.days, label, command_line.strip(), now)
+    title, body = render(result, days, label, command_line.strip(), now)
     if args.dry_run:
         print(title)
         print()
