@@ -891,7 +891,9 @@ anchoring commit
 
 **Fix:** `perform_edit` warns only when `finalize_edit_content` returns `Introduced`, or when the edit breaks indentation that was clean before it. Red test `edit_file_stays_silent_on_a_file_tree_sitter_already_cannot_parse` (fixture: the real `slot_stamp_older_than` block of `slot-pool.sh`), guard `edit_file_still_warns_when_an_edit_breaks_a_bash_file_that_parsed`. Gate: every lane exit 0.
 
-**Not verified:** whether a batch (`edits[]`) call skips the check. The "larger batch edits gave no warning" observation above may be that, or the pre-existing-error rule; the code path was not read.
+**Batch half, verified 2026-11-21 by reading `EditFile::call`:** the `edits[]` branch applied every edit to an in-memory copy, wrote once and answered a bare `"ok"`. It never called `finalize_edit_content` or `has_syntax_errors`, so a batch that broke a file gave no warning at all. The "larger batch edits gave no warning" observation above was that, not the pre-existing-error rule.
+
+**Batch fix in `4b27398d5`:** `edit_broke_syntax(path, before, after)` applies the same rule as the single edit (a parse error the file did not have, or newly broken Python indentation). The batch keeps a copy of the original, checks before the write, writes anyway, and adds `warning` to the answer next to the `replaced` counts when `replace_all` was used. One `SYNTAX_WARNING` text serves both paths. Tests, red before the change: `a_batch_that_breaks_a_bash_file_that_parsed_warns_and_still_writes` and `a_batch_warning_keeps_the_replaced_counts_of_its_replace_all_edits`; guard `a_batch_on_a_file_tree_sitter_already_cannot_parse_stays_silent`. Not done: the batch does not try the escape-decoding repair that the single edit tries (`finalize_edit_content`), so a batch whose `new_string` holds literal `\n` escapes is written as given.
 
 ### U-60 — The commit guard's own provenance tool, `scripts/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
 
