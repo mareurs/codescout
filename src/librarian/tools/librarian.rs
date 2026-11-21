@@ -43,9 +43,9 @@ impl Tool for Librarian {
              legibility_scan: rank refactor candidates from usage.db friction + the \
              AST symbol index; writes the legibility-backlog tracker, auto-closing \
              refactored ones. write=false for a dry-run JSON. \
-             link_scan: derive rel=\"cites\" edges from prose citations (entry \
-             tokens, ids, md links); default reports, write=true \
-             materializes/prunes them. \
+             link_scan: report citations (dangling, ambiguous, cross-repo, \
+             legacy forms); write=true materializes/prunes rel=\"cites\" edges, \
+             refused on a derived-index checkout. \
              doctor: catalog/statement/bug-record/augmentation checks (read-only \
              by default): abs_path form, ADS colons, '..' segments, missing \
              files; commits.git_root form; worktree-scoped rows; frontmatter id \
@@ -83,7 +83,7 @@ impl Tool for Librarian {
                     "type": "string",
                     "enum": ["project", "repo", "umbrella", "all"],
                     "default": "project",
-                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only in v1 — any other value is rejected. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
+                    "description": "context/reindex/workspace_state_at/link_scan/doctor: scope. audit_doc_refs: project-scoped only in v1 — any other value is rejected. link_scan on a derived-index checkout: project only. Defaults to the active project on every action; `reindex` alone widens to `all` when no project is active, since there is then no project to re-scan."
                 },
                 "repo": { "type": "string", "description": "reindex: restrict to a specific workspace root" },
                 "force": { "type": "boolean", "description": "reindex: ignore cached file hashes and re-walk every file (re-classification; does NOT by itself force re-embedding — see reembed)" },
@@ -118,7 +118,7 @@ impl Tool for Librarian {
                 "emit_tracker": { "type": "boolean", "default": true, "description": "audit_doc_refs: create/update an audit_issues tracker artifact with results" },
                 "tracker_id": { "type": "string", "description": "audit_doc_refs: existing tracker id to update (creates new if omitted)" },
                 "fail_on": { "type": "string", "default": "never", "description": "audit_doc_refs: exit_code 1 when findings reach this severity (high | med | low | never)" },
-                "write": { "type": "boolean", "description": "legibility_scan/link_scan: legibility_scan (default true) reconciles the backlog tracker, link_scan (default false) materializes/prunes cites edges; false = dry-run JSON / report only." },
+                "write": { "type": "boolean", "description": "legibility_scan/link_scan: legibility_scan (default true) reconciles the backlog tracker, link_scan (default false) materializes/prunes cites edges (refused on a derived-index checkout); false = dry-run JSON / report only." },
                 "offset": { "type": "integer", "description": "doctor: skip this many abs_path_outside_managed_roots rows before the window (default 0); ordered by abs_path, so pages are stable and disjoint." },
                 "findings_offset": { "type": "integer", "description": "link_scan: skip N findings per array (default 0); page with findings_limit until counts.truncated is false." },
                 "findings_limit": { "type": "integer", "description": "link_scan: findings per array (default 50)." },
@@ -134,7 +134,7 @@ impl Tool for Librarian {
                 "op": { "type": "string", "enum": ["insert", "update", "delete"], "description": "audit_log: filter to one operation kind." },
                 "since": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms >= this epoch-ms UTC timestamp." },
                 "until": { "type": "integer", "format": "int64", "description": "audit_log: only rows at_ms <= this epoch-ms UTC timestamp." },
-                "limit": { "type": "integer", "description": "legibility_scan/link_scan/doctor/audit_log: legibility_scan: cap candidates returned/written. link_scan: cap ARTIFACTS walked (default 10000) — findings use findings_limit. doctor: abs_path_outside_managed_roots window size (default 10); raise it to reach rows the report counts but elides, pair with offset to page. audit_log: max rows returned, newest first (default 50, max 500)." },
+                "limit": { "type": "integer", "description": "legibility_scan/link_scan/doctor/audit_log: legibility_scan: cap candidates returned/written. link_scan: cap ARTIFACTS walked (default 10000; unused on a derived-index checkout) — findings use findings_limit. doctor: abs_path_outside_managed_roots window size (default 10); raise it to reach rows the report counts but elides, pair with offset to page. audit_log: max rows returned, newest first (default 50, max 500)." },
                 "prune_before_ms": { "type": "integer", "format": "int64", "description": "audit_log: delete audit rows with at_ms strictly less than this epoch-ms UTC cutoff. Dry-run by default (returns would_delete); pass confirm=true to apply — the apply always leaves one self-describing marker row explaining the resulting seq gap." },
                 "confirm": { "type": "boolean", "description": "doctor/audit_log: fix=prune_missing batch mode / fix=rehome / prune_before_ms: pass true to apply; omitted/false = dry-run." },
                 "export": { "type": "boolean", "description": "audit_log: export unexported rows to this host's shard." }

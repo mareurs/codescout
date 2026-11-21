@@ -17,7 +17,7 @@ struct Args {
 /// [`preflight`] runs it alone so the worktree write guard can sit behind it.
 fn parse_args(args: Value) -> Result<Args> {
     serde_json::from_value(args).map_err(|e| {
-        super::deser_error(e, "link", "doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel'", "e.g. doc(action=\"link\", src_id=\"<key>\", dst_id=\"<key>\", rel=\"supersedes\"). Each takes a key from find/get, or the 16-hex id where a key cannot name the document. Most citations need no manual link - link_scan derives rel=\"cites\" from prose.")
+        super::deser_error(e, "link", "doc(action=\"link\") requires 'src_id', 'dst_id' and 'rel'", "e.g. doc(action=\"link\", src_id=\"<key>\", dst_id=\"<key>\", rel=\"supersedes\"). Each takes a key from find/get, or the 16-hex id where a key cannot name the document. Most citations need no manual link - a citation written in the prose is derived as a rel=\"cites\" edge.")
     })
 }
 

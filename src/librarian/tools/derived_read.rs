@@ -218,6 +218,71 @@ impl DocNames {
     }
 }
 
+/// The [`DocNames`] of the documents one derived read names, each read once from the index, with
+/// the keys more than one document holds read once per read ([`query::shared_keys`]) (E4c2-R3,
+/// R7). `graph` names its nodes and edges with it, `get` its links and `link_scan` its findings.
+pub(super) struct NodeNames<'c> {
+    conn: &'c Connection,
+    ids: &'c OldIds,
+    shared: std::collections::BTreeSet<String>,
+    seen: std::collections::HashMap<String, DocNames>,
+}
+
+impl<'c> NodeNames<'c> {
+    pub(super) fn new(conn: &'c Connection, ids: &'c OldIds) -> Result<Self> {
+        Ok(NodeNames {
+            conn,
+            ids,
+            shared: query::shared_keys(conn)?,
+            seen: std::collections::HashMap::new(),
+        })
+    }
+
+    /// The names of the document at `rel_path`. A path the index does not hold has no key, so it
+    /// keeps its old id.
+    pub(super) fn names(&mut self, rel_path: &str) -> Result<&DocNames> {
+        if !self.seen.contains_key(rel_path) {
+            let doc = match query::document_at(self.conn, rel_path)? {
+                Some(row) => {
+                    let names = DocNames::from_row(&row);
+                    // A key in `shared` has two or more holders; any other key has this one.
+                    let holders = match &names.key {
+                        Some(key) if self.shared.contains(key) => 2,
+                        _ => 1,
+                    };
+                    names.shared(holders)
+                }
+                None => DocNames::new(rel_path.to_owned(), None),
+            };
+            self.seen.insert(rel_path.to_owned(), doc);
+        }
+        Ok(&self.seen[rel_path])
+    }
+
+    /// The one string that names the document at `rel_path` where a field holds references: the
+    /// one its node shows.
+    pub(super) fn reference(&mut self, rel_path: &str) -> Result<String> {
+        let old_id = self.ids.id_for(rel_path);
+        Ok(self.names(rel_path)?.reference(&old_id))
+    }
+
+    /// An object that names the document at `rel_path` (E4c2-R3): its `key` (or `null`) and
+    /// `rel_path`, and its old `id` only where the key cannot address it.
+    pub(super) fn object(
+        &mut self,
+        rel_path: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let old_id = self.ids.id_for(rel_path);
+        let names = self.names(rel_path)?;
+        let mut obj = serde_json::Map::new();
+        if names.needs_id {
+            obj.insert("id".into(), serde_json::json!(old_id));
+        }
+        names.put(&mut obj);
+        Ok(obj)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

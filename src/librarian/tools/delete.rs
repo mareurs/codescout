@@ -145,7 +145,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             };
             // `origin='scan'` rows are re-derived from prose by a write-mode `link_scan`;
             // every other origin (`append_entry(cites=…)` writes `write`) is rebuilt by
-            // nothing, which makes it the one irreversible casualty a caller must see.
+            // nothing, which makes it the one irreversible casualty a caller must see. On a
+            // checkout that reads its derived index `link_scan` writes nothing (E4d-R5): the
+            // index reads the citations from the files, so no scan row comes back.
             let cites_unrebuildable = cites_out
                 .iter()
                 .filter(|c| c.origin != entry_cite::ORIGIN_SCAN)
@@ -153,6 +155,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // The FILE half of `recoverable` is measured, not asserted — see `file_git_state`.
             let git_state = file_git_state(&abs_path);
             let file_half = file_half(git_state);
+            let scan_half = if matches!(super::derived_checkout(ctx), Ok(Some(_))) {
+                "origin='scan' rows are not rebuilt on this checkout, whose derived index reads \
+                 citations from the files"
+            } else {
+                "origin='scan' rows are re-derived by a write-mode link_scan"
+            };
             return Ok(json!({
                 "dry_run": true,
                 "deleted": false,
@@ -171,7 +179,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 "recoverable": format!(
                     "{file_half}; the augmentation, events, links and observations are \
                      catalog-only and are not recoverable. Of the outgoing entry citations, \
-                     origin='scan' rows are re-derived by a write-mode link_scan; the \
+                     {scan_half}; the \
                      entry_cite_out_unrebuildable ones are rebuilt by nothing"
                 ),
                 "hint": format!("re-run with force=true to apply: doc(action=\"delete\", id=\"{}\", force=true)", a.id),

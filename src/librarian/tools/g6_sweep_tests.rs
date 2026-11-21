@@ -64,22 +64,6 @@ const ALLOWLIST: &[Allowed] = &[
         pointer: "/get_by_hex/id_note",
         owner: "E6 (`get`'s `id_note` echo)",
     },
-    Allowed {
-        pointer: "/get/links/incoming/*/src_id",
-        owner: "E6 (`get` `links`)",
-    },
-    Allowed {
-        pointer: "/get/links/outgoing/*/dst_id",
-        owner: "E6 (`get` `links`)",
-    },
-    Allowed {
-        pointer: "/get_by_hex/links/incoming/*/src_id",
-        owner: "E6 (`get` `links`)",
-    },
-    Allowed {
-        pointer: "/get_by_hex/links/outgoing/*/dst_id",
-        owner: "E6 (`get` `links`)",
-    },
     // The scope a result names (ADR 2026-08-27, negative results name their scope): the session's
     // project folder and git root, a checkout and not a document. E4c2-R1 does not list it.
     Allowed {
@@ -179,9 +163,10 @@ fn row(root: &Path, rel: &str, kind: &str) -> ArtifactRow {
 }
 
 /// The fixture: every document uniquely keyed and committed, the old catalog holding a row for
-/// each, the tracker's augmentation (entry collection `items`), a link from and a link to `alpha`
-/// and an observation on it, so `get` shows its `links` both ways and its `observations`. Returns
-/// the temp dir, the root and the derived context of a plain session.
+/// each, the tracker's augmentation (entry collection `items`), catalog-only links from and to
+/// `alpha` (which the derived `get` does not show, E4d-R6) and an observation on it; `alpha`'s file
+/// cites `beta` and `beta`'s cites `alpha`, so the derived `get` shows `links` both ways, from the
+/// index. Returns the temp dir, the root and the derived context of a plain session.
 fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
     let alpha = spec_text(
         "Alpha",
@@ -190,7 +175,8 @@ fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
     );
     // `single_writer`, so `event_create` writes the event's text twin into it and the derived
     // `event_list` and `graph` read the event back.
-    let beta = spec_text("Beta", "active", "content").replacen(
+    // Beta cites alpha, so the derived `get` of alpha has an incoming link from the index (E4d-R6).
+    let beta = spec_text("Beta", "active", "Back to [[alpha]].").replacen(
         "status: active\n",
         "status: active\nsingle_writer: true\n",
         1,
@@ -501,7 +487,8 @@ fn unaddressable(v: &Value, pointer: &str, acc: &mut Vec<String>) {
 // or `/create/id`. Drop `key` from a derived `graph` artifact node (graph.rs `derived_graph`): the
 // walk reports `/graph/nodes/N`; give it a wrong key: the graph-key assertion reds (fix wave F5).
 // Name doctor's derived rows the old way (`ScanDoc::violation` always `Violation::new`, run
-// 2026-11-21): the sweep reports `/doctor_row/artifact_id`.
+// 2026-11-21): the sweep reports `/doctor_row/artifact_id`. Read `get`'s outgoing edges only
+// (`get_derived::links_of` drops `edges_to`, run 2026-11-21): `/get/links/incoming/0/key` reds.
 #[tokio::test]
 async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
     let (_tmp, root, ctx) = fixture();
@@ -599,11 +586,27 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/link/superseded/key", "prior-plan"),
         ("/doctor_row/key", "open-bug"),
         ("/doctor_row/path", BUG),
+        // E4d-R6: the derived links name each end by key; the catalog-only `implements` link of
+        // the fixture is not among them.
+        ("/get/links/outgoing/0/key", "beta"),
+        ("/get/links/outgoing/1/key", "old-plan"),
+        ("/get/links/outgoing/1/rel", "supersedes"),
+        ("/get/links/incoming/0/key", "beta"),
+        ("/get_by_hex/links/outgoing/0/key", "beta"),
+        ("/get_by_hex/links/incoming/0/key", "beta"),
     ] {
         assert_eq!(
             outputs.pointer(pointer),
             Some(&json!(want)),
             "{pointer}\n(outputs: {outputs:#})"
+        );
+    }
+    for name in ["get", "get_by_hex"] {
+        assert_eq!(
+            outputs[name]["links"]["outgoing"].as_array().map(Vec::len),
+            Some(2),
+            "{name}: the derived links are the two citations of alpha's file, not the catalog's \
+             `implements` link\n(outputs: {outputs:#})"
         );
     }
     let mutates: Vec<&Value> = outputs["event_list"]["items"]

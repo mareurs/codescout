@@ -4,20 +4,21 @@
 //! E4a-R14). A document of the index gives the answer's head block and an [`ArtifactRow`] built
 //! from the index, so the rest of `get::call` (the body through the read door, `freshness`,
 //! `preview::extract`, `readme_table`) runs unchanged; the old catalog's facts (augmentation,
-//! links, entry links, observations, provenance, the overlay hint, `entry_filter`) are read by
-//! the subject's old id (E4a-R8). The events are not among them: the two event facts of the
-//! answer (`latest_event` and the freshness inputs) are read from the index's `event` table, the
-//! store `event_list` reads (E4b2-R5).
+//! observations, provenance, the overlay hint, `entry_filter`) are read by the subject's old id
+//! (E4a-R8). The events are not among them: the two event facts of the answer (`latest_event` and
+//! the freshness inputs) are read from the index's `event` table, the store `event_list` reads
+//! (E4b2-R5). Neither are the links: `links` and `entry_links` are the index's `edge` rows from
+//! and to the document ([`links_of`], E4d-R6), with [`LINKS_NOTE`] saying what they leave out.
 
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::derived_read::DocNames;
-use super::doc_ref::{resolve_for_read, ReadResolution};
+use super::derived_read::{DocNames, NodeNames};
+use super::doc_ref::{old_ids, resolve_for_read, OldIds, ReadResolution};
 use super::{derived_checkout, LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::artifact::ArtifactRow;
 use crate::librarian::current_project::CurrentProject;
-use crate::librarian::derived::query::{self, EventRecord};
+use crate::librarian::derived::query::{self, EdgeRecord, EventRecord};
 use crate::librarian::derived::reader::{open_fresh, Fresh};
 
 /// What a `doc(get)` call reads.
@@ -46,6 +47,101 @@ pub(super) struct Derived {
     /// The `head_commit` of the newest `reviewed` event section that carries one: the
     /// `refreshed_at_commit` of the provenance when the augmentation has none.
     pub reviewed_head_commit: Option<String>,
+    /// The document's links, when the call asked for them (E4d-R6).
+    pub links: Option<DerivedLinks>,
+}
+
+/// What a `doc(get, include_links=true)` call asks of the links: `links_direction` as given
+/// (`out`, `in` or `both`; `None` is `both`) and `links_rel` (`None` keeps every relation).
+pub(super) struct LinkQuery {
+    pub direction: Option<String>,
+    pub rel: Option<String>,
+}
+
+/// The links of a document of the index (E4d-R6).
+pub(super) struct DerivedLinks {
+    /// `{outgoing, incoming}`: the resolved edges from and to the document, `file` and `entry`.
+    pub links: Value,
+    /// `{outgoing, incoming}` of the `entry` edges, each with its `token`; `None` when both are
+    /// empty, as the old path leaves `entry_links` out.
+    pub entry_links: Option<Value>,
+}
+
+/// The hint a derived `get` with links carries (E4d-R6): the index holds the citations the files
+/// write, so what lives only in the old catalog, or is written in a form the grammar does not take,
+/// is not a link here until the cutover writes it into the files.
+pub(super) const LINKS_NOTE: &str = "links come from this checkout's derived index: the \
+     citations its files write ([[key]], [[key:TOKEN]], a bare token of the document, a relation \
+     line). Not shown until the cutover writes them into files: catalog-only links (doc(link): \
+     supersedes, implements, relates, related, peer_of, worktree_of), entry cites written by \
+     append_entry, and citations by a 16-hex id, a markdown path link or <stem>:TOKEN";
+
+/// The links of the document at `rel_path`, whose key is `key`, over the index `conn`: outgoing
+/// from [`query::edges_from`], incoming from [`query::edges_to`] (none for a keyless document,
+/// which no citation can name). Each item names the document at the edge's other end by `key` and
+/// `rel_path`, its old `id` only where the key cannot address it ([`NodeNames`], E4c2-R3), with
+/// the edge's `rel`, `kind` and `line`; `entry_links` keeps the `entry` edges and adds `token`.
+/// `links_direction` and `links_rel` narrow both. A direction other than `out`, `in` and `both` is
+/// refused as the old path refuses it.
+fn links_of(
+    conn: &rusqlite::Connection,
+    rel_path: &str,
+    key: Option<&str>,
+    q: &LinkQuery,
+    ids: &OldIds,
+) -> Result<DerivedLinks> {
+    let direction = super::get::checked_links_direction(q.direction.as_deref())?;
+    let keep = |e: &EdgeRecord| q.rel.as_deref().is_none_or(|r| e.rel == r);
+    let outgoing: Vec<EdgeRecord> = if direction == "in" {
+        Vec::new()
+    } else {
+        query::edges_from(conn, rel_path)?
+            .0
+            .into_iter()
+            .filter(keep)
+            .collect()
+    };
+    let incoming: Vec<EdgeRecord> = match (direction, key) {
+        ("out", _) | (_, None) => Vec::new(),
+        (_, Some(key)) => query::edges_to(conn, key)?
+            .into_iter()
+            .filter(keep)
+            .collect(),
+    };
+    let mut names = NodeNames::new(conn, ids)?;
+    let mut item = |other: &str, e: &EdgeRecord, with_token: bool| -> Result<Value> {
+        let mut obj = names.object(other)?;
+        obj.insert("rel".into(), json!(e.rel));
+        obj.insert("kind".into(), json!(e.kind));
+        obj.insert("line".into(), json!(e.line));
+        if with_token {
+            obj.insert("token".into(), json!(e.token));
+        }
+        Ok(Value::Object(obj))
+    };
+    let mut side =
+        |edges: &[EdgeRecord], outward: bool, entries_only: bool| -> Result<Vec<Value>> {
+            edges
+                .iter()
+                .filter(|e| !entries_only || e.kind == "entry")
+                .map(|e| {
+                    let other = if outward {
+                        &e.dst_rel_path
+                    } else {
+                        &e.src_rel_path
+                    };
+                    item(other, e, entries_only)
+                })
+                .collect()
+        };
+    let links = json!({
+        "outgoing": side(&outgoing, true, false)?,
+        "incoming": side(&incoming, false, false)?,
+    });
+    let (entry_out, entry_in) = (side(&outgoing, true, true)?, side(&incoming, false, true)?);
+    let entry_links = (!entry_out.is_empty() || !entry_in.is_empty())
+        .then(|| json!({"outgoing": entry_out, "incoming": entry_in}));
+    Ok(DerivedLinks { links, entry_links })
 }
 
 /// The subject of `doc(get, id=<id>)`.
@@ -55,8 +151,13 @@ pub(super) struct Derived {
 /// with no catalog lock held, E4a-R20) and `id` is resolved over it ([`resolve_for_read`], whose
 /// refusals never name `reindex`, E4a-R10). A refusal of the open is passed on; any other error of
 /// it becomes a recoverable refusal that carries its outermost message only (an inner git message
-/// can name an absolute path).
-pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
+/// can name an absolute path). With `links`, the document's links are read over the same open
+/// index ([`links_of`]).
+pub(super) async fn subject(
+    ctx: &ToolContext,
+    id: &str,
+    links: Option<&LinkQuery>,
+) -> Result<Subject> {
     let Some(project) = derived_checkout(ctx)? else {
         return Ok(Subject::OldCatalog(id.to_string()));
     };
@@ -134,6 +235,19 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
     )?;
     let latest_reviewed_at = reviewed.first().map(|e| e.created_at_ms);
     let reviewed_head_commit = reviewed.into_iter().find_map(|e| e.head_commit);
+    let links = match links {
+        Some(q) => {
+            let ids = old_ids(ctx, project)?;
+            Some(links_of(
+                &fresh.conn,
+                &target.rel_path,
+                document.key.as_deref(),
+                q,
+                &ids,
+            )?)
+        }
+        None => None,
+    };
     let row = ArtifactRow {
         id: target.old_id,
         abs_path,
@@ -157,6 +271,7 @@ pub(super) async fn subject(ctx: &ToolContext, id: &str) -> Result<Subject> {
         latest_event,
         latest_reviewed_at,
         reviewed_head_commit,
+        links,
     })))
 }
 

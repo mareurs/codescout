@@ -278,6 +278,10 @@ pub struct EdgeRecord {
     pub rel: String,
     /// `file` or `entry`.
     pub kind: String,
+    /// The 1-indexed line of `src_rel_path` the citation is written on.
+    pub line: u32,
+    /// The entry token an `entry` citation names (`target_token`); `None` for a `file` one.
+    pub token: Option<String>,
 }
 
 /// The `edge.kind`s that name a citation the index could not resolve. `local` (a token of the
@@ -291,6 +295,24 @@ const UNRESOLVED_KINDS: [&str; 5] = [
     "malformed",
 ];
 
+/// The columns of an [`EdgeRecord`] over `edge e JOIN document d ON d."key" = e.dst_key`, in field
+/// order ([`edge_record`]).
+const EDGE_RECORD_SELECT: &str = "SELECT e.src_rel_path, d.rel_path, e.dst_key, \
+     COALESCE(e.rel, 'cites'), e.kind, e.line, e.target_token \
+     FROM edge e JOIN document d ON d.\"key\" = e.dst_key";
+
+fn edge_record(r: &Row) -> rusqlite::Result<EdgeRecord> {
+    Ok(EdgeRecord {
+        src_rel_path: r.get(0)?,
+        dst_rel_path: r.get(1)?,
+        dst_key: r.get(2)?,
+        rel: r.get(3)?,
+        kind: r.get(4)?,
+        line: r.get(5)?,
+        token: r.get(6)?,
+    })
+}
+
 /// The resolved edges out of the document at `rel_path` (`dst_key` set, kind `file` or `entry`) in
 /// citation order, and the number of its citations that did not resolve (kinds `unknown_key`,
 /// `key_collision`, `undefined_token`, `ambiguous_token` and `malformed`).
@@ -298,21 +320,12 @@ pub fn edges_from(conn: &Connection, rel_path: &str) -> rusqlite::Result<(Vec<Ed
     // A resolved edge's `dst_key` is the key of exactly one document (a shared key resolves to
     // `key_collision`, not to `file`), so the inner join drops no resolved edge.
     let edges = conn
-        .prepare_cached(
-            "SELECT e.src_rel_path, d.rel_path, e.dst_key, COALESCE(e.rel, 'cites'), e.kind \
-             FROM edge e JOIN document d ON d.\"key\" = e.dst_key \
+        .prepare_cached(&format!(
+            "{EDGE_RECORD_SELECT} \
              WHERE e.src_rel_path = ?1 AND e.dst_key IS NOT NULL AND e.kind IN ('file', 'entry') \
-             ORDER BY e.ord",
-        )?
-        .query_map(params![rel_path], |r| {
-            Ok(EdgeRecord {
-                src_rel_path: r.get(0)?,
-                dst_rel_path: r.get(1)?,
-                dst_key: r.get(2)?,
-                rel: r.get(3)?,
-                kind: r.get(4)?,
-            })
-        })?
+             ORDER BY e.ord"
+        ))?
+        .query_map(params![rel_path], edge_record)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let unresolved: i64 = conn
         .prepare_cached(&format!(
@@ -321,6 +334,82 @@ pub fn edges_from(conn: &Connection, rel_path: &str) -> rusqlite::Result<(Vec<Ed
         ))?
         .query_row(params![rel_path], |r| r.get(0))?;
     Ok((edges, usize::try_from(unresolved).unwrap_or(0)))
+}
+
+/// The resolved edges INTO the document whose key is `dst_key` (kind `file` or `entry`), from
+/// every citing document, ordered by citing path (byte order) and then citation order: `get`'s
+/// incoming links (E4d-R6). The join is on `dst_key`, the key the citation resolved to, not on
+/// `target_key`, the key as written (a folder index's key names the entry's own document).
+pub fn edges_to(conn: &Connection, dst_key: &str) -> anyhow::Result<Vec<EdgeRecord>> {
+    let edges = conn
+        .prepare_cached(&format!(
+            "{EDGE_RECORD_SELECT} \
+             WHERE e.dst_key = ?1 AND e.kind IN ('file', 'entry') \
+             ORDER BY e.src_rel_path, e.ord"
+        ))?
+        .query_map(params![dst_key], edge_record)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(edges)
+}
+
+/// One citation of the index as written, whatever it resolved to: the citing document, the line,
+/// the `edge.kind`, the parts the citation names (`target_repo`, `target_key`, `target_token`) and
+/// its relation (`cites` outside a relation paragraph).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CitationEdge {
+    pub src_rel_path: String,
+    pub line: u32,
+    pub kind: String,
+    pub target_repo: Option<String>,
+    pub target_key: Option<String>,
+    pub target_token: Option<String>,
+    pub rel: String,
+}
+
+/// Every citation of the index whose `edge.kind` is one of `kinds`, by citing path (byte order)
+/// and then citation order. `link_scan` reads its report from these on the derived path (E4d-R5).
+pub(crate) fn citations_of_kinds(
+    conn: &Connection,
+    kinds: &[&str],
+) -> rusqlite::Result<Vec<CitationEdge>> {
+    let placeholders = vec!["?"; kinds.len()].join(", ");
+    conn.prepare(&format!(
+        "SELECT src_rel_path, line, kind, target_repo, target_key, target_token, \
+         COALESCE(rel, 'cites') FROM edge WHERE kind IN ({placeholders}) \
+         ORDER BY src_rel_path, ord"
+    ))?
+    .query_map(rusqlite::params_from_iter(kinds), |r| {
+        Ok(CitationEdge {
+            src_rel_path: r.get(0)?,
+            line: r.get(1)?,
+            kind: r.get(2)?,
+            target_repo: r.get(3)?,
+            target_key: r.get(4)?,
+            target_token: r.get(5)?,
+            rel: r.get(6)?,
+        })
+    })?
+    .collect()
+}
+
+/// The number of citations of each `edge.kind` the index holds, by kind. A kind with none is not a
+/// key.
+pub(crate) fn edge_kind_counts(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::BTreeMap<String, usize>> {
+    conn.prepare_cached("SELECT kind, count(*) FROM edge GROUP BY kind")?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .map(|row| row.map(|(kind, n)| (kind, usize::try_from(n).unwrap_or(0))))
+        .collect()
+}
+
+/// The path and key (`None` for a file name that gives none) of every document, sorted by path:
+/// the population `link_scan` reads for legacy forms, without the history columns of
+/// [`documents`].
+pub(crate) fn document_keys(conn: &Connection) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    conn.prepare_cached("SELECT rel_path, \"key\" FROM document ORDER BY rel_path")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
 }
 
 /// One commit of a document's first-parent history (`doc_history`), a cache of what git holds.
@@ -1264,6 +1353,8 @@ mod tests {
                     dst_key: "guide".to_owned(),
                     rel: "cites".to_owned(),
                     kind: "file".to_owned(),
+                    line: 3,
+                    token: None,
                 },
                 EdgeRecord {
                     src_rel_path: "docs/a.md".to_owned(),
@@ -1271,6 +1362,8 @@ mod tests {
                     dst_key: "target".to_owned(),
                     rel: "cites".to_owned(),
                     kind: "entry".to_owned(),
+                    line: 3,
+                    token: Some("F-1".to_owned()),
                 },
                 EdgeRecord {
                     src_rel_path: "docs/a.md".to_owned(),
@@ -1278,7 +1371,88 @@ mod tests {
                     dst_key: "x-log".to_owned(),
                     rel: "cites".to_owned(),
                     kind: "entry".to_owned(),
+                    line: 3,
+                    token: Some("F-2".to_owned()),
                 },
+            ]
+        );
+    }
+
+    /// One edge of `edges_to`'s fixture, as the test spells it: `kind` is `entry` exactly when it
+    /// names a token.
+    fn edge_rec(
+        src: &str,
+        dst: &str,
+        key: &str,
+        rel: &str,
+        line: u32,
+        token: Option<&str>,
+    ) -> EdgeRecord {
+        EdgeRecord {
+            src_rel_path: src.to_owned(),
+            dst_rel_path: dst.to_owned(),
+            dst_key: key.to_owned(),
+            rel: rel.to_owned(),
+            kind: if token.is_some() { "entry" } else { "file" }.to_owned(),
+            line,
+            token: token.map(str::to_owned),
+        }
+    }
+
+    // E4d-R6: `get`'s incoming links. mutation: select by `target_key` (the key as written) instead
+    // of `dst_key`; keep an unresolved kind; drop the line or the token; order by `ord` alone.
+    // `[[logs:F-2]]` tells the key columns apart: its `target_key` is `logs`, its `dst_key` `x-log`.
+    #[test]
+    fn edges_to_gives_the_incoming_edges_of_a_key() {
+        let built = build_files(&[
+            (
+                "docs/b.md",
+                "# B\n\n**Depends on:** [[target]]\n\nSee [[target:F-1]] and [[target:Z-9]].\n",
+            ),
+            (
+                "docs/a.md",
+                "# A\n\nSee [[target]].\nAgain [[target]] and [[logs:F-2]].\n",
+            ),
+            ("notes/target.md", "# Target\n\n## F-1 — entry\n"),
+            ("logs/readme.md", "# Logs\n"),
+            ("logs/x-log.md", "## F-2 — x\n"),
+        ]);
+        let target = "notes/target.md";
+
+        let to_target = edges_to(&built.conn, "target").unwrap();
+
+        // By citing document (byte order), then citation order; `[[target:Z-9]]` names no entry
+        // of `target` (`undefined_token`) and is not an edge into it.
+        assert_eq!(
+            to_target,
+            [
+                edge_rec("docs/a.md", target, "target", "cites", 3, None),
+                edge_rec("docs/a.md", target, "target", "cites", 4, None),
+                edge_rec("docs/b.md", target, "target", "depends_on", 3, None),
+                edge_rec("docs/b.md", target, "target", "cites", 5, Some("F-1")),
+            ]
+        );
+        assert_eq!(
+            edges_to(&built.conn, "x-log").unwrap(),
+            [edge_rec(
+                "docs/a.md",
+                "logs/x-log.md",
+                "x-log",
+                "cites",
+                4,
+                Some("F-2")
+            )]
+        );
+        // The folder key `logs` was written, but the edge resolved to `x-log`.
+        assert!(edges_to(&built.conn, "logs").unwrap().is_empty());
+        assert!(edges_to(&built.conn, "nokey").unwrap().is_empty());
+        // `edges_from` carries the same line and token, so both directions read alike.
+        let (from_b, _) = edges_from(&built.conn, "docs/b.md").unwrap();
+        assert_eq!(
+            from_b,
+            [
+                edge_rec("docs/b.md", target, "target", "depends_on", 3, None),
+                edge_rec("docs/b.md", target, "target", "cites", 5, Some("F-1")),
             ]
         );
     }

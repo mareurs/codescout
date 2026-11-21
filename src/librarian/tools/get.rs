@@ -300,6 +300,19 @@ pub(crate) fn unknown_id_refusal(id: &str) -> anyhow::Error {
     ))
 }
 
+/// `links_direction` as given (`None` is `both`), refused unless it is `out`, `in` or `both`: one
+/// refusal for the old path and the derived one (E4d-R6).
+pub(super) fn checked_links_direction(direction: Option<&str>) -> Result<&str> {
+    let direction = direction.unwrap_or("both");
+    if !matches!(direction, "out" | "in" | "both") {
+        return Err(LibrarianRecoverableError::new(format!(
+            "invalid links_direction '{}' — must be \"out\", \"in\", or \"both\"",
+            direction
+        )));
+    }
+    Ok(direction)
+}
+
 /// The newest event of a document, as the answer's `latest_event` shows it.
 #[derive(Clone)]
 struct LatestEvent {
@@ -343,10 +356,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Every old-catalog read below is by `id`, the subject's (old) id, never by the caller's text
     // `a.id`, which on the derived path can be a key (E4a-R8).
     // The events of a derived subject are its event sections, not old-catalog rows: `latest_event`
-    // and the freshness inputs, read with the index open (E4b2-R5).
-    let (id, derived_row, derived_head, derived_events) =
-        match super::get_derived::subject(ctx, &a.id).await? {
-            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None),
+    // and the freshness inputs, read with the index open (E4b2-R5). So are its links: the index's
+    // edges, read over the same open index (E4d-R6); an old-catalog subject reads its links below.
+    let want_links = a.include_links.unwrap_or(false);
+    let link_query = want_links.then(|| super::get_derived::LinkQuery {
+        direction: a.links_direction.clone(),
+        rel: a.links_rel.clone(),
+    });
+    let (id, derived_row, derived_head, derived_events, derived_links) =
+        match super::get_derived::subject(ctx, &a.id, link_query.as_ref()).await? {
+            super::get_derived::Subject::OldCatalog(id) => (id, None, None, None, None),
             super::get_derived::Subject::Derived(derived) => {
                 let super::get_derived::Derived {
                     row,
@@ -354,6 +373,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     latest_event,
                     latest_reviewed_at,
                     reviewed_head_commit,
+                    links,
                 } = *derived;
                 let events = DerivedEvents {
                     latest_event: latest_event.map(|e| LatestEvent {
@@ -365,12 +385,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     latest_reviewed_at,
                     reviewed_head_commit,
                 };
-                (row.id.clone(), Some(row), Some(head), Some(events))
+                (row.id.clone(), Some(row), Some(head), Some(events), links)
             }
         };
 
     let want_observations = a.include_observations.unwrap_or(false);
-    let want_links = a.include_links.unwrap_or(false);
+    // The old catalog's links serve an old-catalog subject only.
+    let want_old_links = want_links && derived_links.is_none();
     let (
         row,
         observations_json,
@@ -407,14 +428,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let links_json = if want_links {
-            let direction = a.links_direction.as_deref().unwrap_or("both");
-            if !matches!(direction, "out" | "in" | "both") {
-                return Err(LibrarianRecoverableError::new(format!(
-                    "invalid links_direction '{}' — must be \"out\", \"in\", or \"both\"",
-                    direction
-                )));
-            }
+        let links_json = if want_old_links {
+            let direction = checked_links_direction(a.links_direction.as_deref())?;
             let rel_filter = a.links_rel.as_deref();
 
             let outgoing_items: Vec<Value> = if direction == "out" || direction == "both" {
@@ -445,7 +460,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let entry_links_json = if want_links {
+        let entry_links_json = if want_old_links {
             let slug: Option<String> = cat
                 .conn
                 .query_row(
@@ -613,6 +628,13 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     }
     if let Some(v) = entry_links_json {
         out["entry_links"] = v;
+    }
+    if let Some(derived) = derived_links {
+        out["links"] = derived.links;
+        if let Some(entry_links) = derived.entry_links {
+            out["entry_links"] = entry_links;
+        }
+        out["links_note"] = json!(super::get_derived::LINKS_NOTE);
     }
 
     // `superseded_by` has no event section on the derived path (E4b2-R4), so a derived subject is

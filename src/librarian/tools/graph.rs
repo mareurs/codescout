@@ -2,9 +2,9 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
-use super::derived_read::{with_subject, DocNames, Read};
+use super::derived_read::{with_subject, DocNames, NodeNames, Read};
 use super::doc_ref::OldIds;
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::links;
@@ -178,55 +178,6 @@ fn derived_graph(
         "edges": edges,
         "unresolved": unresolved,
     }))
-}
-
-/// The names [`derived_graph`] shows for the documents of one call (E4c2-R3, R7): each
-/// document's [`DocNames`], read once from the index, with the keys more than one document holds
-/// read once per call ([`query::shared_keys`]).
-struct NodeNames<'c> {
-    conn: &'c Connection,
-    ids: &'c OldIds,
-    shared: BTreeSet<String>,
-    seen: HashMap<String, DocNames>,
-}
-
-impl<'c> NodeNames<'c> {
-    fn new(conn: &'c Connection, ids: &'c OldIds) -> Result<Self> {
-        Ok(NodeNames {
-            conn,
-            ids,
-            shared: query::shared_keys(conn)?,
-            seen: HashMap::new(),
-        })
-    }
-
-    /// The names of the document at `rel_path`. A path the index does not hold has no key, so it
-    /// keeps its old id.
-    fn names(&mut self, rel_path: &str) -> Result<&DocNames> {
-        if !self.seen.contains_key(rel_path) {
-            let doc = match query::document_at(self.conn, rel_path)? {
-                Some(row) => {
-                    let names = DocNames::from_row(&row);
-                    // A key in `shared` has two or more holders; any other key has this one.
-                    let holders = match &names.key {
-                        Some(key) if self.shared.contains(key) => 2,
-                        _ => 1,
-                    };
-                    names.shared(holders)
-                }
-                None => DocNames::new(rel_path.to_owned(), None),
-            };
-            self.seen.insert(rel_path.to_owned(), doc);
-        }
-        Ok(&self.seen[rel_path])
-    }
-
-    /// The one string that names the document at `rel_path` where a field holds references: the
-    /// one its node shows.
-    fn reference(&mut self, rel_path: &str) -> Result<String> {
-        let old_id = self.ids.id_for(rel_path);
-        Ok(self.names(rel_path)?.reference(&old_id))
-    }
 }
 
 /// The graph of the old catalog from the artifact `id`.

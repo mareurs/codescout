@@ -472,11 +472,10 @@ async fn old_catalog_facts_still_come_by_the_old_id() {
     );
     assert_eq!(v["augmentation"]["prompt"], "Keep updated", "{v}");
     assert_eq!(v["observations"].as_array().map(Vec::len), Some(1), "{v}");
-    assert_eq!(
-        v["links"]["outgoing"],
-        json!([{"dst_id": other, "rel": "implements"}]),
-        "{v}"
-    );
+    // Links are not an old-catalog fact on the derived path (E4d-R6): they are the index's edges,
+    // and the file writes none, so the catalog-only `implements` link is not shown.
+    assert_eq!(v["links"], json!({"outgoing": [], "incoming": []}), "{v}");
+    assert!(v["links_note"].is_string(), "{v}");
     // Events are not an old-catalog fact on the derived path (E4b2-R5): the document's file holds
     // no event section, so the old catalog's `reviewed` event is not shown.
     assert!(v["latest_event"].is_null(), "{v}");
@@ -706,4 +705,168 @@ async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_
     let live = got(&ctx, json!({"id": "live"})).await;
     assert_eq!(live["status"], "active", "{live}");
     assert_eq!(live["freshness"], "unknown", "no reviewed event: {live}");
+}
+
+/// The fixture of the `get` links tests (E4d-R6): `plan` cites `other` and the entry `R-1` of
+/// `ledger`; `other` and the keyless `docs/Bad_Name.md` cite `plan`. The old catalog holds a row
+/// for each, and a catalog-only `implements` link from `plan` to `other`, which no file writes.
+fn links_fixture() -> (tempfile::TempDir, std::path::PathBuf, Vec<ArtifactRow>) {
+    let (tmp, root) = opted_in(&[
+        (
+            "docs/plan.md",
+            "# Plan\n\nSee [[other]].\n\nAnd [[ledger:R-1]].\n",
+        ),
+        ("docs/other.md", "# Other\n\nBack to [[plan]].\n"),
+        ("docs/ledger.md", "# Ledger\n\n## R-1 — first\n\nbody\n"),
+        ("docs/Bad_Name.md", "# Bad\n\n\nCites [[plan]].\n"),
+    ]);
+    let rows: Vec<ArtifactRow> = [
+        "docs/plan.md",
+        "docs/other.md",
+        "docs/ledger.md",
+        "docs/Bad_Name.md",
+    ]
+    .iter()
+    .map(|rel| old_row(&id_at(&root, rel), &root, rel, "Old"))
+    .collect();
+    (tmp, root, rows)
+}
+
+/// The catalog-only link of [`links_fixture`].
+fn insert_catalog_link(ctx: &ToolContext, root: &Path) {
+    links::insert(
+        &ctx.catalog.lock(),
+        &LinkRow {
+            src_id: id_at(root, "docs/plan.md"),
+            dst_id: id_at(root, "docs/other.md"),
+            rel: "implements".into(),
+            created_at: 0,
+        },
+    )
+    .unwrap();
+}
+
+/// E4d-R6: on the derived path `links` and `entry_links` come from the index's `edge` table. Each
+/// item names the document at the edge's other end by `key` and `rel_path` (`id` only where the
+/// key cannot address it, here the keyless citer), with the edge's `rel`, `kind` and `line`;
+/// `entry_links` keeps the entry edges and adds their `token`. The catalog-only `implements` link
+/// is not shown. The whole key set of every item is compared.
+// mutation: read the old catalog's links on the derived path; read outgoing edges only; drop the
+// `id` of a keyless citer, or keep it on a keyed one; leave `token` out of `entry_links`.
+#[tokio::test]
+async fn get_links_on_the_derived_path_come_from_the_index() {
+    let (_tmp, root, rows) = links_fixture();
+    let ctx = derived_ctx(plain(&root), &rows);
+    insert_catalog_link(&ctx, &root);
+
+    let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
+
+    let other = json!({"key": "other", "rel_path": "docs/other.md", "rel": "cites",
+                       "kind": "file", "line": 3});
+    let ledger = json!({"key": "ledger", "rel_path": "docs/ledger.md", "rel": "cites",
+                        "kind": "entry", "line": 5});
+    let bad = json!({"id": id_at(&root, "docs/Bad_Name.md"), "key": null,
+                     "rel_path": "docs/Bad_Name.md", "rel": "cites", "kind": "file", "line": 4});
+    assert_eq!(
+        v["links"],
+        json!({"outgoing": [other, ledger], "incoming": [bad, other]}),
+        "{v}"
+    );
+    let mut ledger_entry = ledger.clone();
+    ledger_entry["token"] = json!("R-1");
+    assert_eq!(
+        v["entry_links"],
+        json!({"outgoing": [ledger_entry], "incoming": []}),
+        "{v}"
+    );
+
+    // `links_direction` and `links_rel` narrow both lists.
+    let inward = got(
+        &ctx,
+        json!({"id": "plan", "include_links": true, "links_direction": "in"}),
+    )
+    .await;
+    assert_eq!(
+        inward["links"],
+        json!({"outgoing": [], "incoming": [bad, other]}),
+        "{inward}"
+    );
+    let labelled = got(
+        &ctx,
+        json!({"id": "plan", "include_links": true, "links_rel": "depends_on"}),
+    )
+    .await;
+    assert_eq!(
+        labelled["links"],
+        json!({"outgoing": [], "incoming": []}),
+        "{labelled}"
+    );
+    let bad_direction = get(
+        &ctx,
+        json!({"id": "plan", "include_links": true, "links_direction": "up"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refusal(bad_direction).contains("invalid links_direction 'up'"),
+        "the derived path refuses a bad direction as the old path does"
+    );
+}
+
+/// E4d-R6: the derived `links` carry a `links_note` that names what the index does not hold until
+/// the cutover writes it into files; the old path's answer has no note and keeps its links.
+// mutation: drop the note; name only the scanner's forms; put the note on the old path.
+#[tokio::test]
+async fn get_links_carry_a_note_that_names_the_unexported_forms() {
+    let (_tmp, root, rows) = links_fixture();
+    let ctx = derived_ctx(plain(&root), &rows);
+
+    let v = got(&ctx, json!({"id": "plan", "include_links": true})).await;
+    let note = v["links_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a links_note: {v}"));
+    for named in [
+        "doc(link)",
+        "supersedes",
+        "implements",
+        "relates",
+        "related",
+        "peer_of",
+        "worktree_of",
+        "append_entry",
+        "16-hex id",
+        "markdown path link",
+        "<stem>:TOKEN",
+        "cutover",
+    ] {
+        assert!(note.contains(named), "the note names {named:?}: {note}");
+    }
+    let without = got(&ctx, json!({"id": "plan"})).await;
+    assert!(
+        without.get("links_note").is_none(),
+        "no links asked, no note: {without}"
+    );
+
+    // The old path: the same repository read without the derived index keeps the catalog's link
+    // and carries no note.
+    let cat = Catalog::open_in_memory().unwrap();
+    for row in &rows {
+        artifact::upsert(&cat, row).unwrap();
+    }
+    let old_ctx = TestToolContextBuilder::new(cat)
+        .with_root(Root {
+            name: "r".into(),
+            path: root.clone(),
+        })
+        .with_current_project(Arc::new(plain(&root)))
+        .build();
+    insert_catalog_link(&old_ctx, &root);
+    let plan_id = id_at(&root, "docs/plan.md");
+    let old = got(&old_ctx, json!({"id": plan_id, "include_links": true})).await;
+    assert_eq!(
+        old["links"]["outgoing"],
+        json!([{"dst_id": id_at(&root, "docs/other.md"), "rel": "implements"}]),
+        "{old}"
+    );
+    assert!(old.get("links_note").is_none(), "{old}");
 }
