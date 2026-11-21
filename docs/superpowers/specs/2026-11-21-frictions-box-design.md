@@ -151,10 +151,8 @@ The box readme teaches the box. One line in `.codescout/system-prompt.md` names 
 
 ## To verify when the plan is written
 
-- Whether the harness rule lets a verb open `usage.db` read-only (`tests/test_box_verbs_write_only_through_the_door.py`; `measure-usage.py` reads it today).
-- How `FR-N` citations resolve after `apply` deletes `frictions.md`.
-- Whether `apply` and `check` accept the schema additions in the mapping, or whether they must be added after the migration.
-- When the identity cutover runs, and who runs it.
+- **When the migration can run.** `apply` needs a cutover plan scoped to its source paths that writes nothing (migration spec, line 246); `codescout cutover export` plans the whole repository. The whole-repository cutover waits for an operator decision on frozen files (memory `artifact-identity-state`). **Open: a question for the operator**, see "Builder check".
+- **Answered by the builder check (read in the code, not run):** a verb may open `usage.db` read-only (`measure-usage.py:332` does it with `?mode=ro`); the planner accepts declared statuses that no record maps to (`src/librarian/tracker_migration/plan.rs:1101`), so the schema additions should pass; `apply` rewrites bare `FR-N` tokens in the moved bodies to `[[frictions:FR-N]]`, and the key `frictions` is kept, so outside `[[frictions:…]]` citations need no rewrite (migration spec, lines 205 and 307).
 
 ## The calls I made (the operator can reject any of them)
 
@@ -163,3 +161,20 @@ The box readme teaches the box. One line in `.codescout/system-prompt.md` names 
 - The row for box and `py` runs is written in Rust, not by the Python module, because the module must open no file for writing.
 - No automatic filing by a detector in this version.
 - The reading of D9 (move the `ecc-integration` files, do not delete them).
+
+
+## Builder check (2026-11-21): answers and calls
+
+A fresh reviewer (Opus) read this design as a builder and checked its claims in the code. What it found, and what I settled:
+
+- **`FR-N` must be in the heading, not only in `fr`.** A token resolves only from a heading `FR-N — …` (`src/librarian/tools/link_scan/extract.rs:319-321`). **My call:** `promote` rewrites the entry's first heading to `FR-N — <title>` and sets `fr`. `codescout.doc` has no compare-and-set, so two promotions at the same moment could pick the same number (the same race as `docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md`). **My call:** `promote` reads the collection again after its write and takes the next number if another entry holds the same one; `check` reports a duplicate `fr`. The testing requirement becomes: two sequential promotions get different numbers, and `check` reports a duplicate.
+- **A second filing path exists.** `memory(action="add", box=<key>)` creates an entry in any box with the readme's `initial_status` (`src/tools/memory/intent.rs:319-341`, `src/memory/intent/boxes.rs:36-80`). **My call:** `initial_status` becomes `inbox`, so that path lands in the inbox too; it is not refused (a per-box refusal needs Rust). The readme teaches `note`, which adds the evidence. Revisit if inbox entries without evidence become common.
+- **The box commits only created files** (`_record_created`, `src/cli/py/codescout.py:128-141`). An entry that `promote` updates would stay uncommitted in the shared checkout. **My call:** the helper module also records the files of `doc.update` results made by a verb, and the box commit step commits them. This is a change to the box contract; `.codescout/harness.md` "Commit, check" changes with it.
+- **`duplicate` needs a verb.** **My call:** an entry becomes a duplicate through the existing `memory(action="close", box="frictions", status="duplicate")`, with the reason naming the other key. No new verb.
+- **The Watchlist.** The mapping puts it in the readme as text, so `note` and `recent` cannot see its items. **My call:** after the migration, each Watchlist item is filed as an `inbox` entry (D5 says the Watchlist moves in), and the readme keeps only the Healthy section.
+- **S-A runs group by the root session** (the part of `cc_session_id` before `/`). Door rows carry `session_id = door-<pid>` (`src/usage/door.rs:139`), so grouping by `session_id` would cut every run to one row. In the last 7 days all 53,697 MCP rows and all 111 `call:doc` rows had a `cc_session_id`.
+- **A verb in a linked worktree** must read the main checkout's `usage.db`, as `record_call` writes there (`src/usage/door.rs:110-150`). `note` and `recent` resolve it through the git common directory.
+- **The row writer is tied to the door:** `record_call` hard-codes the `call:` prefix (`door.rs:26-28`). It must take the prefix as an argument. At least five readers filter MCP rows with `NOT LIKE 'call:%'`: `scripts/friction-probe.py:67`, `scripts/measure-deep-agent-baseline.py:36`, `scripts/probe-predicate-candidates.py:182-198`, `src/usage/db.rs:1874`, `src/mcp_resources/tool_usage.rs:154`. Each must leave out `box:` and `py:` too.
+- **A row after a `py` run is possible:** `run_script` waits for the child and returns its code (`src/cli/py/run.rs:193-220`). `run_verb_with` lets the verb write to the terminal's stderr (`src/cli/boxes/run_verb.rs:126-185`), so capturing the end of stderr changes that function (left to the builder).
+
+**Open, for the operator:** whether this project builds a cutover limited to the friction files, or waits for the whole-repository cutover.
