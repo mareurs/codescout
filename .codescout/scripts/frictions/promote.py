@@ -42,6 +42,7 @@ FR_TOKEN = re.compile(r"FR-(\d+)")
 FR_HEADING = re.compile(r"(?m)^## (FR-\d+) — ")
 NEXT_LABEL = re.compile(r"^\*\*[^*\n]+:\*\*")
 ANY_HEADING = re.compile(r"^#{1,6} ")
+BULLET_WITH_TEXT = re.compile(r"\s*-\s+\S")
 
 
 def tokens(entry):
@@ -66,17 +67,34 @@ def next_fr(entries):
 
 
 def missing_parts(body):
-    """The evidence parts a body lacks: absent labels, and `five recovery lines` when fewer than
-    five `- ` lines follow `**Recovery sample:**` before the next label or heading."""
-    missing = [label for label in LABELS if label not in body]
+    """The evidence parts a body lacks.
+
+    A label that is absent is named as it is (`**Query:**`); one with no text is named
+    `**Query:** has no text`. Text counts when it follows the label on its line or comes in the lines
+    before the next label or heading. `five recovery lines` is added when fewer than five `- ` lines
+    with text after the dash follow `**Recovery sample:**` before the next label or heading.
+    """
     lines = body.splitlines()
+    missing = []
+    for label in LABELS:
+        index = next((i for i, line in enumerate(lines) if label in line), None)
+        if index is None:
+            missing.append(label)
+        elif label != RECOVERY:  # its content is the bullet lines, counted below
+            text = [lines[index].split(label, 1)[1]]
+            for line in lines[index + 1 :]:
+                if ANY_HEADING.match(line) or NEXT_LABEL.match(line):
+                    break
+                text.append(line)
+            if not "".join(text).strip():
+                missing.append(f"{label} has no text")
     start = next((i for i, line in enumerate(lines) if RECOVERY in line), None)
     count = 0
     if start is not None:
         for line in lines[start + 1 :]:
             if ANY_HEADING.match(line) or NEXT_LABEL.match(line):
                 break
-            if line.lstrip().startswith("- "):
+            if BULLET_WITH_TEXT.match(line):
                 count += 1
     if count < MIN_RECOVERY_LINES:
         missing.append("five recovery lines")

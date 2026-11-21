@@ -2,7 +2,8 @@
 
 Read-only: the verb creates and updates nothing, and opens the usage database read-only.
 
-    codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS' (UTC; default: 60 minutes ago)]
+    codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS' (UTC; a `T` between date and time
+                                    is accepted; default: 60 minutes ago)]
                                    [--all-sessions] [--db <path>]
 
 Output:
@@ -95,6 +96,30 @@ def cited_rows(root):
     return cited
 
 
+def parse_since(text):
+    """`--since` as the `YYYY-MM-DD HH:MM:SS` the database compares against (UTC).
+
+    `called_at` is compared as text, so `2026-11-21T08:16:03` (a `T` sorts after a space) would
+    put every row of that day outside the window and print a false zero. Accepted: a space or a
+    `T` between date and time, an optional trailing `Z`, seconds or not, or a bare date.
+    """
+    candidate = text.strip()
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1]
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"
+    ):
+        try:
+            return datetime.strptime(candidate, fmt).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    raise Refusal(
+        f"--since {text!r} is not a UTC time; write it as '2026-11-21 08:16:03' or "
+        "'2026-11-21T08:16:03'"
+    )
+
+
+
 def show(argv):
     args = parse(argv)
     root = os.environ.get("CODESCOUT_PROJECT", "")
@@ -106,7 +131,7 @@ def show(argv):
     db = Path(args.db) if args.db else note.usage_db_path(root)
     if not db.is_file():
         raise Refusal(f"no usage database at {db}")
-    since = args.since or (
+    since = parse_since(args.since) if args.since else (
         datetime.now(timezone.utc) - timedelta(minutes=DEFAULT_MINUTES)
     ).strftime("%Y-%m-%d %H:%M:%S")
     scope = f"session {session}" if session else "all sessions"

@@ -182,6 +182,32 @@ def test_recovery_lines_after_the_next_label_do_not_count(world):
     assert world.verb.missing_parts(body) == ["five recovery lines"]
 
 
+def test_a_label_with_no_text_is_missing_and_named(world, monkeypatch, capsys):
+    empty = "**Query:**\n\n**Window:**\n\n**Corpus:**\n\n**Recovery sample:**\n\n" + "- a\n" * 5
+    assert world.verb.missing_parts(empty) == [
+        "**Query:** has no text",
+        "**Window:** has no text",
+        "**Corpus:** has no text",
+    ]
+    world.add("2026-11-21-new", status="inbox", body=empty)
+    code, out = run(world, monkeypatch, capsys, ["2026-11-21-new"])
+    assert (code, out.startswith(REFUSAL)) == (2, True)
+    assert "**Query:** has no text" in out
+    assert world.updates == []
+
+
+def test_text_under_a_label_may_follow_in_the_next_paragraph(world):
+    body = GOOD_BODY.replace("**Query:** `SELECT 1`", "**Query:**\n\n`SELECT 1`")
+    assert world.verb.missing_parts(body) == []
+
+
+def test_empty_bullets_do_not_count_as_recovery_lines(world):
+    tail = "- row 3: needed two calls\n- row 4: routed around\n- row 5: abandoned\n"
+    body = GOOD_BODY.replace(tail, "- \n- \n- \n")  # two real bullets stay: five lines, three empty
+    assert world.verb.missing_parts(body) == ["five recovery lines"]
+
+
+
 def test_promote_refuses_an_entry_that_is_not_inbox(world, monkeypatch, capsys):
     world.add("2026-11-10-a", status="open", fr="FR-1", body=GOOD_BODY)
     code, out = run(world, monkeypatch, capsys, ["2026-11-10-a"])
