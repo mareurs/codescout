@@ -434,24 +434,36 @@ pub(crate) fn arm_write_roots(
 ///
 /// On Unix `\` is a legal filename byte, so only the trailing separator is
 /// trimmed there — rewriting separators would corrupt real names.
+// One `let` per platform, then the value: a tail block cannot carry a `cfg`.
+#[allow(clippy::let_and_return)]
 fn comparable_path(path: &std::path::Path) -> Vec<u8> {
     #[cfg(windows)]
-    let normalized: Vec<u8> = windows_comparable(&path.to_string_lossy()).into_bytes();
+    let out = windows_comparable_bytes(path);
     // On Unix the comparison is over the RAW bytes: a lossy UTF-8 conversion maps every invalid
     // byte to U+FFFD, so the roots `n\xff` and `n\xfe` compared equal and one "contained" the
     // other's rows.
     #[cfg(not(windows))]
-    let normalized: Vec<u8> = {
+    let out = {
         use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
+        trim_trailing_separators(path.as_os_str().as_bytes().to_vec())
     };
-
-    // Trim trailing separators so `C:/proj/` and `C:/proj` compare equal.
-    let mut out = normalized;
-    while out.last() == Some(&b'/') {
-        out.pop();
-    }
     out
+}
+
+/// What [`comparable_path`] runs on Windows, as a plain function so a test on any host checks the
+/// Windows spellings through the code production runs (E4d Task 3c): [`windows_comparable`] over
+/// the lossy string, trailing separators trimmed.
+#[cfg(any(windows, test))]
+fn windows_comparable_bytes(path: &std::path::Path) -> Vec<u8> {
+    trim_trailing_separators(windows_comparable(&path.to_string_lossy()).into_bytes())
+}
+
+/// `bytes` with its trailing `/` removed, so `C:/proj/` and `C:/proj` compare equal.
+fn trim_trailing_separators(mut bytes: Vec<u8>) -> Vec<u8> {
+    while bytes.last() == Some(&b'/') {
+        bytes.pop();
+    }
+    bytes
 }
 
 /// The Windows half of [`comparable_path`], on a string: `\` becomes `/` and a leading `//?/`

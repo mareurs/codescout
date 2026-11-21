@@ -1,0 +1,735 @@
+//! doctor over several checkouts (E4d Task 3c): the corpus of each scope class, each member
+//! served from its own store (`summary.served`), the key checks per checkout, a pending and a
+//! failed member, the exposure corpus across the umbrella, and `cross_root_cites` from the
+//! derived `cross_repo` edges. Every test goes through `call`, so what it asserts is the report.
+
+use super::*;
+use crate::librarian::catalog::artifact::TestArtifactRowBuilder;
+use crate::librarian::derived::guard::IGNORE_LINE;
+use crate::librarian::derived::reader::{open_fresh, Fresh};
+use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree};
+use crate::librarian::tools::doc_ref::OldIds;
+use crate::librarian::tools::find_derived::find_derived_tests::{
+    base_of, in_umbrella, member, member_not_opted_in, umbrella_ctx, umbrella_ctx_with,
+};
+use crate::librarian::tools::testfixture::{derived_ctx, plain, BROKEN_INDEX_REFUSAL};
+
+/// A document whose fence is never closed: `unterminated_fence` names it, so each member's
+/// documents show up in the report one row each.
+const FENCE: &str = "---\nkind: spec\nstatus: active\ntitle: F\n---\n# F\n\n```\nnever closed\n";
+
+/// A plain document (no finding of its own), for the key checks.
+const KEY_DOC: &str = "---\nkind: spec\nstatus: active\ntitle: T\n---\n# T\n";
+
+/// A document: frontmatter (`kind`, `status`, `title`, plus `extra` lines) and a body.
+fn doc(kind: &str, status: &str, title: &str, extra: &str, body: &str) -> String {
+    format!("---\nkind: {kind}\nstatus: {status}\ntitle: {title}\n{extra}---\n# {title}\n\n{body}")
+}
+
+/// The rows of `report` whose check is `check`.
+fn rows<'a>(report: &'a Value, check: &str) -> Vec<&'a Value> {
+    report["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["check"] == check)
+        .collect()
+}
+
+/// `(checkout, path)` of each row of `check`, sorted: `-` for a row of the session's own
+/// checkout (no `checkout` field).
+fn located(report: &Value, check: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = rows(report, check)
+        .iter()
+        .map(|v| {
+            (
+                v["checkout"].as_str().unwrap_or("-").to_string(),
+                v["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `summary.served` as `(member, source)` pairs, in order.
+fn served_of(report: &Value) -> Vec<(String, String)> {
+    report["summary"]["served"]
+        .as_array()
+        .unwrap_or_else(|| panic!("summary.served must be a list: {}", report["summary"]))
+        .iter()
+        .map(|e| {
+            (
+                e["member"].as_str().unwrap().to_string(),
+                e["source"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `summary.not_run` as `(check, scope, reason)`, in order.
+fn not_run_of(report: &Value) -> Vec<(String, String, String)> {
+    report["summary"]["not_run"]
+        .as_array()
+        .unwrap_or_else(|| panic!("summary.not_run must be a list: {}", report["summary"]))
+        .iter()
+        .map(|e| {
+            (
+                e["check"].as_str().unwrap().to_string(),
+                e["scope"].as_str().unwrap().to_string(),
+                e["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+/// Write `files` in the checkout at `root` and commit exactly them (never `add -A`: a linked
+/// worktree inside the checkout would be added as an embedded repository).
+fn commit_in(root: &Path, files: &[(&str, &str)]) {
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut add = vec!["add", "--"];
+    add.extend(files.iter().map(|(rel, _)| *rel));
+    git(root, &add);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "-m",
+            "more",
+        ],
+    );
+}
+
+/// E4d-R4, `scope=project`: the report covers the session's checkout; the umbrella's members
+/// are read too (the exposure corpus is not narrowed, Ruling 17) and say so in `served`, but a
+/// member's own findings are not the project's.
+// mutation: report the sibling's rows at `scope=project`; leave the sibling out of `served`.
+#[tokio::test]
+async fn doctor_scope_project_corpus_is_the_sessions_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
+    let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[("-", "docs/notes/fence.md")]),
+        "{report:#}"
+    );
+    assert_eq!(
+        served_of(&report),
+        pairs(&[("alpha", "derived"), ("sib", "derived")])
+    );
+}
+
+/// E4d-R4, `scope=repo`: every checkout of the session's repository, each from its own index:
+/// the session's linked worktree, the main checkout, and a second linked worktree outside the
+/// main checkout (which the roots of the old repo scope do not hold). A document only the far
+/// worktree holds is reported, named by that checkout.
+// mutation: leave the repository's other worktrees out of the corpus; admit them by the roots only.
+#[tokio::test]
+async fn doctor_scope_repo_corpus_is_every_checkout_of_the_repository() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let main = base.join("main");
+    let ignore = format!("{IGNORE_LINE}\n.worktrees/\n");
+    committed_checkout(
+        &main,
+        &[
+            (".gitignore", ignore.as_str()),
+            (".codescout/repo.toml", "name = \"repo\"\n"),
+            ("docs/notes/shared.md", FENCE),
+        ],
+    );
+    let feat = main.join(".worktrees/feat");
+    let far = base.join("far");
+    for (branch, path) in [("feat", &feat), ("far", &far)] {
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+            ],
+        );
+    }
+    commit_in(&far, &[("docs/notes/far-only.md", FENCE)]);
+    let feat = std::fs::canonicalize(&feat).unwrap();
+    let project = crate::librarian::current_project::resolve(
+        &feat,
+        &crate::librarian::workspace::WorkspaceConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(project.main_root.as_deref(), Some(main.as_path()));
+    let ctx = derived_ctx(project, &[]);
+
+    let report = call(&ctx, json!({"scope": "repo"})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[
+            ("-", "docs/notes/shared.md"),
+            ("repo (far)", "docs/notes/far-only.md"),
+            ("repo (far)", "docs/notes/shared.md"),
+            ("repo (main checkout)", "docs/notes/shared.md"),
+        ]),
+        "{report:#}"
+    );
+    assert_eq!(
+        served_of(&report),
+        pairs(&[
+            ("repo", "derived"),
+            ("repo (main checkout)", "derived"),
+            ("repo (far)", "derived"),
+        ])
+    );
+}
+
+/// E4d-R4, `scope=umbrella`: the fan-out over every member, each member's rows named by its
+/// checkout and keeping the old id (a key of another repository does not address the document).
+// mutation: drop the sibling's rows at `scope=umbrella`; name them without `checkout`.
+#[tokio::test]
+async fn doctor_scope_umbrella_corpus_is_every_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
+    let sib = member(&base, "sib", "sib", &[("docs/notes/sib-fence.md", FENCE)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[
+            ("-", "docs/notes/fence.md"),
+            ("sib", "docs/notes/sib-fence.md")
+        ]),
+        "{report:#}"
+    );
+    let sib_row = rows(&report, "unterminated_fence")
+        .into_iter()
+        .find(|v| v["checkout"] == "sib")
+        .unwrap();
+    assert_eq!(sib_row["key"], "sib-fence");
+    assert_eq!(
+        sib_row["artifact_id"],
+        OldIds::for_root(&sib)
+            .id_for("docs/notes/sib-fence.md")
+            .as_str()
+    );
+    assert_eq!(
+        served_of(&report),
+        pairs(&[("alpha", "derived"), ("sib", "derived")])
+    );
+}
+
+/// E4d-R4 for a linked-worktree session (ruling P16): `scope=project` is the worktree and the
+/// main checkout, as the old project scope is, and the main checkout is read from its own index:
+/// a document committed only there is reported, named by it.
+// mutation: drop the main checkout from a worktree session's corpus.
+#[tokio::test]
+async fn doctor_in_a_linked_worktree_scope_project_corpus_adds_the_main_checkout() {
+    let (_tmp, main, _wt, project) = linked_worktree(&[("docs/notes/fence.md", FENCE)]);
+    commit_in(&main, &[("docs/notes/main-only.md", FENCE)]);
+    let ctx = derived_ctx(project, &[]);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[
+            ("-", "docs/notes/fence.md"),
+            ("checkout", "docs/notes/fence.md"),
+            ("checkout", "docs/notes/main-only.md"),
+        ]),
+        "{report:#}"
+    );
+    assert_eq!(
+        served_of(&report),
+        pairs(&[("feat", "derived"), ("checkout", "derived")])
+    );
+}
+
+/// E4d-R16: a member that has opted in is served from its index (an old-catalog row of it is
+/// replaced, and its index-only document is reported by key and checkout), and a member that has
+/// not is served from the old catalog (its row keeps the old naming); `served` says which. The
+/// call does not fall back whole, as `find` does.
+// mutation: send the whole call to the old catalog when one member has not opted in; leave the
+// old-catalog member out of `served`; keep the opted-in member's catalog row beside its document.
+#[tokio::test]
+async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
+    let dsib = member(&base, "dsib", "dsib", &[("docs/notes/d-fence.md", FENCE)]);
+    let osib = member_not_opted_in(&base, "osib", "osib");
+    std::fs::create_dir_all(osib.join("docs/notes")).unwrap();
+    std::fs::write(osib.join("docs/notes/o-fence.md"), FENCE).unwrap();
+    let catalog = [
+        TestArtifactRowBuilder::new("00000000000000c1")
+            .with_abs_path(osib.join("docs/notes/o-fence.md"))
+            .build(),
+        TestArtifactRowBuilder::new("00000000000000d1")
+            .with_abs_path(dsib.join("docs/notes/d-fence.md"))
+            .build(),
+    ];
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &dsib, &osib], &catalog, true);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(
+        served_of(&report),
+        pairs(&[
+            ("alpha", "derived"),
+            ("dsib", "derived"),
+            ("osib", "old_catalog")
+        ])
+    );
+    let o_fence = osib.join("docs/notes/o-fence.md").display().to_string();
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[
+            ("-", o_fence.as_str()),
+            ("-", "docs/notes/fence.md"),
+            ("dsib", "docs/notes/d-fence.md"),
+        ]),
+        "{report:#}"
+    );
+    let fences = rows(&report, "unterminated_fence");
+    let old = fences
+        .iter()
+        .find(|v| v["path"] == o_fence.as_str())
+        .unwrap();
+    assert_eq!(old["artifact_id"], "00000000000000c1", "{old}");
+    assert!(old.get("key").is_none(), "{old}");
+    assert!(
+        fences
+            .iter()
+            .all(|v| v["artifact_id"] != "00000000000000d1"),
+        "the opted-in member's catalog row is replaced by its document: {fences:?}"
+    );
+}
+
+/// `open_fresh`, held three seconds for a member whose directory is `slow`: past a 1 s fan-out
+/// budget, so that member is pending. The thread finishes on its own after the test.
+fn open_slowly(root: &Path) -> anyhow::Result<Fresh> {
+    if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    open_fresh(root)
+}
+
+/// E4d-R14/R16 with real failures: a member whose `derived.db` is not a database, one whose git
+/// config does not parse (its opt-in cannot be read, ruling P16), and one still opening at the
+/// deadline. The report exists; each is served from the old catalog and named `failed` or
+/// `pending` in `served`, and its key checks are in `not_run` under its name, for a reason that
+/// names no path; the session's own checkout is still read and its key checks ran.
+// mutation: refuse the whole call when one member's opt-in cannot be read (`members_of`); serve a
+// failed member silently, with no `served` entry; drop its `not_run` entries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
+    let broken = member(&base, "broken", "broken", &[]);
+    crate::librarian::tools::testfixture::break_derived_index(&broken);
+    let badgit = member(&base, "badgit", "badgit", &[]);
+    std::fs::write(
+        badgit.join(".git/config"),
+        "[core\n\trepositoryformatversion = x\n",
+    )
+    .unwrap();
+    let slow = member(&base, "slow", "slow", &[]);
+    open_fresh(&alpha).unwrap();
+    // 2 s: a fan-out budget of 1 s.
+    let ctx = umbrella_ctx_with(
+        in_umbrella(&alpha),
+        &[&alpha, &broken, &badgit, &slow],
+        &[],
+        true,
+        Some(2),
+    );
+
+    let report = crate::librarian::tools::find_derived::MEMBER_OPENER
+        .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
+        .await
+        .expect("a member that cannot be read must not refuse the report");
+
+    assert_eq!(
+        served_of(&report),
+        pairs(&[
+            ("alpha", "derived"),
+            ("broken", "failed"),
+            ("badgit", "failed"),
+            ("slow", "pending"),
+        ])
+    );
+    let not_run = not_run_of(&report);
+    let scopes: Vec<(&str, &str)> = not_run
+        .iter()
+        .map(|(c, s, _)| (c.as_str(), s.as_str()))
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            ("duplicate_key", "broken"),
+            ("invalid_key", "broken"),
+            ("duplicate_key", "badgit"),
+            ("invalid_key", "badgit"),
+            ("duplicate_key", "slow"),
+            ("invalid_key", "slow"),
+        ]
+    );
+    let base_text = base.to_string_lossy().into_owned();
+    for (_, scope, reason) in &not_run {
+        assert!(!reason.is_empty(), "{scope}: a reason");
+        assert!(!reason.contains(&base_text), "{scope}: no path: {reason}");
+    }
+    assert!(not_run[0].2.contains(BROKEN_INDEX_REFUSAL), "{not_run:?}");
+    assert!(not_run[4].2.contains("fan-out deadline"), "{not_run:?}");
+    let by_check = report["summary"]["by_check"].as_object().unwrap();
+    assert_eq!(by_check["duplicate_key"], 0, "ran on alpha: {by_check:?}");
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[("-", "docs/notes/fence.md")])
+    );
+}
+
+/// Ruling P2: the key checks run once per checkout of the scope served from its index, each
+/// member's rows named by its checkout; a member read for the exposure corpus only (outside the
+/// requested scope) adds none.
+// mutation: run the key checks on the session's checkout only; run them on every member at
+// `scope=project`.
+#[tokio::test]
+async fn doctor_umbrella_runs_the_key_checks_per_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)],
+    );
+    let sib = member(
+        &base,
+        "sib",
+        "sib",
+        &[("docs/a/twin.md", KEY_DOC), ("docs/b/twin.md", KEY_DOC)],
+    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "duplicate_key"),
+        pairs(&[
+            ("-", "docs/a/dup.md"),
+            ("-", "docs/b/dup.md"),
+            ("sib", "docs/a/twin.md"),
+            ("sib", "docs/b/twin.md"),
+        ]),
+        "{report:#}"
+    );
+    assert_eq!(report["summary"]["by_check"]["duplicate_key"], 4);
+    let ids = OldIds::for_root(&sib);
+    for row in rows(&report, "duplicate_key")
+        .into_iter()
+        .filter(|v| v["checkout"] == "sib")
+    {
+        assert_eq!(row["key"], "twin");
+        assert_eq!(
+            row["artifact_id"],
+            ids.id_for(row["path"].as_str().unwrap()).as_str()
+        );
+    }
+
+    let project = call(&ctx, json!({"scope": "project"})).await.unwrap();
+    assert_eq!(
+        located(&project, "duplicate_key"),
+        pairs(&[("-", "docs/a/dup.md"), ("-", "docs/b/dup.md")]),
+        "{project:#}"
+    );
+}
+
+/// Ruling 17 / E4d-R4: the validity family's corpus is every checkout of the umbrella, whatever
+/// the requested scope. At `scope=project`, a prefix the session cites and only a sibling defines
+/// is owned (not `cited_prefix_with_no_definer`), and an entry the session defines that only a
+/// sibling's documents cite is exposed (`entry_cited_from_outside_but_undeclared`). The control,
+/// the same session in an umbrella without the sibling, shows the fixture makes the first fire
+/// and keeps the second below the floor. None of the sibling's documents is in the old catalog.
+// mutation: narrow the exposure corpus to the requested scope (read no umbrella member at
+// `scope=project`).
+#[tokio::test]
+async fn the_validity_exposure_counts_citations_across_the_umbrella() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let ledger = doc(
+        "tracker",
+        "active",
+        "X",
+        "entry_prefix: XE\n",
+        "## XE-1 — undeclared entry\n\nBody.\n",
+    );
+    let cite_a = doc("spec", "active", "A", "", "See QX-1, QX-2 and QX-3.\n");
+    let cite_b = doc("spec", "active", "B", "", "See QX-1 and QX-2.\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[
+            ("docs/trackers/x.md", ledger.as_str()),
+            ("docs/notes/a.md", cite_a.as_str()),
+            ("docs/notes/b.md", cite_b.as_str()),
+        ],
+    );
+    let definer = doc(
+        "tracker",
+        "active",
+        "QX",
+        "entry_prefix: QX\n",
+        "## QX-1 — defined in the sibling\n\nBody.\n",
+    );
+    let citer = doc("spec", "active", "C", "", "See XE-1.\n");
+    let mut sib_files: Vec<(String, String)> = vec![("docs/trackers/qx.md".into(), definer)];
+    for n in 1..=5 {
+        sib_files.push((format!("docs/notes/cite-{n}.md"), citer.clone()));
+    }
+    let refs: Vec<(&str, &str)> = sib_files
+        .iter()
+        .map(|(r, t)| (r.as_str(), t.as_str()))
+        .collect();
+    let sib = member(&base, "sib", "sib", &refs);
+    let ledger_row = [TestArtifactRowBuilder::new("00000000000000e1")
+        .with_abs_path(alpha.join("docs/trackers/x.md"))
+        .build()];
+
+    let across = call(
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &ledger_row, true),
+        json!({"scope": "project"}),
+    )
+    .await
+    .unwrap();
+    let alone = call(
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha], &ledger_row, true),
+        json!({"scope": "project"}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        rows(&alone, "cited_prefix_with_no_definer").len(),
+        1,
+        "the control: with no definer in the corpus the prefix is unowned: {alone:#}"
+    );
+    assert!(
+        rows(&across, "cited_prefix_with_no_definer").is_empty(),
+        "the sibling defines QX: {across:#}"
+    );
+    assert!(
+        rows(&alone, "entry_cited_from_outside_but_undeclared").is_empty(),
+        "the control: no citer in the corpus: {alone:#}"
+    );
+    assert_eq!(
+        located(&across, "entry_cited_from_outside_but_undeclared"),
+        pairs(&[("-", "docs/trackers/x.md")]),
+        "five sibling documents cite XE-1: {across:#}"
+    );
+}
+
+/// Review t3bm3: a document only the derived index holds is priced like any other, so it reaches
+/// the validity checks (29-31) and is not counted as withheld below the floor.
+// mutation: price the exposure from the old catalog alone on the derived path.
+#[tokio::test]
+async fn an_index_only_document_reaches_the_validity_checks() {
+    let ledger = doc(
+        "tracker",
+        "active",
+        "X",
+        "entry_prefix: XE\n",
+        "## XE-1 — undeclared entry\n\nBody.\n",
+    );
+    let citer = doc("spec", "active", "C", "", "See XE-1.\n");
+    let mut files: Vec<(String, String)> = vec![("docs/trackers/x.md".into(), ledger)];
+    for n in 1..=5 {
+        files.push((format!("docs/notes/cite-{n}.md"), citer.clone()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(r, t)| (r.as_str(), t.as_str()))
+        .collect();
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&refs);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    let found = rows(&report, "entry_cited_from_outside_but_undeclared");
+    assert_eq!(found.len(), 1, "{report:#}");
+    assert_eq!(found[0]["path"], "docs/trackers/x.md");
+    assert_eq!(found[0]["key"], "x");
+    assert_eq!(
+        report["summary"]["below_exposure_floor"]["in_scope"]
+            ["entry_cited_from_outside_but_undeclared"],
+        0,
+        "nothing withheld: {}",
+        report["summary"]
+    );
+}
+
+/// The exposure corpus of a linked-worktree session holds both copies of the repository (E4d-R4):
+/// each copy's citations price its own copy's entry, so the entry is exposed in both checkouts
+/// and neither copy's definer makes the other's ambiguous. Measured on this repository before the
+/// rule: with both copies in the corpus every shared entry resolved to two active definers and
+/// the validity rows of the session's own checkout vanished.
+// mutation: resolve a bare token over every definer of the corpus on the derived path.
+#[tokio::test]
+async fn a_worktree_and_its_main_checkout_each_price_their_own_entries() {
+    let ledger = doc(
+        "tracker",
+        "active",
+        "X",
+        "entry_prefix: XE\n",
+        "## XE-1 — undeclared entry\n\nBody.\n",
+    );
+    let citer = doc("spec", "active", "C", "", "See XE-1.\n");
+    let mut files: Vec<(String, String)> = vec![("docs/trackers/x.md".into(), ledger)];
+    for n in 1..=5 {
+        files.push((format!("docs/notes/cite-{n}.md"), citer.clone()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(r, t)| (r.as_str(), t.as_str()))
+        .collect();
+    let (_tmp, _main, _wt, project) = linked_worktree(&refs);
+    let ctx = derived_ctx(project, &[]);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "entry_cited_from_outside_but_undeclared"),
+        pairs(&[
+            ("-", "docs/trackers/x.md"),
+            ("checkout", "docs/trackers/x.md")
+        ]),
+        "{report:#}"
+    );
+}
+
+/// E4d-R16: `served` is present exactly on a run that tried the derived path; a repository that
+/// has not opted in gives no `served` (its report is the old one).
+// mutation: publish `served` on every run.
+#[tokio::test]
+async fn served_is_present_exactly_on_a_run_that_tried_the_derived_path() {
+    let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("docs/n.md", KEY_DOC)]);
+    let derived = call(&derived_ctx(plain(&root), &[]), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(served_of(&derived), pairs(&[("checkout", "derived")]));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let old_root = std::fs::canonicalize(tmp.path()).unwrap().join("old");
+    committed_checkout(
+        &old_root,
+        &[(".gitignore", "target/\n"), ("docs/n.md", KEY_DOC)],
+    );
+    let old = call(
+        &umbrella_ctx(plain(&old_root), &[&old_root], &[], true),
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        old["summary"].get("served").is_none(),
+        "the old path publishes no served: {}",
+        old["summary"]
+    );
+}
+
+/// `cross_root_cites` on the derived path comes from the derived `cross_repo` edges (E4d Task 3):
+/// a session document citing `[[sib/target]]`, a document of an umbrella member, is one edge out
+/// of `scope=project`, and none at `scope=umbrella`, where the target is inside. The old catalog
+/// holds no cites edge here.
+// mutation: count the edges from the old catalog's cites tables on the derived path.
+#[tokio::test]
+async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let cites = doc("spec", "active", "A", "", "See [[sib/target]].\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/notes/a.md", cites.as_str())],
+    );
+    let sib = member(&base, "sib", "sib", &[("docs/notes/target.md", KEY_DOC)]);
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let project = call(&ctx, json!({"scope": "project"})).await.unwrap();
+    let umbrella = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(project["catalog_health"]["cross_root_cites_edges"], 1);
+    assert_eq!(umbrella["catalog_health"]["cross_root_cites_edges"], 0);
+}
+
+/// Review t3bm1: a `TRACKED <hex>` home the derived path resolves to a document is named by its
+/// key too, beside the hex the caveat holds.
+// mutation: name the resolved home by the hex alone.
+#[tokio::test]
+async fn a_tracked_home_resolved_on_the_derived_path_is_named_by_its_key() {
+    const HOME: &str = "docs/trackers/home-closed.md";
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+    let hex = OldIds::for_root(&root).id_for(HOME);
+    let ignore = format!("{IGNORE_LINE}\n");
+    let home = doc("tracker", "done", "Home", "", "Closed.\n");
+    let bug = doc(
+        "bug",
+        "fixed",
+        "Routed",
+        &format!("unverified: \"TRACKED {hex}\"\n"),
+        "Body.\n",
+    );
+    committed_checkout(
+        &root,
+        &[
+            (".gitignore", ignore.as_str()),
+            (HOME, home.as_str()),
+            ("docs/issues/2026-01-08-routed.md", bug.as_str()),
+        ],
+    );
+
+    let report = call(&derived_ctx(plain(&root), &[]), json!({}))
+        .await
+        .unwrap();
+
+    let caveats = rows(&report, "terminal_status_with_caveat");
+    assert_eq!(caveats.len(), 1, "{report:#}");
+    let detail = caveats[0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(&format!(
+            "`TRACKED` to `{hex}` (`home-closed`), whose status is `done`"
+        )),
+        "{detail}"
+    );
+}

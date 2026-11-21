@@ -494,6 +494,12 @@ pub struct Violation {
     /// field existed. `Deserialize` is derived too, hence the `default`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The member checkout `path` is relative to, on a derived-path row about a document of a
+    /// checkout other than the session's own (the main checkout of a linked-worktree session, an
+    /// umbrella member; E4d Task 3c), by the name `summary.served` gives it. Absent on every other
+    /// row, so those serialize as they did before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
 }
 
 impl Violation {
@@ -519,6 +525,7 @@ impl Violation {
             path: path.into(),
             detail: detail.into(),
             key: None,
+            checkout: None,
         }
     }
 
@@ -546,6 +553,13 @@ impl Violation {
         );
         row.key = names.key.clone();
         row
+    }
+
+    /// This row, its `path` relative to the member checkout `checkout` names (`None`: the
+    /// session's own checkout, or an old-path row).
+    pub(super) fn in_checkout(mut self, checkout: Option<String>) -> Self {
+        self.checkout = checkout;
+        self
     }
 }
 
@@ -1005,7 +1019,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // refuse the report (E4d-R14): what could not run is named in `summary.not_run`, and the
     // catalog checks below run either way. `OldPath` is a repository that has not opted in, and it
     // is also what keeps the derived checks out of `summary.by_check` (E4d-R10).
-    let derived_checks = read_derived_checks(ctx).await;
+    let derived_checks = read_derived_checks(ctx, effective_scope).await;
     // `DoctorScope::new` takes the connection rather than locking `ctx.catalog` itself, so the
     // report holds the catalog lock once, from here to the `drop` below. In a linked-worktree
     // session `old_ids` (inside `read_derived_checks`) took and released its own short lock before
@@ -1025,18 +1039,19 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
     // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
-    let (derived_rows, derived_ran, not_run) = match derived_checks {
-        DerivedChecks::OldPath => (Vec::new(), Vec::new(), None),
+    let (derived_rows, derived_ran, not_run, served) = match derived_checks {
+        DerivedChecks::OldPath => (Vec::new(), Vec::new(), None, None),
         DerivedChecks::Tried {
             rows,
             ran,
             not_run,
             docs,
+            served,
         } => {
-            // Scans 25-44 read the session's checkout from its derived index when it was read
-            // (E4d Task 3b), and the old catalog otherwise.
+            // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
+            // index when it was read, the old catalog otherwise.
             doctor_scope.serve(docs);
-            (rows, ran, Some(not_run))
+            (rows, ran, Some(not_run), Some(served))
         }
     };
     all_violations.extend(derived_rows);
@@ -1134,7 +1149,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // even though the three checks below now scope their REPORTED population to the
     // active project: narrowing the metric itself would understate real cross-repo
     // exposure and manufacture false negatives.
-    let indegree = entry_indegree(doctor_scope.door(), &cat.conn)?;
+    let indegree = entry_indegree_of(&doctor_scope, &cat.conn)?;
     let conditional_violations =
         scan_conditional_past_due(&mut doctor_scope, &cat.conn, &indegree)?;
     all_violations.extend(conditional_violations);
@@ -1959,6 +1974,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // check ran. Inserted after the object is built, so the old path's summary is untouched.
     if let Some(not_run) = not_run {
         report["summary"]["not_run"] = json!(not_run);
+    }
+    // Beside it, and on the same runs: the store each member checkout was served from (E4d-R16),
+    // so a count can be read for the checkouts it covers.
+    if let Some(served) = served {
+        report["summary"]["served"] = json!(served);
     }
     Ok(report)
 }
@@ -4665,14 +4685,59 @@ fn entry_indegree(
     door: &crate::librarian::read_door::ReadDoor,
     conn: &rusqlite::Connection,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
-    use crate::librarian::tools::link_scan::extract::{
-        entry_sections_memoized as entry_sections, extract_memoized as extract, CitationKind,
-    };
-
     let mut stmt = conn.prepare("SELECT abs_path, status FROM artifact ORDER BY abs_path")?;
     let rows: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    entry_indegree_over(
+        door,
+        rows.into_iter()
+            .map(|(path, status)| (path, status, None))
+            .collect(),
+    )
+}
+
+/// The exposure corpus of a report (Ruling 17, E4d-R4): [`entry_indegree`] over the old catalog on
+/// the old path; on the derived path over the population scans 25-44 read, NOT narrowed by the
+/// requested scope: every member checkout from its own store (the derived documents of each one
+/// served from its index, which every umbrella member is read for at every scope) and the old
+/// catalog's rows of every other checkout. A document the old catalog does not hold is priced,
+/// and so reaches the validity checks, like any other. Each row carries the member checkout it
+/// belongs to, so a bare token resolves within its citer's checkout first: a linked worktree and
+/// its main checkout define the same entries, and neither copy may make the other's ambiguous.
+fn entry_indegree_of(
+    scope: &scope::DoctorScope,
+    conn: &rusqlite::Connection,
+) -> Result<std::collections::BTreeMap<(String, String), usize>> {
+    match scope.doc_source() {
+        DocSource::Old => entry_indegree(scope.door(), conn),
+        DocSource::Derived { .. } => {
+            let corpus = scope.documents(
+                conn,
+                "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+                |_| true,
+            )?;
+            entry_indegree_over(
+                scope.door(),
+                corpus
+                    .into_iter()
+                    .map(|d| (d.abs_path, d.status, d.member))
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// [`entry_indegree`] over the corpus `rows`, each `(abs_path, status, checkout)`, in `abs_path`
+/// order. `checkout` is the member checkout of a derived-path row (`None` on the old path, and for
+/// a row of no member).
+fn entry_indegree_over(
+    door: &crate::librarian::read_door::ReadDoor,
+    rows: Vec<(String, String, Option<usize>)>,
+) -> Result<std::collections::BTreeMap<(String, String), usize>> {
+    use crate::librarian::tools::link_scan::extract::{
+        entry_sections_memoized as entry_sections, extract_memoized as extract, CitationKind,
+    };
 
     // Which paths DEFINE which tokens, gathered up front so a same-file citation can
     // be excluded before it is counted rather than filtered back out after the fact.
@@ -4694,7 +4759,12 @@ fn entry_indegree(
     // (path, text, citable) — `citable` is false for archived rows, so a citation FROM
     // one of them is gathered here but never counted below.
     let mut bodies: Vec<(String, String, bool)> = Vec::new();
-    for (path, status) in rows {
+    // Path -> its member checkout, on the derived path only (empty on the old path).
+    let mut checkout_of: std::collections::HashMap<String, usize> = Default::default();
+    for (path, status, checkout) in rows {
+        if let Some(checkout) = checkout {
+            checkout_of.insert(path.clone(), checkout);
+        }
         if let Some(stem) = Path::new(&path).file_stem().and_then(|s| s.to_str()) {
             by_stem
                 .entry(stem.to_string())
@@ -4720,10 +4790,24 @@ fn entry_indegree(
     let resolve_bare = |token: &str, citer: &String| -> Option<String> {
         // Zero definers is `scan_undefined_entries`' question, not this one's — and
         // there would be no definer to key on regardless.
-        let defs = definer.get(token)?;
-        if defs.contains(citer) {
+        let all = definer.get(token)?;
+        if all.contains(citer) {
             return None; // the local definition wins — SelfCite, never exposure
         }
+        // On the derived path a token resolves within its citer's own checkout first (E4d
+        // Task 3c): a linked worktree and its main checkout are two copies of one repository,
+        // and counting both copies' definers would make every shared entry Ambiguous. Only
+        // when the citer's checkout defines nothing does the rule below see every definer.
+        // The old path carries no checkouts, so it always sees every definer.
+        let local: std::collections::BTreeSet<String> = match checkout_of.get(citer) {
+            Some(home) => all
+                .iter()
+                .filter(|d| checkout_of.get(*d) == Some(home))
+                .cloned()
+                .collect(),
+            None => Default::default(),
+        };
+        let defs = if local.is_empty() { all } else { &local };
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
@@ -5197,7 +5281,7 @@ fn scan_conditional_past_due(
     // finding), but the withheld COUNT is of entries, so each is counted once.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
     for doc in &rows {
-        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population, mirroring what
         // `entry_indegree` already does on the citing side (Ruling 15/16) — otherwise
         // an archived definer is reported here carrying the exposure its active twin
@@ -5231,7 +5315,7 @@ fn scan_conditional_past_due(
             // in/out of scope by `would_admit` — see `summary.below_exposure_floor`.
             if exposure < EXPOSURE_THRESHOLD {
                 if withheld_seen.insert((path.clone(), s.id.clone())) {
-                    scope.note_below_floor("entry_conditional_past_due", &aid, &path);
+                    scope.note_below_floor_doc("entry_conditional_past_due", doc);
                 }
                 continue;
             }
@@ -5359,7 +5443,7 @@ fn scan_dated_stale(
     // `scan_conditional_past_due` for why the count is deduplicated and the rows are not.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
     for doc in &rows {
-        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_cited_but_undeclared`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5395,7 +5479,7 @@ fn scan_dated_stale(
             // `scan_conditional_past_due` for why the count is catalog-wide.
             if exposure < EXPOSURE_THRESHOLD {
                 if withheld_seen.insert((path.clone(), s.id.clone())) {
-                    scope.note_below_floor("entry_dated_stale", &aid, &path);
+                    scope.note_below_floor_doc("entry_dated_stale", doc);
                 }
                 continue;
             }
@@ -5483,7 +5567,7 @@ fn scan_cited_but_undeclared(
 
     let mut out = Vec::new();
     for doc in &rows {
-        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_dated_stale`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5528,7 +5612,7 @@ fn scan_cited_but_undeclared(
             // the honest answer to "how much of the undeclared population does this
             // worklist leave out". See `scan_conditional_past_due` for its scope.
             if exposure < EXPOSURE_THRESHOLD {
-                scope.note_below_floor("entry_cited_from_outside_but_undeclared", &aid, &path);
+                scope.note_below_floor_doc("entry_cited_from_outside_but_undeclared", doc);
                 continue;
             }
             // Exposure stays global; only the emitted worklist is scoped. See
@@ -6116,8 +6200,7 @@ fn scan_cited_prefix_with_no_definer(
     let shown = |path: &str| {
         by_path
             .get(path)
-            .map_or(path, |d| d.shown_path())
-            .to_string()
+            .map_or_else(|| path.to_string(), |d| d.shown_path().into_owned())
     };
 
     let mut known_prefixes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -6159,7 +6242,12 @@ fn scan_cited_prefix_with_no_definer(
                 .push((path.clone(), authority));
         }
 
-        if scope.contains(Path::new(path)) {
+        // The report's own test for a document (a member the report takes whole counts at
+        // `scope=repo`); on the old path this is `scope.contains`.
+        let reported = by_path
+            .get(path.as_str())
+            .map_or_else(|| scope.contains(Path::new(path)), |d| scope.reports(d));
+        if reported {
             in_project.insert(path.clone());
         }
 
@@ -7048,7 +7136,7 @@ fn scan_terminal_status_with_caveat(
             // may be a key, resolved through the derived index (the one document holding it).
             Some(None) => match tracked_word(&caveat).and_then(|key| {
                 derived
-                    .status_of_key(key)
+                    .status_of_key(key, doc.member)
                     .map(|s| (key.to_string(), s.to_string()))
             }) {
                 Some((key, s)) if CLOSED.contains(&s.as_str()) => Some(format!(
@@ -7068,8 +7156,16 @@ fn scan_terminal_status_with_caveat(
                 // (`OldIds`), and failing that through the old catalog by id, which is all the
                 // old path asks (a home in another checkout, or a row whose id is not its
                 // path's). Found by neither, the home is gone on both paths.
-                let home_status: Option<Option<String>> = match derived.status_of_old_id(home) {
-                    Some(s) => Some(Some(s.to_string())),
+                // A home found among the derived documents is named by its key too, beside the
+                // hex the caveat holds (the old path names it by the hex alone).
+                let mut home_key = String::new();
+                let home_status: Option<Option<String>> = match derived.doc_of_old_id(home) {
+                    Some((s, key)) => {
+                        if let Some(key) = key {
+                            home_key = format!(" (`{key}`)");
+                        }
+                        Some(Some(s.to_string()))
+                    }
                     None => conn
                         .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
                             r.get(0)
@@ -7082,8 +7178,8 @@ fn scan_terminal_status_with_caveat(
                          the home was moved or deleted, so the work lost it"
                     )),
                     Some(Some(s)) if CLOSED.contains(&s.as_str()) => Some(format!(
-                        "its residual is `TRACKED` to `{home}`, whose status is `{s}` — the \
-                         home closed, so the work lost it"
+                        "its residual is `TRACKED` to `{home}`{home_key}, whose status is `{s}` — \
+                         the home closed, so the work lost it"
                     )),
                     _ => continue,
                 }
@@ -9163,6 +9259,9 @@ fn check_abs_path_must_be_absolute(id: &str, abs_path: &str) -> Option<Violation
 
 #[cfg(test)]
 mod derived_tests;
+
+#[cfg(test)]
+mod umbrella_tests;
 
 #[cfg(test)]
 mod tests {

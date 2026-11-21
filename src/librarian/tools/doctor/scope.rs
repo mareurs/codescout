@@ -166,10 +166,11 @@ pub(super) struct DoctorScope {
     /// and the door remembers each file's deny-list answer for the whole run.
     door: crate::librarian::read_door::ReadDoor,
     /// Where scans 25-44 take their documents from ([`super::DocSource`]): the old catalog, or the
-    /// derived index of the session's own checkout (E4d Task 3b). Lives here for the reason `door`
-    /// does: the scope is the one carrier every scan already receives, so a scan asks it for its
-    /// population ([`Self::documents`]) and gates each row with [`Self::admit_doc`], and none of
-    /// the fifteen scans or their direct-call tests gains a parameter.
+    /// member checkouts of the derived path, each from its own store (E4d Tasks 3b, 3c). Lives
+    /// here for the reason `door` does: the scope is the one carrier every scan already receives,
+    /// so a scan asks it for its population ([`Self::documents`]) and gates each row with
+    /// [`Self::admit_doc`], and none of the fifteen scans or their direct-call tests gains a
+    /// parameter.
     docs: super::DocSource,
 }
 
@@ -265,8 +266,21 @@ impl DoctorScope {
             docs: super::DocSource::Old,
         })
     }
-    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc).
+
+    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc). On the
+    /// derived path the relevance exemption's inputs come from the derived `cross_repo` edges
+    /// ([`super::DocSource::cross_root_cites`]) in place of the old catalog's cites tables, at a
+    /// scope with roots (E4d Task 3c).
     pub(super) fn serve(&mut self, docs: super::DocSource) {
+        if !self.roots.is_empty() {
+            let roots = &self.roots;
+            if let Some((cited, edges)) =
+                docs.cross_root_cites(|path| containing_root(roots, path).is_some())
+            {
+                self.cited_from_here = cited;
+                self.cross_root_cites_edges = Some(edges);
+            }
+        }
         self.docs = docs;
     }
 
@@ -285,36 +299,50 @@ impl DoctorScope {
         self.docs.documents(conn, sql, keep)
     }
 
-    /// [`Self::admit`] for a document of the derived index, named by its `rel_path` in the
-    /// session's own checkout: the lexical test against `roots` of the checkout root joined with
-    /// `rel_path`, and on `false` the same tally under `check`.
-    ///
-    /// The relevance exemption does not apply: it is keyed by an old catalog id cited from inside
-    /// `roots`, for a row under ANOTHER checkout (an umbrella member), and a document of the
-    /// session's own checkout is outside `roots` only when the project is a subdirectory of its
-    /// repository. Without a derived source there is no checkout to join `rel_path` to, and the
-    /// row is refused (a programming error, asserted in debug builds).
-    pub(super) fn admit_rel(&mut self, check: &str, rel_path: &str) -> bool {
-        let abs = match &self.docs {
-            super::DocSource::Derived { root, .. } => root.join(rel_path),
-            super::DocSource::Old => {
-                debug_assert!(
-                    false,
-                    "admit_rel({check:?}, {rel_path:?}) with no derived source"
-                );
-                PathBuf::from(rel_path)
-            }
-        };
-        self.admit(check, "", &abs.to_string_lossy())
+    /// Whether `doc` belongs to a member checkout the report takes whole (a checkout of the
+    /// repository at `scope=repo`, E4d-R4), whatever `roots` say. Never on the old path.
+    fn whole(&self, doc: &super::ScanDoc) -> bool {
+        doc.member
+            .and_then(|index| self.docs.member(index))
+            .is_some_and(|member| member.whole)
     }
 
-    /// The gate for a row about `doc`: [`Self::admit`] with its old id and file on the old path,
-    /// [`Self::admit_rel`] with its `rel_path` on the derived one.
-    pub(super) fn admit_doc(&mut self, check: &str, doc: &super::ScanDoc) -> bool {
+    /// The id [`Self::admit`] is given for `doc`: its old id on the old path; none for a document
+    /// of the derived index, so the relevance exemption, keyed by an old catalog id for a row of
+    /// another checkout, does not apply to it.
+    fn admit_id(doc: &super::ScanDoc) -> &str {
         match &doc.names {
-            None => self.admit(check, &doc.id, &doc.abs_path),
-            Some(names) => self.admit_rel(check, &names.rel_path),
+            None => &doc.id,
+            Some(_) => "",
         }
+    }
+
+    /// The gate for a row about `doc`: [`Self::admit`] with its file (and its old id on the old
+    /// path), or `true` for a document of a member the report takes whole.
+    pub(super) fn admit_doc(&mut self, check: &str, doc: &super::ScanDoc) -> bool {
+        if self.whole(doc) {
+            return true;
+        }
+        self.admit(check, Self::admit_id(doc), &doc.abs_path)
+    }
+
+    /// Whether the report covers `doc`, without a tally: [`Self::contains`] of its file, or a
+    /// member the report takes whole.
+    pub(super) fn reports(&self, doc: &super::ScanDoc) -> bool {
+        self.whole(doc) || self.contains(Path::new(&doc.abs_path))
+    }
+
+    /// [`Self::note_below_floor`] for a row about `doc`, with the id [`Self::admit_doc`] gives it,
+    /// and in scope when the report takes its member whole.
+    pub(super) fn note_below_floor_doc(&mut self, check: &str, doc: &super::ScanDoc) {
+        if self.whole(doc) {
+            *self
+                .below_floor_in_scope
+                .entry(check.to_string())
+                .or_insert(0) += 1;
+            return;
+        }
+        self.note_below_floor(check, Self::admit_id(doc), &doc.abs_path);
     }
 
     /// The run's read door (see the field doc).
@@ -543,7 +571,7 @@ impl DoctorScope {
 /// own `cp.abs_path`/`main_root` floor on TOP of this list's output — see the
 /// comment there; that floor is this module's own deliberate addition, not
 /// part of the mirror.)
-fn umbrella_member_roots(ctx: &ToolContext) -> Vec<PathBuf> {
+pub(super) fn umbrella_member_roots(ctx: &ToolContext) -> Vec<PathBuf> {
     let Some(name) = ctx
         .current_project
         .as_deref()

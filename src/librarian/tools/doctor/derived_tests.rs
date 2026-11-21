@@ -1,7 +1,7 @@
 //! doctor's derived-path tests (E4d Tasks 2-3), moved out of `doctor.rs`'s `tests` module
 //! unchanged.
 
-use super::population::{key_violations, nested_checkout};
+use super::population::{holds, key_violations, nested_checkout, nested_in};
 use super::tests::{seed_artifact, seed_session, TestProbe};
 use super::*;
 use crate::librarian::catalog::artifact::{upsert as art_upsert, TestArtifactRowBuilder};
@@ -463,7 +463,15 @@ async fn doctor_key_rows_in_a_worktree_session_carry_the_worktrees_old_id() {
 
     let report = call(&ctx, json!({})).await.unwrap();
 
-    let rows = rows_of(&report, "duplicate_key");
+    // `scope=project` covers the main checkout too (E4d-R4, Task 3c): its own two rows name it.
+    let all = rows_of(&report, "duplicate_key");
+    let (rows, main_rows): (Vec<&Value>, Vec<&Value>) =
+        all.iter().partition(|r| r.get("checkout").is_none());
+    assert_eq!(main_rows.len(), 2, "{all:?}");
+    assert!(
+        main_rows.iter().all(|r| r["checkout"] == "checkout"),
+        "{main_rows:?}"
+    );
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0]["path"], "docs/a/dup.md");
     assert_eq!(
@@ -1421,7 +1429,7 @@ fn parity_fixture() -> (
 /// The documents doctor reads for the session's checkout of `ctx`, as `call` gets them: the
 /// derived index's, from [`read_derived_checks`].
 async fn derived_docs_of(ctx: &ToolContext) -> DocSource {
-    match read_derived_checks(ctx).await {
+    match read_derived_checks(ctx, super::super::scope::Scope::Project).await {
         DerivedChecks::Tried { docs, not_run, .. } => {
             assert!(
                 not_run.is_empty(),
@@ -1458,7 +1466,7 @@ fn run_file_grain_scans(
     v.extend(scan_cited_prefix_with_no_definer(&mut s, conn).unwrap());
     v.extend(scan_premature_archive_citation(conn, &mut s).unwrap());
     v.extend(scan_terminal_status_with_caveat(&mut s, conn).unwrap());
-    let indegree = entry_indegree(s.door(), conn).unwrap();
+    let indegree = entry_indegree_of(&s, conn).unwrap();
     v.extend(scan_conditional_past_due(&mut s, conn, &indegree).unwrap());
     v.extend(scan_dated_stale(&mut s, conn, &indegree, today).unwrap());
     v.extend(scan_cited_but_undeclared(&mut s, conn, &indegree).unwrap());
@@ -1708,13 +1716,7 @@ async fn a_nested_checkouts_rows_stay_on_the_old_catalog_on_the_derived_path() {
 fn a_nested_checkout_is_a_git_root_strictly_below_the_root_in_any_spelling() {
     use std::path::Path;
     let native = super::super::comparable_path;
-    let windows = |p: &Path| {
-        let mut s = super::super::windows_comparable(&p.to_string_lossy()).into_bytes();
-        while s.last() == Some(&b'/') {
-            s.pop();
-        }
-        s
-    };
+    let windows = super::super::windows_comparable_bytes;
     for (root, git_root, nested, why) in [
         ("/r/co", "/r/co", false, "the root itself"),
         (
@@ -1786,6 +1788,78 @@ fn a_nested_checkout_is_a_git_root_strictly_below_the_root_in_any_spelling() {
             "windows rule: {why} ({root} vs {git_root})"
         );
     }
+}
+
+/// Review t3bm11: the rule the production call sites pass is `comparable_path`, pinned on a
+/// Linux host by a trailing separator, which raw bytes answer the other way: a root spelled with
+/// one still holds its worktree and its files, and the root with one appended is the root itself,
+/// not a checkout nested below it.
+// mutation: make `nested_in` or `holds` compare the raw bytes of the two paths.
+#[test]
+fn the_production_nesting_and_holding_rules_compare_spellings_not_bytes() {
+    use std::path::Path;
+    assert!(nested_in(
+        Path::new("/r/co/"),
+        Path::new("/r/co/.worktrees/wt")
+    ));
+    assert!(!nested_in(Path::new("/r/co"), Path::new("/r/co/")));
+    assert!(holds(Path::new("/r/co/"), Path::new("/r/co/docs/a.md")));
+    assert!(holds(Path::new("/r/co"), Path::new("/r/co/")));
+    assert!(!holds(Path::new("/r/co"), Path::new("/r/co2/a.md")));
+}
+
+/// Review t3bm7: [`run_file_grain_scans`] runs exactly the file-grain scans, those whose body
+/// takes its population from `scope.documents(`, and `call` runs each of them, so a scan added to
+/// `call` and not to the parity helper fails here rather than going uncompared.
+// mutation: drop one scan from `run_file_grain_scans`.
+#[test]
+fn run_file_grain_scans_runs_every_file_grain_scan_of_call() {
+    let doctor = include_str!("../doctor.rs");
+    let production = &doctor[..doctor.find("#[cfg(test)]").unwrap()];
+    let body_of = |src: &'static str, start: usize| {
+        let end = src[start..].find("\n}\n").map_or(src.len(), |e| start + e);
+        &src[start..end]
+    };
+    let fn_re = regex::Regex::new(r"(?m)^fn (scan_[a-z_]+)\(").unwrap();
+    let file_grain: std::collections::BTreeSet<String> = fn_re
+        .captures_iter(production)
+        .filter(|c| body_of(doctor, c.get(0).unwrap().start()).contains("scope.documents("))
+        .map(|c| c[1].to_string())
+        .collect();
+    assert_eq!(file_grain.len(), 15, "scans 25-44: {file_grain:?}");
+
+    let call_body = body_of(doctor, production.find("pub async fn call(").unwrap());
+    let scans: Vec<(String, &str)> = fn_re
+        .captures_iter(production)
+        .map(|c| (c[1].to_string(), body_of(doctor, c.get(0).unwrap().start())))
+        .collect();
+    // The name `call` runs a file-grain scan by: its own, or the scan that wraps it.
+    let entry = |scan: &str| -> String {
+        if call_body.contains(&format!("{scan}(")) {
+            return scan.to_string();
+        }
+        scans
+            .iter()
+            .find(|(wrapper, body)| {
+                body.contains(&format!("{scan}(")) && call_body.contains(&format!("{wrapper}("))
+            })
+            .map(|(wrapper, _)| wrapper.clone())
+            .unwrap_or_else(|| panic!("{scan} is not run by `call`"))
+    };
+    let expected: std::collections::BTreeSet<String> =
+        file_grain.iter().map(|scan| entry(scan)).collect();
+
+    let tests = include_str!("derived_tests.rs");
+    let helper = body_of(tests, tests.find("\nfn run_file_grain_scans(").unwrap() + 1);
+    let call_re = regex::Regex::new(r"\b(scan_[a-z_]+)\(").unwrap();
+    let run: std::collections::BTreeSet<String> = call_re
+        .captures_iter(helper)
+        .map(|c| c[1].to_string())
+        .collect();
+    assert_eq!(
+        run, expected,
+        "run_file_grain_scans and `call`'s file-grain scans differ"
+    );
 }
 
 /// The derived index reads the checkout, not the catalog: a bug record the old catalog does

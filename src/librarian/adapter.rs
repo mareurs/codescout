@@ -804,7 +804,9 @@ fn names_tracker_path(result: &Value) -> bool {
 /// 1. **Incompleteness.** First any **cut finding array** (`counts.truncated`), named as
 ///    `name[shown of total]` — see [`finding_truncation_summary`] for why the warning
 ///    cannot live in the emitting tool's own `hint`. Then `doctor`'s elided rows
-///    ([`elided_rows_summary`]) and the checks it did not run ([`not_run_summary`]). Then the `doc(get)` body cap
+///    ([`elided_rows_summary`]), the checks it did not run ([`not_run_summary`]) and the
+///    checkouts it served from another store than their derived index ([`served_summary`]).
+///    Then the `doc(get)` body cap
 ///    (`$.overflow.shown_lines`), then any other action's own `$.overflow.hint`. A body large enough to trip the cap also
 ///    exceeds the inline budget, so without promotion the warning is buffered away and an
 ///    agent extracts `$.body`, sees ~500 lines and never learns it was truncated — that
@@ -842,6 +844,9 @@ fn librarian_compact_summary(inner_name: &str, result: &Value) -> Option<String>
     }
     if let Some(not_run) = not_run_summary(result) {
         lines.push(not_run);
+    }
+    if let Some(served) = served_summary(result) {
+        lines.push(served);
     }
 
     // Tracks whether `$.overflow` has already been fully described by one of the two
@@ -1051,14 +1056,15 @@ fn elided_rows_summary(result: &Value) -> Option<String> {
         "TRUNCATED: {name}[{shown} of {total}] — absence from a cut list is not evidence."
     ))
 }
+
 /// The checks a `doctor` report tried and could not run (`summary.not_run`, E4d-R14), named so
-/// a buffered report still says so. An opted-in report whose derived index will not open runs its
-/// catalog checks and lists the derived checks here; buffered away, the envelope reads like a
-/// complete report, and "not_run says so" is the whole of R14's mitigation.
+/// a buffered report still says so. An opted-in report whose derived index will not open runs
+/// its catalog checks and lists the derived checks here; buffered away, the envelope reads like
+/// a complete report, and "not_run says so" is the whole of R14's mitigation.
 ///
 /// Silent on an absent or empty list (the old path, and a derived run where every check ran).
-/// One line: each check, then each distinct `scope: reason` once, so a report that lists several
-/// checks for one checkout stays short.
+/// One line: each distinct check, then each distinct `scope: reason` once, so a report that lists
+/// several checks for one checkout, or one check for several, stays short.
 fn not_run_summary(result: &Value) -> Option<String> {
     fn field<'a>(entry: &'a Value, name: &str) -> &'a str {
         entry.get(name).and_then(Value::as_str).unwrap_or("?")
@@ -1067,7 +1073,12 @@ fn not_run_summary(result: &Value) -> Option<String> {
     if entries.is_empty() {
         return None;
     }
-    let checks: Vec<&str> = entries.iter().map(|e| field(e, "check")).collect();
+    let mut checks: Vec<&str> = Vec::new();
+    for check in entries.iter().map(|e| field(e, "check")) {
+        if !checks.contains(&check) {
+            checks.push(check);
+        }
+    }
     let mut causes: Vec<String> = Vec::new();
     for e in entries {
         let cause = format!("{}: {}", field(e, "scope"), field(e, "reason"));
@@ -1079,6 +1090,38 @@ fn not_run_summary(result: &Value) -> Option<String> {
         "NOT RUN: {} ({}) — a zero cannot come from a check that did not run; see $.summary.not_run.",
         checks.join(", "),
         causes.join("; ")
+    ))
+}
+
+/// The member checkouts a `doctor` report served from somewhere other than their derived index
+/// (`summary.served`, E4d-R16): each by name and source (`old_catalog`, `pending`, `failed`), so
+/// a buffered report still says which counts read the old catalog. Silent when `served` is
+/// absent (the old path) or every member was served from its index.
+fn served_summary(result: &Value) -> Option<String> {
+    let entries = result.get("summary")?.get("served")?.as_array()?;
+    let source = |e: &Value| {
+        e.get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    };
+    let others: Vec<String> = entries
+        .iter()
+        .filter(|e| source(e) != "derived")
+        .map(|e| {
+            let member = e.get("member").and_then(Value::as_str).unwrap_or("?");
+            format!("{member} ({})", source(e))
+        })
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "SERVED: {} of {} checkouts from their derived index; {} from the old catalog — see \
+         $.summary.served.",
+        entries.len() - others.len(),
+        entries.len(),
+        others.join(", ")
     ))
 }
 
@@ -2488,6 +2531,7 @@ mod tests {
             "a complete report must leave the slot to the generic describer"
         );
     }
+
     /// E4d-R14 in the buffered envelope (Task 3a review m4): a doctor report that lists checks in
     /// `summary.not_run` says so in the compact view, each check named and the checkout's reason
     /// given once; an empty list (every derived check ran) and an absent one (the old path) add
@@ -2537,6 +2581,63 @@ mod tests {
                 "not_run {not_run}: nothing to add"
             );
         }
+    }
+
+    /// E4d-R16 in the buffered envelope: a doctor report that served a member checkout from the
+    /// old catalog (not opted in, pending or failed) names each such member and its source, and
+    /// counts the members served from their index; a report whose every member was served from
+    /// its index, and the old path (no `served`), add nothing. A check two members did not run is
+    /// named once in the `NOT RUN` line.
+    // mutation: drop the `served_summary` line; list the members served from their index too;
+    // repeat a check once per member in `NOT RUN`.
+    #[test]
+    fn compact_summary_names_the_members_a_doctor_report_did_not_serve_from_their_index() {
+        let result = json!({
+            "violations": [ { "check": "missing_file" } ],
+            "summary": {
+                "total": 1, "shown": 1, "by_check": { "missing_file": 1 },
+                "not_run": [
+                    { "check": "duplicate_key", "reason": "r1", "scope": "broken" },
+                    { "check": "invalid_key", "reason": "r1", "scope": "broken" },
+                    { "check": "duplicate_key", "reason": "r2", "scope": "slow" },
+                    { "check": "invalid_key", "reason": "r2", "scope": "slow" },
+                ],
+                "served": [
+                    { "member": "alpha", "source": "derived" },
+                    { "member": "plugins", "source": "old_catalog" },
+                    { "member": "broken", "source": "failed" },
+                    { "member": "slow", "source": "pending" },
+                ],
+            },
+        });
+        let summary = librarian_compact_summary("librarian", &result).expect("a summary");
+        let served = summary
+            .lines()
+            .map(str::trim_start)
+            .find(|l| l.starts_with("SERVED:"))
+            .unwrap_or_else(|| panic!("no SERVED line: {summary}"));
+        assert_eq!(
+            served,
+            "SERVED: 1 of 4 checkouts from their derived index; plugins (old_catalog), broken \
+             (failed), slow (pending) from the old catalog — see $.summary.served."
+        );
+        let not_run = summary
+            .lines()
+            .map(str::trim_start)
+            .find(|l| l.starts_with("NOT RUN:"))
+            .unwrap_or_else(|| panic!("no NOT RUN line: {summary}"));
+        assert!(
+            not_run.starts_with("NOT RUN: duplicate_key, invalid_key (broken: r1; slow: r2)"),
+            "{not_run}"
+        );
+
+        let mut all_derived = result.clone();
+        all_derived["summary"]["served"] = json!([{ "member": "alpha", "source": "derived" }]);
+        all_derived["summary"]["not_run"] = json!([]);
+        assert!(librarian_compact_summary("librarian", &all_derived).is_none());
+        let mut old = all_derived.clone();
+        old["summary"].as_object_mut().unwrap().remove("served");
+        assert!(librarian_compact_summary("librarian", &old).is_none());
     }
 
     /// BL-19 fix 3, second half. Shape alone is not an answer: `librarian(context)`

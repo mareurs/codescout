@@ -160,6 +160,32 @@ pub(crate) fn problems(conn: &Connection) -> anyhow::Result<Vec<ProblemRecord>> 
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
+/// A citation of a document of another repository, as written (`edge.kind = 'cross_repo'`): the
+/// citing document, and the repository name and key the citation names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CrossRepoCite {
+    pub src_rel_path: String,
+    pub repo: String,
+    pub key: String,
+}
+
+/// Every `cross_repo` edge of the index that names both a repository and a key, in citation order
+/// per document. Doctor counts the ones that cross its scope's boundary (E4d Task 3c).
+pub(crate) fn cross_repo_cites(conn: &Connection) -> rusqlite::Result<Vec<CrossRepoCite>> {
+    conn.prepare_cached(
+        "SELECT src_rel_path, target_repo, target_key FROM edge \
+         WHERE kind = 'cross_repo' AND target_repo IS NOT NULL AND target_key IS NOT NULL \
+         ORDER BY src_rel_path, ord",
+    )?
+    .query_map([], |r| {
+        Ok(CrossRepoCite {
+            src_rel_path: r.get(0)?,
+            repo: r.get(1)?,
+            key: r.get(2)?,
+        })
+    })?
+    .collect()
+}
 
 /// One event section of a document, as the build stored it (E2-R7: a row per section, so two
 /// sections with one `event_id` are two rows).
