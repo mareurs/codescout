@@ -141,8 +141,9 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
-        // part of what `check` does in this box.
-        if verb == "check" {
+        // part of what `check` does in a box. The root box has no `check` (a `check.py` directly
+        // in `.codescout/scripts/` never runs), so with no key the line is left out.
+        if verb == "check" && key.is_some() {
             if let Some(check) = names::script(root, key, "check") {
                 let said = if check.description.is_empty() {
                     "no description (the script has no module docstring)"
@@ -308,5 +309,17 @@ mod tests {
         let text = help_text(dir.path(), Some("k"), Some("check")).unwrap();
         assert!(text.contains("check.py"), "{text}");
         assert!(text.contains("no module docstring"), "{text}");
+    }
+
+    #[test]
+    fn help_of_check_at_the_root_box_is_the_core_usage_only() {
+        // The root box has no `check`: a `check.py` directly in `.codescout/scripts/` never runs.
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(".codescout/scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("check.py"), "\"\"\"Root check.\"\"\"\n").unwrap();
+        let text = help_text(dir.path(), None, Some("check")).unwrap();
+        let core = CORE.iter().find(|v| v.name == "check").unwrap();
+        assert_eq!(text, format!("{}\n  {}\n", core.usage, core.summary));
     }
 }
