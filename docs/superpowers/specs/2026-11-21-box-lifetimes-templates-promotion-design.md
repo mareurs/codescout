@@ -88,7 +88,7 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 
 - One command makes a box from a named template.
 - Three lifetimes, each with a place and a mechanical end: session, work stream, permanent.
-- One rule for how an entry of a session box or a stream ends. The rule makes the end of the box a check on its entries.
+- One rule for how an entry of a session box or a stream ends. The rule makes the end of the box a condition on its entries.
 - One verb moves an entry to a box that lasts and records the link in both places.
 - A dead session's scratch stays readable until its open entries are promoted or dropped.
 
@@ -136,6 +136,8 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 **Revisit-when:** the resident cache is cleared and open scratch entries are lost; or work moves between machines within one session.
 **Confidence:** medium. The place is settled by an existing convention. Whether the write path works outside a project root is not verified (see "Not verified").
 
+**How the binary sees it:** a scratch box is a `Temp` collection under a second root. The root is `<resident root>/<repo>/boxes/<session id>/`, and the box is `docs/trackers/temp/scratch/` inside it, so `load_collection(root, "scratch")` loads it with no change to the loader (`load_collection_dir` accepts only a folder that `place()` maps to `docs/trackers/<lifecycle>/<key>`). No fourth `Lifecycle` variant is added. The `scratch` template carries `exit_when: the session ends`, because `parse_schema` requires an exit condition for `Temp`.
+
 `temp/` inside the repository keeps its parked state. This design gives it no new meaning.
 
 ### D2 — One rule for how an entry ends
@@ -150,12 +152,16 @@ Instrument: `codescout trackers inventory --json` over every file `docs/trackers
 
 **Context:** 324 wins stopped at `validated`, which read as finished. 130 records have no status.
 **Alternatives considered:** each template names its own terminal statuses (rejected: the end of a box would then need to know each template; today's logs have at least 14 status words); a `promoted` status without a required target (rejected: it is what `promoted-to-permanent-docs` is today, a word with no link).
-**Consequences:** now easier: "can this box end" is the existing check `stream_all_terminal`, for every template. Now harder: a writer must decide about each win; the work log loses its fine status words (`mitigated`, `fixed-verified`).
+**Consequences:** now easier: "can this box end" is one condition on the status classes of its entries, for every template (D4 states it). Now harder: a writer must decide about each win; the work log loses its fine status words (`mitigated`, `fixed-verified`).
 **Change scenarios absorbed:** a new template is added and `end` needs no change; a status word is misread as terminal.
 **Revisit-when:** writers put the lost distinction back into titles or tags (for example "mitigated:" in many titles).
 **Confidence:** medium. The rule is simple; whether one `done` is enough for frictions is a guess to check on the first migrated logs.
 
-A ledger keeps its own statuses. This rule does not apply to it.
+**What the binary enforces, and what is a convention of the templates.** The binary judges by status class, as it does today (`class_of`): an entry is terminal when its status has the class `terminal` in the readme. The names `done`, `promoted` and `dropped` are what the two templates declare. The binary adds two rules by name: `promote` writes the status `promoted`, so the source readme must declare `promoted: terminal`, or `promote` refuses and names the line to add; and `check` reports an entry with the status `promoted` and no `**Promoted to:**` line.
+
+**The boxes that exist keep their statuses.** `residuals` keeps `wontfix: terminal`, and no existing entry is rewritten. Build step 1 adds `promoted: terminal` to the three stream readmes (`residuals`, `work-streams`, `context-migration`), so `promote` works there.
+
+A ledger keeps its own statuses. This rule does not apply to it. A ledger entry can be the source of `promote` only when the ledger's readme declares `promoted: terminal`.
 
 ### D3 — `promote` is a core verb, and it writes both ends
 
@@ -164,6 +170,8 @@ A ledger keeps its own statuses. This rule does not apply to it.
 - The caller may pass `--kind`, `--title` and a new body. Without them, the title and body of the source are used.
 - For a source in a scratch box, the target gets the full content, and `Promoted from` names the session id as text. A link to a path outside git would not resolve.
 - The verb refuses, and writes nothing, when the target box does not exist, when the target schema refuses the entry, or when the source is already terminal.
+- **Commit.** When the target readme says `commit: new-entries`, `promote` makes one commit by pathspec that holds the new target entry and the changed source entry together; half of a promotion is never committed alone. When the source is a scratch box, the commit holds the target entry only. Without `commit: new-entries`, `promote` prints the one `git commit … -- <paths>` line for both files, as `now`, `edit` and `close` do.
+- **The name.** `promote` becomes a reserved core name. `.codescout/scripts/frictions/promote.py` does another thing (it moves an inbox entry to `open` in the same box and gives it the next `FR-N`), and the box core design named `promote` as a name a box may use. In build step 1 the frictions verb is renamed `admit`, with its test, the frictions readme and the line in `.codescout/system-prompt.md`; the box core design is corrected in the same commit.
 
 **Context:** promotion exists as two labels in a spec and as status words in 49 records. No verb does it.
 **Alternatives considered:** promotion as a status edit plus a manual `add` (rejected: it is two calls that can stop after the first, which leaves a `promoted` entry with no target); a `distill` verb that walks every open entry (rejected for now: it is a loop over `promote` and `close` that a caller can run; add it when the loop is shown to be the cost).
@@ -187,7 +195,13 @@ The root box (`codescout box` with no key) reports what can end and what is stuc
 - each stream with no commit for its `stale_after` period and with open entries;
 - each scratch box of a session that is not live, with its count of open entries.
 
-A scratch box of a dead session with **no** open entry is removed by the root box when it reports. A scratch box of a dead session **with** open entries is never removed by a mechanism. A live session reads it with `codescout box scratch --session <id>` and promotes or drops its entries.
+A scratch box of a dead session with **no** open entry is removed by the root box when it reports, unless a file in it changed in the last hour (the registry can report a live session dead when its row has no socket path or no `procStart`). A scratch box of a dead session **with** open entries is never removed by a mechanism. A live session reads it with `codescout box scratch --session <id>` and promotes or drops its entries.
+
+**"Can end" is not the check `stream_all_terminal` as it is.** That check fires only when the box has at least one entry and none failed to parse. `end` and the removal use this condition instead: no entry is non-terminal, and no entry file failed to parse. An empty box can end.
+
+**Liveness.** `SessionRegistry::resolve` gives `Live`, `Dead` or `UnresolvableHere` (no registry row has the id). For the report and for removal, `Dead` and `UnresolvableHere` both mean "not live": a session whose row is gone is the case this design exists for.
+
+**A caller with no session id.** `HARNESS_SESSION_VARS` holds only `CLAUDE_CODE_SESSION_ID`. A Codex thread or a plain shell has none, so `codescout box scratch add` refuses there with one line that names `worklog` as the other place. Scratch for other harnesses is not in this design.
 
 **Context:** the horizon rule allows a mechanism to create only what it can end. The four sessions closed on 2026-11-21 are the case of a session that cannot end its own box.
 **Alternatives considered:** a hook at session end that runs `end` (rejected as the only route: a killed session runs no hook; it may be added later as a reminder); an age limit that removes old scratch boxes (rejected: it is the silent loss named in the anti-goals).
@@ -204,8 +218,8 @@ A scratch box of a dead session with **no** open entry is removed by the root bo
 - The rest is the readme of the new box: its schema keys, its prose, and its `## Entry template` section.
 - The binary carries a default set. A repository adds or replaces templates in `.codescout/templates/<name>.md`.
 - `codescout box new` with no argument lists the templates with one line each.
-- The new readme records `template: <name>`. Nothing reads it to change the box: a box owns its readme from its creation, and a later change of the template does not reach it.
-- A stream needs a key and a title from the caller. A scratch box needs nothing: the key is `scratch` and the session id comes from `CLAUDE_CODE_SESSION_ID`. The first `codescout box scratch add` creates it.
+- The new readme records `template: <name>`. `template` is added to `SCHEMA_KEYS` (`src/librarian/lifecycle/schema.rs`, 12 keys today), because `collection_readme` refuses a key that is not in it. Nothing reads the key to change the box: a box owns its readme from its creation, and a later change of the template does not reach it.
+- A stream needs a key and a title from the caller. The `worklog` template carries `exit_when: every entry is terminal`, because `parse_schema` requires an exit condition for a stream; `--exit-when <text>` replaces it. A scratch box needs nothing: the key is `scratch` and the session id comes from `CLAUDE_CODE_SESSION_ID`. The first `codescout box scratch add` creates it.
 
 **Context:** the horizon entry on templates; `horizon` itself was made by hand with one `doc(create)` call and a copied verb.
 **Alternatives considered:** a template as a folder with code (rejected: creation must write no new code, and the core verbs make code unnecessary); a registry of boxes and their templates (rejected: anti-goal, a second description beside the readme).
@@ -256,7 +270,8 @@ An entry moves to the right by `promote` only. A box on the left can end only wh
 ## Constraints
 
 - A scratch box writes no file inside any checkout and makes no commit.
-- A scratch box does not use the catalog (`librarian.db`). Its truth is its folder.
+- A scratch box does not use the catalog (`librarian.db`). Its truth is its folder. Its writes call the pure functions of `src/librarian/lifecycle/write.rs` (`new_entry`, `change_status`, `update_entry`, `render_entry`: "no file, catalog or clock access") and write the file themselves. They do not go through the `doc` door: `open_box`, `box_add` and the status changes in `src/memory/intent/boxes.rs` each need a catalog id or `resolve_base_dir(ctx)`. Box core part 2 stays as approved for boxes in git.
+- The resident root rule exists only in `scripts/resident-scratch.sh`. The binary gets the same rule in Rust: `$CODESCOUT_RESIDENT_ROOT`, else `${XDG_CACHE_HOME:-$HOME/.cache}/codescout-resident`; `<repo>` is the base name of the main checkout; a root inside a checkout is refused. One test compares the two on the same checkout.
 - `promote` leaves the source unchanged when the write to the target fails.
 - No mechanism removes a folder that holds a non-terminal entry.
 - Every refusal prints one line with the reason and the next step, as the box core does (`NOT DONE — <reason>`).
@@ -294,14 +309,35 @@ Each step ships working software on its own, so each gets its own plan.
 
 ## Not verified
 
-- Whether the write functions of the box core can write a box outside a project root. The frictions box holds an entry on `doc(create)` refusing in a temp-rooted workspace, so the door may refuse this root.
-- Whether `SessionRegistry` sees sessions of every profile on this machine at the time of the call; its own comment says a registry row is not liveness and gives the three-part check.
+- A profile kept outside `$HOME/.claude` and `$HOME/.claude-*` is not seen by `default_profile_dirs`; whether one exists on this machine was not checked.
 - How many calls the `tracker_design` archetypes had in the last 14 days.
 - The shape of research material.
 - Whether one `done` status is enough for frictions.
 - Whether the resident root is ever cleared by a tool on this machine.
 
+## Builder check (2026-11-21)
+
+A fresh reader (Opus) read this design and the box core design as a builder who must plan without asking. It read the function bodies it cites. Its six questions and two contradictions are settled in the text above:
+
+| Finding | Where it is settled |
+|---|---|
+| the core name `promote` collides with `frictions/promote.py` | D3, "The name" |
+| the door cannot write a box outside the project root | Constraints: scratch writes use the pure write functions |
+| the three statuses against the readmes that exist | D2, "What the binary enforces" and "The boxes that exist" |
+| whether `promote` commits | D3, "Commit" |
+| a caller with no session id; `UnresolvableHere` | D4 |
+| which `Lifecycle` a scratch box is | D1, "How the binary sees it" |
+| `stream_all_terminal` does not fire on an empty box | D4 |
+| `template` is not a schema key; a stream needs `exit_when` | D5 |
+
+I checked three of its claims myself: the module comment of `lifecycle/write.rs`, the `statuses` blocks of the four readmes, and line 91 of the box core design. The others rest on its report.
+
 ## Writer's calls (to check while reading)
+
+- After the builder check: the frictions verb `promote` is renamed `admit`, and the core takes the name `promote`.
+- After the builder check: a Codex thread or a plain shell gets no scratch box in this design.
+- After the builder check: `promote` commits both files in one commit when the target box commits its new entries.
+- After the builder check: existing boxes keep their statuses; only `promoted: terminal` is added to the three stream readmes.
 
 - I chose removal of a fully decided scratch box by the root box, a report command. The alternative is a separate `codescout box sweep`.
 - I dropped `validated`, `mitigated` and `fixed-verified` as statuses in new work logs.
