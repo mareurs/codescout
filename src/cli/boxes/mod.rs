@@ -165,8 +165,10 @@ fn run_a_verb(
                 args.args.first().map(String::as_str),
             )
         }
-        // Built by the next tasks of the plan, one verb each.
-        "list" | "show" | "find" => return Ok(not_done(args.json, "not built")),
+        // Every other core name is asked of the table, not of a literal list: a verb added to
+        // `CORE` never reaches the script path. Tasks 2 to 4 give `list`, `show` and `find` an
+        // arm of their own above this one.
+        name if core::is_core(name) => return Ok(not_done(args.json, "not built")),
         _ => {}
     }
     let exe = match exe {
@@ -584,12 +586,28 @@ mod tests {
     fn a_script_with_a_core_name_is_not_run() {
         let r = Repo::new();
         r.ledger("k");
-        r.write(".codescout/scripts/k/list.py", "\"\"\"Shadow.\"\"\"\n");
-        let out = call(&r, Some("k"), Some("list"), &[], false, false);
-        assert!(
-            !out.stdout.contains("no codescout binary"),
-            "the script path was reached: {out:?}"
-        );
+        // `check.py` runs on purpose, after the findings of the box: it is the one core name that
+        // has a script. Every other core name is answered by the binary and its script never runs.
+        for verb in core::CORE.iter().map(|v| v.name).filter(|n| *n != "check") {
+            r.write(
+                &format!(".codescout/scripts/k/{verb}.py"),
+                "\"\"\"Shadow.\"\"\"\n",
+            );
+            let out = call(&r, Some("k"), Some(verb), &[], false, false);
+            assert!(
+                !out.stdout.contains("no codescout binary"),
+                "{verb}: the script path was reached: {out:?}"
+            );
+            if verb == "help" {
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert_eq!(out.stdout, core::CARD, "{verb}");
+            } else {
+                // The stub of a verb a later task builds. That task replaces this arm's assertion
+                // with the verb's own outcome.
+                assert_eq!(out.code, 2, "{verb}: {out:?}");
+                assert!(out.stdout.contains("not built"), "{verb}: {out:?}");
+            }
+        }
     }
 
     #[test]
