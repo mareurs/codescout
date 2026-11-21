@@ -194,8 +194,9 @@ impl Check {
     /// Whether this check exists only on the derived path (E4d-R10): it reads the checkout's
     /// derived `problem` table, so a run that does not read the derived index has not run it.
     /// `summary.by_check` leaves such a check out on that run, which keeps the key set of an
-    /// old-path report byte-identical to what it was before the check existed; on an opted-in run
-    /// the check is a key, and `0` means it ran and found nothing.
+    /// old-path report byte-identical to what it was before the check existed. On a run that tried
+    /// the derived path the check is a key when it ran (`0` means it ran and found nothing);
+    /// otherwise it is in `summary.not_run`.
     ///
     /// Both are defects (neither is in [`Check::is_informational`]): a key two documents hold
     /// names neither alone, and a file name that gives no key leaves the document unaddressable by
@@ -931,23 +932,234 @@ fn scan_rendered_region_drift(
     Ok(out)
 }
 
-/// The `duplicate_key` and `invalid_key` rows of the session's own checkout: its derived index's
-/// `problem` table, read on a blocking thread with no catalog lock held (E4d-R17), and each
-/// document's old id from the session's own old ids (`old_ids`, which takes the catalog lock for
-/// the one read a linked-worktree session needs, and releases it).
+/// The derived half of a report for the session's own checkout: the `duplicate_key` and
+/// `invalid_key` rows (its derived index's `problem` table) and the documents scans 25-44 read
+/// ([`DocSource::derived`], its `document` table). Both tables are read in one open of the index,
+/// on a blocking thread with no catalog lock held (E4d-R17), and each document's old id comes from
+/// the session's own old ids (`old_ids`, which takes the catalog lock for the one read a
+/// linked-worktree session needs, and releases it).
 ///
-/// A derived index that will not open, an `old_ids` read that fails, or a `problem` row that does
-/// not decode is the error returned; [`read_derived_checks`] records it as `not_run` (E4d-R14).
+/// A derived index that will not open, an `old_ids` read that fails, or a `problem` or `document`
+/// row that does not decode is the error returned; [`read_derived_checks`] records it as `not_run`
+/// (E4d-R14), and scans 25-44 then read the old catalog.
 async fn read_key_violations(
     ctx: &ToolContext,
     project: &current_project::CurrentProject,
-) -> Result<Vec<Violation>> {
-    let problems = super::get_derived::read_fresh(project, |fresh| {
-        crate::librarian::derived::query::problems(&fresh.conn)
+) -> Result<(Vec<Violation>, DocSource)> {
+    use crate::librarian::derived::query;
+    let (problems, documents) = super::get_derived::read_fresh(project, |fresh| {
+        Ok((
+            query::problems(&fresh.conn)?,
+            query::documents(&fresh.conn)?,
+        ))
     })
     .await?;
     let ids = super::doc_ref::old_ids(ctx, project)?;
-    Ok(key_violations(&problems, &ids))
+    Ok((
+        key_violations(&problems, &ids),
+        DocSource::derived(&project.git_root, documents, &ids),
+    ))
+}
+
+/// One document of the session's own checkout as its derived index holds it (E4d Task 3b): what
+/// scans 25-44 select on (`kind`, `status`), where its file is (`rel_path`, below the checkout
+/// root, read through the read door like any other row's file), and how a row about it is named
+/// (E4d-R3): `names` and the old id, through [`Violation::derived`].
+#[derive(Debug, Clone)]
+struct DerivedDoc {
+    rel_path: String,
+    key: Option<String>,
+    kind: String,
+    status: String,
+    old_id: String,
+    names: DocNames,
+}
+
+/// Where scans 25-44 take their documents from (E4d Task 3b).
+///
+/// `Old` is the old catalog: each scan runs its own query, as it did before this type existed, so
+/// a report that is not opted in (or whose derived index could not be read) is what it was (C1).
+/// `Derived` holds the `document` rows of the session's own checkout (`root`, its git root): a scan
+/// takes those in place of the old catalog's rows under `root`, and keeps the old catalog's rows
+/// of every other checkout (another repository, or the main checkout of a linked-worktree session)
+/// until the fan-out reads their own indexes.
+#[derive(Debug, Default)]
+enum DocSource {
+    #[default]
+    Old,
+    Derived {
+        root: PathBuf,
+        docs: Vec<DerivedDoc>,
+    },
+}
+
+impl DocSource {
+    /// The documents of the checkout at `root`, from its derived `document` rows, each named by
+    /// [`DocNames`] (a key two documents hold keeps the id, [`DocNames::shared`]; a document with
+    /// no key keeps it too) and given its old id from `ids`.
+    fn derived(
+        root: &Path,
+        rows: Vec<crate::librarian::derived::query::DocumentRow>,
+        ids: &super::doc_ref::OldIds,
+    ) -> DocSource {
+        let mut holders: std::collections::BTreeMap<String, usize> = Default::default();
+        for row in &rows {
+            if let Some(key) = &row.key {
+                *holders.entry(key.clone()).or_insert(0) += 1;
+            }
+        }
+        let docs = rows
+            .into_iter()
+            .map(|row| {
+                let shared = row
+                    .key
+                    .as_ref()
+                    .map_or(1, |key| holders.get(key).copied().unwrap_or(1));
+                DerivedDoc {
+                    names: DocNames::from_row(&row).shared(shared),
+                    old_id: ids.id_for(&row.rel_path),
+                    rel_path: row.rel_path,
+                    key: row.key,
+                    kind: row.kind,
+                    status: row.status,
+                }
+            })
+            .collect();
+        DocSource::Derived {
+            root: root.to_path_buf(),
+            docs,
+        }
+    }
+
+    /// The documents a scan reads, in `abs_path` order. `sql` is the scan's own query over the old
+    /// catalog, selecting `abs_path` alone, `(id, abs_path)`, or `(id, abs_path, status)`; `keep`
+    /// is the same selection over a derived document (its `WHERE`, as a predicate).
+    ///
+    /// On `Old` this is the query's rows and nothing else. On `Derived` the query's rows of the
+    /// session's checkout are replaced by the derived documents `keep` accepts, and the rest stay:
+    /// a row is the checkout's when it lies under the checkout root and not inside another
+    /// checkout nested there (a linked worktree under `.worktrees/`, whose `.git` sits below the
+    /// root; its rows are that checkout's, which this index does not hold).
+    fn documents(
+        &self,
+        conn: &rusqlite::Connection,
+        sql: &str,
+        keep: impl Fn(&DerivedDoc) -> bool,
+    ) -> Result<Vec<ScanDoc>> {
+        let mut stmt = conn.prepare(sql)?;
+        let columns = stmt.column_count();
+        let mut out: Vec<ScanDoc> = stmt
+            .query_map([], |r| {
+                let (id, abs_path) = if columns == 1 {
+                    (String::new(), r.get(0)?)
+                } else {
+                    (r.get(0)?, r.get(1)?)
+                };
+                let status = if columns > 2 {
+                    r.get(2)?
+                } else {
+                    String::new()
+                };
+                Ok(ScanDoc {
+                    id,
+                    abs_path,
+                    status,
+                    names: None,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if let DocSource::Derived { root, docs } = self {
+            let roots = [root.clone()];
+            // Directory -> whether it lies in a checkout nested under `root`, asked once each.
+            let mut nested: std::collections::HashMap<PathBuf, bool> = Default::default();
+            out.retain(|d| {
+                let path = Path::new(&d.abs_path);
+                if super::containing_root(&roots, path).is_none() {
+                    return true;
+                }
+                let dir = path.parent().unwrap_or(path);
+                *nested.entry(dir.to_path_buf()).or_insert_with(|| {
+                    crate::librarian::current_project::lookup_git_root(dir)
+                        .is_some_and(|git_root| git_root != *root)
+                })
+            });
+            out.extend(docs.iter().filter(|d| keep(d)).map(|d| ScanDoc {
+                id: d.old_id.clone(),
+                abs_path: root.join(&d.rel_path).to_string_lossy().into_owned(),
+                status: d.status.clone(),
+                names: Some(d.names.clone()),
+            }));
+            out.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
+        }
+        Ok(out)
+    }
+
+    /// The status of the document of this checkout whose old id is `id` (a hex id is an old id),
+    /// on `Derived`; `None` on `Old` or when no document has that old id.
+    fn status_of_old_id(&self, id: &str) -> Option<&str> {
+        match self {
+            DocSource::Old => None,
+            DocSource::Derived { docs, .. } => docs
+                .iter()
+                .find(|d| d.old_id == id)
+                .map(|d| d.status.as_str()),
+        }
+    }
+
+    /// The status of the one document of this checkout whose key is `key`, on `Derived`; `None`
+    /// on `Old`, when no document holds the key, or when several do (it names none of them).
+    fn status_of_key(&self, key: &str) -> Option<&str> {
+        let DocSource::Derived { docs, .. } = self else {
+            return None;
+        };
+        let mut holders = docs.iter().filter(|d| d.key.as_deref() == Some(key));
+        match (holders.next(), holders.next()) {
+            (Some(only), None) => Some(only.status.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// One document a file-grain scan (25-44) reads: its old id (empty where the scan's query selects
+/// none), the file (`abs_path`, also the old path's `path`), its `status` (empty where the query
+/// selects none), and, for a document of the derived index, the names a row about it carries
+/// (E4d-R3). Every row a scan emits about a document is built here, so the two paths name it each
+/// their own way and the scans do not branch.
+#[derive(Debug, Clone)]
+struct ScanDoc {
+    id: String,
+    abs_path: String,
+    status: String,
+    names: Option<DocNames>,
+}
+
+impl ScanDoc {
+    /// A row about this document: the old path's `artifact_id` = the catalog id and `path` =
+    /// `abs_path`; the derived path's [`Violation::derived`] (`path` = `rel_path`, `key`, and the
+    /// old id only where the key cannot address the document).
+    fn violation(&self, check: &str, detail: impl Into<String>) -> Violation {
+        match &self.names {
+            None => Violation::new(check, Some(self.id.clone()), self.abs_path.clone(), detail),
+            Some(names) => Violation::derived(check, names, &self.id, detail),
+        }
+    }
+
+    /// The same for a scan whose old rows carry no `artifact_id` (its query selects no id).
+    fn violation_without_id(&self, check: &str, detail: impl Into<String>) -> Violation {
+        match &self.names {
+            None => Violation::new(check, None, self.abs_path.clone(), detail),
+            Some(names) => Violation::derived(check, names, &self.id, detail),
+        }
+    }
+
+    /// How a detail names this document: `rel_path` on the derived path (G6: never an absolute
+    /// path), `abs_path` on the old one, as it did.
+    fn shown_path(&self) -> &str {
+        match &self.names {
+            None => &self.abs_path,
+            Some(names) => &names.rel_path,
+        }
+    }
 }
 
 /// A check that tried the derived path and could not run (E4d-R14): its name, why, and the
@@ -969,18 +1181,22 @@ enum DerivedChecks {
     /// `by_check` key set and rows are what they were before the derived checks existed (C1).
     OldPath,
     /// The derived path was tried: the rows of the derived checks that ran, the checks that ran,
-    /// and the checks that did not, each with its reason.
+    /// the checks that did not, each with its reason, and where scans 25-44 take their documents
+    /// from (the derived index when it was read, else the old catalog).
     Tried {
         rows: Vec<Violation>,
         ran: Vec<Check>,
         not_run: Vec<NotRun>,
+        docs: DocSource,
     },
 }
 
-/// Run doctor's derived checks (the key checks, `Check::is_derived_path_only`) before the catalog
-/// lock, and never refuse the report for them (E4d-R14): a repository that has not opted in is
+/// Run doctor's derived checks (the key checks, `Check::is_derived_path_only`) and read the
+/// documents scans 25-44 take from the derived index ([`DocSource`]), before the catalog lock,
+/// and never refuse the report for them (E4d-R14): a repository that has not opted in is
 /// [`DerivedChecks::OldPath`]; one whose opt-in git cannot read, or whose derived index will not
-/// open or read, gets a `not_run` entry per derived check while the catalog checks still run.
+/// open or read, gets a `not_run` entry per derived check while the catalog checks still run, and
+/// scans 25-44 read the old catalog.
 ///
 /// A refusal of [`derived_checkout`](super::derived_checkout) counts as a run that tried the derived
 /// path: whether the repository opted in is not known, and a quiet old-path answer would hide that
@@ -995,6 +1211,7 @@ async fn read_derived_checks(ctx: &ToolContext) -> DerivedChecks {
     let not_run = |e: &anyhow::Error, root: &Path| DerivedChecks::Tried {
         rows: Vec::new(),
         ran: Vec::new(),
+        docs: DocSource::Old,
         not_run: derived
             .iter()
             .map(|c| NotRun {
@@ -1007,10 +1224,11 @@ async fn read_derived_checks(ctx: &ToolContext) -> DerivedChecks {
     match super::derived_checkout(ctx) {
         Ok(None) => DerivedChecks::OldPath,
         Ok(Some(project)) => match read_key_violations(ctx, project).await {
-            Ok(rows) => DerivedChecks::Tried {
+            Ok((rows, docs)) => DerivedChecks::Tried {
                 rows,
                 ran: derived.clone(),
                 not_run: Vec::new(),
+                docs,
             },
             Err(e) => not_run(&e, &project.git_root),
         },
@@ -1182,7 +1400,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // The derived checks' rows, and which checks ran and which did not (E4d-R10, R14).
     let (derived_rows, derived_ran, not_run) = match derived_checks {
         DerivedChecks::OldPath => (Vec::new(), Vec::new(), None),
-        DerivedChecks::Tried { rows, ran, not_run } => (rows, ran, Some(not_run)),
+        DerivedChecks::Tried {
+            rows,
+            ran,
+            not_run,
+            docs,
+        } => {
+            // Scans 25-44 read the session's checkout from its derived index when it was read
+            // (E4d Task 3b), and the old catalog otherwise.
+            doctor_scope.serve(docs);
+            (rows, ran, Some(not_run))
+        }
     };
     all_violations.extend(derived_rows);
     // Roots that belong to a workspace this machine knows about but is not
@@ -5126,17 +5354,16 @@ fn scan_entry_defined_twice(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT a.id, a.abs_path FROM artifact a \
          WHERE a.missing_since IS NULL ORDER BY a.abs_path",
+        |_| true,
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path) in rows {
-        let Some(text) = scope.read_text(&abs_path) else {
+    for doc in rows {
+        let Some(text) = scope.read_text(&doc.abs_path) else {
             continue;
         };
         let prefixes = crate::util::librarian_guard::declared_entry_prefixes(&text);
@@ -5155,7 +5382,7 @@ fn scan_entry_defined_twice(
                     .map(|(t, l)| (t, l, " (as `| PREFIX-N |` index-table rows)")),
             );
         for (token, lines, surface) in found {
-            if !scope.admit("entry_defined_twice", &id, &abs_path) {
+            if !scope.admit_doc("entry_defined_twice", &doc) {
                 continue;
             }
             let lines_str = lines
@@ -5163,10 +5390,8 @@ fn scan_entry_defined_twice(
                 .map(|l| l.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_defined_twice",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "`{token}` is defined {} times{surface} in this ledger, at lines {lines_str}. \
                          Every citation of `{token}` binds the EARLIER of these definitions — \
@@ -5215,19 +5440,18 @@ fn scan_entry_prefix_declared_twice(
 ) -> Result<Vec<Violation>> {
     use crate::librarian::catalog::augmentation::{claimed_prefixes, SHARED_ENTRY_PREFIXES};
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT a.id, a.abs_path FROM artifact a \
          WHERE a.missing_since IS NULL ORDER BY a.abs_path",
+        |_| true,
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
 
-    // (repository root, prefix) -> every (id, abs_path) claiming it there.
-    let mut owners: std::collections::BTreeMap<(PathBuf, String), Vec<(String, String)>> =
+    // (repository root, prefix) -> every document claiming it there.
+    let mut owners: std::collections::BTreeMap<(PathBuf, String), Vec<ScanDoc>> =
         std::collections::BTreeMap::new();
-    for (id, abs_path) in rows {
-        let Some(text) = scope.read_text(&abs_path) else {
+    for doc in rows {
+        let Some(text) = scope.read_text(&doc.abs_path) else {
             continue;
         };
         let Ok((Some(fm), _)) = crate::librarian::frontmatter::parse(&text) else {
@@ -5240,13 +5464,13 @@ fn scan_entry_prefix_declared_twice(
         if claimed.is_empty() {
             continue;
         }
-        let dir = Path::new(&abs_path).parent().unwrap_or(Path::new("."));
+        let dir = Path::new(&doc.abs_path).parent().unwrap_or(Path::new("."));
         let root = crate::librarian::current_project::lookup_git_root(dir)
             .unwrap_or_else(|| dir.to_path_buf());
         for prefix in claimed {
             let list = owners.entry((root.clone(), prefix)).or_default();
-            if !list.iter().any(|(i, _)| i == &id) {
-                list.push((id.clone(), abs_path.clone()));
+            if !list.iter().any(|d| d.id == doc.id) {
+                list.push(doc.clone());
             }
         }
     }
@@ -5256,20 +5480,20 @@ fn scan_entry_prefix_declared_twice(
         if claimants.len() < 2 {
             continue;
         }
-        for (id, abs_path) in &claimants {
-            if !scope.admit("entry_prefix_declared_twice", id, abs_path) {
+        for doc in &claimants {
+            if !scope.admit_doc("entry_prefix_declared_twice", doc) {
                 continue;
             }
+            // Ruling P15: each rival as a detail names a document, by its `rel_path` on the
+            // derived path (G6) and by its absolute path on the old one, as it did.
             let rivals = claimants
                 .iter()
-                .filter(|(i, _)| i != id)
-                .map(|(_, p)| p.as_str())
+                .filter(|d| d.id != doc.id)
+                .map(ScanDoc::shown_path)
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_prefix_declared_twice",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "`{prefix}` is also claimed in this repository by {rivals}. A prefix has \
                      one owner per repository: a bare `{prefix}-N` citation binds whichever \
@@ -5333,10 +5557,11 @@ fn scan_conditional_past_due(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
     // `(file, entry id)` pairs already tallied as withheld. A file with a duplicated heading
@@ -5344,7 +5569,8 @@ fn scan_conditional_past_due(
     // rows are deliberately NOT deduplicated here (that is `scan_entry_defined_twice`'s
     // finding), but the withheld COUNT is of entries, so each is counted once.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population, mirroring what
         // `entry_indegree` already does on the citing side (Ruling 15/16) — otherwise
         // an archived definer is reported here carrying the exposure its active twin
@@ -5390,13 +5616,11 @@ fn scan_conditional_past_due(
             // Violation, so `summary.total` cannot count it — announced instead via
             // `catalog_health.entry_validity_scoped_by_project`, folded from
             // `scope.scoped_out()` at the call site.
-            if !scope.admit("entry_conditional_past_due", &aid, &path) {
+            if !scope.admit_doc("entry_conditional_past_due", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_conditional_past_due",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} (exposure {exposure}) is conditional on: {condition} — check \
                      whether that has happened; this is a worklist, not a verdict",
@@ -5494,10 +5718,11 @@ fn scan_dated_stale(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     // Named to satisfy `clippy::type_complexity` — the tuple itself is the point: a
     // TOTAL sort key so no two rows can ever compare equal.
@@ -5506,7 +5731,8 @@ fn scan_dated_stale(
     // Withheld entries already tallied, keyed `(file, entry id)` — see
     // `scan_conditional_past_due` for why the count is deduplicated and the rows are not.
     let mut withheld_seen = std::collections::HashSet::<(String, String)>::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_cited_but_undeclared`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5548,15 +5774,13 @@ fn scan_dated_stale(
             }
             // Exposure stays global; only the emitted worklist is scoped. See
             // `scan_conditional_past_due` for the full reasoning.
-            if !scope.admit("entry_dated_stale", &aid, &path) {
+            if !scope.admit_doc("entry_dated_stale", doc) {
                 continue;
             }
             scored.push((
                 (std::cmp::Reverse(exposure), path.clone(), s.id.clone()),
-                Violation::new(
+                doc.violation(
                     "entry_dated_stale",
-                    Some(aid.clone()),
-                    path.clone(),
                     format!(
                         "{} dated {iso} ({age}d old, exposure {exposure}) — re-run the \
                              measurement and record the new figure; this is a worklist, not \
@@ -5624,13 +5848,15 @@ fn scan_cited_but_undeclared(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (aid, path, status) = (doc.id.clone(), doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // `scan_conditional_past_due` and `scan_dated_stale`; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5680,13 +5906,11 @@ fn scan_cited_but_undeclared(
             }
             // Exposure stays global; only the emitted worklist is scoped. See
             // `scan_conditional_past_due` for the full reasoning.
-            if !scope.admit("entry_cited_from_outside_but_undeclared", &aid, &path) {
+            if !scope.admit_doc("entry_cited_from_outside_but_undeclared", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "entry_cited_from_outside_but_undeclared",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} is cited {exposure}× from other files and declares no \
                          **Valid:** class — add one of: {}; this is a worklist, not a verdict",
@@ -5745,13 +5969,15 @@ fn scan_validity_unparseable(
     // text is extracted once however many scans read it; anywhere else they are the plain calls.
     use crate::librarian::tools::link_scan::extract::entry_sections_memoized as entry_sections;
 
-    let mut stmt = conn.prepare("SELECT id, abs_path, status FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path, status FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (aid, path, status) in rows {
+    for doc in &rows {
+        let (path, status) = (doc.abs_path.clone(), doc.status.clone());
         // An archived row is excluded from the REPORTED population — same guard as
         // the other three validity checks; MF-2, 2026-08-20.
         if row_is_archived(&path, &status) {
@@ -5767,13 +5993,11 @@ fn scan_validity_unparseable(
             let Err(err) = parse_validity(&declared) else {
                 continue;
             };
-            if !scope.admit("validity_unparseable", &aid, &path) {
+            if !scope.admit_doc("validity_unparseable", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "validity_unparseable",
-                Some(aid.clone()),
-                path.clone(),
                 format!(
                     "{} declares a malformed **Valid:** line: {}.{} — this is a worklist, \
                          not a verdict",
@@ -6252,10 +6476,22 @@ fn scan_cited_prefix_with_no_definer(
     const DISPERSION_NUM: usize = 5;
     const DISPERSION_DEN: usize = 4;
 
-    let mut stmt = conn.prepare("SELECT abs_path FROM artifact ORDER BY abs_path")?;
-    let paths: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let corpus = scope.documents(
+        conn,
+        "SELECT abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
+    let paths: Vec<String> = corpus.iter().map(|d| d.abs_path.clone()).collect();
+    // How a detail names a corpus file, and the row a finding is about: `rel_path` on the
+    // derived path, the absolute path on the old one (`ScanDoc`).
+    let by_path: std::collections::HashMap<&str, &ScanDoc> =
+        corpus.iter().map(|d| (d.abs_path.as_str(), d)).collect();
+    let shown = |path: &str| {
+        by_path
+            .get(path)
+            .map_or(path, |d| d.shown_path())
+            .to_string()
+    };
 
     let mut known_prefixes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // prefix -> (citing path -> count in that file). Corpus-wide: this is the metric.
@@ -6338,7 +6574,7 @@ fn scan_cited_prefix_with_no_definer(
                             Path::new(declaring),
                             authority,
                         )
-                        .map(|why| format!("{declaring} → {why}"))
+                        .map(|why| format!("{} → {why}", shown(declaring)))
                     })
                     .collect();
                 if verdicts.iter().any(Option::is_none) {
@@ -6426,7 +6662,7 @@ fn scan_cited_prefix_with_no_definer(
 
         let citing = files
             .iter()
-            .map(|f| f.as_str())
+            .map(|f| shown(f))
             .collect::<Vec<_>>()
             .join(", ");
         let detail = match broken_declarations {
@@ -6457,12 +6693,9 @@ fn scan_cited_prefix_with_no_definer(
             ),
         };
 
-        out.push(Violation::new(
-            "cited_prefix_with_no_definer",
-            None,
-            files[0].clone(),
-            detail,
-        ));
+        out.push(
+            by_path[files[0].as_str()].violation_without_id("cited_prefix_with_no_definer", detail),
+        );
     }
     Ok(out)
 }
@@ -6527,10 +6760,12 @@ fn scan_premature_archive_citation(
     conn: &rusqlite::Connection,
     scope: &mut scope::DoctorScope,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT abs_path FROM artifact ORDER BY abs_path")?;
-    let paths: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let corpus = scope.documents(
+        conn,
+        "SELECT abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
+    let paths: Vec<String> = corpus.iter().map(|d| d.abs_path.clone()).collect();
 
     // Partition catalogued bug files by basename. Archive is tested FIRST because
     // `/docs/issues/archive/x.md` also contains `/docs/issues/`.
@@ -6549,7 +6784,8 @@ fn scan_premature_archive_citation(
     }
 
     let mut out = Vec::new();
-    for path in &paths {
+    for doc in &corpus {
+        let path = &doc.abs_path;
         if path.contains("/archive/") {
             continue;
         }
@@ -6580,13 +6816,11 @@ fn scan_premature_archive_citation(
             // check is deliberately NOT on `admits_relevance_exemption`'s allow-list (same
             // reasoning as `backslash_in_git_root`), so the relevance-exemption branch never
             // fires and the id is inert; only `scope.contains(abs_path)` gates this check.
-            if !scope.admit("premature_archive_citation", "", path) {
+            if !scope.admit_doc("premature_archive_citation", doc) {
                 continue;
             }
-            out.push(Violation::new(
+            out.push(doc.violation_without_id(
                 "premature_archive_citation",
-                None,
-                path.clone(),
                 format!(
                     "cites `docs/issues/archive/{name}`, which holds no artifact, while \
                          `docs/issues/{name}` does — the bug is still open and the citation names \
@@ -7063,6 +7297,23 @@ fn tracked_home(caveat: &str) -> Option<Option<&str>> {
     Some(id)
 }
 
+/// The word a `TRACKED` caveat names its home by, whatever its shape: `None` when the caveat is
+/// not a `TRACKED` one or names nothing. Trimmed as [`tracked_home`] trims it. On the derived path
+/// a word that is not a 16-hex id is tried as a key (ruling P14); the old path reads ids only.
+fn tracked_word(caveat: &str) -> Option<&str> {
+    let mut words = caveat.split_whitespace();
+    let first = words
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_alphabetic());
+    if first != "TRACKED" {
+        return None;
+    }
+    words
+        .next()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|w| !w.is_empty())
+}
+
 /// `terminal_status_with_caveat`: a bug file whose `status` is terminal *and* whose
 /// `unverified:` field is non-empty.
 ///
@@ -7105,23 +7356,17 @@ fn scan_terminal_status_with_caveat(
     // NOT catalog-indexed, so the file has to be parsed. Ordered by abs_path for the same
     // reason as every other scan here — a report nobody can diff against a prior run is
     // half a report.
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('fixed', 'mitigated', 'wontfix') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["fixed", "mitigated", "wontfix"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         // Best-effort per file: an unreadable or unparseable bug file is `missing_file`'s
         // finding or nobody's, never a silent caveat.
         // `content` is bound to a local first because `parse` borrows it — the same shape
@@ -7158,29 +7403,52 @@ fn scan_terminal_status_with_caveat(
         // A routed residual (`tracked_home`): silent while its home is open, reported with its
         // own message once the home is closed, gone, or unnamed. Resolved before `scope.admit`
         // for the same reason as a discharge — an open home silences in every scope.
+        //
+        // Terminal for a HOME: the bug vocabulary's three plus the lifecycle states a
+        // tracker or plan ends in. An archived home has stopped carrying the work.
+        const CLOSED: [&str; 6] = [
+            "fixed",
+            "mitigated",
+            "wontfix",
+            "archived",
+            "done",
+            "superseded",
+        ];
+        let derived = scope.doc_source();
         let lost_home = match tracked_home(&caveat) {
             None => None,
-            Some(None) => Some(
-                "its caveat opens with `TRACKED` but names no 16-hex artifact id, so the residual \
-                 it routes has no home"
-                    .to_string(),
-            ),
+            // Ruling P14, on the derived path: a home named by a word that is not a 16-hex id
+            // may be a key, resolved through the derived index (the one document holding it).
+            Some(None) => match tracked_word(&caveat).and_then(|key| {
+                derived
+                    .status_of_key(key)
+                    .map(|s| (key.to_string(), s.to_string()))
+            }) {
+                Some((key, s)) if CLOSED.contains(&s.as_str()) => Some(format!(
+                    "its residual is `TRACKED` to `{key}`, whose status is `{s}` — the \
+                     home closed, so the work lost it"
+                )),
+                Some(_) => continue,
+                None => Some(
+                    "its caveat opens with `TRACKED` but names no 16-hex artifact id, so the residual \
+                     it routes has no home"
+                        .to_string(),
+                ),
+            },
             Some(Some(home)) => {
-                // Terminal for a HOME: the bug vocabulary's three plus the lifecycle states a
-                // tracker or plan ends in. An archived home has stopped carrying the work.
-                const CLOSED: [&str; 6] = [
-                    "fixed",
-                    "mitigated",
-                    "wontfix",
-                    "archived",
-                    "done",
-                    "superseded",
-                ];
-                let home_status: Option<Option<String>> = conn
-                    .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
+                // Ruling P14: a 16-hex id is an old id by definition. On the derived path it
+                // resolves first to the document of this checkout whose old id it is
+                // (`OldIds`), and failing that through the old catalog by id, which is all the
+                // old path asks (a home in another checkout, or a row whose id is not its
+                // path's). Found by neither, the home is gone on both paths.
+                let home_status: Option<Option<String>> = match derived.status_of_old_id(home) {
+                    Some(s) => Some(Some(s.to_string())),
+                    None => conn
+                        .query_row("SELECT status FROM artifact WHERE id = ?1", [home], |r| {
+                            r.get(0)
+                        })
+                        .optional()?,
+                };
                 match home_status {
                     None => Some(format!(
                         "its residual is `TRACKED` to `{home}`, which resolves to no artifact — \
@@ -7195,7 +7463,7 @@ fn scan_terminal_status_with_caveat(
             }
         };
 
-        if !scope.admit("terminal_status_with_caveat", id, abs_path) {
+        if !scope.admit_doc("terminal_status_with_caveat", doc) {
             continue;
         }
 
@@ -7208,10 +7476,8 @@ fn scan_terminal_status_with_caveat(
             caveat
         };
 
-        out.push(Violation::new(
+        out.push(doc.violation(
             "terminal_status_with_caveat",
-            Some(id.clone()),
-            abs_path.clone(),
             match lost_home {
                 Some(problem) => format!(
                     "status is `{status}` (terminal) and {problem}. Re-home it — `TRACKED \
@@ -7995,16 +8261,16 @@ fn scan_archived_fix_sha_unresolvable(
         ));
     };
 
-    let mut stmt =
-        conn.prepare("SELECT id, abs_path FROM artifact WHERE kind = 'bug' ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path FROM artifact WHERE kind = 'bug' ORDER BY abs_path",
+        |d| d.kind == "bug",
+    )?;
 
     let (mut scanned, mut skipped, mut cross_repo, mut out) = (0usize, 0usize, 0usize, Vec::new());
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
-        if !scope.admit("archived_fix_sha_unresolvable", id, abs_path) {
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
+        if !scope.admit_doc("archived_fix_sha_unresolvable", doc) {
             continue;
         }
         let Some(content) = scope.read_text(path) else {
@@ -8049,10 +8315,8 @@ fn scan_archived_fix_sha_unresolvable(
                      ambiguous candidates when measured. Record the pair on future fixes."
                     .to_string(),
             };
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "archived_fix_sha_unresolvable",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "declared fix SHA `{sha}` no longer names an object in this repo. A SHA is \
                  positional and dies when `experiments` is rebased, which happens after every \
@@ -8173,23 +8437,17 @@ fn scan_terminal_status_without_fix_anchor(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('fixed', 'mitigated') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["fixed", "mitigated"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         let path = Path::new(abs_path);
         // Archived records are out of scope. Match a path COMPONENT rather than a substring,
         // so a repo that happens to live under a directory named `archive` does not silence
@@ -8207,17 +8465,15 @@ fn scan_terminal_status_without_fix_anchor(
         // absent-anchor population above does not move and the state is queryable by name.
         // docs/issues/archive/2026-09-20-the-fix-anchor-check-accepts-a-sha-with-no-patch-id.md
         if declares_fix_anchor(&content) {
-            if !scope.admit("fix_anchor_missing_patch_id", id, abs_path) {
+            if !scope.admit_doc("fix_anchor_missing_patch_id", doc) {
                 continue;
             }
             let shas: Vec<String> = structured_fix_pointers(&content)
                 .into_iter()
                 .map(|(sha, _)| format!("`{sha}`"))
                 .collect();
-            out.push(Violation::new(
+            out.push(doc.violation(
                 "fix_anchor_missing_patch_id",
-                Some(id.clone()),
-                abs_path.clone(),
                 format!(
                     "status is `{status}` and a fix SHA is declared ({}) but no patch-id parses \
                      next to it. The SHA is positional and orphans when `experiments` is rebased, \
@@ -8234,7 +8490,7 @@ fn scan_terminal_status_without_fix_anchor(
             continue;
         }
 
-        if !scope.admit("terminal_status_without_fix_anchor", id, abs_path) {
+        if !scope.admit_doc("terminal_status_without_fix_anchor", doc) {
             continue;
         }
         // Two branches, because two different states reached this line. The decoy sentence
@@ -8291,12 +8547,7 @@ fn scan_terminal_status_without_fix_anchor(
                      commit, say that in `no_fix_commit:` rather than leaving it ambiguous."
             )
         };
-        out.push(Violation::new(
-            "terminal_status_without_fix_anchor",
-            Some(id.clone()),
-            abs_path.clone(),
-            detail,
-        ));
+        out.push(doc.violation("terminal_status_without_fix_anchor", detail));
     }
     Ok(out)
 }
@@ -8377,23 +8628,17 @@ fn scan_non_terminal_status_with_fix_anchor(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('open', 'taken', 'investigating') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["open", "taken", "investigating"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     let mut out = Vec::new();
-    for (id, abs_path, status) in &rows {
+    for doc in &rows {
+        let (abs_path, status) = (&doc.abs_path, &doc.status);
         let path = Path::new(abs_path);
         // Same path-COMPONENT test as the sibling: a repo living under a directory named
         // `archive` must not silence its whole issue tree.
@@ -8432,13 +8677,11 @@ fn scan_non_terminal_status_with_fix_anchor(
                 None => format!("`{sha}`"),
             })
             .collect();
-        if !scope.admit("non_terminal_status_with_fix_anchor", id, abs_path) {
+        if !scope.admit_doc("non_terminal_status_with_fix_anchor", doc) {
             continue;
         }
-        out.push(Violation::new(
+        out.push(doc.violation(
             "non_terminal_status_with_fix_anchor",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "status is `{status}` but the body DECLARES {} structured fix pointer(s) — {} \
                  — in the `- **SHA:**` / `- **patch-id:**` shape that \
@@ -8698,33 +8941,25 @@ fn scan_open_bug_cited_from_source_walking(
         ));
     };
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path, status FROM artifact \
          WHERE kind = 'bug' AND status IN ('open', 'taken', 'investigating') \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && ["open", "taken", "investigating"].contains(&d.status.as_str()),
     )?;
-    let rows: Vec<(String, String, String)> = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
 
     // Repo-relative path -> the live bug at it. Keyed this way because that is the form a
     // source comment writes, and the form the walk will hand back.
-    let mut live_by_rel: std::collections::HashMap<String, (String, String, String)> =
-        Default::default();
-    for (id, abs_path, status) in rows {
-        let path = Path::new(&abs_path);
+    let mut live_by_rel: std::collections::HashMap<String, ScanDoc> = Default::default();
+    for doc in rows {
+        let path = Path::new(&doc.abs_path);
         // BOTH checks this scan emits must record the refusal. They share one population, so
         // a row scoped out is scoped out of both; admitting under only the older name would
         // leave `open_bug_under_live_edit` reporting a zero that means "nothing was looked
         // at" in exactly the same bytes as "nothing was found".
-        let admit_cited = scope.admit("open_bug_cited_from_source", &id, &abs_path);
-        let admit_live_edit = scope.admit("open_bug_under_live_edit", &id, &abs_path);
+        let admit_cited = scope.admit_doc("open_bug_cited_from_source", &doc);
+        let admit_live_edit = scope.admit_doc("open_bug_under_live_edit", &doc);
         if !admit_cited || !admit_live_edit {
             continue;
         }
@@ -8737,7 +8972,7 @@ fn scan_open_bug_cited_from_source_walking(
             continue;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        live_by_rel.insert(rel, (id, abs_path, status));
+        live_by_rel.insert(rel, doc);
     }
     let live_bug_count = live_by_rel.len();
 
@@ -8848,9 +9083,10 @@ fn scan_open_bug_cited_from_source_walking(
             unsettled += 1;
             continue;
         }
-        let Some((id, abs_path, status)) = live_by_rel.get(bug_rel) else {
+        let Some(doc) = live_by_rel.get(bug_rel) else {
             continue;
         };
+        let status = &doc.status;
         let shown: Vec<String> = settled.iter().take(2).map(|f| format!("`{f}`")).collect();
         let more = settled.len().saturating_sub(shown.len());
         let tail = if more > 0 {
@@ -8858,10 +9094,8 @@ fn scan_open_bug_cited_from_source_walking(
         } else {
             String::new()
         };
-        out.push(Violation::new(
+        out.push(doc.violation(
             "open_bug_cited_from_source",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "status is `{status}` but {} source file(s) cite this bug by path — {}{} — and \
                  none has been edited or committed against for {SETTLE_DAYS} days. Code that \
@@ -8893,9 +9127,10 @@ fn scan_open_bug_cited_from_source_walking(
     // a working tree, which no `doc(action="find")` can see.
     let mut under_live_edit = 0usize;
     for (bug_rel, citing) in &slug_citations {
-        let Some((id, abs_path, status)) = live_by_rel.get(bug_rel) else {
+        let Some(doc) = live_by_rel.get(bug_rel) else {
             continue;
         };
+        let status = &doc.status;
         if status == "taken" {
             continue;
         }
@@ -8916,10 +9151,8 @@ fn scan_open_bug_cited_from_source_walking(
         } else {
             String::new()
         };
-        out.push(Violation::new(
+        out.push(doc.violation(
             "open_bug_under_live_edit",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "informational: status is `{status}` and no claimant is recorded, but {} \
                  source file(s) citing this bug have UNCOMMITTED changes — {}{}. A session is \
@@ -9016,14 +9249,15 @@ fn scan_unterminated_fence(
     scope: &mut scope::DoctorScope,
     conn: &rusqlite::Connection,
 ) -> Result<Vec<Violation>> {
-    let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact ORDER BY abs_path")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows = scope.documents(
+        conn,
+        "SELECT id, abs_path FROM artifact ORDER BY abs_path",
+        |_| true,
+    )?;
 
     let mut out = Vec::new();
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
             continue;
         }
@@ -9055,13 +9289,11 @@ fn scan_unterminated_fence(
             None => "an unlocatable line".to_string(),
         };
 
-        if !scope.admit("unterminated_fence", id, abs_path) {
+        if !scope.admit_doc("unterminated_fence", doc) {
             continue;
         }
-        out.push(Violation::new(
+        out.push(doc.violation(
             "unterminated_fence",
-            Some(id.clone()),
-            abs_path.clone(),
             format!(
                 "a fence opened at {line_note} is never closed, so every line below it is \
                  read as code by line-anchored scans — `- **SHA:**`, `**Valid:**`, \
@@ -9122,14 +9354,13 @@ fn scan_claim_liveness(
 ) -> Result<Vec<Violation>> {
     use crate::librarian::session_registry::{ClaimLiveness, DeadReason, SessionRegistry};
 
-    let mut stmt = conn.prepare(
+    let rows = scope.documents(
+        conn,
         "SELECT id, abs_path FROM artifact \
          WHERE kind = 'bug' AND status = 'taken' \
          ORDER BY abs_path",
+        |d| d.kind == "bug" && d.status == "taken",
     )?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -9137,8 +9368,8 @@ fn scan_claim_liveness(
     let registry = SessionRegistry::load(profile_dirs);
 
     let mut out = Vec::new();
-    for (id, abs_path) in &rows {
-        let path = Path::new(abs_path);
+    for doc in &rows {
+        let path = Path::new(&doc.abs_path);
         let Some(content) = scope.read_text(path) else {
             continue;
         };
@@ -9163,19 +9394,19 @@ fn scan_claim_liveness(
             // row, decides which check name applies — a live session, a dead one, an
             // unresolvable-here host, and a claim naming nobody are four different findings
             // about the same row, not one finding reported four ways.
-            if !scope.admit("claim_without_claimant", id, abs_path) {
+            if !scope.admit_doc("claim_without_claimant", doc) {
                 continue;
             }
-            out.push(Violation::new(
-                "claim_without_claimant",
-                Some(id.clone()),
-                abs_path.clone(),
-                "status is `taken` but no readable `claimed_by:` is set, so the claim names \
+            out.push(
+                doc.violation(
+                    "claim_without_claimant",
+                    "status is `taken` but no readable `claimed_by:` is set, so the claim names \
                  nobody and nothing can check it. Either add the claiming session's id, or \
                  demote to `investigating`. See the repo's bug template (codescout: \
                  docs/issues/_TEMPLATE.md)."
-                    .to_string(),
-            ));
+                        .to_string(),
+                ),
+            );
             continue;
         };
 
@@ -9189,13 +9420,11 @@ fn scan_claim_liveness(
             } => {
                 let who = name.unwrap_or_else(|| "unnamed".to_string());
                 let where_ = cwd.unwrap_or_else(|| "unknown cwd".to_string());
-                if !scope.admit("claim_held_by_live_session", id, abs_path) {
+                if !scope.admit_doc("claim_held_by_live_session", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_held_by_live_session",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "informational, not a defect: session `{sid}` (pid {pid}, currently \
                          named `{who}`, working in {where_}) holds this bug and is running. \
@@ -9222,13 +9451,11 @@ fn scan_claim_liveness(
                     }
                 };
                 let who = name.unwrap_or_else(|| "unnamed".to_string());
-                if !scope.admit("claim_held_by_dead_session", id, abs_path) {
+                if !scope.admit_doc("claim_held_by_dead_session", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_held_by_dead_session",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "status is `taken`, claimed by session `{sid}` (pid {pid}, last known as \
                          `{who}`), but {why} — so the claim is unbacked and every triage query \
@@ -9261,13 +9488,11 @@ fn scan_claim_liveness(
                         profiles_searched.join(", ")
                     )
                 };
-                if !scope.admit("claim_unresolvable_here", id, abs_path) {
+                if !scope.admit_doc("claim_unresolvable_here", doc) {
                     continue;
                 }
-                out.push(Violation::new(
+                out.push(doc.violation(
                     "claim_unresolvable_here",
-                    Some(id.clone()),
-                    abs_path.clone(),
                     format!(
                         "status is `taken`, claimed by session `{sid}`: {scope_desc}. This is NOT \
                          evidence the claim is dead — a claim made on another host is \
@@ -15866,23 +16091,11 @@ mod tests {
         )
     }
 
-    /// The file-grain fixture (E4d Task 3): one committed checkout whose files make the
-    /// file-grain checks fire, and the old catalog's rows for its documents. `opt_in` commits
-    /// the catalog's ignore line, so the repository reads its derived index; without it the
-    /// repository has not opted in and doctor takes the old path. The root is
-    /// `<canonical temp dir>/checkout`.
-    fn file_grain_fixture(
-        opt_in: bool,
-    ) -> (
-        tempfile::TempDir,
-        PathBuf,
-        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
-    ) {
+    /// The files of the file-grain fixture (E4d Task 3), whose contents make the file-grain checks
+    /// fire; `opt_in` adds the committed ignore line of the derived catalog.
+    fn fg_files(opt_in: bool) -> Vec<(String, String)> {
         use crate::librarian::derived::guard::IGNORE_LINE;
-        use crate::librarian::derived::testkit::committed_checkout;
 
-        let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
         let ledger = fg_doc(
             "tracker",
             "active",
@@ -16001,13 +16214,15 @@ mod tests {
         if opt_in {
             files.push((".gitignore".into(), format!("{IGNORE_LINE}\n")));
         }
-        let refs: Vec<(&str, &str)> = files
-            .iter()
-            .map(|(rel, text)| (rel.as_str(), text.as_str()))
-            .collect();
-        committed_checkout(&root, &refs);
-        let rows = FG_ROWS
-            .iter()
+        files
+    }
+
+    /// The old catalog's rows of `spec` (id, rel_path, kind, status) under `root`.
+    fn fg_rows(
+        root: &std::path::Path,
+        spec: &[(&str, &str, &str, &str)],
+    ) -> Vec<crate::librarian::catalog::artifact::ArtifactRow> {
+        spec.iter()
             .map(|(id, rel, kind, status)| {
                 TestArtifactRowBuilder::new(id)
                     .with_abs_path(root.join(rel))
@@ -16015,7 +16230,67 @@ mod tests {
                     .with_status(status)
                     .build()
             })
+            .collect()
+    }
+
+    /// The file-grain fixture (E4d Task 3): one committed checkout whose files make the
+    /// file-grain checks fire, and the old catalog's rows for its documents. `opt_in` commits
+    /// the catalog's ignore line, so the repository reads its derived index; without it the
+    /// repository has not opted in and doctor takes the old path. The root is
+    /// `<canonical temp dir>/fg-repo`.
+    fn file_grain_fixture(
+        opt_in: bool,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        file_grain_fixture_with(opt_in, &[], &[])
+    }
+
+    /// [`file_grain_fixture`] with `extra_files` committed beside its files and `extra_rows` (id,
+    /// rel_path, kind, status) added to its old catalog. A file with no row is a document the old
+    /// catalog does not hold; a row with no file is one whose file is missing.
+    fn file_grain_fixture_with(
+        opt_in: bool,
+        extra_files: &[(&str, &str)],
+        extra_rows: &[(&str, &str, &str, &str)],
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        let extra: Vec<(String, String)> = extra_files
+            .iter()
+            .map(|(rel, text)| (rel.to_string(), text.to_string()))
             .collect();
+        file_grain_fixture_at(opt_in, |_| extra, extra_rows)
+    }
+
+    /// [`file_grain_fixture_with`] whose extra files are written knowing the root (a file that
+    /// names another document by its old id, which the root decides).
+    fn file_grain_fixture_at(
+        opt_in: bool,
+        extra_files: impl FnOnce(&std::path::Path) -> Vec<(String, String)>,
+        extra_rows: &[(&str, &str, &str, &str)],
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("fg-repo");
+        let mut files = fg_files(opt_in);
+        files.extend(extra_files(&root));
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(rel, text)| (rel.as_str(), text.as_str()))
+            .collect();
+        committed_checkout(&root, &refs);
+        let mut rows = fg_rows(&root, FG_ROWS);
+        rows.extend(fg_rows(&root, extra_rows));
         (tmp, root, rows)
     }
 
@@ -16252,9 +16527,10 @@ mod tests {
         "retired_vector_collection_present",
     ];
 
-    /// A report that refused nothing: checks 1-24 and 45-47 are each a key of `by_check` (they
-    /// ran), and the fixture's unterminated fence, a file-grain row of the old catalog, is
-    /// reported.
+    /// A report that refused nothing: checks 1-24 and 45-47 are each a key of `by_check`, the
+    /// failure fixture's row whose file is gone is reported (`missing_file`, a row check of the
+    /// old catalog: direct evidence that checks 1-24 ran, not only that their keys were seeded),
+    /// and the fixture's unterminated fence, a file-grain row of the old catalog, is reported.
     fn assert_the_catalog_checks_ran(report: &Value) {
         let by_check = report["summary"]["by_check"].as_object().unwrap();
         for check in CATALOG_AND_NO_CATALOG_CHECKS {
@@ -16263,7 +16539,45 @@ mod tests {
                 "{check} must have run: {by_check:?}"
             );
         }
+        assert_eq!(by_check["missing_file"], 1, "{by_check:?}");
+        let gone: Vec<&Value> = report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["check"] == "missing_file")
+            .collect();
+        assert_eq!(gone.len(), 1, "{gone:?}");
+        assert_eq!(gone[0]["artifact_id"], FAILURE_GONE_ROW.0, "{gone:?}");
         assert_eq!(by_check["unterminated_fence"], 1, "{by_check:?}");
+    }
+
+    /// The old catalog's row of the failure fixtures whose file does not exist (Task 3a review
+    /// m3), so `missing_file` fires once.
+    const FAILURE_GONE_ROW: (&str, &str, &str, &str) =
+        ("f0000000000000ff", "docs/notes/gone.md", "spec", "active");
+
+    /// The committed name of the failure fixtures that git can still open (Task 3a review m2):
+    /// `not_run`'s `scope` must be read from the commit, not written as a literal.
+    const FAILURE_REPO_NAME: &str = "fg-named";
+
+    /// The file-grain fixture for the derived-read failure tests: a row whose file is gone
+    /// ([`FAILURE_GONE_ROW`]) and, with `named`, a committed `.codescout/repo.toml` naming the
+    /// checkout [`FAILURE_REPO_NAME`].
+    fn failure_fixture(
+        opt_in: bool,
+        named: bool,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        let repo_toml = format!("name = \"{FAILURE_REPO_NAME}\"\n");
+        let files: Vec<(&str, &str)> = if named {
+            vec![(".codescout/repo.toml", repo_toml.as_str())]
+        } else {
+            Vec::new()
+        };
+        file_grain_fixture_with(opt_in, &files, &[FAILURE_GONE_ROW])
     }
 
     /// `summary.not_run` as (check, scope, reason) triples, in order.
@@ -16282,19 +16596,20 @@ mod tests {
             .collect()
     }
 
-    /// The two key checks did not run on the checkout `checkout`, each for a reason that holds
+    /// The two key checks did not run on the checkout named `scope`, each for a reason that holds
     /// `reason_part` and names no absolute path; neither is then a key of `by_check`, whose
     /// zero means "ran and found nothing" (E4d-R10, R14).
     fn assert_the_key_checks_did_not_run(
         report: &Value,
         root: &std::path::Path,
+        scope: &str,
         reason_part: &str,
     ) {
         let not_run = not_run_of(report);
         let checks: Vec<&str> = not_run.iter().map(|(c, _, _)| c.as_str()).collect();
         assert_eq!(checks, ["duplicate_key", "invalid_key"], "{not_run:?}");
-        for (_, scope, reason) in &not_run {
-            assert_eq!(scope, "checkout", "the checkout, by its name: {not_run:?}");
+        for (_, named, reason) in &not_run {
+            assert_eq!(named, scope, "the checkout, by its name: {not_run:?}");
             assert!(reason.contains(reason_part), "{reason}");
             assert!(
                 !reason.contains(&*root.to_string_lossy()),
@@ -16315,7 +16630,7 @@ mod tests {
     async fn doctor_runs_catalog_checks_and_reports_not_run_when_the_index_will_not_open() {
         use crate::librarian::tools::testfixture::{break_derived_index, BROKEN_INDEX_REFUSAL};
 
-        let (_tmp, root, rows) = file_grain_fixture(true);
+        let (_tmp, root, rows) = failure_fixture(true, true);
         break_derived_index(&root);
         let ctx = file_grain_ctx(&root, &rows);
 
@@ -16324,7 +16639,7 @@ mod tests {
             .expect("a broken index must not refuse the report");
 
         assert_the_catalog_checks_ran(&report);
-        assert_the_key_checks_did_not_run(&report, &root, BROKEN_INDEX_REFUSAL);
+        assert_the_key_checks_did_not_run(&report, &root, FAILURE_REPO_NAME, BROKEN_INDEX_REFUSAL);
     }
 
     /// R14 with an index a newer build wrote (`user_version` above this build's schema): the
@@ -16334,7 +16649,7 @@ mod tests {
         use crate::librarian::derived::guard::CATALOG_NAMES;
         use crate::librarian::derived::schema::{derived_catalog_in, SCHEMA_VERSION};
 
-        let (_tmp, root, rows) = file_grain_fixture(true);
+        let (_tmp, root, rows) = failure_fixture(true, true);
         for name in CATALOG_NAMES {
             let _ = std::fs::remove_file(root.join(name));
         }
@@ -16351,7 +16666,12 @@ mod tests {
             .expect("an index of a newer schema must not refuse the report");
 
         assert_the_catalog_checks_ran(&report);
-        assert_the_key_checks_did_not_run(&report, &root, "made by a newer codescout");
+        assert_the_key_checks_did_not_run(
+            &report,
+            &root,
+            FAILURE_REPO_NAME,
+            "made by a newer codescout",
+        );
     }
 
     /// R14 with a repository git cannot open (its config does not parse), opted in at the commit:
@@ -16359,7 +16679,7 @@ mod tests {
     /// report says so beside the catalog checks.
     #[tokio::test]
     async fn doctor_reports_not_run_when_git_cannot_open_an_opted_in_repository() {
-        let (_tmp, root, rows) = file_grain_fixture(true);
+        let (_tmp, root, rows) = failure_fixture(true, false);
         std::fs::write(
             root.join(".git/config"),
             "[core\n\trepositoryformatversion = x\n",
@@ -16372,7 +16692,13 @@ mod tests {
             .expect("a repository git cannot open must not refuse the report");
 
         assert_the_catalog_checks_ran(&report);
-        assert_the_key_checks_did_not_run(&report, &root, "git cannot open the repository");
+        // Git cannot open it, so its name is its directory's.
+        assert_the_key_checks_did_not_run(
+            &report,
+            &root,
+            "fg-repo",
+            "git cannot open the repository",
+        );
     }
 
     /// The same broken repository, NOT opted in at its commit (Task 2 review I1): doctor gave a
@@ -16381,7 +16707,7 @@ mod tests {
     /// because whether the repository opted in could not be read.
     #[tokio::test]
     async fn doctor_gives_a_report_when_git_cannot_open_a_repository_that_has_not_opted_in() {
-        let (_tmp, root, rows) = file_grain_fixture(false);
+        let (_tmp, root, rows) = failure_fixture(false, false);
         std::fs::write(
             root.join(".git/config"),
             "[core\n\trepositoryformatversion = x\n",
@@ -16399,7 +16725,12 @@ mod tests {
             Check::ALL.len() - 2,
             "the old path's key set"
         );
-        assert_the_key_checks_did_not_run(&report, &root, "git cannot open the repository");
+        assert_the_key_checks_did_not_run(
+            &report,
+            &root,
+            "fg-repo",
+            "git cannot open the repository",
+        );
     }
 
     /// `summary.not_run` is present exactly on a run that tried the derived path (R14): an empty
@@ -16497,6 +16828,664 @@ mod tests {
                 row.detail
             );
         }
+    }
+
+    // ---- E4d Task 3b: scans 25-44 read the derived documents of the session's checkout -------
+
+    /// The file-grain checks, 25-44 of the E4d scout's table: the checks whose documents come
+    /// from the derived index on an opted-in run (E4d Task 3b).
+    const FILE_GRAIN_CHECKS: [&str; 20] = [
+        "entry_defined_twice",
+        "entry_prefix_declared_twice",
+        "cited_prefix_with_no_definer",
+        "premature_archive_citation",
+        "entry_conditional_past_due",
+        "entry_dated_stale",
+        "entry_cited_from_outside_but_undeclared",
+        "validity_unparseable",
+        "terminal_status_with_caveat",
+        "terminal_status_without_fix_anchor",
+        "fix_anchor_missing_patch_id",
+        "non_terminal_status_with_fix_anchor",
+        "archived_fix_sha_unresolvable",
+        "open_bug_cited_from_source",
+        "open_bug_under_live_edit",
+        "unterminated_fence",
+        "claim_without_claimant",
+        "claim_held_by_live_session",
+        "claim_held_by_dead_session",
+        "claim_unresolvable_here",
+    ];
+
+    /// The parity fixture's rows beyond [`FG_ROWS`], one per file it adds.
+    const PARITY_ROWS: &[(&str, &str, &str, &str)] = &[
+        ("f000000000000011", "docs/notes/zz2.md", "spec", "active"),
+        (
+            "f000000000000012",
+            "docs/issues/2026-01-06-live-edit.md",
+            "bug",
+            "open",
+        ),
+        (
+            "f000000000000013",
+            "docs/issues/2026-01-08-live-claim.md",
+            "bug",
+            "taken",
+        ),
+        (
+            "f000000000000014",
+            "docs/issues/2026-01-09-dead-claim.md",
+            "bug",
+            "taken",
+        ),
+        (
+            "f000000000000015",
+            "docs/issues/2026-01-10-unknown-claim.md",
+            "bug",
+            "taken",
+        ),
+    ];
+
+    /// A repository at `root` (created) whose one commit, `days_ago` days old, holds `files`;
+    /// config pinned as `committed_checkout` pins it. Backdated, so a source file it commits has
+    /// settled (`open_bug_cited_from_source` needs a citation older than its settling window).
+    fn backdated_checkout(root: &std::path::Path, files: &[(String, String)], days_ago: i64) {
+        std::fs::create_dir_all(root).unwrap();
+        let repo = git2::Repository::init(root).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("core.autocrlf", "false").unwrap();
+        config.set_str("core.excludesFile", "/dev/null").unwrap();
+        for (rel, text) in files {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let when = git2::Time::new(chrono::Utc::now().timestamp() - days_ago * 86_400, 0);
+        let sig = git2::Signature::new("T", "t@example.invalid", &when).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "seed", &tree, &[])
+            .unwrap();
+    }
+
+    /// The parity fixture: the file-grain fixture's files, opted in, plus what makes the six
+    /// checks it does not fire fire too: a second citer of `ZZ-N` (27), a commit 30 days old so
+    /// `src/lib.rs`'s citation of an open bug has settled (38), an uncommitted source file citing
+    /// another open bug (39), and three claimed `taken` bugs, one per liveness outcome (42-44).
+    /// The old catalog holds a row for every document.
+    fn parity_fixture() -> (
+        tempfile::TempDir,
+        PathBuf,
+        Vec<crate::librarian::catalog::artifact::ArtifactRow>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("parity");
+        let claim = |title: &str, sid: &str| {
+            fg_doc(
+                "bug",
+                "taken",
+                title,
+                &format!("claimed_by: {sid}\n"),
+                "Body.\n",
+            )
+        };
+        let mut files = fg_files(true);
+        files.extend([
+            (
+                "docs/notes/zz2.md".to_string(),
+                fg_doc("spec", "active", "ZZ two", "", "See ZZ-1 and ZZ-2.\n"),
+            ),
+            (
+                "docs/issues/2026-01-06-live-edit.md".to_string(),
+                fg_doc("bug", "open", "Live edit", "", "Body.\n"),
+            ),
+            (
+                "docs/issues/2026-01-08-live-claim.md".to_string(),
+                claim("Live claim", "sid-live"),
+            ),
+            (
+                "docs/issues/2026-01-09-dead-claim.md".to_string(),
+                claim("Dead claim", "sid-dead"),
+            ),
+            (
+                "docs/issues/2026-01-10-unknown-claim.md".to_string(),
+                claim("Unknown claim", "sid-unknown"),
+            ),
+        ]);
+        backdated_checkout(&root, &files, 30);
+        std::fs::write(
+            root.join("src/wip.rs"),
+            "// docs/issues/2026-01-06-live-edit.md\npub fn g() {}\n",
+        )
+        .unwrap();
+        let mut rows = fg_rows(&root, FG_ROWS);
+        rows.extend(fg_rows(&root, PARITY_ROWS));
+        (tmp, root, rows)
+    }
+
+    /// The documents doctor reads for the session's checkout of `ctx`, as `call` gets them: the
+    /// derived index's, from [`read_derived_checks`].
+    async fn derived_docs_of(ctx: &ToolContext) -> DocSource {
+        match read_derived_checks(ctx).await {
+            DerivedChecks::Tried { docs, not_run, .. } => {
+                assert!(
+                    not_run.is_empty(),
+                    "the derived index must read: {not_run:?}"
+                );
+                assert!(
+                    matches!(docs, DocSource::Derived { .. }),
+                    "an opted-in checkout is served from its index"
+                );
+                docs
+            }
+            DerivedChecks::OldPath => panic!("precondition: the repository has opted in"),
+        }
+    }
+
+    /// Scans 25-44, run as `call` runs them, over the documents `docs` serves, at `scope=project`;
+    /// the claim scan with the registries `sessions` and `probe` (no machine-dependent registry).
+    fn run_file_grain_scans(
+        ctx: &ToolContext,
+        docs: DocSource,
+        sessions: &[PathBuf],
+        probe: &dyn crate::librarian::session_registry::ProcProbe,
+    ) -> Vec<Violation> {
+        let cat = ctx.catalog.lock();
+        let conn = &cat.conn;
+        let mut s =
+            scope::DoctorScope::new(super::super::scope::Scope::Project, ctx, conn).unwrap();
+        s.serve(docs);
+        let today = (chrono::Utc::now().date_naive()
+            - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
+        .num_days();
+        let mut v = Vec::new();
+        v.extend(scan_entry_defined_twice(&mut s, conn).unwrap());
+        v.extend(scan_entry_prefix_declared_twice(&mut s, conn).unwrap());
+        v.extend(scan_cited_prefix_with_no_definer(&mut s, conn).unwrap());
+        v.extend(scan_premature_archive_citation(conn, &mut s).unwrap());
+        v.extend(scan_terminal_status_with_caveat(&mut s, conn).unwrap());
+        let indegree = entry_indegree(s.door(), conn).unwrap();
+        v.extend(scan_conditional_past_due(&mut s, conn, &indegree).unwrap());
+        v.extend(scan_dated_stale(&mut s, conn, &indegree, today).unwrap());
+        v.extend(scan_cited_but_undeclared(&mut s, conn, &indegree).unwrap());
+        v.extend(scan_validity_unparseable(&mut s, conn).unwrap());
+        v.extend(
+            scan_archived_fix_sha_unresolvable(ctx, &mut s, conn)
+                .unwrap()
+                .0,
+        );
+        v.extend(scan_terminal_status_without_fix_anchor(&mut s, conn).unwrap());
+        v.extend(scan_non_terminal_status_with_fix_anchor(&mut s, conn).unwrap());
+        v.extend(
+            scan_open_bug_cited_from_source(ctx, &mut s, conn)
+                .unwrap()
+                .0,
+        );
+        v.extend(scan_unterminated_fence(&mut s, conn).unwrap());
+        v.extend(scan_claim_liveness(&mut s, conn, sessions, probe).unwrap());
+        v
+    }
+
+    /// `rows` by check: each row's repo-relative path and its detail, with `<root>/` written
+    /// away in both (an old row names its file by absolute path, a derived row by `rel_path`).
+    fn rows_by_check(
+        rows: &[Violation],
+        root: &std::path::Path,
+    ) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+        let prefix = format!("{}/", root.display());
+        let mut out: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
+        for v in rows {
+            out.entry(v.check.clone()).or_default().push((
+                v.path.strip_prefix(&prefix).unwrap_or(&v.path).to_string(),
+                v.detail.replace(&prefix, ""),
+            ));
+        }
+        out
+    }
+
+    /// E4d Task 3b, the parity test: over one checkout whose files make EACH of checks 25-44 fire,
+    /// the old catalog's rows and the derived index's documents give the same rows, check by
+    /// check: the same files, in the same order, with the same details once the root is written
+    /// away. Each check is asserted to fire on the old catalog first, so the comparison is never
+    /// one of two empty lists.
+    // mutation: the derived population drops one document (`DocSource::derived`, `docs.pop()`);
+    // name the derived rows with `abs_path` and the old id unconditionally.
+    #[tokio::test]
+    async fn file_grain_checks_find_the_same_rows_from_either_population() {
+        let (_tmp, root, rows) = parity_fixture();
+        let ctx = file_grain_ctx(&root, &rows);
+        let registry = tempfile::tempdir().unwrap();
+        let sessions = seed_session(registry.path(), "sid-live", 4242, "555");
+        assert_eq!(
+            seed_session(registry.path(), "sid-dead", 4343, "777"),
+            sessions,
+            "one registry holds both sessions"
+        );
+        let probe = TestProbe {
+            live_pid: Some(4242),
+            starttime: "555".into(),
+        };
+        let docs = derived_docs_of(&ctx).await;
+        let sessions = [sessions];
+
+        let old = rows_by_check(
+            &run_file_grain_scans(&ctx, DocSource::Old, &sessions, &probe),
+            &root,
+        );
+        let derived_rows = run_file_grain_scans(&ctx, docs, &sessions, &probe);
+        // The control that the comparison below is between two populations: every derived row
+        // names a document of the index by its rel_path, so none came from the old catalog.
+        assert!(
+            derived_rows.iter().all(|v| !v.path.starts_with('/')),
+            "the derived run reads the derived documents: {derived_rows:#?}"
+        );
+        let derived = rows_by_check(&derived_rows, &root);
+
+        for check in FILE_GRAIN_CHECKS {
+            let from_old = old.get(check).cloned().unwrap_or_default();
+            assert!(
+                !from_old.is_empty(),
+                "the fixture must make {check} fire on the old catalog: {old:#?}"
+            );
+            assert_eq!(
+                derived.get(check).cloned().unwrap_or_default(),
+                from_old,
+                "{check}: the derived documents must give the old catalog's rows"
+            );
+        }
+        let checks: Vec<&String> = derived.keys().chain(old.keys()).collect();
+        assert!(
+            checks
+                .iter()
+                .all(|c| FILE_GRAIN_CHECKS.contains(&c.as_str())),
+            "only scans 25-44 ran: {checks:?}"
+        );
+    }
+
+    /// The rows of `report` whose check is `check`.
+    fn report_rows<'a>(report: &'a Value, check: &str) -> Vec<&'a Value> {
+        report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["check"] == check)
+            .collect()
+    }
+
+    /// E4d-R3 on an opted-in report: every row of checks 25-44 names its document by `path` =
+    /// the repo-relative `rel_path` and by its `key`, and carries no `artifact_id` where the key
+    /// addresses the document (every key of this fixture is held once); no detail names the
+    /// root. The fence row is spelled out.
+    #[tokio::test]
+    async fn a_derived_doctor_row_names_the_document_by_key_and_rel_path() {
+        use crate::librarian::identity::key::key_of;
+
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        let report = call(&file_grain_ctx(&root, &rows), json!({}))
+            .await
+            .unwrap();
+
+        let fence = report_rows(&report, "unterminated_fence");
+        assert_eq!(fence.len(), 1, "{fence:?}");
+        assert_eq!(fence[0]["path"], "docs/notes/fence.md");
+        assert_eq!(fence[0]["key"], "fence");
+        assert!(fence[0]["artifact_id"].is_null(), "{}", fence[0]);
+
+        let mut seen = 0;
+        for check in FILE_GRAIN_CHECKS {
+            for row in report_rows(&report, check) {
+                seen += 1;
+                let path = row["path"].as_str().unwrap();
+                assert!(
+                    !path.starts_with('/') && root.join(path).is_file(),
+                    "{check}: path is the rel_path of a file: {row}"
+                );
+                assert_eq!(
+                    row["key"],
+                    key_of(path).unwrap().as_str(),
+                    "{check}: the document's key: {row}"
+                );
+                assert!(
+                    row["artifact_id"].is_null(),
+                    "{check}: a key held once addresses the document: {row}"
+                );
+                assert!(
+                    !row["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&*root.to_string_lossy()),
+                    "{check}: no absolute path in a detail: {row}"
+                );
+            }
+        }
+        assert_eq!(seen, 17, "the fixture's 17 file-grain rows: {report:#}");
+    }
+
+    /// E4d-R3: a row about a document whose key another document of the checkout also holds
+    /// keeps its old id (the key names neither alone), beside its key and rel_path. Both files
+    /// are outside the old catalog, so the rows come from the derived index alone.
+    #[tokio::test]
+    async fn a_shared_key_row_keeps_id() {
+        use crate::librarian::tools::doc_ref::OldIds;
+
+        let fence = fg_doc("spec", "active", "Dup", "", "```\nnever closed\n");
+        let (_tmp, root, rows) = file_grain_fixture_with(
+            true,
+            &[("docs/a/dup.md", &fence), ("docs/b/dup.md", &fence)],
+            &[],
+        );
+        let report = call(&file_grain_ctx(&root, &rows), json!({}))
+            .await
+            .unwrap();
+
+        let ids = OldIds::for_root(&root);
+        let fences = report_rows(&report, "unterminated_fence");
+        let shared: Vec<&&Value> = fences.iter().filter(|v| v["key"] == "dup").collect();
+        assert_eq!(shared.len(), 2, "{fences:?}");
+        for (row, rel) in shared.iter().zip(["docs/a/dup.md", "docs/b/dup.md"]) {
+            assert_eq!(row["path"], rel);
+            assert_eq!(row["artifact_id"], ids.id_for(rel).as_str(), "{row}");
+        }
+        let unique = fences
+            .iter()
+            .find(|v| v["path"] == "docs/notes/fence.md")
+            .unwrap();
+        assert!(
+            unique["artifact_id"].is_null(),
+            "the control: a key held once drops the id: {unique}"
+        );
+    }
+
+    /// The derived population replaces only the session checkout's rows: an old-catalog row of a
+    /// linked worktree nested under the root (`.worktrees/wt`, whose own `.git` sits below the
+    /// root, and which the main checkout's index does not hold) stays, from the old catalog and
+    /// named the old way, until the fan-out reads that checkout's own index.
+    // mutation: drop every old-catalog row under the root, nested checkout or not.
+    #[tokio::test]
+    async fn a_nested_checkouts_rows_stay_on_the_old_catalog_on_the_derived_path() {
+        const NESTED: &str = ".worktrees/wt/docs/notes/wt-fence.md";
+        let (_tmp, root, mut rows) = file_grain_fixture(true);
+        let wt = root.join(".worktrees/wt");
+        std::fs::create_dir_all(wt.join("docs/notes")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: /nowhere\n").unwrap();
+        // Ignored in the main checkout, as a project's `.worktrees/` is.
+        std::fs::write(root.join(".worktrees/.gitignore"), "*\n").unwrap();
+        std::fs::write(
+            root.join(NESTED),
+            fg_doc("spec", "active", "Wt fence", "", "```\nnever closed\n"),
+        )
+        .unwrap();
+        rows.extend(fg_rows(
+            &root,
+            &[("f0000000000000aa", NESTED, "spec", "active")],
+        ));
+
+        let report = call(&file_grain_ctx(&root, &rows), json!({}))
+            .await
+            .unwrap();
+
+        let fences = report_rows(&report, "unterminated_fence");
+        let paths: Vec<&str> = fences.iter().map(|v| v["path"].as_str().unwrap()).collect();
+        let nested = root.join(NESTED).to_string_lossy().into_owned();
+        assert_eq!(
+            paths,
+            [nested.as_str(), "docs/notes/fence.md"],
+            "the nested checkout's row from the catalog, the session's own document from the \
+             index (in file order: `.worktrees` sorts before `docs`)"
+        );
+        assert_eq!(
+            fences[0]["artifact_id"], "f0000000000000aa",
+            "{}",
+            fences[0]
+        );
+        assert!(fences[0].get("key").is_none(), "{}", fences[0]);
+    }
+
+    /// The derived index reads the checkout, not the catalog: a bug record the old catalog does
+    /// not hold is checked on the derived path (its caveat and its missing fix anchor are
+    /// reported) and is invisible on the old one.
+    #[tokio::test]
+    async fn a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path() {
+        const REL: &str = "docs/issues/2026-01-07-uncatalogued.md";
+        let bug = fg_doc(
+            "bug",
+            "fixed",
+            "Uncatalogued",
+            "unverified: \"never re-run\"\n",
+            "Body.\n",
+        );
+        let checks = [
+            "terminal_status_with_caveat",
+            "terminal_status_without_fix_anchor",
+        ];
+
+        let (_tmp, root, rows) = file_grain_fixture_with(true, &[(REL, &bug)], &[]);
+        let derived = call(&file_grain_ctx(&root, &rows), json!({}))
+            .await
+            .unwrap();
+        for check in checks {
+            let paths: Vec<&Value> = report_rows(&derived, check)
+                .iter()
+                .map(|v| &v["path"])
+                .collect();
+            assert!(paths.contains(&&json!(REL)), "{check}: {paths:?}");
+        }
+
+        let (_tmp_old, old_root, old_rows) = file_grain_fixture_with(false, &[(REL, &bug)], &[]);
+        let old = call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+            .await
+            .unwrap();
+        for check in checks {
+            let rows = report_rows(&old, check);
+            assert_eq!(
+                rows.len(),
+                1,
+                "{check}: only the catalogued record: {rows:?}"
+            );
+            assert!(
+                !rows[0]["path"].as_str().unwrap().ends_with(REL),
+                "{rows:?}"
+            );
+        }
+    }
+
+    /// Ruling P14, `terminal_status_with_caveat` on the derived path: a `TRACKED` home named by a
+    /// 16-hex id is an old id, resolved to the document of this checkout with that old id, and
+    /// failing that through the old catalog by id; a home named by a key is resolved through the
+    /// derived index. Silent while the home is open, reported once it is closed or found nowhere.
+    /// The old path keeps its rule (the catalog by id; a key is no id), so there the homes the
+    /// catalog lacks are all reported.
+    // mutation: skip the derived old-id lookup; skip the key lookup; skip the catalog fallback.
+    #[tokio::test]
+    async fn terminal_status_with_caveat_resolves_a_tracked_home_by_old_id_and_by_key_on_the_derived_path(
+    ) {
+        use crate::librarian::tools::doc_ref::OldIds;
+
+        let bugs = |root: &std::path::Path| {
+            let id = |rel: &str| OldIds::for_root(root).id_for(rel);
+            let tracked = |caveat: String| {
+                fg_doc(
+                    "bug",
+                    "fixed",
+                    "Tracked",
+                    &format!("unverified: \"{caveat}\"\n"),
+                    "Body.\n",
+                )
+            };
+            vec![
+                (
+                    "docs/plans/home-open.md".to_string(),
+                    fg_doc("plan", "active", "Home open", "", "Work.\n"),
+                ),
+                (
+                    "docs/plans/home-closed.md".to_string(),
+                    fg_doc("plan", "done", "Home closed", "", "Done.\n"),
+                ),
+                (
+                    "docs/issues/2026-02-01-by-id-open.md".to_string(),
+                    tracked(format!("TRACKED {} — rest", id("docs/plans/home-open.md"))),
+                ),
+                (
+                    "docs/issues/2026-02-02-by-id-closed.md".to_string(),
+                    tracked(format!("TRACKED {}", id("docs/plans/home-closed.md"))),
+                ),
+                (
+                    "docs/issues/2026-02-03-by-key-open.md".to_string(),
+                    tracked("TRACKED home-open — rest".to_string()),
+                ),
+                (
+                    "docs/issues/2026-02-04-by-key-closed.md".to_string(),
+                    tracked("TRACKED home-closed".to_string()),
+                ),
+                (
+                    "docs/issues/2026-02-05-by-catalog-id.md".to_string(),
+                    tracked("TRACKED aaaaaaaaaaaaaaaa".to_string()),
+                ),
+                (
+                    "docs/issues/2026-02-06-nowhere.md".to_string(),
+                    tracked("TRACKED cccccccccccccccc".to_string()),
+                ),
+            ]
+        };
+        let reported = |report: &Value| -> Vec<(String, String)> {
+            report_rows(report, "terminal_status_with_caveat")
+                .iter()
+                .filter_map(|v| {
+                    let path = v["path"].as_str().unwrap();
+                    let name = path.rsplit('/').next().unwrap();
+                    name.starts_with("2026-02-").then(|| {
+                        (
+                            name.trim_end_matches(".md").to_string(),
+                            v["detail"].as_str().unwrap().to_string(),
+                        )
+                    })
+                })
+                .collect()
+        };
+        // A home only the old catalog holds: another checkout's open plan.
+        let with_catalog_home = |root: &std::path::Path, mut rows: Vec<_>| {
+            rows.push(
+                TestArtifactRowBuilder::new("aaaaaaaaaaaaaaaa")
+                    .with_abs_path(root.parent().unwrap().join("elsewhere/home.md"))
+                    .with_kind("plan")
+                    .with_status("active")
+                    .build(),
+            );
+            rows
+        };
+        // The old catalog holds the bug records (the old path reads no other) and none of the
+        // homes of this checkout.
+        let bug_rows: Vec<(&str, &str, &str, &str)> = [
+            ("e000000000000001", "docs/issues/2026-02-01-by-id-open.md"),
+            ("e000000000000002", "docs/issues/2026-02-02-by-id-closed.md"),
+            ("e000000000000003", "docs/issues/2026-02-03-by-key-open.md"),
+            (
+                "e000000000000004",
+                "docs/issues/2026-02-04-by-key-closed.md",
+            ),
+            (
+                "e000000000000005",
+                "docs/issues/2026-02-05-by-catalog-id.md",
+            ),
+            ("e000000000000006", "docs/issues/2026-02-06-nowhere.md"),
+        ]
+        .into_iter()
+        .map(|(id, rel)| (id, rel, "bug", "fixed"))
+        .collect();
+
+        let (_tmp, root, rows) = file_grain_fixture_at(true, bugs, &bug_rows);
+        let rows = with_catalog_home(&root, rows);
+        let derived = reported(
+            &call(&file_grain_ctx(&root, &rows), json!({}))
+                .await
+                .unwrap(),
+        );
+        let names: Vec<&str> = derived.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "2026-02-02-by-id-closed",
+                "2026-02-04-by-key-closed",
+                "2026-02-06-nowhere"
+            ],
+            "{derived:#?}"
+        );
+        assert!(
+            derived[0].1.contains("whose status is `done`"),
+            "{derived:?}"
+        );
+        assert!(
+            derived[1].1.contains("`home-closed`") && derived[1].1.contains("`done`"),
+            "{derived:?}"
+        );
+        assert!(
+            derived[2].1.contains("resolves to no artifact"),
+            "{derived:?}"
+        );
+
+        let (_tmp_old, old_root, old_rows) = file_grain_fixture_at(false, bugs, &bug_rows);
+        let old_rows = with_catalog_home(&old_root, old_rows);
+        let old = reported(
+            &call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+                .await
+                .unwrap(),
+        );
+        let names: Vec<&str> = old.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "2026-02-01-by-id-open",
+                "2026-02-02-by-id-closed",
+                "2026-02-03-by-key-open",
+                "2026-02-04-by-key-closed",
+                "2026-02-06-nowhere"
+            ],
+            "the old path: the catalog by id only: {old:#?}"
+        );
+    }
+
+    /// Ruling P15: on the derived path `entry_prefix_declared_twice` names the rival ledger by its
+    /// `rel_path` (G6: no absolute path as a document reference); the old path names it by its
+    /// absolute path, as it did (its bytes are pinned by the old-path snapshot).
+    #[tokio::test]
+    async fn entry_prefix_declared_twice_names_its_rival_by_rel_path_on_the_derived_path() {
+        let rival_of = |report: &Value| -> String {
+            report_rows(report, "entry_prefix_declared_twice")
+                .iter()
+                .find(|v| v["path"].as_str().unwrap().ends_with("docs/trackers/q1.md"))
+                .map(|v| v["detail"].as_str().unwrap().to_string())
+                .unwrap_or_else(|| panic!("no q1 row: {report:#}"))
+        };
+
+        let (_tmp, root, rows) = file_grain_fixture(true);
+        let derived = rival_of(
+            &call(&file_grain_ctx(&root, &rows), json!({}))
+                .await
+                .unwrap(),
+        );
+        assert!(
+            derived.contains("claimed in this repository by docs/trackers/q2.md."),
+            "{derived}"
+        );
+        assert!(!derived.contains(&*root.to_string_lossy()), "{derived}");
+
+        let (_tmp_old, old_root, old_rows) = file_grain_fixture(false);
+        let old = rival_of(
+            &call(&file_grain_ctx(&old_root, &old_rows), json!({}))
+                .await
+                .unwrap(),
+        );
+        assert!(
+            old.contains(&format!(
+                "claimed in this repository by {}.",
+                old_root.join("docs/trackers/q2.md").display()
+            )),
+            "{old}"
+        );
     }
 
     /// Seed an augmented tracker: a real file with `body`, plus an augmentation
@@ -18089,7 +19078,9 @@ mod tests {
             .expect("doctor.rs must have a #[cfg(test)] test module");
         let production_src = &src[..test_mod_start];
 
-        let literal_re = regex::Regex::new(r#"scope\.admit\(\s*"([a-z_]+)""#).unwrap();
+        // `admit_doc` is the same gate for a scan 25-44 row about a document (E4d Task 3b): it
+        // calls `admit` on the old path and `admit_rel` on the derived one, under its literal.
+        let literal_re = regex::Regex::new(r#"scope\.admit(?:_doc)?\(\s*"([a-z_]+)""#).unwrap();
         let mut admitting: std::collections::BTreeSet<String> = literal_re
             .captures_iter(production_src)
             .map(|c| c[1].to_string())

@@ -165,6 +165,12 @@ pub(super) struct DoctorScope {
     /// `below_floor_in_scope` does: the scope is the one carrier every scan already receives,
     /// and the door remembers each file's deny-list answer for the whole run.
     door: crate::librarian::read_door::ReadDoor,
+    /// Where scans 25-44 take their documents from ([`super::DocSource`]): the old catalog, or the
+    /// derived index of the session's own checkout (E4d Task 3b). Lives here for the reason `door`
+    /// does: the scope is the one carrier every scan already receives, so a scan asks it for its
+    /// population ([`Self::documents`]) and gates each row with [`Self::admit_doc`], and none of
+    /// the fifteen scans or their direct-call tests gains a parameter.
+    docs: super::DocSource,
 }
 
 impl DoctorScope {
@@ -256,8 +262,61 @@ impl DoctorScope {
             door: crate::librarian::read_door::ReadDoor::new(
                 crate::librarian::tools::managed_roots(ctx),
             ),
+            docs: super::DocSource::Old,
         })
     }
+    /// Serve scans 25-44 their documents from `docs` from here on (see the field doc).
+    pub(super) fn serve(&mut self, docs: super::DocSource) {
+        self.docs = docs;
+    }
+
+    /// Where scans 25-44 take their documents from (see the field doc).
+    pub(super) fn doc_source(&self) -> &super::DocSource {
+        &self.docs
+    }
+
+    /// A scan's population: [`super::DocSource::documents`] over the source this scope serves.
+    pub(super) fn documents(
+        &self,
+        conn: &rusqlite::Connection,
+        sql: &str,
+        keep: impl Fn(&super::DerivedDoc) -> bool,
+    ) -> Result<Vec<super::ScanDoc>> {
+        self.docs.documents(conn, sql, keep)
+    }
+
+    /// [`Self::admit`] for a document of the derived index, named by its `rel_path` in the
+    /// session's own checkout: the lexical test against `roots` of the checkout root joined with
+    /// `rel_path`, and on `false` the same tally under `check`.
+    ///
+    /// The relevance exemption does not apply: it is keyed by an old catalog id cited from inside
+    /// `roots`, for a row under ANOTHER checkout (an umbrella member), and a document of the
+    /// session's own checkout is outside `roots` only when the project is a subdirectory of its
+    /// repository. Without a derived source there is no checkout to join `rel_path` to, and the
+    /// row is refused (a programming error, asserted in debug builds).
+    pub(super) fn admit_rel(&mut self, check: &str, rel_path: &str) -> bool {
+        let abs = match &self.docs {
+            super::DocSource::Derived { root, .. } => root.join(rel_path),
+            super::DocSource::Old => {
+                debug_assert!(
+                    false,
+                    "admit_rel({check:?}, {rel_path:?}) with no derived source"
+                );
+                PathBuf::from(rel_path)
+            }
+        };
+        self.admit(check, "", &abs.to_string_lossy())
+    }
+
+    /// The gate for a row about `doc`: [`Self::admit`] with its old id and file on the old path,
+    /// [`Self::admit_rel`] with its `rel_path` on the derived one.
+    pub(super) fn admit_doc(&mut self, check: &str, doc: &super::ScanDoc) -> bool {
+        match &doc.names {
+            None => self.admit(check, &doc.id, &doc.abs_path),
+            Some(names) => self.admit_rel(check, &names.rel_path),
+        }
+    }
+
     /// The run's read door (see the field doc).
     pub(super) fn door(&self) -> &crate::librarian::read_door::ReadDoor {
         &self.door

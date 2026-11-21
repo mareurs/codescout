@@ -803,7 +803,8 @@ fn names_tracker_path(result: &Value) -> bool {
 ///
 /// 1. **Incompleteness.** First any **cut finding array** (`counts.truncated`), named as
 ///    `name[shown of total]` — see [`finding_truncation_summary`] for why the warning
-///    cannot live in the emitting tool's own `hint`. Then the `doc(get)` body cap
+///    cannot live in the emitting tool's own `hint`. Then `doctor`'s elided rows
+///    ([`elided_rows_summary`]) and the checks it did not run ([`not_run_summary`]). Then the `doc(get)` body cap
 ///    (`$.overflow.shown_lines`), then any other action's own `$.overflow.hint`. A body large enough to trip the cap also
 ///    exceeds the inline budget, so without promotion the warning is buffered away and an
 ///    agent extracts `$.body`, sees ~500 lines and never learns it was truncated — that
@@ -838,6 +839,9 @@ fn librarian_compact_summary(inner_name: &str, result: &Value) -> Option<String>
     }
     if let Some(elided) = elided_rows_summary(result) {
         lines.push(elided);
+    }
+    if let Some(not_run) = not_run_summary(result) {
+        lines.push(not_run);
     }
 
     // Tracks whether `$.overflow` has already been fully described by one of the two
@@ -1045,6 +1049,36 @@ fn elided_rows_summary(result: &Value) -> Option<String> {
 
     Some(format!(
         "TRUNCATED: {name}[{shown} of {total}] — absence from a cut list is not evidence."
+    ))
+}
+/// The checks a `doctor` report tried and could not run (`summary.not_run`, E4d-R14), named so
+/// a buffered report still says so. An opted-in report whose derived index will not open runs its
+/// catalog checks and lists the derived checks here; buffered away, the envelope reads like a
+/// complete report, and "not_run says so" is the whole of R14's mitigation.
+///
+/// Silent on an absent or empty list (the old path, and a derived run where every check ran).
+/// One line: each check, then each distinct `scope: reason` once, so a report that lists several
+/// checks for one checkout stays short.
+fn not_run_summary(result: &Value) -> Option<String> {
+    fn field<'a>(entry: &'a Value, name: &str) -> &'a str {
+        entry.get(name).and_then(Value::as_str).unwrap_or("?")
+    }
+    let entries = result.get("summary")?.get("not_run")?.as_array()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let checks: Vec<&str> = entries.iter().map(|e| field(e, "check")).collect();
+    let mut causes: Vec<String> = Vec::new();
+    for e in entries {
+        let cause = format!("{}: {}", field(e, "scope"), field(e, "reason"));
+        if !causes.contains(&cause) {
+            causes.push(cause);
+        }
+    }
+    Some(format!(
+        "NOT RUN: {} ({}) — a zero cannot come from a check that did not run; see $.summary.not_run.",
+        checks.join(", "),
+        causes.join("; ")
     ))
 }
 
@@ -2453,6 +2487,56 @@ mod tests {
             librarian_compact_summary("librarian", &result).is_none(),
             "a complete report must leave the slot to the generic describer"
         );
+    }
+    /// E4d-R14 in the buffered envelope (Task 3a review m4): a doctor report that lists checks in
+    /// `summary.not_run` says so in the compact view, each check named and the checkout's reason
+    /// given once; an empty list (every derived check ran) and an absent one (the old path) add
+    /// nothing.
+    // mutation: drop the `not_run_summary` line from `librarian_compact_summary`; list only the
+    // first check.
+    #[test]
+    fn compact_summary_names_the_checks_a_doctor_report_did_not_run() {
+        let reason = "the derived index cannot be opened";
+        let result = json!({
+            "violations": [ { "check": "missing_file" } ],
+            "summary": {
+                "total": 1, "shown": 1, "by_check": { "missing_file": 1 },
+                "not_run": [
+                    { "check": "duplicate_key", "reason": reason, "scope": "fg-repo" },
+                    { "check": "invalid_key", "reason": reason, "scope": "fg-repo" },
+                ],
+            },
+            "catalog_health": {},
+        });
+
+        let summary = librarian_compact_summary("librarian", &result)
+            .expect("checks that did not run are an incompleteness signal and must surface");
+        let line = summary
+            .lines()
+            .find(|l| l.contains("NOT RUN"))
+            .unwrap_or_else(|| panic!("no not-run line: {summary}"));
+        assert!(
+            line.contains("duplicate_key, invalid_key"),
+            "every check that did not run is named: {line}"
+        );
+        assert_eq!(
+            line.matches(reason).count(),
+            1,
+            "one checkout's reason is given once: {line}"
+        );
+        assert!(line.contains("fg-repo: "), "the checkout is named: {line}");
+
+        for not_run in [json!([]), Value::Null] {
+            let mut quiet = result.clone();
+            quiet["summary"]["not_run"] = not_run.clone();
+            if not_run.is_null() {
+                quiet["summary"].as_object_mut().unwrap().remove("not_run");
+            }
+            assert!(
+                librarian_compact_summary("librarian", &quiet).is_none(),
+                "not_run {not_run}: nothing to add"
+            );
+        }
     }
 
     /// BL-19 fix 3, second half. Shape alone is not an answer: `librarian(context)`

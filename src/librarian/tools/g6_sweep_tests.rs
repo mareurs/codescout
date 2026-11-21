@@ -14,8 +14,11 @@
 //!
 //! Not swept, because the whole action is outside E4c2-R1 (each one shows a 16-hex id on the
 //! derived path until its plan): semantic `find` and `librarian(context)` (E5); `delete`,
-//! `gather`, `refresh` and `list_stale` (E6); `move`, `graft` and `rekey_prefix` (E7); `doctor`
-//! and `audit_log` (E8).
+//! `gather`, `refresh` and `list_stale` (E6); `move`, `graft` and `rekey_prefix` (E7);
+//! `audit_log` (E8). `doctor` is swept for one row of a file-grain check (checks 25-44 of the E4d
+//! scout's table, which name their document by `key` and `rel_path` since E4d Task 3b): the rest
+//! of its report is not swept, because its catalog checks (1-24) keep `artifact_id` and absolute
+//! paths until E6-E8 (E4d-R9) and `catalog_health` holds maps keyed by absolute roots (E8).
 //!
 //! What the sweep does not see, within the actions it runs:
 //!
@@ -197,7 +200,9 @@ fn fixture() -> (tempfile::TempDir, PathBuf, ToolContext) {
     let prior_plan = spec_text("Prior plan", "draft", "content");
     let tracker = "---\nkind: tracker\ntitle: Ledger\nstatus: active\nentry_prefix: R\n---\n\n\
                    # Ledger\n\n## Template\n\n## R-1 — a\n\nfirst\n";
-    let bug = "---\nkind: bug\ntitle: Open bug\nstatus: open\n---\n\n# Open bug\n\nbroken\n";
+    // The fence it never closes is what makes doctor's `unterminated_fence`, a file-grain check,
+    // give the sweep its one derived doctor row.
+    let bug = "---\nkind: bug\ntitle: Open bug\nstatus: open\n---\n\n# Open bug\n\nbroken\n\n```\nnever closed\n";
     let files: [(&str, &str, &str); 7] = [
         (ALPHA, alpha.as_str(), "spec"),
         (BETA, beta.as_str(), "spec"),
@@ -314,6 +319,20 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
             .call(ctx, json!({"action": "workspace_state_at", "commit": head}))
             .await
             .unwrap_or_else(|e| panic!("workspace_state_at: {e:#}")),
+    );
+    // One derived doctor row, of a file-grain check (E4d Task 3b): the rest of the report is
+    // outside the sweep (see the module doc).
+    let doctor = Librarian
+        .call(ctx, json!({"action": "doctor"}))
+        .await
+        .unwrap_or_else(|e| panic!("doctor: {e:#}"));
+    put(
+        "doctor_row",
+        doctor["violations"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|v| v["check"] == "unterminated_fence"))
+            .cloned()
+            .unwrap_or_else(|| panic!("doctor reports the bug's open fence: {doctor:#}")),
     );
 
     put(
@@ -481,6 +500,8 @@ fn unaddressable(v: &Value, pointer: &str, acc: &mut Vec<String>) {
 // in create.rs: the sweep reports `/get/id` and `/get/abs_path`, `/workspace_state_at/artifacts/N/id`,
 // or `/create/id`. Drop `key` from a derived `graph` artifact node (graph.rs `derived_graph`): the
 // walk reports `/graph/nodes/N`; give it a wrong key: the graph-key assertion reds (fix wave F5).
+// Name doctor's derived rows the old way (`ScanDoc::violation` always `Violation::new`, run
+// 2026-11-21): the sweep reports `/doctor_row/artifact_id`.
 #[tokio::test]
 async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
     let (_tmp, root, ctx) = fixture();
@@ -576,6 +597,8 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/append_entry/key", "ledger"),
         ("/update_entry/key", "ledger"),
         ("/link/superseded/key", "prior-plan"),
+        ("/doctor_row/key", "open-bug"),
+        ("/doctor_row/path", BUG),
     ] {
         assert_eq!(
             outputs.pointer(pointer),
