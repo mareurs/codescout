@@ -634,7 +634,25 @@ Findings of the live runs:
 - The make leaves `.codescout/write.lock` and `.codescout/write.lock.holder` untracked in the target repository (door behaviour, not part of this plan).
 - The key-space hint of ruling (a') is a second line (and a `hint` JSON key) on purpose: the one exception to "every refusal is one line".
 
-what was built / what differs / what stays open: filled by the controller at the end
+What was built (build step 2 of the spec `2026-11-21-box-lifetimes-templates-promotion-design.md`): the schema key `template` (a readme records the template it was made from; nothing reads it to change a box); a template as one Markdown file (`src/cli/boxes/templates.rs`) with the built-in `worklog` and repository templates in `.codescout/templates/<name>.md`, read through the read door, a broken file listed as `broken` and never stopping the rest; `codescout box new` (list, `--json`, help in every spelling) and `codescout box new <template> <key> --title …` (the make goes through the `doc` door, one `call:box` row plus the door's own `call:doc` row, the commit line printed for the caller, and a changed `.codescout/key-space.toml` named in it); the teaching in `.codescout/harness.md`, the module doc, the long help and `NEW_USAGE`.
+
+What differs from this plan, and why:
+
+- Part 1 had landed with more wiring than the plan knew: `wants_json`, `answer_of` and `usage_input` special-case the key `help`, and `new` needed the same (ledger rulings, Task 3). `help_text` returns `Result<String>`; `new` is answered only at the root.
+- `call_tool` took `texts`, `encoded` and `stdin` after door-text landed; the make calls it with `&[]`, `false` and an empty reader.
+- The door's key check (`check_key`) honours `.codescout/key-space.toml` (commit `efa0b9e0b`, the fix of `docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md`): the plan did not foresee that a repository template file holds a key in the checkout, so a repository singleton template could never make its box. A repository that uses templates lists `.codescout/templates` under `exclude` in its `key-space.toml` (this repository does); `NEW_USAGE` says so. A malformed `key-space.toml` now refuses every `doc` create of an entry or a collection, by name.
+- The `commit it:` block gained `git -C <root>` (cwd not the root) and `.codescout/key-space.toml` (changed and uncommitted); `--json` gained `root` and `also_commit` in those cases only.
+- After the rebase onto the 24 commits of `experiments`, upstream records a script verb as a `call:box` row under its own key; one test of Task 3 was adjusted (`box k new x` is a script row of `k`).
+- Gate: green on `7a82c0207` before the last rebase (LEAN 12243 passed, DEFAULT 12341 passed, Python 2257); after the last rebase onto `ac236872e` only the prompt-surface tests were re-run (the one upstream commit changes one line of `.codescout/system-prompt.md`).
+
+What stays open (not tasks of this plan):
+
+- Residual Minors of the last scoped re-review: the `broken` reason of a refused template link carries the read door's agent-facing hint; `--project` after the template name is not diagnosed when `project_root` or the template lookup fails first, and `--project=<dir>` gets the generic text; a root with a line break prints Rust escapes in `git -C`; a non-link NotFound race prints an absolute path in `read_template`.
+- Before this plan, still true: `list` prints `broken: <file>: …` with the raw file name; `take_summary` rejects `\n` but not `\r`.
+- A root `check` finding for a box whose key is in `RESERVED_KEYS` (a box named `new` made by a raw `doc create` is unreachable); the module cycle `core.rs` / `new.rs`; `CollectionSchema.template` (the template's name) beside `LoadedCollection.template` (the entry-template text); the change-detector test `the_reserved_keys_name_the_binarys_own_commands`.
+- The make leaves `.codescout/write.lock*` untracked in the target repository: door behaviour, a bug file of its own.
+- The temp-write guard refuses a write rooted under `TMPDIR`: relevant to build step 3 (the scratch box lives outside git).
+- `docs/templates/session-log.md` and the `reconnaissance` skill still teach the copied file (spec D7; frictions plan C of session `764cde1f` changes the same skill). The horizon entry `2026-11-18-a-box-template-is-a-readme-schema-and-a-list-of-verb-names` can close when the operator has made a second box from `worklog`. The template `scratch` and the verbs `promote` and `end` are build steps 3 and 1 of the spec.
 
 ### Live run, reads (this repository)
 

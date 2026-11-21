@@ -104,3 +104,8 @@ N/A (fixed). Archive once the fix is verified on `experiments`.
 ## References
 `docs/superpowers/` plan `2026-11-21-box-templates-and-new`, Tasks 4 and 5;
 `.codescout/key-space.toml`; `src/librarian/identity/key_space.rs`.
+
+## Fix provenance
+
+- **SHA:** `efa0b9e0b` (`experiments`, on integration of `feat/box-templates-20261121`)
+- **patch-id:** `bdc2563c83f4`
