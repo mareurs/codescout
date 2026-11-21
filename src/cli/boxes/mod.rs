@@ -167,9 +167,10 @@ fn run_a_verb(
             )
         }
         "list" => return read::list(root, key, &args.args, args.json),
+        "show" => return read::show(root, key, &args.args, args.json),
         // Every other core name is asked of the table, not of a literal list: a verb added to
-        // `CORE` never reaches the script path. Tasks 3 and 4 give `show` and `find` an arm of
-        // their own above this one.
+        // `CORE` never reaches the script path. Task 4 gives `find` an arm of its own above this
+        // one.
         name if core::is_core(name) => return Ok(not_done(args.json, "not built")),
         _ => {}
     }
@@ -632,9 +633,18 @@ mod tests {
                     "0 live of 0 entries; 0 terminal and 0 archived are not shown (--all)\n",
                     "{verb}"
                 );
+            } else if verb == "show" {
+                // The core answered: with no entry named it refuses and shows its usage line, and
+                // `show.py` did not run.
+                assert_eq!(out.code, 2, "{verb}: {out:?}");
+                assert!(out.stdout.starts_with("NOT DONE — "), "{verb}: {out:?}");
+                assert!(
+                    out.stdout.contains("codescout box <key> show <entry>"),
+                    "{verb}: {out:?}"
+                );
             } else {
-                // The stub of a verb a later task builds (`show`, `find`). That task replaces this
-                // arm's assertion with the verb's own outcome.
+                // The stub of a verb a later task builds (`find`). That task replaces this arm's
+                // assertion with the verb's own outcome.
                 assert_eq!(out.code, 2, "{verb}: {out:?}");
                 assert!(out.stdout.contains("not built"), "{verb}: {out:?}");
             }

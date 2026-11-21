@@ -4,21 +4,25 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::json;
 
 use super::core::CORE;
 use super::not_done;
 use crate::cli::hot_view::Outcome;
+use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{load_collection, LoadedCollection};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
-use crate::memory::intent::boxes::normalise;
+use crate::memory::intent::boxes::{entry_section, normalise};
+use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
 const TITLE_CLIP: usize = 100;
 /// The most entries a refusal to choose lists.
 const TIE_LIST: usize = 8;
+/// The most headings a `show` line lists, a miss and a missing `Now` section alike.
+const HEADING_LIST: usize = 40;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -75,23 +79,24 @@ fn clipped(text: &str) -> String {
 /// it; the key holding it; the normalised title equal to it normalised; the normalised title
 /// holding it normalised. Under the deciding rule one live match wins over archived and terminal
 /// ones, and two matches of the same liveness are a refusal that lists up to [`TIE_LIST`] of them.
-/// Every refusal is one line.
-pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str) -> Result<&'a Row<'a>, String> {
+/// Every refusal is one line; `key` is the box's key, which the refusals that point at `list --all`
+/// print.
+pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a Row<'a>, String> {
     // A key is lowercase letters, digits and dashes, so a fragment of one is read in lowercase.
     let fragment = wanted.trim().to_lowercase();
     let title = normalise(wanted);
     if fragment.is_empty() {
         return Err(format!(
             "name an entry: a key, or a fragment of a key or a title; the box has {} entries, \
-             list them with `codescout box <key> list --all`",
+             list them with `codescout box {key} list --all`",
             rows.len()
         ));
     }
     let fits = |rule: usize, row: &Row<'_>| -> bool {
-        let key = row.node.key.as_str();
+        let entry_key = row.node.key.as_str();
         match rule {
-            0 => key == fragment,
-            1 => key.contains(&fragment),
+            0 => entry_key == fragment,
+            1 => entry_key.contains(&fragment),
             // A text with no letter or digit normalises to nothing, which every title holds.
             2 => !title.is_empty() && normalise(&row.node.meta.title) == title,
             _ => !title.is_empty() && normalise(&row.node.meta.title).contains(&title),
@@ -111,7 +116,7 @@ pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str) -> Result<&'a Row<'a>, Str
     }
     Err(format!(
         "no entry matches {wanted:?} among the {} searched (live, terminal and archived); \
-         list them with `codescout box <key> list --all`",
+         list them with `codescout box {key} list --all`",
         rows.len()
     ))
 }
@@ -291,6 +296,189 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     };
     Ok(Outcome { code: 0, stdout })
 }
+/// `show`: the entry of the box `key` that `args` names.
+pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+    let opts = match show_args(args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let loaded = load_collection(root, key)?;
+    let all = rows(&loaded);
+    let row = match resolve(&all, &opts.entry, key) {
+        Ok(row) => row,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let node = row.node;
+    let file = std::fs::read_to_string(root.join(&node.rel_path))
+        .with_context(|| format!("cannot read the entry file {}", node.rel_path))?;
+    let (_, body) = frontmatter::parse(&file)
+        .with_context(|| format!("the frontmatter of {} does not parse", node.rel_path))?;
+    let headings: Vec<String> = parse_all_headings(body)
+        .into_iter()
+        .map(|h| h.text.trim().to_string())
+        .collect();
+
+    // What is shown: the label of the section (`None` for the whole body or no section), its text,
+    // and the line that says why there is no text.
+    let (section, text, note) = if opts.full {
+        (None, body.to_string(), None)
+    } else if let Some(wanted) = &opts.section {
+        match extract_markdown_section(body, HeadingQuery::new(wanted, Some(1))) {
+            Ok(found) => (
+                Some(found.heading_text.trim().to_string()),
+                found.content.trim_end().to_string(),
+                None,
+            ),
+            Err(_) => {
+                return Ok(not_done(
+                    json,
+                    &format!(
+                        "no section {wanted:?} in {}; its headings: {}",
+                        node.key,
+                        heading_list(&headings)
+                    ),
+                ))
+            }
+        }
+    } else {
+        // `entry_section` spells a heading (`### Now`) when the entry has the section and the bare
+        // name when it has none. The bare name is not asked of the reader, which would take a
+        // heading that merely starts with it (`## Nowhere`).
+        let subject = entry_section(body, "Now");
+        let found = if subject.starts_with('#') {
+            extract_markdown_section(body, HeadingQuery::new(&subject, Some(1))).ok()
+        } else {
+            None
+        };
+        match found {
+            // The section without its heading line, which the label says.
+            Some(found) => (
+                Some("Now".to_string()),
+                found
+                    .content
+                    .split_once('\n')
+                    .map_or("", |(_, rest)| rest)
+                    .trim_matches('\n')
+                    .trim_end()
+                    .to_string(),
+                None,
+            ),
+            None => (
+                None,
+                String::new(),
+                Some(format!(
+                    "no Now section; sections: {}  (--section <heading> or --full)",
+                    heading_list(&headings)
+                )),
+            ),
+        }
+    };
+
+    let status = &node.meta.status;
+    let since = node.meta.status_since;
+    let kind = &node.meta.entry_kind;
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "key": node.key.as_str(),
+            "status": status,
+            "status_since": since.to_string(),
+            "kind": kind,
+            "title": node.meta.title,
+            "path": node.rel_path,
+            "section": section,
+            "text": text,
+            "sections": headings,
+        });
+        format!("{value}\n")
+    } else {
+        let archived = if node.archived { "  archived" } else { "" };
+        let mut out = format!(
+            "{}  [{status} since {since}]  {kind}{archived}\n{}\npath: {}\n\n",
+            node.key,
+            clipped(&node.meta.title),
+            node.rel_path
+        );
+        match note {
+            Some(note) => out.push_str(&note),
+            None => out.push_str(text.trim_matches('\n')),
+        }
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
+/// What `show` was asked for.
+struct ShowArgs {
+    entry: String,
+    full: bool,
+    section: Option<String>,
+}
+
+/// The arguments after `show`, or the reason one is refused. The heading after `--section` is taken
+/// as it stands; any other word that begins with `--` is a flag, and a word that does not is the
+/// entry.
+fn show_args(args: &[String]) -> Result<ShowArgs, String> {
+    let usage = usage("show");
+    let mut entry: Option<String> = None;
+    let mut full = false;
+    let mut section: Option<String> = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--full" => full = true,
+            "--section" => match rest.next() {
+                Some(heading) => section = Some(heading.clone()),
+                None => return Err(format!("`--section` needs a heading; usage: {usage}")),
+            },
+            other => {
+                if let Some(heading) = other.strip_prefix("--section=") {
+                    section = Some(heading.to_string());
+                } else if other.starts_with("--") {
+                    return Err(format!("`show` takes no flag {other:?}; usage: {usage}"));
+                } else if entry.is_some() {
+                    return Err(format!(
+                        "`show` takes one entry, and {other:?} is a second; usage: {usage}"
+                    ));
+                } else {
+                    entry = Some(other.to_string());
+                }
+            }
+        }
+    }
+    if full && section.is_some() {
+        return Err(format!(
+            "`--full` prints the whole entry and `--section` one section; pass one; usage: {usage}"
+        ));
+    }
+    match entry {
+        Some(entry) => Ok(ShowArgs {
+            entry,
+            full,
+            section,
+        }),
+        None => Err(format!("name an entry to show; usage: {usage}")),
+    }
+}
+
+/// `headings` on one line, the first [`HEADING_LIST`] of them; `none` for an entry without one.
+fn heading_list(headings: &[String]) -> String {
+    if headings.is_empty() {
+        return "none".to_string();
+    }
+    let shown: Vec<String> = headings
+        .iter()
+        .take(HEADING_LIST)
+        .map(|h| clipped(h))
+        .collect();
+    match headings.len().saturating_sub(HEADING_LIST) {
+        0 => shown.join(", "),
+        more => format!("{}, and {more} more", shown.join(", ")),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -346,7 +534,7 @@ mod tests {
     fn resolved(r: &Repo, wanted: &str) -> Result<String, String> {
         let loaded = load_collection(r.path(), "k").unwrap();
         let rows = rows(&loaded);
-        resolve(&rows, wanted).map(|row| row.node.key.as_str().to_string())
+        resolve(&rows, wanted, "k").map(|row| row.node.key.as_str().to_string())
     }
 
     #[test]
@@ -771,7 +959,7 @@ mod tests {
             let err = resolved(&r, wanted).unwrap_err();
             assert!(!err.contains('\n'), "{wanted:?}: {err:?}");
             assert!(
-                err.contains("codescout box <key> list"),
+                err.contains("codescout box k list --all"),
                 "{wanted:?}: {err}"
             );
         }
@@ -782,6 +970,306 @@ mod tests {
         let r = box_of_four();
         let err = resolved(&r, "zzz").unwrap_err();
         assert!(err.contains("among the 4 searched"), "{err}");
-        assert!(err.contains("codescout box <key> list"), "{err}");
+        assert!(err.contains("codescout box k list --all"), "{err}");
+    }
+    #[test]
+    fn the_refusals_that_point_at_list_print_the_boxs_own_key() {
+        let r = box_of_four();
+        let loaded = load_collection(r.path(), "k").unwrap();
+        let rows = rows(&loaded);
+        // The key is the caller's: a refusal never prints the placeholder `<key>`.
+        for wanted in ["zzz", ""] {
+            let err = resolve(&rows, wanted, "frictions").err().unwrap();
+            assert!(
+                err.contains("codescout box frictions list --all"),
+                "{wanted:?}: {err}"
+            );
+            assert!(!err.contains("<key>"), "{wanted:?}: {err}");
+        }
+    }
+    /// An entry of the box `k` with this `title` and body (the text after the frontmatter), status
+    /// `open` since 2026-11-05, kind `f`.
+    fn entry_with_body(r: &Repo, name: &str, title: &str, archived: bool, body: &str) {
+        let sub = if archived { "archive/" } else { "" };
+        r.write(
+            &format!("docs/trackers/ledgers/k/{sub}{name}.md"),
+            &format!(
+                "---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-05\n\
+                 created: 2026-11-05\n---\n{body}"
+            ),
+        );
+    }
+
+    fn show_of(r: &Repo, rest: &[&str]) -> Outcome {
+        call(r, Some("k"), Some("show"), rest, false, false)
+    }
+
+    const SHOW_USAGE: &str = "codescout box <key> show <entry> [--full] [--section H]";
+
+    /// The head `show` prints for the entry `2026-11-05-new` of `entry_with_body`.
+    const NEW_HEAD: &str = "2026-11-05-new  [open since 2026-11-05]  f\nNew one\n\
+                            path: docs/trackers/ledgers/k/2026-11-05-new.md\n\n";
+
+    #[test]
+    fn show_prints_the_status_line_and_the_now_section() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Goal\n\ng\n\n## Now\n\nnow text\nmore\n\n### Detail\n\nd\n\n## Notes\n\nn\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        // The Now section runs to the next heading of its level or above: its `###` child is in it.
+        assert_eq!(
+            out.stdout,
+            format!("{NEW_HEAD}now text\nmore\n\n### Detail\n\nd\n")
+        );
+    }
+
+    #[test]
+    fn show_without_a_now_section_lists_the_sections() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Goal\n\ng\n\n## Notes\n\nn\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{NEW_HEAD}no Now section; sections: ## Goal, ## Notes  \
+                 (--section <heading> or --full)\n"
+            )
+        );
+    }
+
+    #[test]
+    fn show_does_not_take_a_heading_that_merely_starts_with_now() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Nowhere\n\nelsewhere\n\n## Known issues\n\nk\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("no Now section; sections: ## Nowhere, ## Known issues"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("elsewhere"), "{out:?}");
+    }
+
+    #[test]
+    fn show_full_prints_the_whole_body() {
+        let r = Repo::new();
+        r.ledger("k");
+        let body = "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n";
+        entry_with_body(&r, "2026-11-05-new", "New one", false, body);
+        let out = show_of(&r, &["new", "--full"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, format!("{NEW_HEAD}{body}"));
+        // The flag may come first.
+        assert_eq!(show_of(&r, &["--full", "new"]).stdout, out.stdout);
+    }
+
+    #[test]
+    fn show_section_prints_one_section_and_a_miss_lists_the_headings() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n",
+        );
+        let out = show_of(&r, &["new", "--section", "## Notes"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, format!("{NEW_HEAD}## Notes\n\nn\n"));
+        assert_eq!(
+            show_of(&r, &["new", "--section=## Notes"]).stdout,
+            out.stdout
+        );
+
+        let miss = show_of(&r, &["new", "--section", "## Nope"]);
+        assert_eq!(miss.code, 2, "{miss:?}");
+        assert_eq!(
+            miss.stdout,
+            "NOT DONE — no section \"## Nope\" in 2026-11-05-new; its headings: \
+             ## Goal, ## Now, ## Notes\n"
+        );
+    }
+
+    #[test]
+    fn show_finds_a_now_section_at_level_three() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Goal\n\ng\n\n### Now\n\nthree\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, format!("{NEW_HEAD}three\n"));
+    }
+
+    #[test]
+    fn show_of_an_archived_entry_works_and_says_archived() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            true,
+            "## Now\n\nold news\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        let first = out.stdout.lines().next().unwrap();
+        assert_eq!(
+            first,
+            "2026-11-05-new  [open since 2026-11-05]  f  archived"
+        );
+        assert!(out
+            .stdout
+            .contains("path: docs/trackers/ledgers/k/archive/2026-11-05-new.md"));
+        assert!(out.stdout.ends_with("old news\n"), "{out:?}");
+    }
+
+    #[test]
+    fn show_without_an_entry_is_not_done_with_the_usage() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nx\n");
+        for rest in [&[][..], &["--full"][..]] {
+            let out = show_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+            assert!(out.stdout.contains(SHOW_USAGE), "{out:?}");
+            assert_eq!(out.stdout.lines().count(), 1, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn show_refuses_full_with_section_a_bad_flag_and_a_second_entry() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nx\n");
+        for rest in [
+            &["new", "--full", "--section", "## Now"][..],
+            &["new", "--bogus"][..],
+            &["new", "other"][..],
+            &["new", "--section"][..],
+        ] {
+            let out = show_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(out.stdout.contains(SHOW_USAGE), "{rest:?}: {out:?}");
+            assert_eq!(out.stdout.lines().count(), 1, "{rest:?}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn show_of_no_match_names_the_box_key_and_a_tie_lists_both() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-cache-a", "Cache a", false, "## Now\n\nx\n");
+        entry_with_body(&r, "2026-11-04-cache-b", "Cache b", false, "## Now\n\ny\n");
+        let none = show_of(&r, &["zzz"]);
+        assert_eq!(none.code, 2, "{none:?}");
+        assert!(
+            none.stdout.contains("codescout box k list --all"),
+            "{none:?}"
+        );
+        let tie = show_of(&r, &["cache"]);
+        assert_eq!(tie.code, 2, "{tie:?}");
+        assert!(tie.stdout.contains("2026-11-05-cache-a"), "{tie:?}");
+        assert!(tie.stdout.contains("2026-11-04-cache-b"), "{tie:?}");
+    }
+
+    #[test]
+    fn show_json_is_one_object_with_the_shape() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n",
+        );
+        let json_of = |rest: &[&str]| {
+            let out = call(&r, Some("k"), Some("show"), rest, false, true);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.ends_with('\n') && !out.stdout.trim_end().contains('\n'));
+            parse(&out)
+        };
+        let now = json_of(&["new"]);
+        let headings = serde_json::json!(["## Goal", "## Now", "## Notes"]);
+        assert_eq!(
+            now,
+            serde_json::json!({
+                "shown": true,
+                "key": "2026-11-05-new",
+                "status": "open",
+                "status_since": "2026-11-05",
+                "kind": "f",
+                "title": "New one",
+                "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
+                "section": "Now",
+                "text": "now text",
+                "sections": headings,
+            })
+        );
+        let full = json_of(&["new", "--full"]);
+        assert_eq!(full["section"], serde_json::Value::Null);
+        assert_eq!(
+            full["text"],
+            "## Goal\n\ng\n\n## Now\n\nnow text\n\n## Notes\n\nn\n"
+        );
+        let one = json_of(&["new", "--section", "notes"]);
+        assert_eq!(one["section"], "## Notes");
+        assert_eq!(one["text"], "## Notes\n\nn");
+        // No Now section: `section` is null, and the headings are still listed.
+        entry_with_body(&r, "2026-11-06-bare", "Bare", false, "## Goal\n\ng\n");
+        let bare = json_of(&["bare"]);
+        assert_eq!(bare["section"], serde_json::Value::Null);
+        assert_eq!(bare["sections"], serde_json::json!(["## Goal"]));
+        // A refusal is the `done:false` shape.
+        let refused = call(&r, Some("k"), Some("show"), &[], false, true);
+        assert_eq!(refused.code, 2);
+        assert_eq!(parse(&refused)["done"], false);
+    }
+
+    #[test]
+    fn show_clips_the_title_line_and_the_json_title_is_whole() {
+        let r = Repo::new();
+        r.ledger("k");
+        let long = "x".repeat(300);
+        entry_with_body(&r, "2026-11-05-new", &long, false, "## Now\n\nx\n");
+        let out = show_of(&r, &["new"]);
+        let title = out.stdout.lines().nth(1).unwrap();
+        assert_eq!(title.chars().count(), TITLE_CLIP, "{title}");
+        assert!(title.ends_with('…'));
+        let json = parse(&call(&r, Some("k"), Some("show"), &["new"], false, true));
+        assert_eq!(json["title"], long.as_str());
     }
 }

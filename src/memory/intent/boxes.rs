@@ -359,7 +359,7 @@ pub(crate) async fn box_now(
 /// verb fixes the name, so the caller cannot spell its level: when headings of that name exist at
 /// levels from `##` down, the name spelled at the shallowest of them (`### Now`); when none does,
 /// the bare name, so the section is created at the entry's section level.
-fn entry_section(body: &str, name: &str) -> String {
+pub(crate) fn entry_section(body: &str, name: &str) -> String {
     let wanted = name.to_lowercase();
     parse_all_headings(body)
         .iter()
