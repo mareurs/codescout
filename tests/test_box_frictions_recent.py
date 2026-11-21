@@ -80,11 +80,11 @@ def make_db(path, rows):
     conn = sqlite3.connect(path)
     conn.execute(
         "CREATE TABLE tool_calls (id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT,"
-        " outcome TEXT, error_msg TEXT, err_family TEXT, cc_session_id TEXT)"
+        " outcome TEXT, error_msg TEXT, err_family TEXT, cc_session_id TEXT, input_json TEXT)"
     )
     for r in rows:
         conn.execute(
-            "INSERT INTO tool_calls VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tool_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 r["id"],
                 r.get("tool_name", "grep"),
@@ -93,6 +93,7 @@ def make_db(path, rows):
                 r.get("error_msg", "boom"),
                 r.get("err_family", "fam_a"),
                 r.get("cc_session_id", SESSION),
+                r.get("input_json"),
             ),
         )
     conn.commit()
@@ -127,6 +128,29 @@ def test_recent_groups_failed_rows_by_tool_and_family(world, monkeypatch, capsys
     assert "3 grep fam_a rows 3, 2, 1" in lines
     assert "1 run_command fam_b rows 4" in lines
     assert lines.index("3 grep fam_a rows 3, 2, 1") < lines.index("1 run_command fam_b rows 4")
+
+
+def test_recent_groups_box_rows_by_verb(world, monkeypatch, capsys, tmp_path):
+    def box(key, verb):
+        return json.dumps({"key": key, "verb": verb, "args": []})
+
+    db = make_db(
+        tmp_path / "usage.db",
+        [
+            {"id": 1, "tool_name": "call:box", "input_json": box("horizon", "add")},
+            {"id": 2, "tool_name": "call:box", "input_json": box("horizon", "add")},
+            {"id": 3, "tool_name": "call:box", "input_json": box("horizon", "now")},
+            {"id": 4, "tool_name": "call:box", "input_json": box("frictions", "note")},
+        ],
+    )
+    code, out = run(world, monkeypatch, capsys, ["--db", str(db)])
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "2 call:box horizon/add fam_a rows 2, 1" in lines
+    assert "1 call:box horizon/now fam_a rows 3" in lines
+    assert "frictions/note" not in out, "the frictions box's own refusals are not listed"
+    assert "rows 1..3 (3 failures)" in out, "nor do they join a run of failures"
+
 
 
 def test_an_s_a_run_is_two_or_more_failures_with_no_success_between(

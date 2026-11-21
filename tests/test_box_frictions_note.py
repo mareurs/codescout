@@ -91,11 +91,11 @@ def make_db(path, rows):
     conn = sqlite3.connect(path)
     conn.execute(
         "CREATE TABLE tool_calls (id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT,"
-        " outcome TEXT, error_msg TEXT, err_family TEXT, cc_session_id TEXT)"
+        " outcome TEXT, error_msg TEXT, err_family TEXT, cc_session_id TEXT, input_json TEXT)"
     )
     for r in rows:
         conn.execute(
-            "INSERT INTO tool_calls VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tool_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 r["id"],
                 r.get("tool_name", "grep"),
@@ -104,6 +104,7 @@ def make_db(path, rows):
                 r.get("error_msg", "boom"),
                 r.get("err_family", "some_family"),
                 r.get("cc_session_id", SESSION),
+                r.get("input_json"),
             ),
         )
     conn.commit()
@@ -236,6 +237,76 @@ def test_a_long_multiline_error_is_one_cut_line(world, monkeypatch, capsys, tmp_
     assert len(text) == 200
     assert text.startswith("first line second line xxx")
     assert "\n" not in text and "\t" not in text
+
+
+def box_input(key, verb):
+    return json.dumps({"key": key, "verb": verb, "args": []})
+
+
+def evidence_tools(body):
+    """The tool field of each evidence line."""
+    return [line.split(" · ")[1] for line in evidence_lines(body)]
+
+
+def test_a_box_verb_failure_is_labelled_with_its_key_and_verb(world, monkeypatch, capsys, tmp_path):
+    db = make_db(
+        tmp_path / "usage.db",
+        [{"id": 1, "tool_name": "call:box", "input_json": box_input("horizon", "add")}],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert evidence_tools(world.creates[0]["body"]) == ["call:box horizon/add"]
+
+
+def test_a_py_failure_is_labelled_with_its_script(world, monkeypatch, capsys, tmp_path):
+    db = make_db(
+        tmp_path / "usage.db",
+        [{"id": 1, "tool_name": "call:py", "input_json": json.dumps({"script": "x.py", "args": []})}],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert evidence_tools(world.creates[0]["body"]) == ["call:py x.py"]
+
+
+# A refusal of `note` for a duplicate title is the box teaching, and attached to the next `note` it
+# would be a loop; the failures of other boxes are real evidence.
+def test_the_frictions_boxs_own_refusals_are_not_evidence(world, monkeypatch, capsys, tmp_path):
+    db = make_db(
+        tmp_path / "usage.db",
+        [
+            {"id": 1, "tool_name": "call:box", "input_json": box_input("frictions", "note")},
+            {"id": 2, "tool_name": "call:box", "input_json": box_input("horizon", "add")},
+            {"id": 3, "tool_name": "call:box", "input_json": box_input("frictions", "promote")},
+        ],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert evidence_tools(world.creates[0]["body"]) == ["call:box horizon/add"]
+    assert "evidence: 1 rows" in out
+
+
+def test_a_row_with_no_input_json_keeps_its_tool_name(world, monkeypatch, capsys, tmp_path):
+    db = make_db(
+        tmp_path / "usage.db",
+        [
+            {"id": 1, "tool_name": "call:box"},
+            {"id": 2, "tool_name": "call:py", "input_json": "{not json"},
+            {"id": 3, "tool_name": "call:box", "input_json": json.dumps({"key": 5})},
+        ],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert sorted(evidence_tools(world.creates[0]["body"])) == ["call:box", "call:box", "call:py"]
+
+
+def test_tool_label_of_invalid_json_is_the_tool_name(world):
+    label = world.verb.tool_label
+    assert label("grep", box_input("a", "b")) == "grep"
+    assert label("call:box", None) == "call:box"
+    assert label("call:box", "[]") == "call:box"
+    assert label("call:box", box_input("a", "b")) == "call:box a/b"
+    assert label("call:py", json.dumps({"script": "s.py"})) == "call:py s.py"
+
 
 
 def test_title_body_and_attached_error_text_are_scrubbed(world, monkeypatch, capsys, tmp_path):

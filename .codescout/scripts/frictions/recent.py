@@ -57,7 +57,10 @@ def parse(argv):
 
 def window_rows(conn, session, since):
     """Every call since `since` as (id, outcome, cc_session_id), oldest first."""
-    sql = "SELECT id, outcome, cc_session_id FROM tool_calls WHERE called_at >= ?"
+    sql = (
+        "SELECT id, outcome, cc_session_id FROM tool_calls"
+        f" WHERE called_at >= ? AND {note.OWN_BOX_ROWS}"
+    )
     params = [since]
     if session:
         escaped = session.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -150,7 +153,7 @@ def show(argv):
     cited = cited_rows(root)
     groups = {}
     for r in failed:
-        groups.setdefault((r["tool_name"], r["err_family"] or "-"), []).append(r["id"])
+        groups.setdefault((r["label"], r["err_family"] or "-"), []).append(r["id"])
     print(f"failed calls since {since} for {scope}")
     for (tool, family), ids in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
         shown = [

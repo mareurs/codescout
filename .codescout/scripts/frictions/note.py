@@ -46,6 +46,11 @@ NOT_ENTRIES = {"readme.md"}
 MAX_CANDIDATES = 3
 WIDTH = 200
 REFUSAL = "NOT DONE — "
+# The calls of this box's own verbs. A refusal of `note` (a duplicate title) is the box teaching, and
+# attached to the next `note` it would be a loop, so these rows are neither evidence nor part of a run.
+OWN_BOX_ROWS = (
+    "NOT (tool_name = 'call:box' AND COALESCE(json_extract(input_json, '$.key'), '') = 'frictions')"
+)
 
 # A path that belongs to someone's machine: a home or temp directory, or a Windows drive path.
 # Neither branch starts right after a word character, a dot or a hyphen: that keeps the `s:/` of
@@ -89,14 +94,40 @@ def one_line(text, width=WIDTH):
     return " ".join((text or "").split())[:width]
 
 
+def tool_label(tool_name, input_json):
+    """What names a call in the evidence and in `recent`.
+
+    A `call:box` row names the box and the verb, a `call:py` row the script (both in `input_json`),
+    because every verb of every box shares one `tool_name`. Any other row, and a row whose input is
+    missing, is not JSON or lacks the keys, keeps its `tool_name`.
+    """
+    try:
+        data = json.loads(input_json) if input_json else None
+    except ValueError:
+        return tool_name
+    if not isinstance(data, dict):
+        return tool_name
+    if tool_name == "call:box":
+        key, verb = data.get("key"), data.get("verb")
+        if isinstance(key, str) and isinstance(verb, str):
+            return f"call:box {key}/{verb}"
+    elif tool_name == "call:py":
+        script = data.get("script")
+        if isinstance(script, str):
+            return f"call:py {script}"
+    return tool_name
+
+
 def failed_rows(conn, session, since, limit):
     """Failed calls since `since` (UTC `YYYY-MM-DD HH:MM:SS`), newest first.
 
     With `session`, only the rows of that root session and of its subagents (`<session>/<agent>`).
+    The rows of this box's own verbs are left out ([`OWN_BOX_ROWS`]). Each row has a `label`
+    ([`tool_label`]) beside its `tool_name`.
     """
     sql = (
-        "SELECT id, tool_name, err_family, called_at, error_msg, cc_session_id FROM tool_calls"
-        " WHERE outcome != 'success' AND called_at >= ?"
+        "SELECT id, tool_name, err_family, called_at, error_msg, cc_session_id, input_json"
+        f" FROM tool_calls WHERE outcome != 'success' AND called_at >= ? AND {OWN_BOX_ROWS}"
     )
     params = [since]
     if session:
@@ -107,10 +138,11 @@ def failed_rows(conn, session, since, limit):
     if limit is not None:
         sql += " LIMIT ?"
         params.append(limit)
-    keys = ["id", "tool_name", "err_family", "called_at", "error_msg", "cc_session_id"]
+    keys = ["id", "tool_name", "err_family", "called_at", "error_msg", "cc_session_id", "input_json"]
     rows = [dict(zip(keys, r)) for r in conn.execute(sql, params)]
     for r in rows:
         r["error_msg"] = one_line(r["error_msg"])
+        r["label"] = tool_label(r["tool_name"], r.pop("input_json"))
     return rows
 
 
@@ -142,7 +174,7 @@ def evidence_block(rows):
     lines = ["## Evidence (auto)", ""]
     for r in rows:
         lines.append(
-            f"- row {r['id']} · {r['tool_name']} · {r['err_family'] or '-'}"
+            f"- row {r['id']} · {r['label']} · {r['err_family'] or '-'}"
             f" · {r['called_at']} · {r['error_msg']}"
         )
     return "\n".join(lines)
