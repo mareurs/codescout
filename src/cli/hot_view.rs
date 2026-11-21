@@ -3,7 +3,8 @@
 //!
 //! A thin adapter over [`lifecycle::hot_view`](crate::librarian::lifecycle::hot_view): it resolves
 //! the repository root, loads the collection from the working tree and prints the view. It reads
-//! no catalog and no git object, and writes nothing.
+//! no catalog and no git object, and writes nothing. An entry file that cannot be read does not
+//! close the view: the rest is shown and the unread files are named.
 //!
 //! Exit codes: `0` the view was printed, `2` it could not be (no repository, a bad, unknown or
 //! ambiguous key, a broken readme, an archived collection). The command itself never exits `1`.
@@ -25,7 +26,7 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::librarian::current_project::lookup_git_root;
-use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
 
 #[derive(Debug, Args)]
@@ -72,16 +73,27 @@ pub(crate) fn not_shown(json: bool, reason: &str) -> Outcome {
 /// `today`. It returns no error: whatever stops it from asking becomes a `NOT SHOWN` outcome with
 /// code 2.
 pub fn evaluate(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Outcome {
-    show(args, cwd, today).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+    show(args, cwd, today, true).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
 }
 
-fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Result<Outcome> {
+/// [`evaluate`] for a caller that prints its own line about the unread files (the open view of a
+/// box): the text has no list of them. The `--json` object has `unread` either way.
+pub(crate) fn evaluate_without_unread_note(
+    args: &HotViewArgs,
+    cwd: &Path,
+    today: NaiveDate,
+) -> Outcome {
+    show(args, cwd, today, false).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+}
+
+fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> Result<Outcome> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
         .with_context(|| format!("cannot resolve {}", start.display()))?;
     let root = lookup_git_root(&start)
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
-    let loaded = load_collection(&root, &args.collection)?;
+    // Read only: an entry file that cannot be read does not close the view, and is named.
+    let loaded = load_collection_lenient(&root, &args.collection)?;
     let view = hot_view(&loaded, today)?;
     let problems = loaded.tree.problems.len();
 
@@ -92,6 +104,14 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Result<Outcome> {
             .ok_or_else(|| anyhow!("the hot view did not serialise to an object"))?;
         obj.insert("shown".to_string(), Value::Bool(true));
         obj.insert("problems".to_string(), json!(problems));
+        obj.insert(
+            "unread".to_string(),
+            loaded
+                .unread
+                .iter()
+                .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
+                .collect(),
+        );
         obj.insert("scope".to_string(), json!(SCOPE));
         format!("{value}\n")
     } else {
@@ -101,9 +121,31 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate) -> Result<Outcome> {
                 "({problems} problems found while reading this folder; an entry file with a problem is not listed. Run the doctor for detail.)\n"
             ));
         }
+        if note_unread && !loaded.unread.is_empty() {
+            let files = if loaded.unread.len() == 1 {
+                "file"
+            } else {
+                "files"
+            };
+            text.push_str(&format!("{} {files} not read:\n", loaded.unread.len()));
+            for u in &loaded.unread {
+                text.push_str(&format!(
+                    "  {}: {}\n",
+                    one_line_text(&u.rel_path),
+                    one_line_text(&u.reason)
+                ));
+            }
+        }
         text
     };
     Ok(Outcome { code: 0, stdout })
+}
+
+/// `text` on one line: every control character becomes a space.
+fn one_line_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
 }
 
 /// Evaluate with the current directory and today's date, print, and exit with the code when it is
@@ -303,6 +345,55 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_utf8_is_named_and_the_rest_of_the_collection_is_shown() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.entry("l", "good", "open", "2026-11-10", "");
+        std::fs::write(
+            r.path().join("docs/trackers/ledgers/l/bad.md"),
+            [0xffu8, 0xfe, b'\n'],
+        )
+        .unwrap();
+        let out = r.run("l", false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("- [[good]] "), "{out:?}");
+        assert!(
+            !out.stdout.contains("problems found"),
+            "an unread file is not a second, misleading problem: {out:?}"
+        );
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let n = lines.len();
+        assert_eq!(lines[n - 2], "1 file not read:", "{out:?}");
+        assert!(
+            lines[n - 1].starts_with("  docs/trackers/ledgers/l/bad.md: "),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn json_lists_the_unread_files_and_a_clean_collection_lists_none() {
+        let r = Repo::new();
+        r.ledger("l");
+        std::fs::write(
+            r.path().join("docs/trackers/ledgers/l/bad.md"),
+            [0xffu8, 0xfe, b'\n'],
+        )
+        .unwrap();
+        let v = parse(&r.run("l", true));
+        assert_eq!(v["problems"], 0, "{v}");
+        let unread = v["unread"].as_array().unwrap();
+        assert_eq!(unread.len(), 1, "{v}");
+        assert_eq!(unread[0]["path"], "docs/trackers/ledgers/l/bad.md");
+        assert!(
+            unread[0]["reason"].as_str().is_some_and(|s| !s.is_empty()),
+            "{v}"
+        );
+        let clean = Repo::new();
+        clean.ledger("l");
+        assert_eq!(parse(&clean.run("l", true))["unread"], json!([]));
+    }
+
+    #[test]
     fn json_failure_is_a_json_object() {
         let r = Repo::new();
         r.ledger("l");
@@ -344,6 +435,7 @@ mod tests {
             "cap",
             "stale_after_days",
             "problems",
+            "unread",
             "scope",
         ];
         want.sort_unstable();

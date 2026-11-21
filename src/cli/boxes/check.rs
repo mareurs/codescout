@@ -9,8 +9,9 @@
 //! `check.py` code when it is not `0`; `2` not shown (no such box) or not done (`check.py` could
 //! not start). A `check.py` that exits 1 or 2 cannot be told apart from "findings" or from a
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
-//! log disagrees with its status is reported. With `--json`, the script's stdout goes to stderr so
-//! stdout stays one JSON document.
+//! log disagrees with its status is reported. An entry file that cannot be read does not stop the
+//! check: the rest of the box is checked, and each unread file is a finding (exit 1). With
+//! `--json`, the script's stdout goes to stderr so stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
 use serde_json::json;
@@ -18,11 +19,12 @@ use std::io::Write;
 use std::path::Path;
 
 use super::names::{plain_name, script, shadowed};
+use super::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
-use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::log::log_disagreement;
 
 /// What the check found in the collection folder and among the box's scripts.
@@ -36,18 +38,24 @@ pub struct Findings {
     pub log_disagreements: Vec<String>,
     /// The repo-relative scripts of the box that never run because a core verb has their name.
     pub shadowed: Vec<String>,
+    /// `<entry path>: not read: <reason>` for each entry file the check could not read. The rest of
+    /// the box is still checked; a box with an unread file is incomplete, so this is a finding.
+    pub unread: Vec<String>,
 }
 
 impl Findings {
     pub fn is_empty(&self) -> bool {
-        self.problems.is_empty() && self.log_disagreements.is_empty() && self.shadowed.is_empty()
+        self.problems.is_empty()
+            && self.log_disagreements.is_empty()
+            && self.shadowed.is_empty()
+            && self.unread.is_empty()
     }
 }
 
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     plain_name(key).map_err(|e| anyhow!(e))?;
-    let loaded = load_collection(root, key)?;
+    let loaded = load_collection_lenient(root, key)?;
     let problems = loaded
         .tree
         .problems
@@ -72,6 +80,17 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         problems,
         log_disagreements,
         shadowed: shadowed(root, key),
+        unread: loaded
+            .unread
+            .iter()
+            .map(|u| {
+                format!(
+                    "{}: not read: {}",
+                    clipped_to(&u.rel_path, UNREAD_PATH_CLIP),
+                    clipped(&u.reason)
+                )
+            })
+            .collect(),
     })
 }
 
@@ -94,6 +113,7 @@ fn render_text(f: &Findings) -> String {
     for (label, list) in [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
+        ("unread files", &f.unread),
         ("shadowed scripts", &shadowed),
     ] {
         if !list.is_empty() {
@@ -163,6 +183,7 @@ pub fn check_box(
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
+                "unread": f.unread,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
         )
@@ -329,6 +350,70 @@ mod tests {
         let f = findings(r.0.path(), "l").unwrap();
         assert!(f.shadowed.is_empty(), "{f:?}");
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    /// An entry file of the box `l` whose bytes are not UTF-8.
+    fn write_unreadable(r: &Repo, name: &str) {
+        let p =
+            r.0.path()
+                .join(format!("docs/trackers/ledgers/l/{name}.md"));
+        std::fs::write(p, [0xffu8, 0xfe, b'\n']).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_a_finding_and_the_rest_of_the_box_is_checked() {
+        let r = Repo::new();
+        r.entry("good", "open", &["2026-11-10 open created codescout:a"]);
+        r.entry("hand", "fixed", &["2026-11-10 open created codescout:a"]);
+        write_unreadable(&r, "bad");
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(!f.is_empty(), "{f:?}");
+        assert_eq!(f.unread.len(), 1, "{f:?}");
+        assert!(
+            f.unread[0].starts_with("docs/trackers/ledgers/l/bad.md: not read: "),
+            "{f:?}"
+        );
+        assert_eq!(
+            f.log_disagreements.len(),
+            1,
+            "the other entries are still checked: {f:?}"
+        );
+        assert!(
+            f.problems.is_empty(),
+            "no second, misleading problem for the unread file: {f:?}"
+        );
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("unread files (1):\n- docs/trackers/ledgers/l/bad.md: not read: "),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_alone_exits_1_and_json_lists_it() {
+        let r = Repo::new();
+        r.entry("good", "open", &["2026-11-10 open created codescout:a"]);
+        write_unreadable(&r, "bad");
+        let (_, o) = r.check(true);
+        assert_eq!(o.code, 1);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        let unread = v["unread"].as_array().unwrap();
+        assert_eq!(unread.len(), 1, "{v}");
+        assert!(
+            unread[0]
+                .as_str()
+                .unwrap()
+                .starts_with("docs/trackers/ledgers/l/bad.md: not read: "),
+            "{v}"
+        );
+        // A clean box has an empty `unread` and exits 0.
+        let clean = Repo::new();
+        clean.entry("a", "open", &["2026-11-10 open created codescout:a"]);
+        let (_, o) = clean.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["unread"], json!([]), "{v}");
+        assert_eq!(o.code, 0);
     }
 
     #[test]

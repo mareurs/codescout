@@ -1990,3 +1990,107 @@ fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
         rows[1]
     );
 }
+
+// ---- an entry file that is not UTF-8 -------------------------------------------------------------
+
+/// `codescout call doc <input> --project <root>` in the fixture, with the state of `boxed`.
+fn door(fx: &Fixture, input: &serde_json::Value) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .args(["call", "doc", &input.to_string(), "--project"])
+        .arg(&fx.root)
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env("HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap()
+}
+
+// mutation: make `list`, `show` or `check` load the box with the strict loader (the whole box is
+// refused for one bad file), or make `doc create` load it with the lenient one (a writer that
+// cannot see a file cannot check key uniqueness).
+#[test]
+fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_strict() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    std::fs::write(
+        dir.join("good.md"),
+        "---\nentry_kind: f\ntitle: Good one\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\nGood body.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("bad.md"), [0xffu8, 0xfe, b'\n']).unwrap();
+    let files_before = {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(files_before, ["bad.md", "good.md", "readme.md"]);
+
+    let out = boxed(&fx, &["l", "list"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("good"),
+        "the readable entry is listed: {stdout}"
+    );
+    assert!(stdout.contains("1 file not read:"), "{stdout}");
+    assert!(
+        stdout.contains("docs/trackers/ledgers/l/bad.md: "),
+        "the file and its reason: {stdout}"
+    );
+
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("- docs/trackers/ledgers/l/bad.md: not read: "),
+        "{stdout}"
+    );
+
+    let out = boxed(&fx, &["l", "show", "good", "--full"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("Good body."), "{stdout}");
+
+    let out = boxed(&fx, &["l"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("1 file not read: docs/trackers/ledgers/l/bad.md\n"),
+        "{stdout}"
+    );
+
+    // A writer reads the whole folder: it refuses, names the file, and writes nothing.
+    let out = door(
+        &fx,
+        &serde_json::json!({"action": "create", "collection": "l", "kind": "f", "title": "Another"}),
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_ne!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("bad.md"),
+        "the refusal names the file: {said}"
+    );
+    let mut files_after: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files_after.sort();
+    assert_eq!(files_after, files_before, "nothing was written");
+}

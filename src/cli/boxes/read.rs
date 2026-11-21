@@ -28,7 +28,7 @@ const HEADING_LIST: usize = 40;
 /// The longest matching line a `find` hit shows, in characters, the `…` that marks a cut included.
 const MATCH_CLIP: usize = 120;
 /// The longest path an unread-file line shows, in characters, the `…` that marks a cut included.
-const UNREAD_PATH_CLIP: usize = 200;
+pub(super) const UNREAD_PATH_CLIP: usize = 200;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -77,12 +77,12 @@ pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
 /// `text` on one line (every control character, newline and tab included, and the Unicode line and
 /// paragraph separators U+2028 and U+2029, which line-based readers split on, become a space) and
 /// cut to [`TITLE_CLIP`] characters with `…`.
-fn clipped(text: &str) -> String {
+pub(super) fn clipped(text: &str) -> String {
     clipped_to(text, TITLE_CLIP)
 }
 
 /// `text` on one line, as [`clipped`], and cut to `max` characters with `…`.
-fn clipped_to(text: &str, max: usize) -> String {
+pub(super) fn clipped_to(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| {
