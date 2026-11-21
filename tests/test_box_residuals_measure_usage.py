@@ -62,12 +62,15 @@ def make_db(path, rows):
     conn = sqlite3.connect(path)
     conn.execute(
         "create table tool_calls (id integer primary key autoincrement, tool_name text not null, "
-        "called_at text not null, input_json text, cc_session_id text, outcome text not null default 'success')"
+        "called_at text not null, input_json text, cc_session_id text, outcome text not null default 'success', "
+        "error_msg text)"
     )
-    # A row is (tool_name, called_at, input_json, cc_session_id) and an optional fifth, the outcome.
+    # A row is (tool_name, called_at, input_json, cc_session_id), then an optional outcome and an optional
+    # error message.
     conn.executemany(
-        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id, outcome) values (?, ?, ?, ?, ?)",
-        [row if len(row) == 5 else (*row, "success") for row in rows],
+        "insert into tool_calls (tool_name, called_at, input_json, cc_session_id, outcome, error_msg) "
+        "values (?, ?, ?, ?, ?, ?)",
+        [(*row, *(("success", None)[len(row) - 4 :])) for row in rows],
     )
     conn.commit()
     conn.close()
@@ -448,3 +451,53 @@ def test_a_failure_of_the_door_is_a_refusal_not_a_traceback(world, tmp_path, cap
     world.doc.create = boom
     assert world.verb.main(["--db", str(db)]) == 2
     assert capsys.readouterr().out.startswith(REFUSAL + "codescout failed: ")
+
+
+GUARD_ERROR = (
+    "`/body` holds a \\t decoded from an escape in the JSON text, probably a `\\` sequence such as "
+    "`C:\\temp` written by hand: …C:\\temp\\new…"
+)
+
+
+def text_row(session, pointers, encoded=False, outcome="success", error=None, days_ago=1):
+    """A door call that used `--text` and/or `--encoded`: the door notes both under `_door`."""
+    body = {"action": "update", "_door": {"text": pointers, "encoded": encoded}}
+    return ("call:doc", stamp(days_ago), json.dumps(body), session, outcome, error)
+
+
+TEXT_ROWS = [
+    text_row("s1", ["/patch/body"]),
+    text_row("s2", ["/body"], outcome="recoverable_error", error="segment `patch` does not exist"),
+    text_row("s3", [], encoded=True),
+    text_row("s3", ["/body"], encoded=True),
+    ("call:doc", stamp(1), '{"action": "create"}', "s4", "recoverable_error", GUARD_ERROR),
+    door_row("get", "s5"),
+    text_row("s9", ["/body"], days_ago=30),  # outside the window: not counted
+]
+
+
+def test_it_counts_door_calls_by_input_form_and_the_guard_refusals(world, tmp_path):
+    result = measure(world, tmp_path, TEXT_ROWS)
+    assert result["door_input"] == {"text_calls": 3, "text_failed": 1, "encoded_calls": 2, "guard_refusals": 1}
+
+
+def test_the_input_form_counts_are_in_the_rendered_entry(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, TEXT_ROWS), 14, "usage.db", "cmd", NOW)
+    assert "**Door calls by input form:**" in body
+    assert "- with `--text`: 3 (1 failed)" in body
+    assert "- with `--encoded`: 2" in body
+    assert "- refused by the control-character guard: 1" in body
+
+
+def test_a_window_with_no_door_calls_prints_no_input_form_section(world, tmp_path):
+    result = measure(world, tmp_path, [r for r in DOOR_ROWS if r[0] == "doc"])
+    assert result["door_input"] == {"text_calls": 0, "text_failed": 0, "encoded_calls": 0, "guard_refusals": 0}
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "Door calls by input form" not in body
+
+
+def test_door_calls_that_used_no_flag_count_zero_in_every_input_form(world, tmp_path):
+    result = measure(world, tmp_path, DOOR_ROWS)
+    assert result["door_input"] == {"text_calls": 0, "text_failed": 0, "encoded_calls": 0, "guard_refusals": 0}
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "- with `--text`: 0 (0 failed)" in body

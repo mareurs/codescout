@@ -173,6 +173,20 @@ def measure(conn, since, exclude=()):
         f"and json_extract(input_json, '$._door.unparsed') is not null{ex}",
         (DOOR_TOOL, since, *ex_params),
     ).fetchone()[0]
+    text_present = "coalesce(json_array_length(json_extract(input_json, '$._door.text')), 0) > 0"
+    door_input = dict(
+        zip(
+            ("text_calls", "text_failed", "encoded_calls", "guard_refusals"),
+            conn.execute(
+                f"select coalesce(sum({text_present}), 0), "
+                f"coalesce(sum({text_present} and outcome != 'success'), 0), "
+                "coalesce(sum(json_extract(input_json, '$._door.encoded') = 1), 0), "
+                "coalesce(sum(error_msg like '%decoded from an escape%'), 0) "
+                f"from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json){ex}",
+                (DOOR_TOOL, since, *ex_params),
+            ).fetchone(),
+        )
+    )
     other_door_calls = conn.execute(
         f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?{ex}",
         (since, DOOR_TOOL, *ex_params),
@@ -197,6 +211,7 @@ def measure(conn, since, exclude=()):
         "doc_sessions": doc_sessions,
         "door": door,
         "door_unparsed": door_unparsed,
+        "door_input": door_input,
         "other_door_calls": other_door_calls,
         "excluded": {"sessions": excluded_sessions, "rows": excluded_rows},
         "run_command": tools.get("run_command", 0),
@@ -251,6 +266,16 @@ def render(result, days, db_label, command_line, now):
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
     else:
         lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
+    if door["calls"]:
+        door_input = result["door_input"]
+        lines += [
+            "",
+            "**Door calls by input form:**",
+            "",
+            f"- with `--text`: {door_input['text_calls']} ({door_input['text_failed']} failed)",
+            f"- with `--encoded`: {door_input['encoded_calls']}",
+            f"- refused by the control-character guard: {door_input['guard_refusals']}",
+        ]
     if result.get("door_unparsed"):
         lines += [
             "",
