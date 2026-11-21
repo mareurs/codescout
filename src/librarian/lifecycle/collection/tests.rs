@@ -253,6 +253,250 @@ fn a_sibling_collection_with_an_unreadable_file_does_not_affect_the_result() {
     ));
 }
 
+/// A box of two good entries and a third entry file whose body holds the bytes `\xff\xfe`: not
+/// UTF-8, so the read door refuses it.
+const BAD_ENTRY: &str = "docs/trackers/ledgers/a/2026-10-03-bad.md";
+
+fn box_with_a_non_utf8_entry() -> tempfile::TempDir {
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+        (
+            "docs/trackers/ledgers/a/2026-10-02-two.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let mut bytes = entry("open", "", "").into_bytes();
+    bytes.extend_from_slice(&[0xff, 0xfe]);
+    fs::write(t.path().join(BAD_ENTRY), bytes).unwrap();
+    t
+}
+
+#[test]
+fn load_collection_still_refuses_a_collection_with_an_unreadable_entry_file() {
+    let t = box_with_a_non_utf8_entry();
+    match load_collection(t.path(), "a") {
+        Err(CollectionLoadError::Unreadable(text)) => {
+            assert!(text.starts_with(&format!("{BAD_ENTRY}: ")), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        load_collection_dir(t.path(), "docs/trackers/ledgers/a"),
+        Err(CollectionLoadError::Unreadable(_))
+    ));
+    // The strict loader reports nothing as unread: it refuses instead.
+    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
+    assert!(load_collection(t.path(), "a").unwrap().unread.is_empty());
+}
+
+#[test]
+fn load_collection_lenient_reads_the_rest_of_a_collection_with_an_unreadable_entry_file() {
+    let t = box_with_a_non_utf8_entry();
+    let strict_reason = match load_collection(t.path(), "a") {
+        Err(CollectionLoadError::Unreadable(text)) => text
+            .strip_prefix(&format!("{BAD_ENTRY}: "))
+            .expect("the refusal names the file first")
+            .to_string(),
+        other => panic!("{other:?}"),
+    };
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    let mut got: Vec<&str> = loaded
+        .node()
+        .entries
+        .iter()
+        .map(|e| e.rel_path.as_str())
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            "docs/trackers/ledgers/a/2026-10-02-two.md"
+        ]
+    );
+    assert_eq!(loaded.node().unparsed, [BAD_ENTRY]);
+    assert_eq!(
+        loaded.unread,
+        [Unread {
+            rel_path: BAD_ENTRY.to_string(),
+            reason: strict_reason.clone(),
+        }]
+    );
+    // The reason is the one the refusal carries: no checkout root in it, no `; `.
+    assert!(!strict_reason.is_empty());
+    assert!(
+        !loaded.unread[0]
+            .reason
+            .contains(&t.path().display().to_string()),
+        "{:?}",
+        loaded.unread
+    );
+    assert!(!loaded.unread[0].reason.contains("; "));
+    // The folder-level loader has the same lenient twin.
+    let by_dir = load_collection_dir_lenient(t.path(), "docs/trackers/ledgers/a").unwrap();
+    assert_eq!(by_dir.unread, loaded.unread);
+}
+
+#[test]
+fn load_collection_lenient_reads_an_unreadable_archived_entry_file() {
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let rel = "docs/trackers/ledgers/a/archive/2026-09-01-old.md";
+    fs::create_dir_all(t.path().join(rel).parent().unwrap()).unwrap();
+    fs::write(t.path().join(rel), [0xff, 0xfe]).unwrap();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(loaded.node().entries.len(), 1);
+    assert_eq!(loaded.node().unparsed, [rel]);
+    assert_eq!(loaded.unread.len(), 1);
+    assert_eq!(loaded.unread[0].rel_path, rel);
+}
+
+#[test]
+fn load_collection_lenient_still_refuses_an_unreadable_readme() {
+    for readme in [
+        "docs/trackers/ledgers/a/readme.md",
+        "docs/trackers/ledgers/a/README.md",
+    ] {
+        let t = checkout(&[(
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        )]);
+        let mut bytes = LEDGER.as_bytes().to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        fs::write(t.path().join(readme), bytes).unwrap();
+        match load_collection_lenient(t.path(), "a") {
+            Err(CollectionLoadError::Unreadable(text)) => {
+                assert!(text.starts_with(&format!("{readme}: ")), "{text}");
+            }
+            other => panic!("{readme}: {other:?}"),
+        }
+        assert!(matches!(
+            load_collection_dir_lenient(t.path(), "docs/trackers/ledgers/a"),
+            Err(CollectionLoadError::Unreadable(_))
+        ));
+    }
+}
+
+#[test]
+fn load_collection_lenient_still_refuses_an_unreadable_second_readme() {
+    // Inside a collection folder `place` knows two roles of a Markdown file: the readme (any
+    // case, directly in the folder, the duplicate included) and the entry file. A second readme
+    // that cannot be read is a readme, not an entry file: the lenient loader does not tolerate it.
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/README.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let rel = "docs/trackers/ledgers/a/readme.md";
+    assert!(matches!(
+        crate::librarian::lifecycle::layout::place(rel),
+        Some(Ok(p)) if p.role == Role::CollectionReadme
+    ));
+    fs::write(t.path().join(rel), [0xff, 0xfe]).unwrap();
+    match load_collection_lenient(t.path(), "a") {
+        Err(CollectionLoadError::Unreadable(text)) => {
+            assert!(text.starts_with(&format!("{rel}: ")), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // A file with a stem that is no key is still an entry file by `place`: the tree judges its
+    // name, so the lenient loader tolerates its unreadable text like any entry file.
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let odd = "docs/trackers/ledgers/a/Bad_Name.md";
+    assert!(matches!(
+        crate::librarian::lifecycle::layout::place(odd),
+        Some(Ok(p)) if p.role == Role::Entry
+    ));
+    fs::write(t.path().join(odd), [0xff, 0xfe]).unwrap();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(loaded.unread.len(), 1);
+    assert_eq!(loaded.unread[0].rel_path, odd);
+}
+
+#[test]
+fn load_collection_lenient_has_no_unread_files_when_all_read() {
+    let t = checkout(&[
+        ("docs/trackers/ledgers/f/readme.md", &ledger_with_template()),
+        (
+            "docs/trackers/ledgers/f/2026-10-01-a.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let lenient = load_collection_lenient(t.path(), "f").unwrap();
+    assert!(lenient.unread.is_empty(), "{:?}", lenient.unread);
+    // Lenient and strict agree on a box that reads whole.
+    assert_eq!(lenient, load_collection(t.path(), "f").unwrap());
+}
+
+#[test]
+fn load_collection_lenient_refuses_what_the_strict_loader_refuses_besides_unreadable_files() {
+    let t = checkout(&[("docs/trackers/ledgers/a/readme.md", LEDGER)]);
+    assert!(matches!(
+        load_collection_lenient(t.path(), "nope"),
+        Err(CollectionLoadError::NotFound(_))
+    ));
+    assert!(matches!(
+        load_collection_lenient(t.path(), "../x"),
+        Err(CollectionLoadError::BadKey(_))
+    ));
+    assert!(matches!(
+        load_collection_dir_lenient(t.path(), "docs/trackers/ledgers"),
+        Err(CollectionLoadError::NotACollectionDir(_))
+    ));
+    let t = checkout(&[("docs/trackers/streams/s/readme.md", STREAM_NO_EXIT)]);
+    assert!(matches!(
+        load_collection_lenient(t.path(), "s"),
+        Err(CollectionLoadError::Broken(_))
+    ));
+}
+
+#[test]
+fn an_unread_entry_file_is_an_unparsed_file_of_the_tree() {
+    let t = box_with_a_non_utf8_entry();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    // Listed once in `unparsed`, so no check judges the collection without it.
+    assert_eq!(
+        loaded
+            .node()
+            .unparsed
+            .iter()
+            .filter(|p| *p == BAD_ENTRY)
+            .count(),
+        1
+    );
+    // The empty text it is built from reads as an entry with no frontmatter, so the tree also
+    // files an `Entry` problem for it that lists the missing fields. Later tasks name the file
+    // as unread and drop this problem from what they print.
+    let own: Vec<&TreeProblem> = loaded
+        .tree
+        .problems
+        .iter()
+        .filter(|p| p.to_string().contains(BAD_ENTRY))
+        .collect();
+    assert!(
+        own.iter().all(|p| matches!(p, TreeProblem::Entry { .. })),
+        "{own:?}"
+    );
+    assert_eq!(own.len(), 1, "{own:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_readme_that_links_out_of_the_root_is_unreadable() {
