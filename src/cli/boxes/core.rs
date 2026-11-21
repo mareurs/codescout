@@ -139,10 +139,25 @@ pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<S
         return Ok(CARD.to_string());
     };
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
-        return Ok(format!("{}\n  {}\n", core.usage, core.summary));
+        let mut text = format!("{}\n  {}\n", core.usage, core.summary);
+        // `check` runs the box's `check.py` after its findings, so its first docstring line is
+        // part of what `check` does in this box.
+        if verb == "check" {
+            if let Some(check) = names::script(root, key, "check") {
+                let said = if check.description.is_empty() {
+                    "no description (the script has no module docstring)"
+                } else {
+                    check.description.as_str()
+                };
+                text.push_str(&format!("  check.py of this box: {said}\n"));
+            }
+        }
+        return Ok(text);
     }
-    // `verbs` leaves out a script named like a core verb: the core answers that name (`check.py`
-    // runs only after the core `check`), so it is no verb of its own here.
+    // `verbs` leaves out every script named like a core verb: `list.py`, `show.py`, `find.py` and
+    // `help.py` never run, and `check.py` runs only after the core `check`, so `help check` (above)
+    // is where it shows. The open view does list `check.py` among the own verbs, marked "(runs
+    // after the core check)".
     let scripts = names::verbs(root, key);
     if let Some(script) = scripts.iter().find(|v| v.name == verb) {
         let bytes = std::fs::read(&script.path)
@@ -263,5 +278,35 @@ mod tests {
         let dir = repo_with_script("k", "list", "\"\"\"Shadow text.\"\"\"\n");
         let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
         assert!(!text.contains("Shadow text."), "{text}");
+    }
+
+    #[test]
+    fn help_of_check_adds_the_first_line_of_the_box_check_script() {
+        let dir = repo_with_script(
+            "k",
+            "check",
+            "\"\"\"Checks the notes.\n\nLong text.\n\"\"\"\nprint(1)\n",
+        );
+        let text = help_text(dir.path(), Some("k"), Some("check")).unwrap();
+        assert!(text.contains("codescout box <key> check"), "{text}");
+        assert!(text.contains("Checks the notes."), "{text}");
+        assert!(text.contains("check.py"), "{text}");
+        assert!(!text.contains("Long text."), "{text}");
+    }
+
+    #[test]
+    fn help_of_check_without_a_check_script_is_the_core_usage_only() {
+        let dir = repo_with_script("k", "note", "\"\"\"N.\"\"\"\n");
+        let text = help_text(dir.path(), Some("k"), Some("check")).unwrap();
+        let core = CORE.iter().find(|v| v.name == "check").unwrap();
+        assert_eq!(text, format!("{}\n  {}\n", core.usage, core.summary));
+    }
+
+    #[test]
+    fn help_of_check_says_when_check_py_has_no_docstring() {
+        let dir = repo_with_script("k", "check", "print(1)\n");
+        let text = help_text(dir.path(), Some("k"), Some("check")).unwrap();
+        assert!(text.contains("check.py"), "{text}");
+        assert!(text.contains("no module docstring"), "{text}");
     }
 }

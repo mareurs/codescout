@@ -56,7 +56,8 @@ fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
     }
 }
 
-/// Every script of `box_key` (`None`: the root box), core names included, sorted by name. A key
+/// Every `.py` file of `box_key` (`None`: the root box), sorted by name, the files that never run
+/// included (`list.py`): [`shadowed`] reports those, [`verbs`] and [`script`] leave them out. A key
 /// that is not a plain name has none. Only regular `*.py` files directly in the folder count, and a
 /// file whose stem is not a plain name is left out.
 fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
@@ -111,9 +112,14 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// The script `name` of `box_key` (`None`: the root box), core names included: `check` finds
-/// `check.py` through it.
+/// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
+/// never runs a script ([`core::never_runs_a_script`]: `find`, `help`, `list`, `show`), even when
+/// the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
+/// `check`. [`shadowed`] reads the files that never run.
 pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
+    if core::never_runs_a_script(name) {
+        return None;
+    }
     scripts(root, box_key).into_iter().find(|v| v.name == name)
 }
 
@@ -401,5 +407,25 @@ mod tests {
             Some("check".to_string())
         );
         assert!(shadowed(d.path(), "../l").is_empty());
+    }
+    #[test]
+    fn script_returns_none_for_a_name_that_never_runs_a_script() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".codescout/scripts/l");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["check", "find", "help", "list", "show", "note"] {
+            std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
+        }
+        for name in ["find", "help", "list", "show"] {
+            assert!(
+                script(d.path(), Some("l"), name).is_none(),
+                "{name}.py never runs, so `script` must not return it"
+            );
+        }
+        // `check.py` runs after the core `check`, and an own verb is found as before.
+        assert!(script(d.path(), Some("l"), "check").is_some());
+        assert!(script(d.path(), Some("l"), "note").is_some());
+        // `shadowed` still sees every file that never runs.
+        assert_eq!(shadowed(d.path(), "l").len(), 4);
     }
 }

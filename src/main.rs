@@ -216,17 +216,22 @@ enum Commands {
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
     /// then what the box declares, its own verbs (`.codescout/scripts/<key>/<verb>.py`, listed from
-    /// the file names and the first docstring line), the hot view and the readme; for the root, the
-    /// index and the state of the checkout. Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line
-    /// (or `NOT DONE — <reason>`) not.
+    /// the file names and the first docstring line), the hot view and the readme. The root view
+    /// has instead the index, the state of the checkout (branch, head, dirty paths, codescout
+    /// version, Python environment, OS), the collections with their lifecycle and hot count, the
+    /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
+    /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
     /// `codescout box <key> <verb> [args]`: the binary answers `check`, `find`, `help`, `list` and
-    /// `show` itself, in every box, with no script and no Python (`codescout box help` prints the
-    /// card). Any other verb runs the script `.codescout/scripts/<key>/<verb>.py` through
-    /// `codescout py`; its exit code passes through, 70 is the runner's failure. `codescout box
-    /// <key> check` prints the findings, then runs `check.py` (exit 1 findings). A script verb's new
-    /// files are committed when the readme says `commit: new-entries`; `git config
-    /// codescout.boxCommit false` forbids it in a checkout. Exit 1 when the commit step failed.
+    /// `show` itself, in every box, with no Python, except that `check` then runs the box's
+    /// `check.py` when it has one. A `find.py`, `help.py`, `list.py` or `show.py` never runs.
+    /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
+    /// docstring line of `check.py`. Any other verb runs the script
+    /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
+    /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
+    /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
+    /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
+    /// 1 when the commit step failed.
     ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.
