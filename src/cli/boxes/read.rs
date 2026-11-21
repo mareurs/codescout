@@ -146,11 +146,12 @@ fn unread_named<'a>(unread: &'a [Unread], wanted: &str, whole: bool) -> Option<&
     })
 }
 
-/// The refusal for `wanted` naming the entry file `file`, which the box could not read.
+/// The refusal for `wanted` naming the entry file `file`, which the box cannot read.
 fn unread_refusal(wanted: &str, file: &Unread) -> String {
     format!(
-        "{wanted:?} fits the entry file {}, which was not read; the other entries of the box show",
-        unread_line(file)
+        "{wanted:?} names the entry file {}, which cannot be read ({}); the other entries of the box can be shown",
+        clipped_to(&file.rel_path, UNREAD_PATH_CLIP),
+        clipped(&file.reason)
     )
 }
 
@@ -161,15 +162,35 @@ fn unread_refusal(wanted: &str, file: &Unread) -> String {
 /// Every refusal is one line; `key` is the box's key, which the refusals that point at `list --all`
 /// print.
 pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a Row<'a>, String> {
-    // A key is lowercase letters, digits and dashes, so a fragment of one is read in lowercase.
-    let fragment = wanted.trim().to_lowercase();
-    let title = normalise(wanted);
-    if fragment.is_empty() {
+    if wanted.trim().is_empty() {
         return Err(format!(
             "name an entry: a key, or a fragment of a key or a title; the box has {} entries, \
              list them with `codescout box {key} list --all`",
             rows.len()
         ));
+    }
+    match matching_pool(rows, wanted) {
+        Some(pool) => match pool.as_slice() {
+            [one] => Ok(one),
+            many => Err(tie(wanted, many)),
+        },
+        None => Err(format!(
+            "no entry matches {wanted:?} among the {} searched (live, terminal and archived); \
+             list them with `codescout box {key} list --all`",
+            rows.len()
+        )),
+    }
+}
+
+/// The entries that the deciding rule of [`resolve`] matches for `wanted`, live ones only when
+/// there is one: `None` when no rule matches (or `wanted` is empty). One entry is the answer, more
+/// are a tie.
+fn matching_pool<'a>(rows: &'a [Row<'a>], wanted: &str) -> Option<Vec<&'a Row<'a>>> {
+    // A key is lowercase letters, digits and dashes, so a fragment of one is read in lowercase.
+    let fragment = wanted.trim().to_lowercase();
+    let title = normalise(wanted);
+    if fragment.is_empty() {
+        return None;
     }
     let fits = |rule: usize, row: &Row<'_>| -> bool {
         let entry_key = row.node.key.as_str();
@@ -187,17 +208,9 @@ pub fn resolve<'a>(rows: &'a [Row<'a>], wanted: &str, key: &str) -> Result<&'a R
             continue;
         }
         let live: Vec<&'a Row<'a>> = hits.iter().copied().filter(|row| row.live).collect();
-        let pool = if live.is_empty() { hits } else { live };
-        return match pool.as_slice() {
-            [one] => Ok(one),
-            many => Err(tie(wanted, many)),
-        };
+        return Some(if live.is_empty() { hits } else { live });
     }
-    Err(format!(
-        "no entry matches {wanted:?} among the {} searched (live, terminal and archived); \
-         list them with `codescout box {key} list --all`",
-        rows.len()
-    ))
+    None
 }
 
 /// The refusal for `wanted` fitting `many` entries equally well.
@@ -407,9 +420,12 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     let row = match resolve(&all, &opts.entry, key) {
         Ok(row) => row,
         Err(why) => {
-            // A fragment that fits no entry but fits an unread file is that file's.
-            if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
-                return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
+            // A fragment that fits no entry at all but fits an unread file is that file's. A tie
+            // between entries stays a tie: the unread file does not hide it.
+            if matching_pool(&all, &opts.entry).is_none() {
+                if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
+                    return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
+                }
             }
             return Ok(not_done(json, &why));
         }
@@ -1790,7 +1806,7 @@ mod tests {
         r.ledger("k");
         entry_with_body(&r, "2026-11-05-bad", "Bad", false, "needle\n");
         entry_with_body(&r, "2026-11-04-ok", "Ok", false, "needle\n");
-        let loaded = load_collection(r.path(), "k").unwrap();
+        let loaded = load_collection_lenient(r.path(), "k").unwrap();
         let bytes = b"---\nentry_kind: f\ntitle: Bad\nstatus: open\nstatus_since: 2026-11-05\n\
                       created: 2026-11-05\n---\nneedle \xff\xfe\n"
             .to_vec();
@@ -1968,7 +1984,7 @@ mod tests {
             assert_eq!(out.code, 2, "{wanted}: {out:?}");
             assert!(out.stdout.starts_with("NOT DONE — "), "{wanted}: {out:?}");
             assert!(out.stdout.contains(BAD_ENTRY), "{wanted}: {out:?}");
-            assert!(out.stdout.contains("was not read"), "{wanted}: {out:?}");
+            assert!(out.stdout.contains("cannot be read"), "{wanted}: {out:?}");
             assert!(
                 !out.stdout.contains("no entry matches"),
                 "{wanted}: {out:?}"
@@ -1982,6 +1998,21 @@ mod tests {
         // A text that no entry and no unread file fits is still `no entry matches`.
         let none = show_of(&r, &["zzz"]);
         assert!(none.stdout.contains("no entry matches"), "{none:?}");
+    }
+
+    #[test]
+    fn show_of_a_tie_between_entries_keeps_the_tie_when_an_unread_file_fits_too() {
+        // `2026-11` fits `old`, `new` and the unread `bad` by key; the two live entries tie, and
+        // the refusal lists them: the unread file does not hide the ambiguity.
+        let r = box_of_four();
+        write_bad_entry(&r);
+        let out = show_of(&r, &["2026-11"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("equally well"), "{out:?}");
+        assert!(out.stdout.contains("2026-11-05-new"), "{out:?}");
+        assert!(out.stdout.contains("2026-11-01-old"), "{out:?}");
+        assert!(!out.stdout.contains(BAD_ENTRY), "{out:?}");
+        assert!(!out.stdout.contains("cannot be read"), "{out:?}");
     }
 
     #[test]
