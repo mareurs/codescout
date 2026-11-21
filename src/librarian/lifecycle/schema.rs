@@ -97,6 +97,8 @@ pub struct CollectionSchema {
     pub stale_after_days: Option<u32>,
     /// Whether a write that creates an entry is committed (`commit: new-entries`).
     pub commit_new_entries: bool,
+    /// The name of the template the box was made from; `None` when the readme has no `template` key.
+    pub template: Option<String>,
 }
 
 /// One problem in a collection schema.
@@ -166,9 +168,11 @@ pub const KEY_HOT_CAP: &str = "hot_cap";
 pub const KEY_STALE_AFTER: &str = "stale_after";
 /// The readme key that asks for new entries to be committed; its only value is `new-entries`.
 pub const KEY_COMMIT: &str = "commit";
+/// The readme key that names the template a box was made from.
+pub const KEY_TEMPLATE: &str = "template";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 12] = [
+pub const SCHEMA_KEYS: [&str; 13] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -181,6 +185,7 @@ pub const SCHEMA_KEYS: [&str; 12] = [
     KEY_HOT_CAP,
     KEY_STALE_AFTER,
     KEY_COMMIT,
+    KEY_TEMPLATE,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -400,6 +405,23 @@ fn parse_commit(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> bool {
     errs.push(malformed(KEY_COMMIT, "must be `new-entries`, or absent"));
     false
 }
+/// The name of the template a box was made from: a string that `Key::parse` accepts.
+fn parse_template_key(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<String> {
+    let raw = present(fm, KEY_TEMPLATE)?;
+    match raw
+        .as_str()
+        .filter(|s| crate::librarian::identity::key::Key::parse(s).is_ok())
+    {
+        Some(name) => Some(name.to_string()),
+        None => {
+            errs.push(malformed(
+                KEY_TEMPLATE,
+                "must be the name of a template: lowercase letters and digits with single hyphens between runs",
+            ));
+            None
+        }
+    }
+}
 
 /// Parse a collection's schema from its `readme.md` frontmatter, collecting every error.
 pub fn parse_schema(
@@ -461,6 +483,7 @@ pub fn parse_schema(
     let hot_cap = parse_hot_cap(fm, &mut errs);
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
     let commit_new_entries = parse_commit(fm, &mut errs);
+    let template = parse_template_key(fm, &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -488,6 +511,7 @@ pub fn parse_schema(
                 hot_cap,
                 stale_after_days,
                 commit_new_entries,
+                template,
             })
         }
         _ => Err(errs),
@@ -571,9 +595,34 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_twelve_keys_and_commit_is_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 12);
+    fn schema_keys_has_thirteen_keys_and_template_is_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 13);
+        assert_eq!(SCHEMA_KEYS[12], "template");
         assert_eq!(SCHEMA_KEYS[11], "commit");
+    }
+
+    #[test]
+    fn template_is_read_as_a_name_and_absent_is_none() {
+        let text = format!("{LEDGER}template: worklog\n");
+        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        assert_eq!(s.template.as_deref(), Some("worklog"));
+        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        assert_eq!(s.template, None);
+    }
+
+    #[test]
+    fn a_template_value_that_is_no_name_is_malformed() {
+        for bad in ["\"Work Log\"", "\"a/b\"", "\"\"", "5", "[worklog]"] {
+            let text = format!("{LEDGER}template: {bad}\n");
+            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed { key: "template", detail } if detail.contains("name of a template")
+                )),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 
     #[test]
