@@ -199,14 +199,19 @@ impl<'a> CallRecord<'a> {
 }
 
 /// The input as its usage row keeps it: the effective input, and under the reserved top-level key
-/// `_door` the fields that came from `--text` (as JSON Pointers) and whether `--encoded` was
-/// given. A call that used neither has no `_door`. A reserved key, not a column: the lean INSERT
-/// of `record_call` fails on a schema it does not match, so a new column would cost a migration.
-fn annotated(input: &Value, text: &[String], encoded: bool) -> Value {
+/// `_door` the fields that came from `--text` (as JSON Pointers), whether `--encoded` was given and,
+/// when a verb made the call, `via` (the form that made it, so a count can tell it from the door's
+/// JSON form). A call that used none of these has no `_door`. A reserved key, not a column: the lean
+/// INSERT of `record_call` fails on a schema it does not match, so a new column would cost a migration.
+fn annotated(input: &Value, text: &[String], encoded: bool, via: Option<&str>) -> Value {
     let mut recorded = input.clone();
-    if !text.is_empty() || encoded {
+    if !text.is_empty() || encoded || via.is_some() {
         if let Some(object) = recorded.as_object_mut() {
-            object.insert("_door".into(), json!({"text": text, "encoded": encoded}));
+            let mut door = json!({"text": text, "encoded": encoded});
+            if let Some(via) = via {
+                door["via"] = json!(via);
+            }
+            object.insert("_door".into(), door);
         }
     }
     recorded
@@ -330,15 +335,19 @@ pub(crate) async fn call_tool(
     if !encoded {
         if let Some(hit) = find_control_escape(&input) {
             let (error, hint) = guard_refusal(&hit);
-            return record.refuse(&annotated(&input, &requested, encoded), error, Some(hint));
+            return record.refuse(
+                &annotated(&input, &requested, encoded, None),
+                error,
+                Some(hint),
+            );
         }
     }
     let mut filled: Vec<String> = Vec::new();
     if let Err(error) = fill_text_fields(&mut input, texts, stdin, &mut filled) {
-        return record.refuse(&annotated(&input, &requested, encoded), error, None);
+        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
     }
     if let Some(error) = alias_collision(librarian_param_aliases(tool), &input, &filled) {
-        return record.refuse(&annotated(&input, &requested, encoded), error, None);
+        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
     }
     // The MCP server resolves a `workspace` pin and fails loudly when it cannot; the door has one
     // project, so it refuses the key rather than answer from another project in silence.
@@ -349,18 +358,62 @@ pub(crate) async fn call_tool(
             Some("drop `workspace` and name the project with `--project <dir>`".into()),
         );
     }
-    let Some(inner) = all_tools().into_iter().find(|t| t.name() == tool) else {
+    let Some(inner) = registered_tool(tool) else {
         return failure(format!("`{tool}` is not a registered tool"), None);
     };
+    let result =
+        run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
+    outcome_of_result(result)
+}
+/// A librarian tool by name, or `None` when `tool` is not registered.
+fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::tools::Tool>> {
+    all_tools().into_iter().find(|t| t.name() == tool)
+}
+
+/// Run `tool` on `input` as the door does, and record the call: the parameter aliases are applied,
+/// the tool runs under the write lock when the call is a write, one `usage.db` row is written with
+/// `_door.via` set to `via`, and the answer carries the door's guide. The door's own [`call_tool`]
+/// and the `codescout doc` verbs both end here, so the row and the guide exist once.
+///
+/// `input` is the tool's argument object, already complete. A tool that errs and a refusal at the
+/// write lock come back as `Err` after the failed row is written; a `tool` that is not registered
+/// comes back as `Err` and leaves no row.
+#[allow(dead_code)] // the `codescout doc` verbs are its callers (the plan's next tasks)
+pub(crate) async fn run_recorded(
+    ctx: &ToolContext,
+    tool: &str,
+    input: Value,
+    via: &'static str,
+) -> anyhow::Result<Value> {
+    let Some(inner) = registered_tool(tool) else {
+        anyhow::bail!("`{tool}` is not a registered tool");
+    };
+    let record = CallRecord::start(ctx, tool);
+    run_recorded_tail(ctx, &record, tool, &*inner, input, &[], false, Some(via)).await
+}
+
+/// The tail that [`call_tool`] and [`run_recorded`] share: alias normalisation, the tool under its
+/// write lock, the usage row, the guide.
+#[allow(clippy::too_many_arguments)]
+async fn run_recorded_tail(
+    ctx: &ToolContext,
+    record: &CallRecord<'_>,
+    tool: &str,
+    inner: &dyn crate::librarian::tools::Tool,
+    mut input: Value,
+    filled: &[String],
+    encoded: bool,
+    via: Option<&str>,
+) -> anyhow::Result<Value> {
     normalize_params(&mut input, librarian_param_aliases(tool));
 
     // From here the call reaches the tool: a refusal at the lock is a failed call and is recorded
     // with it. The recording sits after the tool returns and before the answer is built, so it
     // never changes what is printed (a failure of its own goes to stderr).
-    let result = run_tool(ctx, tool, &*inner, input.clone()).await;
-    record.write(&annotated(&input, &filled, encoded), &result);
+    let result = run_tool(ctx, tool, inner, input.clone()).await;
+    record.write(&annotated(&input, filled, encoded, via), &result);
     // After the record, so the guide never changes what the usage row holds.
-    let result = result.map(|mut answer| {
+    result.map(|mut answer| {
         attach_door_guide(
             &mut answer,
             tool,
@@ -369,8 +422,7 @@ pub(crate) async fn call_tool(
             guide_hints_dir(),
         );
         answer
-    });
-    outcome_of_result(result)
+    })
 }
 
 /// The write lock for a call the server would also treat as a write (held until the tool body
@@ -664,5 +716,39 @@ mod guide_tests {
         let mut a = json!(["x"]);
         attach_door_guide(&mut a, "doc", &find(), Some("sess-1"), hints);
         assert_eq!(a, json!(["x"]));
+    }
+}
+#[cfg(test)]
+mod annotated_tests {
+    use super::*;
+
+    fn input() -> Value {
+        json!({"action": "get", "id": "x"})
+    }
+
+    #[test]
+    fn annotated_marks_the_form_of_a_verb_call() {
+        let recorded = annotated(&input(), &[], false, Some("doc-verb"));
+        assert_eq!(
+            recorded["_door"],
+            json!({"text": [], "encoded": false, "via": "doc-verb"})
+        );
+    }
+
+    #[test]
+    fn annotated_without_text_encoded_or_via_adds_no_door_key() {
+        let recorded = annotated(&input(), &[], false, None);
+        assert!(recorded.get("_door").is_none(), "{recorded}");
+        assert_eq!(recorded, input());
+    }
+
+    #[test]
+    fn annotated_keeps_text_and_encoded_when_there_is_no_via() {
+        let recorded = annotated(&input(), &["/body".to_string()], true, None);
+        assert_eq!(
+            recorded["_door"],
+            json!({"text": ["/body"], "encoded": true})
+        );
+        assert!(recorded["_door"].get("via").is_none());
     }
 }
