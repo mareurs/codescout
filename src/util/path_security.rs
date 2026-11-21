@@ -1948,8 +1948,8 @@ pub fn commit_message_backtick_hazard(command: &str) -> Option<String> {
     None
 }
 
-/// What the shell would expand in a `codescout call` / `codescout box` command before
-/// codescout reads its text. See [`door_shell_hazard`].
+/// What the shell would expand in a `codescout call` / `codescout box` / `codescout doc
+/// create|update` command before codescout reads its text. See [`door_shell_hazard`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoorShellHazard {
     /// A heredoc whose delimiter is bare (`<<EOF`, `<<-EOF`): the shell runs backticks
@@ -1958,6 +1958,10 @@ pub enum DoorShellHazard {
     /// A double-quoted JSON argument (a double-quoted word starting with `{`) holding an
     /// unescaped backtick or `$`. `excerpt` is the first 40 characters of the word.
     DoubleQuotedJson { excerpt: String },
+    /// A double-quoted word that directly follows `--body` (`--body "…"` or `--body="…"`) in a
+    /// `codescout doc create|update` command, holding an unescaped backtick or `$`. `excerpt`
+    /// is the first 40 characters of the word.
+    DoubleQuotedBody { excerpt: String },
 }
 
 /// Whether byte `pos` of `s` sits inside a quoted span, by the quote rules the door scan uses:
@@ -1985,43 +1989,97 @@ fn is_quoted_at(s: &str, pos: usize) -> bool {
     in_single || in_double
 }
 
-/// The shell expansion hazard in a `codescout call` / `codescout box` command, or `None`
-/// when there is none.
+/// Which door invocations a command (heredoc bodies stripped) runs at an unquoted position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoorInvocations {
+    /// `codescout call …` or `codescout box …`.
+    pub call_or_box: bool,
+    /// `codescout doc create …` or `codescout doc update …`.
+    pub doc_verb: bool,
+}
+
+/// The door invocations in `s`, a command with its heredoc bodies already stripped.
+fn door_invocations_in(s: &str) -> DoorInvocations {
+    static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let invocation = DOOR_INVOCATION.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:call|box|(doc\s+(?:create|update)))\b")
+            .expect("DOOR_INVOCATION regex compiles")
+    });
+    let mut found = DoorInvocations {
+        call_or_box: false,
+        doc_verb: false,
+    };
+    for cap in invocation.captures_iter(s) {
+        let Some(word) = cap.get(1) else { continue };
+        if is_quoted_at(s, word.start()) {
+            continue;
+        }
+        if cap.get(2).is_some() {
+            found.doc_verb = true;
+        } else {
+            found.call_or_box = true;
+        }
+    }
+    found
+}
+
+/// Which door invocations `command` runs at an unquoted position. `run_command` uses it to
+/// pick the hint for the verb the agent ran.
+pub fn door_invocations(command: &str) -> DoorInvocations {
+    door_invocations_in(strip_heredoc_bodies(command).as_ref())
+}
+
+/// True when `s[..quote]` ends in `--body ` or `--body=` (the flag as a whole word), so the
+/// double quote at `quote` opens the body word.
+fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
+    let before = &s[..quote];
+    let flag = if let Some(eq) = before.strip_suffix('=') {
+        eq
+    } else {
+        let trimmed = before.trim_end();
+        if trimmed.len() == before.len() {
+            return false;
+        }
+        trimmed
+    };
+    flag.strip_suffix("--body")
+        .is_some_and(|head| head.chars().next_back().is_none_or(char::is_whitespace))
+}
+
+/// The shell expansion hazard in a `codescout call` / `codescout box` / `codescout doc
+/// create|update` command, or `None` when there is none.
 ///
 /// `run_command` hands its input to `sh -c`. The door verbs take a markdown body, and
-/// markdown carries backticks and `$`. Put that body in an unquoted heredoc or a
-/// double-quoted JSON argument and the shell runs the backticks and expands the `$`
-/// before codescout reads a byte, with no report. Same shape and same reason as
+/// markdown carries backticks and `$`. Put that body in an unquoted heredoc, a double-quoted
+/// JSON argument or a double-quoted `--body` and the shell runs the backticks and expands the
+/// `$` before codescout reads a byte, with no report. Same shape and same reason as
 /// [`commit_message_backtick_hazard`], so the scan is built the same way.
 ///
-/// **Checked** (only when the command, heredoc bodies stripped, runs `codescout call` or
-/// `codescout box` at an unquoted position, with or without a path prefix; the words inside
-/// an `echo "see codescout box docs"` are not an invocation):
+/// **Checked** (only when the command, heredoc bodies stripped, runs `codescout call`,
+/// `codescout box`, `codescout doc create` or `codescout doc update` at an unquoted position,
+/// with or without a path prefix; the words inside an `echo "see codescout box docs"` are not
+/// an invocation):
 ///
 /// - An unquoted `<<` / `<<-` whose delimiter is bare: [`DoorShellHazard::UnquotedHeredoc`].
 ///   `<<'EOF'`, `<<"EOF"` and `<<\EOF` are safe and pass; `<<<` takes no body.
 /// - A double-quoted word that starts with `{` and holds an unescaped backtick or `$`:
 ///   [`DoorShellHazard::DoubleQuotedJson`].
+/// - For `codescout doc create|update`, a double-quoted word that directly follows `--body`
+///   (`--body "…"` or `--body="…"`) and holds an unescaped backtick or `$`:
+///   [`DoorShellHazard::DoubleQuotedBody`]. `--body -` (stdin) and `--body '…'` pass.
 ///
-/// **Not checked:** any other argument (`--project "$PWD"` may expand on purpose), and
-/// anything inside single quotes, an apostrophe in a single-quoted body included. Heredoc
-/// bodies are stripped first, so a command that merely *mentions* `codescout call` in a
-/// message body is not a door call. Heredoc detection reuses [`heredoc_opener`], the one
-/// pattern [`strip_heredoc_bodies`] uses, so the two cannot disagree about what opens a body.
+/// **Not checked:** any other argument (`--project "$PWD"` or `--title "$X"` may expand on
+/// purpose), `codescout doc get|find|…`, and anything inside single quotes, an apostrophe in a
+/// single-quoted body included. Heredoc bodies are stripped first, so a command that merely
+/// *mentions* `codescout call` in a message body is not a door call. Heredoc detection reuses
+/// [`heredoc_opener`], the one pattern [`strip_heredoc_bodies`] uses, so the two cannot
+/// disagree about what opens a body.
 pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
     let stripped = strip_heredoc_bodies(command);
     let s: &str = stripped.as_ref();
 
-    static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let invocation = DOOR_INVOCATION.get_or_init(|| {
-        Regex::new(r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:call|box)\b")
-            .expect("DOOR_INVOCATION regex compiles")
-    });
-    if !invocation
-        .captures_iter(s)
-        .filter_map(|cap| cap.get(1))
-        .any(|word| !is_quoted_at(s, word.start()))
-    {
+    let found = door_invocations_in(s);
+    if !found.call_or_box && !found.doc_verb {
         return None;
     }
 
@@ -2030,6 +2088,8 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
     let mut in_double = false;
     // `Some(start)` while inside a double-quoted word that starts with `{`.
     let mut json_word: Option<usize> = None;
+    // `Some(start)` while inside a double-quoted word that follows `--body` (doc verbs only).
+    let mut body_word: Option<usize> = None;
     let mut i = 0;
     while i < s.len() {
         let rest = &s[i..];
@@ -2049,6 +2109,11 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
             '"' if !in_single => {
                 in_double = !in_double;
                 json_word = if in_double && s[i + step..].starts_with('{') {
+                    Some(i + step)
+                } else {
+                    None
+                };
+                body_word = if in_double && found.doc_verb && quote_follows_body_flag(s, i) {
                     Some(i + step)
                 } else {
                     None
@@ -2080,6 +2145,15 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
                 if let Some(start) = json_word {
                     return Some(DoorShellHazard::DoubleQuotedJson {
                         excerpt: s[start..].chars().take(40).collect(),
+                    });
+                }
+                if let Some(start) = body_word {
+                    return Some(DoorShellHazard::DoubleQuotedBody {
+                        excerpt: s[start..]
+                            .chars()
+                            .take_while(|&ch| ch != '"')
+                            .take(40)
+                            .collect(),
                     });
                 }
             }
@@ -9792,12 +9866,46 @@ EOF"#;
                 "echo \"see codescout box docs\"; cat <<EOF >f\nx\nEOF",
                 None,
             ),
-        ];
+            // `codescout doc create|update`: the short form of the door.
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body - <<'EOF'\nb `x` $y\nEOF",
+                None,
+            ),
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body - <<EOF\nb `x` $y\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "./target/debug/codescout doc update ID --body - <<EOF\nb\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout doc update ID --body \"run `ls`\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout doc update ID --body=\"$HOME\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            ("codescout doc update ID --body 'run `ls`'", None),
+            ("codescout doc update ID --body \"plain text\"", None),
+            ("codescout doc update ID --title \"$X\" --body -", None),
+            ("codescout doc get ID --heading \"## A `x`\"", None),
+            ("codescout doc find --semantic \"a `b`\"", None),
+            ("codescout doc get ID <<EOF\nx\nEOF", None),
+            ("echo \"run codescout doc create\"", None),
+            ("codescout call doc '{}' --body \"$HOME\"", None),
+            ];
         for (cmd, want) in rows {
             let got = door_shell_hazard(cmd);
             // The excerpt text is pinned separately; the table pins the variant.
             let same = match (&got, &want) {
                 (Some(DoubleQuotedJson { .. }), Some(DoubleQuotedJson { .. })) => true,
+                (Some(DoubleQuotedBody { .. }), Some(DoubleQuotedBody { .. })) => true,
                 (g, w) => g == w,
             };
             assert!(same, "command {cmd:?}: expected {want:?}, got {got:?}");
@@ -9816,6 +9924,25 @@ EOF"#;
                 assert!(excerpt.starts_with("{\\\"body\\\""), "{excerpt:?}");
             }
             other => panic!("expected DoubleQuotedJson, got {other:?}"),
+        }
+    }
+    /// The excerpt of a `--body` hazard is the start of the body word, capped at 40 characters
+    /// and cut at the closing quote.
+    #[test]
+    fn door_shell_hazard_body_excerpt_is_the_body_word_capped_at_forty_chars() {
+        let long = "codescout doc update ID --body=\"a long markdown body with `code` in it, more text\" --json";
+        match door_shell_hazard(long) {
+            Some(DoorShellHazard::DoubleQuotedBody { excerpt }) => {
+                assert_eq!(excerpt.chars().count(), 40, "{excerpt:?}");
+                assert!(excerpt.starts_with("a long markdown body"), "{excerpt:?}");
+            }
+            other => panic!("expected DoubleQuotedBody, got {other:?}"),
+        }
+        match door_shell_hazard("codescout doc update ID --body \"run `ls`\" --json") {
+            Some(DoorShellHazard::DoubleQuotedBody { excerpt }) => {
+                assert_eq!(excerpt, "run `ls`");
+            }
+            other => panic!("expected DoubleQuotedBody, got {other:?}"),
         }
     }
 

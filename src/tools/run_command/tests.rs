@@ -2067,6 +2067,67 @@ async fn acknowledge_risk_lifts_the_door_shell_gate() {
     };
     assert!(!text.contains("is unquoted"), "got: {text}");
 }
+/// The short form of the door: a `codescout doc update` with an unquoted heredoc is refused
+/// before anything runs, and the hint names `--body -` and a quoted delimiter. A double-quoted
+/// `--body` with a backtick is refused too; `acknowledge_risk=true` lifts the gate (the binary
+/// path does not exist, so the command then fails at the executor, past this gate).
+#[tokio::test]
+async fn run_command_refuses_a_doc_verb_with_an_unquoted_heredoc_and_names_body_dash() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout doc update ID --body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("an unquoted heredoc on a doc verb must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("is unquoted"), "got: {msg}");
+    let hint = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(hint.contains("--body - <<'EOF'"), "hint: {hint}");
+    assert!(hint.contains("quoted delimiter"), "hint: {hint}");
+    assert!(
+        !hint.contains("codescout call doc"),
+        "a doc-verb refusal does not teach the call form: {hint}"
+    );
+
+    let outcome = RunCommand
+        .call(json!({"command": cmd, "acknowledge_risk": true}), &ctx)
+        .await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+
+    let quoted = "./no-such-dir/codescout doc update ID --body \"run `ls`\"";
+    let err = RunCommand
+        .call(json!({"command": quoted}), &ctx)
+        .await
+        .expect_err("a double-quoted --body with a backtick must be refused");
+    assert!(
+        err.to_string().contains("--body text is in double quotes"),
+        "got: {err}"
+    );
+}
+
+/// Paired control: the same doc verb with a quoted delimiter is not refused by this gate.
+#[tokio::test]
+async fn run_command_runs_a_doc_verb_with_a_quoted_heredoc_past_the_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout doc update ID --body - <<'EOF'\nrun `ls` and $HOME\nEOF";
+    let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        !text.contains("is unquoted") && !text.contains("is in double quotes"),
+        "got: {text}"
+    );
+}
 
 /// FR-14: the wait-loop gate refuses before anything is spawned, names the pid route, and
 /// keeps `acknowledge_risk` as the escape. Both calls are inert: `false &&` stops the loop
