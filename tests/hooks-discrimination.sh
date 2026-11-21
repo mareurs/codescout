@@ -2076,6 +2076,7 @@ rm -rf "$T"
 # about the other three.
 
 S_A=route-sess-A
+S_B=route-sess-B
 
 new_repo
 echo a > a.txt
@@ -2798,6 +2799,93 @@ CLAUDE_CODE_SESSION_ID="$B" git add -- c.txt
 eq "the recorder ran after the commit" "$(owner_of c.txt)" "$B"
 eq "a committed pair writes no note" "$(lost_rows b.txt)" "0"
 hasnt "and refuses nothing" "$(guard "$A")" "$LOST_SAYS"
+rm -rf "$T"
+
+# U-61. A recorder run by an OBSERVER (its parent is not a staging verb) that lands between a
+# stager's index write and the stager's own recorder run used to log the stager's blob `-` /
+# `not-staging`, and the stager's run then kept that row: the guard refused the stager's own
+# commit, and re-adding identical content did not repair it. Measured with the real recorder
+# (docs/trackers/codescout-usage-frictions.md U-61): 58 of 60 adds, three observers in a loop.
+#
+# The shim holds the recorder of a `git add` until $T/go exists, which puts an observer between the
+# write and the run on purpose; the observer itself (parent: bash) is not held.
+u61_repo() {
+    new_repo
+    cat > .git/hooks/post-index-change <<SHIM
+#!/usr/bin/env bash
+case "\$(tr '\\0' ' ' < "/proc/\$PPID/cmdline")" in
+    *" add "*) while [ ! -e "$T/go" ]; do sleep 0.02; done ;;
+esac
+exec "$SRC/post-index-change-stage-log.sh" "\$@"
+SHIM
+    chmod +x .git/hooks/post-index-change
+}
+# Start `git add -- f.txt` as $S_A, wait for its index write, run an observer, then release the add.
+u61_race() {
+    echo a > f.txt
+    CLAUDE_CODE_SESSION_ID="$S_A" git add -- f.txt &
+    _u61_pid=$!
+    for _ in $(seq 1 300); do
+        [ -n "$(git ls-files --stage -- f.txt)" ] && break
+        sleep 0.02
+    done
+    CLAUDE_CODE_SESSION_ID="$S_B" bash -c '.git/hooks/post-index-change'
+    "$@"
+    touch "$T/go"
+    wait "$_u61_pid"
+}
+u61_repo
+u61_race true
+eq "u61: an observer between the write and the run does not take the stager's row" \
+    "$(owner_of f.txt)" "$S_A"
+eq "u61: and the route is the stager's" "$(route_of f.txt)" "named"
+has "u61: so the guard lets the stager commit" "$(guard "$S_A")" "EXIT=0"
+rm -rf "$T"
+
+# The observer's row is NOT replaced when it is older than the stager's write: an unseen actor
+# staged f.txt (its recorder never ran), an observer logged it, and a LATER add by another session
+# names f.txt without changing it. That session did not stage it, so the row must stay unowned.
+new_repo
+echo a > f.txt
+git -c core.hooksPath=/nonexistent add -- f.txt
+CLAUDE_CODE_SESSION_ID="$S_B" bash -c '.git/hooks/post-index-change'
+sleep 0.1
+echo b > g.txt
+CLAUDE_CODE_SESSION_ID="$S_A" git add -- f.txt g.txt
+eq "u61: a later add that names an unchanged path does not claim an unseen actor's pair" \
+    "$(owner_of f.txt)" "-"
+eq "u61: the older row keeps its route" "$(route_of f.txt)" "not-staging"
+eq "u61: the path the add did change is the stager's" "$(owner_of g.txt)" "$S_A"
+rm -rf "$T"
+
+# A row written before rows carried a time has nothing to compare, so it is never replaced.
+u61_strip_ts() {
+    awk -F'\t' -v OFS='\t' '{ print $1, $2, $3, $4, $5 }' .git/session-stage-log > .git/stripped
+    mv -f .git/stripped .git/session-stage-log
+}
+u61_repo
+u61_race u61_strip_ts
+eq "u61: an observer's row from before rows carried a time is kept" "$(owner_of f.txt)" "-"
+eq "u61: with its route" "$(route_of f.txt)" "not-staging"
+rm -rf "$T"
+
+# Two recorder runs must not interleave their read-modify-write of the log: the later `mv` replaced the
+# earlier run's rows with a file built from a log that did not have them yet (23 of 60 adds lost their
+# `named` row with the rule above in place and no lock, 0 of 60 with the lock). Holding the lock from
+# outside must keep a recorder run from writing; releasing it must let the run finish.
+new_repo
+echo a > f.txt
+exec 8> .git/session-stage-log.lock
+flock 8
+CLAUDE_CODE_SESSION_ID="$S_A" git add -- f.txt &
+_u61_lock_pid=$!
+sleep 0.5
+_u61_while_held="$(owner_of f.txt)"
+flock -u 8
+wait "$_u61_lock_pid"
+exec 8>&-
+eq "u61: a recorder run waits while the log's lock is held" "$_u61_while_held" "NO-LOG"
+eq "u61: and records once it is released" "$(owner_of f.txt)" "$S_A"
 rm -rf "$T"
 
 echo
