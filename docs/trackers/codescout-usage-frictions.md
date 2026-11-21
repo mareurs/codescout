@@ -902,7 +902,11 @@ anchoring commit
 
 **Severity:** med (the recommended step is unusable in this setup).
 
-**Status:** open. Not verified: why the history directories are unreadable here, or whether the tool answers in another profile.
+**Status:** partly fixed in `d63ee29ac`.
+
+**Fixed:** `--help` and `-h` print `USAGE` and an `OPTIONS` block (`--since`, `--all`, `--context`) and exit 0 before any scan. Repeated coverage gaps print once per reason with `(N occurrences)`. Measured on the real machine after the change: one path gave 139,051 output lines before (the history had grown since the 61,008 above) and 19 after, with 14 distinct reasons. The exit code and the verdict are unchanged. Red tests `test_a_help_flag_prints_the_usage_and_scans_nothing` and `test_a_coverage_gap_that_repeats_is_printed_once_with_its_count`; guard `test_a_coverage_gap_that_occurs_once_keeps_its_plain_line`.
+
+**Still open:** the verdict on this machine is still `UNKNOWN` for every path. The tool names the cause itself: `Claude inherited history has an unverified native root enqueue boundary` (40,445 of the gap occurrences) and `unreadable Claude history directory` (3). Not verified: why those directories are unreadable here, or whether the tool answers in another profile. The commit-guard refusal still sends the reader to a tool that cannot answer on this machine.
 
 ### U-61 — A plain `git add` of six paths left four of them unattributed (`not-staging`), the pathspec commit refused them as another session's, and only changed content cleared it
 
