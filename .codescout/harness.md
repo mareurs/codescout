@@ -27,6 +27,10 @@ Regenerable, and not committed: the databases (`*.db`), the logs and the locks, 
 - A collection readme with `commit: new-entries` makes `codescout box <key> <verb>` commit the entries a verb created. `git config codescout.boxCommit false` vetoes it in a checkout. The command exits 1 when the commit step failed (a hook refused, or the commit could not be identified); otherwise the verb's own code passes through.
 - `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. `check` is not a verb. Exit 0 means nothing found, 1 findings, 2 not shown or not done; a non-zero code of `check.py` passes through, so a `check.py` that exits 1 or 2 looks like findings or a refusal.
 
+## Platforms
+
+`codescout box` is supported on Unix. It is not supported on Windows for now. The commit step runs `git` as a process and quotes each path as one word of a POSIX shell command line (`quote_path` in `src/cli/boxes/commit.rs`). The tests of that step that need a symbolic link, a unix file mode or raw file-name bytes are `#[cfg(unix)]`, so they do not run on Windows. No run of `codescout py`, `codescout call doc` or `codescout box` on Windows has been made. Revisit this line when that run is made.
+
 ## Safety
 
 A verb runs with the user's full rights. Whoever clones a repository and runs `codescout box <key> <verb>` runs that repository's code, and the permission prompt of the harness and code review are the only gates. A permission rule that allows every `codescout box` call allows every script in the repository.
