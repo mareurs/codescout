@@ -67,7 +67,7 @@
 - [ ] **Step 4: Wire step 2.7 in `run_command_inner`.** Refuse with `RecoverableError::with_hint`. Exact text:
   - error for `UnquotedHeredoc`: ``the heredoc `<<{delimiter}` is unquoted, so the shell runs backticks and expands `$` in its body before codescout reads it``
   - error for `DoubleQuotedJson`: ``the JSON argument is in double quotes, so the shell runs backticks and expands `$` in it before codescout reads it: {excerpt}``
-  - hint (both): ``Put the body after the command with a quoted delimiter, and keep the JSON in single quotes:\n  codescout call doc '{"action":"create","kind":"…","title":"…"}' --text body - <<'EOF'\n  <markdown>\n  EOF\nFor a whole-body overwrite of an existing artifact use `update` with `--text /patch/body -`.\nPass acknowledge_risk=true if the expansion is intended.``
+  - hint (both): ``Put the body after the command with a quoted delimiter, and keep the JSON in single quotes:\n  codescout call doc '{"action":"create","kind":"…","title":"…"}' --text body - <<'EOF'\n  <markdown>\n  EOF\nAn update that overwrites a whole body:\n  codescout call doc '{"action":"update","id":"…","patch":{}}' --text /patch/body - <<'EOF'\nPass acknowledge_risk=true if the expansion is intended.``
   Test in `src/tools/run_command/tests.rs`: `run_command_refuses_a_door_call_with_an_unquoted_heredoc` asserts the error contains `is unquoted` and the hint contains `--text body - <<'EOF'`; `run_command_runs_a_door_call_with_a_quoted_heredoc_past_the_gate` asserts the same command with `<<'EOF'` is not refused by this gate (use a command that fails later for another reason, e.g. a missing binary path, and assert the error does not contain `is unquoted`).
 
 - [ ] **Step 5: Run the tests to see them pass**

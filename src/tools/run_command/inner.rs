@@ -722,8 +722,8 @@ pub(crate) async fn run_command_inner(
                  single quotes:\n  \
                  codescout call doc '{\"action\":\"create\",\"kind\":\"…\",\"title\":\"…\"}' --text body - <<'EOF'\n  \
                  <markdown>\n  EOF\n\
-                 An `update` that overwrites a whole body fills `/patch/body` instead: \
-                 `--text /patch/body -`.\n\
+                 An update that overwrites a whole body:\n  \
+                 codescout call doc '{\"action\":\"update\",\"id\":\"…\",\"patch\":{}}' --text /patch/body - <<'EOF'\n\
                  Pass acknowledge_risk=true if the expansion is intended.",
             )
             .into());
