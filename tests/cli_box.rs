@@ -779,6 +779,38 @@ fn a_core_verb_run_leaves_one_call_box_row_with_its_key_and_verb() {
 }
 
 #[test]
+fn every_spelling_of_the_help_of_a_core_verb_leaves_the_same_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    for args in [
+        &["l", "show", "--help"][..],
+        &["l", "show", "-h"],
+        &["l", "help", "show"],
+        &["l", "show", "x", "--help"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    let help_of_show = serde_json::json!({"key": "l", "verb": "help", "args": ["show"]});
+    assert_eq!(
+        inputs,
+        vec![
+            help_of_show.clone(),
+            help_of_show.clone(),
+            help_of_show,
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show", "x"]}),
+        ]
+    );
+}
+
+#[test]
 fn a_refused_core_verb_leaves_a_row_with_the_reason() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");

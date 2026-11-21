@@ -380,12 +380,22 @@ fn refusal_reason(stdout: &str) -> String {
 
 /// The `input` of the `call:box` row of a run of `args`: `{"key", "verb", "args"}`, or `None` for a
 /// run that has no row here. A core verb is recorded under its name with the key of the box
-/// (`null` for a verb of the root box); the view of a box or of the root is `"open"`; `help` is the
-/// verb of `codescout box help [verb]` (key `null`), of `codescout box <key> help` and of
-/// `codescout box <key> --help` (the key). A script verb is `None`: the script records its own
-/// calls.
+/// (`null` for a verb of the root box); the view of a box or of the root is `"open"`.
+///
+/// A help request is one row whichever way it is typed, and the row says `help` exactly when the
+/// call prints help ([`asks_for_help`], the decision [`run_a_verb`] makes): the verb is `help`, the
+/// key is the box's (`null` for `codescout box help …`), and the arguments are the verb the help is
+/// of and what followed it, without the help flag. So `box <key> help show`, `box <key> show
+/// --help`, `box <key> show -h` and `box help show` carry `["show"]` (the last with a `null` key).
+/// A script verb is `None`: the script records its own calls.
 fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
-    let rest = || args.args.clone();
+    let rest = || -> Vec<String> {
+        args.args
+            .iter()
+            .filter(|a| !matches!(a.as_str(), "--help" | "-h"))
+            .cloned()
+            .collect()
+    };
     let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
         match (args.key.as_deref(), args.verb.as_deref()) {
             (None, None) if args.help => (None, "help", rest()),
@@ -398,7 +408,12 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             ),
             (Some(key), None) if args.help => (Some(key), "help", rest()),
             (Some(key), None) => (Some(key), "open", rest()),
-            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
+            (Some(key), Some(verb)) if core::is_core(verb) && asks_for_help(args) => (
+                Some(key),
+                "help",
+                std::iter::once(verb.to_string()).chain(rest()).collect(),
+            ),
+            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, args.args.clone()),
             _ => return None,
         };
     Some(json!({
@@ -607,6 +622,28 @@ mod tests {
         assert_eq!(
             input(Some("l"), Some("find"), &["a b", "--all"], false),
             want(Some("l"), "find", &["a b", "--all"])
+        );
+        // A help request for a core verb is one row, whichever way it was typed: the verb is
+        // `help`, the arguments are the verb and what followed it, without the help flag.
+        assert_eq!(
+            input(Some("l"), Some("show"), &[], true),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["x", "--help"], false),
+            want(Some("l"), "help", &["show", "x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["x", "-h"], false),
+            want(Some("l"), "help", &["show", "x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &["--help"], true),
+            want(None, "help", &["show"])
         );
         // A script verb has no row here, with or without a `--help`.
         assert_eq!(input(Some("l"), Some("note"), &["x"], false), None);
