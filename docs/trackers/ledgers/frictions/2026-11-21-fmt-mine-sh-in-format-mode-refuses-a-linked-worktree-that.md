@@ -19,6 +19,6 @@ tool: run_command
 
 **Read in the script.** `UNKNOWN` is a designed state of `scripts/fmt-mine.sh`: its refusal text says it describes coverage, 'cannot tell who owns these bytes'. The script has no `--force`; the only way past is `--exclusive-checkout <absolute Git root>`, which the text calls operator-declared. So a subagent cannot get past the refusal and must hand-type the narrow rustfmt form.
 
-**Cost.** One extra call and one hand-typed rustfmt per implementer (about six calls in this plan); no wrong result, no lost work.
+**Cost.** One hand-typed rustfmt command per implementer that met the refusal (three reported it; I did not count the calls); no wrong result, no lost work.
 
 **Open question.** Why were the files UNKNOWN in a worktree that only this plan wrote to? I did not read how the provenance is recorded for a write made through a subagent's codescout tools. If the answer is that it records the session of the writer and a subagent has none the script can place, a plan-owned worktree could be declared exclusive by its controller instead of by the operator.
