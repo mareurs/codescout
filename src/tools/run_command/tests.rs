@@ -2001,6 +2001,44 @@ async fn permissive_guard_mode_keeps_the_commit_backtick_gate() {
         .expect_err("permissive must not lift the backtick gate");
 }
 
+/// Wiring, not logic — the logic is pinned in `path_security`'s `door_shell_hazard_*`
+/// tests. A door call whose heredoc is unquoted is refused before anything runs, and the
+/// hint shows the quoted form.
+#[tokio::test]
+async fn run_command_refuses_a_door_call_with_an_unquoted_heredoc() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("an unquoted heredoc on a door call must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("is unquoted"), "got: {msg}");
+    let hint = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        hint.contains("--text body - <<'EOF'"),
+        "the refusal must show the quoted form: {hint}"
+    );
+}
+
+/// Paired control: the same door call with a quoted delimiter is not refused by this gate.
+/// It fails later (the binary path does not exist), which is what makes it inert.
+#[tokio::test]
+async fn run_command_runs_a_door_call_with_a_quoted_heredoc_past_the_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<'EOF'\nrun `ls` and $HOME\nEOF";
+    let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+}
+
 /// FR-14: the wait-loop gate refuses before anything is spawned, names the pid route, and
 /// keeps `acknowledge_risk` as the escape. Both calls are inert: `false &&` stops the loop
 /// from ever running, while the shape is still what the gate reads.

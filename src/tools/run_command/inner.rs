@@ -697,6 +697,37 @@ pub(crate) async fn run_command_inner(
         }
     }
 
+    // --- Step 2.6b: Door shell-expansion gate ---
+    // A `codescout call` / `codescout box` text field is markdown, and markdown carries
+    // backticks and `$`. In an unquoted heredoc or a double-quoted JSON argument the shell
+    // expands them before codescout reads the text, with no report. Same placement and
+    // same condition as step 2.6, for the same reason. (Numbered 2.6b because step 2.7
+    // below is the pgrep wait-loop gate.)
+    if !buffer_only && !acknowledge_risk {
+        if let Some(hazard) = crate::util::path_security::door_shell_hazard(resolved_command) {
+            use crate::util::path_security::DoorShellHazard;
+            let error = match hazard {
+                DoorShellHazard::UnquotedHeredoc { delimiter } => format!(
+                    "the heredoc `<<{delimiter}` is unquoted, so the shell runs backticks and \
+                     expands `$` in its body before codescout reads it"
+                ),
+                DoorShellHazard::DoubleQuotedJson { excerpt } => format!(
+                    "the JSON argument is in double quotes, so the shell runs backticks and \
+                     expands `$` in it before codescout reads it: {excerpt}"
+                ),
+            };
+            return Err(RecoverableError::with_hint(
+                error,
+                "Put the body after the command with a quoted delimiter, and keep the JSON in \
+                 single quotes:\n  \
+                 codescout call doc '{\"action\":\"update\",\"id\":\"…\"}' --text body - <<'EOF'\n  \
+                 <markdown>\n  EOF\n\
+                 Pass acknowledge_risk=true if the expansion is intended.",
+            )
+            .into());
+        }
+    }
+
     // --- Step 2.7: Self-matching `pgrep -f` wait loop ---
     // The loop can never end: `pgrep -f` finds the shell that carries its own pattern.
     // A policy gate like 2.6, so it sits after the ones that refuse on a command's content.

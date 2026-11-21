@@ -1947,6 +1947,118 @@ pub fn commit_message_backtick_hazard(command: &str) -> Option<String> {
     }
     None
 }
+/// What the shell would expand in a `codescout call` / `codescout box` command before
+/// codescout reads its text. See [`door_shell_hazard`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoorShellHazard {
+    /// A heredoc whose delimiter is bare (`<<EOF`, `<<-EOF`): the shell runs backticks
+    /// and expands `$` in its body.
+    UnquotedHeredoc { delimiter: String },
+    /// A double-quoted JSON argument (a double-quoted word starting with `{`) holding an
+    /// unescaped backtick or `$`. `excerpt` is the first 40 characters of the word.
+    DoubleQuotedJson { excerpt: String },
+}
+
+/// The shell expansion hazard in a `codescout call` / `codescout box` command, or `None`
+/// when there is none.
+///
+/// `run_command` hands its input to `sh -c`. The door verbs take a markdown body, and
+/// markdown carries backticks and `$`. Put that body in an unquoted heredoc or a
+/// double-quoted JSON argument and the shell runs the backticks and expands the `$`
+/// before codescout reads a byte, with no report. Same shape and same reason as
+/// [`commit_message_backtick_hazard`], so the scan is built the same way.
+///
+/// **Checked** (only when the command, heredoc bodies stripped, runs `codescout call` or
+/// `codescout box`, with or without a path prefix):
+///
+/// - An unquoted `<<` / `<<-` whose delimiter is bare: [`DoorShellHazard::UnquotedHeredoc`].
+///   `<<'EOF'`, `<<"EOF"` and `<<\EOF` are safe and pass; `<<<` takes no body.
+/// - A double-quoted word that starts with `{` and holds an unescaped backtick or `$`:
+///   [`DoorShellHazard::DoubleQuotedJson`].
+///
+/// **Not checked:** any other argument (`--project "$PWD"` may expand on purpose), and
+/// anything inside single quotes, an apostrophe in a single-quoted body included. Heredoc
+/// bodies are stripped first, so a command that merely *mentions* `codescout call` in a
+/// message body is not a door call. Heredoc detection reuses [`heredoc_opener`], the one
+/// pattern [`strip_heredoc_bodies`] uses, so the two cannot disagree about what opens a body.
+pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
+    let stripped = strip_heredoc_bodies(command);
+    let s: &str = stripped.as_ref();
+
+    static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let invocation = DOOR_INVOCATION.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])(?:\S*/)?codescout\s+(?:call|box)\b")
+            .expect("DOOR_INVOCATION regex compiles")
+    });
+    if !invocation.is_match(s) {
+        return None;
+    }
+
+    let opener = heredoc_opener();
+    let mut in_single = false;
+    let mut in_double = false;
+    // `Some(start)` while inside a double-quoted word that starts with `{`.
+    let mut json_word: Option<usize> = None;
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(c) = rest.chars().next() else { break };
+        let step = c.len_utf8();
+        match c {
+            // Inside single quotes a backslash is literal; everywhere else it escapes
+            // the next character.
+            '\\' if !in_single => {
+                i += step;
+                if let Some(next) = s[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+                continue;
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => {
+                in_double = !in_double;
+                json_word = if in_double && s[i + step..].starts_with('{') {
+                    Some(i + step)
+                } else {
+                    None
+                };
+            }
+            '<' if !in_single && !in_double && rest.starts_with("<<") => {
+                if rest.starts_with("<<<") {
+                    i += 3;
+                    continue;
+                }
+                if let Some(cap) = opener
+                    .captures(rest)
+                    .filter(|m| m.get(0).is_some_and(|whole| whole.start() == 0))
+                {
+                    if let Some(bare) = cap.get(3) {
+                        return Some(DoorShellHazard::UnquotedHeredoc {
+                            delimiter: bare.as_str().to_string(),
+                        });
+                    }
+                    // A quoted delimiter: skip the opener whole so its quotes do not
+                    // toggle the quote state.
+                    i += cap.get(0).map_or(2, |whole| whole.end());
+                    continue;
+                }
+                i += 2;
+                continue;
+            }
+            '`' | '$' if in_double => {
+                if let Some(start) = json_word {
+                    return Some(DoorShellHazard::DoubleQuotedJson {
+                        excerpt: s[start..].chars().take(40).collect(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        i += step;
+    }
+    None
+}
+
 /// The `pgrep -f` clause of a wait loop that can never end, or `None`.
 ///
 /// `run_command` hands its input to `sh -c`, so the shell's own command line carries the whole
@@ -9584,6 +9696,91 @@ EOF"#;
     // Every fixture below is a shape taken from `.codescout/usage.db` (9,790
     // `run_command` calls), not invented. The gate's whole difficulty is that the
     // dangerous shape and the safe one differ only in quoting.
+
+    /// `door_shell_hazard` over every shape the design names. Each row is one decision: a
+    /// quoted or escaped delimiter and single-quoted JSON are safe, a bare delimiter and a
+    /// double-quoted JSON argument with a backtick or `$` are not, and only a command that
+    /// really runs `codescout call` / `codescout box` is examined.
+    #[test]
+    fn door_shell_hazard_table() {
+        use DoorShellHazard::*;
+        let heredoc = |d: &str| {
+            Some(UnquotedHeredoc {
+                delimiter: d.to_string(),
+            })
+        };
+        let rows: Vec<(&str, Option<DoorShellHazard>)> = vec![
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<'EOF'\nC:\\temp `x` $HOME\nEOF",
+                None,
+            ),
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nbody\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<-END\nbody\nEND",
+                heredoc("END"),
+            ),
+            ("cat <<EOF | codescout call doc -\n{}\nEOF", heredoc("EOF")),
+            (
+                "cat > d.md <<EOF\nx\nEOF\ncodescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body d.md",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"body\\\":\\\"run `ls`\\\"}\"",
+                Some(DoubleQuotedJson {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"body\\\":\\\"$HOME\\\"}\"",
+                Some(DoubleQuotedJson {
+                    excerpt: String::new(),
+                }),
+            ),
+            ("codescout call doc '{\"action\":\"find\"}' --project \"$PWD\"", None),
+            (
+                "codescout box horizon add '{\"title\":\"x\"}' --text body - <<EOF\nb\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "./target/debug/codescout call doc - <<EOF\n{}\nEOF",
+                heredoc("EOF"),
+            ),
+            ("codescout call doc '{\"body\":\"write <<EOF here\"}'", None),
+            (
+                "git commit -F - <<EOF\nmentions codescout call doc\nEOF",
+                None,
+            ),
+            ("cat <<EOF > notes.md\nx\nEOF", None),
+            ("codescout call doc <<\\EOF\n{}\nEOF", None),
+        ];
+        for (cmd, want) in rows {
+            let got = door_shell_hazard(cmd);
+            // The excerpt text is pinned separately; the table pins the variant.
+            let same = match (&got, &want) {
+                (Some(DoubleQuotedJson { .. }), Some(DoubleQuotedJson { .. })) => true,
+                (g, w) => g == w,
+            };
+            assert!(same, "command {cmd:?}: expected {want:?}, got {got:?}");
+        }
+    }
+
+    /// The excerpt names the start of the JSON argument, capped at 40 characters, so the
+    /// refusal can show the agent which argument the shell would expand.
+    #[test]
+    fn door_shell_hazard_excerpt_is_the_json_argument_capped_at_forty_chars() {
+        let cmd =
+            "codescout call doc \"{\\\"body\\\":\\\"a long markdown body with `code` in it\\\"}\"";
+        match door_shell_hazard(cmd) {
+            Some(DoorShellHazard::DoubleQuotedJson { excerpt }) => {
+                assert_eq!(excerpt.chars().count(), 40, "{excerpt:?}");
+                assert!(excerpt.starts_with("{\\\"body\\\""), "{excerpt:?}");
+            }
+            other => panic!("expected DoubleQuotedJson, got {other:?}"),
+        }
+    }
 
     /// The confirmed instance. `da5176d5`'s committed message permanently reads
     /// `per memory  §` because this exact shape ran `conventions` as a command,
