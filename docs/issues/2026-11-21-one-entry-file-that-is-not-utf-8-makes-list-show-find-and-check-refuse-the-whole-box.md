@@ -1,17 +1,17 @@
 ---
-status: open
-opened: 2026-11-21
-closed:
-severity: low
-owner: marius
-related: []
+kind: bug
+status: fixed
 tags:
 - cluster/unclassified
 - box
 - cli
 - librarian
-kind: bug
-unverified: 'check refusing the same box is read from src/cli/boxes/check.rs:50, not run; list and show are read from the shared loader, only find is pinned by a test'
+closed: 2026-11-21
+opened: 2026-11-21
+owner: marius
+related: []
+severity: low
+unverified: 'CLEARED 2026-11-21. Was: check refusing the same box is read from src/cli/boxes/check.rs:50, not run; list and show are read from the shared loader, only find is pinned by a test.'
 ---
 
 # BUG: one entry file that is not UTF-8 makes `list`, `show`, `find` and `check` refuse the whole box
@@ -60,11 +60,18 @@ The `find` code and its tests state the consequence: a "file not read" count in 
 
 ## Fix
 
-Decision needed, not implemented. Option A: keep the refusal for `list`, `show` and `find`, and give `check` a lenient load that reports each unreadable file as a finding. Option B: a lenient load for every read verb that skips the file and counts it in the footer, as `find` already counts files it could not read (`1 file not read`). A has the smaller blast radius; B keeps the box usable. Status stays `open`.
+Option B, as decided by the operator on 2026-11-21. `load_collection_lenient` and `load_collection_dir_lenient` (`src/librarian/lifecycle/collection.rs`) share one private loader with `load_collection` and `load_collection_dir`; the strict pair is unchanged and is still what every writer calls (`doc create`, `lifecycle_update`, `run_verb`, `commit`, `trackers`). In lenient mode an entry file that cannot be read goes into the tree with empty text and into the new `LoadedCollection.unread` (`{rel_path, reason}`); the loader drops the missing-fields tree problem that the empty text causes. An unreadable readme, a nested readme, or a folder that cannot be listed still fails the load.
+
+`list`, `show`, `find`, `check`, the open view, the root view and the hot view read the box through the lenient loader and name each unread file with its reason: `N file(s) not read` with one `<path>: <reason>` line each, a JSON key `unread: [{path, reason}]`, and for `check` a finding (exit 1). `show` of the unread file's own entry says the file cannot be read and why; a name that ties two readable entries keeps its tie refusal.
 
 ## Tests added
 
-N/A: not fixed yet. The refusal itself is pinned by the test named in Symptom.
+- `src/librarian/lifecycle/collection/tests.rs`: strict still refuses an unreadable entry file; lenient reads the rest and names the file; an unreadable readme and an unreadable nested readme still refuse; an entry below a nested readme is unread and a `NestedCollection` problem; a really invalid entry keeps its problem beside an unread one; with all files readable, lenient equals strict.
+- `src/cli/boxes/read.rs`: `list`, `show` and `find` on a box with an unread file (footer, JSON, the tie, the singular and plural), the rewritten `find_on_a_box_that_holds_a_file_that_is_not_utf8_reads_the_rest_and_names_the_file`.
+- `src/cli/boxes/check.rs`, `open.rs`, `src/cli/hot_view.rs`: the finding and exit 1, the open view line once, the root row, the hot view footer with a line separator in the path.
+- `tests/cli_box.rs`: one end-to-end test through the binary: `list` exits 0 and names the file, `check` exits 1 and names it, `show` of a good entry works, and `codescout call doc create` into the collection still refuses and writes nothing (the whole-branch reviewer ran the same call with and without the bad file and saw the refusal and the create).
+
+The merged tree passes `./scripts/gate.sh` (Python, fmt, clippy, lean and default lanes exit 0).
 
 ## Workarounds
 
@@ -72,7 +79,23 @@ Re-encode or remove the file that the refusal names, then run the verb again.
 
 ## Resume
 
-Decide between option A and option B. For either, add a lenient reader next to `read_docs` in `src/librarian/lifecycle/collection.rs` and a test that a box with one non-UTF-8 entry still answers `check`.
+None. Fixed; archive this file once the fix is verified on `experiments`. One reader still loads strictly: `doc(action="get")` of a collection readme (`src/librarian/tools/get_table.rs`); it is filed as its own bug.
+
+
+## Fix provenance
+
+- **SHA:** `0a1016e49` (`experiments`)
+- **patch-id:** `15530e4afaf37e5a6896f3571c2c229055f65ad5`
+- **SHA:** `d964795a8` (`experiments`)
+- **patch-id:** `48a717d3d82888f6b702947cf9fad3d83e733736`
+- **SHA:** `274b4e67e` (`experiments`)
+- **patch-id:** `37b8fedba75154705faa659f58ae425ebba087be`
+- **SHA:** `63b33cb69` (`experiments`)
+- **patch-id:** `d1785b7b728e1961f19da4faca3879b70a216145`
+- **SHA:** `da14e0503` (`experiments`)
+- **patch-id:** `e128a481946c74e760e18c24c3ac6c4c3cbeb8ab`
+- **SHA:** `1b4c173f7` (`experiments`)
+- **patch-id:** `5d3c753e21cf296393f5a8c9495b71215196022e`
 
 ## References
 
