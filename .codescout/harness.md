@@ -21,6 +21,13 @@ Every box has five verbs that the binary answers itself: `check`, `find`, `help`
 
 A script with a core name never answers to that name, with one exception: `check.py` runs after the core `check` as the box's own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A script named after any other core verb is never run; the open view lists it as `shadowed scripts, never run:`, and `codescout box <key> check` reports it.
 
+## Making a box
+
+`codescout box new` lists the templates. `codescout box new <template> <key> --title "<title>"` makes the box from one: it writes the readme and prints the commit line.
+A repository adds a template as `.codescout/templates/<name>.md`; a file of the same name replaces a built-in template.
+A singleton template of a repository needs `.codescout/templates` under `exclude` in `key-space.toml`.
+A box owns its readme from then on: a change to the template changes no box that exists.
+
 ## Add a verb
 
 1. Write `.codescout/scripts/<key>/<verb>.py`. The verb's name must not be a core name (`check`, `find`, `help`, `list`, `show`); `check.py` is the one core-named script that runs, after the core `check`. The first line of its module docstring is the description that `codescout box <key>` prints.

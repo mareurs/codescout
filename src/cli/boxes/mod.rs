@@ -15,6 +15,10 @@
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. `help` is also a reserved key (`codescout box help`), and so is `new` (`codescout box new`).
 //!
+//! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
+//! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
+//! box from one and prints the commit line. The box owns its readme from then on.
+//!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
 //! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds

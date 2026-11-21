@@ -80,6 +80,9 @@ To do for Task 5: the usage text of `codescout box new` (and the template docume
 repository with its own singleton templates must list `.codescout/templates` under `exclude` in
 `.codescout/key-space.toml`.
 
+Done in Task 5: `NEW_USAGE` states the exclude rule (its last line), `codescout box help new` prints it,
+and the `## Making a box` section of `.codescout/harness.md` states it too.
+
 ## Tests added
 - `librarian::tools::create_lifecycle_tests`: `a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed`,
   `the_same_stem_outside_the_excluded_subtree_is_still_refused`,

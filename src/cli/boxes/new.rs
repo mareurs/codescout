@@ -22,6 +22,8 @@ pub const NEW_USAGE: &str = concat!(
     "  [--exit-when \"<text>\"]   a stream's end condition, in place of the template's\n",
     "  [--json]                 one JSON object\n",
     "A template is built in, or a file .codescout/templates/<name>.md of the repository.\n",
+    "A -h or --help after new asks for this help, also when it stands where a value would.\n",
+    "A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.\n",
 );
 
 /// The templates, as text or as one JSON object. Always shown (exit 0): a file that is not a
@@ -252,9 +254,14 @@ fn names_a_template_file(reason: &str) -> bool {
 /// it). A git that fails, or a file that is not there, is clean: the make never fails on it.
 fn key_space_uncommitted(root: &Path) -> bool {
     let mut git = std::process::Command::new("git");
-    git.arg("-C")
-        .arg(root)
-        .args(["status", "--porcelain", "--", KEY_SPACE_FILE]);
+    // `--no-optional-locks`: the checkout's index is shared with peer sessions, and a status that
+    // refreshes it would take its lock (as `open.rs::git_command` does).
+    git.arg("--no-optional-locks").arg("-C").arg(root).args([
+        "status",
+        "--porcelain",
+        "--",
+        KEY_SPACE_FILE,
+    ]);
     for var in crate::util::git_env::GIT_REDIRECTING_ENV {
         git.env_remove(var);
     }

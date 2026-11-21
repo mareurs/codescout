@@ -626,4 +626,123 @@ fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object()
 
 ## Outcome
 
-(filled at the end)
+### Summary
+
+(what was built / what differs / what stays open: filled by the controller at the end)
+
+### Live run, reads (this repository)
+
+The built binary of this worktree (`scripts/with-slot.sh cargo build`, copied to the session scratchpad as `cs-bin`), run from the worktree root. Stderr is merged in; none appeared.
+
+```
+$ codescout box new
+templates   (codescout box new <template> <key> --title "<title>")
+  worklog   stream   frictions, wins and residuals of one work stream; ends when every entry is terminal
+[exit 0]
+
+$ codescout box new --json
+{"shown":true,"templates":[{"name":"worklog","lifetime":"stream","singleton":false,"summary":"frictions, wins and residuals of one work stream; ends when every entry is terminal","origin":"builtin"}],"broken":[]}
+[exit 0]
+
+$ codescout box help
+box core: the verbs every box has (shown once per session; `codescout box help` shows it again)
+  codescout box <key>                open: what the box adds, its verbs, the hot view, its rules
+  codescout box <key> list           live entries: key, status, title   [--status S] [--all]
+  codescout box <key> show <entry>   status and the Now section         [--full] [--section H]
+  codescout box <key> find <text>    entries whose title or body holds the text   [--all]
+  codescout box <key> check          the findings of the box
+  codescout box <key> help [verb]    this card, or one verb
+<entry>: a key, or a fragment of a key or a title that fits one entry.
+Exit 2 with `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.
+Without a key:
+  codescout box new    make a box from a template (codescout box help new)
+[exit 0]
+
+$ codescout box help new
+codescout box new                                       the templates
+codescout box new <template> <key> --title "<title>"    make a box from a template
+  [--owner "<who>"]        the owner line of the readme
+  [--exit-when "<text>"]   a stream's end condition, in place of the template's
+  [--json]                 one JSON object
+A template is built in, or a file .codescout/templates/<name>.md of the repository.
+A -h or --help after new asks for this help, also when it stands where a value would.
+A singleton template of a repository needs .codescout/templates under exclude in .codescout/key-space.toml.
+[exit 0]
+```
+
+Also run, to check the new usage line: `codescout box new -h` and `codescout box new worklog --title --help` both print exactly the usage above, exit 0.
+
+### Live run, writes (a scratch repository)
+
+Working directory: `<scratchpad>/live-new-run`, a new empty directory, `git init` done there. Outside every repository of the user.
+
+**Finding 1 (not hidden).** The first run, in that directory with the ambient environment, refused:
+
+```
+$ codescout box new worklog trial --title Trial
+NOT DONE — refusing to write an artifact rooted under the system temp dir (/home/marius/.cache/cc-tmp) into the shared persistent catalog — this is how probe/test runs pollute the catalog
+[exit 2]
+$ codescout box trial        -> NOT SHOWN — no collection "trial" has a readme ... [exit 2]
+```
+
+The refusal is the temp-write guard (`src/librarian/tools/temp_write_guard.rs`), which works as designed: `TMPDIR` of this machine is `~/.cache/cc-tmp`, the scratch directory lies below it, and `codescout box new` writes through the door into the real catalog. It is not in the code of this plan. The writes were rerun with an isolated catalog (`LIBRARIAN_DB=<scratchpad>/live-catalog/catalog.db`, a file under the temp dir, which the guard allows), so nothing reached the shared catalog. The runs below used it.
+
+```
+$ codescout box new worklog trial --title Trial
+created docs/trackers/streams/trial/readme.md from template worklog
+open it:    codescout box trial
+commit it:  git add docs/trackers/streams/trial/readme.md
+            git commit -m "docs(trackers): the box trial, made from the template worklog" -- docs/trackers/streams/trial/readme.md
+[exit 0]
+
+$ codescout box trial
+core: check find help list show (codescout box help)
+trial (stream): Trial
+kinds: friction, win, residual
+statuses: done (terminal), dropped (terminal), open (open), promoted (terminal); a new entry starts as open
+own verbs: none
+
+hot view: trial (docs/trackers/streams/trial): 0 of 0 hot, 0 live. Scope: this collection only; revisit and stale flags; no doctor check ran.
+
+# Trial
+
+The log of one work stream. It ends: when every entry is terminal, the stream is archived whole.
+
+## What goes here
+
+- `friction`: something that cost a failed call, a retry or a wrong turn. Say what happened and what you did.
+- `win`: a way of working that prevented a worse outcome. Say what would have happened without it.
+- `residual`: work that this stream leaves undone.
+
+## How an entry ends
+
+- `done`: finished, and nothing is worth keeping.
+- `promoted`: the lesson went to a box that lasts, or to a file. The entry names it in a `**Promoted to:**` line.
+- `dropped`: nobody will act on it. The entry says why in one line.
+
+A confirmed win stays `open` until it is promoted or dropped.
+
+## Entry template
+
+**What happened:** <one or two lines>
+
+**What I did:** <the recovery, or the way of working>
+
+**Worth keeping:** <the lesson in one line, or "nothing">
+[exit 0]
+
+$ codescout box trial check
+check: trial (docs/trackers/streams/trial). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked.
+no findings.
+[exit 0]
+
+$ codescout box new worklog trial --title Trial        (second time)
+NOT DONE — the folder docs/trackers/streams/trial already holds files; give a collection folder name that is free, or make entries in the collection that is there
+[exit 2]
+
+$ codescout box new worklog help --title H
+NOT DONE — the key "help" is reserved (help, new, scratch); give another key
+[exit 2]
+```
+
+The scratch repository holds only `docs/trackers/streams/trial/readme.md` and the lock files of `.codescout/`; `box new` committed nothing (as the help says: it prints the commit line). stderr of the write runs carried the usual startup WARN/INFO lines (deprecated `CODESCOUT_EMBED_MODEL`, `[[roots]]` in `workspace.toml`, project resolved); they are filtered out above. No box was made in this repository.
