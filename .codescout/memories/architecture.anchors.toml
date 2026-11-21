@@ -27,7 +27,7 @@ hash = "ce31e529cd507702bb9571d3839738bf7332ff653c0236a723558ead66ead55c"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
-hash = "4bed765d5f3547aac24b454953815c00ecfcc9ca81ad3b0aafb4357660fd0413"
+hash = "050fe821876eb06a6a0c0005e9737cb046bb657d2a2504e1357819d5832f9f2c"
 
 [[anchors]]
 path = "src/prompts/workspace_onboarding_prompt.md"

@@ -1,0 +1,321 @@
+# E4c scout: consumers and G6 (read-only)
+
+Worktree: `/home/marius/work/claude/codescout/.worktrees/e4c-consumers-20261119` (branch `feat/e4c-consumers-20261119`, HEAD `c93e1abf9`). Paths below are relative to that worktree unless they start with `codescout-companion/` or `sdd/`, which are relative to `/home/marius/work/claude/claude-plugins/`. Every line number below comes from a read or grep made in this session. I ran no tool, test or build to see runtime output shapes. The shapes below come from reading the source.
+
+## Q1. G6 in the spec
+
+Spec: `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`.
+
+- **G6** (:71-72): "**G6. Tool output shows only keys and grammar forms.** Agents copy what tools show, so tools never show an id, a hash or a path for a document reference."
+- Anti-goal (:91): "A tool shows an agent a form of reference that does not survive a move."
+- Test duty (:379-381): "no tool output contains a hex id, a path or a row id as a document reference".
+- Repo name (:183-184): "It is a label: it qualifies cross-repo citations and appears in tool output."
+- Grammar (:203-208): `[[key]]`, `[[key:TOKEN]]`, `[[repo/key]]`, `[[repo/key:TOKEN]]`, bare `TOKEN`. Paths and hex ids "are not part of the grammar" (:218-221).
+- **Field names:** the spec does not name `id`, `abs_path`, `key`, `rel_path` or `repo` as output fields. I searched the spec for `abs_path`, `rel_path` and "output": the only `id` hit is :20, which is about today's three identities. Read literally, "never show ... a path for a document reference" covers `rel_path` as well as `abs_path`. The spec has no list of tools or actions for G6. It says "tools".
+- **Ordering:** Plan order E (:386-390) holds "the read and write flip, `doc(move)` as a rename, overlay removal, guard replacement, the consumers above, audit retirement and the deletion tail". "The cutover tool runs before the flip is activated" (:390). "The export and the citation rewrite run before the read flip is activated, so the flip never reads a half-migrated tree" (:359-360). Cutover: one migration window, every session stopped. "Nothing has to run against both setups at once" (:333-342).
+- **Consumer rule (:317-320):** "Consumers that read hex ids or `catalog.db` move with the read flip: the companion `goal-stop-hook`, the `constitution-check` CLI and its hooks, `scripts/file-provenance.py` (used by `fmt-mine.sh`, a companion hook and CI), and `audit_doc_refs` with its own resolver." The spec states no other compat or migration rule for consumers.
+- **CLI:** the spec names only "the `constitution-check` CLI" (:318). There is no grep hit for `codescout doc` or `codescout call` in the spec.
+- **Plan and state docs:**
+  - E4a-R3 (`docs/superpowers/plans/2026-11-17-artifact-identity-plan-e4a-derived-read-foundation.md:38`): "Staged G6. `doc(get)` and `doc(find)` items gain `key`; `id` and `abs_path` stay until E4c moves the consumers that read them (the goal hook reads `items[0].id`)."
+  - E4a-R16 (:51): the CLI stays on the old catalog until E4c, and a test pins this.
+  - E4a-R10 (:45): refusals on the derived path never name `reindex`.
+  - E4b2-R3 (`docs/superpowers/plans/2026-11-18-artifact-identity-plan-e4b2-event-and-history-readers.md:50`): "Output keys do not change (G6 is E4c) ... where a node or row has a key a `key` field is added (additive)."
+  - E4b2-R15 (:62) sends "the `OldCatalog` race refusal that names `reindex`, the `create` and `update` result shape" to E4c.
+  - C1 plan (`docs/superpowers/plans/2026-11-12-artifact-identity-plan-c1-dual-write-entries-and-sidecars.md:23`, R12 :635): new outputs name documents "by its grammar form, or by its file name when that name is not a canonical key; never by a 16-hex id, an absolute path or a row id".
+  - E3 state doc (`docs/research/2026-11-17-artifact-identity-plan-e3-execution-state.md:50`): "E4 calls `resolve_doc_refs` from `src/cli/doc.rs` (nothing there calls it now), rewords the refusal that names `librarian(action="reindex")`, edits the three tests that assert "reindex", and shows keys in `doc` output".
+
+## Q2. The CLI
+
+**How the CLI builds its context**
+- `codescout doc <verb>`, `codescout call doc` and `constitution-check` all go through `open_ctx` (`src/cli/mod.rs:69-74`). `open_ctx` sets `LIBRARIAN_CWD` from `--project`, then calls `open_ctx_with` (:79-88).
+- `open_ctx_with` calls `build_tool_context_with(LspManager::new_arc(), env)` (`src/librarian/mod.rs:406-570`), which sets `derived: DerivedSource::Checkout` (:566). The CLI then overrides it: `ctx.derived = DerivedSource::Absent` (`src/cli/mod.rs:86`).
+- Test pin: `open_ctx_yields_absent` (`src/cli/mod.rs:~145-180`) asserts the server context is `Checkout` and the CLI context is `Absent` (:166, :173).
+- Other `Absent` sites:
+  - `TestToolContextBuilder::new` (`src/librarian/tools/mod.rs:231`), with `with_derived_reads` (:277-281).
+  - `find.rs:1632` and `reindex.rs:3938` (tests).
+  - The adapter copies `self.ctx.derived` per call (`src/librarian/adapter.rs:731`). Test: `derive_ctx_carries_the_boot_contexts_derived_source` (:2677-2683).
+
+**Gate for a derived read.** `derived_checkout` (`src/librarian/tools/mod.rs:174-184`) needs all of:
+1. `ctx.derived == Checkout`;
+2. `ctx.current_project` is `Some`;
+3. `derived::guard::opted_in(&project.git_root)`, that is, the committed root `.gitignore` line.
+
+`resolve_doc_refs` (`src/librarian/tools/doc_ref.rs:82-112`) needs `ctx.current_project` to resolve a key (refusal text at :124-129) and the old catalog lock. When `derived_checkout` is `Some`, it skips `id` for `DERIVED_READ_ACTIONS = ["get","event_list","graph","state_at"]` (:43, :103-108). `key_fields` (:49-57) lists which fields each action resolves.
+
+**Two dispatch routes**
+- `codescout call doc` (`src/cli/call.rs`):
+  - `CALLABLE_TOOLS = &["doc"]` (:34).
+  - `call_tool` (:101-154) normalises aliases, takes the write lock for writes (`run_tool` :158-171), runs `inner.call(ctx, input)`, and records usage.
+  - `inner` is `Artifact` (`src/librarian/tools/artifact.rs:544-594`), so `resolve_doc_refs` runs (:559) and so does `name_the_target` (:593).
+  - It does not run `guard_worktree_write` (doc comment :10-11).
+  - It refuses a `workspace` key (:118-126).
+- `codescout doc <verb>` (`src/cli/doc.rs`): each verb calls the tool module's `call` directly, never `Artifact::call`. So it runs no `resolve_doc_refs` and no `name_the_target`:
+  - `run_find` → `find::call` (:191)
+  - `run_get` → `get::call` (:270)
+  - `run_graph` → `graph::call` (:319)
+  - `run_state_at` → `state_at::call` (:361)
+  - `create_call` → `create::call` (:531)
+  - `update_call` → `update::call` (:678)
+  - `move_call` → `mv::call` (:715)
+  - `link_call` → `link::call` (:757)
+  - `doc event list|create` → `timeline::call` / `event_create::call` (`src/cli/doc_event.rs:69`, :186)
+  - `doc augment` → `augment::call` (`doc_augment.rs:131`)
+  - `doc refresh list-stale|gather` → `refresh_stale::call` / `refresh::call` (`doc_refresh.rs:60`, :81)
+  - The same direct-call pattern holds for `doctor` (`doctor.rs:183`), `audit-doc-refs` (`audit_doc_refs.rs:108`) and `backfill-chunks` (:47).
+- Key handling after a flip:
+  - `get`, `graph`, `state_at` and `event_list` resolve a key themselves on the derived path (`get_derived::subject`, `get_derived.rs:58-149`, and `derived_read::with_subject`).
+  - `update`, `move`, `link`, `augment` and `event_create` through `codescout doc` get no key resolution today, because there is no `resolve_doc_refs` call there.
+
+**What the CLI context has and lacks compared with the server's per-call context**
+- **Catalog:** the same `Catalog::open_with_workspace` on the same machine path (`mod.rs:414-415`).
+- **Workspace config:** yes.
+- **Embedder:** built in-process when `env.embed_model` is set (`mod.rs:419-446`). `run_find` refuses `--semantic` without one (`doc.rs:150-155`, :162-169).
+- **current_project:**
+  - CLI: `current_project::resolve(cwd, ws)` (`mod.rs:448-452`; `current_project.rs:36-53`). `abs_path` is the canonicalised cwd or `--project` dir, not climbed to a project root. The umbrella comes from the global registry only (`lookup_umbrella`, :65-67).
+  - Server: `derive_ctx` (`adapter.rs:671-734`) uses the host's active project path and also reads project-local umbrellas (`load_project_umbrellas` plus `resolve_umbrella`).
+  - Consequence: a CLI run from a subdirectory scopes `find` at `project` to that subdirectory on both paths (`find_derived.rs:512-518`).
+- **progress:** `None`.
+- **tool_timeout_secs:**
+  - CLI: `DEFAULT_TOOL_TIMEOUT_SECS` (`mod.rs:568`).
+  - Server: per call from the project (`adapter.rs:732`).
+  - Only `fanout_budget` reads it (`derived/fanout.rs:49-51`). The CLI has no outer tool timeout.
+- **Not run by the CLI:**
+  - the MCP `call_content` path relativisation (`src/tools/core/types.rs:2021-2023`), so CLI and door callers see absolute `abs_path`;
+  - guide injection (`_guide_hint`, `guide_emit.rs:126`);
+  - `wrote_to` (`types.rs:629-647`, :2027-2031).
+- **Side effect of a flip:** a derived read creates or refreshes `<git_root>/.codescout/derived.db` (E4a-R5). The E4a state doc gives the costs: about 25-35 ms clean, about 1 s after an edit, 18 s on a first build. After a flip, a hook-run CLI process (the goal hook on every Stop) would do this in the user's checkout when the checkout is opted in.
+
+**CLI write verbs**
+- `doc create`, `update`, `move`, `link`, `event create`, `augment`, `refresh gather`.
+- `call doc` exposes every `doc` action, including `append_entry`, `update_entry`, `delete`, `graft` and `rekey_prefix`.
+- They read the old catalog. Plain create reads no derived index. Lifecycle create checks keys against git-listed paths (`create_lifecycle.rs:171-176`, `check_key`).
+
+**Callers of `codescout call doc` and `codescout py`, and their readers of `id`, `abs_path` and `items`**
+- `src/cli/py/codescout.py`:
+  - `call()` runs `codescout call <tool> - --project` (:90-103).
+  - `_record_created` reads `result["abs_path"]` of `doc.create` (:128-141) and appends the repo-relative path to `$CODESCOUT_BOX_CREATED`. The variable is set by `src/cli/boxes/run_verb.rs:170`; contract at :13.
+  - `find_iter` reads `items` and `hints.more_in_scope` (:257-273).
+  - The module docstring example prints `row["id"]` (:6).
+- `.codescout/scripts/albert-feedback/file.py`:
+  - `relative()` reads `abs_path`, falling back to `id` (:118-125);
+  - `is_entry()` reads `abs_path` (:128-131);
+  - `find_iter(filter={"rel_path": …})` (:137, :150);
+  - reads the create result `key` (:201-204).
+- `.codescout/scripts/horizon/add.py`: reads `abs_path` (:62), `abs_path` or `id` (:72), and `key` (:86-88).
+- `.codescout/scripts/residuals/add.py`: reads `abs_path` (:62), `abs_path` or `id` (:72), and `key` (:86-88).
+- `.codescout/scripts/residuals/measure-usage.py`: reads `key` only (:180-190).
+- `scripts/run-artifact-bench.py:107-124` runs `codescout doc find --semantic` and reads `rel_path` or `abs_path`. Semantic `find` stays on the old path.
+
+## Q3. Readers of `id` and `abs_path` in tool output
+
+**Counts:** files matching `["abs_path"]` or `.get("abs_path")`, and `["id"]` or `.get("id")` (many `id` hits are JSON-RPC or entry ids):
+- `src/`: `abs_path` in 18 files, `id` in 59 files.
+- `tests/`: 26 files match either pattern.
+- `scripts/`: `abs_path` in 9 files.
+- `.codescout/scripts/`: 3 of the 4 files match (see Q2).
+
+**Top readers**
+1. `codescout-companion/hooks/goal-stop-hook.mjs:86`: `findOut.items[0].id`, then `doc get <id>` (:92) and `doc event list --id <id>` (:112).
+2. `src/cli/py/codescout.py:135`: the create result `abs_path` feeds the box commit list.
+3. `.codescout/scripts/{albert-feedback/file.py:120,125,129; horizon/add.py:62,72; residuals/add.py:62,72}`: `find` items `abs_path` and `id`.
+4. Guide router:
+   - `src/util/librarian_response.rs:35-74` (`names_path_containing`): top-level `abs_path`/`rel_path`, `old_abs_path`/`new_abs_path`, `items[].abs_path|rel_path`, `violations[].path`.
+   - Used by `adapter.rs:767-777` (`names_tracker_path`) and `src/prompts/guide_index.rs:193-195`.
+5. `src/librarian/tools/artifact.rs:218-250` (`name_the_target`) adds `abs_path` to `append_entry`, `update_entry`, `augment` and `link` results (target choice `write_target_id` :184-201).
+6. `src/librarian/tools/audit_doc_refs/mod.rs:922-942` (`ensure_default_tracker`) reads `items[0].id` and `items[0].abs_path` from `find::call`.
+7. `src/librarian/tools/legibility_scan/mod.rs:399-413` (`ensure_tracker`) reads `items[0].id`, and the create result `id` (:441-446).
+8. `src/cli/format.rs` (human output): `id`+`body` detects `GetResult` (:70), `id` drives the write ack (:108), the table column (:135), and `abs_path` (:203).
+9. `codescout-companion/hooks/constitution-guard.mjs:65`: the `${m.tracker_id}/${m.id}` seen-key. This is `constitution-check` output, not `doc` output.
+10. `codescout-companion/skills/reconnaissance/references/patterns-tracker.md:34`: `tracker_id = created["id"]`, used as `append_entry id=` (`reconnaissance-patterns-template.md:79-90`).
+
+**constitution_check** (`src/librarian/tools/constitution_check.rs:16-90` and :97-154)
+- It reads no tool output. It calls `catalog::find::find` directly on `cat` with filter kind=tracker, status=active, tags contains constitution, limit 500. It applies no project scope and no `current_project`. Then it calls `augmentation::get(cat, &t.id)`, needs `entry_collection == "rules"`, and reads `params.rules[]`.
+- Output `MatchedRule {id, tracker_id, title, rule}` (:5-11). `id` is the rule's entry id; `tracker_id` is the hex row id.
+- The CLI (`src/cli/constitution_check.rs:23-46`) locks `ctx.catalog` directly, so `ctx.derived` has no effect on it.
+
+**goal_aggregation** (`src/librarian/tools/goal_aggregation.rs`)
+- It reads no tool output. It is pure logic over augmentation params: `children[].id` are entry tokens (`C-N`) (:717-802).
+- Child hex ids come from goal params `children[].artifact_id`, read by `refresh.rs:78-81` and `gather.rs:212-290` through `augmentation::get` and `artifact::get` on the old catalog.
+- Its outputs carry hex ids: `gather` emits `{child_id, artifact_id, ...}` (:282-286) and `refresh` emits `"artifact_id": a.id` (:201).
+
+## Q4. Companion plugin (read-only)
+
+Grep for `items`, `abs_path`, `"id"`, `.id`, `codescout doc|call`, `constitution-check` and `catalog.db` in `codescout-companion/hooks` and `codescout-companion/scripts`:
+
+- **`hooks/goal-stop-hook.mjs`**
+  - `doc find --kind tracker --tag goal --status active --project cwd --limit 5 --json` (:64); reads `count` or `items.length` (:72-75), then `items[0].id` (:86).
+  - `doc get <goalId> --full` (:92); reads `augmentation.params` and `augmentation.last_refreshed_at` (:98-108).
+  - `doc event list --id <goalId> --kinds note` (:112); expects an array (`Array.isArray(gateOut)` :114). `timeline::page` returns an object `{items,count,truncated}` (`src/librarian/tools/timeline.rs:56-67`), so this check is false on the shape the source returns. I did not run it.
+  - If `id` disappears, `goalId` is `''`, and the hook fails open with "goal id missing" (:87-90). That is a silent loss of the stop gate, not a crash.
+  - On `key`: the derived `get` accepts a key without `resolve_doc_refs` (`get_derived.rs:66-73`), and so do `event_list` and `with_subject`. The old-path CLI `get` (`Absent`) does not.
+- **`hooks/constitution-guard.mjs`**: `constitution-check --path <p> --project <cwd>` (:32); seen-key `${m.tracker_id}/${m.id}` (:65). This is not `doc` output, and G6 on `doc` does not touch it. If `tracker_id` changed form, each rule would be re-denied once per session.
+- **`hooks/constitution-brief.mjs`**: `constitution-check --project <cwd>` (:51). I did not see it read `tracker_id`; grep shows only the call.
+- Tests that stub the `constitution-check` shape `{"id","tracker_id","title","rule"}`: `hooks/constitution-guard.test.sh:50-93` and `hooks/constitution-brief.test.sh:46,62`.
+- **`file-provenance.py`** lives in this repo (`scripts/file-provenance.py`). It reads `catalog.db` directly: `SELECT id, abs_path FROM artifact` (:129-149) and the live `abs_path` rows (:152-170). It also reads transcript tool inputs (`catalog_targets` :481-508, `key_target` :584-...). It reads no doc output fields, only `{"ok": false}` refusals (:743-813). The companion only prints a hint naming it (`hooks/pre-edit-dirty-check.mjs:124`). Removing `id`/`abs_path` from output does not affect it. Retiring the old `catalog.db` would.
+- Agent-facing companion text:
+  - `skills/reconnaissance/references/patterns-tracker.md:34` (`created["id"]`);
+  - `reconnaissance-patterns-template.md:79-80` ("the existing ledger's catalog id");
+  - `skills/spec-drift/SKILL.md:16`;
+  - `hooks/pre-tool-guard.mjs:324` (input form `id=…`);
+  - `skills/tracker-hygiene/SKILL.md:381` and `docs/plans/2026-07-03-tracker-hygiene-skill-plan.md:306` (`id = sha256(abs_path)`).
+- Another plugin in the same repo, `sdd`, reads `constitution-check` output and uses `"<constitution id>"` and `"<spec id>"` placeholders: `sdd/commands/review.md:15-27` and `sdd/templates/CLAUDE.md.template:34`.
+- **Breaks if `id` and `abs_path` disappear:** `goal-stop-hook` (silent fail-open), and the reconnaissance skill recipe (it would raise a `KeyError` on `created["id"]`). **Unaffected:** `constitution-*` (other output), `file-provenance.py` (it reads `catalog.db`). Nothing in the companion reads `rel_path`. `goal-stop-hook` would keep working on `key` only when its CLI calls read the derived path, or when the CLI calls `resolve_doc_refs`.
+
+## Q5. `create` and `update` result shape
+
+**Builders**
+- `create::write_new` returns `json!({"id": id, "abs_path": to_forward_slash(&row.abs_path)})` (`src/librarian/tools/create.rs:732`; doc :551).
+- Plain `create::call` adds `tracker_hint` for a tracker without augmentation (:404-412).
+- Lifecycle `entry_mode` adds `key` and `collection` (`create_lifecycle.rs:265-268`; doc :207). `collection_mode` adds `key` (:481-483; doc :452).
+- `update::call` returns `{"id": a.id, "updated": true}` (`update.rs:1017`). In a worktree session it adds `requested_id` and `abs_path` (:1020-1023). It can also add `fix_anchor_advisory`, `committed`, `entries_before/after/removed`, `warning`, `corrections`, `replaced_subsections` and `untouched_index_rows` (:1024-1071).
+- Through `Artifact::call`, `name_the_target` runs for `append_entry`, `update_entry`, `augment` and `link` only (`artifact.rs:184-201`), and adds `abs_path` and maybe `requested_id`.
+- `append_entry` results: `{"id": <entry token PREFIX-N>, "artifact_id": <ledger hex>, ...}` (`append_entry.rs:445-451`, :493-497).
+- `move` result: `id`, `previous_id`, ... (`mv.rs:595-607`), and `old_abs_path`/`new_abs_path` per the router docs.
+- Added over MCP:
+  - `_guide_hint` by `guide_emit.rs:126`;
+  - `wrote_to` (the absolute checkout root) on unpinned writes in a repository that has linked worktrees (`types.rs:629-647`).
+
+**Tests that pin key sets**
+- `creates_an_entry_from_the_schema_and_template` (`src/librarian/tools/create_lifecycle_tests.rs:111-154`) pins `["abs_path","collection","id","key"]` (:122). It also reads `v["abs_path"]` (:125) and `v["id"]` (:140).
+- The `["abs_path","id","key"]` pin is in `creates_a_ledger_collection_that_load_collection_reads` (:509-525, assert :519). This differs from the E4a state doc's wording; see Surprises.
+- Other tests that read create results: `create.rs:931` and many `update.rs` tests that do `create::call` then `v["id"]` (44 call sites in update.rs). Elsewhere:
+  - `tests/cli_call.rs:97,171,181,295`
+  - `tests/cli_doc.rs:283-289` (`extract_created_id`)
+  - `tests/cli_doc_audit_verb.rs:95`
+  - `tests/cli_write_lock.rs:162`
+  - `tests/librarian/timemachine_smoke.rs:68`
+  - `tests/server_installs_librarian_hooks.rs:217`
+  - `tests/cli_box.rs:267` (`doc_create_records_the_created_file`) and :381-382 (`r['id']`, `r['abs_path']`)
+  - `tests/test_py_helper_module.py:375` (stub `{"abs_path","id","key"}`)
+  - `tests/test_box_{albert_feedback_file,horizon_add,residuals_add}.py` (8, 4 and 4 `abs_path` hits)
+  - `src/server.rs:17731-17923` (`primary(&out)["abs_path"]`) and :18022-18139 (`abs_path` absent on a status update)
+- **Other parsers of the create result:**
+  - `codescout.py:_record_created` reads `abs_path`.
+  - The four box scripts read `key`.
+  - `legibility_scan` reads `id` (:441-446). `audit_doc_refs` creates a tracker (:961-) and reads the result; I did not read past :960.
+  - Lifecycle `new_entry` and `append_entry` do not parse a create result.
+- **Derived split for create:** none. Create and update read and write the old catalog only. Create does not read `derived.db`; lifecycle key checks use git-listed paths (`check_key`, `create_lifecycle.rs:171-176`).
+
+## Q6. Refusals that name `reindex`
+
+**Texts**
+1. `cite_text::document_id_of`, behind `resolve_doc_refs`'s old resolver (`resolve_one`, `doc_ref.rs:116-140`). This path is used for every non-derived action, and for derived-read actions when `derived_checkout` is `None`:
+   - shared key (`src/librarian/catalog/cite_text.rs:224-227`): "... name the one you mean by its 16-hex id instead, and if one of these files was moved or deleted, run librarian(action="reindex") and retry";
+   - no row (:238-241): "no catalogued document of this repository has the key `{key}`; if the file exists, run librarian(action="reindex") and retry, or pass its 16-hex id".
+2. `get::unknown_id_refusal` (`src/librarian/tools/get.rs:293-300`), raised at :389-391: "unknown artifact id '{id}'. ... If it was never seen before, run librarian(action="reindex")."
+3. `refuse_without_old_row` (`src/librarian/tools/mod.rs:191-200`), called by `audit_doc_refs/mod.rs:929` and `legibility_scan/mod.rs:411`.
+4. Others that are not doc-ref refusals:
+   - `state_at` "commit … not indexed" hint (`state_at.rs:55-58`);
+   - `find` hints `unindexed_hint` (:521-524), `catalog_degraded_hint` (:544-548) and the rel_path unindexed refusal (:1482-1485).
+
+**Tests that assert `reindex`**
+- `cite_text.rs`:
+  - `a_shared_key_is_refused_naming_every_holder_and_the_hex_remedy` (:965, assert :981)
+  - `an_uncatalogued_key_is_refused_naming_the_catalog_as_the_scope` (:992, :1002)
+  - `a_row_marked_missing_is_not_resolved` (:1010, :1024)
+  - `a_worktree_only_document_resolves` (:1154, :1167)
+- `get.rs` `get_missing_returns_null` (:1057, :1074).
+- `audit_doc_refs/mod.rs:2483` and `legibility_scan/mod.rs:1197` (the `refuse_without_old_row` tests).
+- `state_at.rs` `an_unindexed_commit_is_recoverable_and_names_the_real_reindex_action` (:798, :810).
+- `find.rs:2322`, :2385 (hint must name reindex).
+- Tests that assert the absence of `reindex` on the derived path: `doc_ref.rs:1520`, :1633; `find.rs:1787`.
+- The E3 doc's "three tests" (`e3-execution-state.md:50`) matches the `cite_text` refusals. Today four `cite_text` tests assert it.
+
+**The `OldCatalog` race**
+- `read_by_hex` (`doc_ref.rs:323-372`) reads the old row's `abs_path` under a short lock and returns `ReadResolution::OldCatalog { id }` in two cases: the row lies outside `git_root` and `main_root` (:362), or the path is in `skipped` (:368).
+- The old path then re-reads the catalog. If the row is gone by then:
+  - `get` → `unknown_id_refusal`, which names `reindex` (`get.rs:389-391`);
+  - `state_at` → `anyhow!("artifact not found: {}")` (`state_at.rs:215`). This is not recoverable and does not name `reindex`;
+  - `event_list` old page → an empty page with no refusal (`timeline.rs:122-...`);
+  - `graph` old path: no missing-root refusal text found by grep in `graph.rs`.
+- So `get.rs:293-300` is the refusal that fires on the race.
+
+## Q7. `key` visibility, per action and path
+
+| action | old path | derived path |
+|---|---|---|
+| `get` | head `id`, `abs_path`, kind, status, title, owners, tags, topic, time_scope, ... (`get.rs:567-575`); no `key`, no `rel_path` | `id`(old id), `key` (JSON `null` when the name gives none: `get_derived.rs:80-83`, `query::DocumentRow.key: Option<String>` `derived/query.rs:24`), `abs_path` (`display()`), metadata, `uncommitted?`, `id_note` for hex input (:96-107); no `rel_path`. Links: `dst_id`/`src_id` hex (`get.rs:424`, :434) |
+| `find` | items `id`, kind, status, title, `abs_path`, `updated_at` (`find.rs:1272-1279`), `entry_collection?`, `matched?`; no `key`, no `rel_path` | same plus `key` only when `Some` (:1283-1285, omitted otherwise), `uncommitted?`, `repo` at wider scopes (:1289-1291); no `rel_path` |
+| `create` / `update` | see Q5; no derived split; `key` only on lifecycle entry and collection create | — |
+| `event_list` | items `id` (event id), kind, payload, ..., `mutates_artifacts` (hex ids) (`timeline.rs:179-192`); no document `id`/`key`/`abs_path` | same keys; `mutates_artifacts` = old ids via `old_id_of_form` (:108-123) |
+| `graph` | nodes `{node_type, id}` (`graph.rs:210-212`), edges `src`/`dst` hex (:196-199); event nodes carry `artifact_id` | nodes `{node_type, id, key?}` (:108-111), edges by old ids (:97) |
+| `state_at` | no `id`, `abs_path` or `key`; `supersession_chain` holds artifact ids; `latest_event_at_as_of.id` is an event id | adds `key` (`row.key`, may be `null`: `state_at.rs:376`) and `supersession_keys` (:384) |
+| `workspace_state_at` | items `id`, kind, ..., `abs_path` (`workspace_state_at.rs:277-287`); no `key` | items `id` (old id), `key` (may be `null`, :483-486), ..., `abs_path` (:504-507), `repo` at wider scopes (:691); `cutoffs[].repo` (:711-716) |
+
+- Over MCP, `abs_path` values under the project root are relativised by `strip_paths_in_value` (`types.rs:2021-2023`; `PATH_KEYS` includes `abs_path`, `path_strip.rs:35-37`). The `scope` block's `abs_path`/`git_root` stay absolute (ROOT_KEYS, `path_strip.rs:213-219`). CLI and door output is never relativised.
+- Hex ids also leave the tool under names other than `id`: `artifact_id` (`append_entry`, `gather`, `refresh`, graph event nodes, doctor `violations`), `src_id`/`dst_id`, `requested_id`, `previous_id`, `tracker_id`, `mutates_artifacts` and `supersession_chain`.
+- The guide sentence that must hold by the window: `src/prompts/guides/librarian.md:20` ("`get` and `find` output show it as `key`").
+
+## Q8. Prompt and doc surfaces that mention `id`/`abs_path` of doc results
+
+Files, with the count of relevant lines:
+
+- **Tool description and schema strings (inside `tool_surface_under_budget`):**
+  - The `doc` description (`artifact.rs:260-262`) names no output field.
+  - Schema `id` description (`artifact.rs:334`): "key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."
+  - `src_id`/`dst_id` (:441-442, "key or id"), `cites` (:499, "16-hex id"), `entry_id` (:474).
+  - Test `doc_schema_names_the_key_forms` (:~1166-1190) pins `[[key]]` and `16-hex` in the schema.
+  - Budget constant `TOOL_SURFACE_CHAR_BUDGET = 57_574` (`src/server.rs:6624`). I did not measure the 16-byte headroom.
+  - An output-only G6 change forces no schema or description change. The `id` sentence "find(rel_path=…) returns it" would only become stale if `find` stopped returning an id.
+- **Agent-facing refusal and hint strings (outside the budget):**
+  - "e.g. ... id=\"<16-hex>\"" and "Get an id from doc(action=\"find\", ...)" at `graph.rs:26`, `state_at.rs:176`, :182, `timeline.rs:31` and `artifact.rs:14`, :39.
+  - The `reindex` texts in Q6.
+- **Guides (`get_guide` topics):**
+  - `librarian.md`: 4 lines (:20, :29, :424, :448)
+  - `tracker-conventions.md`: 6 (:17-18, :33-34, :318, :347, :350)
+  - `librarian-runtime.md`: 4 (:16, :120, :125, :128)
+  - `scripting.md`: 2 (:15 `d["id"]`; :18 "An item has `id`, `kind`, `status`, `title`, `abs_path`, `updated_at`.")
+  - `progressive-disclosure.md`: 1 generic (:63)
+- **Prompt code and tests:**
+  - `src/prompts/guide_index.rs`: 12 `abs_path` lines, all test fixtures or comments. The comment at :1065 says "`doc.find` names `rel_path` per item"; the fixture at :1087-1088 uses `items[].rel_path`.
+  - `src/prompts/mod.rs`: 4 (:799, :2416-2417, :4196)
+  - `src/prompts/source.md` and `.codescout/system-prompt.md`: none relevant.
+- **Manual:** `docs/manual/src/concepts/artifact-cutover.md` (2), `artifact-move.md` (2), `link-scan.md` (2), `entry-citations.md` (1), `worktree-overlay.md` (1).
+- **Companion and sdd text:** see Q4.
+
+## Calibration: what breaks outside the repo or in a peer session's test
+
+**If `id`/`abs_path` leave `doc` output, or the CLI flips**
+- Outside the repo:
+  - `codescout-companion/hooks/goal-stop-hook.mjs:86`: silent fail-open; the goal Stop gate stops working.
+  - `goal-stop-hook.mjs:92` and :112 after a CLI flip: a hex id from an old `find` still resolves via `read_by_hex`. A CLI derived read writes `derived.db` in the user's checkout on every Stop when it is opted in.
+  - `codescout-companion/skills/reconnaissance/references/patterns-tracker.md:34`: the agent recipe uses `created["id"]`.
+  - `sdd/commands/review.md:15-27` and `sdd/templates/CLAUDE.md.template:34`: `<… id>` placeholders, and `constitution-check` output with a hex `tracker_id`.
+  - `constitution-guard.mjs:65` only if `constitution-check` output changes, which is outside `doc` G6.
+- In this repo, outside the Rust tool code:
+  - `src/cli/py/codescout.py:135`: the box commit list silently records nothing if `abs_path` goes. Test `tests/cli_box.rs:267`.
+  - Box scripts `.codescout/scripts/{albert-feedback/file.py:120-131,horizon/add.py:62,72,residuals/add.py:62,72}` and their tests `tests/test_box_*.py`.
+- Peer sessions' tests:
+  - The lifecycle session's `create_lifecycle_tests.rs:122` and :519.
+  - Box tests: `tests/cli_box.rs`, `tests/test_box_*.py` and `tests/test_py_helper_module.py:375`. I did not check which session owns these.
+- In this repo's Rust:
+  - The guide router (`util/librarian_response.rs:35-74`): routing for `create`, `get` and the `name_the_target` writes depends on top-level `abs_path`, because those results carry no `rel_path`.
+  - `find` items carry `abs_path` and no `rel_path`.
+  - `audit_doc_refs/mod.rs:926-927` and `legibility_scan/mod.rs:408` read `find` items' `id`/`abs_path` internally.
+  - `src/cli/format.rs:70,108,135,203` human output.
+
+## Surprises
+
+1. The E4a state doc says `creates_an_entry_from_the_schema_and_template` pins `["abs_path","id","key"]`. It actually pins `["abs_path","collection","id","key"]` (`create_lifecycle_tests.rs:122`). The 3-key pin is in `creates_a_ledger_collection_that_load_collection_reads` (:519).
+2. `find` items carry no `rel_path`, only `abs_path` (`find.rs:1272-1279`). But `guide_index.rs:1065` and its fixture (:1087-1088) say "`doc.find` names `rel_path` per item". The doc comment and the code disagree. If `abs_path` goes, `find` items have no path, and the router has nothing to match.
+3. The guide router (`names_path_containing`) and `name_the_target` route on `abs_path`. Removing `abs_path` from `get`, `create` and the named writes, without adding `rel_path`, changes which guide is delivered. It would fail silently: the agent would get the wrong guide, not an error.
+4. `codescout.py:_record_created` reads `abs_path` from `doc.create`. Without it, `codescout box` verbs commit nothing they created, and nothing raises an error.
+5. `codescout doc <verb>` bypasses `Artifact::call`, so it runs no `resolve_doc_refs` and no `name_the_target`. `codescout call doc` runs both. Today the two CLI doors already answer differently.
+6. `append_entry`'s `id` is the entry token (`PREFIX-N`) and its ledger hex is `artifact_id` (`append_entry.rs:445-451`). Removing `id` from all output would remove the entry id. Hex ids also leave the tool under about 8 other field names (Q7).
+7. `goal-stop-hook` expects `doc event list` to return an array (:114). The source returns `{items,count,truncated}` (`timeline.rs:56-67`), so its gate text is never read. I did not run it.
+8. `constitution_check` ignores `ctx.derived` and the current project. It queries the whole catalog (`constitution_check.rs:17-33`). Flipping `open_ctx` does not move it, and its output carries hex `tracker_id`.
+9. Four `cite_text` tests assert `reindex`, not three. Two other `refuse_without_old_row` tests, `get_missing_returns_null`, and `find` hint tests also assert it.
+10. A `target/` directory (1.9 G, created 16:01-16:02) appeared in the worktree during this scout. A rust-analyzer mux for the worktree is running (pid 2750544, started by codescout LSP calls). See the handback note.
+
+## Things the operator or a peer session must decide
+
+- Which output fields G6 covers. The spec says "never ... a path for a document reference", which reads as covering `rel_path` too. It also covers `artifact_id`, `src_id`, `dst_id`, `previous_id`, `requested_id`, `tracker_id`, `mutates_artifacts` and `supersession_chain`, and `constitution-check`'s `tracker_id`. The spec names no fields.
+- The `create`/`update` result shape, with the lifecycle session, because two of its tests pin key sets. Also what the guide router and `codescout.py:_record_created` read in place of `abs_path`.
+- Whether `append_entry`'s `id` (entry token) is in or out of the "remove `id`" duty.
+- Whether `codescout doc <verb>` keeps calling tool modules directly or goes through `Artifact::call` (`resolve_doc_refs`, `name_the_target`), and whether the CLI gets a tool timeout and the server's `current_project` rules (project-local umbrellas, project root against cwd).
+- Whether a hook-run CLI process (the goal-stop hook on every Stop) may create or refresh `derived.db` in the user's checkout.
+- Companion changes (`goal-stop-hook.mjs`, the reconnaissance skill) and sdd text are in another repository. They need that repo's session or the operator, and an order relative to the codescout release and the cutover window.
+- Box scripts and their tests (`.codescout/scripts/**`, `tests/test_box_*.py`, `tests/cli_box.rs`) belong to the box work. I did not verify the owner.
+- How `constitution_check` moves: it is a direct catalog read, not tool output, and it has no project scope today.
+
+Ledger checked: not checked; I skipped Phase 0 (the bug ledger query, the memories and the guides) to avoid calls that could write to the worktree.

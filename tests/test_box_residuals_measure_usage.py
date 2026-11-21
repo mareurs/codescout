@@ -225,6 +225,34 @@ def test_a_database_with_no_door_rows_says_none(world, tmp_path):
 def test_the_door_section_names_what_the_door_cannot_see(world, tmp_path):
     _, body = world.verb.render(measure(world, tmp_path, DOOR_ROWS), 14, "usage.db", "cmd", NOW)
     assert "refused before the tool" in body
+def other_door_row(tool, session):
+    return (f"call:{tool}", stamp(1), '{"path": "a"}', session)
+
+
+def test_a_door_call_of_another_tool_stays_out_of_the_mcp_counts(world, tmp_path):
+    base = [r for r in DOOR_ROWS if r[0] == "doc"]
+    (tmp_path / "without").mkdir()
+    without = measure(world, tmp_path / "without", base)
+    with_other = measure(world, tmp_path, base + [other_door_row("read_file", "s5")])
+    for key in ("rows", "sessions", "session_ids", "first", "last", "tools", "doc_actions", "doc_sessions"):
+        assert with_other[key] == without[key], key
+    assert not [name for name in with_other["tools"] if name.startswith("call:")]
+    assert without["other_door_calls"] == 0
+    assert with_other["other_door_calls"] == 1
+    assert with_other["door"]["calls"] == 0, "the doc section stays about call:doc"
+
+
+def test_the_entry_names_the_door_calls_of_other_tools(world, tmp_path):
+    doc_only = [r for r in DOOR_ROWS if r[0] == "doc"]
+    _, body = world.verb.render(
+        measure(world, tmp_path, doc_only + [other_door_row("read_file", "s5")]), 14, "usage.db", "cmd", NOW
+    )
+    assert "1 calls through the door to tools other than `doc`" in body
+    (tmp_path / "quiet").mkdir()
+    _, quiet = world.verb.render(measure(world, tmp_path / "quiet", doc_only), 14, "usage.db", "cmd", NOW)
+    assert "tools other than `doc`" not in quiet
+
+
 
 
 

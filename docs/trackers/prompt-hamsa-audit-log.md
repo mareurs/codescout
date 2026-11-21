@@ -9,7 +9,7 @@ tags:
 - audit
 entry_prefix: A
 expects_augmentation: docs/augmentations/docs-trackers-prompt-hamsa-audit-log.yaml
-entry_high_water_A: 53
+entry_high_water_A: 54
 ---
 
 # Prompt Hamsa — Audit Log
@@ -89,6 +89,7 @@ Audit IDs are `A-N`, monotonic, never reused.
 | A-51 | 2026-11-11 | `src/prompts/guides/*.md`: the nine guides other than tracker-conventions, and three repo-layout lines in the session opener (`project-activation-bootstrap.md`) | Guides are served to every repo; an audit found about 5 KB that only means something in this checkout (ledger internals, a plugin-only passover procedure, Rust field and source paths, project-named examples, three opener lines assuming this repo's `docs/` layout) | Move that text verbatim to five `docs/conventions/<topic>-derivations.md` files, keep the rule in the guide (113,770 B to 108,486 B); add `no_guide_names_a_path_or_field_only_this_repo_has`, README rule 10 and one CLAUDE.md sentence | A session in another repo meets no instruction that points at a path it lacks; behaviour under the shorter guides unchanged (UNVERIFIED, N=0); falsified if sessions stop running the reconnaissance skill after activation | low (N=0) | Gate green on the committed tree (Python 1,827; nextest 6,413 and 9,317; fmt; clippy). Commits `110796c54` and `08e4e0892` (second pass: `tracker-conventions` lost three more repo references, the guard test gained five needles; gate 6,417 and 9,321). Rebuilt; all ten guides fetched live. Not pushed. Behaviour unmeasured (N=0) |
 | A-52 | 2026-11-20 | `src/prompts/source.md` (server_instructions slice, line 3) and its snapshot | Line 3 said subagents inherit the rules; law 6 and subagent-guidance.mjs:3-6 say they do not | Delete line 3 (45 B); regenerate the snapshot; commit d795c02cb | The share of subagent briefs that name the guides and the Iron Laws does not fall (N >= 10, model pinned) | medium for the contradiction; behaviour unmeasured (N=0) |  |
 | A-53 | 2026-11-20 | `src/prompts/guides/*.md`, `source.md`, `system-prompt.md` against `project.toml:17` (doc_over_mcp = false) | Since 744c9a513 doc is not advertised here, but the guides still teach doc(...) as a tool call (61 matches in guides, 2 in source.md) | None yet; render by capability, one door form, or leave the default case | A move that makes the text match the advertised tools lowers failed or misrouted doc calls (N >= 10) | medium for the mismatch; agent failure unmeasured (N=0) |  |
+| A-54 | 2026-11-21 | `.codescout/system-prompt.md` (Project Rules), injected verbatim into subagents by the SubagentStart hook | Two bullets address the main session (live-binary refresh needing `/mcp`; 30-minute wake limit); subagents cannot run `/mcp` and get no end wake | Delete both; re-hash this path only in the anchors of three memories; commit 2acea844a | Subagent behaviour unchanged; no new failure pattern in subagent transcripts (UNVERIFIED, N=0) | low (N=0) |  |
 ## Protocol — subtract-and-measure (P-1..P-8)
 
 Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated. Binding for any change to a codescout prompt surface (the three `source.md`-derived surfaces, `builders.rs`, guides, CLAUDE.md, companion hook text). Worked example: A-14; reusable template: `prompt-engineering/scenarios/fable-tidying/`. P-3's base-arm-first rule is promoted to cross-repo craft as **prompt-hamsa Heuristic 12** (claude-plugins:`5202cca`, 2026-07-07) — the skill now demands it on every snippet-addition audit, in any repo. **P-2a's observable table is cross-repo too, and for a sharper reason: the failure that produced it happened in `claude-plugins`, outside this protocol's stated binding.** A gate only works where the form is filled in, so the table travels with the pre-registration rather than with this repo — mirrored at `claude-plugins:docs/templates/eval-pre-registration.md`.
@@ -121,6 +122,31 @@ Codified 2026-07-07 (fable-tuning FT-11) from what A-1..A-14 actually validated.
 - **P-8 — Ship only on the ship branch; fill the outcome either way.** The A-N row gets its outcome the day evidence lands — ceilings and refutations are recorded with the same care as wins (they are the majority result: 6 of 9 intervention audits to date landed no-ship). A shipped change gets a follow-up measurement window before the row closes.
 
 **Baseline note (P-8a):** "original Fable captures" = the early-Fable JSONL corpus (~130 sessions, Jun 13–Jul 6, `~/.claude-sdd`) — a *stimulus source* (real transcripts → scenario fixtures), not an executable fixture. Executable baselines are prompt-tdd scenarios; `--compare` against `.prompt-tdd/baselines/` tags where regression tracking is needed.
+## A-54 — system-prompt.md: two main-session-only bullets removed from the file injected into subagents
+
+**Valid:** dated 2026-11-21
+
+**Symptom:** none observed. Move 4 of A-52 asked who `.codescout/system-prompt.md` reaches; the audit read the hook that injects it.
+
+**Verified at the bytes:**
+
+1. `subagent-guidance.mjs` appends the file verbatim (`d.CS_SYSTEM_PROMPT`) after the exploration protocol and the CODESCOUT RULES reminder.
+2. In three subagent transcripts of this session the line "Subagents MUST restore the home project" occurs 3 times each, and the marker "Contents of .../CLAUDE.md" occurs 2 times each (its position was not checked). These transcripts predate commit `9d7ba63f6`, so they hold the older file; the `doc` bullet occurs 0 times in them.
+3. Whether the main session receives the file is NOT verified. The server's Project Status block says "status trimmed: custom instructions".
+4. The 30-minute rule is stated in `src/prompts/guides/progressive-disclosure.md` with the re-arm step. The live-binary line is only partly stated elsewhere: CLAUDE.md says "Release: `./scripts/rb.sh`, then `/mcp`", not that a dev build leaves the binary stale.
+
+**Read-as-stranger gap:** to a subagent, the two bullets name actions it cannot take. It cannot run `/mcp`, and the hook says no end wake reaches it.
+
+**Move:** deleted both bullets (commit `2acea844a`, 2 lines). `cargo test --lib prompt_surfaces`: 5 passed. The anchors of `architecture`, `conventions` and `gotchas` hold this path's new hash only. A first `memory(action="reviewed")` call re-hashed EVERY anchored path of those topics (`src/server.rs`, `source.md`, `types.rs`, `agent/mod.rs`, `CLAUDE.md`, `anchors.rs`, `RELEASE.md`, `onboarding.rs`), which claims a review that did not happen. The three files were restored from HEAD and only this path's hash line was set, so the staleness signal of the other paths stays.
+
+**Eval status:** absent (N=0). No observation window is scheduled. Deletion burden (P-4): after 10 or more subagent sessions on this text, none shows a background-job poll past 30 minutes or a dev build expected to change the live binary.
+
+**Prediction:** subagent behaviour does not change. A subagent transcript that polls or sleeps on a background job, or expects a dev build to refresh the live binary, falsifies it.
+
+**Confidence:** low (N=0). The gain is small (2 of 9 Project Rules bullets).
+
+**Outcome:** empty.
+
 ## A-53 — Prompts teach doc(...) as an MCP tool in a project where doc is not advertised (doc_over_mcp = false)
 
 **Valid:** dated 2026-11-20

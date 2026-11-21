@@ -32,6 +32,9 @@ DEFAULT_DB = ".codescout/usage.db"
 DIRECTION = "memory-and-surface"
 # The `tool_name` of a call through `codescout call doc`: the door writes it, the MCP server never does.
 DOOR_TOOL = "call:doc"
+# Every door row's `tool_name` starts with this (`call:<tool>`); no MCP tool carries it. The window
+# counts and the tool list leave out all of them, not only `call:doc`.
+DOOR_ROW = "substr(tool_name, 1, 5) = 'call:'"
 SOURCE = "docs/superpowers/specs/2026-11-17-python-script-runner-design.md"
 # A run_command whose command text holds the phrase is a mention. It is a run only when a part of
 # the command starts with the phrase (see `invocations`). A command can hold more than one phrase,
@@ -87,14 +90,14 @@ def measure(conn, since):
     first_ever = conn.execute("select min(called_at) from tool_calls").fetchone()[0]
     rows, session_ids, sessions, first, last = conn.execute(
         f"select count(*), count(distinct cc_session_id), count(distinct {ROOT_SESSION}), "
-        "min(called_at), max(called_at) from tool_calls where called_at >= ? and tool_name != ?",
-        (since, DOOR_TOOL),
+        f"min(called_at), max(called_at) from tool_calls where called_at >= ? and not ({DOOR_ROW})",
+        (since,),
     ).fetchone()
     tools = dict(
         conn.execute(
-            "select tool_name, count(*) from tool_calls where called_at >= ? and tool_name != ? "
+            f"select tool_name, count(*) from tool_calls where called_at >= ? and not ({DOOR_ROW}) "
             "group by tool_name order by count(*) desc, tool_name",
-            (since, DOOR_TOOL),
+            (since,),
         ).fetchall()
     )
     doc_actions = dict(
@@ -142,6 +145,10 @@ def measure(conn, since):
         ).fetchall()
     )
     door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
+    other_door_calls = conn.execute(
+        f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?",
+        (since, DOOR_TOOL),
+    ).fetchone()[0]
     return {
         "since": since,
         "first_row_in_database": first_ever,
@@ -154,6 +161,7 @@ def measure(conn, since):
         "doc_actions": doc_actions,
         "doc_sessions": doc_sessions,
         "door": door,
+        "other_door_calls": other_door_calls,
         "run_command": tools.get("run_command", 0),
         "runs": runs,
     }
@@ -189,6 +197,12 @@ def render(result, days, db_label, command_line, now):
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
     else:
         lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
+    if result["other_door_calls"]:
+        lines += [
+            "",
+            f"**Other door calls:** {result['other_door_calls']} calls through the door to tools other than `doc` "
+            "(`call:<tool>` rows). They are in neither the window counts nor the lists above.",
+        ]
     lines += [
         "",
         f"**`run_command`:** {result['run_command']} calls. Those that run the phrase, and the rows that only "

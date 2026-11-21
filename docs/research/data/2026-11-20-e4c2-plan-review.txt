@@ -1,0 +1,363 @@
+VERDICT: rework, then approve
+
+Review of docs/superpowers/plans/2026-11-20-artifact-identity-plan-e4c2-contract.md (uncommitted, main checkout).
+Code read at worktree .worktrees/e4c2-contract-20261120 (HEAD 160f2fddb) unless a line says otherwise; companion at
+/home/marius/work/claude/claude-plugins (main, clean, == origin/main). Read-only. No cargo run. One `symbols` call was made in
+the worktree (src/librarian/tools/goal_aggregation.rs overview); it may have started a language server that writes target/
+there. Every other read was grep/read_file/git.
+
+Counts: Critical 1, Important 15, Minor 13.
+
+======================================================================================================================
+CRITICAL
+======================================================================================================================
+
+C1. Task order is producer-first: Tasks 1-3 drop fields while their consumers move only in Task 5, and several consumers are
+    in no task at all. The branch goes red at Task 1 and memory boxes break in production builds of the branch.
+    Evidence:
+    - tests/cli_doc.rs runs opted-in repositories (OPT_IN_LINE :1213, repo_in :1240-1290). None of these tests is in any
+      task's verify list, and the plan names only `extract_created_id` (Task 5):
+      * cli_in_a_linked_worktree_gives_the_ids_the_server_context_gives (:1404-1484): `i["id"].as_str().unwrap()` at :1460
+        on derived find items. After Task 1 this PANICS (red). This is also the E4c-1 carry-over "worktree test oracle name".
+      * cli_get_and_find_read_the_derived_index_in_an_opted_in_repository (:1318-1332): `by_key["id"] == found.items[0].id`
+        and `by_form["id"] == by_key["id"]`. After Task 1 both sides are absent, so the test passes as Null == Null and
+        checks nothing.
+      * cli_update_and_link_by_key_in_an_opted_in_repository_write_and_answer (:1673-1736): `linked["abs_path"]` ends_with
+        (:1714) and `len()==3` (:1720) go red after Task 3; the edges pin `[{"src": alpha["id"], "dst": beta["id"]}]`
+        (:1730-1734) goes red after Task 2; `updated["id"] == alpha["id"]` (:1684) becomes Null == Null.
+    - src/memory/intent/boxes.rs calls the registered `doc` tool, which in production carries DerivedSource::Checkout
+      (adapter.rs:2663-2684). open_box refuses when `abs_path` is missing (:151-153: "doc(get) answered for box ... without
+      an abs_path"). After Task 1 every box verb (add/edit/now/close/list) fails in an opted-in checkout. This repository is
+      opted in on the integration branch (`git grep` HEAD:.gitignore:89 `/.codescout/derived.db*`). The memory box tests do
+      not show it: their fixture (boxes.rs:701-723) builds TestToolContextBuilder without .with_derived_reads(), so it runs
+      the old path.
+    - src/cli/format.rs infer_shape detects GetResult only when both `id` and `body` are present (:70). After Task 1, a
+      human-mode `codescout doc get <key>` on an opted-in repository falls back to raw JSON. R10 does not name this.
+    Why it matters: Task 1's targeted runs pass, the DEFAULT gate lane is red, and production behaviour regresses for four
+    tasks. The fix lands in a file (cli_doc.rs) that Task 5 owns but does not describe.
+    Fix to the plan: put the consumers first, as expand/contract requires. New Task 1 = every reader moved to "id when
+    present, else key" and "rel_path, else abs_path". That covers boxes.rs (including I7), format.rs (R10 plus I6), the
+    codescout.py docstring (I15), audit_doc_refs and legibility_scan (through `old_id_for`), the three cli_doc.rs tests
+    rewritten to compare (key, rel_path) and the old id obtained explicitly (`id_at` or old_id_for), and the companion
+    change (old Task 6). Each of these works against today's output, so every later commit stays green. Then DocNames and
+    the reads, graph/state_at/event_list, writes, inputs, sweep. Add `cargo test --test cli_doc` to the verify lists of
+    Tasks 1-3.
+
+======================================================================================================================
+IMPORTANT
+======================================================================================================================
+
+I1. R3(b) "can the key address it" is measured against the read resolver, but most consumers next pass the key to a WRITE.
+    A write resolves keys over the old catalog.
+    Evidence: key_fields (doc_ref.rs:49-57) and DERIVED_READ_ACTIONS (:43, only get/event_list/graph/state_at) send the `id`
+    of update/append_entry/event_create/augment/link/move/delete to resolve_one, which calls document_id_of
+    (doc_ref.rs:117-140). document_id_of (cite_text.rs:181-246) counts holders over the old catalog's rows
+    (chosen_rows_under). That population can disagree with the derived index:
+    - a stale row of a moved or deleted file with the same key gives "does not name one document ... name the one you mean
+      by its 16-hex id instead" (cite_text.rs:223-227);
+    - a committed file with no row gives "no catalogued document ... or pass its 16-hex id" (:238-241).
+    In both cases the derived output dropped the id because the key is unique in derived.db. R9's justification ("Refusals
+    for shared or outside-key-space keys keep their 16-hex remedy: R3 shows id for those documents") is false there: no
+    derived output shows the hex the refusal asks for. Reindex recovers, so this is a friction, not a dead end.
+    Fix: name the case in R3/R9. Either (preferred, small) on the derived path resolve the `id` of write actions over the
+    derived index (resolve_for_read, then the target's old_id), which makes "addressable" one population; or keep the
+    old-catalog resolver and change those two refusal texts on the derived path to lead with reindex and
+    find(rel_path=...). Pin it with a test: a key unique in derived.db with a stale same-key row, then update by key.
+
+I2. find: conditions (b) and (d) cannot be computed where the plan puts them (find.rs:1258-1293) without reopening derived.db.
+    Evidence: at find.rs:1280-1293 only `DerivedFacts` (key, rel_path, uncommitted, updated_at_ms, repo:
+    find_derived.rs:37-51) survives. The connection was closed inside read_fresh. `derived_page` already holds every
+    document of the checkout (`query::documents`, find_derived.rs:164), and `derived_page_scoped` holds every member's
+    (:340-399). The own checkout is identified by root, `cp.git_root == member.git_root` (:365-367); `repo` is set on
+    EVERY item at umbrella scope, own repository included (:565-572). query.rs has no bulk key-count function (:67-306);
+    `documents_with_key` is one query per key. So "one query for the whole page" names no existing function.
+    Fix: Task 1 Files gains find_derived.rs. Add `shared: bool` and `foreign: bool` to DerivedFacts, computed in
+    derived_page/derived_page_scoped from the in-memory `documents` (a key -> count map, zero queries). Compute foreign by
+    root comparison, never by `repo.is_some()`. Add a test that an own-repository item at scope umbrella drops `id`.
+
+I3. workspace_state_at: wrong population for (b), field order, and a hex field the plan misses.
+    - The plan has (b) "count the holders in the cutoff's own listing". That listing is restricted to the scope prefixes
+      (workspace_state_at.rs:414-417), so at scope project it undercounts. It is also not what the resolver reads at call
+      time: get resolves over the current derived index. The current documents are already loaded as `current`
+      (:428-431), so use those.
+    - `abs_path` is inserted AFTER DocNames::put (:506-509). A `put` that "removes abs_path" removes nothing here.
+    - `supersession_chain` (:503) is hex. It comes from state_from_parsed (state_at.rs:669-673, `old_ids.id_for`), which
+      state_at and workspace_state_at share. R7 converts only state_at's chain (Task 2 Files: state_at.rs ~:376-386).
+      Fix the chain in state_from_parsed once (Task 2), and name workspace_state_at in Task 2.
+    Note: the chain entries resolve only through a key held by exactly one document (SupersedesKeys::resolve,
+    state_at.rs:422-439). Their reference is therefore always the key, so the derived chain becomes the resolvable subset
+    of `supersession_keys`. Say so; no holder query is needed.
+
+I4. Task 3: create(repo=...) writes into another workspace root, and the uniqueness root is unspecified.
+    - resolve_base_dir (create.rs:428-454) puts the file under the root named `repo`, which can be another repository.
+      derived_checkout(ctx) is the session's, so the result's key is not addressable from the session. (d) must apply to
+      writes too: keep `id` when the written file is not under the session's git root.
+    - key_holders_in_checkout(root, ...) over list_checkout_paths requires the TOP LEVEL of the checkout (scan.rs:134-141).
+      The create base dir is `project.abs_path` (create.rs:454-460), which is a subdirectory for a sub-project. Passing it
+      gives Err, which turns into needs_id on every create of a sub-project. Say: pass project.git_root, or the git root of
+      the written file.
+    - Lifecycle entry and collection creates already list the checkout and refuse any holder (check_key,
+      create_lifecycle.rs:173-203, called at :237 and :461). The plan's second listing doubles the cost. It does catch the
+      parallel-create race (bug 2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes...), so decide and say which.
+      check_key also counts outside-key-space paths while key_holders excludes them: two definitions of "holder" in one
+      crate. Align them or say why not.
+
+I5. R11/Task 3 tell the implementer to "update the two lifecycle pins" (create_lifecycle_tests.rs, actually :123 and :524).
+    Those tests build no derived context, so they run the old path. The Global Constraint says the old path is
+    byte-identical, so these pins must NOT change. Add derived-path twins instead, and drop the lifecycle-session notice
+    about them.
+
+I6. format.rs readers missing from R10 (see also C1): infer_shape GetResult needs `id` (:70); write_get_summary prints `id`
+    on its title line (:229, :236); write_graph_tree builds its title map and root from node `id` (:277, :289). After Task 2
+    artifact nodes have no `id`, so the root prints "?". Add all three to Task 5 (or the consumers-first task) with tests
+    that go through infer_shape, not only through the writer function.
+
+I7. boxes.rs live_entries is already broken on the derived path at 160f2fddb, and the plan's edit sits on it.
+    prefix = format!("{}/", bx.dir) (:232), where bx.dir is the parent of the readme's ABSOLUTE abs_path (:151-158). The
+    find filter is `rel_path contains <absolute>/` (:239). On the derived path `rel_path` is matched as the
+    repository-relative path (filter.rs:377-383; document_json find_derived.rs:536), so nothing matches. After Task 1,
+    :264 also skips every item without `id`. The plan's test box_add_on_the_derived_path_names_the_entry_by_key needs a
+    fixture the plan does not describe: derived::testkit::opted_in, .with_derived_reads(), and a core ctx whose agent points
+    at the opted-in root (boxes.rs core_ctx :684-700). Fix: derive the box dir from `rel_path` (repo-relative) on both
+    paths, file the pre-existing bug, and spell out the fixture. The peer branch fix/memory-intent-bugs-20261120 does not
+    touch these hunks (verified below).
+
+I8. Task 4 lists graft.rs:25 among the hints that change to `<key>`. graft from_id/into_id take only a hex id: graft is not
+    in key_fields (doc_ref.rs:49-57), and R8 says graft is unchanged. The new hint would teach a form that is refused.
+    Remove graft.rs:25 from the list. Also missing from the text list:
+    - the classify refusal "Paths are not accepted: doc(action=\"find\", rel_path=\"...\") returns the id of the document
+      at a path" (doc_ref.rs:199-208). On the derived path find returns the key.
+    - the CLI `--also-mutates` flag and its help (src/cli/doc_event.rs:100, :154-160).
+    - the test pin no_active_project_refuses_a_key_and_passes_hex, which requires "16-hex id" (doc_ref.rs:669). The R9 edit
+      must keep that phrase or change the pin; name it.
+
+I9. Task 7 sweep, as specified, cannot be written:
+    - workspace_state_at is a `librarian` action (librarian.rs:173), not a `doc` action, so "every action of R1's In list
+      through Artifact::call" cannot reach it. Use the Librarian tool for it.
+    - Write actions resolve keys over the old catalog (I1), so the fixture needs catalog rows for every document
+      (testfixture::derived_ctx takes `rows`, testfixture.rs:60-77).
+    - Fixtures the plan does not name: graph needs citations; state_at and workspace_state_at need a commit and a
+      **Supersedes:** relation; event_list needs event sections (an event_create with a text twin); append_entry needs a
+      ledger with entry_prefix and an anchor; update_entry needs a params ledger with entry_collection; link needs two
+      documents, plus a superseding rel for `superseded`.
+    - The detector "a string that is 16 hex characters" misses hex inside text: get's `id_note` (get_derived.rs:107-113),
+      find's `matched.retrieve` (Out, but a regex would see it), hint texts. Use a regex `[0-9a-f]{16}` with word
+      boundaries over every string, and fail on any string that contains the fixture's root path.
+    - The allowlist is sound only if each allowlisted pointer is also asserted PRESENT in the fixture output. Otherwise a
+      stale entry hides nothing and rots, and a wildcard pointer (`/links/**`) hides any new hex field below it. Allow only
+      exact pointers with an array-index wildcard.
+
+I10. Byte limits: the plan gives no text for the edits that sit on the two tightest budgets.
+    - § Artifact Model of librarian.md carries `<!-- serves: doc.get, doc.create -->` (librarian.md:10-11). get and create
+      are two of the six shapes the p50 test counts (server.rs:19246-19345; the shapes are listed in the POPULATION comment
+      "artifact create/get/update/append_entry/find/move"). The margin is 7 B (E4c-1 state doc; the code comment still
+      says 9 B, re-measured 2026-10-18; not re-run here).
+    - scripting.md is 1,996 of 2,000 B (wc -c, verified; cap at prompts/mod.rs:2165-2172). Changing `d["id"]` at :15 to
+      `d.get("id") or d["key"]` adds about 16 B.
+    R12's "remove as many bytes as it adds" leaves the implementer to draft and measure prose against a 4 B and a 7 B
+    margin. Fix: give the exact replacement lines with their byte delta (from `wc -c` before and after) in Task 7 Step 3,
+    and run the p50 test and scripting_guide_carries_its_required_content_within_its_size_cap in that step. Also edits to
+    tracker-conventions sections that serve doc.append_entry may count in the p50 total when the fixture's append_entry
+    routes there. Check which sections the six shapes draw before editing.
+
+I11. The consumer rule "id when present, else key" misreads append_entry results. Once R6 drops the ledger `artifact_id`,
+    an append_entry result is `{id: "F-3" (entry token), key, rel_path, ...}` (append_entry.rs:446, :494). A consumer that
+    applies the rule names the document "F-3". Also update_entry's `artifact_id` (update_entry.rs:85) is hex and R6 does
+    not mention it. Fix: scope the rule in R3 and the guides to document objects (find items, the get head, create/update
+    results, graph nodes). Say that append_entry's `id` is the entry token. Treat update_entry.artifact_id like
+    append_entry's.
+
+I12. Interfaces are incomplete for what Tasks 2-3 need.
+    - Condition (e) has no method. "On Err the caller sets needs_id", but the only setter is `shared(holders)`. Add
+      `fn unsure(self) -> DocNames`, or make `shared` take `Option<usize>`.
+    - `reference(&self, old_id)` does not cover forms. The graph `mutates` edges (graph.rs:139-141) and event_list's
+      `mutates_artifacts` (timeline.rs:103-108) come from old_id_of_form (derived_read.rs:66-86), which returns the hex
+      when the key resolves to exactly one document and otherwise the form text. Add
+      `fn reference_of_form(conn, form) -> Result<String>`: the bare key when exactly one document holds it, else the form.
+    - `old_id_of_item` duplicates old_id_for (doc_ref.rs:434). Say "calls old_id_for(ctx, project, rel_path)", or drop it.
+
+I13. Task 6 (companion):
+    - A test harness exists: codescout-companion/hooks/goal-stop-hook.matrix.test.sh stubs `codescout` for find, get and
+      event list (:35-60), and every branch feeds `{"id": ...}` items (:110-156). Name it, and add a branch with
+      `{"key":"g","title":"G"}` and no id. The "else run by hand" step is unnecessary.
+    - The plugin runs from versioned caches (~/.claude/plugins/installed_plugins.json: installPath
+      .../cache/sdd-misc-plugins/codescout-companion/1.22.5), one per profile, four profiles. "Lands before E4c-2" therefore
+      means a version bump and a cache update in ~/.claude, ~/.claude-sdd, ~/.claude-kat and ~/.claude-stef before any
+      binary with E4c-2 runs. Otherwise the hook reaches "goal id missing — fail-open" (goal-stop-hook.mjs:86-91), and the
+      goal gate is silently disabled. Put that in Task 6 Step 4.
+    - Leaving the Array.isArray gate check (:113-117) alone is right. The real event list returns an object, so the branch
+      never fires today, and the matrix test pins the wrong (array) shape at :117. File it as a bug in that repository.
+    - The change is safe against today's binary: every find item has `id` today, so `id || key` picks `id`.
+
+I14. Existing derived test helpers locate items by abs_path, so Task 1 turns a large part of find_derived_tests red, not
+    only the tests the plan lists. find_derived_tests.rs: `rels` :61, `item` :77 (`i["abs_path"] == abs`), :243,
+    `repo_paths` :1527. Id assertions on own-repository items: :200, :424, :813, :983, :1135, :1285, :1576-1581, :2019.
+    get_derived_tests.rs: :65-68, :108-110, :177, :263-267, :353, :400, :434. graph.rs has derived pins with `id` beyond
+    the two E4b2 arrays (:561-1025 group). Fix: make Task 1 Step 0 "move the helpers to rel_path; list the id assertions
+    that change on purpose", so a reviewer can tell a purposeful change from an accidental one.
+
+I15. src/cli/py/codescout.py module docstring teaches `print(row.get("key") or row["id"])` (:6). Under R3 a shared key is
+    non-null but not addressable, so this precedence picks the wrong reference. It is the `help(doc)` text agents read.
+    Change it to `row.get("id") or row["key"]` in the consumers task.
+
+======================================================================================================================
+MINOR
+======================================================================================================================
+
+M1. Condition (c) is unreachable. key_of refuses a 16-hex stem (identity/key.rs:66-79, KeyError::HexShaped, after ASCII
+    lowercasing), and the derived build stores NULL for it (build.rs:1055-1059; pinned at build.rs:3277). A `Key` can never
+    be 16 hex. So `key_reads_as_id` is dead. Review Focus 3 states the wrong mechanism, and
+    get_derived_of_a_document_named_like_a_hex_id_keeps_id passes through (a). Drop (c), or keep the test and assert
+    `key: null`.
+M2. R2 says `experiments` is 12 commits ahead; `git rev-list --count 160f2fddb..experiments` = 20 today (adds 0a9becf4a door
+    attribution, a56caf7f6, docs). 0a9becf4a adds scripts/write_targets.py, which reads tool INPUTS, not results, so it is
+    not a consumer.
+M3. Lifecycle pin lines are :123 and :524, not :121 and :519.
+M4. Steps give test names without assertions, and say "run the X groups" without an exact command or the expected output
+    (writing-plans § What a Step Contains). At least pin the exact key sets for the R3 tests (for example
+    `{key, rel_path, kind, status, title, updated_at}` for a uniquely keyed find item).
+M5. The Global Constraint "update results name no path" is false today for a worktree session: update.rs:1019-1023 adds
+    `requested_id` and `abs_path`. Dropping abs_path there moves a worktree tracker update from tracker-conventions to
+    librarian, which matches the documented intent (artifact.rs:150-160) but should be stated. Keeping `requested_id`
+    (hex) with no `id` reads oddly; say what it means then.
+M6. graph already makes one document_at query per node (graph.rs:107-111). A documents_with_key per node doubles that.
+    Prefer one `query::documents` load or a GROUP BY ... HAVING count>1 query for the shared set.
+M7. get's `id_note` (get_derived.rs:107-113) advises `id="[[key]]"` even when the key is shared, so the advised call is
+    refused. Gate the note on !needs_id.
+M8. Review Focus 2 cites doc_ref.rs:182-186, which is the text of an entry refusal. The mechanism is read_by_hex ->
+    ReadResolution::OldCatalog (doc_ref.rs:241-251 doc, pinned by get_derived_tests.rs:480) and another_repository_refusal
+    (cite_text.rs:250-256).
+M9. E4c-1 carry-overs with no home: renaming the worktree test (cli_doc.rs:1404 "gives_the_ids"); "derived" is undefined
+    for agents in the guides (scripting.md:18 "a derived index adds"), so define it as "an opted-in repository";
+    goal_aggregation (named in the E4c-1 carry list) is not in R1 Out.
+M10. claude-plugins tests/lib/skill_call_legality.py (:98, :140, :241, :346, :411, :474-513) and skill_contract_calls.py
+    (:168-272) read `payload["id"]` of create and find. Their sandbox repository is not opted in (claude-plugins .gitignore
+    has no derived line), so they are unaffected until a fixture opts in. Note it for E8.
+M11. Nested resolution (Task 4): say that an `event` that is not an object, an `also_mutates` that is not an array, and a
+    non-string or empty item are left for the verb's own error. That matches resolve_doc_refs's rule for top-level fields
+    (doc_ref.rs:62-66).
+M12. R1 Out could name the get `id_note` hex echo (input echo only) and `requested_id`, so the sweep allowlist and the
+    plan agree.
+M13. The test list for Task 1 should include an own-repository item at scope umbrella dropping `id` (see I2), and a
+    linked-worktree session at umbrella scope (members may list the main checkout's root while the session's git_root is
+    the worktree, find_derived.rs:365-367).
+
+======================================================================================================================
+ANSWERS TO THE SPECIFIC RISKS (A-N), SHORT
+======================================================================================================================
+
+A. Each condition is checkable in memory or on the open connection at: get (documents_with_key on fresh.conn); find (the
+   in-memory documents in find_derived, see I2, NOT in find.rs); workspace_state_at (`current`, I3); state_at chain (unique
+   by construction); event_list and graph forms (old_id_of_form already queries); writes (git ls-files, no derived open).
+   "A door projection at Artifact::call cannot know shared without a second open": true for reads. Simpler alternatives
+   than the plan's: DerivedFacts flags for find, and one shared-keys query for get/graph. Placing the rule in DocNames is
+   reasonable. (c) is dead (M1).
+B. find marks `repo` on every item at umbrella/all, own repository included (find_derived.rs:565-572), so foreign must come
+   from root comparison (:365-367). A foreign key is not addressable by anything: `[[repo/key]]` is refused by both
+   resolvers (doc_ref.rs read_by_reference; cite_text.rs another_repository_refusal). A foreign 16-hex id resolves through
+   ReadResolution::OldCatalog. "Foreign => keep id" is sufficient for reads. Writes need (d) too (I4).
+C. classify trims outer ASCII whitespace, reads a lowercase 16-hex as Hex, and refuses bracketed or uppercase hex
+   (doc_ref.rs:157-176). No key can match, because key_of refuses hex keys (M1). key_reads_as_id is moot.
+D. Readers the plan does not name: tests/cli_doc.rs :1318-1332, :1404-1484, :1673-1736 (C1); format.rs :70, :229/:236,
+   :277/:289 (I6); boxes.rs :151-158/:232-264 beyond the listed lines, plus the filter bug (I7); codescout.py:6 (I15);
+   find.rs claim_hint reads `i["id"]` (find.rs:189), covered by the plan's claim test, but say "reference" there; the
+   derived test helpers (I14). Not affected (old path or input-only): server.rs guide-hint tests (no opted-in fixture),
+   tests/cli_call.rs, tests/cli_box.rs, tests/test_box_*.py, tests/librarian/*, tests/test_py_helper_module.py (no
+   opted-in fixture found), scripts/write_targets.py (inputs). src/tools/** readers of ["id"] are memory, onboarding and
+   peer ids, not doc output. The box scripts already prefer rel_path/key with an id fallback (horizon/add.py:56-57, :77;
+   albert-feedback/file.py:124-140), so they need nothing beyond what Task 5 lists.
+E. create has no derived split today (create.rs:742-754); it must call derived_checkout. list_checkout_paths = two git
+   processes, `ls-files --cached --others --exclude-standard -- :(icase)*.md docs/trackers` (scan.rs:104-141). It lists
+   tracked and untracked files, not ignored ones, needs the top level, and applies no key space; key_holders has to apply
+   it. It duplicates lifecycle check_key (I4). Worktree session: name_the_target resolves the landed row
+   (artifact.rs:221-256), and written_location gives the path relative to the worktree's git root, the first managed root.
+   Consistent. The update router pins stay consistent: router reads only abs_path/rel_path (librarian_response.rs:43-49)
+   and plain update has neither. Dropping abs_path from create and name_the_target keeps routing, because rel_path is
+   present whenever a managed root holds the file, which on the derived path is always (git root is the first managed
+   root, mod.rs:570-575).
+F. Pins: graph.rs:654-657 and the derived group :561-1025, tests/cli_doc.rs:1730-1734, format.rs write_graph_tree. reference()
+   is injective across node and edge: a shared or foreign node gets its id in both places; keys are never hex and event
+   ids are ULIDs or section ids. Event-node `artifact_id` and the `mutates` edge `dst` need reference_of_form (I12).
+   Source nodes ("kind:uri") are unaffected.
+G. Feasible. resolve_doc_refs runs on the unflattened args (artifact.rs:568), before preflight and flatten, so
+   args["event"]["also_mutates"] and args["event"]["payload"]["target_artifact_id"] are reachable. A flat key_fields is no
+   blocker; it needs one action-specific branch. d35849223 replaces exactly the hint lines artifact.rs:14 and :39 with
+   flatten_id calls, so expect a conflict at those two sites; merging first (R2) handles it. The hint-site list is
+   complete: 18 `<16-hex>` sites, plus the test const mod.rs:1286. Remove graft.rs:25 and add the classify refusal and the
+   CLI help (I8). superseded_by has no text twin (event_create.rs:1406-1425), so resolving its target affects only the
+   old-catalog link. also_mutates' text twin writes grammar forms (event_create.rs:436-457).
+H. boxes.rs reaches the registered doc tool, which is derived in production; the memory tests run the old path only
+   (I7, C1). with_derived_reads exists (librarian/tools/mod.rs, TestToolContextBuilder). Peer diff
+   (experiments...fix/memory-intent-bugs-20261120 -- boxes.rs) changes box_now/box_close, adds entry_section and tests,
+   and adds a use line. It has no hunk in box_add, open_box, live_entries, listing or rewrite. Expect a test-module merge
+   at most.
+I. See I13. The companion repository is clean, `main...origin/main`, with nothing staged by another session.
+J. See I9.
+K. scripting.md 1,996/2,000 (verified). p50 CEILING 12,244 (server.rs:19345); margin 7 B per E4c-1, 9 B per code comment,
+   not re-run. tool_surface headroom 3,731 recorded (server.rs:6645); `event` is advertised (advertised.rs:295), so the
+   also_mutates description counts against it; ample room. Task 4 hints are error-path strings, outside both budgets.
+   Task 7 guide edits are the risk (I10).
+L. See C1 for the reorder.
+M. Header, Global Constraints and Review Focus are present and in the skill's shape; proportion is fine. Gaps: interfaces
+   (I12), test steps without assertions and run steps without commands (M4), the wrong mechanism in Review Focus 3 (M1).
+N. Carry-overs: scripting.md d["id"] (Task 7), librarian.md "use id for stable references" (Task 7, librarian.md:29-30),
+   the write_ack {ok,id} branch (R10) and the no-active-project wording (R9) are covered. Uncovered: the worktree test
+   oracle (C1/M9), "derived" undefined (M9), goal_aggregation (M9). `database is locked`: nothing in the plan opens
+   derived.db an extra time. Reads add queries on the open connection; writes use git ls-files. The plan does not worsen
+   that bug; it does add two git processes per write on the derived path (I4: measure them in the report as the plan
+   says).
+
+======================================================================================================================
+VERIFIED CLAIMS (true; do not redo)
+======================================================================================================================
+
+- DocNames is at derived_read.rs:93-115; `put` inserts key and rel_path only, today.
+- derived_checkout (librarian/tools/mod.rs ~174) is gated on the committed IGNORE_LINE `/.codescout/derived.db*`
+  (derived/guard.rs:13). The integration HEAD .gitignore:89 has it, so this repository is opted in on the branch.
+- documents_with_key is at derived/query.rs:77.
+- OldIds::id_for is at doc_ref.rs:402 (struct :381), and old_id_for at :434.
+- list_checkout_paths is at lifecycle/scan.rs:138. It lists tracked and untracked files, not ignored ones, and requires
+  the top level.
+- check_key is at create_lifecycle.rs:173 and is called at :237 and :461.
+- name_the_target is at artifact.rs:221. It inserts abs_path and rel_path only when neither is present, and adds
+  requested_id when the landed id differs.
+- create's result is at create.rs:742-754: id, abs_path, key (null allowed), rel_path when a managed root holds the file.
+- update's result is at update.rs:1017-1023: {id, updated}, plus requested_id and abs_path in a worktree session.
+- The claim hint reads items' `id` (find.rs:185-189).
+- The old-path pin find_derived_tests.rs:315-327 exists with {abs_path,id,kind,status,title,updated_at}.
+- graph derived nodes are {node_type, id, key when Some} (graph.rs:108-111); edges hold old ids (:91-98); event nodes
+  carry artifact_id (:120-127).
+- state_at derived output has key and supersession_keys and a hex supersession_chain (state_at.rs:376-387, :669-673).
+- event_list derived mutates_artifacts come from old_id_of_form (timeline.rs:103-108).
+- R10's three render bugs exist (format.rs:299-300 src_id/dst_id; :338-341 chain[].id; :242-247 abs_path first). The
+  write_ack `id` branch (:137) is dead, because is_write_ack (:94-104) rejects any key outside ACK_KEYS, and `id` is not
+  in ACK_KEYS.
+- The guide router accepts either abs_path or rel_path (util/librarian_response.rs:43-49). names_tracker_path is at
+  adapter.rs:767-777.
+- The Task 4 hint-site list matches the grep of `<16-hex>` (18 production sites).
+- d35849223 touches the flatten_event_args/flatten_augment_args hints only (artifact.rs :14, :39) plus the create mode hints.
+- The bug file docs/issues/2026-11-17-event-also-mutates-and-superseded-by-take-only-hex-ids-and-fail-as-a-foreign-key-error.md
+  exists.
+- The companion's only `codescout doc` caller is goal-stop-hook.mjs (find :64, get :92, event list :112, `items[0].id`
+  :86), plus patterns-tracker.md:34 `created["id"]`. The proposed change is additive and safe against today's binary.
+- The p50 fixture and the server.rs guide-hint tests are old path (no opted-in fixture in server.rs), so result-shape
+  changes do not move them; only guide text does.
+- Event ids are ULIDs (event_create.rs:320-331), so a 16-hex sweep does not flag them.
+- 17 keyless + 54 shared-key documents = 71, consistent between R3 and "Open for the operator" (scout Q3 numbers, not
+  re-measured).
+
+======================================================================================================================
+NOT CHECKED
+======================================================================================================================
+
+- The current p50 total and the tool_surface total (no cargo run).
+- The cost of key_holders_in_checkout (not measured).
+- The 33 ms second-open figure.
+- Whether the old catalog holds rows for gitignored files (that would widen I1).
+- The scout's Q10 guide lines in tracker-conventions.md and librarian-runtime.md.
+- docs/manual/src/concepts/artifact-cutover.md, and whether tests/manual_toc.rs pins its heading list.
+- tests/inline_gates.rs.
+
+Ledger checked: bug files 2026-11-17-event-also-mutates-... and 2026-11-19-concurrent-cold-doc-reads-... (present); the
+pre-existing boxes.rs derived-path filter bug (I7) and the goal hook's Array.isArray branch (I13) were not found filed.
+Phase 0 memory reads were skipped (the brief named the files to read).
