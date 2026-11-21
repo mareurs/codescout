@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: The lean door write meets the ratio limit in every condition measured, and a bounded checkpoint keeps its log from growing
+closed: 2026-11-21
 created: 2026-11-19
 entry_kind: measurement
 log:
 - '2026-11-19 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
-status_since: 2026-11-19
+- '2026-11-21 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+status_since: 2026-11-21
 ---
 
 **Question.** Does the door's lean write (decided after [[2026-11-19-the-door-row-costs-fsync-not-the-open-five-fsyncs-per-call]]) meet the limit: median added by the row at most max(+10 ms, +25 % of the old door's median on the same machine), added latency under a lock holder at most 250 ms + 100 ms, stdout and exit code identical?
@@ -24,3 +26,5 @@ status_since: 2026-11-19
 - Rows lost: under a lock held for 1 s or 5 s the door drops 5 to 11 of 20 rows and reports each on stderr; it leaves no line in `usage-dropped-rows.log` (bug file `2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log`).
 
 **What this cannot see.** One noisy btrfs host (load 12 to 35 in the long series; identical code differed by 14 % between runs). The checkpoint spike is unchanged and unexplained: about 1 call in 400 takes 200 to 520 ms (bimodal, 60 ms and 250 ms), p90 and block medians hide it. The server was a python stand-in, not the real one; no long reader run was tested; no power loss or kernel crash was possible, so the `OFF` and `NORMAL` integrity story is reasoned from the SQLite source, not tested; the window in which a door opens against an empty log and a 1000-page write by another process triggers a passive checkpoint before the door's INSERT restarts the log unsynced is accepted and not measured.
+
+**Closed 2026-11-21:** the measurement is complete, so it is filed as done. Its open points are tracked apart: [[2026-11-19-the-door-s-checkpoint-shows-one-slow-call-in-about-400-200]] (the slow checkpoint call), [[2026-11-19-the-lean-door-write-s-integrity-after-an-os-crash-is]] (integrity after an OS crash) and the bug file `docs/issues/2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md` (a dropped row leaves no line in the log).
