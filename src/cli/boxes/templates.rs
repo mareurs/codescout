@@ -306,6 +306,29 @@ mod tests {
     }
 
     #[test]
+    fn parse_refuses_every_typed_frontmatter_field_by_name() {
+        let ok = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        assert!(parse("notes", ok, Origin::Repo).is_ok());
+        for (key, value) in [
+            ("id", "x"),
+            ("kind", "x"),
+            ("status", "x"),
+            ("title", "x"),
+            ("owners", "[a]"),
+            ("tags", "[t]"),
+            ("topic", "x"),
+            ("time_scope", "x"),
+        ] {
+            let text = ok.replace("summary: s", &format!("{key}: {value}\nsummary: s"));
+            let err = parse("notes", &text, Origin::Repo).unwrap_err();
+            assert!(
+                err.contains(&format!("`{key}`")),
+                "{key:?} not named in {err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stream_template_without_exit_when_is_refused() {
         let text = "---\nlifetime: stream\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n";
         assert!(parse("s", text, Origin::Repo)
