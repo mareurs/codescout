@@ -117,6 +117,7 @@ use crate::librarian::catalog::graft;
 use crate::librarian::catalog::worktree;
 use crate::librarian::{current_project, ids};
 
+use super::derived_read::DocNames;
 use super::{LibrarianRecoverableError, ToolContext};
 
 mod scope;
@@ -190,6 +191,19 @@ pub fn defect_count(violations: &[Violation]) -> usize {
 }
 
 impl Check {
+    /// Whether this check exists only on the derived path (E4d-R10): it reads the checkout's
+    /// derived `problem` table, so a run that does not read the derived index has not run it.
+    /// `summary.by_check` leaves such a check out on that run, which keeps the key set of an
+    /// old-path report byte-identical to what it was before the check existed; on an opted-in run
+    /// the check is a key, and `0` means it ran and found nothing.
+    ///
+    /// Both are defects (neither is in [`Check::is_informational`]): a key two documents hold
+    /// names neither alone, and a file name that gives no key leaves the document unaddressable by
+    /// one.
+    pub(super) fn is_derived_path_only(self) -> bool {
+        matches!(self, Check::DuplicateKey | Check::InvalidKey)
+    }
+
     /// Whether this check reports something that is **not a defect**.
     ///
     /// `Violation` has no severity axis and deliberately still does not: its serialized
@@ -415,6 +429,7 @@ declare_checks! {
     ClaimWithoutClaimant => "claim_without_claimant",
     DeclaredRootMissing => "declared_root_missing",
     DotdotSegmentInAbsPath => "dotdot_segment_in_abs_path",
+    DuplicateKey => "duplicate_key",
     EntryCitedFromOutsideButUndeclared => "entry_cited_from_outside_but_undeclared",
     EntryConditionalPastDue => "entry_conditional_past_due",
     EntryDatedStale => "entry_dated_stale",
@@ -425,6 +440,7 @@ declare_checks! {
     FrontmatterIdIsNotACatalogId => "frontmatter_id_is_not_a_catalog_id",
     FrontmatterIdMismatch => "frontmatter_id_mismatch",
     FrontmatterStatusMismatch => "frontmatter_status_mismatch",
+    InvalidKey => "invalid_key",
     LedgerDefinesNothing => "ledger_defines_nothing",
     MissingFile => "missing_file",
     NonTerminalStatusWithFixAnchor => "non_terminal_status_with_fix_anchor",
@@ -469,6 +485,11 @@ pub struct Violation {
     /// Human-readable detail (position of the offending byte, segment,
     /// etc.). Empty string when the check name alone is sufficient.
     pub detail: String,
+    /// The key that names the document, on a row of the derived path (E4d-R3); absent on every
+    /// old-path and catalog-only row, so those serialize byte for byte as they did before the
+    /// field existed. `Deserialize` is derived too, hence the `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl Violation {
@@ -493,7 +514,34 @@ impl Violation {
             artifact_id,
             path: path.into(),
             detail: detail.into(),
+            key: None,
         }
+    }
+
+    /// A row of the derived path about the document `names` stands for: the one adapter from a
+    /// [`DocNames`] and the old id (`OldIds::id_for`) to the three naming fields (E4d-R3).
+    /// `path` is the repo-relative `rel_path`, `key` the document's key (`None` when the file
+    /// name gives none), and `artifact_id` the old id exactly where
+    /// [`DocNames::needs_id`] says the key cannot address the document: a key `None`, shared
+    /// ([`DocNames::shared`]), of another repository ([`DocNames::foreign`]) or unconfirmed
+    /// ([`DocNames::unsure`]).
+    ///
+    /// Not [`DocNames::put`], which edits a JSON map under the key names of `get` and `find`
+    /// (`rel_path`, no `path`); these rows are typed.
+    pub(super) fn derived(
+        check: &str,
+        names: &DocNames,
+        old_id: &str,
+        detail: impl Into<String>,
+    ) -> Self {
+        let mut row = Self::new(
+            check,
+            names.needs_id.then(|| old_id.to_owned()),
+            names.rel_path.clone(),
+            detail,
+        );
+        row.key = names.key.clone();
+        row
     }
 }
 
@@ -883,6 +931,92 @@ fn scan_rendered_region_drift(
     Ok(out)
 }
 
+/// The `duplicate_key` and `invalid_key` rows of the session's own checkout: its derived index's
+/// `problem` table, read on a blocking thread with no catalog lock held (E4d-R17), and each
+/// document's old id from the session's own old ids (`old_ids`, which takes the catalog lock for
+/// the one read a linked-worktree session needs, and releases it).
+///
+/// A derived index that will not open is the refusal `read_fresh` gives, passed on: a later task
+/// turns it into a `not_run` entry beside the old-catalog checks (E4d-R14).
+async fn read_key_violations(
+    ctx: &ToolContext,
+    project: &current_project::CurrentProject,
+) -> Result<Vec<Violation>> {
+    let problems = super::get_derived::read_fresh(project, |fresh| {
+        crate::librarian::derived::query::problems(&fresh.conn)
+    })
+    .await?;
+    let ids = super::doc_ref::old_ids(ctx, project)?;
+    Ok(key_violations(&problems, &ids))
+}
+
+/// The key checks' rows for `problems` (the `problem` rows of one checkout), in the order the
+/// reader gives them. Pure, so a test feeds it rows without an index.
+///
+/// `duplicate_key`: one row for each holder of a key, because a row names one document and a
+/// shared key addresses none of them alone: `path` the holder's `rel_path`, `key` the shared key,
+/// `artifact_id` its old id ([`DocNames::shared`]), and the detail names every holder by
+/// `rel_path`. `invalid_key`: one row for the file whose name gives no key; the document has no
+/// key (`key` absent), so the row keeps the old id, and the detail is the key rule's own sentence
+/// about that path ([`key_of`](crate::librarian::identity::key::key_of)). No row of either check
+/// names an absolute path.
+fn key_violations(
+    problems: &[crate::librarian::derived::query::ProblemRecord],
+    ids: &super::doc_ref::OldIds,
+) -> Vec<Violation> {
+    use crate::librarian::identity::key::key_of;
+
+    let mut rows = Vec::new();
+    for problem in problems {
+        match problem.kind.as_str() {
+            "duplicate_key" => {
+                let holders = problem.rel_paths.len();
+                let key = problem.key.as_deref().unwrap_or_default();
+                let detail = format!(
+                    "key `{key}` is held by {holders} documents ({}); no `[[{key}]]` names one of \
+                     them alone. Rename a file, or its folder when it is a readme, so each \
+                     document has its own key.",
+                    problem.rel_paths.join(", ")
+                );
+                for rel_path in &problem.rel_paths {
+                    let names =
+                        DocNames::new(rel_path.clone(), problem.key.clone()).shared(holders);
+                    rows.push(Violation::derived(
+                        "duplicate_key",
+                        &names,
+                        &ids.id_for(rel_path),
+                        detail.clone(),
+                    ));
+                }
+            }
+            "invalid_key" => {
+                let Some(rel_path) = problem.rel_paths.first() else {
+                    continue;
+                };
+                let detail = match key_of(rel_path) {
+                    Err(refusal) => refusal.to_string(),
+                    Ok(_) => format!(
+                        "the file name of {rel_path:?} gives no valid document key{}",
+                        problem
+                            .key
+                            .as_deref()
+                            .map(|key| format!(" (it gave {key:?})"))
+                            .unwrap_or_default()
+                    ),
+                };
+                rows.push(Violation::derived(
+                    "invalid_key",
+                    &DocNames::new(rel_path.clone(), None),
+                    &ids.id_for(rel_path),
+                    detail,
+                ));
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
 /// MCP entry point. Runs every invariant check and returns a structured
 /// report. Reads-only; safe to invoke against a live catalog.
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -947,7 +1081,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // Backend state, and it AWAITS — so it must run before the `parking_lot` catalog lock below,
     // never inside it. See `scan_retired_vector_collections`.
     let retired_vector_violations = scan_retired_vector_collections(ctx).await;
-
+    // The key checks read the derived index, which is opened (and refreshed, when the checkout has
+    // moved) on a blocking thread, so they run here, before the catalog lock below, never under it
+    // (E4d-R17): a refresh behind that lock would block every other catalog user. `None` is a
+    // repository that has not opted in, and it is also what keeps the two checks out of
+    // `summary.by_check` (E4d-R10).
+    let key_violations = match super::derived_checkout(ctx)? {
+        Some(project) => Some(read_key_violations(ctx, project).await?),
+        None => None,
+    };
     // Task 7 (review round 1, Commit B): `DoctorScope::new` no longer locks
     // `ctx.catalog` internally — its cross-root-cites query takes a `&Connection`
     // directly instead, so the catalog is locked exactly once, here, and the
@@ -969,10 +1111,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     all_violations.extend(unregistered_worktree_violations);
     all_violations.extend(scan_active_registrations_with_missing_root(ctx, &cat.conn)?);
     all_violations.extend(retired_vector_violations);
-    // Roots that belong to a workspace this machine knows about but is not
-    // managing this session — the discriminator that lets the outside-roots check
-    // separate "another workspace's row" from "orphan". Needs the connection, so
-    // it runs inside the lock.
+    let derived_run = key_violations.is_some();
+    all_violations.extend(key_violations.into_iter().flatten()); // Roots that belong to a workspace this machine knows about but is not
+                                                                 // managing this session — the discriminator that lets the outside-roots check
+                                                                 // separate "another workspace's row" from "orphan". Needs the connection, so
+                                                                 // it runs inside the lock.
     let known_elsewhere = known_workspace_roots(ctx, &cat.conn);
     let (artifact_path_violations, mut outside_scoped_by_project) =
         scan_artifact_paths(&cat.conn, &roots, &known_elsewhere, &mut doctor_scope)?;
@@ -1395,8 +1538,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     //
     // `total == by_check.values().sum()` still holds — zeros add nothing —
     // which `summary_total_partitions_by_check` asserts.
+    // E4d-R10: the two key checks are keys only on a run that read the derived index; the old path's
+    // key set is what it was before they existed.
     let mut by_check: std::collections::BTreeMap<String, usize> = Check::ALL
         .iter()
+        .filter(|c| derived_run || !c.is_derived_path_only())
         .map(|c| (c.as_str().to_string(), 0usize))
         .collect();
     for v in &all_violations {
@@ -15094,6 +15240,46 @@ mod tests {
              total={total}, shown={shown}"
         );
     }
+    /// The derived-path twin of `summary_total_partitions_by_check` (E4d Task 2): on an opted-in
+    /// repository `total` still equals `sum(by_check)` with the two key checks in the sum, and a
+    /// collision's rows are part of `total` and `defects` (both key checks are defects).
+    // mutation: count the key rows in `violations` but not in `by_check`.
+    #[tokio::test]
+    async fn summary_total_partitions_by_check_on_an_opted_in_repository() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[
+            ("docs/a/dup.md", KEY_DOC),
+            ("docs/b/dup.md", KEY_DOC),
+            ("docs/Bad_Name.md", KEY_DOC),
+        ]);
+        let ctx = derived_ctx(plain(&root), &[]);
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let summary = &report["summary"];
+        let summed: u64 = summary["by_check"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_u64().unwrap())
+            .sum();
+        assert_eq!(summary["total"].as_u64().unwrap(), summed, "{summary}");
+        assert_eq!(summary["by_check"]["duplicate_key"], 2, "{summary}");
+        assert_eq!(summary["by_check"]["invalid_key"], 1, "{summary}");
+        let key_rows =
+            rows_of(&report, "duplicate_key").len() + rows_of(&report, "invalid_key").len();
+        assert_eq!(key_rows, 3);
+        assert_eq!(
+            summary["defects"].as_u64().unwrap(),
+            summary["total"].as_u64().unwrap() - summary["informational"].as_u64().unwrap()
+        );
+        assert!(
+            summary["defects"].as_u64().unwrap() >= 3,
+            "the three key rows are defects: {summary}"
+        );
+    }
 
     /// A check that RAN and found nothing must appear in `by_check` with `0`,
     /// never be absent.
@@ -15131,6 +15317,397 @@ mod tests {
             Some(0),
             "a check that ran and found nothing must report 0, not be omitted — \
              absence is the only signal left for 'did not run'. by_check={by_check:?}"
+        );
+    }
+    /// E4d Task 2, the old-path snapshot (R10, C1), written and run green BEFORE the key
+    /// checks existed: a repository that is not opted in keeps `summary.by_check`'s key set
+    /// and every serialized row byte for byte. The key set is the declared checks at that
+    /// commit, spelled out; the fixture's rows are fixed paths, so the bytes do not depend on
+    /// the machine.
+    #[tokio::test]
+    async fn an_old_path_doctor_report_keeps_its_by_check_key_set_and_row_bytes() {
+        let cat = Catalog::open_in_memory().unwrap();
+        seed_artifact(&cat, "aaaaaaaaaaaaaaaa", "/managed/root/gone.md");
+        seed_artifact(&cat, "bbbbbbbbbbbbbbbb", "/elsewhere/repo/doc.md");
+        let ctx = TestToolContextBuilder::new(cat)
+            .with_root(crate::librarian::workspace::Root {
+                name: "managed".to_string(),
+                path: PathBuf::from("/managed/root"),
+            })
+            .build();
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_none(),
+            "precondition: the old path"
+        );
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let keys: Vec<&str> = report["summary"]["by_check"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "abs_path_must_be_absolute",
+                "abs_path_outside_managed_roots",
+                "active_worktree_registration_root_missing",
+                "ads_colon_in_abs_path",
+                "archived_fix_sha_unresolvable",
+                "augmentation_declaration_unparseable",
+                "augmentation_declared_but_absent",
+                "backslash_in_abs_path",
+                "backslash_in_git_root",
+                "cited_prefix_with_no_definer",
+                "claim_held_by_dead_session",
+                "claim_held_by_live_session",
+                "claim_unresolvable_here",
+                "claim_without_claimant",
+                "declared_root_missing",
+                "dotdot_segment_in_abs_path",
+                "entry_cited_from_outside_but_undeclared",
+                "entry_conditional_past_due",
+                "entry_dated_stale",
+                "entry_defined_twice",
+                "entry_prefix_declared_twice",
+                "entry_without_definition",
+                "fix_anchor_missing_patch_id",
+                "frontmatter_id_is_not_a_catalog_id",
+                "frontmatter_id_mismatch",
+                "frontmatter_status_mismatch",
+                "ledger_defines_nothing",
+                "missing_file",
+                "non_terminal_status_with_fix_anchor",
+                "open_bug_cited_from_source",
+                "open_bug_under_live_edit",
+                "params_behind_body",
+                "params_status_drift",
+                "premature_archive_citation",
+                "rendered_region_drift",
+                "retired_object_still_present",
+                "retired_vector_collection_present",
+                "row_behind_file",
+                "sidecar_shape_drift",
+                "sidecar_unparseable",
+                "snapshot_drift",
+                "terminal_status_with_caveat",
+                "terminal_status_without_fix_anchor",
+                "unregistered_worktree_dir",
+                "unterminated_fence",
+                "validity_unparseable",
+                "worktree_scoped_row",
+            ],
+            "the old path's by_check key set is the declared checks of E4d's base commit"
+        );
+        assert_eq!(
+            serde_json::to_string(&report["violations"]).unwrap(),
+            concat!(
+                r#"[{"check":"missing_file","artifact_id":"bbbbbbbbbbbbbbbb","path":"/elsewhere/repo/doc.md","detail":"file does not exist on disk"},"#,
+                r#"{"check":"abs_path_outside_managed_roots","artifact_id":"bbbbbbbbbbbbbbbb","path":"/elsewhere/repo/doc.md","detail":"resolves under none of the 1 managed root(s), so doc(move) and doc(delete) will refuse this row. Expected if it belongs to another workspace; a defect if it should be under one of: /managed/root"},"#,
+                r#"{"check":"missing_file","artifact_id":"aaaaaaaaaaaaaaaa","path":"/managed/root/gone.md","detail":"file does not exist on disk"}]"#,
+            ),
+            "the old path's serialized rows are byte-identical (no `key` field)"
+        );
+    }
+    /// A document with the frontmatter the derived index reads, for the key-check fixtures.
+    const KEY_DOC: &str = "---\nkind: spec\nstatus: active\ntitle: T\n---\n# T\n";
+
+    /// The doctor report of `ctx`, with the rows of `check` (the whole `violations` list is
+    /// not capped for these two checks).
+    fn rows_of<'a>(report: &'a Value, check: &str) -> Vec<&'a Value> {
+        report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["check"] == check)
+            .collect()
+    }
+
+    /// A context over the project at `root`: derived reads on (the production context), the old
+    /// catalog empty, the checkout as the one catalog root.
+    fn project_ctx(root: &std::path::Path) -> ToolContext {
+        TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(crate::librarian::workspace::Root {
+                name: "r".into(),
+                path: root.to_path_buf(),
+            })
+            .with_current_project(std::sync::Arc::new(
+                crate::librarian::tools::testfixture::plain(root),
+            ))
+            .with_derived_reads()
+            .build()
+    }
+
+    /// E4d Task 2: a real key collision in an opted-in checkout is a `duplicate_key` row for
+    /// each holder. Each row names its holder by `rel_path` and by the shared key, keeps the old
+    /// id because the key cannot address one of two documents (E4c2-R3 (b)), and its detail names
+    /// every holder by `rel_path`, never by an absolute path.
+    // mutation: report the collision once, for the first holder; name an absolute path.
+    #[tokio::test]
+    async fn doctor_reports_a_duplicate_key_from_the_derived_index() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let (_tmp, root) = opted_in(&[
+            ("docs/a/dup.md", KEY_DOC),
+            ("docs/b/dup.md", KEY_DOC),
+            ("docs/fine.md", KEY_DOC),
+        ]);
+        let ctx = derived_ctx(plain(&root), &[]);
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let rows = rows_of(&report, "duplicate_key");
+        assert_eq!(rows.len(), 2, "one row per holder: {rows:?}");
+        for (row, rel) in rows.iter().zip(["docs/a/dup.md", "docs/b/dup.md"]) {
+            assert_eq!(row["path"], rel, "{row}");
+            assert_eq!(row["key"], "dup", "{row}");
+            assert_eq!(row["artifact_id"], id_at(&root, rel), "{row}");
+            let detail = row["detail"].as_str().unwrap();
+            assert!(
+                detail.contains("docs/a/dup.md") && detail.contains("docs/b/dup.md"),
+                "the detail names every holder by rel_path: {detail}"
+            );
+            assert!(
+                !detail.contains(root.to_str().unwrap()),
+                "no absolute path: {detail}"
+            );
+        }
+        assert_eq!(report["summary"]["by_check"]["duplicate_key"], 2);
+        assert_eq!(report["summary"]["by_check"]["invalid_key"], 0);
+        assert_eq!(
+            rows_of(&report, "invalid_key").len(),
+            0,
+            "a collision is not an invalid name"
+        );
+    }
+
+    /// E4d Task 2: a file name that gives no key is an `invalid_key` row: a hex-shaped name and a
+    /// non-canonical one. The document has no key to address it, so the row keeps the old id and
+    /// its `key` is null; the detail says what the name gave.
+    // mutation: skip the `invalid_key` problem rows; give the row the key the name gave.
+    #[tokio::test]
+    async fn doctor_reports_a_hex_shaped_file_name_as_invalid_key() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at, plain};
+
+        let (_tmp, root) = opted_in(&[
+            ("docs/0123456789abcdef.md", KEY_DOC),
+            ("docs/Bad_Name.md", KEY_DOC),
+            ("docs/fine.md", KEY_DOC),
+        ]);
+        let ctx = derived_ctx(plain(&root), &[]);
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let rows = rows_of(&report, "invalid_key");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let by_path: std::collections::BTreeMap<&str, &Value> = rows
+            .iter()
+            .map(|row| (row["path"].as_str().unwrap(), *row))
+            .collect();
+        let hex = by_path["docs/0123456789abcdef.md"];
+        assert!(hex["detail"].as_str().unwrap().contains("0123456789abcdef"));
+        assert!(
+            hex["detail"].as_str().unwrap().contains("16 hex"),
+            "{}",
+            hex["detail"]
+        );
+        let bad = by_path["docs/Bad_Name.md"];
+        assert!(bad["detail"].as_str().unwrap().contains("bad_name"));
+        for (rel, row) in &by_path {
+            assert_eq!(row["artifact_id"], id_at(&root, rel), "{row}");
+            assert!(
+                row.as_object().unwrap().get("key").is_none(),
+                "a name that gives no key has none to show: {row}"
+            );
+            assert!(
+                !row["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(root.to_str().unwrap()),
+                "no absolute path: {row}"
+            );
+        }
+        assert_eq!(report["summary"]["by_check"]["invalid_key"], 2);
+        assert_eq!(report["summary"]["by_check"]["duplicate_key"], 0);
+    }
+
+    /// E4d Task 2, R10: the key checks are defects of the derived path, absent on the old one. The
+    /// same collision and bad name in a repository that has not opted in give no row and no
+    /// `by_check` key.
+    // mutation: seed `by_check` from `Check::ALL` whatever the path.
+    #[tokio::test]
+    async fn doctor_key_checks_are_absent_from_rows_and_by_check_on_the_old_path() {
+        use crate::librarian::derived::testkit::committed_checkout;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(
+            &root,
+            &[
+                ("docs/a/dup.md", KEY_DOC),
+                ("docs/b/dup.md", KEY_DOC),
+                ("docs/0123456789abcdef.md", KEY_DOC),
+            ],
+        );
+        let ctx = project_ctx(&root);
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_none(),
+            "precondition: a repository that has not opted in"
+        );
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        for check in ["duplicate_key", "invalid_key"] {
+            assert!(rows_of(&report, check).is_empty(), "{check}");
+            assert!(
+                report["summary"]["by_check"].get(check).is_none(),
+                "{check} must not be a by_check key on the old path"
+            );
+        }
+        assert_eq!(
+            report["summary"]["by_check"].as_object().unwrap().len(),
+            Check::ALL.len() - 2,
+            "the old path's key set is Check::ALL without the two derived-path checks"
+        );
+    }
+
+    /// E4d Task 2, R10: on an opted-in run the key checks are `by_check` keys, `0` meaning they
+    /// ran and found nothing.
+    // mutation: leave the key checks out of `by_check` when nothing fires.
+    #[tokio::test]
+    async fn doctor_by_check_carries_the_key_checks_with_zero_on_a_clean_opted_in_repository() {
+        use crate::librarian::derived::testkit::opted_in;
+        use crate::librarian::tools::testfixture::{derived_ctx, plain};
+
+        let (_tmp, root) = opted_in(&[("docs/plan.md", KEY_DOC)]);
+        let ctx = derived_ctx(plain(&root), &[]);
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let by_check = report["summary"]["by_check"].as_object().unwrap();
+        assert_eq!(
+            by_check.get("duplicate_key"),
+            Some(&json!(0)),
+            "{by_check:?}"
+        );
+        assert_eq!(by_check.get("invalid_key"), Some(&json!(0)), "{by_check:?}");
+        assert_eq!(by_check.len(), Check::ALL.len());
+    }
+
+    /// E4d Task 2, R3: `key` is skipped when absent, so every old-path and catalog-only row is
+    /// byte-identical, and a row an older writer made (no `key`) still deserializes.
+    // mutation: drop `skip_serializing_if` from `Violation.key`.
+    #[test]
+    fn an_old_path_violation_serializes_without_a_key_field() {
+        let old = Violation::new("missing_file", Some("a".into()), "/x/y.md", "d");
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"check":"missing_file","artifact_id":"a","path":"/x/y.md","detail":"d"}"#
+        );
+        let back: Violation = serde_json::from_str(
+            r#"{"check":"missing_file","artifact_id":"a","path":"/x/y.md","detail":"d"}"#,
+        )
+        .unwrap();
+        assert_eq!(back, old);
+        assert_eq!(back.key, None);
+
+        let keyed = Violation::derived(
+            "duplicate_key",
+            &DocNames::new("docs/a.md".into(), Some("a".into())).shared(2),
+            "0123456789abcdef",
+            "d",
+        );
+        let text = serde_json::to_string(&keyed).unwrap();
+        assert_eq!(
+            text,
+            r#"{"check":"duplicate_key","artifact_id":"0123456789abcdef","path":"docs/a.md","detail":"d","key":"a"}"#
+        );
+        assert_eq!(serde_json::from_str::<Violation>(&text).unwrap(), keyed);
+    }
+
+    /// E4d Task 2, R3: the adapter gives `path` = `rel_path` and `key` always, and the old id
+    /// exactly where `DocNames::needs_id` says the key cannot address the document.
+    // mutation: always keep the id; never keep it; put the old id in `path`.
+    #[test]
+    fn the_derived_violation_adapter_keeps_the_id_only_where_the_key_cannot_address() {
+        let hex = "0123456789abcdef";
+        let one = Violation::derived(
+            "missing_file",
+            &DocNames::new("docs/a.md".into(), Some("a".into())).shared(1),
+            hex,
+            "d",
+        );
+        assert_eq!(
+            (
+                one.artifact_id.as_deref(),
+                one.path.as_str(),
+                one.key.as_deref()
+            ),
+            (None, "docs/a.md", Some("a"))
+        );
+        let shared = Violation::derived(
+            "missing_file",
+            &DocNames::new("docs/a.md".into(), Some("a".into())).shared(2),
+            hex,
+            "d",
+        );
+        assert_eq!(shared.artifact_id.as_deref(), Some(hex));
+        let keyless = Violation::derived(
+            "missing_file",
+            &DocNames::new("docs/A_B.md".into(), None),
+            hex,
+            "d",
+        );
+        assert_eq!(
+            (keyless.artifact_id.as_deref(), keyless.key.as_deref()),
+            (Some(hex), None)
+        );
+        let foreign = Violation::derived(
+            "missing_file",
+            &DocNames::new("docs/a.md".into(), Some("a".into())).foreign(true),
+            hex,
+            "d",
+        );
+        assert_eq!(foreign.artifact_id.as_deref(), Some(hex));
+    }
+
+    /// E4d Task 2: a linked-worktree session names a document by the old id the worktree's own
+    /// row gives it (`old_ids`), read before the catalog lock the report holds.
+    // mutation: derive the id from `artifact_id_from_abs(<main>/<rel>)` for a worktree session.
+    #[tokio::test]
+    async fn doctor_key_rows_in_a_worktree_session_carry_the_worktrees_old_id() {
+        use crate::librarian::derived::testkit::linked_worktree;
+        use crate::librarian::tools::testfixture::{derived_ctx, id_at};
+
+        let (_tmp, main, wt, project) =
+            linked_worktree(&[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)]);
+        let row = TestArtifactRowBuilder::new("00000000000000a1")
+            .with_abs_path(wt.join("docs/a/dup.md"))
+            .build();
+        let ctx = derived_ctx(project, &[row]);
+
+        let report = call(&ctx, json!({})).await.unwrap();
+
+        let rows = rows_of(&report, "duplicate_key");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0]["path"], "docs/a/dup.md");
+        assert_eq!(
+            rows[0]["artifact_id"], "00000000000000a1",
+            "the worktree's own row wins"
+        );
+        assert_eq!(rows[1]["path"], "docs/b/dup.md");
+        assert_eq!(
+            rows[1]["artifact_id"],
+            id_at(&main, "docs/b/dup.md"),
+            "no row: the id of <main>/<rel_path>"
         );
     }
 
@@ -16829,6 +17406,12 @@ mod tests {
     ///   have read in the first place. Stronger than "some path that need not exist": the
     ///   `abs_path` on every finding here is a path this check itself just opened and read.
     ///
+    /// - `DuplicateKey` / `InvalidKey` (E4d Task 2) — `read_key_violations` reads only the
+    ///   session's own checkout's derived `problem` table and emits rows that name a document of
+    ///   that checkout by `rel_path`; it calls no `admit()`, because nothing in that table
+    ///   belongs to another project. They are also absent from `by_check` on a repository that
+    ///   has not opted in (`Check::is_derived_path_only`).
+    ///
     /// Both no-overlap (via the plain `+` length sum below, checked before the sets are
     /// unioned) and no-leftover (`accounted == all`) are asserted, so a variant double-
     /// counted across two buckets is caught exactly like one counted in zero.
@@ -16900,6 +17483,15 @@ mod tests {
             // is no foreign-repo row for a scope gate to refuse. The subject is the shared
             // backend itself, which no project owns.
             Check::RetiredVectorCollectionPresent.as_str(),
+            // The two key checks (E4d Task 2) read the SESSION'S OWN checkout's derived `problem`
+            // table (`read_key_violations`) and never a catalog row, so they call no `admit()`:
+            // the table holds the problems of one checkout, which is the project this report is
+            // about, and no other project's row can reach them. Their rows name a document of
+            // that checkout by `rel_path`. A wider scope's member checkouts are each read for
+            // their own table (a later task), which selects the checkout by scope and does not
+            // filter a row.
+            Check::DuplicateKey.as_str(),
+            Check::InvalidKey.as_str(),
         ]
         .into_iter()
         .collect();
@@ -16968,6 +17560,11 @@ mod tests {
     /// 2026-10-05: 3 to 4 with `Check::UnregisteredWorktreeDir`, excluded for the same reason as
     /// `RetiredObjectStillPresent` — it emits `id: None` for a directory it listed itself, so
     /// there is no artifact for relevance to be a property of.
+    ///
+    /// E4d Task 2: 6 to 8 with `Check::DuplicateKey` and `Check::InvalidKey`, excluded because
+    /// they call no `admit()` at all: they read the derived `problem` table of the session's own
+    /// checkout and name a document by `rel_path`, so the relevance exemption has no call site
+    /// to apply to.
     #[test]
     fn admits_relevance_exemption_allow_list_stays_exhaustive_over_check_all() {
         let allow_listed = Check::ALL
@@ -17008,9 +17605,16 @@ mod tests {
              registration it read itself, so there is no artifact for relevance to be a \
              property OF"
         );
+        assert!(
+            !Check::DuplicateKey.admits_relevance_exemption()
+                && !Check::InvalidKey.admits_relevance_exemption(),
+            "the key checks must stay excluded — they read the derived `problem` table of the \
+             session's own checkout, call no admit(), and name a document by rel_path, so there \
+             is no catalogued artifact id for relevance to be a property OF"
+        );
         assert_eq!(
             Check::ALL.len() - allow_listed,
-            6,
+            8,
             "Check::ALL grew or shrank without a matching, deliberate update to \
              admits_relevance_exemption's matches! arms — a new check defaults to \
              EXCLUDED (the safe polarity), but that exclusion must be a choice this \

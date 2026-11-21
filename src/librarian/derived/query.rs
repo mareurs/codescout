@@ -126,6 +126,40 @@ pub(crate) fn checkout_name(conn: &Connection) -> rusqlite::Result<(String, Stri
         Ok((r.get(0)?, r.get(1)?))
     })
 }
+/// One `problem` row: a defect the build found, as it stored it. `kind` is the build's own word
+/// (`invalid_key`, `duplicate_key`, `entry_unparsed`, `augmentation_unparseable`,
+/// `sidecar_missing`, `sidecar_invalid`); `key` is the key it is about (`None` when there is none);
+/// `rel_paths` the paths it names (every holder, for `duplicate_key`); `origin` the document the
+/// problem came from (`None` for the two the whole key index decides).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProblemRecord {
+    pub kind: String,
+    pub key: Option<String>,
+    pub rel_paths: Vec<String>,
+    pub origin: Option<String>,
+}
+
+/// Every `problem` row of the index, in a fixed order (`kind`, then `rel_paths`, `key` and
+/// `origin`), so that two reads of one index agree. A `rel_paths` text that is not a JSON array of
+/// strings is an error that names the column. Takes a connection, so a caller reads each member
+/// checkout of a wider scope with it (E4d-P2).
+pub(crate) fn problems(conn: &Connection) -> anyhow::Result<Vec<ProblemRecord>> {
+    let rows = conn
+        .prepare_cached(
+            "SELECT kind, \"key\", rel_paths, origin FROM problem \
+             ORDER BY kind, rel_paths, \"key\", origin",
+        )?
+        .query_map([], |r| {
+            Ok(ProblemRecord {
+                kind: r.get(0)?,
+                key: r.get(1)?,
+                rel_paths: json_list(r, 2)?,
+                origin: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
 
 /// One event section of a document, as the build stored it (E2-R7: a row per section, so two
 /// sections with one `event_id` are two rows).
@@ -560,6 +594,78 @@ mod tests {
             ["contrib/c.md".to_owned(), "x/c.md".to_owned()]
         );
         assert!(skipped_with_key(&conn, "e").unwrap().is_empty());
+    }
+    // mutation: read `origin` from the wrong column, keep the rel_paths as text, or leave the order
+    // to the table.
+    #[test]
+    fn problems_reads_the_derived_problem_table() {
+        let conn = open_in_memory().unwrap();
+        assert_eq!(problems(&conn).unwrap(), vec![], "an index with no problem");
+        for (kind, key, rel_paths, origin) in [
+            (
+                "sidecar_missing",
+                Some("plan"),
+                r#"["docs/plan.md","docs/plan.sidecar.toml"]"#,
+                Some("docs/plan.md"),
+            ),
+            ("invalid_key", None, r#"["docs/a.txt"]"#, None),
+            ("duplicate_key", Some("x"), r#"["a/x.md","b/x.md"]"#, None),
+            (
+                "invalid_key",
+                Some("bad_name"),
+                r#"["docs/Bad_Name.md"]"#,
+                None,
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO problem (kind, \"key\", rel_paths, origin) VALUES (?1, ?2, ?3, ?4)",
+                params![kind, key, rel_paths, origin],
+            )
+            .unwrap();
+        }
+        let record =
+            |kind: &str, key: Option<&str>, paths: &[&str], origin: Option<&str>| ProblemRecord {
+                kind: kind.to_owned(),
+                key: key.map(str::to_owned),
+                rel_paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                origin: origin.map(str::to_owned),
+            };
+        assert_eq!(
+            problems(&conn).unwrap(),
+            vec![
+                record("duplicate_key", Some("x"), &["a/x.md", "b/x.md"], None),
+                record("invalid_key", Some("bad_name"), &["docs/Bad_Name.md"], None),
+                record("invalid_key", None, &["docs/a.txt"], None),
+                record(
+                    "sidecar_missing",
+                    Some("plan"),
+                    &["docs/plan.md", "docs/plan.sidecar.toml"],
+                    Some("docs/plan.md")
+                ),
+            ]
+        );
+    }
+
+    // mutation: decode a `rel_paths` that does not parse as an empty list.
+    #[test]
+    fn problems_refuses_a_rel_paths_column_that_does_not_parse() {
+        for text in ["not json", "{}", "[1, 2]"] {
+            let conn = open_in_memory().unwrap();
+            conn.execute(
+                "INSERT INTO problem (kind, \"key\", rel_paths, origin) \
+                 VALUES ('invalid_key', NULL, ?1, NULL)",
+                params![text],
+            )
+            .unwrap();
+            let err = problems(&conn).unwrap_err();
+            assert!(
+                matches!(
+                    err.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::FromSqlConversionFailure(2, ..))
+                ),
+                "{text:?}: {err:#}"
+            );
+        }
     }
 
     // The tests below build a real index over a real repository: the entry date and the history
