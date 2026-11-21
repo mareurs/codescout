@@ -82,6 +82,13 @@ pub(crate) fn read_source(source: &str, stdin: &mut dyn Read) -> Result<String, 
     })
 }
 
+/// The normalized JSON Pointer a `--text` field names (`body` and `/body` both give `/body`),
+/// or the refusal for a field that is not one. It reads no input, so a caller can compare the
+/// fields of two `--text` occurrences before it reads any source.
+pub(crate) fn field_pointer(field: &str) -> Result<String, String> {
+    parse_field(field).map(|segments| pointer_of(&segments))
+}
+
 /// Put `text` at `field` in `input`; return the normalized JSON Pointer filled.
 ///
 /// `field` is a bare top-level key (no `/`, no `~`) or an RFC 6901 pointer.
@@ -483,6 +490,16 @@ mod tests {
         let short = json!({"body": "ab\u{1}cd\nef"});
         let hit = find_control_escape(&short).expect("U+0001 is refused");
         assert_eq!(hit.context, "ab\\u0001cd\\nef");
+    }
+
+    #[test]
+    fn field_pointer_gives_one_spelling_for_a_bare_key_and_its_pointer() {
+        assert_eq!(field_pointer("body").unwrap(), "/body");
+        assert_eq!(field_pointer("/body").unwrap(), "/body");
+        assert_eq!(field_pointer("/a~1b/0/c").unwrap(), "/a~1b/0/c");
+        assert!(field_pointer("").is_err());
+        assert!(field_pointer("a/b").is_err());
+        assert!(field_pointer("/a~2").is_err());
     }
 
     #[test]
