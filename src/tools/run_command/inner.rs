@@ -637,7 +637,7 @@ pub(crate) async fn run_command_inner(
     // inline-or-summary gate below (`LateKeys`), not added after it.
     notes: &CallNotes,
 ) -> anyhow::Result<Value> {
-    use crate::util::path_security::is_dangerous_command;
+    use crate::util::path_security::{is_dangerous_command, GuardMode};
 
     // --- Step 2: Dangerous command gate ---
     // Order: (a) acknowledge_risk bypass → (b) pending_ack two-round-trip fallback.
@@ -660,7 +660,8 @@ pub(crate) async fn run_command_inner(
     }
 
     // --- Step 2.5: Source file access block ---
-    if !buffer_only && !acknowledge_risk {
+    // `Permissive` skips it, like the built-in dangerous patterns at step 2.
+    if !buffer_only && !acknowledge_risk && security.guard_mode == GuardMode::Strict {
         if let Some(hint) =
             crate::util::path_security::check_source_file_access(resolved_command, root)
         {

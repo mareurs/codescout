@@ -66,11 +66,65 @@ pub enum SecurityProfile {
     Root,
 }
 
+/// How hard the `run_command` speed-bump gates push back on a command.
+///
+/// Covers two gates: the built-in dangerous-command patterns (`rm -r`, `git reset --hard`,
+/// `dd if=` …) and the shell-access-to-source-files block. Neither is a security boundary
+/// in the sandbox sense: each answers with a refusal the caller clears by retrying with
+/// `acknowledge_risk`, and a model that works well pays one extra call for every hit.
+///
+/// The variable is read ONCE, at the edge (`ServerEnv::from_env`), and handed inward as data.
+/// `Default` is `Strict` on purpose: it is what a struct built without the edge — every test
+/// config, `PathSecurityConfig::default()` — means. The permissive default belongs to the
+/// edge, not to the type, so no code path reaches `Permissive` by forgetting to say anything.
+///
+/// Not covered, deliberately: the commit-message backtick gate, the `pgrep -f` wait-loop gate
+/// and the pipe refusal. Each stops a command that does not do what its author meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuardMode {
+    /// Skip the built-in dangerous-command patterns and the source-file shell block.
+    Permissive,
+    /// Refuse and ask for acknowledgement, as every release before this switch did.
+    #[default]
+    Strict,
+}
+
+impl GuardMode {
+    /// The environment variable that selects the mode.
+    pub const ENV_VAR: &'static str = "CODESCOUT_GUARDS";
+
+    /// Resolve the raw value of [`Self::ENV_VAR`]. A pure function so tests need no `set_var`.
+    ///
+    /// Unset, empty and `permissive` mean `Permissive`. `strict` means `Strict`. Any other
+    /// value is `Strict`: someone who typed a value meant to ask for something, and a typo
+    /// must fail toward the gate, never away from it.
+    pub fn from_env_value(raw: Option<&str>) -> Self {
+        match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("permissive") => Self::Permissive,
+            Some("strict") => Self::Strict,
+            Some(other) => {
+                tracing::warn!(
+                    "{}={other:?} is not 'permissive' or 'strict'; using strict",
+                    Self::ENV_VAR
+                );
+                Self::Strict
+            }
+        }
+    }
+
+    /// Read the process environment. Call at the edge only.
+    pub fn from_process_env() -> Self {
+        Self::from_env_value(std::env::var(Self::ENV_VAR).ok().as_deref())
+    }
+}
+
 /// Security configuration for path validation.
 #[derive(Debug, Clone)]
 pub struct PathSecurityConfig {
     /// Security profile: `Default` (sandboxed) or `Root` (unrestricted).
     pub profile: SecurityProfile,
+    /// How hard the dangerous-command and source-file shell gates push back. See [`GuardMode`].
+    pub guard_mode: GuardMode,
     /// Additional directories where writes are allowed (beyond project root).
     pub extra_write_roots: Vec<PathBuf>,
     /// Shell command mode: "unrestricted", "warn" (default), "disabled"
@@ -159,6 +213,7 @@ impl Default for PathSecurityConfig {
     fn default() -> Self {
         Self {
             profile: SecurityProfile::Default,
+            guard_mode: GuardMode::Strict,
             extra_write_roots: Vec::new(),
             shell_command_mode: "warn".into(),
             file_write_enabled: true,
@@ -1618,7 +1673,9 @@ pub fn is_dangerous_command(command: &str, config: &PathSecurityConfig) -> Optio
         }
     };
 
-    // Check built-in dangerous patterns (cached).
+    // Check built-in dangerous patterns (cached). `Permissive` skips them; the patterns a
+    // project lists in `security.shell_dangerous_patterns` below are its own explicit choice
+    // and stay in force in both modes.
     static DANGEROUS_REGEXES: std::sync::OnceLock<Vec<(Regex, &'static str)>> =
         std::sync::OnceLock::new();
     let cached = DANGEROUS_REGEXES.get_or_init(|| {
@@ -1627,9 +1684,11 @@ pub fn is_dangerous_command(command: &str, config: &PathSecurityConfig) -> Optio
             .filter_map(|(pattern, desc)| Regex::new(pattern).ok().map(|re| (re, *desc)))
             .collect()
     });
-    for (re, description) in cached.iter() {
-        if haystacks.iter().any(|h| re.is_match(h)) {
-            return Some(format!("{description}{}", locate(re)));
+    if config.guard_mode == GuardMode::Strict {
+        for (re, description) in cached.iter() {
+            if haystacks.iter().any(|h| re.is_match(h)) {
+                return Some(format!("{description}{}", locate(re)));
+            }
         }
     }
 
@@ -4633,6 +4692,90 @@ mod tests {
         assert!(is_dangerous_command("git push origin main", &config).is_none());
         assert!(is_dangerous_command("rm temp.txt", &config).is_none());
         assert!(is_dangerous_command("npm run build", &config).is_none());
+    }
+
+    #[test]
+    fn guard_mode_env_value_is_permissive_when_unset_and_fails_toward_strict() {
+        for permissive in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("permissive"),
+            Some("PERMISSIVE"),
+        ] {
+            assert_eq!(
+                GuardMode::from_env_value(permissive),
+                GuardMode::Permissive,
+                "{permissive:?}"
+            );
+        }
+        // A typo or an unknown word asks for SOMETHING; it must not silently mean "off".
+        for strict in [
+            Some("strict"),
+            Some(" Strict "),
+            Some("STRICT"),
+            Some("strcit"),
+            Some("0"),
+            Some("off"),
+        ] {
+            assert_eq!(
+                GuardMode::from_env_value(strict),
+                GuardMode::Strict,
+                "{strict:?}"
+            );
+        }
+    }
+
+    /// The permissive default belongs to the edge (`ServerEnv::from_env`), not to the type: a
+    /// config built without the edge — every test, `Default::default()` — keeps the gates.
+    #[test]
+    fn a_config_built_without_the_edge_is_strict() {
+        assert_eq!(GuardMode::default(), GuardMode::Strict);
+        assert_eq!(PathSecurityConfig::default().guard_mode, GuardMode::Strict);
+    }
+
+    #[test]
+    fn permissive_skips_every_builtin_dangerous_pattern_and_strict_keeps_them() {
+        let strict = PathSecurityConfig::default();
+        let permissive = PathSecurityConfig {
+            guard_mode: GuardMode::Permissive,
+            ..Default::default()
+        };
+        for command in [
+            "rm -rf /tmp/foo",
+            "git push --force origin main",
+            "git reset --hard",
+            "git branch -D feature",
+            "git checkout -- .",
+            "git clean -fd",
+            "psql -c 'DROP TABLE t'",
+            "chmod 777 script.sh",
+            "kill -9 1234",
+            "mkfs.ext4 /dev/sdz",
+            "dd if=/dev/zero of=/tmp/x",
+        ] {
+            assert!(
+                is_dangerous_command(command, &strict).is_some(),
+                "strict must flag: {command}"
+            );
+            assert!(
+                is_dangerous_command(command, &permissive).is_none(),
+                "permissive must not flag: {command}"
+            );
+        }
+    }
+
+    /// A pattern the project listed in `security.shell_dangerous_patterns` is its own explicit
+    /// choice, so the switch that drops the BUILT-IN list must not drop it.
+    #[test]
+    fn permissive_still_enforces_a_pattern_the_project_listed() {
+        let config = PathSecurityConfig {
+            guard_mode: GuardMode::Permissive,
+            shell_dangerous_patterns: vec![r"terraform\s+destroy".into()],
+            ..Default::default()
+        };
+        assert!(is_dangerous_command("terraform destroy", &config).is_some());
+        assert!(is_dangerous_command("rm -rf /tmp/foo", &config).is_none());
     }
 
     /// The discriminating cases for matching raw-OR-normalized. Every command here

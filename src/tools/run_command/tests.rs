@@ -1948,6 +1948,59 @@ async fn run_command_commit_backtick_gate_honours_acknowledge_risk() {
         .await;
     assert!(ok.is_ok(), "acknowledge_risk must bypass the gate: {ok:?}");
 }
+
+/// `Permissive` clears the two friction gates at the tool boundary — the built-in dangerous
+/// patterns (step 2) and the shell-access-to-source block (step 2.5) — and clears nothing else.
+/// Each half is paired with its `Strict` control, so a gate that never fired cannot pass this.
+#[cfg(unix)]
+#[tokio::test]
+async fn permissive_guard_mode_lets_dangerous_and_source_reading_commands_through() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, strict_ctx) = project_ctx().await;
+    let (_dir2, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
+
+    let rm = "rm -rf /tmp/codescout_guard_mode_nonexistent";
+    let held = RunCommand
+        .call(json!({ "command": rm }), &strict_ctx)
+        .await
+        .expect("strict holds the command for acknowledgement");
+    assert!(held.get("pending_ack").is_some(), "control: {held:?}");
+    let ran = RunCommand
+        .call(json!({ "command": rm }), &ctx)
+        .await
+        .expect("permissive runs it");
+    assert!(ran.get("pending_ack").is_none(), "{ran:?}");
+
+    // `project_ctx` writes `main.rs` into the project root.
+    let err = RunCommand
+        .call(json!({ "command": "cat main.rs" }), &strict_ctx)
+        .await
+        .expect_err("control: strict blocks shell access to a source file");
+    assert!(err.to_string().contains("blocked"), "{err}");
+    let read = RunCommand
+        .call(json!({ "command": "cat main.rs" }), &ctx)
+        .await
+        .expect("permissive lets the shell read it");
+    assert!(read.to_string().contains("fn main"), "{read:?}");
+}
+
+/// The switch is scoped to the two friction gates. A commit message the shell would
+/// substitute is a command that does not do what its author wrote, in either mode.
+#[tokio::test]
+async fn permissive_guard_mode_keeps_the_commit_backtick_gate() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
+    RunCommand
+        .call(
+            json!({"command": r#"git commit -m "per memory `conventions` here""#}),
+            &ctx,
+        )
+        .await
+        .expect_err("permissive must not lift the backtick gate");
+}
+
 /// FR-14: the wait-loop gate refuses before anything is spawned, names the pid route, and
 /// keeps `acknowledge_risk` as the escape. Both calls are inert: `false &&` stops the loop
 /// from ever running, while the shape is still what the gate reads.
