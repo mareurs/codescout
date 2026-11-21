@@ -194,12 +194,14 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
     }
     let rel_path = format!("{TRACKERS_DIR}/{}/{key}/readme.md", lifecycle.dir_name());
     // `str::replace` reads the template body once: a `{title}` inside the title stays as typed.
-    let body = t.body.replace("{title}", &a.title);
+    // The title is trimmed once, so `title:` and the heading of the body read the same.
+    let title = a.title.trim();
+    let body = t.body.replace("{title}", title);
     let input = json!({
         "action": "create",
         "kind": "collection",
         "rel_path": rel_path,
-        "title": a.title,
+        "title": title,
         "extra": extra,
         "body": body,
     });
@@ -216,7 +218,7 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
             let mut out = not_done(json, &reason);
             // The door counts a template file as a document with a key, unless the repository
             // lists the folder in its key-space file: say so, one line under the refusal.
-            if reason.contains(&format!("{TEMPLATES_DIR}/")) {
+            if names_a_template_file(&reason) {
                 out.stdout = if json {
                     let v = json!({"done": false, "not_done": reason, "hint": KEY_SPACE_HINT});
                     format!("{v}\n")
@@ -229,8 +231,38 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     }
 }
 
-/// The remedy of a key that a template file already holds.
-const KEY_SPACE_HINT: &str = "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document";
+/// The remedy of a key that a template file already holds. The key gate reads the key-space file
+/// from the index and `HEAD`, so the file goes into the same commit as the box.
+const KEY_SPACE_HINT: &str = "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box";
+
+/// The key-space file of the repository, relative to its root.
+const KEY_SPACE_FILE: &str = ".codescout/key-space.toml";
+
+/// Whether `reason` names a file of the repository's template folder: a word of it that STARTS
+/// with `.codescout/templates/` (a word ends at a space, a quote, a comma or a bracket), so
+/// `foo/.codescout/templates/x.md` is another file.
+fn names_a_template_file(reason: &str) -> bool {
+    let prefix = format!("{TEMPLATES_DIR}/");
+    reason
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '(' | ')'))
+        .any(|word| word.starts_with(&prefix))
+}
+
+/// Whether the key-space file is untracked or differs from `HEAD` (`git status --porcelain` names
+/// it). A git that fails, or a file that is not there, is clean: the make never fails on it.
+fn key_space_uncommitted(root: &Path) -> bool {
+    let mut git = std::process::Command::new("git");
+    git.arg("-C")
+        .arg(root)
+        .args(["status", "--porcelain", "--", KEY_SPACE_FILE]);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        git.env_remove(var);
+    }
+    git.output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| !out.stdout.iter().all(u8::is_ascii_whitespace))
+}
 
 /// `text` with each line break turned into a space: a refusal is one line.
 fn on_one_line(text: &str) -> String {
@@ -291,22 +323,35 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
             .unwrap_or(answer.stdout);
         return Err(error);
     }
-    let stdout = if json {
-        format!(
-            "{}\n",
-            json!({"done": true, "key": key, "rel_path": rel_path, "template": name})
-        )
+    // The key gate reads the key-space file from the index, so a change of it that is not
+    // committed yet goes into the commit of the box.
+    let also_commit: Vec<&str> = if key_space_uncommitted(&root) {
+        vec![KEY_SPACE_FILE]
     } else {
+        Vec::new()
+    };
+    let stdout = if json {
+        let mut v = json!({"done": true, "key": key, "rel_path": rel_path, "template": name});
+        if !also_commit.is_empty() {
+            v["also_commit"] = json!(also_commit);
+        }
+        format!("{v}\n")
+    } else {
+        let paths = std::iter::once(rel_path.as_str())
+            .chain(also_commit.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ");
         format!(
             concat!(
                 "created {rel} from template {name}\n",
                 "open it:    codescout box {key}\n",
-                "commit it:  git add {rel}\n",
-                "            git commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {rel}\n",
+                "commit it:  git add {paths}\n",
+                "            git commit -m \"docs(trackers): the box {key}, made from the template {name}\" -- {paths}\n",
             ),
             rel = rel_path,
             name = name,
             key = key,
+            paths = paths,
         )
     };
     Ok(Outcome { code: 0, stdout })
@@ -409,6 +454,39 @@ mod tests {
             .unwrap()
             .starts_with(&format!("# {title}\n")));
         assert_eq!(v["title"], title);
+    }
+
+    #[test]
+    fn the_title_is_trimmed_once_for_the_header_and_the_body() {
+        let (_, v) = door_input(&worklog(), &args_of(Some("k"), "  T \t")).unwrap();
+        assert_eq!(v["title"], "T");
+        assert!(v["body"].as_str().unwrap().starts_with("# T\n"));
+    }
+
+    #[test]
+    fn the_hint_names_only_a_holder_that_starts_with_the_template_folder() {
+        let door = |holders: &str| {
+            format!(
+                "the new collection docs/trackers/ledgers/notes/readme.md has the key \"notes\", \
+                 which {holders} already has (keys are repository-wide); give the collection another folder name"
+            )
+        };
+        assert!(names_a_template_file(&door(
+            ".codescout/templates/notes.md"
+        )));
+        assert!(names_a_template_file(&door(
+            "docs/notes.md, .codescout/templates/notes.md"
+        )));
+        assert!(names_a_template_file(&door(
+            "\".codescout/templates/notes.md\""
+        )));
+        assert!(!names_a_template_file(&door(
+            "foo/.codescout/templates/notes.md"
+        )));
+        assert!(!names_a_template_file(&door("docs/notes.md")));
+        assert!(!names_a_template_file(
+            "the key is in the .codescout/templates folder"
+        ));
     }
 
     #[test]

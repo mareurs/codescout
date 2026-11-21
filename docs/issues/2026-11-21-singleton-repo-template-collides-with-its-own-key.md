@@ -69,6 +69,13 @@ adds a line to the refusal when the door's text names a file under `.codescout/t
 document`. The commit that fixes it has the subject "fix(box): the door's key check honours
 .codescout/key-space.toml, so a singleton template can make its box".
 
+Consequence to know: a malformed `.codescout/key-space.toml` now refuses every `doc` create of an
+entry or a collection, by name (before, the door ignored the file; the key gate exits 2 on it).
+
+A make whose key-space file is untracked or differs from `HEAD` prints that file in its `commit it:`
+block too (and `"also_commit"` under `--json`), because the key gate reads the key-space file from
+the index, not from the working tree.
+
 To do for Task 5: the usage text of `codescout box new` (and the template documentation) says that a
 repository with its own singleton templates must list `.codescout/templates` under `exclude` in
 `.codescout/key-space.toml`.

@@ -1310,21 +1310,36 @@ fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
 #[test]
 fn new_refuses_on_one_line_and_writes_nothing() {
     let fx = repo_fixture();
+    // Each needle is the text of the refusal that `new` writes itself, or the door's own words.
     for (args, needle) in [
-        // The templates that exist are named.
-        (&["new", "nope", "k", "--title", "T"][..], "worklog"),
-        (&["new", "worklog", "k"][..], "--title"),
-        (&["new", "worklog", "--title", "T"][..], "key"),
-        (&["new", "worklog", "new", "--title", "T"][..], "new"),
-        (&["new", "worklog", "help", "--title", "T"][..], "help"),
+        (
+            &["new", "nope", "k", "--title", "T"][..],
+            "no template named \"nope\"; the templates are: worklog",
+        ),
+        (&["new", "worklog", "k"][..], "--title is required"),
+        (
+            &["new", "worklog", "--title", "T"][..],
+            "the template worklog needs a key",
+        ),
+        (
+            &["new", "worklog", "new", "--title", "T"][..],
+            "the key \"new\" is reserved (help, new, scratch)",
+        ),
+        (
+            &["new", "worklog", "help", "--title", "T"][..],
+            "the key \"help\" is reserved (help, new, scratch)",
+        ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "scratch",
+            "the key \"scratch\" is reserved (help, new, scratch)",
         ),
-        (&["new", "worklog", "Bad_Key", "--title", "T"][..], "key"),
+        (
+            &["new", "worklog", "Bad_Key", "--title", "T"][..],
+            "\"Bad_Key\" is not a key",
+        ),
         (
             &["new", "worklog", "k", "--title", "two\nlines"][..],
-            "line",
+            "has a line break",
         ),
     ] {
         let out = boxed(&fx, args);
@@ -1351,7 +1366,12 @@ fn a_key_taken_in_another_lifecycle_folder_is_refused() {
     )
     .unwrap();
     let out = boxed(&fx, &["new", "worklog", "taken", "--title", "T"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("docs/trackers/ledgers/taken/readme.md"),
+        "names the holder: {shown}"
+    );
     assert!(!fx.root.join("docs/trackers/streams/taken").exists());
 }
 
@@ -1445,7 +1465,7 @@ fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_reme
     );
     assert_eq!(
         lines.next(),
-        Some("list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document"),
+        Some("list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box"),
         "{shown}"
     );
     assert_eq!(lines.next(), None, "{shown}");
@@ -1461,6 +1481,112 @@ fn singleton_notes_template(fx: &Fixture) {
         "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
     )
     .unwrap();
+}
+const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
+const KEY_SPACE_TOML: &str = ".codescout/key-space.toml";
+const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/templates\"]\n";
+
+/// A repository with the singleton template `notes` committed, and the key-space file in one of
+/// three states: `"clean"` (committed, with the template folder excluded), `"modified"` (committed
+/// with an empty `exclude`, then edited to exclude the folder, not committed) or `"untracked"`.
+fn notes_repo_with_key_space(state: &str) -> Fixture {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let key_space = fx.root.join(KEY_SPACE_TOML);
+    match state {
+        "clean" => std::fs::write(&key_space, EXCLUDES_TEMPLATES).unwrap(),
+        "modified" => std::fs::write(&key_space, "exclude = []\n").unwrap(),
+        _ => {}
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "templates"]);
+    match state {
+        "modified" | "untracked" => std::fs::write(&key_space, EXCLUDES_TEMPLATES).unwrap(),
+        _ => {}
+    }
+    fx
+}
+
+/// The `commit it:` block of a make that names the key-space file too, or only the box.
+#[test]
+fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
+    let only_box = format!(
+        "created {NOTES_README} from template notes\n\
+         open it:    codescout box notes\n\
+         commit it:  git add {NOTES_README}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n"
+    );
+    let with_key_space = format!(
+        "created {NOTES_README} from template notes\n\
+         open it:    codescout box notes\n\
+         commit it:  git add {NOTES_README} {KEY_SPACE_TOML}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n"
+    );
+    for (state, want) in [
+        ("clean", &only_box),
+        ("modified", &with_key_space),
+        ("untracked", &with_key_space),
+    ] {
+        let fx = notes_repo_with_key_space(state);
+        let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+        assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
+        assert_eq!(&text(&out.stdout), want, "{state}");
+    }
+}
+
+#[test]
+fn json_names_the_key_space_file_only_when_it_is_not_committed() {
+    for (state, also) in [("clean", None), ("modified", Some(KEY_SPACE_TOML))] {
+        let fx = notes_repo_with_key_space(state);
+        let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
+        assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
+        let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+        assert_eq!(v["done"], true, "{state}");
+        match also {
+            Some(path) => assert_eq!(v["also_commit"], serde_json::json!([path]), "{state}"),
+            None => assert!(v.get("also_commit").is_none(), "{state}: {v}"),
+        }
+    }
+}
+
+/// The printed commit passes the key gate, and a commit of the readme alone does not: the gate
+/// reads the key-space file from the index, so an edit that is not in the commit does not count.
+/// (`codescout key-gate --staged`, in process, over the index after the printed `git add`.)
+#[test]
+fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
+    let gate = |fx: &Fixture| {
+        codescout::cli::key_gate::evaluate(
+            &codescout::cli::key_gate::KeyGateArgs {
+                project: Some(fx.root.clone()),
+                staged: true,
+                json: false,
+            },
+            &fx.root,
+        )
+    };
+    let fx = notes_repo_with_key_space("modified");
+    let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let printed: Vec<&str> = shown
+        .lines()
+        .find_map(|l| l.strip_prefix("commit it:  git add "))
+        .expect("a commit line")
+        .split_whitespace()
+        .collect();
+    assert_eq!(printed, [NOTES_README, KEY_SPACE_TOML]);
+
+    // Control: the readme alone, the key-space edit left out of the index.
+    git(&fx.root, &["add", "--", NOTES_README]);
+    let alone = gate(&fx);
+    assert_eq!(alone.code, 1, "{}", alone.stdout);
+
+    // What the line prints.
+    let mut add = vec!["add", "--"];
+    add.extend(&printed);
+    git(&fx.root, &add);
+    let printed_commit = gate(&fx);
+    assert_eq!(printed_commit.code, 0, "{}", printed_commit.stdout);
 }
 
 #[test]
@@ -1495,24 +1621,45 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
     let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
     assert_eq!(v["done"], false);
-    assert!(v["not_done"].as_str().unwrap().contains("new"), "{v}");
+    assert_eq!(
+        v["not_done"].as_str().unwrap(),
+        "the key \"new\" is reserved (help, new, scratch); give another key",
+        "{v}"
+    );
 }
 
 // mutation: route a help request of `new` to the make, as `new worklog x --title T -h`.
+//
+// Which assertion guards which spelling: `-h`/`--help` after the key and `--title T` are refused by
+// `parse_args` (unknown flag) if they reach the make, so there the exit code and the stdout bite and
+// no folder is made. In `x --title -h` the `-h` is the VALUE of `--title`: a make without the help
+// guard (`is_make` not asking `new_asks_for_help`) would take it as the title and make the box `x`,
+// so only that case makes the folder assertion fail, and it is asserted first.
 #[test]
 fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
     let fx = repo_fixture();
-    for help in ["-h", "--help"] {
-        let out = boxed(&fx, &["new", "worklog", "x", "--title", "T", help]);
-        assert_eq!(out.status.code(), Some(0), "{help}: {}", text(&out.stdout));
+    for tail in [
+        &["x", "--title", "T", "-h"][..],
+        &["x", "--title", "T", "--help"],
+        &["x", "--title", "-h"],
+    ] {
+        let mut args = vec!["new", "worklog"];
+        args.extend_from_slice(tail);
+        let out = boxed(&fx, &args);
+        assert!(
+            !fx.root.join("docs/trackers/streams/x").exists(),
+            "{tail:?} made a box"
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{tail:?}: {}",
+            text(&out.stdout)
+        );
         assert_eq!(
             text(&out.stdout),
             codescout::cli::boxes::new::NEW_USAGE,
-            "{help}"
-        );
-        assert!(
-            !fx.root.join("docs/trackers/streams/x").exists(),
-            "{help} made a box"
+            "{tail:?}"
         );
     }
     assert!(!fx.root.join("docs/trackers").exists());
@@ -1558,6 +1705,11 @@ fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
     assert_eq!(refused.status.code(), Some(2), "{reason}");
     let rows = box_rows(&fx);
     assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        rows_of(&fx, "call:doc"),
+        1,
+        "a make refused before the door writes no second door row"
+    );
     assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
     let reason = reason.trim_end().strip_prefix("NOT DONE — ").unwrap();
     assert_eq!(
