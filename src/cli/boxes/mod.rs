@@ -19,6 +19,7 @@ pub mod commit;
 pub mod core;
 mod names;
 pub mod open;
+pub mod read;
 pub mod run_verb;
 use std::path::{Path, PathBuf};
 
@@ -165,9 +166,10 @@ fn run_a_verb(
                 args.args.first().map(String::as_str),
             )
         }
+        "list" => return read::list(root, key, &args.args, args.json),
         // Every other core name is asked of the table, not of a literal list: a verb added to
-        // `CORE` never reaches the script path. Tasks 2 to 4 give `list`, `show` and `find` an
-        // arm of their own above this one.
+        // `CORE` never reaches the script path. Tasks 3 and 4 give `show` and `find` an arm of
+        // their own above this one.
         name if core::is_core(name) => return Ok(not_done(args.json, "not built")),
         _ => {}
     }
@@ -226,15 +228,16 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
     }
 
-    /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests.
-    struct Repo {
+    /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests. The read verbs'
+    /// tests (`read.rs`) build their boxes on it too.
+    pub(crate) struct Repo {
         dir: tempfile::TempDir,
     }
 
     impl Repo {
         /// A real, empty git repository: an empty `.git` folder would let `git` search the parent
         /// folders, and read the state of whatever repository holds the temp directory.
-        fn new() -> Repo {
+        pub(crate) fn new() -> Repo {
             let repo = Repo {
                 dir: tempfile::tempdir().unwrap(),
             };
@@ -249,21 +252,21 @@ mod tests {
             repo
         }
 
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             self.dir.path()
         }
 
-        fn write(&self, rel: &str, text: &str) {
+        pub(crate) fn write(&self, rel: &str, text: &str) {
             let p = self.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
 
-        fn ledger(&self, key: &str) {
+        pub(crate) fn ledger(&self, key: &str) {
             self.write(
-                &format!("docs/trackers/ledgers/{key}/readme.md"),
-                "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
-            );
+                        &format!("docs/trackers/ledgers/{key}/readme.md"),
+                        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+                    );
         }
 
         fn entry(&self, key: &str, name: &str) {
@@ -271,6 +274,26 @@ mod tests {
                 &format!("docs/trackers/ledgers/{key}/{name}.md"),
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             );
+        }
+        /// An entry of the box `key` with this `title` (any text: it is written as a quoted scalar),
+        /// `status` and `created` day. `archived` puts it under `archive/`.
+        pub(crate) fn entry_with(
+            &self,
+            key: &str,
+            name: &str,
+            title: &str,
+            status: &str,
+            created: &str,
+            archived: bool,
+        ) {
+            let title = serde_json::to_string(title).unwrap();
+            let sub = if archived { "archive/" } else { "" };
+            self.write(
+                        &format!("docs/trackers/ledgers/{key}/{sub}{name}.md"),
+                        &format!(
+                            "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n---\n"
+                        ),
+                    );
         }
 
         fn run(&self, key: Option<&str>, json: bool) -> Outcome {
@@ -286,7 +309,7 @@ mod tests {
         }
     }
 
-    fn parse(out: &Outcome) -> Value {
+    pub(crate) fn parse(out: &Outcome) -> Value {
         serde_json::from_str(&out.stdout)
             .unwrap_or_else(|e| panic!("stdout is JSON ({e}): {out:?}"))
     }
@@ -563,7 +586,7 @@ mod tests {
     }
 
     /// `codescout box [key [verb [rest…]]]` with no binary, as a unit test has none.
-    fn call(
+    pub(crate) fn call(
         r: &Repo,
         key: Option<&str>,
         verb: Option<&str>,
@@ -601,9 +624,17 @@ mod tests {
             if verb == "help" {
                 assert_eq!(out.code, 0, "{verb}: {out:?}");
                 assert_eq!(out.stdout, core::CARD, "{verb}");
+            } else if verb == "list" {
+                // The core answered: the fixture box has no entry, and `list.py` did not run.
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert_eq!(
+                    out.stdout,
+                    "0 live of 0 entries; 0 terminal and 0 archived are not shown (--all)\n",
+                    "{verb}"
+                );
             } else {
-                // The stub of a verb a later task builds. That task replaces this arm's assertion
-                // with the verb's own outcome.
+                // The stub of a verb a later task builds (`show`, `find`). That task replaces this
+                // arm's assertion with the verb's own outcome.
                 assert_eq!(out.code, 2, "{verb}: {out:?}");
                 assert!(out.stdout.contains("not built"), "{verb}: {out:?}");
             }
