@@ -12,12 +12,20 @@
 //! markdown link to a document of the index, a `<stem>:TOKEN`, and a double-qualified
 //! `<a>:<b>:TOKEN`, found by the old scanner's own extractor (`extract::citation_spans`, kept by
 //! E4d-R5) in the working-tree file of each document. A hit inside a grammar `[[...]]` is not a
-//! legacy form. A document quoting its own 16-hex id is skipped, as `audit_doc_refs` skips it
-//! (E4d-P8); whether a 16-hex id still resolves is `audit_doc_refs`'s question (`legacy_id` against
-//! `artifact_missing`, E4d-R7), not this report's. A bare token that names another document's
-//! entry is not counted: the index keeps no row for it and most such words are prose.
+//! legacy form. A bare token that names another document's entry is not counted: the index keeps
+//! no row for it and most such words are prose.
+//!
+//! A 16-hex id takes the verdict `audit_doc_refs` gives it (`legacy_id_verdict`, E4d-R7, P1),
+//! against the same machine-wide set of the old catalog's ids: the document's own id is skipped
+//! (the self-citation carve-out, E4d-P8); an id the catalog holds is a `hex_id` whose item names
+//! the grammar form to use (`cite_as`, the `[[key]]` of the document the id stands for, where the
+//! index gives that document a key no other document holds); an id a non-empty catalog does not
+//! hold is a `dead_id`, counted in `counts.dangling` as the old scanner counted it
+//! (`Outcome::Dangling`) and named apart there by `counts.dangling_dead_ids`, and in
+//! `counts.rests_on_unresolvable` when it is written on a `**Rests on:**` line. An empty or
+//! unreadable catalog calls no id dead, as `audit_doc_refs` does not.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -29,6 +37,7 @@ use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, CitationEdge};
 use crate::librarian::identity::grammar;
 use crate::librarian::read_door::ReadDoor;
+use crate::librarian::tools::audit_doc_refs::{self, resolver::legacy_id_verdict, Verdict};
 use crate::librarian::tools::derived_read::NodeNames;
 use crate::librarian::tools::doc_ref::{old_ids, OldIds};
 use crate::librarian::tools::get_derived::read_fresh;
@@ -47,7 +56,10 @@ pub(super) const SCOPE_REFUSAL: &str = "link_scan on this checkout reads its der
 
 const HINT: &str = "report of this checkout's derived index: citation edges come from the files \
      on every read, so there is nothing to write. Fix a dangling, ambiguous or malformed citation \
-     by editing its file; cite a legacy form as [[key]] or [[key:TOKEN]].";
+     by editing its file; cite a legacy form as [[key]] or [[key:TOKEN]]. A 16-hex id is split as \
+     audit_doc_refs judges it: one the old catalog holds is a hex_id, cited as its cite_as where \
+     the index names its document; one it does not hold is a dead_id, also counted in dangling \
+     (dangling_dead_ids).";
 
 /// The report's arms, each the `edge.kind`s it reads.
 const DANGLING: [&str; 2] = ["unknown_key", "undefined_token"];
@@ -56,12 +68,18 @@ const CROSS_REPO: [&str; 1] = ["cross_repo"];
 const MALFORMED: [&str; 1] = ["malformed"];
 
 /// The legacy forms, in the order the report lists them.
-const FORMS: [&str; 4] = ["hex_id", "path_link", "stem_token", "double_qualified"];
+const FORMS: [&str; 5] = [
+    "hex_id",
+    "dead_id",
+    "path_link",
+    "stem_token",
+    "double_qualified",
+];
 
 /// The legacy form of an old-scanner hit, or `None` for a bare entry token.
 fn form_of(kind: CitationKind) -> Option<&'static str> {
     match kind {
-        CitationKind::ArtifactId => Some("hex_id"),
+        CitationKind::ArtifactId => Some(HEX_ID),
         CitationKind::RelPathLink => Some("path_link"),
         CitationKind::CrossRepoToken => Some("stem_token"),
         CitationKind::MalformedQualifier => Some("double_qualified"),
@@ -70,29 +88,52 @@ fn form_of(kind: CitationKind) -> Option<&'static str> {
 }
 
 /// The report of `project`'s derived index, its finding arrays cut to `window`. The index is read
-/// on a blocking thread with no catalog lock held ([`read_fresh`]); the old ids, which take the
-/// catalog, are read before it.
+/// on a blocking thread ([`read_fresh`]), refreshed with no catalog lock held; the old ids and the
+/// old catalog's id set, which take the catalog, are read before it. The paths of the live ids
+/// found are read from the catalog after the refresh, with the lock held for that read only.
 pub(super) async fn report(
     ctx: &ToolContext,
     project: &CurrentProject,
     window: FindingWindow,
 ) -> Result<Value> {
     let ids = old_ids(ctx, project)?;
+    let live = audit_doc_refs::live_artifact_ids(ctx);
+    let catalog = ctx.catalog.clone();
     let door = ReadDoor::new(managed_roots(ctx));
     let git_root = project.git_root.clone();
+    let main_root = project.main_root.clone();
     read_fresh(project, move |fresh| {
-        build(&fresh.conn, &git_root, &door, &ids, window)
+        let old = OldCatalog {
+            ids: &ids,
+            live: live.as_ref(),
+            catalog: &catalog,
+            main_root: main_root.as_deref(),
+        };
+        build(&fresh.conn, &git_root, &door, &old, window)
     })
     .await
+}
+
+/// What the report reads of the old catalog: the old ids of the checkout's documents, the
+/// catalog's id set (`None` when empty or unreadable), and the catalog itself, for the paths of
+/// the live ids a document cites.
+struct OldCatalog<'a> {
+    ids: &'a OldIds,
+    live: Option<&'a HashSet<String>>,
+    catalog: &'a parking_lot::Mutex<crate::librarian::catalog::Catalog>,
+    /// The main checkout of a linked-worktree session: the prose of a worktree carries the ids the
+    /// catalog gave the main checkout's files.
+    main_root: Option<&'a Path>,
 }
 
 fn build(
     conn: &rusqlite::Connection,
     git_root: &Path,
     door: &ReadDoor,
-    ids: &OldIds,
+    old: &OldCatalog<'_>,
     window: FindingWindow,
 ) -> Result<Value> {
+    let ids = old.ids;
     let mut names = NodeNames::new(conn, ids)?;
     let by_kind = query::edge_kind_counts(conn)?;
     let all_kinds: Vec<&str> = [&DANGLING[..], &AMBIGUOUS, &CROSS_REPO, &MALFORMED].concat();
@@ -114,17 +155,80 @@ fn build(
             },
         )
     };
-    let (dangling, dangling_total) = arm(&DANGLING)?;
     let (ambiguous, ambiguous_total) = arm(&AMBIGUOUS)?;
     let (cross_repo, cross_repo_total) = arm(&CROSS_REPO)?;
     let (malformed, malformed_total) = arm(&MALFORMED)?;
+    let documents = query::document_keys(conn)?;
+    let (legacy, unreadable) = legacy_forms(&documents, git_root, door, ids, old.live);
+    let dead: Vec<&LegacyHit> = legacy.iter().filter(|h| h.form == DEAD_ID).collect();
     let rests_on_unresolvable = citations
         .iter()
         .filter(|c| c.rel == "rests_on" && c.kind != "cross_repo")
-        .count();
+        .count()
+        + dead.iter().filter(|h| h.rests_on).count();
 
-    let documents = query::document_keys(conn)?;
-    let (legacy, unreadable) = legacy_forms(&documents, git_root, door, ids);
+    // Dangling: the unresolved key and token citations, and the dead 16-hex ids, by citing path and
+    // line (a stable sort, so the index's citation order holds within a line).
+    let mut dangling_refs: Vec<Dangling<'_>> = citations
+        .iter()
+        .filter(|c| DANGLING.contains(&c.kind.as_str()))
+        .map(Dangling::Edge)
+        .chain(dead.iter().copied().map(Dangling::DeadId))
+        .collect();
+    dangling_refs.sort_by(|a, b| a.at().cmp(&b.at()));
+    let (dangling, dangling_total) = windowed(window, dangling_refs.iter(), |d| {
+        let (rel_path, line, kind, cited_as, rel) = match d {
+            Dangling::Edge(c) => (
+                &c.src_rel_path,
+                c.line,
+                c.kind.as_str(),
+                cited(c),
+                c.rel.as_str(),
+            ),
+            Dangling::DeadId(h) => (
+                &h.rel_path,
+                h.line,
+                DEAD_ID,
+                h.raw.clone(),
+                if h.rests_on { "rests_on" } else { "cites" },
+            ),
+        };
+        let mut obj = names.object(rel_path)?;
+        obj.insert("line".into(), json!(line));
+        obj.insert("kind".into(), json!(kind));
+        obj.insert("cited".into(), json!(cited_as));
+        obj.insert("rel".into(), json!(rel));
+        Ok(Value::Object(obj))
+    })?;
+
+    // The grammar form of each live id: the `[[key]]` of its document, where the old catalog
+    // places it in this checkout (or, in a linked-worktree session, at the same path of the main
+    // checkout) and the index gives that path a key no other document holds.
+    let live_ids: BTreeSet<&str> = legacy
+        .iter()
+        .filter(|h| h.form == HEX_ID)
+        .map(|h| h.raw.as_str())
+        .collect();
+    let rel_of = if live_ids.is_empty() {
+        HashMap::new()
+    } else {
+        let roots: Vec<&Path> = std::iter::once(git_root).chain(old.main_root).collect();
+        audit_doc_refs::rel_paths_of_ids(&old.catalog.lock(), &roots, live_ids)
+    };
+    let mut holders: HashMap<&str, usize> = HashMap::new();
+    for key in documents.iter().filter_map(|(_, k)| k.as_deref()) {
+        *holders.entry(key).or_default() += 1;
+    }
+    let key_at: HashMap<&str, &str> = documents
+        .iter()
+        .filter_map(|(rel, k)| Some((rel.as_str(), k.as_deref()?)))
+        .filter(|(_, k)| holders.get(k) == Some(&1))
+        .collect();
+    let cite_as = |raw: &str| -> Option<String> {
+        let key = key_at.get(rel_of.get(raw)?.as_str())?;
+        Some(format!("[[{key}]]"))
+    };
+
     let mut per_form: Map<String, Value> = FORMS.iter().map(|f| ((*f).into(), json!(0))).collect();
     for hit in &legacy {
         let n = per_form[hit.form].as_u64().unwrap_or(0);
@@ -135,6 +239,9 @@ fn build(
         obj.insert("line".into(), json!(hit.line));
         obj.insert("form".into(), json!(hit.form));
         obj.insert("raw".into(), json!(hit.raw));
+        if hit.form == HEX_ID {
+            obj.insert("cite_as".into(), json!(cite_as(&hit.raw)));
+        }
         Ok(Value::Object(obj))
     })?;
     let legacy_shown = legacy_items.len();
@@ -149,11 +256,14 @@ fn build(
             "unreadable": unreadable,
             // Every citation the index holds, by `edge.kind`: the denominator of the arms below.
             "by_kind": by_kind,
+            // The unresolved key and token citations and the dead 16-hex ids; the second count
+            // is the dead ids' share.
             "dangling": dangling_total,
+            "dangling_dead_ids": dead.len(),
             "ambiguous": ambiguous_total,
             "cross_repo": cross_repo_total,
             "malformed": malformed_total,
-            // Of the unresolved citations (dangling, ambiguous, malformed), those on a
+            // Of the unresolved citations (dangling, ambiguous, malformed, dead ids), those on a
             // `**Rests on:**` line: a statement whose declared basis does not resolve.
             "rests_on_unresolvable": rests_on_unresolvable,
             "legacy_forms": legacy_total,
@@ -217,12 +327,34 @@ fn cited(c: &CitationEdge) -> String {
     }
 }
 
+/// The form of a 16-hex id the old catalog holds, and of one a non-empty catalog does not.
+const HEX_ID: &str = "hex_id";
+const DEAD_ID: &str = "dead_id";
+
 /// One legacy form in a document.
 struct LegacyHit {
     rel_path: String,
     line: u32,
     form: &'static str,
     raw: String,
+    /// The hit is written on a `**Rests on:**` line.
+    rests_on: bool,
+}
+
+/// One dangling finding: an unresolved citation of the index, or a dead 16-hex id.
+enum Dangling<'a> {
+    Edge(&'a CitationEdge),
+    DeadId(&'a LegacyHit),
+}
+
+impl Dangling<'_> {
+    /// Where the finding is written: the citing path and the line.
+    fn at(&self) -> (&str, u32) {
+        match self {
+            Dangling::Edge(c) => (&c.src_rel_path, c.line),
+            Dangling::DeadId(h) => (&h.rel_path, h.line),
+        }
+    }
 }
 
 /// The legacy forms of every document, by path (byte order), then line, form and text; and the
@@ -232,6 +364,7 @@ fn legacy_forms(
     git_root: &Path,
     door: &ReadDoor,
     ids: &OldIds,
+    live: Option<&HashSet<String>>,
 ) -> (Vec<LegacyHit>, usize) {
     let paths: BTreeSet<&str> = documents.iter().map(|(p, _)| p.as_str()).collect();
     let mut hits = Vec::new();
@@ -249,7 +382,7 @@ fn legacy_forms(
         let own_id = ids.id_for(rel_path);
         let mut here: Vec<LegacyHit> = Vec::new();
         for span in extract::citation_spans(&text) {
-            let Some(form) = form_of(span.kind) else {
+            let Some(mut form) = form_of(span.kind) else {
                 continue;
             };
             let in_grammar = span
@@ -260,16 +393,31 @@ fn legacy_forms(
                 continue;
             }
             let counted = match span.kind {
-                CitationKind::ArtifactId => span.raw != own_id,
+                CitationKind::ArtifactId => match legacy_id_verdict(&span.raw, &own_id, live) {
+                    Verdict::Resolved => false,
+                    Verdict::ArtifactMissing => {
+                        form = DEAD_ID;
+                        true
+                    }
+                    _ => true,
+                },
                 CitationKind::RelPathLink => link_names_a_document(rel_path, &span.raw, &paths),
                 _ => true,
             };
             if counted {
+                // Only a dead id needs it, for `rests_on_unresolvable`.
+                let rests_on = form == DEAD_ID
+                    && span
+                        .line
+                        .checked_sub(1)
+                        .and_then(|i| text.lines().nth(i as usize))
+                        .is_some_and(|l| l.contains("**Rests on:**"));
                 here.push(LegacyHit {
                     rel_path: rel_path.clone(),
                     line: span.line,
                     form,
                     raw: span.raw,
+                    rests_on,
                 });
             }
         }

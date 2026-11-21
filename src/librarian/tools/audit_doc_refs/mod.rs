@@ -569,6 +569,48 @@ fn live_ids_or_disabled(
     (!ids.is_empty()).then_some(ids)
 }
 
+/// Every id the old catalog keys, machine-wide, or `None` when the catalog is empty or cannot be
+/// read ([`live_ids_or_disabled`]; fails open, see the call site in `call_with_index_cap`). The
+/// catalog lock is held for this one read. The derived `link_scan` report reads the same set to
+/// split its 16-hex hits by [`resolver::legacy_id_verdict`] (E4d-P1).
+pub(crate) fn live_artifact_ids(ctx: &ToolContext) -> Option<std::collections::HashSet<String>> {
+    let cat = ctx.catalog.lock();
+    cat.conn
+        .prepare("SELECT id FROM artifact")
+        .and_then(|mut st| {
+            st.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
+        })
+        .ok()
+        .and_then(live_ids_or_disabled)
+}
+
+/// For each of `ids` that the catalog `cat` holds a row for under one of `roots`, the row's path
+/// below the first root that holds it (forward slashes): the document a resolved 16-hex id stands
+/// for in this checkout. An id with no row, or with a row outside every root, is left out.
+/// `name_legacy_ids` passes the session's git root; the derived `link_scan` report also passes
+/// the main checkout of a linked-worktree session, whose rows the prose's ids name.
+pub(crate) fn rel_paths_of_ids<'a>(
+    cat: &crate::librarian::catalog::Catalog,
+    roots: &[&std::path::Path],
+    ids: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    ids.into_iter()
+        .filter_map(|id| {
+            let row = crate::librarian::catalog::artifact::get(cat, id)
+                .ok()
+                .flatten()?;
+            let rel = roots
+                .iter()
+                .find_map(|root| row.abs_path.strip_prefix(root).ok())?;
+            Some((
+                id.to_string(),
+                crate::util::fs::RepoPath::from(rel).as_str().to_owned(),
+            ))
+        })
+        .collect()
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let max_indexed = std::env::var("LIBRARIAN_AUDIT_MAX_INDEXED_FILES")
         .ok()
@@ -662,17 +704,7 @@ async fn call_with_index_cap(
     // Deliberately unscoped. The catalog is machine-wide, and an id minted in a
     // sibling repo is a LIVE id — narrowing this to the current project would invent
     // dangling citations out of cross-repo references that resolve perfectly well.
-    let live_artifact_ids: Option<std::collections::HashSet<String>> = {
-        let cat = ctx.catalog.lock();
-        cat.conn
-            .prepare("SELECT id FROM artifact")
-            .and_then(|mut st| {
-                st.query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
-            })
-            .ok()
-            .and_then(live_ids_or_disabled)
-    };
+    let live_artifact_ids = live_artifact_ids(ctx);
 
     let resolve_ctx = resolver::ResolveCtx {
         repo_root: &repo_root,
@@ -860,21 +892,11 @@ async fn name_legacy_ids(
     }
 
     // id -> the document's path below the git root, for the ids that name one in this checkout.
-    let rel_of: HashMap<String, String> = {
-        let cat = ctx.catalog.lock();
-        ids.iter()
-            .filter_map(|id| {
-                let row = crate::librarian::catalog::artifact::get(&cat, id)
-                    .ok()
-                    .flatten()?;
-                let rel = row.abs_path.strip_prefix(&project.git_root).ok()?;
-                Some((
-                    id.to_string(),
-                    crate::util::fs::RepoPath::from(rel).as_str().to_owned(),
-                ))
-            })
-            .collect()
-    };
+    let rel_of: HashMap<String, String> = rel_paths_of_ids(
+        &ctx.catalog.lock(),
+        &[&project.git_root],
+        ids.iter().copied(),
+    );
     if rel_of.is_empty() {
         return;
     }

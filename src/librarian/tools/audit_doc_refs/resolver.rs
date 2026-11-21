@@ -198,32 +198,46 @@ pub(super) fn legacy_id_note(key: &str) -> String {
 /// afterwards, by a pass that opens the index only when a finding needs it.
 fn resolve_legacy_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
     let own = crate::librarian::ids::artifact_id_from_abs(&ctx.repo_root.join(&c.md_file));
-    if own == c.raw_ref {
-        return Resolution {
+    match legacy_id_verdict(&c.raw_ref, &own, ctx.live_artifact_ids.as_ref()) {
+        Verdict::Resolved => Resolution {
             verdict: Verdict::Resolved,
             severity: Severity::Low,
             severity_reason: SeverityReason::PolicyDefault,
             notes: None,
-        };
-    }
-    let dead = ctx
-        .live_artifact_ids
-        .as_ref()
-        .is_some_and(|live| !live.contains(&c.raw_ref));
-    if dead {
-        return verdict_with_drops_for_ref(
+        },
+        Verdict::ArtifactMissing => verdict_with_drops_for_ref(
             Verdict::ArtifactMissing,
             &c.raw_ref,
             Path::new(&c.md_file),
             c.position,
             ctx,
-        );
+        ),
+        _ => Resolution {
+            verdict: Verdict::LegacyId,
+            severity: severity::default_severity(Verdict::LegacyId),
+            severity_reason: SeverityReason::PolicyDefault,
+            notes: Some(LEGACY_ID_REMEDY.to_owned()),
+        },
     }
-    Resolution {
-        verdict: Verdict::LegacyId,
-        severity: severity::default_severity(Verdict::LegacyId),
-        severity_reason: SeverityReason::PolicyDefault,
-        notes: Some(LEGACY_ID_REMEDY.to_owned()),
+}
+
+/// The derived path's verdict on the 16-hex citation `raw` written in the document whose own id
+/// is `own_id`, against `live`, the old catalog's ids (`None` when it is empty or unreadable, see
+/// [`super::live_artifact_ids`]): [`Verdict::Resolved`] for the document's own id (the
+/// self-citation carve-out), [`Verdict::ArtifactMissing`] for an id a non-empty catalog does not
+/// hold, and [`Verdict::LegacyId`] otherwise (E4d-R7). [`resolve_legacy_id`] gives it severity
+/// and notes; the derived `link_scan` report splits its hex hits by it (E4d-P1).
+pub(crate) fn legacy_id_verdict(
+    raw: &str,
+    own_id: &str,
+    live: Option<&std::collections::HashSet<String>>,
+) -> Verdict {
+    if own_id == raw {
+        Verdict::Resolved
+    } else if live.is_some_and(|live| !live.contains(raw)) {
+        Verdict::ArtifactMissing
+    } else {
+        Verdict::LegacyId
     }
 }
 

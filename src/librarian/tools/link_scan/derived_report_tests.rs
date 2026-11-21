@@ -220,18 +220,23 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
         "{out:#}"
     );
     let legacy = |form: &str, raw: &str| json!({"key": "a", "rel_path": "docs/a.md", "line": 12, "form": form, "raw": raw});
+    // The old catalog is empty (CI's case), so no 16-hex id is dead: it is a legacy form with no
+    // known document to name (E4d-R7, Fix round 1).
+    let mut hex = legacy("hex_id", "0123456789abcdef");
+    hex["cite_as"] = Value::Null;
     assert_eq!(
         out["legacy_forms"],
         json!({
-            "hex_id": 1, "path_link": 1, "stem_token": 1, "double_qualified": 0,
+            "hex_id": 1, "dead_id": 0, "path_link": 1, "stem_token": 1, "double_qualified": 0,
             "items": [
-                legacy("hex_id", "0123456789abcdef"),
+                hex,
                 legacy("path_link", "target.md"),
                 legacy("stem_token", "target:F-1"),
             ],
         }),
         "{out:#}"
     );
+    assert_eq!(counts["dangling_dead_ids"], json!(0), "{out:#}");
     assert_eq!(out["write"], json!(false));
     for gone in ["edges_missing", "edges_stale", "prefix_conflicts"] {
         assert!(out.get(gone).is_none(), "{gone} is old-path only: {out:#}");
@@ -240,6 +245,128 @@ async fn link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds() 
             "counts.{gone} is old-path only: {out:#}"
         );
     }
+}
+
+/// A document quoting a live 16-hex id (the old catalog's row of `docs/target.md`), two dead ones
+/// (one on a `**Rests on:**` line), its own id, and an unknown key. `{T}` and `{A}` are filled
+/// with the ids of `docs/target.md` and `docs/a.md`.
+const HEX_CITING: &str = "# A\n\nLive `{T}` and dead `0123456789abcdef`, own `{A}`.\n\
+     Unknown [[nokey]].\n\n**Rests on:** `fedcba9876543210`\n";
+
+/// The hex fixture: `docs/a.md` ([`HEX_CITING`]) and `docs/target.md`. The text needs the root,
+/// so the files are written after `opted_in` commits the `.gitignore`; the index reads the
+/// working tree.
+fn hex_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, root) = opted_in(&[]);
+    let text = HEX_CITING
+        .replace("{T}", &id_at(&root, "docs/target.md"))
+        .replace("{A}", &id_at(&root, "docs/a.md"));
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.md"), text).unwrap();
+    std::fs::write(root.join("docs/target.md"), "# Target\n").unwrap();
+    (tmp, root)
+}
+
+/// E4d-R5 with Task 1's verdict (P1, Fix round 1): a 16-hex id is judged as `audit_doc_refs`
+/// judges it. One the old catalog holds is a legacy form whose item names the grammar form to use
+/// (`cite_as`, the `[[key]]` of the document the id stands for); one a non-empty catalog does not
+/// hold is dead: counted apart (`legacy_forms.dead_id`) and in `counts.dangling`, as the old
+/// scanner counted it (`Outcome::Dangling`), with `counts.dangling_dead_ids` naming the share, and
+/// in `rests_on_unresolvable` when it is a `**Rests on:**` basis. A document's own id is neither
+/// (the self-citation carve-out). With an empty catalog no id is dead.
+// mutation: fold dead ids back into live ones; omit `cite_as`; drop the own-id carve-out; leave
+// dead ids out of `counts.dangling`.
+#[tokio::test]
+async fn link_scan_reports_hex_ids_by_the_lint_verdict_live_with_their_key_dead_as_dangling() {
+    let (_tmp, root) = hex_fixture();
+    let ctx = derived_ctx(
+        plain(&root),
+        &[row(&root, "docs/a.md"), row(&root, "docs/target.md")],
+    );
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    let at = |line: u32, form: &str, raw: &str| json!({"key": "a", "rel_path": "docs/a.md", "line": line, "form": form, "raw": raw});
+    let mut live = at(3, "hex_id", &id_at(&root, "docs/target.md"));
+    live["cite_as"] = json!("[[target]]");
+    assert_eq!(
+        out["legacy_forms"],
+        json!({
+            "hex_id": 1, "dead_id": 2, "path_link": 0, "stem_token": 0, "double_qualified": 0,
+            "items": [
+                at(3, "dead_id", "0123456789abcdef"),
+                live,
+                at(6, "dead_id", "fedcba9876543210"),
+            ],
+        }),
+        "{out:#}"
+    );
+    let counts = &out["counts"];
+    assert_eq!(
+        (
+            &counts["dangling"],
+            &counts["dangling_dead_ids"],
+            &counts["rests_on_unresolvable"],
+            &counts["legacy_forms"],
+        ),
+        (&json!(3), &json!(2), &json!(1), &json!(3)),
+        "{out:#}"
+    );
+    let dead = |line: u32, raw: &str, rel: &str| {
+        json!({"key": "a", "rel_path": "docs/a.md", "line": line, "kind": "dead_id",
+               "cited": raw, "rel": rel})
+    };
+    assert_eq!(
+        out["dangling"],
+        json!([
+            dead(3, "0123456789abcdef", "cites"),
+            finding(4, "unknown_key", "[[nokey]]"),
+            dead(6, "fedcba9876543210", "rests_on"),
+        ]),
+        "{out:#}"
+    );
+    let hint = out["hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("cite_as") && hint.contains("dead"),
+        "the hint names the split: {hint}"
+    );
+
+    // An empty old catalog (CI's case) calls no id dead, as `audit_doc_refs` does not.
+    let empty = derived_ctx(plain(&root), &[]);
+    let out = super::call(&empty, json!({})).await.unwrap();
+    assert_eq!(
+        (
+            &out["legacy_forms"]["hex_id"],
+            &out["legacy_forms"]["dead_id"],
+            &out["counts"]["dangling"],
+            &out["counts"]["dangling_dead_ids"],
+        ),
+        (&json!(3), &json!(0), &json!(1), &json!(0)),
+        "{out:#}"
+    );
+}
+
+/// In a linked-worktree session, a document's prose carries the ids the old catalog gave the MAIN
+/// checkout's files (an id is a hash of the absolute path), so a live id is named from the main
+/// checkout's row as well as from the worktree's: `cite_as` is the `[[key]]` the index gives the
+/// document at that path (E4d Task 4 fix 1).
+// mutation: read the catalog's rows against the session's git root alone.
+#[tokio::test]
+async fn link_scan_in_a_linked_worktree_names_the_key_of_a_main_checkout_id() {
+    let (_tmp, main, wt, project) =
+        crate::librarian::derived::testkit::linked_worktree(&[("docs/target.md", "# Target\n")]);
+    let id = id_at(&main, "docs/target.md");
+    std::fs::write(wt.join("docs/a.md"), format!("# A\n\nSee `{id}`.\n")).unwrap();
+    let ctx = derived_ctx(project, &[row(&main, "docs/target.md")]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        out["legacy_forms"]["items"],
+        json!([{"key": "a", "rel_path": "docs/a.md", "line": 3, "form": "hex_id", "raw": id,
+                "cite_as": "[[target]]"}]),
+        "{out:#}"
+    );
 }
 
 /// E4d-R5: the derived report reads one checkout's index, so a wider scope is refused rather than
