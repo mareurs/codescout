@@ -73,7 +73,7 @@ An entry names what it depends on with a labelled line in its body, for example 
 
 ## Verbs
 
-- `add`: files one entry, checks the input and refuses a live entry with the same title. `codescout box horizon add < entry.json`.
+- `add`: files one entry, checks the input and refuses a live entry with the same title. `codescout box horizon add '{"entry_kind":"idea","title":"…"}' --text body - <<'EOF'` … `EOF` (the body goes raw). JSON made by a script: `codescout box horizon add --encoded < entry.json`.
 
 ## Rules
 
