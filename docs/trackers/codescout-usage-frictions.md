@@ -6,7 +6,7 @@ tags:
 - pika
 - iron-law
 - usage
-entry_high_water_U: 57
+entry_high_water_U: 62
 entry_prefix: U
 expects_augmentation: docs/augmentations/docs-trackers-codescout-usage-frictions.yaml
 ---
@@ -836,6 +836,95 @@ anchoring commit
 **Severity:** low (one wasted call per slip; no data loss since the guard blocks the read).
 
 **Status:** open. Candidate cause: tracker paths are listed in prose docs the model reads before it learns the catalog route; not verified.
+
+### U-58 — Refusal hints and guides name `doc(action=...)` as a tool call; with the tool gone, no text names `codescout call doc`
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`. After `/mcp` the tool list the harness announced (20 codescout tools) does not hold `doc`.
+
+**Pattern:** every pointer to the librarian door is written as an MCP call, and none names the shell door.
+
+**Evidence (each read in this session):**
+- `edit_file` with a `frontmatter` param on `docs/issues/2026-11-19-a-kept-ram-gate-lease-skips-slot-tend-...md`: refused, and the hint says `To change the FRONTMATTER: doc(action="update", id="1a6ad4aa9d098477", patch={status: "...", tags: [...]})`.
+- `read_file` on `docs/trackers/codescout-usage-frictions.md`: refused, and the hint says `Use artifact tools instead: ... doc(action="find", rel_path=...)`.
+- The auto-injected `get_guide('project-activation-bootstrap')`, Phase 0, uses `doc(action="find", kind="bug", ...)`.
+- `grep -c 'codescout call doc'` over `docs/TAXONOMY.md`, `src/prompts/*.md` and `docs/conventions/*.md` gave no hit (TAXONOMY holds 23 `doc(action` forms). The door is named only in bug files and research notes, for example `docs/issues/2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md`.
+
+**Cost:** I told the operator that the frontmatter of bug `1a6ad4aa9d098477` could not be updated and left its `unverified` field stale, until the operator said that `codescout doc` exists. No hint offered `codescout call doc '{...}'`, `codescout call doc --schema` or `codescout doc --help`.
+
+**Severity:** med (one blocked write; a session with no operator at hand would have stayed blocked).
+
+**Status:** open. Not verified: whether the MCP `doc` tool is removed by design in this build or only missing from this session. The operator's words are the evidence that the door is the intended route.
+
+### U-59 — `edit_file` warns `syntax error detected after edit` on shell edits that pass `bash -n`: 3 of 3 warnings were false
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, three edits to bash files.
+
+**Pattern:** the result carries `warning: syntax error detected after edit — file may be malformed`. `bash -n` on the same file passed after each one (`SYNTAX-OK`). Larger batch edits to the same files gave no warning.
+
+**The three edits:** (1) in `scripts/slot-pool.sh`, one line replaced by `[ -z "$RAM_SKIP" ] || { echo "$RAM_SKIP" >&2; gate_pool_event ...; }` followed by `;;`; (2) in `tests/gate-slot.sh`, a trailing expected value changed from `"0"` to `"1"` after `grep -c '...' )"`; (3) in `scripts/slot-pool.sh`, an `if` branch that adds the redirection `{SLOT_FD}>&- &`.
+
+**Cost:** one extra `bash -n` call each. The larger risk: a warning that is wrong every time teaches the reader to skip it, and the day it is right it is skipped.
+
+**Severity:** low.
+
+**Status:** open. Not verified: which checker the warning comes from.
+
+### U-60 — The commit guard's own provenance tool, `scripts/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`. A pathspec commit was refused as carrying content another session wrote. The refusal text says to identify one's own work positively with `scripts/file-provenance.py`.
+
+**Observed:**
+- `python3 scripts/file-provenance.py --help` read `--help` as a path: the first line is `UNKNOWN   --help`, then 61,006 lines, almost all `coverage gap: "Claude inherited history has an unverified native root enqueue boundary"`.
+- With four real paths the first line was `UNKNOWN   scripts/gate_pool_log.py` and the output was 61,008 lines. Three gaps read `unreadable Claude history directory`.
+- No verdict for any of the four files.
+
+**Cost:** two calls, one of them a flood. The tool the guard recommends could not answer, so I fell back to file modification times against the start of my own gate run and a hunk-by-hunk read of `git diff --cached`.
+
+**Severity:** med (the recommended step is unusable in this setup).
+
+**Status:** open. Not verified: why the history directories are unreadable here, or whether the tool answers in another profile.
+
+### U-61 — A plain `git add` of six paths left four of them unattributed (`not-staging`), the pathspec commit refused them as another session's, and only changed content cleared it
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, one command: `git add -- <six paths>`, all written by this session through codescout tools.
+
+**Observed (`$git_dir/session-stage-log`):** two paths got a row under this session, `docs/PROBES.md` (`named`) and `scripts/gate-ram-evict.sh` (`named`). Four got `-` with the route `not-staging`: `scripts/gate_pool_log.py`, `scripts/slot-pool.sh`, `tests/gate-slot.sh`, `tests/test_gate_pool_log.py`. The pathspec commit was then refused: `it captures content another session wrote ... theirs: <those four>`. Staging them again with identical content changed nothing. After I changed each file's content (a real comment edit) and ran `git add` again, the new blobs got rows `named` under this session, and the commit passed.
+
+**Not found:** why one command gave two attributed and four unattributed paths. The guard says `an unreadable or unrecognised parent`. Not tested: whether the parent chain of `run_command` after an MCP reconnect matters.
+
+**Cost:** about six calls and one operator decision (re-stage with changed content, or `--no-verify`). The commit sequence doc lists the repair for a split hunk, not for a whole file.
+
+**Severity:** med.
+
+**Status:** open.
+
+### U-62 — The codescout MCP server ended after a background job finished: every tool, `run_command` included, was gone until `/mcp`, and the job's exit code was lost
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, between 09:43 and 09:50, session `22ef6ed8`. The background job was `./scripts/gate.sh` redirected to a file, about 8 minutes.
+
+**Observed:** the wake text said `The codescout server that ran @bg_00000017 has ended, so @bg_00000017 is no longer valid ... The job (pid 2918654) has also ended; its exit code is unknown.` The next call failed with `No such tool available: mcp__codescout__run_command. Its MCP server 'codescout' has disconnected`. With the server gone only the native `Read`, `Grep` and `Glob` remained, so no command and no commit could run until the operator typed `/mcp`.
+
+**What held:** the whole job output was in a file, and native `Grep` found `GATE EXITS -> FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0` there. The job's own final `echo "gate exit=$?"` was lost.
+
+**Recurrence:** a second disconnect the same day, after a `create_file` call whose file was written (the call's result arrived, the next call found no `codescout` server). `/mcp` fixed it again. Two disconnects in one session, each with all shell access gone, is the cost to weigh.
+
+**Not investigated:** the cause (a crash, a binary replaced by `cargo rb` in another session, or something else). Not shown whether the job ended before the server did.
+
+**Cost:** one stalled turn.
+
+**Severity:** med.
+
+**Status:** open.
 
 ## Template for new entries
 

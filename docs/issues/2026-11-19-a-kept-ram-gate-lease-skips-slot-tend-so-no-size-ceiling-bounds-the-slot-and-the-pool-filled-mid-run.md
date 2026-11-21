@@ -9,7 +9,7 @@ tags:
 - cluster/unclassified
 opened: 2026-11-19
 severity: medium
-unverified: 'Not established: what produced the 13 build variants per test crate (only the four live fingerprints of one test, worktree_write_scope, were read; the other 59 are assumed from the uniform count of 13); the free space at the moment of the lease (the gate does not print it); whether another session hit the same ENOSPC; whether the 35G slot was built with CARGO_PROFILE_DEV_DEBUG=line-tables-only (the kept-lease build settings set it only when the caller has not).'
+unverified: 'Not established: which slots held the 43.3 GB at the ENOSPC of 2026-11-20 (the pool log, shipped in e006248e0, did not exist then); which lane or command makes a slot grow past a cold full tree (11057 MB measured against 15, 22.5 and 32 GB seen); the free space at lease time of the 2026-11-19 failure; whether another session hit the same ENOSPC. The log has had one real lease (sleep 70, 2026-11-21) and one full gate run; not checked: a lease that ends in an ENOSPC.'
 ---
 
 # BUG: a kept RAM-tier gate lease skips slot_tend, so no size ceiling bounds the slot, and the pool filled to 100% mid-run
