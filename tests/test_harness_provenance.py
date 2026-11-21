@@ -447,6 +447,45 @@ def test_unsupported_mcp_writer_preserves_coverage_gap(checkout, name):
     result = invoke(root, env | {"CLAUDE_CODE_SESSION_ID": "me"}, "own.rs")
     assert verdicts(result) == {"own.rs": "UNKNOWN"}, result.stdout
 
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_a_help_flag_prints_the_usage_and_scans_nothing(checkout, flag):
+    """docs/trackers/codescout-usage-frictions.md U-60: `--help` was read as a path, so the tool
+    answered `UNKNOWN   --help` and then printed every coverage gap of the machine's history."""
+    root, env = checkout
+    result = invoke(root, env, flag)
+    assert result.returncode == 0, result.stderr
+    assert "file-provenance.py <path>" in result.stdout, result.stdout
+    assert verdicts(result) == {}, result.stdout
+    assert len(result.stdout.splitlines()) < 40, result.stdout
+
+
+def test_a_coverage_gap_that_repeats_is_printed_once_with_its_count(checkout):
+    """docs/trackers/codescout-usage-frictions.md U-60: one history gave 139,046 gap lines made of
+    14 distinct reasons. A reader who must act on the verdict cannot find it under that flood."""
+    root, env = checkout
+    add_writes(root, env, "claude-code", "me", ["own.rs"])
+    path = Path(json.loads(env["FILE_PROVENANCE_CODEX_ROOTS_JSON"])[0]) / "peer-mcp.jsonl"
+    calls = [codex_call("mcp__codescout__future_write", {"path": str(root / "own.rs"), "content": f"bytes {n}"},
+                        call=f"call-{n}", ordinal=10 + n) for n in range(30)]
+    history(path, [codex_meta(root, sid="peer", thread="peer"), *calls])
+    result = invoke(root, env | {"CLAUDE_CODE_SESSION_ID": "me"}, "own.rs")
+    assert verdicts(result) == {"own.rs": "UNKNOWN"}, result.stdout
+    gaps = [line.strip() for line in result.stdout.splitlines() if "coverage gap:" in line]
+    assert len(gaps) == 1, gaps
+    assert gaps[0].endswith("(30 occurrences)"), gaps
+
+
+def test_a_coverage_gap_that_occurs_once_keeps_its_plain_line(checkout):
+    root, env = checkout
+    add_writes(root, env, "claude-code", "me", ["own.rs"])
+    path = Path(json.loads(env["FILE_PROVENANCE_CODEX_ROOTS_JSON"])[0]) / "peer-mcp.jsonl"
+    history(path, [codex_meta(root, sid="peer", thread="peer"),
+                   codex_call("mcp__codescout__future_write", {"path": str(root / "own.rs"), "content": "peer bytes"})])
+    result = invoke(root, env | {"CLAUDE_CODE_SESSION_ID": "me"}, "own.rs")
+    gaps = [line.strip() for line in result.stdout.splitlines() if "coverage gap:" in line]
+    assert len(gaps) == 1 and "occurrences" not in gaps[0], gaps
+
 def test_stock_foreign_fact_restricts_known_own_without_content_authority(checkout):
     from test_operation_observations import record, store, target
     root, env = checkout
