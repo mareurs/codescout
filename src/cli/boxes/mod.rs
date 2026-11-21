@@ -1878,8 +1878,12 @@ mod tests {
                 "{key:?} {verb:?} {rest:?} {help}"
             );
         }
-        // A box named like a verb of `new` is untouched: `box k new` is a script verb of `k`.
-        assert_eq!(input(Some("k"), Some("new"), &["x"], false), None);
+        // A box named like a verb of `new` is untouched: `box k new` is a script verb of `k`, recorded
+        // under the key `k` like any script verb, never as the `new` command with a null key.
+        assert_eq!(
+            input(Some("k"), Some("new"), &["x"], false),
+            Some(serde_json::json!({"key": "k", "verb": "new", "args": ["x"]}))
+        );
     }
 
     #[test]
