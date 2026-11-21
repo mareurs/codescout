@@ -1,6 +1,6 @@
 ---
 kind: spec
-status: draft
+status: active
 title: 'Box core: the verbs every box has, built into the binary: design'
 tags:
 - boxes
@@ -11,7 +11,7 @@ topic: box core verbs
 
 # Box core: the verbs every box has, built into the binary
 
-**Status:** draft for the operator's review, 2026-11-21. Written by session `150acfa9`.
+**Status:** approved by the operator on 2026-11-21 ("da, e ok"). Written by session `150acfa9`.
 **Source:** a conversation with the operator on 2026-11-21 (held in Romanian; the decisions are given in English below). It followed a surface audit of the repository and a mining pass over three days of transcripts (frictions box entries of 2026-11-21 by session `150acfa9`).
 
 ## Intent
@@ -150,11 +150,13 @@ Each core verb run writes one row to `usage.db`, as the door does for `call:doc`
 - The 800-byte card and the 2,000-byte readme budget.
 - `now`, `edit` and `close` print the commit line and do not commit.
 
-## Open for the operator
+## Answers of the operator (2026-11-21)
 
-1. **The box-specific verbs.** `frictions` (`note`, `recent`, `promote`, `check.py`), `residuals/measure-usage` and `albert-feedback/file` are custom implementations in Python. Do they stay Python, as "optional custom implementations", or do some move into the binary?
-2. **The second door.** When the core is live, does `memory(box=…)` leave the MCP surface at once, or after a measurement of 14 days as the horizon rule says?
-3. **A commit for a changed entry.** A box could commit `now`, `edit` and `close` by itself. That needs a new value of the readme key `commit`.
+The writer asked three questions and gave a recommendation for each. The operator answered "da, e ok" to the design and the recommendations, and added one sentence on the second question.
+
+1. **The box-specific verbs** (`frictions`: `note`, `recent`, `promote`, `check.py`; `residuals/measure-usage`; `albert-feedback/file`) stay in Python, as custom implementations.
+2. **The second door.** The operator: "as intra direct in el sa il testez live" (I would go straight into it and test it live), and "o sa facem push dupa ce stabilizam sistemul" (we push after the system is stable). So the core lands on `experiments` as soon as it passes the gate and is used live from then on; no 14-day measurement comes first, and nothing is pushed until the operator says the system is stable. **The writer's reading, not the operator's words:** `memory(box=…)` leaves the MCP surface in the same wave that makes the core's writes live. Confirm this before that wave.
+3. **A commit for a changed entry** is not in this design: `now`, `edit` and `close` print the commit line.
 
 ## What would show it is wrong
 
