@@ -9,7 +9,7 @@ topic: tracker organization
 entry_prefix:
 - F
 - W
-entry_high_water_F: 12
+entry_high_water_F: 13
 entry_high_water_W: 9
 ---
 # Session Log — Tracker Organization
@@ -121,6 +121,7 @@ entry_high_water_W: 9
 | F-9 | 2026-11-18 | low | process-gap | open | **The merge target moved four times during one plan, and each move cost a merge and a 10-minute gate** — a green gate covers only the tree it ran on; no rule says when to stop merging the target in |
 | F-10 | 2026-11-18 | low | process-gap | open | **Implementer reports claimed mutation kills that were only reasoned** — the brief said "name the mutation", not "run it or write `reasoned, not run`"; where it said "run REAL mutations" both ran and were caught |
 | F-12 | 2026-11-20 | med | tool-surface | open | **edit_file `replace` with a heading replaced the whole section body (9 bullets for 2)** — result said ok with no removed-line count; seen only in `git diff --stat`; restored from git |
+| F-13 | 2026-11-21 | med | process-gap | open | **A measurement fixture without a category cannot show that category's effect** — `GIT_COMMON_DIR` read as "no change" on a fixture of committed files only; its effect is on untracked files; the brief turned the result into a prohibition and the review found it |
 | F-11 | 2026-11-18 | med | process-gap | mitigated | **A plan had the door create `usage.db` in any project** — the file is ignored here but not in a project where the server never ran, and no test of the plan looked at what the door leaves behind |
 | F-<n> | YYYY-MM-DD | low/med/high | <category> | open | <one-line title> |
 
@@ -645,6 +646,22 @@ be reshaped after the plan was written.
 **Workaround:** Before a section `replace`, check what the section holds. To change one line, use `old_string`/`new_string`; to add at an end, use an insert action. After any heading-level edit, run `git diff --stat` on the file.
 
 **Resume:** Open a bug if the result of a section `replace` should report the removed line count. Not filed: the operator asked only to note it.
+
+## F-13 — A measurement fixture without a category cannot show that category's effect: GIT_COMMON_DIR measured as no change on committed files only
+
+**Valid:** dated 2026-11-21
+
+**Observed:** On 2026-11-20 the bug file for `lifecycle::scan` recorded `GIT_COMMON_DIR` as "no change" for `git ls-files --cached --others --exclude-standard`. The fixture held only committed files. `GIT_COMMON_DIR` moves where git reads `info/exclude` and `core.excludesFile`, and an exclude file applies only to untracked files (`--others`). With a second repository whose `info/exclude` holds `*.md`, the untracked Markdown files vanish and the tracked ones stay. The brief carried the "no change" result as a prohibition: it forbade the implementer to remove `GIT_COMMON_DIR`.
+
+**Caught by:** the Opus review of the first fix commit, which measured with an untracked file, and a repeat of the measurement by the controller. Not caught by the implementer, who followed the brief, and not by the gate.
+
+**Cost:** one fix round, and a brief that said the wrong thing for one round. Had the review not measured, the merged list would have omitted a name that hides a new, uncommitted document from the key check.
+
+**Why it happens:** the proposition "this variable changes nothing" needs a fixture that holds every kind of input the command distinguishes: tracked and untracked here. A fixture without one kind returns the same output with and without the variable, so its result says nothing about that kind.
+
+**Rule for the next measurement:** before writing "no change" about a variable, name the inputs the command treats differently (tracked, untracked, ignored, in a subfolder, upper-case extension) and put one of each in the fixture. A "no change" result carries the list of kinds it covered.
+
+**Related:** the git spawn audit of the same day found two more production calls with the same exposure; the second measurement used the fuller fixture and found real effects (`docs/issues/2026-11-21-two-production-git-calls-answer-wrongly-and-silently-when-a-git-variable-is-exported.md`).
 
 ## Template for new entries
 
