@@ -487,7 +487,18 @@ def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, ca
     assert code == 0, out
     assert out.splitlines()[1:] == [
         "candidates:",
-        "- docs/trackers/ledgers/frictions/2026-11-11-f.md: Edit tool drops the final newline",
+        "- [[2026-11-11-f]]: Edit tool drops the final newline",
+    ]
+def test_a_bug_candidate_is_still_named_by_its_path(world, monkeypatch, capsys):
+    # The readme rule: a bug is cited by its file, a friction by its entry key.
+    world.bug_rows = [
+        row("Edit tool drops the final newline", path="docs/issues/2026-11-01-x.md", rid="b"),
+    ]
+    code, out = run(world, monkeypatch, capsys, good())
+    assert code == 0, out
+    assert out.splitlines()[1:] == [
+        "candidates:",
+        "- docs/issues/2026-11-01-x.md: Edit tool drops the final newline",
     ]
 
 

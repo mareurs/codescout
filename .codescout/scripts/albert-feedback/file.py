@@ -13,7 +13,8 @@ The body comes raw from stdin with `--text`, so it never passes through JSON esc
 `json.dumps`. A whole object on stdin works too: `codescout box albert-feedback file < entry.json`.
 
 Output: the new entry's key on the first line, then `candidates:` and up to three lines
-`- <path or id>: <title>` (open bugs and frictions that look like the same finding), or
+`- <path, id or [[entry key]]>: <title>` (open bugs and frictions that look like the same finding;
+a friction is named by its entry key, as a `known` entry cites it), or
 `candidates: none`. The entry is filed either way.
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
@@ -131,6 +132,16 @@ def relative(row):
             if path.startswith(root + "/"):
                 return path[len(root) + 1 :]
     return str(row.get("id", "?"))
+def citation(row):
+    """How a candidate is named: a friction by its entry key, anything else as `relative` says.
+
+    The ledger readme says a `known` entry cites a friction as `[[<entry key>]]`, so the line
+    that the filer reads is the text the filer pastes.
+    """
+    path = relative(row)
+    if path.startswith(FRICTIONS_DIR) and path.endswith(".md"):
+        return f"[[{os.path.basename(path)[:-3]}]]"
+    return path
 
 
 def is_entry(row):
@@ -163,7 +174,7 @@ def candidates(title):
             continue
         shared = len(wanted & words(row_title))
         if shared >= needed:
-            scored.append((-shared, relative(row), " ".join(row_title.split())))
+            scored.append((-shared, citation(row), " ".join(row_title.split())))
     scored.sort()
     unique, seen = [], set()
     for item in scored:
