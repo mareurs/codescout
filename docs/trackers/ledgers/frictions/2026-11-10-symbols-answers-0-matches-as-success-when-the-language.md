@@ -4,6 +4,7 @@ status: open
 title: '`symbols` answers "0 matches" as success when the language server failed'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-5
 friction_kind: misleading-output
 severity: med
 status_since: 2026-11-10

@@ -4,6 +4,7 @@ status: open
 title: The `il3` gate refuses scratchpad writes with an unexpanded `$VAR` path
 created: 2026-11-10
 entry_kind: friction
+fr: FR-15
 friction_kind: gate-too-strict
 severity: low
 status_since: 2026-11-10

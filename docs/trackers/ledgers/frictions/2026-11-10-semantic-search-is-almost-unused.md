@@ -4,6 +4,7 @@ status: open
 title: '`semantic_search` is almost unused'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-16
 friction_kind: discoverability
 severity: med
 status_since: 2026-11-10

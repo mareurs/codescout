@@ -4,6 +4,7 @@ status: open
 title: '`path_not_found` never names an existing neighbour'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-7
 friction_kind: discoverability
 severity: med
 status_since: 2026-11-10

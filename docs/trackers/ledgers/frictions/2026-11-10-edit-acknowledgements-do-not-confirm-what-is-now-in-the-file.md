@@ -4,6 +4,7 @@ status: open
 title: Edit acknowledgements do not confirm what is now in the file
 created: 2026-11-10
 entry_kind: friction
+fr: FR-10
 friction_kind: other
 severity: low
 status_since: 2026-11-10

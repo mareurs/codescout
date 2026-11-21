@@ -4,6 +4,7 @@ status: open
 title: Managed-artifact refusals lead with what is allowed and end in shell reads
 created: 2026-11-10
 entry_kind: friction
+fr: FR-8
 friction_kind: wrong-guidance
 severity: med
 status_since: 2026-11-10

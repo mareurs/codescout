@@ -4,6 +4,7 @@ status: open
 title: '`references` blames a warming index when the name only matches same-named locals'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-1
 friction_kind: misleading-output
 severity: med
 status_since: 2026-11-10

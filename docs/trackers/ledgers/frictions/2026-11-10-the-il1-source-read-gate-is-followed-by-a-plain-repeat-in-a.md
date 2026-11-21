@@ -4,6 +4,7 @@ status: open
 title: The `il1` source-read gate is followed by a plain repeat in a fifth of cases
 created: 2026-11-10
 entry_kind: friction
+fr: FR-9
 friction_kind: hint-ineffective
 severity: low
 status_since: 2026-11-10

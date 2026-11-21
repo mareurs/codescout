@@ -4,6 +4,7 @@ status: open
 title: Agents pass a sibling tool's parameter name
 created: 2026-11-10
 entry_kind: friction
+fr: FR-11
 friction_kind: param-confusion
 severity: low
 status_since: 2026-11-10

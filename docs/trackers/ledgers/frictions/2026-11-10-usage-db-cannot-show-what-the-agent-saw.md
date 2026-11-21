@@ -4,6 +4,7 @@ status: open
 title: '`usage.db` cannot show what the agent saw'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-3
 friction_kind: silent-failure
 severity: high
 status_since: 2026-11-10

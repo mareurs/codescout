@@ -4,6 +4,7 @@ status: open
 title: A rename of a Python method inside `replace` is reported as a dropped definition
 created: 2026-11-10
 entry_kind: friction
+fr: FR-13
 friction_kind: misleading-output
 severity: med
 status_since: 2026-11-10

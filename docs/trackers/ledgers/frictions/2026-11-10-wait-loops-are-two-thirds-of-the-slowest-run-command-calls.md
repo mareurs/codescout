@@ -4,6 +4,7 @@ status: open
 title: Wait loops are two thirds of the slowest `run_command` calls
 created: 2026-11-10
 entry_kind: friction
+fr: FR-14
 friction_kind: latency
 severity: med
 status_since: 2026-11-10

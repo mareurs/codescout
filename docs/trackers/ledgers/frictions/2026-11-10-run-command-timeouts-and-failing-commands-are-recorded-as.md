@@ -4,6 +4,7 @@ status: open
 title: '`run_command` timeouts and failing commands are recorded as `success`'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-2
 friction_kind: silent-failure
 severity: high
 status_since: 2026-11-10

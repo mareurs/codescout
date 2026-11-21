@@ -1,9 +1,16 @@
 ---
 kind: collection
 title: frictions
+commit: new-entries
 entry_kinds:
 - friction
 fields:
+  severity:
+    type: enum
+    values:
+    - low
+    - med
+    - high
   friction_kind:
     type: enum
     values:
@@ -18,23 +25,24 @@ fields:
     - hint-ineffective
     - latency
     - other
-  severity:
-    type: enum
-    values:
-    - low
-    - med
-    - high
   tool:
     type: scalar
+  fr:
+    type: scalar
+  session:
+    type: scalar
 hot_cap: 12
-initial_status: open
+initial_status: inbox
+key_style: dated
 stale_after: 30d
 statuses:
-  fixed-verified: terminal
-  fixing: open
-  not-a-friction: terminal
+  inbox: open
   open: open
+  fixing: open
+  fixed-verified: terminal
   wontfix: terminal
+  not-a-friction: terminal
+  duplicate: terminal
 ---
 
 The frictions of codescout: measured places where an agent loses calls, work or trust to a tool. Each entry cites its evidence file and the bug file when the friction is also a defect.
@@ -146,3 +154,15 @@ Not admitted as entries, because the evidence is one sequence, a sample, or cann
 | `force=true` after a shrink refusal without the re-read | `edit_code`, `create_file` | 25 forced after a refusal; 3 verified with no re-read | Content restoration cannot be checked in `usage.db`. |
 
 ## Template for new entries
+
+**Observed:** what happened, in one or two sentences: the tool, the call, the result, and what you expected instead.
+
+**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions promote` refuses until all four are present.
+
+**Window:** the UTC period of the data.
+
+**Corpus:** which rows, and how many. `usage.db` records MCP calls only, so every rate is partial.
+
+**Recovery sample:** at least five rows, and what the next calls were (rule 2 of "Rules for entries"): fixed on the next call, needed two or more calls, routed around, or abandoned. One `- ` line per row, at least five lines:
+
+- row <id>: <what the next calls were>

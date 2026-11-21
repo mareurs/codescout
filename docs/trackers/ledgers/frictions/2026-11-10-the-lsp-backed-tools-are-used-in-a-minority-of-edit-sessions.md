@@ -4,6 +4,7 @@ status: open
 title: The LSP-backed tools are used in a minority of edit sessions
 created: 2026-11-10
 entry_kind: friction
+fr: FR-4
 friction_kind: other
 severity: med
 status_since: 2026-11-10

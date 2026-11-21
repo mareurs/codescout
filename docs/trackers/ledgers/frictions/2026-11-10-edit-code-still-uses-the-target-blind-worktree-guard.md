@@ -4,6 +4,7 @@ status: open
 title: '`edit_code` still uses the target-blind worktree guard'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-6
 friction_kind: gate-too-strict
 severity: med
 status_since: 2026-11-10

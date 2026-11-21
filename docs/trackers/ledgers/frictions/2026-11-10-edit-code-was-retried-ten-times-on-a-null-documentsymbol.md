@@ -4,6 +4,7 @@ status: open
 title: '`edit_code` was retried ten times on a null `documentSymbol`'
 created: 2026-11-10
 entry_kind: friction
+fr: FR-12
 friction_kind: hint-ineffective
 severity: med
 status_since: 2026-11-10
