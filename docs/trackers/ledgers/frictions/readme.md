@@ -134,24 +134,7 @@ These gates fire often and the agent recovers on the next call. Do not rank them
 
 ## Watchlist — single observations and unproven cases
 
-Not admitted as entries, because the evidence is one sequence, a sample, or cannot yet tell a defect from a healthy case. Promote an item when a re-measurement meets the rules above.
-
-| Item | Tool | Evidence | Why it waits |
-|---|---|---|---|
-| Bare `0 matches` from `grep` | `grep` | 443 rows with no scope named; next call the same `grep` 196, `run_command` 140 | ADR 2026-08-27 clause 2: a trustworthy negative must stay quiet. The data cannot tell a true zero from a false one. Admit only with a proven false zero. |
-| `write_scope_denied` on `edit_code` while `edit_file` on the same path succeeded | `edit_code` | 13 rows, 9 sessions; row 296252 against row 296251, 0.5 s apart | No scope-guard difference found in the call sites; whether row 296251 wrote the file is unverified (see [[frictions:FR-6]]). |
-| `memory` has no section-edit action | `memory` | 1 sequence, 6 calls for one edit (rows 294827 to 294839) | One sequence. |
-| `memory` section miss has no did-you-mean | `memory` | 50 rows, 30 sessions; 44 recovered on the next call | Recovers in one call. |
-| `doc(create)` in a temp-rooted workspace | `doc` | 18 rows, 6 sessions; 5 refusals in 3 s in one session (rows 226850 to 226856); the hint names `CODESCOUT_ALLOW_TEMP_WORKSPACE=1`, which an agent cannot set mid-session | Inputs are empty, so the intent is unknown. The gate protects the shared catalog. |
-| `doc` unknown id returns `outcome=error` with no hint | `doc` | 7 rows (row 229158) | Small; placeholder ids. |
-| `cwd_escapes_root` against `cd` inside the command | `run_command` | 20 rows; row 290879 moved the path into `cd` and ran | Sampled only. |
-| `references` on a directory path says "unsupported language" with no hint | `references` | 1 row (229882) | One row. |
-| `workspace(action="post_compact")` | `workspace` | 3 rows; the guide documents `post_compact=true`, the agent passed it as the action | Small. |
-| `symbol_not_found` did-you-mean drops the `tests/` prefix | `edit_code` | 1 row sampled (204001) | One row. |
-| `at_line` misses on `remove` | `edit_code` | 5 rows (for example 192677) | May be the open bug `docs/issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md`; unverified. |
-| `call_graph` "disk I/O error" | `call_graph` | 3 rows under `/tmp/codescout-*` roots | Cause unknown; related mitigated bug of 2026-11-02. |
-| Language-server start failures that agents rarely see | `lsp_events` | kotlin expired build 423, java disconnect 347, rust mux lock 107, kotlin mux lock 142 | Known bugs (see [[frictions:FR-3]]); no agent-side friction measured because `lsp_events` has no `session_id`. |
-| `force=true` after a shrink refusal without the re-read | `edit_code`, `create_file` | 25 forced after a refusal; 3 verified with no re-read | Content restoration cannot be checked in `usage.db`. |
+Single observations, and cases that cannot yet tell a defect from a healthy one, are `inbox` entries of this collection. File one with `codescout box frictions note` (title, tool, and the failed calls of your session are attached). The 14 rows that stood here were moved there on 2026-11-21. `codescout box frictions` lists them in its hot view, and `codescout box frictions recent` shows the failed calls of the last hour. `codescout box frictions promote <key>` moves an entry to `open` with an `FR-N` once it meets the rules above.
 
 ## Template for new entries
 
