@@ -21,6 +21,7 @@ pub mod doc_refresh;
 pub mod hot_view;
 pub mod key_gate;
 pub mod py;
+pub mod tee;
 pub mod trackers;
 
 pub mod doctor;

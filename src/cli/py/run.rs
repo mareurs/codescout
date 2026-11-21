@@ -7,7 +7,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -15,6 +15,8 @@ use super::env::{self, Installer, PyEnv};
 use super::out::{eprintln_or_lose, stdout_line, stdout_text};
 use super::signals::{self, StoppedBySignal, Watch};
 use super::PyArgs;
+use crate::cli::tee::{reason_of, Sink, Tee};
+use crate::usage::door;
 use crate::util::self_exe::self_exe;
 
 /// The exit code of a failure of the runner itself (no installer, a failed setup, a script that
@@ -153,12 +155,27 @@ fn perform(project: Option<&Path>, request: Request<'_>) -> Result<i32> {
             Ok(0)
         }
         Request::Script { path: script, args } => {
-            // The check needs no installer, so a current environment runs with none on PATH.
-            if !env::is_current(&env) {
-                let installer: Installer = installer()?;
-                env::ensure(&env, &installer)?;
-            }
-            run_script(&env, script, args)
+            let started_at = crate::usage::db::now_timestamp();
+            let timer = std::time::Instant::now();
+            let mut tail = String::new();
+            let result = (|| -> Result<i32> {
+                // The check needs no installer, so a current environment runs with none on PATH.
+                if !env::is_current(&env) {
+                    let installer: Installer = installer()?;
+                    env::ensure(&env, &installer)?;
+                }
+                run_script(&env, script, args, &mut tail)
+            })();
+            record_script_run(
+                &env.root,
+                script,
+                args,
+                &started_at,
+                timer.elapsed(),
+                &result,
+                &tail,
+            );
+            result
         }
     }
 }
@@ -178,7 +195,12 @@ fn forced_installer(value: Option<OsString>) -> Result<Option<String>> {
 }
 
 /// Starts the environment's interpreter on `script` (`-` reads the script from stdin) with the
-/// caller's stdin, stdout, stderr and working directory. Returns the script's exit code.
+/// caller's stdin, stdout and working directory. Returns the script's exit code.
+///
+/// The script's stderr goes through a [`Tee`]: every byte reaches the caller's stderr unchanged, and
+/// the last 4,096 bytes are put in `tail` for the usage row of a failed run. The script's stderr is
+/// a pipe, not the caller's own stream, so a script that tests `isatty` on it sees a pipe; and a
+/// process the script leaves running with that stderr loses it when the runner exits.
 ///
 /// On Python 3.11 and later the interpreter gets `-P`, so it leaves the working directory (stdin)
 /// or the script's own directory off `sys.path`, and a `codescout.py` or `json.py` there shadows
@@ -190,7 +212,7 @@ fn forced_installer(value: Option<OsString>) -> Result<Option<String>> {
 /// On unix SIGINT, SIGTERM and SIGHUP that reach the runner go on to the script ([`signals`]),
 /// in the runner's own process group; when one of them ends the script, the run is
 /// [`StoppedBySignal`].
-fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
+fn run_script(env: &PyEnv, script: &str, args: &[String], tail: &mut String) -> Result<i32> {
     let exe = self_exe().context("locating the codescout binary for the script")?;
     let python_path = python_path(&env.lib, std::env::var_os("PYTHONPATH"))?;
     let python = env.python();
@@ -201,7 +223,8 @@ fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
         .args(args)
         .env("CODESCOUT_BIN", exe)
         .env("CODESCOUT_PROJECT", &env.root)
-        .env("PYTHONPATH", python_path);
+        .env("PYTHONPATH", python_path)
+        .stderr(Stdio::piped());
     let watch = Watch::start();
     let mut child = command.spawn().with_context(|| {
         format!(
@@ -209,14 +232,69 @@ fn run_script(env: &PyEnv, script: &str, args: &[String]) -> Result<i32> {
             python.display()
         )
     })?;
+    let tee = child
+        .stderr
+        .take()
+        .map(|stream| Tee::start(stream, Sink::Stderr));
     watch.child(&child);
-    let (status, received) = watch
-        .wait(&mut child)
-        .with_context(|| format!("waiting for {}", python.display()))?;
+    let waited = watch.wait(&mut child);
+    // Only after the child ended: its stream is closed then, and `finish` does not wait long.
+    if waited.is_ok() {
+        *tail = tee.map(Tee::finish).unwrap_or_default();
+    }
+    let (status, received) = waited.with_context(|| format!("waiting for {}", python.display()))?;
     if let Some(stopped) = signals::script_stopped(status, received) {
         return Err(stopped.into());
     }
     Ok(exit_code_of(status))
+}
+
+/// Writes the `call:py` row of one script run, unless a box started it (`CODESCOUT_BOX_KEY`: the box
+/// writes the run's row, and the `py` it starts writes none). Never changes the run: a failure to
+/// write goes to `tracing::warn!`, and no `usage.db` means no row.
+///
+/// The code is the script's own, `128 + signal` for a run a signal that reached the runner ended,
+/// and 70 for a failure of the runner itself (its message is the reason).
+fn record_script_run(
+    root: &Path,
+    script: &str,
+    args: &[String],
+    started_at: &str,
+    elapsed: std::time::Duration,
+    result: &Result<i32>,
+    tail: &str,
+) {
+    if std::env::var("CODESCOUT_BOX_KEY").is_ok_and(|key| !key.is_empty()) {
+        return;
+    }
+    let (code, reason) = match result {
+        Ok(code) => (*code, reason_of(*code, "", tail)),
+        Err(error) => match error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<StoppedBySignal>())
+            .copied()
+        {
+            Some(StoppedBySignal(signal)) => (128 + signal, format!("stopped by signal {signal}")),
+            None => (RUNNER_FAILURE_EXIT, format!("{error:#}")),
+        },
+    };
+    let name = Path::new(script)
+        .file_name()
+        .map_or_else(|| script.to_string(), |n| n.to_string_lossy().into_owned());
+    let input = serde_json::json!({ "script": name, "args": door::capped_args(args) });
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+    let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
+    if let Err(e) = door::record_run(
+        root,
+        "py",
+        &input,
+        started_at,
+        latency_ms,
+        session.as_deref().filter(|s| !s.is_empty()),
+        &door::run_result(code, &reason),
+    ) {
+        tracing::warn!("the usage record of this run was not written: {e:#}");
+    }
 }
 
 /// The first Python that knows `-P`. An older one would refuse the option, so it runs without it

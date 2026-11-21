@@ -2815,3 +2815,232 @@ fn clean_exits_zero_when_stdout_is_gone() {
     let v: Value = serde_json::from_str(stdout_of(&status).trim()).unwrap();
     assert_eq!(v["current"], false, "the environment is gone: {v}");
 }
+
+// ---- usage recording (`codescout py` writes one `call:py` row per script run) ----
+
+/// Give the project a `usage.db`, made the way a server makes it. The runner records only into a
+/// database that exists and never creates one.
+fn with_usage_db(fx: &Fixture) {
+    drop(codescout::usage::db::open_db(&fx.root).unwrap());
+}
+
+/// One `tool_calls` row as these tests read it.
+#[derive(Debug)]
+struct UsageRow {
+    tool_name: String,
+    outcome: String,
+    error_msg: Option<String>,
+    cc_session_id: Option<String>,
+    input: Value,
+}
+
+fn usage_rows(fx: &Fixture) -> Vec<UsageRow> {
+    let path = fx.root.join(".codescout/usage.db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT tool_name, outcome, error_msg, cc_session_id, COALESCE(input_json, 'null') \
+             FROM tool_calls ORDER BY id",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| {
+            let input: String = r.get(4)?;
+            Ok(UsageRow {
+                tool_name: r.get(0)?,
+                outcome: r.get(1)?,
+                error_msg: r.get(2)?,
+                cc_session_id: r.get(3)?,
+                input: serde_json::from_str(&input).unwrap(),
+            })
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    rows
+}
+
+/// `cmd.output()` that fails the test when the run does not end within `secs`: a runner that does
+/// not drain a child's pipe would block here, and a test must say so and not hang.
+fn output_within(mut cmd: Command, secs: u64) -> Output {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(cmd.output().unwrap());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(secs))
+        .unwrap_or_else(|_| panic!("the run did not end within {secs} s"))
+}
+
+// mutation: skip `record_script_run`, or record under the bare tool name `py`.
+#[test]
+fn a_script_run_leaves_one_call_py_row_with_its_name_and_arguments() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    write_script(&fx, "hello.py", "print(\"hi\")\n");
+    let out = py(&fx, &["hello.py", "a", "b c"])
+        .env("CLAUDE_CODE_SESSION_ID", "sess-1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].tool_name, "call:py");
+    assert_eq!(rows[0].outcome, "success");
+    assert_eq!(rows[0].cc_session_id.as_deref(), Some("sess-1"));
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"script": "hello.py", "args": ["a", "b c"]})
+    );
+}
+
+// mutation: record the path as given, or the arguments of the runner instead of the script's.
+#[test]
+fn a_script_on_stdin_is_recorded_as_a_dash() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    let out = output_with_stdin(py(&fx, &["-", "x"]), "print(1)\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"script": "-", "args": ["x"]})
+    );
+}
+
+// mutation: leave the end of stderr out of `error_msg`, or join the lines another way.
+#[test]
+fn a_failing_script_leaves_an_error_row_with_the_end_of_stderr() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    write_script(
+        &fx,
+        "boom.py",
+        "import sys\nfor i in range(6):\n    print(f'line {i}', file=sys.stderr)\nraise SystemExit(3)\n",
+    );
+    let out = py(&fx, &["boom.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "stderr: {}", stderr_of(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error");
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some("exit code 3: line 3 | line 4 | line 5")
+    );
+}
+
+// mutation: write `exit code 4: ` with an empty reason, or no message at all.
+#[test]
+fn a_failing_script_with_no_output_leaves_exit_code_only() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    write_script(&fx, "quiet.py", "raise SystemExit(4)\n");
+    let out = py(&fx, &["quiet.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(4), "stderr: {}", stderr_of(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows[0].error_msg.as_deref(), Some("exit code 4"));
+}
+
+// mutation: record only a run that exited, so a run a signal ended leaves no row.
+#[cfg(unix)]
+#[test]
+fn a_script_killed_by_a_signal_leaves_an_error_row() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    write_script(
+        &fx,
+        "die.py",
+        "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n",
+    );
+    let out = py(&fx, &["die.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(137), "stderr: {}", stderr_of(&out));
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error");
+    assert_eq!(rows[0].error_msg.as_deref(), Some("exit code 137"));
+}
+
+// mutation: drop the `CODESCOUT_BOX_KEY` check, so the py process a box starts writes a second row.
+#[test]
+fn a_script_started_by_a_box_leaves_no_py_row() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    write_script(&fx, "hello.py", "print(\"hi\")\n");
+    let out = py(&fx, &["hello.py"])
+        .env("CODESCOUT_BOX_KEY", "frictions")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(usage_rows(&fx).len(), 0);
+}
+
+// mutation: write the kept tail instead of every byte, or stop reading when the tail is full.
+#[test]
+fn the_stderr_the_caller_sees_is_the_scripts_bytes() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    // The first run builds the environment, which says so on stderr; the runs below do not.
+    let setup = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(setup.status.code(), Some(0), "{}", stderr_of(&setup));
+
+    write_script(
+        &fx,
+        "bytes.py",
+        "import sys\nsys.stderr.buffer.write(b'last line with no newline \\xff\\xfe')\nsys.stderr.flush()\n",
+    );
+    let out = output_within(py(&fx, &["bytes.py"]), 60);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stderr, b"last line with no newline \xff\xfe");
+
+    write_script(
+        &fx,
+        "flood.py",
+        "import sys\nsys.stderr.buffer.write(b'x' * 1_500_000)\nsys.stderr.flush()\nraise SystemExit(1)\n",
+    );
+    let out = output_within(py(&fx, &["flood.py"]), 60);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stderr.len(), 1_500_000, "every byte reaches the caller");
+    let rows = usage_rows(&fx);
+    let message = rows.last().unwrap().error_msg.clone().unwrap();
+    assert!(
+        message.chars().count() <= 440,
+        "{} chars",
+        message.chars().count()
+    );
+}
+
+// mutation: create the database when it is missing, or fail the run when there is none.
+#[test]
+fn a_run_with_no_usage_db_writes_none_and_keeps_its_exit_code() {
+    let fx = fixture();
+    write_script(&fx, "five.py", "print(\"out\")\nraise SystemExit(5)\n");
+    let out = py(&fx, &["five.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(5), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "out\n");
+    assert!(!fx.root.join(".codescout/usage.db").exists());
+}
+
+// mutation: return the record's error as the run's result.
+#[test]
+fn a_usage_db_that_cannot_take_a_row_does_not_change_the_run() {
+    let fx = fixture();
+    std::fs::write(fx.root.join(".codescout/usage.db"), b"").unwrap();
+    write_script(&fx, "six.py", "print(\"out\")\nraise SystemExit(6)\n");
+    let out = py(&fx, &["six.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(6), "stderr: {}", stderr_of(&out));
+    assert_eq!(stdout_of(&out), "out\n");
+}
+
+// mutation: record every request of `codescout py`, not only a script run.
+#[test]
+fn py_status_and_sync_leave_no_row() {
+    let fx = fixture();
+    with_usage_db(&fx);
+    let synced = py(&fx, &["sync"]).output().unwrap();
+    assert_eq!(synced.status.code(), Some(0), "{}", stderr_of(&synced));
+    let status = py(&fx, &["status"]).output().unwrap();
+    assert_eq!(status.status.code(), Some(0), "{}", stderr_of(&status));
+    assert_eq!(usage_rows(&fx).len(), 0);
+}
