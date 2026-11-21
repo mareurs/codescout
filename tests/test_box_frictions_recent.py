@@ -214,6 +214,25 @@ def test_since_limits_the_window(world, monkeypatch, capsys, tmp_path):
     assert "2 grep fam_a rows 2, 1" in out
 
 
+# `called_at` is compared as text, so a `T` between date and time (it sorts after a space) once put
+# every row of the day outside the window and printed a false zero.
+def test_since_in_iso_form_is_the_same_window_as_with_a_space(world, monkeypatch, capsys, tmp_path):
+    db = make_db(tmp_path / "usage.db", [{"id": 1, "called_at": stamp(5)}])
+    since = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    code, out = run(world, monkeypatch, capsys, ["--db", str(db), "--since", since])
+    assert code == 0, out
+    assert "1 grep fam_a rows 1" in out
+    assert "since " + since.replace("T", " ") in out.splitlines()[0]
+
+
+def test_a_since_that_is_not_a_time_is_refused(world, monkeypatch, capsys, tmp_path):
+    db = make_db(tmp_path / "usage.db", [{"id": 1}])
+    for bad in ("yesterday", "2026-13-45 99:00:00", "08:16"):
+        code, out = run(world, monkeypatch, capsys, ["--db", str(db), "--since", bad])
+        assert (code, out.startswith(REFUSAL)) == (2, True), bad
+        assert "--since" in out
+
+
 def test_no_session_id_or_no_database_is_a_refusal(world, monkeypatch, capsys, tmp_path):
     db = make_db(tmp_path / "usage.db", [{"id": 1}])
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
