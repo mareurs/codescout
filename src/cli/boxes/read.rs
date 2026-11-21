@@ -1,6 +1,7 @@
-//! The read verbs of a box: `list` here; `show` and `find` join it. They read the folder of the
-//! collection through `load_collection` and the entry files in it, so they need no catalog, no
-//! server and no Python.
+//! The read verbs of a box: `list`, `show` and `find`, and what they share: the rows of a box with
+//! their liveness ([`rows`]), the resolution of an entry from a key or title fragment
+//! ([`resolve`]) and the one-line clip of a title. They read the folder of the collection through
+//! `load_collection` and the entry files in it, so they need no catalog, no server and no Python.
 
 use std::path::Path;
 
@@ -14,7 +15,7 @@ use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{load_collection, LoadedCollection};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
-use crate::memory::intent::boxes::{entry_section, normalise};
+use crate::memory::intent::boxes::{entry_section_heading, normalise};
 use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
@@ -70,8 +71,9 @@ pub(super) fn without_json(args: &[String], json: bool) -> (Vec<String>, bool) {
     (rest, json)
 }
 
-/// `text` on one line (every control character, newline and tab included, becomes a space) and cut
-/// to [`TITLE_CLIP`] characters with `…`.
+/// `text` on one line (every control character, newline and tab included, and the Unicode line and
+/// paragraph separators U+2028 and U+2029, which line-based readers split on, become a space) and
+/// cut to [`TITLE_CLIP`] characters with `…`.
 fn clipped(text: &str) -> String {
     clipped_to(text, TITLE_CLIP)
 }
@@ -80,7 +82,13 @@ fn clipped(text: &str) -> String {
 fn clipped_to(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     if flat.chars().count() <= max {
         return flat;
@@ -358,15 +366,18 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             }
         }
     } else {
-        // `entry_section` spells a heading (`### Now`) when the entry has the section and the bare
-        // name when it has none. The bare name is not asked of the reader, which would take a
-        // heading that merely starts with it (`## Nowhere`).
-        let subject = entry_section(body, "Now");
-        let found = if subject.starts_with('#') {
-            extract_markdown_section(body, HeadingQuery::new(&subject, Some(1))).ok()
-        } else {
-            None
-        };
+        // The heading the entry has for its Now section, as `entry_section` finds it, is asked of
+        // the reader by its raw text and its number among the headings of that text: the reader's
+        // exact tier takes it whatever its case or formatting. An entry with no such heading is
+        // not asked at all, because the bare name `Now` would reach a heading that merely starts
+        // with it (`## Nowhere`).
+        let found = entry_section_heading(body, "Now").and_then(|now| {
+            let occurrence = parse_all_headings(body)
+                .iter()
+                .filter(|h| h.text == now.text && h.line <= now.line)
+                .count();
+            extract_markdown_section(body, HeadingQuery::new(&now.text, Some(occurrence))).ok()
+        });
         match found {
             // The section without its heading line, which the label says.
             Some(found) => (
@@ -403,6 +414,7 @@ pub fn show(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             "kind": kind,
             "title": node.meta.title,
             "path": node.rel_path,
+            "archived": node.archived,
             "section": section,
             "text": text,
             "sections": headings,
@@ -1308,6 +1320,38 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(out.stdout, format!("{NEW_HEAD}three\n"));
     }
+    #[test]
+    fn show_takes_the_now_heading_the_entry_has_not_the_first_that_starts_with_now() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## Nowhere\n\nelsewhere\n\n## now\n\nreal\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, format!("{NEW_HEAD}real\n"));
+    }
+
+    #[test]
+    fn show_of_a_now_heading_in_capitals_takes_the_top_level_section_over_its_child() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(
+            &r,
+            "2026-11-05-new",
+            "New one",
+            false,
+            "## NOW\n\ntop\n\n### Now\n\nchild\n\n## Notes\n\nn\n",
+        );
+        let out = show_of(&r, &["new"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        // The top-level section runs to `## Notes`: its `### Now` child is part of it.
+        assert_eq!(out.stdout, format!("{NEW_HEAD}top\n\n### Now\n\nchild\n"));
+    }
 
     #[test]
     fn show_of_an_archived_entry_works_and_says_archived() {
@@ -1413,6 +1457,7 @@ mod tests {
                 "kind": "f",
                 "title": "New one",
                 "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
+                "archived": false,
                 "section": "Now",
                 "text": "now text",
                 "sections": headings,
@@ -1436,6 +1481,89 @@ mod tests {
         let refused = call(&r, Some("k"), Some("show"), &[], false, true);
         assert_eq!(refused.code, 2);
         assert_eq!(parse(&refused)["done"], false);
+    }
+
+    #[test]
+    fn show_json_has_the_archived_key_that_list_json_has() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-new", "New one", false, "## Now\n\nx\n");
+        entry_with_body(&r, "2026-11-04-old", "Old one", true, "## Now\n\ny\n");
+        for (name, archived) in [("new", false), ("old", true)] {
+            let shown = parse(&call(&r, Some("k"), Some("show"), &[name], false, true));
+            assert_eq!(shown["archived"], archived, "{name}: {shown}");
+        }
+        // The same name and type as the entries of `list --json` (both entries are created on the
+        // same day, so the key orders them).
+        let listed = parse(&call(&r, Some("k"), Some("list"), &["--all"], false, true));
+        let flags: Vec<(&str, bool)> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["key"].as_str().unwrap(), e["archived"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(flags, [("2026-11-04-old", true), ("2026-11-05-new", false)]);
+    }
+
+    #[test]
+    fn clipped_cuts_between_characters_and_keeps_the_ellipsis_rule_at_the_boundary() {
+        // 2-, 3- and 4-byte characters: the cut counts characters, so it never lands inside one.
+        for unit in ["é", "日", "𝔘"] {
+            let exact = unit.repeat(TITLE_CLIP);
+            assert_eq!(clipped(&exact), exact, "{unit}: exactly the clip is whole");
+            let one_over = unit.repeat(TITLE_CLIP + 1);
+            let cut = clipped(&one_over);
+            assert_eq!(cut.chars().count(), TITLE_CLIP, "{unit}");
+            assert_eq!(
+                cut,
+                format!("{}…", unit.repeat(TITLE_CLIP - 1)),
+                "{unit}: one over the clip loses one more character for the ellipsis"
+            );
+        }
+        // A cut that falls between the characters of a combining pair splits no byte sequence.
+        let cut = clipped_to("ae\u{301}ae\u{301}ae\u{301}", 4);
+        assert_eq!(cut, "ae\u{301}…");
+    }
+
+    #[test]
+    fn clipped_puts_the_unicode_line_and_paragraph_separators_on_one_line() {
+        assert_eq!(clipped("a\u{2028}b\u{2029}c\u{85}d\ne"), "a b c d e");
+        assert_eq!(clipped_to("ab\u{2028}cd", 4), "ab …");
+    }
+
+    #[test]
+    fn a_terminal_status_shows_its_entries_and_hides_only_the_archived_ones() {
+        // `--status fixed` is a terminal status: its entries are searched without `--all`, so none
+        // is hidden as terminal, and only the archived one is left for `--all`.
+        let r = Repo::new();
+        r.ledger("k");
+        r.entry_with("k", "2026-11-01-a", "A", "open", "2026-11-01", false);
+        r.entry_with("k", "2026-09-01-gone", "Gone", "fixed", "2026-09-01", true);
+        let out = list_of(&r, &["--status", "fixed"]);
+        assert_eq!(
+            out.stdout,
+            "no entry has the status fixed among the 1 entries searched; \
+             --all searches the 1 archived ones too\n\
+             1 live of 2 entries; 0 terminal and 1 archived are not shown (--all)\n"
+        );
+        r.entry_with("k", "2026-11-02-done", "Done", "fixed", "2026-11-02", false);
+        let out = list_of(&r, &["--status", "fixed"]);
+        assert!(
+            out.stdout.starts_with("2026-11-02-done  fixed  Done\n"),
+            "{out:?}"
+        );
+        let json = parse(&call(
+            &r,
+            Some("k"),
+            Some("list"),
+            &["--status", "fixed"],
+            false,
+            true,
+        ));
+        assert_eq!(
+            json["hidden"],
+            serde_json::json!({"terminal": 0, "archived": 1})
+        );
     }
 
     #[test]
