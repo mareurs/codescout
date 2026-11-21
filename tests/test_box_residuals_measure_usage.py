@@ -472,6 +472,7 @@ NO_INPUT_FORMS = {
     "guard_refusals": 0,
     "short_form_calls": 0,
     "short_form_failed": 0,
+    "short_form_no_session": 0,
 }
 
 TEXT_ROWS = [
@@ -494,6 +495,7 @@ def test_it_counts_door_calls_by_input_form_and_the_guard_refusals(world, tmp_pa
         "guard_refusals": 1,
         "short_form_calls": 0,
         "short_form_failed": 0,
+        "short_form_no_session": 0,
     }
 
 
@@ -530,6 +532,10 @@ VERB_ROWS = [
     verb_row("create", "s2", outcome="recoverable_error"),
     door_row("get", "s3"),  # the JSON form: no `via`
     verb_row("get", "s9", days_ago=30),  # outside the window: not counted
+    # No session id: a hook (the Stop hook's `doc find`), a script or a shell. It is a door call and a
+    # short-form call, but no agent made it, so it is counted apart.
+    verb_row("find", None),
+    verb_row("find", None, outcome="recoverable_error"),
 ]
 
 SHORT_FORM_LINE = "- of which by the short form (`codescout doc get|find|create|update`): "
@@ -537,14 +543,18 @@ SHORT_FORM_LINE = "- of which by the short form (`codescout doc get|find|create|
 
 def test_it_counts_the_short_form_apart_from_the_json_form(world, tmp_path):
     result = measure(world, tmp_path, VERB_ROWS)
-    assert result["door"]["calls"] == 3, "a verb call is a door call too"
-    assert result["door_input"]["short_form_calls"] == 2
+    assert result["door"]["calls"] == 5, "a verb call is a door call too, with or without a session id"
+    assert result["door_input"]["short_form_calls"] == 2, "only a call that has a session id is an agent's"
     assert result["door_input"]["short_form_failed"] == 1
+    assert result["door_input"]["short_form_no_session"] == 2, "the calls with no session id, failed ones included"
 
 
 def test_the_short_form_line_is_in_the_rendered_entry(world, tmp_path):
     _, body = world.verb.render(measure(world, tmp_path, VERB_ROWS), 14, "usage.db", "cmd", NOW)
     assert SHORT_FORM_LINE + "2 (1 failed)" in body
+    assert "- short-form calls with no session id (a hook, a script or a shell; not counted above): 2" in body
+
+
 def test_the_short_form_failed_count_is_named_a_floor_because_early_failures_leave_no_row(world, tmp_path):
     _, body = world.verb.render(measure(world, tmp_path, VERB_ROWS), 14, "usage.db", "cmd", NOW)
     assert "writes no row" in body and "is a floor" in body
