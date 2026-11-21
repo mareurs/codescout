@@ -1,0 +1,214 @@
+//! The core of every box: the verbs the binary answers itself, before it looks for a script.
+//!
+//! `check`, `find`, `help`, `list` and `show` are reserved names in every box: a script
+//! `.codescout/scripts/<key>/<name>.py` with one of them is never run. This module holds the table
+//! of the five, the card that teaches them and the text of `help`. `run_a_verb`
+//! (`src/cli/boxes/mod.rs`) asks it first.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
+use super::names;
+use super::run_verb::NotDone;
+
+/// One core verb: its name, its usage line and what it does in one line.
+pub struct CoreVerb {
+    pub name: &'static str,
+    pub usage: &'static str,
+    pub summary: &'static str,
+}
+
+/// The core verbs, sorted by name.
+pub const CORE: &[CoreVerb] = &[
+    CoreVerb {
+        name: "check",
+        usage: "codescout box <key> check",
+        summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings",
+    },
+    CoreVerb {
+        name: "find",
+        usage: "codescout box <key> find <text> [--all]",
+        summary: "entries whose title or body holds the text",
+    },
+    CoreVerb {
+        name: "help",
+        usage: "codescout box <key> help [verb]",
+        summary: "the core card, or one verb: a core verb's usage, a script verb's module docstring",
+    },
+    CoreVerb {
+        name: "list",
+        usage: "codescout box <key> list [--status S] [--all]",
+        summary: "live entries: key, status, title",
+    },
+    CoreVerb {
+        name: "show",
+        usage: "codescout box <key> show <entry> [--full] [--section H]",
+        summary: "status and the Now section of one entry; <entry> is a key, or a fragment of a key or a title that fits one entry",
+    },
+];
+
+/// Whether `name` is a core verb, and so never a script.
+pub fn is_core(name: &str) -> bool {
+    CORE.iter().any(|v| v.name == name)
+}
+
+/// The card that teaches the core. At most 800 bytes (a test holds the number).
+pub const CARD: &str = concat!(
+    "box core: the verbs every box has (shown once per session; `codescout box help` shows it again)\n",
+    "  codescout box <key>                open: what the box adds, its verbs, the hot view, its rules\n",
+    "  codescout box <key> list           live entries: key, status, title   [--status S] [--all]\n",
+    "  codescout box <key> show <entry>   status and the Now section         [--full] [--section H]\n",
+    "  codescout box <key> find <text>    entries whose title or body holds the text   [--all]\n",
+    "  codescout box <key> check          the findings of the box\n",
+    "  codescout box <key> help [verb]    this card, or one verb\n",
+    "<entry>: a key, or a fragment of a key or a title that fits one entry.\n",
+    "Exit 2 with `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.\n",
+);
+
+/// The names of the core verbs, space separated, in table order.
+fn core_names() -> String {
+    CORE.iter().map(|v| v.name).collect::<Vec<_>>().join(" ")
+}
+
+/// The one line that stands in for the card once a session has seen it.
+pub fn core_line() -> String {
+    format!("core: {} (codescout box help)\n", core_names())
+}
+
+/// The text of `help`. Without `verb` it is the [`CARD`]; a core verb gives its usage and
+/// summary; a script verb of `key` (`None`: the root box) gives its module docstring. Any other
+/// verb is a [`NotDone`] naming the verbs the box has.
+pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<String> {
+    let Some(verb) = verb else {
+        return Ok(CARD.to_string());
+    };
+    if let Some(core) = CORE.iter().find(|v| v.name == verb) {
+        return Ok(format!("{}\n  {}\n", core.usage, core.summary));
+    }
+    // A script named like a core verb is never run, so it is no verb of the box.
+    let scripts: Vec<names::Verb> = names::verbs(root, key)
+        .into_iter()
+        .filter(|v| !is_core(&v.name))
+        .collect();
+    if let Some(script) = scripts.iter().find(|v| v.name == verb) {
+        let bytes = std::fs::read(&script.path)
+            .with_context(|| format!("cannot read {}", script.path.display()))?;
+        let doc = names::docstring(&String::from_utf8_lossy(&bytes));
+        return Ok(if doc.is_empty() {
+            format!("{verb}: no description (the script has no module docstring)\n")
+        } else {
+            format!("{doc}\n")
+        });
+    }
+    let scope = key.map_or("the root box".to_string(), |k| format!("box {k:?}"));
+    let own = if scripts.is_empty() {
+        "none".to_string()
+    } else {
+        scripts
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    Err(NotDone(format!(
+        "no verb {verb:?} in {scope}; core verbs: {}; verbs of the box: {own}",
+        core_names()
+    ))
+    .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_with_script(key: &str, verb: &str, text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(".codescout/scripts").join(key);
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join(format!("{verb}.py")), text).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
+        assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
+        for v in CORE {
+            assert!(CARD.contains(v.name), "the card does not name {}", v.name);
+        }
+    }
+
+    #[test]
+    fn the_core_is_exactly_five_verbs_sorted() {
+        let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
+        assert_eq!(names, ["check", "find", "help", "list", "show"]);
+        assert!(is_core("list") && !is_core("add"));
+    }
+
+    #[test]
+    fn the_one_line_core_is_built_from_the_table() {
+        assert_eq!(
+            core_line(),
+            "core: check find help list show (codescout box help)\n"
+        );
+    }
+
+    #[test]
+    fn help_of_a_core_verb_is_its_usage_and_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
+        assert!(text.contains("codescout box <key> list"), "{text}");
+        assert!(text.contains("--status S"), "{text}");
+    }
+
+    #[test]
+    fn help_without_a_verb_is_the_card() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(help_text(dir.path(), None, None).unwrap(), CARD);
+    }
+
+    #[test]
+    fn help_of_a_script_verb_is_its_module_docstring() {
+        let dir = repo_with_script(
+            "k",
+            "note",
+            "\"\"\"Files a note.\n\nTakes a title.\nPrints the key.\n\"\"\"\nprint(1)\n",
+        );
+        let text = help_text(dir.path(), Some("k"), Some("note")).unwrap();
+        for line in ["Files a note.", "Takes a title.", "Prints the key."] {
+            assert!(text.contains(line), "missing {line:?} in {text:?}");
+        }
+    }
+
+    #[test]
+    fn help_of_a_script_verb_without_a_docstring_says_so() {
+        let dir = repo_with_script("k", "note", "print(1)\n");
+        let text = help_text(dir.path(), Some("k"), Some("note")).unwrap();
+        assert!(
+            text.contains("note") && text.contains("no module docstring"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn help_of_an_unknown_verb_names_the_verbs_of_the_box() {
+        let dir = repo_with_script("k", "note", "\"\"\"N.\"\"\"\n");
+        let err = help_text(dir.path(), Some("k"), Some("nope")).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("list") && text.contains("note"), "{text}");
+        assert!(text.contains("nope"), "{text}");
+        assert!(
+            err.downcast_ref::<crate::cli::boxes::run_verb::NotDone>()
+                .is_some(),
+            "a refusal, not a failure: {text}"
+        );
+    }
+
+    #[test]
+    fn a_script_with_a_core_name_is_not_a_script_verb_for_help() {
+        // `list.py` never runs, so its docstring is not the help of `list`.
+        let dir = repo_with_script("k", "list", "\"\"\"Shadow text.\"\"\"\n");
+        let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
+        assert!(!text.contains("Shadow text."), "{text}");
+    }
+}

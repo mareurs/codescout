@@ -459,6 +459,49 @@ fn box_help_states_the_safety_rules() {
 }
 
 #[test]
+fn verb_help_flag_prints_the_verbs_help_not_the_help_of_box() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "\"\"\"Files a note.\"\"\"\n");
+    // A core verb: its own usage, not the help of `box`.
+    let out = boxed(&fx, &["l", "list", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {}", text(&out.stderr));
+    assert!(stdout.contains("codescout box <key> list"), "{stdout}");
+    assert!(!stdout.contains("Project root override"), "{stdout}");
+    // A script verb: its module docstring.
+    let out = boxed(&fx, &["l", "note", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {}", text(&out.stderr));
+    assert!(stdout.contains("Files a note."), "{stdout}");
+    assert!(!stdout.contains("Project root override"), "{stdout}");
+    // `box --help` is still the help of `box`.
+    let out = boxed(&fx, &["--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Project root override"), "{stdout}");
+    assert!(stdout.contains("Usage: codescout box"), "{stdout}");
+}
+
+#[test]
+fn box_help_and_a_key_help_print_the_card_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print(1)\n");
+    for args in [&["help"][..], &["l", "help"][..], &["l", "--help"][..]] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        assert!(
+            stdout.starts_with("box core: the verbs every box has"),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+
+#[test]
 fn a_missing_verb_is_not_done_through_the_binary() {
     let fx = fixture();
     box_with_verb(&fx, "real", "print(1)\n");

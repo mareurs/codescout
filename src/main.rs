@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 #[cfg(unix)]
 #[global_allocator]
@@ -715,6 +715,16 @@ async fn run_main() -> Result<()> {
             codescout::cli::hot_view::run(args).await?;
         }
         Commands::Box(args) => {
+            // `box` takes `--help` itself (it asks a verb's help), so the help of `box` is
+            // printed here, from the `box` command with the notes on its variant.
+            if args.help && args.key.is_none() && !args.json {
+                let mut cmd = Cli::command();
+                cmd.build();
+                if let Some(box_cmd) = cmd.find_subcommand_mut("box") {
+                    println!("{}", box_cmd.render_long_help());
+                    return Ok(());
+                }
+            }
             codescout::cli::boxes::run(args).await?;
         }
         Commands::Call(args) => {

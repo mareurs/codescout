@@ -16,6 +16,7 @@
 
 pub mod check;
 pub mod commit;
+pub mod core;
 mod names;
 pub mod open;
 pub mod run_verb;
@@ -34,11 +35,12 @@ pub use names::{plain_name, verbs, Verb};
 pub use open::ROOT_INDEX;
 
 #[derive(Debug, Args)]
+#[command(disable_help_flag = true)]
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box; `check` is the box's own check, not a verb: it reports the
-    /// collection's findings, then runs `check.py` if the box has one.
+    /// The verb to run in the box. The core verbs `check`, `find`, `help`, `list` and `show` are
+    /// the box's own commands, answered by the binary before any script is looked for.
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -50,6 +52,10 @@ pub struct BoxArgs {
     /// Emit one JSON object on stdout instead of text.
     #[arg(long)]
     pub json: bool,
+    /// Print help: for `box` itself, or, after a verb, the help of that verb (`codescout box
+    /// <key> <verb> --help`). A `--help` after the verb's first argument belongs to the verb.
+    #[arg(long, short = 'h', action = clap::ArgAction::SetTrue)]
+    pub help: bool,
 }
 
 /// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
@@ -69,11 +75,55 @@ fn show(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) 
     let root = lookup_git_root(&start)
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
     match (args.key.as_deref(), args.verb.as_deref()) {
+        // `codescout box --help`: the help of `box` itself.
+        (None, None) if args.help => Ok(box_help(args.json)),
         (None, None) => open::open_root(&root, exe, today, args.json),
+        // `help` is a reserved key: `codescout box help [verb]`.
+        (Some("help"), verb) => help(args.json, &root, None, verb),
+        // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
+        (Some(key), None) if args.help => help(args.json, &root, Some(key), None),
         (Some(key), None) => open::open_box(&root, key, today, args.json),
         // `key` is filled before `verb`, so a verb always comes with a key.
         (Some(key), Some(verb)) => run_a_verb(args, &root, key, verb, exe),
         (None, Some(_)) => Ok(not_done(args.json, "a verb needs a box key")),
+    }
+}
+
+/// The help of `box` itself, from its arguments. The binary prints the longer text of the `box`
+/// command (with its notes on safety) before it calls here, so this one is the fallback of a
+/// caller that has no such command.
+fn box_help(json: bool) -> Outcome {
+    let mut cmd = BoxArgs::augment_args(clap::Command::new("box"));
+    let text = cmd.render_long_help().to_string();
+    Outcome {
+        code: 0,
+        stdout: help_stdout(json, text),
+    }
+}
+
+/// `text` as the stdout of a shown help: the text, or one JSON object `{"shown":true,"help":…}`.
+fn help_stdout(json: bool, text: String) -> String {
+    if json {
+        format!("{}\n", json!({"shown": true, "help": text}))
+    } else if text.ends_with('\n') {
+        text
+    } else {
+        format!("{text}\n")
+    }
+}
+
+/// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
+/// is a `NOT DONE` refusal that names the verbs the box has.
+fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
+    match core::help_text(root, key, verb) {
+        Ok(text) => Ok(Outcome {
+            code: 0,
+            stdout: help_stdout(json, text),
+        }),
+        Err(e) => match e.downcast::<run_verb::NotDone>() {
+            Ok(refused) => Ok(not_done(json, &refused.0)),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -86,16 +136,38 @@ fn run_a_verb(
     verb: &str,
     exe: Result<&Path, &str>,
 ) -> Result<Outcome> {
-    // `check` is the box's own command, never an ordinary verb: it reports first, and never commits.
-    if verb == "check" {
-        return check::check_box(
-            exe,
-            root,
-            key,
-            args.json,
-            &args.args,
-            &mut std::io::stdout(),
-        );
+    // `--help` the parser took before the verb's arguments began, and `--help` or `-h` among the
+    // arguments of a core verb (which takes no such text), ask for the help of the verb. Among
+    // the arguments of a script verb `--help` stays the script's own.
+    let help_among_args =
+        core::is_core(verb) && args.args.iter().any(|a| a == "--help" || a == "-h");
+    if args.help || help_among_args {
+        return help(args.json, root, Some(key), Some(verb));
+    }
+    // The core is asked before a script, so a script with a core name is never run. `check` is the
+    // box's own command: it reports first, and never commits.
+    match verb {
+        "check" => {
+            return check::check_box(
+                exe,
+                root,
+                key,
+                args.json,
+                &args.args,
+                &mut std::io::stdout(),
+            )
+        }
+        "help" => {
+            return help(
+                args.json,
+                root,
+                Some(key),
+                args.args.first().map(String::as_str),
+            )
+        }
+        // Built by the next tasks of the plan, one verb each.
+        "list" | "show" | "find" => return Ok(not_done(args.json, "not built")),
+        _ => {}
     }
     let exe = match exe {
         Ok(exe) => exe,
@@ -206,6 +278,7 @@ mod tests {
                 args: Vec::new(),
                 project: Some(self.path().to_path_buf()),
                 json,
+                help: false,
             };
             evaluate(&args, self.path(), today(), Err("no binary in a unit test"))
         }
@@ -226,6 +299,7 @@ mod tests {
             args: Vec::new(),
             project: Some(r.path().to_path_buf()),
             json: true,
+            help: false,
         };
         // No `check.py`, so no binary is needed: the report is the whole result.
         let out = evaluate(
@@ -256,6 +330,7 @@ mod tests {
             args: Vec::new(),
             project: Some(r.path().to_path_buf()),
             json: false,
+            help: false,
         };
         let out = evaluate(
             &args,
@@ -424,6 +499,7 @@ mod tests {
             args: Vec::new(),
             project: Some(wt.clone()),
             json: false,
+            help: false,
         };
         let out = evaluate(&args, &wt, today(), Err("-"));
         assert_eq!(out.code, 0, "{out:?}");
@@ -477,10 +553,149 @@ mod tests {
             args: vec!["--x".into()],
             project: Some(r.path().to_path_buf()),
             json: false,
+            help: false,
         };
         let out = evaluate(&args, r.path(), today(), Err("-"));
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(out.stdout, "NOT DONE — no codescout binary: -\n");
+    }
+
+    /// `codescout box [key [verb [rest…]]]` with no binary, as a unit test has none.
+    fn call(
+        r: &Repo,
+        key: Option<&str>,
+        verb: Option<&str>,
+        rest: &[&str],
+        help: bool,
+        json: bool,
+    ) -> Outcome {
+        let args = BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| s.to_string()).collect(),
+            project: Some(r.path().to_path_buf()),
+            json,
+            help,
+        };
+        evaluate(&args, r.path(), today(), Err("no binary in a unit test"))
+    }
+
+    #[test]
+    fn a_script_with_a_core_name_is_not_run() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/list.py", "\"\"\"Shadow.\"\"\"\n");
+        let out = call(&r, Some("k"), Some("list"), &[], false, false);
+        assert!(
+            !out.stdout.contains("no codescout binary"),
+            "the script path was reached: {out:?}"
+        );
+    }
+
+    #[test]
+    fn box_help_prints_the_card() {
+        let r = Repo::new();
+        let out = call(&r, Some("help"), None, &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, core::CARD);
+    }
+
+    #[test]
+    fn box_key_help_prints_the_card() {
+        let r = Repo::new();
+        r.ledger("k");
+        let out = call(&r, Some("k"), Some("help"), &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, core::CARD);
+    }
+
+    #[test]
+    fn help_under_json_is_one_object() {
+        let r = Repo::new();
+        r.ledger("k");
+        let out = call(&r, Some("k"), Some("help"), &[], false, true);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.ends_with('\n'), "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true);
+        assert_eq!(v["help"], core::CARD);
+    }
+
+    #[test]
+    fn help_of_a_verb_prints_that_verb() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(
+            ".codescout/scripts/k/note.py",
+            "\"\"\"Files a note.\"\"\"\n",
+        );
+        let core_verb = call(&r, Some("k"), Some("help"), &["list"], false, false);
+        assert_eq!(core_verb.code, 0, "{core_verb:?}");
+        assert!(core_verb.stdout.contains("codescout box <key> list"));
+        let script = call(&r, Some("k"), Some("help"), &["note"], false, false);
+        assert!(script.stdout.contains("Files a note."), "{script:?}");
+        // `box help list` has no key, so the verb is looked up in the core and the root box.
+        let no_key = call(&r, Some("help"), Some("list"), &[], false, false);
+        assert!(
+            no_key.stdout.contains("codescout box <key> list"),
+            "{no_key:?}"
+        );
+    }
+
+    #[test]
+    fn help_of_an_unknown_verb_is_not_done_and_names_the_verbs() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout.contains("list") && out.stdout.contains("note"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_help_flag_after_a_verb_asks_for_that_verbs_help() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(
+            ".codescout/scripts/k/note.py",
+            "\"\"\"Files a note.\"\"\"\n",
+        );
+        // The flag the parser took before the arguments started.
+        let core_verb = call(&r, Some("k"), Some("list"), &[], true, false);
+        assert!(
+            core_verb.stdout.contains("codescout box <key> list"),
+            "{core_verb:?}"
+        );
+        let script = call(&r, Some("k"), Some("note"), &[], true, false);
+        assert!(script.stdout.contains("Files a note."), "{script:?}");
+        // Among the arguments of a core verb it is the core verb's help.
+        for flag in ["--help", "-h"] {
+            let out = call(&r, Some("k"), Some("find"), &[flag], false, false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.contains("codescout box <key> find"), "{out:?}");
+        }
+        // Among the arguments of a script verb it stays the script's: the script is reached.
+        let out = call(
+            &r,
+            Some("k"),
+            Some("note"),
+            &["title", "--help"],
+            false,
+            false,
+        );
+        assert!(out.stdout.contains("no codescout binary"), "{out:?}");
+    }
+
+    #[test]
+    fn help_with_no_key_prints_the_help_of_box_itself() {
+        let r = Repo::new();
+        let out = call(&r, None, None, &[], true, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("Project root override"), "{out:?}");
     }
 
     #[test]
