@@ -354,6 +354,17 @@ carelessness — it is the predictable result of gating one and not the other:
 `claude_md_contains_no_deprecated_tool_names` fail the build on drift, and
 nothing does the same for the manual. Until a gate exists, this step is the
 substitute.
+## Integrating a Branch into a Moving `experiments`
+
+`experiments` moves while a branch is gated: it moved between the gate and the fast-forward in 5 of 6 integrations (memory `research/python-script-runner-state-20261117`) and in both integrations that followed (2026-11-20 to 2026-11-21). Merging into `experiments` needs the operator's word, and nothing is pushed. After that word, in this order:
+
+1. Read the tip again: `git rev-parse experiments`. If it is the commit the branch was gated on, go to step 4.
+2. Read the delta's file list: `git diff --stat <gated commit> experiments`.
+3. If the delta touches code (`src`, `scripts`, `tests`, `crates`, `.codescout/scripts`, `.claude/skills`, `Cargo.toml`, `Cargo.lock`), run the gate again: about 9 to 11 minutes. If it touches only documents, a test can still read one: `b63b83109` changed only `docs/TAXONOMY.md`, and its stale row had turned `every_taxonomy_append_entry_recipe_is_one_the_code_accepts` red on `experiments`. For each changed document, grep its path in `src` and `tests`. Run the tests that name it, or the gate when you cannot name them. A new bug file or memory that no test names needs no run: say in the report that you checked.
+4. Rebase the branch onto `experiments`, then `git cherry -v experiments <branch>`: every line must start with `+`.
+5. Run `git merge --ff-only <branch>` in the main checkout straight away, so the tip cannot move again between the check and the merge. `--ff-only` refuses when it did.
+6. Remove the worktree and the branch without `--force`: `git worktree remove`, then `git branch -d`.
+
 ## Commit Discipline
 
 - **Commit your own finished work at once, and do not ask.** The checkout has one index, shared by every session: a file left staged or uncommitted can be swept into a peer's commit, and a sweep costs more than a small commit. Operator instruction 2026-11-20.
