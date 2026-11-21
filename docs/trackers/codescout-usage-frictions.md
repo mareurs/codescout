@@ -980,7 +980,11 @@ anchoring commit
 
 **Severity:** low for Claude Code, med for other clients.
 
-**Status:** open. Not fixed.
+**Status:** fixed in `3fe0d470e`. `main` builds the runtime itself and calls `shutdown_timeout(2 s)` after its body returns. Red first: `a_server_sent_sigterm_exits_while_its_client_still_holds_stdin_open` (`tests/server_exit_record.rs`, "did not exit within 10 s"). Real binary after: SIGTERM and SIGINT with stdin open exit 0 in about 2.1 s, which is the bound, each leaving its reason in the slot.
+
+**Not changed:** Claude Code's ladder (SIGINT, SIGTERM about 0.1 s later, SIGKILL about 0.4 s after that) still ends in SIGKILL, because the server now leaves after about 2 s. A shorter bound would change that, at the price of cutting tasks that need the time. The fix helps clients that wait for a graceful exit.
+
+**Not shown:** the cause by a stack (`eu-stack` was refused); it is inferred from the effect, the exit now happening at the bound. The default-features unit-test lane did not run when this was committed: a peer's uncommitted `src/usage/door.rs` and `db.rs` did not compile. The four end-to-end cases passed under default features on their own.
 
 ## Template for new entries
 
