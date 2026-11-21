@@ -185,8 +185,10 @@ pub fn record_call(
 }
 
 /// The longest argument a run's row keeps, in characters.
+// cap-class: NOT_A_CAP — bounds each argument stored in a usage row; the run itself gets every argument whole, and a cut argument ends in `…` in the row, so no result is shortened
 const ARG_CAP: usize = 1000;
 /// The longest reason a failed run's row keeps, in characters.
+// cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the run's own output reaches the caller whole, so no result is shortened
 const REASON_CAP: usize = 400;
 
 /// [`record_call`] for a caller that has a directory and no catalog: `codescout py` and

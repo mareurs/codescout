@@ -17,6 +17,7 @@ pub const TAIL_BYTES: usize = 4096;
 /// lives; the run must not wait for it.
 const GRACE: Duration = Duration::from_millis(300);
 /// The longest reason [`reason_of`] returns, in characters.
+// cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the script's own stdout and stderr reach the caller whole through the tee, so no result is shortened
 const REASON_CAP: usize = 400;
 /// How many of the last non-empty stderr lines make the reason.
 const REASON_LINES: usize = 3;
