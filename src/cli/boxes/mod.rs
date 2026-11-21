@@ -13,7 +13,7 @@
 //! The core is `check`, `find`, `help`, `list` and `show`: the binary answers them before it looks
 //! for a script, and the names are reserved in every box. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
-//! `shadowed scripts, never run:`. `help` is also a reserved key (`codescout box help`).
+//! `shadowed scripts, never run:`. `help` is also a reserved key (`codescout box help`), and so is `new` (`codescout box new`).
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
@@ -24,6 +24,7 @@ pub mod check;
 pub mod commit;
 pub mod core;
 mod names;
+pub mod new;
 pub mod open;
 pub mod read;
 pub mod run_verb;
@@ -101,6 +102,11 @@ fn show(
         (None, None) => open::open_root(root, exe, today, json),
         // `help` is a reserved key: `codescout box help [verb]`.
         (Some("help"), verb) => help(json, root, None, verb),
+        // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
+        // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
+        (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
+        (Some("new"), None) => Ok(new::list(root, json)),
+        (Some("new"), Some(_)) => Ok(not_done(json, "not built")),
         // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
         (Some(key), None) if args.help => help(json, root, Some(key), None),
         (Some(key), None) => open::open_box(root, key, today, json),
@@ -209,12 +215,26 @@ fn asks_for_help(args: &BoxArgs) -> bool {
 }
 
 /// The `--json` of the call. The parser leaves a `--json` that follows a verb's first argument
-/// among the arguments: for a core verb, and for any verb after the reserved key `help`, those
-/// arguments are the binary's, so it counts. A script verb's arguments are the script's own.
+/// among the arguments: for a core verb, and for any verb after the reserved keys `help` and `new`,
+/// those arguments are the binary's, so it counts. A script verb's arguments are the script's own.
 fn wants_json(args: &BoxArgs) -> bool {
-    let binarys_own =
-        args.key.as_deref() == Some("help") || args.verb.as_deref().is_some_and(core::is_core);
+    let binarys_own = is_root_command(args) || args.verb.as_deref().is_some_and(core::is_core);
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
+}
+
+/// Whether the key of the call is `help` or `new`: the binary's own commands, which take no box.
+/// Everything that follows such a key is the binary's, so a `--json` among it counts.
+fn is_root_command(args: &BoxArgs) -> bool {
+    matches!(args.key.as_deref(), Some("help" | "new"))
+}
+
+/// Whether the call asks for the help of `codescout box new`: the key is `new` and a `--help` the
+/// parser took, or a `--help` or `-h` among the arguments after it. `new` is reserved at the key
+/// position only, so this is `false` for a box's verb `new`. Every spelling is one request: the
+/// answer is the usage, the row of the usage log is `help` of `new`, and nothing is made.
+fn new_asks_for_help(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("new")
+        && (args.help || args.args.iter().any(|a| a == "--help" || a == "-h"))
 }
 
 /// How a call prints its answer, which decides where the core card goes.
@@ -231,7 +251,7 @@ enum Answer {
 }
 
 fn answer_of(args: &BoxArgs) -> Answer {
-    if args.key.as_deref() == Some("help") || asks_for_help(args) {
+    if is_root_command(args) || asks_for_help(args) {
         return Answer::Whole;
     }
     match args.verb.as_deref() {
@@ -424,6 +444,14 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             (Some("help"), verb) => (
                 None,
                 "help",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
+            // `new` is the binary's own command, with no box key: its help is `help new` however it
+            // is typed, and a run of it is the verb `new` with what follows the key.
+            (Some("new"), _) if new_asks_for_help(args) => (None, "help", vec!["new".to_string()]),
+            (Some("new"), verb) => (
+                None,
+                "new",
                 verb.map(str::to_string).into_iter().chain(rest()).collect(),
             ),
             (Some(key), None) if args.help => (Some(key), "help", rest()),
@@ -1551,7 +1579,8 @@ mod tests {
         let r = Repo::new();
         let out = call(&r, Some("help"), None, &[], false, false);
         assert_eq!(out.code, 0, "{out:?}");
-        assert_eq!(out.stdout, core::CARD);
+        // At the root the card is followed by the commands that need no key.
+        assert_eq!(out.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
     }
 
     #[test]
@@ -1561,6 +1590,223 @@ mod tests {
         let out = call(&r, Some("k"), Some("help"), &[], false, false);
         assert_eq!(out.code, 0, "{out:?}");
         assert_eq!(out.stdout, core::CARD);
+    }
+    #[test]
+    fn box_new_lists_the_builtin_template() {
+        let r = Repo::new();
+        let out = call(&r, Some("new"), None, &[], false, false);
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.starts_with("templates"), "{}", out.stdout);
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.trim_start().starts_with("worklog"))
+            .unwrap();
+        assert!(
+            line.contains("stream") && line.contains("frictions, wins and residuals"),
+            "{line}"
+        );
+        assert!(!out.stdout.contains("broken:"));
+    }
+
+    #[test]
+    fn box_new_lists_a_repository_template_and_a_broken_one_and_still_exits_0() {
+        let r = Repo::new();
+        r.write(
+            ".codescout/templates/notes.md",
+            "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+        );
+        r.write(
+            ".codescout/templates/broken.md",
+            "---\nsummary: no lifetime\n---\n",
+        );
+        let out = call(&r, Some("new"), None, &[], false, false);
+        assert_eq!(out.code, 0);
+        let notes = out
+            .stdout
+            .lines()
+            .find(|l| l.trim_start().starts_with("notes"))
+            .unwrap();
+        assert!(
+            notes.contains("ledger")
+                && notes.contains("(repo)")
+                && notes.contains("one per repository"),
+            "{notes}"
+        );
+        assert!(out.stdout.contains("broken: broken.md: "), "{}", out.stdout);
+        assert!(out.stdout.contains("worklog"));
+    }
+
+    #[test]
+    fn box_new_under_json_is_one_object() {
+        let r = Repo::new();
+        let v = parse(&call(&r, Some("new"), None, &[], false, true));
+        assert_eq!(v["shown"], true);
+        assert_eq!(v["templates"][0]["name"], "worklog");
+        assert_eq!(v["templates"][0]["origin"], "builtin");
+        assert_eq!(v["broken"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn box_new_json_object_carries_every_field_of_a_repository_template() {
+        let r = Repo::new();
+        r.write(
+            ".codescout/templates/notes.md",
+            "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+        );
+        r.write(".codescout/templates/broken.md", "no header\n");
+        let v = parse(&call(&r, Some("new"), None, &[], false, true));
+        let notes = v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "notes")
+            .unwrap();
+        assert_eq!(notes["lifetime"], "ledger");
+        assert_eq!(notes["singleton"], true);
+        assert_eq!(notes["summary"], "repo notes");
+        assert_eq!(notes["origin"], "repo");
+        assert_eq!(v["broken"][0]["file"], "broken.md");
+        assert!(v["broken"][0]["reason"].as_str().unwrap().len() > 3, "{v}");
+    }
+
+    #[test]
+    fn a_json_flag_after_the_key_new_belongs_to_the_binary() {
+        let r = Repo::new();
+        // `--json` after the first argument after `new` stays among the arguments for the parser.
+        let out = call(
+            &r,
+            Some("new"),
+            Some("worklog"),
+            &["x", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(out.code, 2, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["not_done"], "not built", "{v}");
+    }
+
+    #[test]
+    fn help_names_new_at_the_root_only_and_the_card_is_unchanged() {
+        let r = Repo::new();
+        r.ledger("k");
+        let root = call(&r, Some("help"), None, &[], false, false);
+        assert_eq!(root.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
+        let boxed = call(&r, Some("k"), Some("help"), &[], false, false);
+        assert_eq!(boxed.stdout, core::CARD);
+        assert!(core::CARD.len() <= 800);
+    }
+
+    #[test]
+    fn help_new_in_a_box_is_the_script_lookup_of_that_box() {
+        let r = Repo::new();
+        r.ledger("k");
+        let none = call(&r, Some("k"), Some("help"), &["new"], false, false);
+        assert_eq!(none.code, 2, "{none:?}");
+        assert!(
+            none.stdout.starts_with("NOT DONE — no verb \"new\""),
+            "{none:?}"
+        );
+        r.write(
+            ".codescout/scripts/k/new.py",
+            "\"\"\"Makes a new thing.\"\"\"\n",
+        );
+        let some = call(&r, Some("k"), Some("help"), &["new"], false, false);
+        assert_eq!(some.stdout, "Makes a new thing.\n");
+    }
+
+    #[test]
+    fn every_way_to_ask_for_the_help_of_new_prints_its_usage_and_makes_nothing() {
+        let r = Repo::new();
+        for (key, verb, args, help) in [
+            (Some("help"), Some("new"), vec![], false),
+            (Some("new"), None, vec![], true),
+            (Some("new"), None, vec!["--help"], false),
+            (Some("new"), Some("worklog"), vec!["--help"], false),
+            (
+                Some("new"),
+                Some("worklog"),
+                vec!["x", "--title", "T", "-h"],
+                false,
+            ),
+        ] {
+            let out = call(&r, key, verb, &args, help, false);
+            assert_eq!(out.code, 0, "{key:?} {verb:?} {args:?}");
+            assert_eq!(out.stdout, new::NEW_USAGE, "{key:?} {verb:?} {args:?}");
+        }
+        assert!(!r.path().join("docs/trackers/streams/x").exists());
+        let v = parse(&call(&r, Some("new"), None, &[], true, true));
+        assert_eq!(v["help"], new::NEW_USAGE);
+    }
+
+    #[test]
+    fn the_first_session_call_of_new_puts_the_card_before_the_list_and_the_second_does_not() {
+        let r = Repo::new();
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("s-new", hints.path());
+        let first = call_in(&r, &s, Some("new"), None, &[], false);
+        assert_eq!(first.code, 0, "{first:?}");
+        assert!(
+            first.stdout.starts_with(&format!("{}\n", core::CARD)),
+            "{}",
+            first.stdout
+        );
+        assert!(first.stdout.contains("\ntemplates"), "{}", first.stdout);
+        let second = call_in(&r, &s, Some("new"), None, &[], false);
+        assert!(second.stdout.starts_with("templates"), "{}", second.stdout);
+        // Under --json the card is a key of the object, and the object stays the answer.
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("s-new-json", hints.path());
+        let v = parse(&call_in(&r, &s, Some("new"), None, &[], true));
+        assert_eq!(v["core_card"], core::CARD, "{v}");
+        assert_eq!(v["shown"], true);
+        assert!(v.get("core").is_none(), "{v}");
+    }
+
+    #[test]
+    fn the_input_of_a_row_of_new_is_the_verb_new_under_a_null_key() {
+        let input = |key, verb, rest: &[&str], help| usage_input(&args_of(key, verb, rest, help));
+        let want =
+            |verb: &str, rest: &[&str]| Some(json!({"key": null, "verb": verb, "args": rest}));
+        assert_eq!(input(Some("new"), None, &[], false), want("new", &[]));
+        assert_eq!(
+            input(
+                Some("new"),
+                Some("worklog"),
+                &["x", "--title", "A B", "--json"],
+                false
+            ),
+            want("new", &["worklog", "x", "--title", "A B"])
+        );
+        assert_eq!(
+            input(Some("new"), Some("worklog"), &["--json", "x"], false),
+            want("new", &["worklog", "x"])
+        );
+        // Help of `new` is one row in every spelling: the verb is `help`, the argument is `new`.
+        for (key, verb, rest, help) in [
+            (Some("help"), Some("new"), vec![], false),
+            (Some("help"), Some("new"), vec!["--json"], false),
+            (Some("new"), None, vec![], true),
+            (Some("new"), None, vec!["--help"], false),
+            (Some("new"), None, vec!["-h"], false),
+            (Some("new"), Some("worklog"), vec!["--help"], false),
+            (
+                Some("new"),
+                Some("worklog"),
+                vec!["x", "-h", "--json"],
+                false,
+            ),
+            (Some("new"), Some("worklog"), vec!["x"], true),
+        ] {
+            assert_eq!(
+                input(key, verb, &rest, help),
+                want("help", &["new"]),
+                "{key:?} {verb:?} {rest:?} {help}"
+            );
+        }
+        // A box named like a verb of `new` is untouched: `box k new` is a script verb of `k`.
+        assert_eq!(input(Some("k"), Some("new"), &["x"], false), None);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::names;
+use super::new::NEW_USAGE;
 use super::run_verb::NotDone;
 use crate::tools::guide_ledger::GuideLedger;
 
@@ -76,6 +77,16 @@ pub const CARD: &str = concat!(
     "<entry>: a key, or a fragment of a key or a title that fits one entry.\n",
     "Exit 2 with `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.\n",
 );
+/// Words that are not box keys at the key position: `codescout box help` and `codescout box new`
+/// are the binary's own commands, and `scratch` is the folder scratch boxes live under. A box
+/// cannot be made under one of them.
+pub const RESERVED_KEYS: &[&str] = &["help", "new", "scratch"];
+
+/// What `codescout box help` adds to the card at the root: the commands that need no box key.
+pub const ROOT_HELP: &str = concat!(
+    "Without a key:\n",
+    "  codescout box new    make a box from a template (codescout box help new)\n",
+);
 
 /// The names of the core verbs, space separated, in table order.
 fn core_names() -> String {
@@ -131,13 +142,22 @@ pub fn first_box_call(session: &Session) -> bool {
     GuideLedger::load(&format!("box-{id}"), session.hints_dir.clone()).insert(CARD_TOPIC.into())
 }
 
-/// The text of `help`. Without `verb` it is the [`CARD`]; a core verb gives its usage and
-/// summary; a script verb of `key` (`None`: the root box) gives its module docstring. Any other
-/// verb is a [`NotDone`] naming the verbs the box has.
+/// The text of `help`. Without `verb` it is the [`CARD`], and at the root (no `key`) the card and
+/// [`ROOT_HELP`]; `new` at the root is the usage of `codescout box new`; a core verb gives its
+/// usage and summary; a script verb of `key` (`None`: the root box) gives its module docstring.
+/// Any other verb is a [`NotDone`] naming the verbs the box has. `new` is reserved at the key
+/// position only, so `box <key> help new` looks `new` up as a script verb of the box.
 pub fn help_text(root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<String> {
     let Some(verb) = verb else {
-        return Ok(CARD.to_string());
+        return Ok(if key.is_none() {
+            format!("{CARD}{ROOT_HELP}")
+        } else {
+            CARD.to_string()
+        });
     };
+    if key.is_none() && verb == "new" {
+        return Ok(NEW_USAGE.to_string());
+    }
     if let Some(core) = CORE.iter().find(|v| v.name == verb) {
         let mut text = format!("{}\n  {}\n", core.usage, core.summary);
         // `check` runs the box's `check.py` after its findings, so its first docstring line is
@@ -233,7 +253,27 @@ mod tests {
     #[test]
     fn help_without_a_verb_is_the_card() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(help_text(dir.path(), None, None).unwrap(), CARD);
+        // In a box: the card alone. At the root: the card and the commands that need no key.
+        assert_eq!(help_text(dir.path(), Some("k"), None).unwrap(), CARD);
+        assert_eq!(
+            help_text(dir.path(), None, None).unwrap(),
+            format!("{CARD}{ROOT_HELP}")
+        );
+        assert!(ROOT_HELP.contains("codescout box new"));
+    }
+
+    #[test]
+    fn help_of_new_is_its_usage_at_the_root_only() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(help_text(dir.path(), None, Some("new")).unwrap(), NEW_USAGE);
+        // `new` is reserved at the key position: in a box it is a script verb to look up.
+        let err = help_text(dir.path(), Some("k"), Some("new")).unwrap_err();
+        assert!(err.downcast_ref::<NotDone>().is_some(), "{err:#}");
+    }
+
+    #[test]
+    fn the_reserved_keys_name_the_binarys_own_commands() {
+        assert_eq!(RESERVED_KEYS, ["help", "new", "scratch"]);
     }
 
     #[test]
