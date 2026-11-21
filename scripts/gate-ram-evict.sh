@@ -61,6 +61,7 @@ else
 fi
 
 rc=0
+scan=""
 for ((n = 0; n < RAM_SLOTS; n++)); do
     dir="$RAM_POOL/slot-$n"
     lock="$dir.lock"
@@ -72,6 +73,11 @@ for ((n = 0; n < RAM_SLOTS; n++)); do
     if [ "$flock_rc" -gt 1 ]; then
         echo "$who: flock failed with exit $flock_rc on $lock; slot-$n was not examined" >&2
     fi
+    # One line per run in the pool log (bug 1a6ad4aa9d098477): each slot's size, held or idle, minutes since its lease.
+    sz=$(du -sm "$dir" 2>/dev/null | cut -f1)
+    age_n=none
+    if st=$(stat -c %Y -- "$dir/.codescout-lessee" 2>/dev/null) && [[ "$st" =~ ^[0-9]+$ ]]; then age_n=$(((now - st) / 60)); fi
+    scan="$scan${scan:+,}$n:${sz:-0}:$([ "$flock_rc" -eq 1 ] && echo held || echo idle):$age_n"
     if [ "$flock_rc" -eq 0 ]; then
         # Everything below is decided under the lock, so a lease cannot change the slot meanwhile.
         if [ -d "$dir" ] && [ ! -L "$dir" ]; then
@@ -92,6 +98,7 @@ for ((n = 0; n < RAM_SLOTS; n++)); do
             if [ -n "$reason" ]; then
                 if slot_remove_dir "$dir"; then
                     echo "$who: emptied $dir ($reason)"
+                    gate_pool_event evicted who="$who" slot="$n" size_mb="${sz:-}" reason="$reason"
                 else
                     echo "$who: could not empty $dir ($reason)" >&2
                     rc=1
@@ -101,4 +108,5 @@ for ((n = 0; n < RAM_SLOTS; n++)); do
     fi
     exec {fd}>&-
 done
+gate_pool_event evict_scan who="$who" slots="$scan" mem_available_mb="${avail:-}" pressure="$pressure" idle_min="$RAM_IDLE_MIN"
 exit "$rc"
