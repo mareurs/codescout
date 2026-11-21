@@ -29,7 +29,7 @@ tool: pre-tool-guard hook
 | 11 | `edit_file`: edit contains a symbol definition |
 | 10 | no such tool |
 | 7 | a parameter the tool does not have |
-| 69 | 24 smaller families |
+| 69 | the other families, at least 24 of them (the script printed the 30 largest) |
 
 In the 254 windows, 140 calls got only `PreToolUse:… hook error: BLOCKED (see previous message)`. The longest run of failed calls per window: 1 in 51 windows, 2 in 137, 3 in 57, 4 in 8, 5 in 1. Beside the windows, 77 more blocked `Read` calls were fixed by the next call.
 
@@ -46,4 +46,4 @@ In the 254 windows, 140 calls got only `PreToolUse:… hook error: BLOCKED (see 
 
 **Wanted, in order:** (1) the dispatching side: a subagent brief, or the SubagentStart context the companion already injects, names the `ToolSearch` select line, so the first call of a subagent loads the tools; (2) the redirect text of the hook names that select line when it blocks; (3) a parallel batch of blocked calls gets one refusal that lists every path of the batch with its `read_file` form.
 
-**Limits:** one project, 3 days, a period of heavy subagent-driven work. The classifier of the first failed call is a list of substrings in `count.py`; 69 windows fell in 24 small families that nobody read one by one. `usage.db` cannot show this family at all: a blocked native call never reaches the MCP server.
+**Limits:** one project, 3 days, a period of heavy subagent-driven work. The classifier of the first failed call is a list of substrings in `count.py`; 69 windows fell in the small families, which nobody read one by one. `usage.db` cannot show this family at all: a blocked native call never reaches the MCP server.
