@@ -6,16 +6,22 @@
 //! last [`TAIL_BYTES`] bytes. [`reason_of`] turns the kept ends into the one line of the row.
 
 use std::io::{Read, Write};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The most bytes of a stream a [`Tee`] keeps.
 pub const TAIL_BYTES: usize = 4096;
-/// How long [`Tee::finish`] waits for a stream to close once the child has ended. A script that
-/// leaves a background process holding its stderr keeps the stream open for as long as that process
-/// lives; the run must not wait for it.
+/// How long a [`Tee`] thread may sit idle in `read`, twice in a row, before [`Tee::finish`] takes the
+/// stream for one that stays open. A script that leaves a background process holding its stderr
+/// keeps the stream open for as long as that process lives; the run must not wait for it.
 const GRACE: Duration = Duration::from_millis(300);
+/// How many bytes beyond those the child left in its pipe [`Tee::finish`] still waits for. A pipe
+/// holds at most this much when the child ends (the kernel's largest pipe), so more arriving means a
+/// process the child left behind still writes, and the run does not wait for it.
+// cap-class: NOT_A_CAP — bounds how long the runner waits for a stream after the child ended; the bytes already read are all written, and no result is shortened
+const OWED_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// The longest reason [`reason_of`] returns, in characters.
 // cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the script's own stdout and stderr reach the caller whole through the tee, so no result is shortened
 const REASON_CAP: usize = 400;
@@ -31,35 +37,74 @@ pub enum Sink {
     Null,
 }
 
+/// What the thread of a [`Tee`] is doing, for [`Tee::finish`]: waiting for the stream to give bytes
+/// (nothing is owed to the sink then), or busy with bytes it has read (a sink that is slow to take
+/// them still owes them).
+#[derive(Default)]
+struct Progress {
+    in_read: AtomicBool,
+    read_total: AtomicU64,
+}
+
 /// Copies one stream of a child to a [`Sink`] unchanged and keeps its last [`TAIL_BYTES`] bytes.
 pub struct Tee {
     kept: Arc<Mutex<Vec<u8>>>,
     ended: Receiver<()>,
+    progress: Arc<Progress>,
 }
 
 impl Tee {
     /// Starts the thread. It reads until the stream closes, so a child that writes a lot never
     /// blocks on a full pipe, whatever the sink does.
     pub fn start(reader: impl Read + Send + 'static, sink: Sink) -> Tee {
-        let kept = Arc::new(Mutex::new(Vec::new()));
-        let (done, ended) = channel();
-        let shared = Arc::clone(&kept);
-        std::thread::spawn(move || {
-            match sink {
-                Sink::Stdout => pump_into(reader, std::io::stdout(), &shared),
-                Sink::Stderr => pump_into(reader, std::io::stderr(), &shared),
-                Sink::Null => pump_into(reader, std::io::sink(), &shared),
-            }
-            let _ = done.send(());
-        });
-        Tee { kept, ended }
+        match sink {
+            Sink::Stdout => Tee::start_into(reader, std::io::stdout()),
+            Sink::Stderr => Tee::start_into(reader, std::io::stderr()),
+            Sink::Null => Tee::start_into(reader, std::io::sink()),
+        }
     }
 
-    /// Waits up to a short grace period for the stream to close and returns what was kept, as lossy
-    /// UTF-8. Call it after the child ended: the stream closes then, unless a process the child left
-    /// behind still holds it, in which case this returns what was read so far.
+    /// [`Tee::start`] with any writer as the sink.
+    fn start_into(reader: impl Read + Send + 'static, writer: impl Write + Send + 'static) -> Tee {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let progress = Arc::new(Progress::default());
+        let (done, ended) = channel();
+        let shared = Arc::clone(&kept);
+        let watched = Arc::clone(&progress);
+        std::thread::spawn(move || {
+            pump_into(reader, writer, &shared, &watched);
+            let _ = done.send(());
+        });
+        Tee {
+            kept,
+            ended,
+            progress,
+        }
+    }
+
+    /// Returns what was kept, as lossy UTF-8, once the thread has written every byte it read.
+    /// Call it after the child ended: the stream closes then, unless a process the child left
+    /// behind still holds it.
+    ///
+    /// The wait is for the thread, not for a clock: a sink that is slow to take the bytes (a pipe
+    /// nobody reads yet) still gets all of them, because the runner exits right after this and
+    /// would cut the thread off. Only a stream that gives nothing is given up on: the thread has been
+    /// idle in `read` for two [`GRACE`] periods, or more than [`OWED_MAX_BYTES`] arrived since the
+    /// call began (a process still writing). The text returned then is what was read so far.
     pub fn finish(self) -> String {
-        let _ = self.ended.recv_timeout(GRACE);
+        let entered = self.progress.read_total.load(Ordering::SeqCst);
+        let mut idle = 0;
+        while let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(GRACE) {
+            let arrived = self.progress.read_total.load(Ordering::SeqCst) - entered;
+            idle = if self.progress.in_read.load(Ordering::SeqCst) {
+                idle + 1
+            } else {
+                0
+            };
+            if idle >= 2 || arrived > OWED_MAX_BYTES {
+                break;
+            }
+        }
         let kept = self.kept.lock().map(|k| k.clone()).unwrap_or_default();
         let start = kept.len().saturating_sub(TAIL_BYTES);
         String::from_utf8_lossy(&kept[start..]).into_owned()
@@ -70,7 +115,7 @@ impl Tee {
 #[cfg(test)]
 fn pump(reader: impl Read, writer: impl Write) -> Vec<u8> {
     let kept = Mutex::new(Vec::new());
-    pump_into(reader, writer, &kept);
+    pump_into(reader, writer, &kept, &Progress::default());
     let mut kept = kept.into_inner().unwrap();
     let start = kept.len().saturating_sub(TAIL_BYTES);
     kept.drain(..start);
@@ -80,17 +125,27 @@ fn pump(reader: impl Read, writer: impl Write) -> Vec<u8> {
 /// Reads `reader` to its end, writes every chunk to `writer` and keeps the last bytes in `kept`
 /// (at most `2 * TAIL_BYTES` at any time; a caller takes the last [`TAIL_BYTES`]). A write error
 /// stops the writing and nothing else: the reading goes on, so the child is never held up by a sink
-/// that failed (the runner's own stream may be gone).
-fn pump_into(mut reader: impl Read, mut writer: impl Write, kept: &Mutex<Vec<u8>>) {
+/// that failed (the runner's own stream may be gone). `progress` says when the thread waits in
+/// `read` and how much it has read.
+fn pump_into(
+    mut reader: impl Read,
+    mut writer: impl Write,
+    kept: &Mutex<Vec<u8>>,
+    progress: &Progress,
+) {
     let mut buffer = [0u8; 8192];
     let mut writing = true;
     loop {
-        let n = match reader.read(&mut buffer) {
+        progress.in_read.store(true, Ordering::SeqCst);
+        let read = reader.read(&mut buffer);
+        progress.in_read.store(false, Ordering::SeqCst);
+        let n = match read {
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
+        progress.read_total.fetch_add(n as u64, Ordering::SeqCst);
         if writing && (writer.write_all(&buffer[..n]).is_err() || writer.flush().is_err()) {
             writing = false;
         }
@@ -196,6 +251,60 @@ mod tests {
         let input = vec![b'z'; 20_000];
         let tail = pump(Cursor::new(input), &mut Broken);
         assert_eq!(tail.len(), TAIL_BYTES, "the whole input was read");
+    }
+
+    /// A writer whose every write takes a while and that shares what it was given.
+    struct Slow(Arc<Mutex<Vec<u8>>>);
+    impl Write for Slow {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(400));
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // mutation: make `finish` stop at the grace period whatever the thread is doing, so the output a
+    // slow reader has not taken yet is lost when the runner exits.
+    #[test]
+    fn finish_waits_for_a_slow_sink_to_take_the_bytes_the_child_wrote() {
+        // Three chunks of the reader's size, and a sink that takes 400 ms for each: well past the
+        // 300 ms grace, with the stream already at its end.
+        let input: Vec<u8> = (0..3 * 8192u32).map(|n| (n % 251) as u8).collect();
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let tee = Tee::start_into(Cursor::new(input.clone()), Slow(Arc::clone(&taken)));
+        tee.finish();
+        assert_eq!(
+            *taken.lock().unwrap(),
+            input,
+            "every byte the child wrote reached the sink before `finish` returned"
+        );
+    }
+
+    /// A stream that always has more: a process the child left behind that writes in a loop.
+    struct Endless;
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            buf.fill(b'x');
+            Ok(buf.len())
+        }
+    }
+
+    // mutation: drop the OWED_MAX_BYTES test from `finish`, so a stream that never stops giving bytes
+    // holds the runner for as long as the process that writes it lives.
+    #[test]
+    fn finish_gives_up_on_a_stream_a_process_keeps_writing() {
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tee = Tee::start(Endless, Sink::Null);
+            let _ = sent.send(tee.finish());
+        });
+        let tail = got
+            .recv_timeout(Duration::from_secs(20))
+            .expect("finish never returned for a stream that never ends");
+        assert_eq!(tail.len(), TAIL_BYTES, "the tail it had read so far");
     }
 
     #[test]

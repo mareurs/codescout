@@ -141,11 +141,14 @@ Three confounds must be handled every time, and a fourth is unhandled:
   (`input_json` `{"key","verb","args"}`) for every box verb run, script verbs included, and
   `call:py` (`{"script","args"}`) for a script run by hand; the `py` a box starts writes none.
   `error_msg` is `exit code N: <reason>`, the reason at most 400 characters (a `NOT DONE` line
-  of stdout, else the last three non-empty stderr lines joined with ` | `); each argument is
-  cut at 1,000 characters. Blind spots: no `usage.db` means no row, and an old run has none; a
-  refusal printed on stdout with exit 0 is a success row; a failed commit step after a verb
-  that exited 0 is `exit code 1` with no reason; a `check` that reports findings (exit 1) is a
-  success row. Every older reader leaves `call:` rows out, so their counts omit these runs.
+  of stdout, else the last three non-empty stderr lines joined with ` | `; a `call:py` row has
+  no stdout tail, so the `NOT DONE` rule is for box rows); each argument is cut at 1,000
+  characters. Blind spots: no `usage.db` means no row, and an old run has none; a refusal
+  printed on stdout with exit 0 is a success row; a failed commit step after a verb that
+  exited 0 is `exit code 1: not committed: <what the step said>`; a `check` that reports
+  findings (exit 1) is a success row; the family of a row is guessed from the reason text. The
+  readers named in `docs/PROBES.md` leave `call:` rows out, but `measure_buffer_misuse.py`,
+  `measure/join.py` and `probe_entry_read_grain.py` do not.
   Read them with `codescout box frictions recent`; `docs/PROBES.md` holds the full list.
 
 ## Where the work lives

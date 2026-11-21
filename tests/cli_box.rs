@@ -412,6 +412,28 @@ fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
 }
 
 #[test]
+fn a_refused_commit_step_leaves_an_error_row_that_says_why() {
+    let fx = fixture();
+    committing_box(&fx);
+    let hook = fx.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(
+        msg.starts_with("exit code 1: not committed: "),
+        "the verb exited 0 and its commit step failed: the row says what the step said, not only the code: {msg:?}"
+    );
+}
+
+#[test]
 fn the_log_holds_through_the_door() {
     let fx = fixture();
     box_with_verb(

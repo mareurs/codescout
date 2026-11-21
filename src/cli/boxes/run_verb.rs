@@ -213,7 +213,8 @@ pub fn run_verb_with(
 /// stderr, so the verb's stdout stays its own.
 ///
 /// `reason` is set to the one line [`reason_of`] makes of the end of the verb's output when the verb
-/// exited non-zero, and left as it was otherwise: a failed commit step has no reason of this kind.
+/// exited non-zero, and to the words of the commit step when the verb exited 0 and the step failed;
+/// otherwise it is left as it was.
 pub fn run_and_commit(
     exe: &Path,
     root: &Path,
@@ -255,9 +256,10 @@ pub(super) fn run_and_commit_to(
         return Ok(ran.code);
     };
     // From here the verb has run and may have created files: whatever goes wrong is reported with
-    // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. The
-    // reason stays empty: the commit text goes to `out`, not through the tee.
+    // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. A
+    // failed commit step hands its reason to the row: the text on `out` is for the person.
     let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
+    *reason = commit_reason(&result);
     Ok(conclude(result, &ran, out))
 }
 
@@ -270,6 +272,20 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
     let _ = writeln!(out, "not committed: the verb exited {}", ran.code);
     for p in &ran.created {
         let _ = writeln!(out, "  {p} (left in the working tree)");
+    }
+}
+
+/// The reason a run's row keeps when the verb exited 0 and its commit step failed, worded as
+/// [`conclude`] prints it, and empty when the step did not fail (the paths are on `out`, the reason
+/// is for the row).
+fn commit_reason(result: &Result<CommitOutcome>) -> String {
+    match result {
+        Ok(CommitOutcome::Failed { reason, .. }) => format!("not committed: {reason}"),
+        Ok(CommitOutcome::CommitStands { reason, .. }) => {
+            format!("commit step failed after the commit succeeded: {reason}")
+        }
+        Err(e) => format!("not committed: the commit step could not run after the verb ran: {e:#}"),
+        Ok(CommitOutcome::Committed { .. } | CommitOutcome::NotCommitted { .. }) => String::new(),
     }
 }
 
