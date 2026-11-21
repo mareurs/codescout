@@ -107,7 +107,7 @@ hash = "2c72e8689ea7c7e2b33933f9bf37e416ee0dd7a8308fe2b65c368551638e11be"
 
 [[anchors]]
 path = ".codescout/system-prompt.md"
-hash = "4bed765d5f3547aac24b454953815c00ecfcc9ca81ad3b0aafb4357660fd0413"
+hash = "050fe821876eb06a6a0c0005e9737cb046bb657d2a2504e1357819d5832f9f2c"
 
 [[anchors]]
 path = "docs/issues/2026-09-14-the-gate-ordering-guarantee-is-false-under-concurrency.md"
