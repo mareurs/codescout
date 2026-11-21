@@ -6,7 +6,7 @@ tags:
 - pika
 - iron-law
 - usage
-entry_high_water_U: 62
+entry_high_water_U: 63
 entry_prefix: U
 expects_augmentation: docs/augmentations/docs-trackers-codescout-usage-frictions.yaml
 ---
@@ -946,13 +946,41 @@ anchoring commit
 
 **Recurrence:** a second disconnect the same day, after a `create_file` call whose file was written (the call's result arrived, the next call found no `codescout` server). `/mcp` fixed it again. Two disconnects in one session, each with all shell access gone, is the cost to weigh.
 
-**Not investigated:** the cause (a crash, a binary replaced by `cargo rb` in another session, or something else). Not shown whether the job ended before the server did.
+**Investigated 2026-11-21, cause not found.** Ruled out, each from a read: memory pressure (`earlyoom` logged 65-76 % available and no kill line from 09:30 to 09:55 local, and the journal holds no OOM, core-dump or signal line at the one disconnect I could date to the second); a panic (`.codescout/crash.log` has no entry after 2026-11-19). The only kill sites under `scripts/` are `gate.sh` (children of its own Python process) and `worktree-remove.sh` (holders of a worktree path); that neither hit a server is not shown.
+
+**The one dated disconnect** is a peer session's: its connection closed at 07:42:41Z, 6 s into a `run_command`, with no client SIGINT before it and nothing on the server's stderr. My own client log (`mcp-logs-codescout/2026-11-18T08-18-19-805Z.jsonl`) holds no error or closure line: its last event is 07:35:05Z and the next is my own reconnect at 07:50:34Z. Several sessions' logs show reconnects inside the same few minutes (07:47:15-07:50:55Z and 08:22:41-08:24:12Z). That this was one shared event is NOT shown: each could be an operator's `/mcp`.
+
+**Why nothing more could be read:** `rotate_diagnostic_logs` keeps the 6 newest `diagnostic-*.log` across all servers in `.codescout/`, so a dead server's log is the first to go, and `Rendezvous::gc` removed a dead server's slot with a bare `remove_file`. A clean exit and a crash looked the same. Not changed: the pruning of the diagnostic logs.
 
 **Cost:** one stalled turn.
 
 **Severity:** med.
 
-**Status:** open.
+**Status:** mitigated in `ae5c84086`; the cause is still unknown, but the next occurrence leaves a record.
+
+**What is written now:** `Rendezvous::gc` appends one JSON line to `<state>/codescout/servers/ended.log` for each dead server's slot it removes: `pid`, `session`, `cwd`, `started_at`, `seen_gone_at`, `ppid` and `ppid_alive` (whether the client process that started it was alive when the death was noticed), `exit` and `exit_at`. The stdio server writes the reason it logs as `service_exit` into its own slot on the way out (`SIGTERM`, `SIGHUP`, `SIGINT`, `idle_timeout`, `service:<reason>`, `join_error:<e>`). A line with `"exit":null` and `"ppid_alive":true` means the server vanished while its client lived, by a path it could not see: SIGKILL, a crash or the machine. The file moves to `ended.log.1` past 256 KiB.
+
+**Checked:** unit cases in `src/tools/rendezvous.rs`, and `tests/server_exit_record.rs` with the real binary: SIGTERM leaves `exit=SIGTERM`, a closed stdin leaves `service:Closed`, SIGKILL leaves none and the next start logs it. Live probe: a binary without the change leaves no `exit` field, the new one does.
+
+**Not shown:** whether the disconnects recur, and what `ended.log` will say when they do.
+
+### U-63 — After a handled SIGTERM or SIGINT the stdio server finishes its shutdown, but the process stays alive while the client holds stdin open
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, found while testing U-62.
+
+**Observed**, with a probe script against a real server whose stdin was a pipe held open (`u62_sigterm_probe_20261121.py`, session scratchpad): SIGTERM at +1 s. The server's `--diagnostic` log reads `service_exit reason="SIGTERM"`, `Shutting down LSP servers...`, `All LSP servers shut down`, all inside 1 ms. The process was still running 5 s later (and 40 s later in the end-to-end test). Two threads were left: one in `futex_wait`, one in `anon_pipe_read`. Before the signal there were about a dozen runtime threads, and `SigCgt` showed SIGHUP, SIGINT and SIGTERM caught. Closing stdin ends the process at once (exit 0 in 0.1 s).
+
+**Inferred, not shown:** the runtime's drop waits for the blocked stdin read, which a blocking-pool thread cannot be cancelled out of. `eu-stack` was refused (`Operation not permitted`), so no stack was read.
+
+**Link to the client log:** every connection log of Claude Code ends with `Sending SIGINT`, then `SIGINT failed, sending SIGTERM` about 0.1 s later, then `SIGTERM failed, sending SIGKILL` about 0.4 s later, including ordinary `/mcp` reconnects. That fits a server that does not exit on a signal while stdin is open. It is also what a slow but legitimate shutdown would look like at those short waits; which of the two holds is not shown.
+
+**Cost:** a client that waits for a graceful exit (a service manager with a 90 s stop timeout, a harness with no SIGKILL escalation) waits the whole time. For Claude Code the server never ends by itself and is killed. The LSP shutdown runs before the hang, so language servers are not left behind by this path; that rests on the log line, not on a process listing. The U-62 end-to-end test waits for the marker in the slot, not for the exit, for this reason.
+
+**Severity:** low for Claude Code, med for other clients.
+
+**Status:** open. Not fixed.
 
 ## Template for new entries
 
