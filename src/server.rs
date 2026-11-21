@@ -2341,6 +2341,23 @@ impl CodeScoutServer {
                         .content
                         .push(crate::tools::guide_emit::trailing_block(text));
                 }
+                // A refusal that tells the agent to call `doc(action=…)` names a tool it cannot
+                // call when `doc` is not on the MCP list; say what the same words are through
+                // the shell. docs/trackers/codescout-usage-frictions.md U-58
+                let refusal_text = result
+                    .content
+                    .iter()
+                    .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if let Some(note) = crate::prompts::door_note(
+                    &refusal_text,
+                    self.current_capabilities().await.doc_over_mcp,
+                ) {
+                    result
+                        .content
+                        .push(crate::tools::guide_emit::trailing_block(note));
+                }
                 result
             }
         };
@@ -12667,6 +12684,86 @@ mod tests {
                 .contains(&"run_command"),
             "run_command must be advertised under the default \"warn\" mode"
         );
+    }
+
+    /// A ledger file: the guard refuses every access to it and its hint is written as `doc(action=…)`
+    /// calls. The fixture the guard's own tests use for the same refusal.
+    fn write_a_ledger(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(
+            root.join("docs/ledger.md"),
+            "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n",
+        )
+        .unwrap();
+    }
+
+    fn all_result_text(r: &CallToolResult) -> String {
+        r.content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// docs/trackers/codescout-usage-frictions.md U-58: with `[librarian] doc_over_mcp = false` the
+    /// guard's refusal still says `doc(action="get", …)`, which names a tool the agent cannot call.
+    #[tokio::test]
+    async fn a_refusal_that_names_doc_says_how_to_call_it_when_doc_is_not_an_mcp_tool() {
+        let (dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
+        ))
+        .await;
+        write_a_ledger(dir.path());
+        let r = server
+            .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(
+            text.contains("doc(action="),
+            "precondition: the refusal names doc as a call: {text}"
+        );
+        assert!(
+            text.contains("codescout call doc"),
+            "a refusal that names `doc(action=` must say the door when doc is not an MCP tool: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_names_doc_adds_no_door_note_when_doc_is_an_mcp_tool() {
+        let (dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = true\n",
+        ))
+        .await;
+        write_a_ledger(dir.path());
+        let r = server
+            .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(text.contains("doc(action="), "precondition: {text}");
+        assert!(
+            !text.contains("codescout call doc"),
+            "no note where the tool is advertised: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_does_not_name_doc_adds_no_door_note_when_doc_is_not_an_mcp_tool() {
+        let (_dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
+        ))
+        .await;
+        let r = server
+            .call_tool_by_name(
+                "read_file",
+                serde_json::json!({"path": "does-not-exist.md"}),
+            )
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(!text.contains("doc(action="), "precondition: {text}");
+        assert!(!text.contains("codescout call doc"), "{text}");
     }
 
     /// An unrecognised mode must leave `run_command` VISIBLE.

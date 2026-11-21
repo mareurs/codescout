@@ -1024,6 +1024,23 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
     })
 }
 
+/// The note a refusal carries when it tells the agent to call `doc(action=…)` and `doc` is not an MCP
+/// tool in this project (`[librarian] doc_over_mcp = false`): the hint names a tool the agent cannot
+/// call, and the only route that works is the shell door. `None` when the refusal does not name `doc`
+/// as a call, or when `doc` is advertised.
+///
+/// Appended at the one place refusals are assembled (`dispatch_tool_call`), so the guard's hints, the
+/// ledger and append-entry refusals and any other text that names `doc(action=` all get it. Not once
+/// per session: a refusal is the moment the agent is off its route, and a hint it cannot follow is what
+/// trains callers to route around the guard.
+/// docs/trackers/codescout-usage-frictions.md U-58
+pub fn door_note(refusal_text: &str, doc_over_mcp: bool) -> Option<&'static str> {
+    const DOOR_NOTE: &str = "`doc` is not an MCP tool in this project, so every `doc(action=...)` above is the \
+        same fields sent through the shell: `codescout call doc '{\"action\": ..., ...}'` (inline JSON, \
+        `@file`, or `-` with a heredoc; `codescout call doc --schema` lists the fields).";
+    (!doc_over_mcp && refusal_text.contains("doc(action=")).then_some(DOOR_NOTE)
+}
+
 /// One row in the workspace project table injected into server instructions.
 #[derive(Debug)]
 pub struct WorkspaceProjectSummary {
@@ -1734,6 +1751,37 @@ mod tests {
             "and exactly once, not twice: {block}"
         );
         assert!(block.contains("## Custom Instructions"), "{block}");
+    }
+
+    /// U-58: with `doc` out of the MCP list, a refusal that says `doc(action="get", …)` names a tool the
+    /// agent cannot call. The note says what the same words are through the shell.
+    #[test]
+    fn a_refusal_that_names_doc_gets_the_door_note_when_doc_is_not_an_mcp_tool() {
+        let refusal = r#"Use artifact tools instead: • Read: doc(action="get", id="x")"#;
+        let note = door_note(refusal, false).expect("a note");
+        assert!(note.contains("codescout call doc"), "{note}");
+        assert!(
+            note.contains("--schema"),
+            "the note says where the fields are listed: {note}"
+        );
+        assert!(note.contains("not an MCP tool"), "{note}");
+    }
+
+    #[test]
+    fn a_refusal_gets_no_door_note_when_doc_is_an_mcp_tool() {
+        let refusal = r#"Use artifact tools instead: • Read: doc(action="get", id="x")"#;
+        assert_eq!(door_note(refusal, true), None);
+    }
+
+    #[test]
+    fn a_refusal_that_does_not_name_doc_gets_no_door_note_even_when_doc_is_hidden() {
+        for refusal in [
+            "IL-3 gate condition: a pipe is refused",
+            "the word doc alone, and a doc( with no action",
+            "documentation for doc is elsewhere",
+        ] {
+            assert_eq!(door_note(refusal, false), None, "{refusal}");
+        }
     }
 
     /// A trim that says only "something went" tells the agent to distrust the whole block.
