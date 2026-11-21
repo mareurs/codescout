@@ -1,17 +1,18 @@
 ---
 id: '84b8087754e20965'
 kind: bug
-status: open
+status: fixed
 title: albert-feedback file finds no friction duplicates, because its reader points at a folder that does not exist yet
 owners:
 - marius
 tags:
 - cluster/selector-narrower-than-its-population
 - boxes
+closed: 2026-11-21
 opened: 2026-11-21
 owner: marius
 severity: medium
-unverified: The verb was not run end to end; the defect is shown through its selector only.
+unverified: 'CLEARED 2026-11-21. Was: the verb was not run end to end; the fix was checked through candidates() on the real catalog, not by filing an entry.'
 ---
 
 # BUG: albert-feedback file finds no friction duplicates, because its reader points at a folder that does not exist yet
@@ -57,11 +58,25 @@ N/A. The selector and the folder were read directly.
 
 ## Fix
 
-Two ways. (1) Run the frictions migration, which creates the folder the reader expects; session 764cde1f plans this as part of a frictions box. (2) Until then, make the reader search both folders, or make it fail when its folder does not exist, so a zero cannot mean "not looked at".
+The reader searches both folders until the frictions migration runs: `FRICTIONS_DIR` (the migration target, kept by name because a horizon entry cites it) and `OLD_FRICTIONS_DIR = "docs/trackers/frictions/"`. `NOT_ENTRIES` also skips `frictions.md` (the old ledger) and `statistics.md`, which sit beside the evidence files. When the migration has run, `OLD_FRICTIONS_DIR` finds nothing and can be removed.
+
+Live check on the real catalog (2026-11-21, read-only, `candidates()` called from a `codescout py` script): the title of FR-1 finds `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md` (7 shared words); the title of the old ledger finds nothing.
+
+## Fix provenance
+
+- **SHA:** `1dda18052` (`experiments`)
+- **patch-id:** `61472f8570a9`
 
 ## Tests added
 
-None yet. `tests/test_box_albert_feedback_file.py` exists (changed in `39346472c`); it was not read here, so whether it pins the folder against the real tree is unknown.
+In `tests/test_box_albert_feedback_file.py`:
+
+- The fake's `find_iter` returns only the friction rows whose path holds the folder a find names. Before, it returned every friction row for any find that mentioned "frictions", which is why no test could see this bug.
+- `test_a_friction_still_in_the_old_folder_is_a_candidate`: failed before the fix with `candidates: none`.
+- `test_a_friction_in_the_migrated_folder_is_a_candidate`.
+- `test_the_old_ledger_and_its_statistics_are_not_candidates`: failed after the first step of the fix with `frictions.md` listed.
+
+`./scripts/gate.sh` green on the shared checkout with the fix in the working tree (FMT, CLIPPY, LEAN, DEFAULT and PYTHON_LIGHT exit 0; 47 tests in the file).
 
 ## Workarounds
 
@@ -69,7 +84,7 @@ Search `docs/trackers/frictions/` by hand before filing a friction through the v
 
 ## Resume
 
-Found by session 764cde1f on 2026-11-21 while it planned a unified frictions box. Not fixed.
+Found and fixed by session 764cde1f on 2026-11-21. Not archived: archiving re-mints the id, which the frictions box design cites.
 
 ## References
 
