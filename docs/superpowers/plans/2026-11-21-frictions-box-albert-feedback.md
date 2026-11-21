@@ -1,7 +1,7 @@
 ---
 id: '53d2dd76a8fd1b74'
 kind: plan
-status: draft
+status: done
 title: 'Frictions box, albert-feedback reader: implementation plan (plan D of the frictions box design)'
 tags:
 - frictions
