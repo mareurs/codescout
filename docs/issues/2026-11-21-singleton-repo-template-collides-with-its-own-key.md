@@ -1,7 +1,7 @@
 ---
-status: open
+status: fixed
 opened: 2026-11-21
-closed:
+closed: 2026-11-21
 severity: medium
 owner: marius
 related: []
@@ -14,11 +14,11 @@ kind: bug
 
 ## Summary
 `codescout box new <name>` for a template with `singleton: true` uses the template name as the
-key of the box, and the `doc` door refuses that key when the template is a repository file
-(`.codescout/templates/<name>.md`): the door's key check reads the stem of every checkout `.md`
-file as a key, so the template file already has the key `<name>`. A built-in singleton is not
-affected (no file), and a non-singleton template is not affected unless the key given equals the
-template name.
+key of the box, and the `doc` door refused that key when the template is a repository file
+(`.codescout/templates/<name>.md`): the door's key check read the stem of every checkout `.md`
+file as a key and did not read the repository's key-space rule, so the template file already had
+the key `<name>`. A built-in singleton is not affected (no file), and a non-singleton template is
+not affected unless the key given equals the template name.
 
 ## Class fit
 No class of the roster names it: the key namespace of the document store is repository-wide and
@@ -26,46 +26,70 @@ reads files that are not documents (templates), and the plan of `box new` did no
 
 ## Symptom (Effect)
 `codescout box new notes --title N` with `.codescout/templates/notes.md` (`lifetime: ledger`,
-`singleton: true`) answers `NOT DONE — the new collection docs/trackers/ledgers/notes/readme.md
+`singleton: true`) answered `NOT DONE — the new collection docs/trackers/ledgers/notes/readme.md
 has the key "notes", which .codescout/templates/notes.md already has (keys are repository-wide);
-give the collection another folder name`. No file is made, and the refusal is unfixable by the
-caller: a singleton takes no other key.
+give the collection another folder name`. No file was made, and the refusal could not be met by
+the caller: a singleton takes no other key.
 
 ## Reproduction
-`tests/cli_box.rs`, `a_repository_singleton_template_makes_its_one_ledger` (`#[ignore]`d with the
-path of this file): a real git repository, the template above, `codescout box new notes --title N`.
+`tests/cli_box.rs`, `a_repository_singleton_template_makes_its_one_ledger`: a real git
+repository, the template above, `codescout box new notes --title N`.
 
 ## Environment
 Branch `feat/box-templates-20261121`, Task 4 of the plan `box-templates-and-new`.
 
 ## Root cause
-`check_key` in `src/librarian/tools/create_lifecycle.rs` lists the checkout paths with git and
-refuses a key that any path's stem already has. `.codescout/templates/*.md` are checkout paths.
-`door_input` in `src/cli/boxes/new.rs` sets the key of a singleton to the template name, which is
-the stem of the template file.
+Two readers of "which files have a key" disagreed. `check_key` in
+`src/librarian/tools/create_lifecycle.rs` listed the checkout paths with git
+(`git ls-files` of every `.md` file and every file under `docs/trackers`) and refused a key that any
+path's stem had, without reading `.codescout/key-space.toml`. The key gate (`identity/gate.rs`
+`check_tree`), the derived index scan (`derived/scan.rs`) and the other readers do read that file:
+a subtree it lists has no key. A template file is not a document, but nothing listed
+`.codescout/templates` there, so the librarian indexes template files as documents with keys unless
+the repository excludes them. (A skip in the door alone, without the rule, would have let a
+real clash through that the gate refuses at commit.)
 
 ## Evidence
-The refusal text above, from the real binary on a real repository (cli_box, the ignored test).
+The refusal text above, from the real binary on a real repository; the control in
+`a_repository_singleton_template_makes_its_one_ledger`: with no key-space exclusion in the index,
+`codescout key-gate` over the fixture reports the clash (exit 1), and with it, none (exit 0).
 
 ## Hypotheses tried
-N/A
+A skip of `.codescout/templates/` in `check_key` alone: refused after reading the code (the gate and
+the derived index would still count the template file).
 
 ## Fix
-Open. Options for the plan to choose between: (a) the key check skips `.codescout/templates/`;
-(b) a singleton's key is `<name>` with a fixed suffix or another rule; (c) a singleton is allowed
-only as a built-in. (a) changes the door and needs its own review.
+Option (a'): `check_key` reads `.codescout/key-space.toml` once per call (`key_space::load`) and a
+checkout path for which `KeySpace::is_outside` is true holds no key, as in the gate and the derived
+scan. A path that is taken (`path exists`) is refused wherever it is. A key-space file that does not
+parse is refused by name. A repository that has singleton templates lists `.codescout/templates`
+under `exclude` in its `.codescout/key-space.toml` (this repository now does); `codescout box new`
+adds a line to the refusal when the door's text names a file under `.codescout/templates/`:
+`list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a
+document`. The commit that fixes it has the subject "fix(box): the door's key check honours
+.codescout/key-space.toml, so a singleton template can make its box".
+
+To do for Task 5: the usage text of `codescout box new` (and the template documentation) says that a
+repository with its own singleton templates must list `.codescout/templates` under `exclude` in
+`.codescout/key-space.toml`.
 
 ## Tests added
-`a_repository_singleton_template_makes_its_one_ledger` (ignored until fixed);
-`a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when` passes now and pins the
-refusals that do not depend on the door.
+- `librarian::tools::create_lifecycle_tests`: `a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed`,
+  `the_same_stem_outside_the_excluded_subtree_is_still_refused`,
+  `without_a_key_space_file_a_template_stem_still_holds_its_key`,
+  `a_malformed_key_space_file_is_refused_by_name`. Mutation: removing the `is_outside` filter fails
+  the first two.
+- `tests/cli_box.rs`: `a_repository_singleton_template_makes_its_one_ledger` (no longer ignored;
+  also runs the key gate over the made repository), and
+  `a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy`.
 
 ## Workarounds
-Make the ledger by hand with `doc(action="create", kind="collection", ...)`, with a key other than
-the template name.
+Before the fix: make the ledger by hand with `doc(action="create", kind="collection", ...)`, with a
+key other than the template name.
 
 ## Resume
-Controller to choose the fix (see Fix); then remove the `#[ignore]`.
+N/A (fixed). Archive once the fix is verified on `experiments`.
 
 ## References
-`docs/superpowers/` plan `2026-11-21-box-templates-and-new`, Task 4.
+`docs/superpowers/` plan `2026-11-21-box-templates-and-new`, Tasks 4 and 5;
+`.codescout/key-space.toml`; `src/librarian/identity/key_space.rs`.

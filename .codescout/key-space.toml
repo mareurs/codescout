@@ -46,6 +46,10 @@ exclude = [
     # collide with documents elsewhere). A memory is keyed by its topic inside its own store.
     ".codescout/projects",
     ".codescout/memories",
+    # Box templates: `.codescout/templates/<name>.md` is a template file, read by `codescout box
+    # new`, and not a document. A singleton template makes a box whose key is the template's
+    # name, which its own file would otherwise hold.
+    ".codescout/templates",
     # Persona memory: `.buddy/memory/INDEX.md` shares the key `index` with three trackers.
     ".buddy",
     # Material a reporter sent with his findings, kept as received: a portable skill's `SKILL.md`,

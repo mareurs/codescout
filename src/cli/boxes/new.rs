@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::core::RESERVED_KEYS;
-use super::templates::{self, Lifetime, Origin, Template};
+use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
 use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
 use crate::librarian::lifecycle::layout::TRACKERS_DIR;
@@ -211,9 +211,26 @@ pub async fn create(args: &BoxArgs, cwd: &Path) -> Outcome {
     let json = wants_json(args);
     match make(args, cwd, json).await {
         Ok(done) => done,
-        Err(reason) => not_done(json, &on_one_line(&reason)),
+        Err(reason) => {
+            let reason = on_one_line(&reason);
+            let mut out = not_done(json, &reason);
+            // The door counts a template file as a document with a key, unless the repository
+            // lists the folder in its key-space file: say so, one line under the refusal.
+            if reason.contains(&format!("{TEMPLATES_DIR}/")) {
+                out.stdout = if json {
+                    let v = json!({"done": false, "not_done": reason, "hint": KEY_SPACE_HINT});
+                    format!("{v}\n")
+                } else {
+                    format!("{}{KEY_SPACE_HINT}\n", out.stdout)
+                };
+            }
+            out
+        }
     }
 }
+
+/// The remedy of a key that a template file already holds.
+const KEY_SPACE_HINT: &str = "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document";
 
 /// `text` with each line break turned into a space: a refusal is one line.
 fn on_one_line(text: &str) -> String {

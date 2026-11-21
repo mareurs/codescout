@@ -1381,19 +1381,75 @@ fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
     assert!(!fx.root.join("docs/trackers").exists());
 }
 
-/// BUG docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md: the door's key
-/// check finds the key `notes` in the template file `.codescout/templates/notes.md`.
+/// The gate side: `codescout key-gate` (in process, over the index of the fixture) reports no key
+/// problem for the repository after the make, and reports the clash when the exclusion is not in
+/// the index. The door and the gate read one rule.
 #[test]
-#[ignore = "bug: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md"]
 fn a_repository_singleton_template_makes_its_one_ledger() {
     let fx = repo_fixture();
     singleton_notes_template(&fx);
+    std::fs::write(
+        fx.root.join(".codescout/key-space.toml"),
+        "exclude = [\".codescout/templates\"]\n",
+    )
+    .unwrap();
     let made = boxed(&fx, &["new", "notes", "--title", "N"]);
     assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
     assert!(fx
         .root
         .join("docs/trackers/ledgers/notes/readme.md")
         .is_file());
+
+    let gate = |fx: &Fixture| {
+        git(&fx.root, &["add", "-A"]);
+        let args = codescout::cli::key_gate::KeyGateArgs {
+            project: Some(fx.root.clone()),
+            staged: false,
+            json: false,
+        };
+        codescout::cli::key_gate::evaluate(&args, &fx.root)
+    };
+    let clean = gate(&fx);
+    assert_eq!(clean.code, 0, "{}", clean.stdout);
+
+    // Control: without the exclusion in the index the gate sees the clash the door refuses.
+    git(
+        &fx.root,
+        &["rm", "-q", "--cached", ".codescout/key-space.toml"],
+    );
+    let clash = codescout::cli::key_gate::evaluate(
+        &codescout::cli::key_gate::KeyGateArgs {
+            project: Some(fx.root.clone()),
+            staged: false,
+            json: false,
+        },
+        &fx.root,
+    );
+    assert_eq!(clash.code, 1, "{}", clash.stdout);
+}
+
+/// With no exclusion the door refuses a singleton whose template file holds its key, and the
+/// refusal says what to add. Nothing is made.
+#[test]
+fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let mut lines = shown.lines();
+    let first = lines.next().unwrap();
+    assert!(
+        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes.md"),
+        "{shown}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some("list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document"),
+        "{shown}"
+    );
+    assert_eq!(lines.next(), None, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
 }
 
 /// The repository template `notes`: a ledger, and one per repository.
