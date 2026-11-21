@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: Seven readers of usage.db would count call:doc rows as MCP calls; four are fixed, three and the scope label stay open
+closed: 2026-11-21
 created: 2026-11-19
 entry_kind: finding
 log:
 - '2026-11-19 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
-status_since: 2026-11-19
+- '2026-11-21 open -> done codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+status_since: 2026-11-21
 ---
 
 The audit of every reader of `tool_calls`, after `codescout call doc` began to write `call:doc` rows (plan 2026-11-18-door-records-usage, landed on experiments at `455ec3f7c`), covered 29 table rows: the plan's reader files, those found by a second case-insensitive grep, and the consumers of `query_stats`. Full table and method: `docs/research/2026-11-19-door-usage-usage-db-reader-audit.md`.
