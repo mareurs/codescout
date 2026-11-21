@@ -1,11 +1,13 @@
 ---
 id: '08ee16941a0b5db2'
 kind: bug
-status: open
+status: fixed
 title: doc move's citation scan reports zero citers when GIT_DIR or GIT_COMMON_DIR is exported, and canonical_checkout returns another tree when GIT_WORK_TREE is exported
 tags:
 - cluster/repro-env-diverges-from-gate-env
+closed: 2026-11-21
 opened: 2026-11-21
+unverified: 'STANDING: whether any real process that reaches files_mentioning or canonical_checkout exports a GIT_* variable is not established. The exit-1 ambiguity of the citation scan (no match versus another repository) is not removed, only its cause.'
 ---
 
 ## Summary
@@ -51,11 +53,18 @@ None.
 
 ## Fix
 
-Build both commands with the six names of `GIT_REDIRECTING_ENV` removed, as `scan::git` and `open::git_command` do. Tests: a child process with the variable exported, as in `exported_common_dir_does_not_change_the_scan` in `src/librarian/lifecycle/scan.rs`.
+Both commands remove the six names of `GIT_REDIRECTING_ENV` with the loop of `open::git_command`. No shared builder was added.
+
+## Fix provenance
+
+- **SHA:** `eec532f32d6a` (`experiments`)
+- **patch-id:** `b0f5650bed6b`
+
+Fast-forward merge, no merge commit. Full gate green on the tree rebased onto `a06f9d7dd`. `experiments` then moved by four documents; one of them is globbed by `tests/test_box_frictions_schema.py`, which ran green after the rebase.
 
 ## Tests added
 
-Unknown — under investigation.
+Three unix-only child-process tests, each with a control that the exported variable changes bare git's answer: `GIT_DIR` and `GIT_COMMON_DIR` for `files_mentioning` (`src/librarian/tools/mv.rs`), `GIT_WORK_TREE` for `canonical_checkout` (`src/tools/native_provenance_fence/tests.rs`). Mutation: dropping the matching name at its site turns only that test red, at the final assertion. Dropping an unrelated variable from the child turns the `mv.rs` tests red at the control.
 
 ## Workarounds
 
@@ -63,7 +72,7 @@ None needed when no process exports a `GIT_*` variable.
 
 ## Resume
 
-Found by the git spawn audit and measured on 2026-11-21. Not fixed. The other production sites that scrub none (`key_gate.rs:131`, `commit.rs:62`, `trackers.rs:882`, `observe.rs:129`) are not measured here.
+Fixed. The other production sites that scrub none (`key_gate.rs:131`, `commit.rs:62`, `trackers.rs:882`, `observe.rs:129`) are not measured; `key_gate.rs:131` inherits the environment on purpose, and `commit.rs:62` sets a private index.
 
 ## References
 
