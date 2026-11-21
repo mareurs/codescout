@@ -975,6 +975,18 @@ struct DerivedDoc {
     names: DocNames,
 }
 
+/// Whether `git_root`, the repository a catalog row's directory lies in, is another checkout nested
+/// strictly below the session checkout's `root` (a linked worktree under `.worktrees/`), rather
+/// than `root` itself. Both sides go through `comparable` (production: `comparable_path`, the rule
+/// `containing_root` applies), so one location in two spellings is the same checkout: the catalog's
+/// Windows `//?/C:/…` against the session's `\\?\C:\…`, or a trailing separator. Strictly below
+/// means a separator follows `root`, so a sibling sharing its prefix (`/r/co2` beside `/r/co`) is
+/// not nested. Pure, so the rule is tested on every host with either spelling.
+fn nested_checkout(root: &Path, git_root: &Path, comparable: impl Fn(&Path) -> Vec<u8>) -> bool {
+    let (root, git_root) = (comparable(root), comparable(git_root));
+    git_root.len() > root.len() && git_root.starts_with(&root) && git_root[root.len()] == b'/'
+}
+
 /// Where scans 25-44 take their documents from (E4d Task 3b).
 ///
 /// `Old` is the old catalog: each scan runs its own query, as it did before this type existed, so
@@ -1079,8 +1091,9 @@ impl DocSource {
                 }
                 let dir = path.parent().unwrap_or(path);
                 *nested.entry(dir.to_path_buf()).or_insert_with(|| {
-                    crate::librarian::current_project::lookup_git_root(dir)
-                        .is_some_and(|git_root| git_root != *root)
+                    crate::librarian::current_project::lookup_git_root(dir).is_some_and(
+                        |git_root| nested_checkout(root, &git_root, super::comparable_path),
+                    )
                 })
             });
             out.extend(docs.iter().filter(|d| keep(d)).map(|d| ScanDoc {
@@ -17243,6 +17256,99 @@ mod tests {
             fences[0]
         );
         assert!(fences[0].get("key").is_none(), "{}", fences[0]);
+    }
+
+    /// The nesting rule of the derived population (Task 3b review I1), on every host: only a git
+    /// root strictly below the session root is another checkout. The same location in another
+    /// spelling (the catalog's Windows `//?/C:/…` against `\\?\C:\…`, a trailing separator) is the
+    /// session's own checkout, and a sibling sharing the root's prefix is neither nested nor the
+    /// root. `native` is the comparison this host runs (`comparable_path`); `windows` is what
+    /// `comparable_path` runs on Windows (`windows_comparable`, trailing separators trimmed), so
+    /// the Windows spellings are checked on a Unix CI host too.
+    // mutation (run 2026-11-21): decide by plain `git_root != root`: red, first at the sibling
+    // case (`/r/co` vs `/r/co2`: true, want false).
+    #[test]
+    fn a_nested_checkout_is_a_git_root_strictly_below_the_root_in_any_spelling() {
+        use std::path::Path;
+        let native = super::super::comparable_path;
+        let windows = |p: &Path| {
+            let mut s = super::super::windows_comparable(&p.to_string_lossy()).into_bytes();
+            while s.last() == Some(&b'/') {
+                s.pop();
+            }
+            s
+        };
+        for (root, git_root, nested, why) in [
+            ("/r/co", "/r/co", false, "the root itself"),
+            (
+                "/r/co",
+                "/r/co/",
+                false,
+                "the root with a trailing separator",
+            ),
+            (
+                "/r/co/",
+                "/r/co",
+                false,
+                "a root spelled with a trailing separator",
+            ),
+            (
+                "/r/co",
+                "/r/co/.worktrees/wt",
+                true,
+                "a worktree below the root",
+            ),
+            (
+                "/r/co",
+                "/r/co2",
+                false,
+                "a sibling sharing the root's prefix",
+            ),
+            ("/r/co", "/r", false, "the root's parent"),
+        ] {
+            assert_eq!(
+                nested_checkout(Path::new(root), Path::new(git_root), native),
+                nested,
+                "native: {why} ({root} vs {git_root})"
+            );
+            assert_eq!(
+                nested_checkout(Path::new(root), Path::new(git_root), windows),
+                nested,
+                "windows rule: {why} ({root} vs {git_root})"
+            );
+        }
+        for (root, git_root, nested, why) in [
+            (
+                r"\\?\C:\x",
+                "//?/C:/x",
+                false,
+                "one root, the session's and the catalog's spelling",
+            ),
+            (
+                r"\\?\C:\x\",
+                "//?/C:/x",
+                false,
+                "the same, with a trailing separator",
+            ),
+            (
+                r"\\?\C:\x",
+                "//?/C:/x/.worktrees/wt",
+                true,
+                "a worktree, catalog spelling",
+            ),
+            (
+                r"\\?\C:\x",
+                "//?/C:/x2",
+                false,
+                "a sibling sharing the prefix, catalog spelling",
+            ),
+        ] {
+            assert_eq!(
+                nested_checkout(Path::new(root), Path::new(git_root), windows),
+                nested,
+                "windows rule: {why} ({root} vs {git_root})"
+            );
+        }
     }
 
     /// The derived index reads the checkout, not the catalog: a bug record the old catalog does
