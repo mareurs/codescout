@@ -252,6 +252,7 @@ def test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filt
     assert len(bug) == 1
     assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating"}
     assert any("docs/trackers/ledgers/frictions" in json.dumps(f) for f in world.finds)
+    assert not any("docs/trackers/frictions/" in json.dumps(f) for f in world.finds)
 
 
 def test_the_status_is_passed_through_and_never_chosen(world, monkeypatch, capsys):
@@ -467,18 +468,15 @@ def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsy
     assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
 
 
-def test_a_friction_still_in_the_old_folder_is_a_candidate(world, monkeypatch, capsys):
-    # Until the frictions migration runs, the records live in docs/trackers/frictions/, and a
-    # search of the migration target alone finds none of them (bug 84b8087754e20965).
+def test_an_evidence_file_in_the_old_folder_is_not_a_candidate(world, monkeypatch, capsys):
+    # The migration ran: docs/trackers/frictions/ holds evidence files, not entries, and the
+    # entries are in the collection. A hit on an evidence file would list a friction twice.
     world.friction_rows = [
         row("Evidence — edit tool drops the final newline", path="docs/trackers/frictions/edit-newline.md", rid="f"),
     ]
     code, out = run(world, monkeypatch, capsys, good())
     assert code == 0, out
-    assert out.splitlines()[1:] == [
-        "candidates:",
-        "- docs/trackers/frictions/edit-newline.md: Evidence — edit tool drops the final newline",
-    ]
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
 
 
 def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, capsys):
@@ -493,13 +491,3 @@ def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, ca
     ]
 
 
-def test_the_old_ledger_and_its_statistics_are_not_candidates(world, monkeypatch, capsys):
-    # The old folder holds the ledger itself and a statistics page beside the evidence files;
-    # neither is one friction.
-    world.friction_rows = [
-        row("Edit tool drops the final newline ledger", path="docs/trackers/frictions/frictions.md", rid="l"),
-        row("Edit tool drops the final newline statistics", path="docs/trackers/frictions/statistics.md", rid="s"),
-    ]
-    code, out = run(world, monkeypatch, capsys, good())
-    assert code == 0, out
-    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
