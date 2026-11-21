@@ -692,6 +692,193 @@ async fn cross_root_cites_come_from_the_derived_cross_repo_edges() {
     assert_eq!(umbrella["catalog_health"]["cross_root_cites_edges"], 0);
 }
 
+/// Review I1 (fix round 1): the relevance exemption reaches a derived sibling's document. A
+/// session document cites `[[sib/target]]`; at `scope=project` the sibling's finding on that
+/// document is admitted (it is cited from the project), and its finding on a document nothing
+/// cites stays out. The sibling is opted in, so the row comes from its index, named by checkout.
+// mutation: give `admit` no id for every derived document, the sibling's included.
+#[tokio::test]
+async fn a_cited_document_of_a_derived_sibling_is_admitted_at_scope_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let cites = doc("spec", "active", "A", "", "See [[sib/target]].\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/notes/a.md", cites.as_str())],
+    );
+    let sib = member(
+        &base,
+        "sib",
+        "sib",
+        &[
+            ("docs/notes/target.md", FENCE),
+            ("docs/notes/other.md", FENCE),
+        ],
+    );
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib], &[], true);
+
+    let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[("sib", "docs/notes/target.md")]),
+        "{report:#}"
+    );
+}
+
+/// Review I1 (fix round 1): the same for a sibling that has not opted in. Its documents come
+/// from the old catalog (R16), and the cite resolves into that member through its catalog rows
+/// (the key of each row's path below the member's root), so its cited row is admitted with its
+/// catalog id and the uncited one is not.
+// mutation: skip a cite whose target member is not served from its derived index.
+#[tokio::test]
+async fn a_cited_document_of_a_sibling_that_has_not_opted_in_is_admitted_at_scope_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let cites = doc("spec", "active", "A", "", "See [[osib/target]].\n");
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/notes/a.md", cites.as_str())],
+    );
+    let osib = member_not_opted_in(&base, "osib", "osib");
+    std::fs::create_dir_all(osib.join("docs/notes")).unwrap();
+    for rel in ["docs/notes/target.md", "docs/notes/other.md"] {
+        std::fs::write(osib.join(rel), FENCE).unwrap();
+    }
+    let catalog = [
+        TestArtifactRowBuilder::new("00000000000000c1")
+            .with_abs_path(osib.join("docs/notes/target.md"))
+            .build(),
+        TestArtifactRowBuilder::new("00000000000000c2")
+            .with_abs_path(osib.join("docs/notes/other.md"))
+            .build(),
+    ];
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &catalog, true);
+
+    let report = call(&ctx, json!({"scope": "project"})).await.unwrap();
+
+    let target = osib.join("docs/notes/target.md").display().to_string();
+    assert_eq!(
+        located(&report, "unterminated_fence"),
+        pairs(&[("-", target.as_str())]),
+        "{report:#}"
+    );
+    assert_eq!(
+        rows(&report, "unterminated_fence")[0]["artifact_id"],
+        "00000000000000c1"
+    );
+}
+
+/// Review I2a (fix round 1): in a linked-worktree session the corpus holds two copies of the
+/// session's repository. A sibling's citations of an entry of that repository, bare and
+/// qualified, are priced once, on the session's copy: the copies are one repository, so they do
+/// not make the token Ambiguous. Three bare and two qualified citations, so the entry reaches the
+/// floor of five only if both kinds count.
+// mutation: resolve a bare token within the citer's own checkout only, and over every definer
+// otherwise.
+#[tokio::test]
+async fn a_sibling_citing_an_entry_of_a_worktree_sessions_repository_still_prices_it() {
+    let ledger = doc(
+        "tracker",
+        "active",
+        "X",
+        "entry_prefix: XE\n",
+        "## XE-1 — undeclared entry\n\nBody.\n",
+    );
+    let (tmp, main, _wt, project) = linked_worktree(&[("docs/trackers/x.md", ledger.as_str())]);
+    let base = base_of(&tmp);
+    let bare = doc("spec", "active", "C", "", "See XE-1.\n");
+    let qualified = doc("spec", "active", "Q", "", "See checkout:XE-1.\n");
+    let sib = member(
+        &base,
+        "sib",
+        "sib",
+        &[
+            ("docs/notes/cite-1.md", bare.as_str()),
+            ("docs/notes/cite-2.md", bare.as_str()),
+            ("docs/notes/cite-3.md", bare.as_str()),
+            ("docs/notes/cite-4.md", qualified.as_str()),
+            ("docs/notes/cite-5.md", qualified.as_str()),
+        ],
+    );
+    let project = crate::librarian::current_project::CurrentProject {
+        umbrella: Some("u".into()),
+        ..project
+    };
+    let ctx = umbrella_ctx(project, &[&main, &sib], &[], true);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "entry_cited_from_outside_but_undeclared"),
+        pairs(&[("-", "docs/trackers/x.md")]),
+        "{report:#}"
+    );
+}
+
+/// Review I2b (fix round 1): a citation qualified with another repository's name
+/// (`sib:XE-1` written in `alpha`) is not credited to the citer's own definer when that
+/// repository defines the token too: two repositories define it, and that stays Ambiguous, as on
+/// the old path. The control, a sibling of that name that does not define the token, shows the
+/// fixture prices the entry otherwise.
+// mutation: resolve a bare token within the citer's own checkout first.
+#[tokio::test]
+async fn a_qualified_citation_of_another_repository_is_not_credited_to_the_citers_own_definer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let ledger = doc(
+        "tracker",
+        "active",
+        "X",
+        "entry_prefix: XE\n",
+        "## XE-1 — undeclared entry\n\nBody.\n",
+    );
+    let citer = doc("spec", "active", "C", "", "See sib:XE-1.\n");
+    let mut files: Vec<(String, String)> = vec![("docs/trackers/x.md".into(), ledger.clone())];
+    for n in 1..=5 {
+        files.push((format!("docs/notes/cite-{n}.md"), citer.clone()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(r, t)| (r.as_str(), t.as_str()))
+        .collect();
+    let alpha = member(&base, "alpha", "alpha", &refs);
+    let defining = member(
+        &base,
+        "sib",
+        "sib",
+        &[("docs/trackers/sx.md", ledger.as_str())],
+    );
+    let silent = member(&base, "sib-empty", "sib", &[("docs/notes/n.md", KEY_DOC)]);
+
+    let both = call(
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &defining], &[], true),
+        json!({"scope": "project"}),
+    )
+    .await
+    .unwrap();
+    let control = call(
+        &umbrella_ctx(in_umbrella(&alpha), &[&alpha, &silent], &[], true),
+        json!({"scope": "project"}),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        located(&control, "entry_cited_from_outside_but_undeclared"),
+        pairs(&[("-", "docs/trackers/x.md")]),
+        "the control: alpha alone defines XE-1: {control:#}"
+    );
+    assert!(
+        located(&both, "entry_cited_from_outside_but_undeclared").is_empty(),
+        "two repositories define XE-1: {both:#}"
+    );
+}
+
 /// Review t3bm1: a `TRACKED <hex>` home the derived path resolves to a document is named by its
 /// key too, beside the hex the caveat holds.
 // mutation: name the resolved home by the hex alone.

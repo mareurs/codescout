@@ -128,6 +128,10 @@ pub(super) struct Member {
     pub(super) repo: String,
     /// The session's own checkout.
     pub(super) session: bool,
+    /// A checkout of the session's repository (the session's own, its main checkout, a linked
+    /// worktree at `scope=repo`): its documents are copies of the session repository's, which
+    /// the exposure count treats as one repository.
+    pub(super) session_repository: bool,
     /// Admitted by the report whole, whatever the scope's roots say: a checkout of the repository
     /// at `scope=repo` (a linked worktree need not lie under the main checkout).
     pub(super) whole: bool,
@@ -301,18 +305,27 @@ impl DocSource {
     /// The relevance exemption's inputs from the derived `cross_repo` edges (E4d Task 3c): the old
     /// ids of the documents outside the scope that a document inside it cites, and the number of
     /// such citations. A citation counts when its document is inside (`inside`, or a member the
-    /// report takes whole), it names a member served from its index by that member's repository
-    /// name, exactly one document of that member holds the key, and that document is outside. A
-    /// citation of a repository no member serves from its index resolves to nothing and is skipped
-    /// (fail closed, as the catalog form skips a `dst_ref` it cannot resolve). `None` on `Old`.
+    /// report takes whole), it names a member by that member's repository name, exactly one
+    /// document of that member holds the key, and that document is outside.
+    ///
+    /// The cited member is read from its own store (E4d-R16): a member served from its index
+    /// through its derived documents, and any other member (not opted in, pending, failed)
+    /// through its old catalog rows, each keyed by its path below the member's root
+    /// ([`key_of`](crate::librarian::identity::key::key_of)), its catalog id the old id. A
+    /// citation of a repository no member serves resolves to nothing and is skipped (fail
+    /// closed). `None` on `Old`.
     pub(super) fn cross_root_cites(
         &self,
+        conn: &rusqlite::Connection,
         inside: impl Fn(&Path) -> bool,
-    ) -> Option<(BTreeSet<String>, usize)> {
-        let DocSource::Derived { members, .. } = self else {
-            return None;
+    ) -> Result<Option<(BTreeSet<String>, usize)>> {
+        let DocSource::Derived { members, git_roots } = self else {
+            return Ok(None);
         };
         let within = |member: &Member, path: &Path| member.whole || inside(path);
+        // Member index -> (key, catalog id, abs_path) of its catalog rows, built on first need.
+        let mut catalog_keys: HashMap<usize, Vec<(String, String, String)>> = HashMap::new();
+        let mut catalog_rows: Option<Vec<(String, String)>> = None;
         let mut cited = BTreeSet::new();
         let mut edges = 0usize;
         for source in members.iter().filter(|m| m.source == Source::Derived) {
@@ -320,27 +333,80 @@ impl DocSource {
                 if !within(source, &source.root.join(&cite.src_rel_path)) {
                     continue;
                 }
-                let Some(target) = members
+                let derived = members
                     .iter()
-                    .find(|m| m.source == Source::Derived && m.repo == cite.repo)
-                else {
-                    continue;
+                    .find(|m| m.source == Source::Derived && m.repo == cite.repo);
+                let (target, holder) = match derived {
+                    Some(target) => {
+                        let mut holders = target
+                            .docs
+                            .iter()
+                            .filter(|d| d.key.as_deref() == Some(cite.key.as_str()))
+                            .map(|d| (d.old_id.clone(), target.root.join(&d.rel_path)));
+                        match (holders.next(), holders.next()) {
+                            (Some(only), None) => (target, only),
+                            _ => continue,
+                        }
+                    }
+                    None => {
+                        let Some((index, target)) = members
+                            .iter()
+                            .enumerate()
+                            .find(|(_, m)| m.source != Source::Derived && m.repo == cite.repo)
+                        else {
+                            continue;
+                        };
+                        if !catalog_keys.contains_key(&index) {
+                            if catalog_rows.is_none() {
+                                let mut stmt = conn.prepare("SELECT id, abs_path FROM artifact")?;
+                                let rows = stmt
+                                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                                    .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+                                catalog_rows = Some(rows);
+                            }
+                            let keyed = catalog_keys.entry(index).or_default();
+                            let root = target.root.to_string_lossy();
+                            for (id, abs_path) in catalog_rows.iter().flatten() {
+                                if Self::member_of(members, git_roots, Path::new(abs_path))
+                                    != Some(index)
+                                {
+                                    continue;
+                                }
+                                let Some(rel) = crate::librarian::tools::rel_path_below(
+                                    &root,
+                                    abs_path,
+                                    cfg!(windows),
+                                ) else {
+                                    continue;
+                                };
+                                if let Ok(key) = crate::librarian::identity::key::key_of(&rel) {
+                                    keyed.push((
+                                        key.as_str().to_string(),
+                                        id.clone(),
+                                        abs_path.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                        let mut holders = catalog_keys[&index]
+                            .iter()
+                            .filter(|(key, _, _)| *key == cite.key)
+                            .map(|(_, id, abs_path)| (id.clone(), PathBuf::from(abs_path)));
+                        match (holders.next(), holders.next()) {
+                            (Some(only), None) => (target, only),
+                            _ => continue,
+                        }
+                    }
                 };
-                let mut holders = target
-                    .docs
-                    .iter()
-                    .filter(|d| d.key.as_deref() == Some(cite.key.as_str()));
-                let (Some(doc), None) = (holders.next(), holders.next()) else {
-                    continue;
-                };
-                if within(target, &target.root.join(&doc.rel_path)) {
+                let (old_id, abs_path) = holder;
+                if within(target, &abs_path) {
                     continue;
                 }
-                cited.insert(doc.old_id.clone());
+                cited.insert(old_id);
                 edges += 1;
             }
         }
-        Some((cited, edges))
+        Ok(Some((cited, edges)))
     }
 }
 
@@ -435,6 +501,8 @@ struct Planned {
     /// it is read for the exposure corpus only (Ruling 17).
     report: bool,
     whole: bool,
+    /// See [`Member::session_repository`].
+    session_repository: bool,
     state: OptIn,
 }
 
@@ -459,6 +527,7 @@ fn plan(planned: &mut Vec<Planned>, mut new: Planned, main: bool) {
     {
         known.report |= new.report;
         known.whole |= new.whole;
+        known.session_repository |= new.session_repository;
         return;
     }
     let taken = |name: &str| planned.iter().any(|p| p.name == name);
@@ -481,6 +550,7 @@ fn planned(root: PathBuf, repo: String, report: bool, whole: bool, state: OptIn)
         session: false,
         report,
         whole,
+        session_repository: false,
         state,
     }
 }
@@ -516,6 +586,7 @@ fn plan_members(
     };
     let session = Planned {
         session: true,
+        session_repository: true,
         ..planned(
             cp.git_root.clone(),
             checkout_name(&cp.git_root),
@@ -527,7 +598,10 @@ fn plan_members(
     plan(&mut members, session, false);
     if let Some(main) = &cp.main_root {
         let state = opt_in_state(main);
-        let main_checkout = planned(main.clone(), checkout_name(main), true, repo_scope, state);
+        let main_checkout = Planned {
+            session_repository: true,
+            ..planned(main.clone(), checkout_name(main), true, repo_scope, state)
+        };
         plan(&mut members, main_checkout, true);
     }
     if repo_scope {
@@ -538,11 +612,11 @@ fn plan_members(
             };
             let state = opt_in_state(&worktree);
             let repo = checkout_name(&worktree);
-            plan(
-                &mut members,
-                planned(worktree, repo, true, true, state),
-                false,
-            );
+            let worktree = Planned {
+                session_repository: true,
+                ..planned(worktree, repo, true, true, state)
+            };
+            plan(&mut members, worktree, false);
         }
     }
     if cp.umbrella.is_some() {
@@ -721,6 +795,7 @@ pub(super) async fn read_derived_checks(ctx: &ToolContext, scope: Scope) -> Deri
             name: p.name,
             repo: p.repo,
             session: p.session,
+            session_repository: p.session_repository,
             whole: p.whole,
             source,
             docs,

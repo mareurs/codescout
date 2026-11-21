@@ -144,6 +144,10 @@ pub(super) struct DoctorScope {
     /// existing remedy; `None` is instead reported as "not computed" and the remedy
     /// is suppressed outright.
     cross_root_cites_edges: Option<usize>,
+    /// The old ids the derived `cross_repo` edges cite from inside `roots`, at the same bar as
+    /// `cited_from_here` (E4d Task 3c, set by [`Self::serve`]). Read only by the exemption of a row
+    /// about a document ([`Self::admit_doc`]), so the catalog checks keep the catalog's set (R9).
+    cited_from_derived: BTreeSet<String>,
     /// Declared-umbrella member roots (`umbrella_member_roots(ctx)`), computed
     /// UNCONDITIONALLY here regardless of `scope` — 2026-09-09 review round 1,
     /// Important 5 (a coordinator finding, not the reviewer's). Before this field
@@ -259,6 +263,7 @@ impl DoctorScope {
             below_floor_out_of_scope: BTreeMap::new(),
             cited_from_here,
             cross_root_cites_edges,
+            cited_from_derived: BTreeSet::new(),
             umbrella_roots,
             door: crate::librarian::read_door::ReadDoor::new(
                 crate::librarian::tools::managed_roots(ctx),
@@ -268,20 +273,27 @@ impl DoctorScope {
     }
 
     /// Serve scans 25-44 their documents from `docs` from here on (see the field doc). On the
-    /// derived path the relevance exemption's inputs come from the derived `cross_repo` edges
-    /// ([`super::DocSource::cross_root_cites`]) in place of the old catalog's cites tables, at a
-    /// scope with roots (E4d Task 3c).
-    pub(super) fn serve(&mut self, docs: super::DocSource) {
+    /// derived path, at a scope with roots, the relevance exemption of a row about a document
+    /// (`admit_doc`) also reads the derived `cross_repo` edges
+    /// ([`super::DocSource::cross_root_cites`], resolved in each cited member's own store), and
+    /// `cross_root_cites_edges` counts them (E4d Task 3c). The catalog's `cited_from_here` stays
+    /// as [`Self::new`] computed it, for the catalog checks (E4d-R9).
+    pub(super) fn serve(
+        &mut self,
+        docs: super::DocSource,
+        conn: &rusqlite::Connection,
+    ) -> Result<()> {
         if !self.roots.is_empty() {
             let roots = &self.roots;
             if let Some((cited, edges)) =
-                docs.cross_root_cites(|path| containing_root(roots, path).is_some())
+                docs.cross_root_cites(conn, |path| containing_root(roots, path).is_some())?
             {
-                self.cited_from_here = cited;
+                self.cited_from_derived = cited;
                 self.cross_root_cites_edges = Some(edges);
             }
         }
         self.docs = docs;
+        Ok(())
     }
 
     /// Where scans 25-44 take their documents from (see the field doc).
@@ -307,23 +319,31 @@ impl DoctorScope {
             .is_some_and(|member| member.whole)
     }
 
-    /// The id [`Self::admit`] is given for `doc`: its old id on the old path; none for a document
-    /// of the derived index, so the relevance exemption, keyed by an old catalog id for a row of
-    /// another checkout, does not apply to it.
-    fn admit_id(doc: &super::ScanDoc) -> &str {
+    /// The id [`Self::admit`] is given for `doc`: its old id, which the relevance exemption looks
+    /// up, except for a derived document of the session's own checkout, which gets none (E4d
+    /// Task 3b: the exemption is for a row of ANOTHER checkout, and the session's own document is
+    /// outside `roots` only when the project is a subdirectory of its repository). A derived
+    /// document of another member (an umbrella sibling) keeps its old id, as its catalog row did.
+    fn admit_id<'d>(&self, doc: &'d super::ScanDoc) -> &'d str {
+        let session = doc
+            .member
+            .and_then(|index| self.docs.member(index))
+            .is_some_and(|member| member.session);
         match &doc.names {
-            None => &doc.id,
-            Some(_) => "",
+            Some(_) if session => "",
+            _ => &doc.id,
         }
     }
 
-    /// The gate for a row about `doc`: [`Self::admit`] with its file (and its old id on the old
-    /// path), or `true` for a document of a member the report takes whole.
+    /// The gate for a row about `doc`: [`Self::admit`] with its file and [`Self::admit_id`], the
+    /// relevance exemption reading the derived citations too, or `true` for a document of a
+    /// member the report takes whole.
     pub(super) fn admit_doc(&mut self, check: &str, doc: &super::ScanDoc) -> bool {
         if self.whole(doc) {
             return true;
         }
-        self.admit(check, Self::admit_id(doc), &doc.abs_path)
+        let id = self.admit_id(doc).to_string();
+        self.admit_with(check, &id, &doc.abs_path, true)
     }
 
     /// Whether the report covers `doc`, without a tally: [`Self::contains`] of its file, or a
@@ -332,17 +352,15 @@ impl DoctorScope {
         self.whole(doc) || self.contains(Path::new(&doc.abs_path))
     }
 
-    /// [`Self::note_below_floor`] for a row about `doc`, with the id [`Self::admit_doc`] gives it,
-    /// and in scope when the report takes its member whole.
+    /// [`Self::note_below_floor`] for a row about `doc`, with the id and the citations
+    /// [`Self::admit_doc`] gives it, and in scope when the report takes its member whole.
     pub(super) fn note_below_floor_doc(&mut self, check: &str, doc: &super::ScanDoc) {
         if self.whole(doc) {
-            *self
-                .below_floor_in_scope
-                .entry(check.to_string())
-                .or_insert(0) += 1;
+            self.tally_below_floor(check, true);
             return;
         }
-        self.note_below_floor(check, Self::admit_id(doc), &doc.abs_path);
+        let id = self.admit_id(doc).to_string();
+        self.note_below_floor(check, &id, &doc.abs_path, true);
     }
 
     /// The run's read door (see the field doc).
@@ -392,6 +410,12 @@ impl DoctorScope {
     /// Important 4 — the reviewer's own planning error, not the implementer's: Ruling C
     /// assumed the uniform shape before this site existed).
     pub(super) fn admit(&mut self, check: &str, id: &str, abs_path: &str) -> bool {
+        self.admit_with(check, id, abs_path, false)
+    }
+
+    /// [`Self::admit`], whose relevance exemption also reads the derived citations when
+    /// `derived` (a row about a document, [`Self::admit_doc`]).
+    fn admit_with(&mut self, check: &str, id: &str, abs_path: &str, derived: bool) -> bool {
         // 2026-09-09 review, round 2, PROMOTED: `Violation::new` (`src/librarian/tools/
         // doctor.rs`) validates its own `check` argument this same way, on the
         // reasoning that an undeclared name is a programming error, not data — a
@@ -403,7 +427,7 @@ impl DoctorScope {
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
              scoped_out() will hold a bucket no fold ever reads"
         );
-        if self.would_admit(check, id, abs_path) {
+        if self.would_admit(check, id, abs_path, derived) {
             return true;
         }
         // The relevance exemption is applied by `would_admit` (above), which used to be
@@ -501,7 +525,14 @@ impl DoctorScope {
     /// or undeclared) but is cited fewer than `EXPOSURE_THRESHOLD` times. Called by the
     /// scan itself at the point it `continue`s past the entry, BEFORE [`Self::admit`]; the
     /// candidate lands in the in-scope or out-of-scope tally by [`Self::would_admit`].
-    pub(super) fn note_below_floor(&mut self, check: &str, id: &str, abs_path: &str) {
+    /// `derived` is [`Self::would_admit`]'s.
+    pub(super) fn note_below_floor(
+        &mut self,
+        check: &str,
+        id: &str,
+        abs_path: &str,
+        derived: bool,
+    ) {
         debug_assert!(
             super::Check::from_wire(check).is_some(),
             "undeclared doctor check name {check:?} — add it to declare_checks! or \
@@ -510,7 +541,13 @@ impl DoctorScope {
         // Asked WITHOUT `admit`, so a withheld candidate that is also out of scope is not
         // double-tallied into `scoped_out` (whose sub-maps feed `entry_validity_scoped_by_
         // project` and the worklist-narrowing hint, and mean "rows refused by scope").
-        let bucket = if self.would_admit(check, id, abs_path) {
+        let in_scope = self.would_admit(check, id, abs_path, derived);
+        self.tally_below_floor(check, in_scope);
+    }
+
+    /// One below-floor candidate of `check`, in scope or out.
+    fn tally_below_floor(&mut self, check: &str, in_scope: bool) {
+        let bucket = if in_scope {
             &mut self.below_floor_in_scope
         } else {
             &mut self.below_floor_out_of_scope
@@ -537,11 +574,18 @@ impl DoctorScope {
     /// inside `roots`, or exempted by the relevance rule (a cited row under a declared
     /// umbrella member, for a check on the allow-list). Pure, so a caller can classify a
     /// row's scope without tallying a refusal into `scoped_out`.
-    pub(super) fn would_admit(&self, check: &str, id: &str, abs_path: &str) -> bool {
-        self.contains(Path::new(abs_path))
+    ///
+    /// With `derived` (a row about a document, E4d Task 3c), the relevance exemption also counts
+    /// `id` as cited from here when a derived `cross_repo` edge cites it.
+    pub(super) fn would_admit(&self, check: &str, id: &str, abs_path: &str, derived: bool) -> bool {
+        let abs_path = Path::new(abs_path);
+        self.contains(abs_path)
             || (super::Check::from_wire(check)
                 .is_some_and(super::Check::admits_relevance_exemption)
-                && self.known_elsewhere_row_is_relevant(id, Path::new(abs_path)))
+                && (self.known_elsewhere_row_is_relevant(id, abs_path)
+                    || (derived
+                        && self.cited_from_derived.contains(id)
+                        && containing_root(&self.umbrella_roots, abs_path).is_some())))
     }
 
     /// Task 7 (relevance exemption): how many `cites` edges — summed across

@@ -1456,7 +1456,7 @@ fn run_file_grain_scans(
     let cat = ctx.catalog.lock();
     let conn = &cat.conn;
     let mut s = scope::DoctorScope::new(super::super::scope::Scope::Project, ctx, conn).unwrap();
-    s.serve(docs);
+    s.serve(docs, conn).unwrap();
     let today = (chrono::Utc::now().date_naive()
         - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
     .num_days();

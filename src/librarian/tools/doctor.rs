@@ -1050,7 +1050,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         } => {
             // Scans 25-44 read each member checkout from its own store (E4d-R16): its derived
             // index when it was read, the old catalog otherwise.
-            doctor_scope.serve(docs);
+            doctor_scope.serve(docs, &cat.conn)?;
             (rows, ran, Some(not_run), Some(served))
         }
     };
@@ -4702,9 +4702,10 @@ fn entry_indegree(
 /// requested scope: every member checkout from its own store (the derived documents of each one
 /// served from its index, which every umbrella member is read for at every scope) and the old
 /// catalog's rows of every other checkout. A document the old catalog does not hold is priced,
-/// and so reaches the validity checks, like any other. Each row carries the member checkout it
-/// belongs to, so a bare token resolves within its citer's checkout first: a linked worktree and
-/// its main checkout define the same entries, and neither copy may make the other's ambiguous.
+/// and so reaches the validity checks, like any other. A row of a checkout of the session's
+/// repository (the session's own, its main checkout, a linked worktree at `scope=repo`) carries
+/// its [`RepoCopy`]: those checkouts hold copies of one repository's documents, and the exposure
+/// count treats the copies of one document as one definer ([`entry_indegree_over`]).
 fn entry_indegree_of(
     scope: &scope::DoctorScope,
     conn: &rusqlite::Connection,
@@ -4721,19 +4722,60 @@ fn entry_indegree_of(
                 scope.door(),
                 corpus
                     .into_iter()
-                    .map(|d| (d.abs_path, d.status, d.member))
+                    .map(|d| {
+                        let copy = repo_copy(scope.doc_source(), &d);
+                        (d.abs_path, d.status, copy)
+                    })
                     .collect(),
             )
         }
     }
 }
 
-/// [`entry_indegree`] over the corpus `rows`, each `(abs_path, status, checkout)`, in `abs_path`
-/// order. `checkout` is the member checkout of a derived-path row (`None` on the old path, and for
-/// a row of no member).
+/// One copy of a document of the session's repository in the exposure corpus (E4d Task 3c): the
+/// member checkout it is in, its path below that checkout, and whether that checkout is the
+/// session's own.
+struct RepoCopy {
+    checkout: usize,
+    rel_path: String,
+    session: bool,
+}
+
+/// The [`RepoCopy`] of a corpus row, when it belongs to a member checkout of the session's
+/// repository; `None` for every other row, and on the old path.
+fn repo_copy(docs: &DocSource, doc: &ScanDoc) -> Option<RepoCopy> {
+    let checkout = doc.member?;
+    let member = docs.member(checkout)?;
+    if !member.session_repository {
+        return None;
+    }
+    let rel_path = match &doc.names {
+        Some(names) => names.rel_path.clone(),
+        None => {
+            super::rel_path_below(&member.root.to_string_lossy(), &doc.abs_path, cfg!(windows))?
+        }
+    };
+    Some(RepoCopy {
+        checkout,
+        rel_path,
+        session: member.session,
+    })
+}
+
+/// [`entry_indegree`] over the corpus `rows`, each `(abs_path, status, copy)`, in `abs_path`
+/// order. `copy` names a row that is one copy of a document of the session's repository
+/// ([`RepoCopy`]; `None` on the old path).
+///
+/// Copies of one document are one definer (E4d Task 3c, review I2): a linked worktree and its
+/// main checkout define the same entries, and counting both copies would make every shared entry
+/// Ambiguous, for a citer in either copy and for a citer in another repository alike. Among the
+/// copies of one `rel_path` that define a token, the citer's own copy counts, else the session's,
+/// else the first. Definers in different repositories are left as they are: two repositories
+/// defining a token stay Ambiguous, as on the old path, whatever the citer's repository or
+/// qualifier. The old path carries no copies and resolves exactly as before.
 fn entry_indegree_over(
     door: &crate::librarian::read_door::ReadDoor,
-    rows: Vec<(String, String, Option<usize>)>,
+    rows: Vec<(String, String, Option<RepoCopy>)>,
 ) -> Result<std::collections::BTreeMap<(String, String), usize>> {
     use crate::librarian::tools::link_scan::extract::{
         entry_sections_memoized as entry_sections, extract_memoized as extract, CitationKind,
@@ -4759,11 +4801,11 @@ fn entry_indegree_over(
     // (path, text, citable) — `citable` is false for archived rows, so a citation FROM
     // one of them is gathered here but never counted below.
     let mut bodies: Vec<(String, String, bool)> = Vec::new();
-    // Path -> its member checkout, on the derived path only (empty on the old path).
-    let mut checkout_of: std::collections::HashMap<String, usize> = Default::default();
-    for (path, status, checkout) in rows {
-        if let Some(checkout) = checkout {
-            checkout_of.insert(path.clone(), checkout);
+    // Path -> the copy of a session-repository document it is (empty on the old path).
+    let mut copy_of: std::collections::HashMap<String, RepoCopy> = Default::default();
+    for (path, status, copy) in rows {
+        if let Some(copy) = copy {
+            copy_of.insert(path.clone(), copy);
         }
         if let Some(stem) = Path::new(&path).file_stem().and_then(|s| s.to_str()) {
             by_stem
@@ -4784,6 +4826,31 @@ fn entry_indegree_over(
         bodies.push((path, text, citable));
     }
 
+    // `paths` with the copies of one session-repository document collapsed to one, as seen by
+    // `citer`: its own copy, else the session's, else the first. Sorted; every other path kept.
+    let collapse = |paths: &mut dyn Iterator<Item = &String>, citer: &String| -> Vec<String> {
+        let home = copy_of.get(citer).map(|c| c.checkout);
+        let mut out: Vec<String> = Vec::new();
+        let mut copies: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
+        for path in paths {
+            match copy_of.get(path) {
+                Some(copy) => copies.entry(copy.rel_path.as_str()).or_default().push(path),
+                None => out.push(path.clone()),
+            }
+        }
+        for group in copies.into_values() {
+            let pick = group
+                .iter()
+                .find(|p| Some(copy_of[p.as_str()].checkout) == home)
+                .or_else(|| group.iter().find(|p| copy_of[p.as_str()].session))
+                .unwrap_or(&group[0]);
+            out.push((*pick).clone());
+        }
+        out.sort();
+        out.dedup();
+        out
+    };
+
     // Bare-token resolution — `resolve`'s `EntryToken` arm, and the fallback every
     // unresolvable qualified form lands on. `None` means "contributes no exposure":
     // undefined, self-cited, or ambiguous.
@@ -4794,20 +4861,15 @@ fn entry_indegree_over(
         if all.contains(citer) {
             return None; // the local definition wins — SelfCite, never exposure
         }
-        // On the derived path a token resolves within its citer's own checkout first (E4d
-        // Task 3c): a linked worktree and its main checkout are two copies of one repository,
-        // and counting both copies' definers would make every shared entry Ambiguous. Only
-        // when the citer's checkout defines nothing does the rule below see every definer.
-        // The old path carries no checkouts, so it always sees every definer.
-        let local: std::collections::BTreeSet<String> = match checkout_of.get(citer) {
-            Some(home) => all
-                .iter()
-                .filter(|d| checkout_of.get(*d) == Some(home))
-                .cloned()
-                .collect(),
-            None => Default::default(),
+        // Copies of one session-repository document are one definer (see the doc comment);
+        // the old path has no copies and keeps every definer.
+        let collapsed: std::collections::BTreeSet<String>;
+        let defs = if copy_of.is_empty() {
+            all
+        } else {
+            collapsed = collapse(&mut all.iter(), citer).into_iter().collect();
+            &collapsed
         };
-        let defs = if local.is_empty() { all } else { &local };
         let mut it = defs.iter();
         match (it.next(), it.next()) {
             // Exactly one definer resolves even when archived — archived is not
@@ -4844,8 +4906,18 @@ fn entry_indegree_over(
                     // A qualifier naming exactly one local file that DEFINES the token is
                     // a within-repo qualified citation, and resolves precisely. This one
                     // row is the whole change; every other shape falls through.
-                    let precise = match by_stem.get(qualifier).map(Vec::as_slice) {
-                        Some([only]) if definer.get(token).is_some_and(|d| d.contains(only)) => {
+                    // Copies of one session-repository file are one file here too.
+                    let collapsed: Vec<String>;
+                    let named: &[String] = match by_stem.get(qualifier) {
+                        Some(paths) if !copy_of.is_empty() => {
+                            collapsed = collapse(&mut paths.iter(), path);
+                            &collapsed
+                        }
+                        Some(paths) => paths,
+                        None => &[],
+                    };
+                    let precise = match named {
+                        [only] if definer.get(token).is_some_and(|d| d.contains(only)) => {
                             Some(only.clone())
                         }
                         _ => None,
