@@ -1,9 +1,16 @@
 """File one finding in the albert-feedback ledger, scrubbed and checked for duplicates.
 
-Input on stdin is one JSON object:
+Input is one JSON object, as the first argument or on stdin:
     {"entry_kind": "bug", "title": "...", "status": "open",
-     "fields": {"severity": "med", "surface": "...", "build": "..."}, "body": "..."}
+     "fields": {"severity": "med", "surface": "...", "build": "..."}}
 `status` is optional and goes through unchanged; the verb never picks `known` or `fixed`.
+The body comes raw from stdin with `--text`, so it never passes through JSON escaping:
+    codescout box albert-feedback file '{"entry_kind": "bug", "title": "...", "fields": {...}}'
+        --text body - <<'EOF'
+    **Did:** ... Backslashes and tabs stay as they are.
+    EOF
+`--text <field> <file>` reads a file instead. `--encoded` says the JSON came from `jq` or
+`json.dumps`. A whole object on stdin works too: `codescout box albert-feedback file < entry.json`.
 
 Output: the new entry's key on the first line, then `candidates:` and up to three lines
 `- <path or id>: <title>` (open bugs and frictions that look like the same finding), or
@@ -15,7 +22,6 @@ A refusal prints `NOT DONE — <reason>` and exits 2:
   - the input is not what the contract says.
 The entry is created through `codescout.doc.create`, the one write door; this verb opens no file.
 """
-import json
 import os
 import re
 import sys
@@ -58,11 +64,9 @@ def refuse(reason):
 
 def read_input():
     try:
-        data = json.loads(sys.stdin.read())
-    except (ValueError, OSError):
-        raise refuse("the input on stdin is not JSON; send one JSON object")
-    if not isinstance(data, dict):
-        raise refuse("the input must be one JSON object")
+        data, _ = codescout.read_input()
+    except codescout.InputError as e:
+        raise refuse(str(e))
     for name in ("entry_kind", "title", "body"):
         value = data.get(name)
         if not isinstance(value, str) or not value.strip():

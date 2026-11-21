@@ -119,6 +119,76 @@
       "field": "/edits/first/content",
       "text": "t",
       "expect": {"refused": "segment `first`"}
+    },
+    {
+      "name": "an index into an array of arrays reaches the inner item",
+      "input": {"a": [[{"x": 1}]]},
+      "field": "/a/0/0/y",
+      "text": "t",
+      "expect": {"input": {"a": [[{"x": 1, "y": "t"}]]}, "pointer": "/a/0/0/y"}
+    },
+    {
+      "name": "an empty segment names the empty-string key",
+      "input": {"": {}},
+      "field": "//k",
+      "text": "t",
+      "expect": {"input": {"": {"k": "t"}}, "pointer": "//k"}
+    },
+    {
+      "name": "an empty last segment names the empty-string key",
+      "input": {"a": {}},
+      "field": "/a/",
+      "text": "t",
+      "expect": {"input": {"a": {"": "t"}}, "pointer": "/a/"}
+    },
+    {
+      "name": "a non-ASCII key is reached as written",
+      "input": {"éè": {}},
+      "field": "/éè/ü",
+      "text": "t",
+      "expect": {"input": {"éè": {"ü": "t"}}, "pointer": "/éè/ü"}
+    },
+    {
+      "name": "an empty text is a value, not a missing one",
+      "input": {"action": "create"},
+      "field": "body",
+      "text": "",
+      "expect": {"input": {"action": "create", "body": ""}, "pointer": "/body"}
+    },
+    {
+      "name": "a target key holding null already holds a value",
+      "input": {"body": null},
+      "field": "body",
+      "text": "t",
+      "expect": {"refused": "`/body` already holds"}
+    },
+    {
+      "name": "an index with a leading zero is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}]},
+      "field": "/a/01/y",
+      "text": "t",
+      "expect": {"refused": "segment `01`"}
+    },
+    {
+      "name": "the dash index of RFC 6901 is not an existing item",
+      "input": {"a": [{"x": 1}]},
+      "field": "/a/-/y",
+      "text": "t",
+      "expect": {"refused": "segment `-`"}
+    },
+    {
+      "name": "an index written with non-ASCII digits is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}, {"x": 3}, {"x": 4}]},
+      "field": "/a/٣/y",
+      "text": "t",
+      "expect": {"refused": "segment `٣`"}
+    },
+    {
+      "name": "an index with a plus sign is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}]},
+      "field": "/a/+1/y",
+      "text": "t",
+      "expect": {"refused": "segment `+1`"}
     }
   ],
   "guard": [
@@ -185,6 +255,26 @@
     {
       "name": "a clean input passes",
       "json_text": "{\"action\":\"create\",\"body\":\"# Title\\n\\nText with unicode \u00e9 and an emoji \ud83d\ude00\",\"n\":3,\"flag\":true,\"nothing\":null}",
+      "expect": null
+    },
+    {
+      "name": "DEL and a C1 control character are not C0 and pass",
+      "json_text": "{\"body\":\"a\\u007fb\\u0085c\"}",
+      "expect": null
+    },
+    {
+      "name": "a control character in a key is found before one in its value",
+      "json_text": "{\"a\\rb\":\"x\\ty\"}",
+      "expect": {"pointer": "/a\\rb", "escape": "\\r"}
+    },
+    {
+      "name": "a hit inside an array of arrays is reported by index",
+      "json_text": "{\"rows\":[[\"ok\"],[\"a\\u001fb\"]]}",
+      "expect": {"pointer": "/rows/1/0", "escape": "\\u001f"}
+    },
+    {
+      "name": "a newline in a key is allowed",
+      "json_text": "{\"a\\nb\":\"x\"}",
       "expect": null
     }
   ]

@@ -6,6 +6,7 @@ queued in a config file beside it. No test touches a real codescout binary or th
 environment: the two variables the module reads are set through `monkeypatch`.
 """
 import importlib.util
+import io
 import json
 import stat
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+CASES_PATH = Path(__file__).resolve().parent / "data" / "text_fields_cases.json"
 
 # Every stub fails (exit 98) past this many calls, so code that pages forever fails fast instead of
 # hanging. Above the 201 calls of the offset-clamp test.
@@ -88,6 +90,13 @@ def test_call_sends_action_and_args_on_stdin(module, stub):
     (call,) = stub.calls()
     assert call["argv"][:3] == ["call", "doc", "-"]
     assert json.loads(call["stdin"]) == {"action": "append_entry", "id": "a", "title": "t"}
+def test_call_passes_encoded(module, stub):
+    """`call` sends `json.dumps` output, so the door must not guard it (D4)."""
+    stub.reply({"stdout": "{}"})
+    module.call("doc", action="create", body="a\tb")
+    (call,) = stub.calls()
+    assert "--encoded" in call["argv"]
+    assert json.loads(call["stdin"])["body"] == "a\tb"
 
 
 def test_call_passes_the_project(module, stub):
@@ -411,3 +420,227 @@ def test_only_create_records_created_files(module, stub, tmp_path, monkeypatch):
     module.doc.update(id="x", patch={})
     module.doc.get(id="x")
     assert not channel.exists()
+class NoRead(io.StringIO):
+    """A stdin that fails the test when anything reads it."""
+
+    def read(self, *args):
+        raise AssertionError("stdin was read")
+
+    def isatty(self):
+        return False
+
+
+class Tty(NoRead):
+    def isatty(self):
+        return True
+
+
+def _cases():
+    return json.loads(CASES_PATH.read_text(encoding="utf-8"))
+
+
+def _source(tmp_path, text, name="source.txt"):
+    path = tmp_path / name
+    path.write_bytes(text.encode("utf-8"))
+    return str(path)
+
+
+def test_read_input_matches_the_shared_apply_table(module, tmp_path):
+    rows = _cases()["apply"]
+    assert len(rows) >= 10, "the table must keep its rows"
+    for row in rows:
+        name = row["name"]
+        source = _source(tmp_path, row["text"])
+        argv = [json.dumps(row["input"]), "--encoded", "--text", row["field"], source]
+        expect = row["expect"]
+        probe = json.loads(json.dumps(row["input"]))
+        if "refused" in expect:
+            with pytest.raises(module.InputError):
+                module.read_input(argv, NoRead())
+            with pytest.raises(module.InputError):
+                module._apply_text(probe, row["field"], row["text"], "body.md")
+            assert probe == row["input"], f"{name}: a refusal leaves the input untouched"
+        else:
+            data, rest = module.read_input(argv, NoRead())
+            assert data == expect["input"], name
+            assert rest == [], name
+            pointer = module._apply_text(probe, row["field"], row["text"], "body.md")
+            assert pointer == expect["pointer"], name
+            assert probe == expect["input"], name
+
+
+def test_read_input_matches_the_shared_guard_table(module):
+    rows = _cases()["guard"]
+    assert len(rows) >= 7, "the table must keep its rows"
+    for row in rows:
+        name = row["name"]
+        text = row["json_text"]
+        parsed = json.loads(text)
+        hit = module._control_escape(parsed)
+        expect = row["expect"]
+        if expect is None:
+            assert hit is None, f"{name}: must pass, got {hit}"
+            data, rest = module.read_input([text], NoRead())
+            assert (data, rest) == (parsed, []), name
+        else:
+            assert hit is not None, f"{name}: must be refused"
+            pointer, escape, _context = hit
+            assert pointer == expect["pointer"], name
+            assert escape == expect["escape"], name
+            with pytest.raises(module.InputError) as caught:
+                module.read_input([text], NoRead())
+            assert f"`{pointer}`" in caught.value.error, name
+            assert escape in caught.value.error, name
+            # `--encoded` declares an encoder wrote the JSON: the same text is accepted.
+            data, rest = module.read_input([text, "--encoded"], NoRead())
+            assert (data, rest) == (parsed, []), name
+
+
+def test_read_input_takes_json_from_the_first_argument_only_when_it_starts_with_a_brace(module):
+    data, rest = module.read_input(['{"a": 1}'], NoRead())
+    assert (data, rest) == ({"a": 1}, [])
+    data, rest = module.read_input(["plain"], io.StringIO('{"b": 2}'))
+    assert (data, rest) == ({"b": 2}, ["plain"])
+    data, rest = module.read_input([], io.StringIO('{"c": 3}'))
+    assert (data, rest) == ({"c": 3}, [])
+
+
+@pytest.mark.parametrize("argument", ["{", '{"a":', '{"a": 1} {"b": 2}', "{not json}"])
+def test_a_first_argument_that_starts_with_a_brace_but_is_not_an_object_is_refused(module, argument):
+    with pytest.raises(module.InputError) as caught:
+        module.read_input([argument], NoRead())
+    assert "JSON" in caught.value.error
+    assert isinstance(caught.value, module.CodescoutError)
+
+
+def test_json_argument_false_reads_json_from_stdin_and_leaves_a_brace_argument_to_the_verb(module):
+    data, rest = module.read_input(['{"x": 1}'], io.StringIO('{"b": 2}'), json_argument=False)
+    assert (data, rest) == ({"b": 2}, ['{"x": 1}'])
+
+
+def test_text_from_stdin_while_the_json_comes_from_stdin_is_refused(module):
+    stdin = NoRead()
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(["--text", "body", "-"], stdin)
+    assert "stdin" in caught.value.error
+    with pytest.raises(module.InputError):
+        module.read_input(["--text", "body", "-"], NoRead(), json_argument=False)
+
+
+def test_two_text_sources_on_stdin_are_refused_before_stdin_is_read(module):
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(['{}', "--text", "a", "-", "--text", "b", "-"], NoRead())
+    assert "stdin" in caught.value.error
+
+
+def test_text_from_stdin_keeps_the_bytes_exactly_when_the_json_is_an_argument(module):
+    raw = "# T\r\nline\twith a tab and é\n".encode("utf-8")
+    stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
+    data, rest = module.read_input(['{"title": "t"}', "--text", "body", "-"], stdin)
+    assert data == {"title": "t", "body": raw.decode("utf-8")}
+    assert rest == []
+
+
+def test_a_text_source_that_is_not_utf8_or_is_missing_is_refused_naming_it(module, tmp_path):
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"ok \xff\xfe")
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(["{}", "--text", "body", str(bad)], NoRead())
+    assert str(bad) in caught.value.error and "UTF-8" in caught.value.error
+    missing = tmp_path / "missing.md"
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(["{}", "--text", "body", str(missing)], NoRead())
+    assert str(missing) in caught.value.error
+
+
+def test_one_field_given_twice_or_already_in_the_json_is_refused(module, tmp_path):
+    one, two = _source(tmp_path, "1", "one.txt"), _source(tmp_path, "2", "two.txt")
+    with pytest.raises(module.InputError):
+        module.read_input(["{}", "--text", "body", one, "--text", "/body", two], NoRead())
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(['{"body": "inline"}', "--text", "body", one], NoRead())
+    assert "`/body` already holds" in caught.value.error
+
+
+def test_text_without_its_two_values_is_refused(module):
+    for argv in (["{}", "--text"], ["{}", "--text", "body"]):
+        with pytest.raises(module.InputError) as caught:
+            module.read_input(argv, NoRead())
+        assert "--text" in caught.value.error
+
+
+def test_the_guard_does_not_see_text_that_came_from_a_source(module, tmp_path):
+    source = _source(tmp_path, "col1\tcol2\r\n")
+    data, _ = module.read_input(["{}", "--text", "body", source], NoRead())
+    assert data == {"body": "col1\tcol2\r\n"}
+
+
+def test_encoded_skips_the_guard(module):
+    text = '{"body": "a\\tb"}'
+    with pytest.raises(module.InputError):
+        module.read_input([text], NoRead())
+    data, rest = module.read_input([text, "--encoded"], NoRead())
+    assert (data, rest) == ({"body": "a\tb"}, [])
+    data, rest = module.read_input(["--encoded"], io.StringIO(text))
+    assert (data, rest) == ({"body": "a\tb"}, [])
+
+
+def test_a_refusal_of_the_guard_shows_the_text_form_first_and_encoded_second(module):
+    with pytest.raises(module.InputError) as caught:
+        module.read_input(['{"body": "C:\\temp"}'], NoRead())
+    first, second = caught.value.hint.split("\n")
+    assert "--text body -" in first
+    assert "--encoded" in second
+
+
+def test_a_stray_backslash_that_breaks_the_json_gets_the_text_hint(module):
+    with pytest.raises(module.InputError) as caught:
+        module.read_input([], io.StringIO('{"body": "C:\\Users"}'))
+    assert "--text body -" in caught.value.hint
+    with pytest.raises(module.InputError) as caught:
+        module.read_input([], io.StringIO('{"body": '))
+    assert caught.value.hint is None
+
+
+@pytest.mark.parametrize("text", ["", "not json", "[1]", '"s"', "null"])
+def test_stdin_that_is_not_one_json_object_is_refused(module, text):
+    with pytest.raises(module.InputError):
+        module.read_input([], io.StringIO(text))
+
+
+def test_a_stdin_that_cannot_be_read_is_refused(module):
+    class Broken:
+        def read(self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    with pytest.raises(module.InputError):
+        module.read_input([], Broken())
+
+
+def test_a_tty_stdin_with_no_json_argument_gives_an_empty_object(module):
+    assert module.read_input([], Tty()) == ({}, [])
+    assert module.read_input(["--encoded"], Tty()) == ({}, [])
+    assert module.read_input(["--days", "3"], Tty()) == ({}, ["--days", "3"])
+
+
+def test_unconsumed_arguments_are_returned(module):
+    data, rest = module.read_input(["{}", "--days", "3"], NoRead())
+    assert (data, rest) == ({}, ["--days", "3"])
+    data, rest = module.read_input(
+        ["--days", "3", "--encoded", '{"a": 1}'], io.StringIO("{}")
+    )
+    assert (data, rest) == ({}, ["--days", "3", '{"a": 1}'])
+
+
+def test_read_input_defaults_to_the_process_arguments_and_stdin(module, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["verb.py", '{"a": 1}', "--days", "3"])
+    monkeypatch.setattr(sys, "stdin", NoRead())
+    assert module.read_input() == ({"a": 1}, ["--days", "3"])
+    monkeypatch.setattr(sys, "argv", ["verb.py"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"b": 2}'))
+    assert module.read_input() == ({"b": 2}, [])
+
+
+def test_read_input_and_input_error_are_exported(module):
+    assert {"read_input", "InputError"} <= set(module.__all__)
+    assert issubclass(module.InputError, module.CodescoutError)

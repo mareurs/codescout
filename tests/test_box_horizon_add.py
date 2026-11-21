@@ -16,6 +16,7 @@ import pytest
 VERB_PATH = (
     Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "horizon" / "add.py"
 )
+HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
 BOX_DIR = "docs/trackers/ledgers/horizon"
 REFUSAL = "NOT DONE — "
 
@@ -63,6 +64,12 @@ class FakeCodescout(types.ModuleType):
 @pytest.fixture
 def world(monkeypatch):
     fake = FakeCodescout()
+    # The input reading is the real helper's: the verb must read its input the way a box verb does.
+    spec = importlib.util.spec_from_file_location("codescout_helper_under_test", HELPER_PATH)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    fake.read_input = helper.read_input
+    fake.InputError = helper.InputError
     monkeypatch.setitem(sys.modules, "codescout", fake)
     spec = importlib.util.spec_from_file_location("horizon_add_under_test", VERB_PATH)
     module = importlib.util.module_from_spec(spec)
@@ -71,8 +78,9 @@ def world(monkeypatch):
     return fake
 
 
-def run(world, monkeypatch, capsys, payload):
+def run(world, monkeypatch, capsys, payload, args=()):
     text = payload if isinstance(payload, str) else json.dumps(payload)
+    monkeypatch.setattr(sys, "argv", ["add.py", *args])
     monkeypatch.setattr(sys, "stdin", io.StringIO(text))
     code = world.verb.main()
     return code, capsys.readouterr().out
@@ -156,3 +164,23 @@ def test_an_answer_without_a_key_is_a_refusal(world, monkeypatch, capsys):
     world.create_result = {"id": "x"}
     code, out = run(world, monkeypatch, capsys, GOOD)
     assert code == 2 and out.startswith(REFUSAL + "the entry was created but the answer names no key")
+MARKDOWN = "# Why\n\nA tab\there, a path C:\\temp\\new, and a CRLF\r\nline, with é.\n"
+
+
+def test_horizon_add_takes_the_body_raw_from_stdin_with_text(world, monkeypatch, capsys):
+    head = json.dumps({k: v for k, v in GOOD.items() if k != "body"})
+    monkeypatch.setattr(sys, "argv", ["add.py", head, "--text", "body", "-"])
+    raw = io.BytesIO(MARKDOWN.encode("utf-8"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw, encoding="utf-8"))
+    code = world.verb.main()
+    assert (code, capsys.readouterr().out) == (0, "2026-11-18-a-direction\n")
+    assert world.creates[0]["body"].encode("utf-8") == MARKDOWN.encode("utf-8")
+    assert world.creates[0]["title"] == GOOD["title"]
+
+
+def test_horizon_add_refuses_a_mis_escaped_body(world, monkeypatch, capsys):
+    text = '{"entry_kind": "idea", "title": "t", "body": "see C:\\temp\\new"}'
+    code, out = run(world, monkeypatch, capsys, text)
+    assert code == 2 and out.startswith(REFUSAL)
+    assert "/body" in out and "--text body -" in out
+    assert world.creates == []

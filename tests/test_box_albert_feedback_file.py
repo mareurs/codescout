@@ -20,6 +20,7 @@ VERB_PATH = (
     / "albert-feedback"
     / "file.py"
 )
+HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/albert-feedback"
 REFUSAL = "NOT DONE — "
@@ -83,6 +84,12 @@ class FakeCodescout(types.ModuleType):
 @pytest.fixture
 def world(monkeypatch):
     fake = FakeCodescout()
+    # The input reading is the real helper's: the verb must read its input the way a box verb does.
+    spec = importlib.util.spec_from_file_location("codescout_helper_under_test", HELPER_PATH)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    fake.read_input = helper.read_input
+    fake.InputError = helper.InputError
     monkeypatch.setitem(sys.modules, "codescout", fake)
     monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
     spec = importlib.util.spec_from_file_location("albert_feedback_file_under_test", VERB_PATH)
@@ -103,8 +110,9 @@ def good(**over):
     return payload
 
 
-def run(world, monkeypatch, capsys, payload):
+def run(world, monkeypatch, capsys, payload, args=()):
     text = payload if isinstance(payload, str) else json.dumps(payload)
+    monkeypatch.setattr(sys, "argv", ["file.py", *args])
     monkeypatch.setattr(sys, "stdin", io.StringIO(text))
     code = world.verb.main()
     out = capsys.readouterr().out
@@ -408,11 +416,37 @@ def test_an_unreadable_stdin_is_a_refusal_not_a_traceback(world, monkeypatch, ca
         def read(self):
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
+    monkeypatch.setattr(sys, "argv", ["file.py"])
     monkeypatch.setattr(sys, "stdin", Broken())
     code = world.verb.main()
     out = capsys.readouterr().out
     assert code == 2
     assert out.startswith(REFUSAL)
+MARKDOWN = "**Did:** a tab\there, a regex \\d+\\n\\t, and a CRLF\r\nline, with é.\n"
+
+
+def test_albert_feedback_file_takes_the_body_raw_from_stdin_with_text(world, monkeypatch, capsys):
+    head = json.dumps({k: v for k, v in good().items() if k != "body"})
+    monkeypatch.setattr(sys, "argv", ["file.py", head, "--text", "body", "-"])
+    raw = io.BytesIO(MARKDOWN.encode("utf-8"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw, encoding="utf-8"))
+    code = world.verb.main()
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert out.splitlines()[0] == "2026-11-18-a-finding"
+    assert world.creates[0]["body"].encode("utf-8") == MARKDOWN.encode("utf-8")
+
+
+def test_albert_feedback_file_refuses_a_mis_escaped_body(world, monkeypatch, capsys):
+    text = (
+        '{"entry_kind": "bug", "title": "t", "body": "see C:\\temp\\new", '
+        '"fields": {"severity": "low", "surface": "s", "build": "b"}}'
+    )
+    code, out = run(world, monkeypatch, capsys, text)
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "/body" in out and "--text body -" in out
+    assert world.creates == []
 
 
 def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsys):

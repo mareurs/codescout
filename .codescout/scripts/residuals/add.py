@@ -1,9 +1,15 @@
 """File one entry in the residuals stream, checked for a live entry with the same title.
 
-Input on stdin is one JSON object:
-    {"entry_kind": "residual", "title": "...", "body": "...", "status": "open",
+Input is one JSON object, as the first argument or on stdin:
+    {"entry_kind": "residual", "title": "...", "status": "open",
      "fields": {"direction": "box", "source": "docs/issues/..."}}
 `status` and `fields` are optional. The status goes through unchanged: this verb never picks one.
+The body comes raw from stdin with `--text`, so it never passes through JSON escaping:
+    codescout box residuals add '{"entry_kind": "residual", "title": "..."}' --text body - <<'EOF'
+    # The body, as written. Backslashes and tabs stay as they are.
+    EOF
+`--text <field> <file>` reads a file instead. `--encoded` says the JSON came from `jq` or
+`json.dumps`. A whole object on stdin works too: `codescout box residuals add < entry.json`.
 
 Output: the new entry's key on one line.
 
@@ -12,7 +18,6 @@ A refusal prints `NOT DONE — <reason>` and exits 2:
   - a live entry of this stream has the same title (case, spacing and punctuation aside).
 The entry is created through `codescout.doc.create`, the one write door; this verb opens no file.
 """
-import json
 import os
 import re
 import sys
@@ -29,11 +34,9 @@ class Refusal(Exception):
 
 def read_input():
     try:
-        data = json.loads(sys.stdin.read())
-    except (ValueError, OSError):
-        raise Refusal("the input on stdin is not JSON; send one JSON object")
-    if not isinstance(data, dict):
-        raise Refusal("the input must be one JSON object")
+        data, _ = codescout.read_input()
+    except codescout.InputError as e:
+        raise Refusal(str(e))
     for name in ("entry_kind", "title", "body"):
         value = data.get(name)
         if not isinstance(value, str) or not value.strip():

@@ -18,7 +18,7 @@ Regenerable, and not committed: the databases (`*.db`), the logs and the locks, 
 ## Add a verb
 
 1. Write `.codescout/scripts/<key>/<verb>.py`. The first line of its module docstring is the description that `codescout box <key>` prints.
-2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this.
+2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this. A verb that takes a JSON object reads it with `codescout.read_input()`, which gives `--text <field> <source>` and `--encoded` to every verb.
 3. Add its test under `tests/`, as `tests/test_box_<key>_<verb>.py`.
 4. Run it with `codescout box <key> <verb> [args...]`. The arguments reach the verb as they are.
 
