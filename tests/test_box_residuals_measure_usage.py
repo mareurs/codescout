@@ -465,6 +465,15 @@ def text_row(session, pointers, encoded=False, outcome="success", error=None, da
     return ("call:doc", stamp(days_ago), json.dumps(body), session, outcome, error)
 
 
+NO_INPUT_FORMS = {
+    "text_calls": 0,
+    "text_failed": 0,
+    "encoded_calls": 0,
+    "guard_refusals": 0,
+    "short_form_calls": 0,
+    "short_form_failed": 0,
+}
+
 TEXT_ROWS = [
     text_row("s1", ["/patch/body"]),
     text_row("s2", ["/body"], outcome="recoverable_error", error="segment `patch` does not exist"),
@@ -478,7 +487,14 @@ TEXT_ROWS = [
 
 def test_it_counts_door_calls_by_input_form_and_the_guard_refusals(world, tmp_path):
     result = measure(world, tmp_path, TEXT_ROWS)
-    assert result["door_input"] == {"text_calls": 3, "text_failed": 1, "encoded_calls": 2, "guard_refusals": 1}
+    assert result["door_input"] == {
+        "text_calls": 3,
+        "text_failed": 1,
+        "encoded_calls": 2,
+        "guard_refusals": 1,
+        "short_form_calls": 0,
+        "short_form_failed": 0,
+    }
 
 
 def test_the_input_form_counts_are_in_the_rendered_entry(world, tmp_path):
@@ -491,13 +507,46 @@ def test_the_input_form_counts_are_in_the_rendered_entry(world, tmp_path):
 
 def test_a_window_with_no_door_calls_prints_no_input_form_section(world, tmp_path):
     result = measure(world, tmp_path, [r for r in DOOR_ROWS if r[0] == "doc"])
-    assert result["door_input"] == {"text_calls": 0, "text_failed": 0, "encoded_calls": 0, "guard_refusals": 0}
+    assert result["door_input"] == NO_INPUT_FORMS
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
     assert "Door calls by input form" not in body
 
 
 def test_door_calls_that_used_no_flag_count_zero_in_every_input_form(world, tmp_path):
     result = measure(world, tmp_path, DOOR_ROWS)
-    assert result["door_input"] == {"text_calls": 0, "text_failed": 0, "encoded_calls": 0, "guard_refusals": 0}
+    assert result["door_input"] == NO_INPUT_FORMS
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
     assert "- with `--text`: 0 (0 failed)" in body
+
+
+def verb_row(action, session, outcome="success", days_ago=1):
+    """A call of `codescout doc get|find|create|update`: the door's row with `_door.via` = `doc-verb`."""
+    body = {"action": action, "_door": {"via": "doc-verb", "text": [], "encoded": False}}
+    return ("call:doc", stamp(days_ago), json.dumps(body), session, outcome)
+
+
+VERB_ROWS = [
+    verb_row("get", "s1"),
+    verb_row("create", "s2", outcome="recoverable_error"),
+    door_row("get", "s3"),  # the JSON form: no `via`
+    verb_row("get", "s9", days_ago=30),  # outside the window: not counted
+]
+
+SHORT_FORM_LINE = "- by the short form (`codescout doc get|find|create|update`): "
+
+
+def test_it_counts_the_short_form_apart_from_the_json_form(world, tmp_path):
+    result = measure(world, tmp_path, VERB_ROWS)
+    assert result["door"]["calls"] == 3, "a verb call is a door call too"
+    assert result["door_input"]["short_form_calls"] == 2
+    assert result["door_input"]["short_form_failed"] == 1
+
+
+def test_the_short_form_line_is_in_the_rendered_entry(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, VERB_ROWS), 14, "usage.db", "cmd", NOW)
+    assert SHORT_FORM_LINE + "2 (1 failed)" in body
+
+
+def test_a_window_with_door_calls_and_none_from_a_verb_prints_zero_for_the_short_form(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, DOOR_ROWS), 14, "usage.db", "cmd", NOW)
+    assert SHORT_FORM_LINE + "0 (0 failed)" in body

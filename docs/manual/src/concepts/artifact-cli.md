@@ -6,8 +6,9 @@ For shell scripts, git hooks, and CI jobs that cannot speak MCP, the
 `codescout` binary exposes the artifact catalog under `codescout doc`. Names mirror
 the MCP tool names 1:1, so any MCP example translates trivially.
 
-Each subcommand defaults to a **pretty table** for human reading; add
-`--json` for machine consumers.
+Each subcommand prints a **pretty table**; add `--json` for machine consumers.
+The four common ones (`get`, `find`, `create`, `update`) print JSON on their own
+when stdout is not a terminal. See [Output modes](#output-modes).
 
 ## Why a CLI surface
 
@@ -108,10 +109,10 @@ skips with `not a single-writer document`, `document unreadable: <why>` or
 ## Output modes
 
 ```bash
-# Pretty table (default)
+# Pretty table (on a terminal)
 codescout doc find --kind tracker --status active
 
-# Machine-readable JSON
+# Machine-readable JSON (forced with --json; the default for the four short verbs when piped)
 codescout doc find --kind tracker --status active --json | jq '.[] | .id'
 
 # Body of one artifact
@@ -120,6 +121,22 @@ codescout doc get abc123 --full
 # Just the "Findings" section
 codescout doc get abc123 --heading "## Findings"
 ```
+
+`get`, `find`, `create` and `update` print JSON when stdout is not a terminal,
+so a pipe or a captured call needs no flag; `--json` forces JSON on a terminal
+too. A script that read the table from a pipe now reads JSON. The table stays
+the answer on a terminal. The usage guide, when the call carries one, is the
+`_guide` key of the JSON; in table mode it prints after the table. The other
+subcommands print the table unless `--json` is given.
+
+### The short form of the door
+
+`get`, `find`, `create` and `update` are the short form of `codescout call doc`.
+They run through the same path: the call leaves a `call:doc` usage row, marked
+`_door.via = "doc-verb"` so the measure counts it apart from the JSON form, and
+the first call of a shape in a session adds the guide for that shape. The other
+subcommands (`move`, `link`, `graph`, `state-at`, `event`, `refresh`, `augment`)
+are unchanged, and the status of the whole surface stays experimental.
 
 ## Stdin support
 

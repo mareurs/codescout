@@ -174,14 +174,17 @@ def measure(conn, since, exclude=()):
         (DOOR_TOOL, since, *ex_params),
     ).fetchone()[0]
     text_present = "coalesce(json_array_length(json_extract(input_json, '$._door.text')), 0) > 0"
+    short_form = "json_extract(input_json, '$._door.via') = 'doc-verb'"
     door_input = dict(
         zip(
-            ("text_calls", "text_failed", "encoded_calls", "guard_refusals"),
+            ("text_calls", "text_failed", "encoded_calls", "guard_refusals", "short_form_calls", "short_form_failed"),
             conn.execute(
                 f"select coalesce(sum({text_present}), 0), "
                 f"coalesce(sum({text_present} and outcome != 'success'), 0), "
                 "coalesce(sum(json_extract(input_json, '$._door.encoded') = 1), 0), "
-                "coalesce(sum(error_msg like '%decoded from an escape%'), 0) "
+                "coalesce(sum(error_msg like '%decoded from an escape%'), 0), "
+                f"coalesce(sum({short_form}), 0), "
+                f"coalesce(sum({short_form} and outcome != 'success'), 0) "
                 f"from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json){ex}",
                 (DOOR_TOOL, since, *ex_params),
             ).fetchone(),
@@ -275,6 +278,8 @@ def render(result, days, db_label, command_line, now):
             f"- with `--text`: {door_input['text_calls']} ({door_input['text_failed']} failed)",
             f"- with `--encoded`: {door_input['encoded_calls']}",
             f"- refused by the control-character guard: {door_input['guard_refusals']}",
+            f"- by the short form (`codescout doc get|find|create|update`): {door_input['short_form_calls']} "
+            f"({door_input['short_form_failed']} failed)",
         ]
     if result.get("door_unparsed"):
         lines += [
