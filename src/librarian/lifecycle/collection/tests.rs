@@ -481,20 +481,106 @@ fn an_unread_entry_file_is_an_unparsed_file_of_the_tree() {
             .count(),
         1
     );
-    // The empty text it is built from reads as an entry with no frontmatter, so the tree also
-    // files an `Entry` problem for it that lists the missing fields. Later tasks name the file
-    // as unread and drop this problem from what they print.
-    let own: Vec<&TreeProblem> = loaded
-        .tree
-        .problems
-        .iter()
-        .filter(|p| p.to_string().contains(BAD_ENTRY))
-        .collect();
+    assert_eq!(loaded.unread.len(), 1);
+    // The missing fields of its empty text are no finding: the tree holds no problem for the
+    // file, which `unread` names with the real reason.
     assert!(
-        own.iter().all(|p| matches!(p, TreeProblem::Entry { .. })),
-        "{own:?}"
+        !loaded
+            .tree
+            .problems
+            .iter()
+            .any(|p| p.to_string().contains(BAD_ENTRY)),
+        "{:?}",
+        loaded.tree.problems
     );
-    assert_eq!(own.len(), 1, "{own:?}");
+    assert!(
+        loaded.tree.problems.is_empty(),
+        "{:?}",
+        loaded.tree.problems
+    );
+}
+
+#[test]
+fn a_really_invalid_entry_file_keeps_its_problem_beside_an_unread_one() {
+    let t = box_with_a_non_utf8_entry();
+    let invalid = "docs/trackers/ledgers/a/2026-10-04-invalid.md";
+    fs::write(t.path().join(invalid), "---\nentry_kind: [unclosed\n---\n").unwrap();
+    let no_fields = "docs/trackers/ledgers/a/2026-10-05-no-fields.md";
+    fs::write(t.path().join(no_fields), "---\ntitle: only a title\n---\n").unwrap();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(loaded.unread.len(), 1);
+    assert_eq!(loaded.unread[0].rel_path, BAD_ENTRY);
+    let problems: Vec<String> = loaded.tree.problems.iter().map(|p| p.to_string()).collect();
+    assert!(problems.iter().any(|p| p.contains(invalid)), "{problems:?}");
+    assert!(
+        loaded.tree.problems.iter().any(|p| matches!(
+            p,
+            TreeProblem::Entry { rel_path, .. } if rel_path == no_fields
+        )),
+        "{problems:?}"
+    );
+    assert!(
+        !problems.iter().any(|p| p.contains(BAD_ENTRY)),
+        "{problems:?}"
+    );
+    // The strict loader files the same problems for a box that reads whole.
+    fs::remove_file(t.path().join(BAD_ENTRY)).unwrap();
+    let strict = load_collection(t.path(), "a").unwrap();
+    let lenient = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(strict, lenient);
+    assert!(
+        strict.tree.problems.len() >= 2,
+        "{:?}",
+        strict.tree.problems
+    );
+}
+
+#[test]
+fn load_collection_lenient_still_refuses_an_unreadable_nested_readme() {
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let nested = "docs/trackers/ledgers/a/sub/readme.md";
+    fs::create_dir_all(t.path().join(nested).parent().unwrap()).unwrap();
+    fs::write(t.path().join(nested), [0xff, 0xfe]).unwrap();
+    match load_collection_lenient(t.path(), "a") {
+        Err(CollectionLoadError::Unreadable(text)) => {
+            assert!(text.starts_with(&format!("{nested}: ")), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_unreadable_entry_below_a_nested_readme_is_unread_and_a_nested_collection_problem() {
+    let t = checkout(&[
+        ("docs/trackers/ledgers/a/readme.md", LEDGER),
+        ("docs/trackers/ledgers/a/sub/readme.md", LEDGER),
+        (
+            "docs/trackers/ledgers/a/2026-10-01-one.md",
+            &entry("open", "", ""),
+        ),
+    ]);
+    let below = "docs/trackers/ledgers/a/sub/2026-10-01-x.md";
+    fs::write(t.path().join(below), [0xff, 0xfe]).unwrap();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(loaded.unread.len(), 1);
+    assert_eq!(loaded.unread[0].rel_path, below);
+    // It is a `NestedCollection` problem and, as the tree builds, not an `unparsed` file.
+    assert!(!loaded.node().unparsed.iter().any(|p| p == below));
+    assert!(loaded.node().entries.iter().all(|e| e.rel_path != below));
+    assert!(
+        loaded
+            .tree
+            .problems
+            .contains(&TreeProblem::NestedCollection(below.to_string())),
+        "{:?}",
+        loaded.tree.problems
+    );
 }
 
 #[cfg(unix)]

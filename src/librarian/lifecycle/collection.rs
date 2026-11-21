@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::layout::{place, Lifecycle, Role, TRACKERS_DIR};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
-use super::tree::{CollectionNode, DocInput, LifecycleTree};
+use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
 use super::write::entry_template;
 use crate::librarian::frontmatter::{self, Frontmatter};
 use crate::librarian::identity::key::{components, folder_of, is_folder_index, Key};
@@ -38,7 +38,10 @@ enum Mode {
     /// Any unreadable file refuses the load.
     Strict,
     /// An unreadable entry file (live or archived, as `place` classes it) is loaded with empty
-    /// text and named in `LoadedCollection::unread`; any other unreadable file refuses the load.
+    /// text and named in `LoadedCollection::unread`; an unreadable folder index (a readme, a
+    /// nested one included) or a folder that cannot be listed refuses the load. An entry file of
+    /// the collection folder is then in `node().unparsed`; one below a nested readme is a
+    /// `NestedCollection` problem and is not in `unparsed`. Either way it is in `unread`.
     Lenient,
 }
 
@@ -57,7 +60,9 @@ pub struct LoadedCollection {
     pub template: Option<String>,
     /// The entry files that could not be read, in path order. Always empty from the strict
     /// loaders, which refuse the collection instead; the lenient loaders put each such file in
-    /// the tree with empty text (so it is in `node().unparsed`) and name it here.
+    /// the tree with empty text and name it here. An entry file of the collection folder is in
+    /// `node().unparsed`; one below a nested readme is a `NestedCollection` problem of the tree
+    /// and is not in `unparsed`. The tree holds no other problem for an unread file.
     pub unread: Vec<Unread>,
 }
 
@@ -127,9 +132,11 @@ pub fn load_collection(root: &Path, key: &str) -> Result<LoadedCollection, Colle
 }
 
 /// [`load_collection`] for a reader: an entry file that cannot be read does not refuse the
-/// load. It is in the tree with empty text (so in `node().unparsed`) and named, with the reason,
-/// in `unread`. An unreadable readme, or an unreadable file that `place` does not class as an
-/// entry file, still refuses the load.
+/// load. It is in the tree with empty text and named, with the reason, in `unread`: an entry file
+/// of the collection folder is also in `node().unparsed`, one below a nested readme is a
+/// `NestedCollection` problem and not in `unparsed`. An unreadable readme (a nested one
+/// included), an unreadable file that `place` does not class as an entry file, and a folder that
+/// cannot be listed still refuse the load.
 pub fn load_collection_lenient(
     root: &Path,
     key: &str,
@@ -209,8 +216,9 @@ fn list_files(
 /// name), and a file gone between the listing and the read is skipped. Any other failed read is
 /// an error, not a skip: a collection read without one of its files would be a wrong one.
 ///
-/// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file and that cannot be
-/// read is not an error: it gets empty text and is returned in the second list, in path order.
+/// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file, and that is not a
+/// folder index (`is_folder_index`: a readme, a nested one included), and that cannot be read is
+/// not an error: it gets empty text and is returned in the second list, in path order.
 fn read_docs(
     root: &Path,
     dir: &str,
@@ -239,10 +247,8 @@ fn read_docs(
             Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
                 let reason = portable_reason(&e.to_string(), &roots, &rel_path);
-                let is_entry_file = matches!(
-                    place(&rel_path),
-                    Some(Ok(p)) if p.role == Role::Entry
-                );
+                let is_entry_file = !is_folder_index(&rel_path)
+                    && matches!(place(&rel_path), Some(Ok(p)) if p.role == Role::Entry);
                 if mode == Mode::Lenient && is_entry_file {
                     docs.push(DocInput {
                         rel_path: rel_path.clone(),
@@ -305,7 +311,16 @@ fn load_collection_dir_in(
         .min_by(|a, b| a.rel_path.cmp(&b.rel_path))
         .and_then(|readme| frontmatter::parse(&readme.text).ok())
         .and_then(|(_, body)| entry_template(body));
-    let tree = LifecycleTree::build(docs);
+    let mut tree = LifecycleTree::build(docs);
+    if mode == Mode::Lenient {
+        // The empty text of an unread file reads as an entry with no fields, so the tree files an
+        // `Entry` problem of missing fields for it: an artifact of the empty text, dropped here.
+        // The file is named, with the real reason, in `unread`.
+        tree.problems.retain(|p| {
+            !matches!(p, TreeProblem::Entry { rel_path, .. }
+                if unread.iter().any(|u| &u.rel_path == rel_path))
+        });
+    }
     if !tree.collections.iter().any(|c| c.dir == dir) {
         let mut problems: Vec<String> = tree.problems.iter().map(ToString::to_string).collect();
         if problems.is_empty() {
