@@ -14,10 +14,13 @@
 //!   costs. This function never panics on one.
 
 use serde_json::Value;
+use std::path::Path;
 
 use super::{classify_error, db, extract_friction_target};
 use crate::cli::write_lock::lock_root;
-use crate::librarian::current_project::CurrentProject;
+use crate::librarian::current_project::{
+    is_linked_worktree, lookup_git_root, worktree_main_root, CurrentProject,
+};
 
 /// The prefix of a door row's `tool_name`. No MCP tool carries it.
 const DOOR_PREFIX: &str = "call:";
@@ -179,6 +182,88 @@ pub fn record_call(
         db::door_wal_path(&conn).unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
     db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
     Ok(true)
+}
+
+/// The longest argument a run's row keeps, in characters.
+const ARG_CAP: usize = 1000;
+/// The longest reason a failed run's row keeps, in characters.
+const REASON_CAP: usize = 400;
+
+/// [`record_call`] for a caller that has a directory and no catalog: `codescout py` and
+/// `codescout box` run before, and without, the tool context the door builds.
+///
+/// The project is made from `root` alone, the way `current_project::resolve` makes it for the
+/// door, minus the umbrella (which [`record_call`] never reads): the git root is the nearest
+/// ancestor with a `.git`, else `root`; a linked worktree names its main checkout. So the row goes
+/// where a door row of the same project goes, and `Ok(false)` means there is no `usage.db`, with
+/// nothing written and nothing created.
+pub fn record_run(
+    root: &Path,
+    tool: &str,
+    input: &Value,
+    started_at: &str,
+    latency_ms: i64,
+    cc_session_id: Option<&str>,
+    result: &anyhow::Result<Value>,
+) -> anyhow::Result<bool> {
+    let git_root = lookup_git_root(root).unwrap_or_else(|| root.to_path_buf());
+    let main_root = if is_linked_worktree(&git_root) {
+        worktree_main_root(&git_root)
+    } else {
+        None
+    };
+    let project = CurrentProject {
+        abs_path: root.to_path_buf(),
+        git_root,
+        main_root,
+        umbrella: None,
+    };
+    record_call(
+        &project,
+        tool,
+        input,
+        started_at,
+        latency_ms,
+        cc_session_id,
+        result,
+    )
+}
+
+/// The result a finished run hands [`record_call`]: `Ok` for exit code 0, else an error that reads
+/// `exit code <N>: <reason>`, or `exit code <N>` when the reason is blank. The reason is one line
+/// (whitespace runs become one space) of at most 400 characters.
+pub fn run_result(code: i32, reason: &str) -> anyhow::Result<Value> {
+    if code == 0 {
+        return Ok(serde_json::json!({ "code": 0 }));
+    }
+    let reason: String = reason
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(REASON_CAP)
+        .collect();
+    if reason.is_empty() {
+        Err(anyhow::anyhow!("exit code {code}"))
+    } else {
+        Err(anyhow::anyhow!("exit code {code}: {reason}"))
+    }
+}
+
+/// The arguments of a run as its row keeps them: an argument of more than 1,000 characters is cut
+/// to 1,000 and ends in `…`, so a verb given a 50 KB `--body` does not put 50 KB into `usage.db`.
+pub fn capped_args(args: &[String]) -> Vec<String> {
+    args.iter()
+        .map(|a| {
+            if a.chars().count() > ARG_CAP {
+                let mut cut: String = a.chars().take(ARG_CAP).collect();
+                cut.push('…');
+                cut
+            } else {
+                a.clone()
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -480,6 +565,152 @@ mod tests {
             !wt.join(".codescout").exists() && !sub.join(".codescout").exists(),
             "nothing is written in the worktree"
         );
+    }
+
+    /// A directory `record_run` can resolve: a `.git` directory marks the repository root, so the
+    /// result does not depend on where the system's temporary folder lies.
+    fn git_fixture() -> tempfile::TempDir {
+        let dir = fixture();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        dir
+    }
+
+    // mutation: record the row under the bare tool name `box`, or skip `record_call`.
+    #[test]
+    fn record_run_writes_a_call_row_in_the_roots_database() {
+        let dir = git_fixture();
+        let input = json!({"key": "k", "verb": "v", "args": []});
+        let wrote = record_run(
+            dir.path(),
+            "box",
+            &input,
+            "2026-11-21 10:00:00.000",
+            9,
+            Some("s1"),
+            &Ok(json!({"code": 0})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let rows = rows(dir.path());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let r = &rows[0];
+        assert_eq!(r.tool_name, "call:box");
+        assert_eq!(r.outcome, "success");
+        let stored: Value = serde_json::from_str(r.input_json.as_deref().unwrap()).unwrap();
+        assert_eq!(stored, input);
+        assert_eq!(r.cc_session_id.as_deref(), Some("s1"));
+        assert_eq!(
+            r.project_root.as_deref(),
+            Some(dir.path().to_string_lossy().as_ref())
+        );
+    }
+
+    // mutation: build the project with `main_root: None`, so a worktree writes into its own folder.
+    #[test]
+    fn record_run_of_a_linked_worktree_writes_to_the_main_checkouts_database() {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main");
+        let wt = base.path().join("wt");
+        seed_db(&main);
+        std::fs::create_dir_all(main.join(".git").join("worktrees").join("wt")).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()),
+        )
+        .unwrap();
+
+        let wrote = record_run(
+            &wt,
+            "py",
+            &json!({"script": "a.py", "args": []}),
+            "2026-11-21 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({"code": 0})),
+        )
+        .unwrap();
+        assert!(wrote);
+        let in_main = rows(&main);
+        assert_eq!(in_main.len(), 1, "{in_main:?}");
+        assert_eq!(in_main[0].tool_name, "call:py");
+        assert_eq!(
+            in_main[0].project_root.as_deref(),
+            Some(wt.to_string_lossy().as_ref())
+        );
+        assert!(
+            !wt.join(".codescout").exists(),
+            "nothing is written in the worktree"
+        );
+    }
+
+    // mutation: create the database or its folder when it is missing.
+    #[test]
+    fn record_run_without_a_database_writes_nothing_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let wrote = record_run(
+            dir.path(),
+            "box",
+            &json!({}),
+            "2026-11-21 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({"code": 0})),
+        )
+        .unwrap();
+        assert!(!wrote);
+        assert!(!dir.path().join(".codescout").exists());
+    }
+
+    // mutation: drop the reason, keep it on several lines, or skip the 400-character cut.
+    #[test]
+    fn a_nonzero_exit_is_an_error_row_with_the_code_and_the_reason() {
+        assert!(run_result(0, "ignored").is_ok());
+
+        let dir = git_fixture();
+        let long = format!(
+            "{}\n{}\n{}",
+            "a".repeat(200),
+            "b".repeat(200),
+            "c".repeat(200)
+        );
+        for (code, reason) in [(2, "NOT DONE — x"), (1, "  "), (3, long.as_str())] {
+            record_run(
+                dir.path(),
+                "box",
+                &json!({}),
+                "2026-11-21 10:00:00.000",
+                1,
+                None,
+                &run_result(code, reason),
+            )
+            .unwrap();
+        }
+        let rows = rows(dir.path());
+        assert!(rows.iter().all(|r| r.outcome == "error"), "{rows:?}");
+        assert_eq!(
+            rows[0].error_msg.as_deref(),
+            Some("exit code 2: NOT DONE — x")
+        );
+        assert_eq!(rows[1].error_msg.as_deref(), Some("exit code 1"));
+        let third = rows[2].error_msg.as_deref().unwrap();
+        let reason = third.strip_prefix("exit code 3: ").unwrap();
+        assert_eq!(reason.chars().count(), 400, "{third}");
+        assert!(!reason.contains('\n'), "{third}");
+        assert!(reason.starts_with(&"a".repeat(200)), "{third}");
+    }
+
+    // mutation: return the arguments unchanged, or cut at a different length.
+    #[test]
+    fn capped_args_cut_a_long_argument_and_keep_the_rest() {
+        let long = "x".repeat(50_000);
+        let exact = "y".repeat(1000);
+        let out = capped_args(&[long, exact.clone(), "short".to_string()]);
+        assert_eq!(out[0].chars().count(), 1001);
+        assert!(out[0].ends_with('…'));
+        assert_eq!(out[1], exact);
+        assert_eq!(out[2], "short");
     }
 
     #[test]

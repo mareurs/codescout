@@ -3625,6 +3625,26 @@ mod tests {
         assert_eq!(stats.door[0].p50_ms, 5);
     }
 
+    // mutation: make `query_stats` split door rows by the exact name `call:doc` instead of the prefix.
+    #[test]
+    fn query_stats_keeps_box_and_py_rows_apart() {
+        let (_dir, conn) = tmp();
+        insert_call(&conn, "doc", 100, "success", false);
+        insert_call(&conn, "call:box", 30, "error", false);
+        insert_call(&conn, "call:py", 40, "success", false);
+
+        let stats = query_stats(&conn, "30d").unwrap();
+        assert_eq!(stats.by_tool.len(), 1, "only the MCP tool is in by_tool");
+        assert_eq!(stats.by_tool[0].tool, "doc");
+        assert_eq!(stats.total_calls, 1, "box and py rows are not MCP calls");
+        assert_eq!(stats.door_calls, 2);
+        let names: Vec<&str> = stats.door.iter().map(|t| t.tool.as_str()).collect();
+        assert!(
+            names.contains(&"call:box") && names.contains(&"call:py"),
+            "{names:?}"
+        );
+    }
+
     /// `total_calls` is the headline number a reader sets beside "MCP calls only". A door row
     /// in it makes the label false for the figure beside it (bug
     /// 2026-11-19-recorder-scope-says-mcp-calls-only-beside-totals-that-include-door-rows).

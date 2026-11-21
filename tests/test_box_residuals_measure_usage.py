@@ -233,12 +233,13 @@ def test_a_door_call_of_another_tool_stays_out_of_the_mcp_counts(world, tmp_path
     base = [r for r in DOOR_ROWS if r[0] == "doc"]
     (tmp_path / "without").mkdir()
     without = measure(world, tmp_path / "without", base)
-    with_other = measure(world, tmp_path, base + [other_door_row("read_file", "s5")])
+    other_rows = [other_door_row("read_file", "s5"), other_door_row("box", "s6"), other_door_row("py", "s7")]
+    with_other = measure(world, tmp_path, base + other_rows)
     for key in ("rows", "sessions", "session_ids", "first", "last", "tools", "doc_actions", "doc_sessions"):
         assert with_other[key] == without[key], key
     assert not [name for name in with_other["tools"] if name.startswith("call:")]
     assert without["other_door_calls"] == 0
-    assert with_other["other_door_calls"] == 1
+    assert with_other["other_door_calls"] == 3, "call:box and call:py rows are door rows too"
     assert with_other["door"]["calls"] == 0, "the doc section stays about call:doc"
 
 
