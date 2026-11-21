@@ -1,6 +1,6 @@
 ---
 kind: spec
-status: draft
+status: active
 title: 'Box lifetimes, templates and promotion: a session scratch box, boxes made from templates, and one rule for how an entry ends: design'
 tags:
 - boxes
@@ -12,7 +12,7 @@ topic: box lifetimes, templates and promotion
 
 # Box lifetimes, templates and promotion
 
-**Status:** draft for the operator's review. Written by session `150acfa9` on 2026-11-21.
+**Status:** approved by the operator on 2026-11-21 ("ok, go"), after the builder check. Written by session `150acfa9`.
 **Source:** a conversation with the operator on 2026-11-21 (held in Romanian; the decisions are given in English below). It follows the box core design (`docs/superpowers/specs/2026-11-21-box-core-verbs-design.md`) and a measurement of the flat trackers made the same day.
 **Rests on:** the box core, parts 1 and 2. Part 1 is in execution (session `9052a7f8`, branch `feat/box-core-part-1-20261121`). Part 2 (the write verbs) has no plan yet.
 
