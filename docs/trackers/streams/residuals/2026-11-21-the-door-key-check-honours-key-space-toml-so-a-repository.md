@@ -1,0 +1,21 @@
+---
+kind: entry
+status: done
+title: The door key check honours key-space.toml, so a repository singleton template can make its box
+closed: 2026-11-21
+created: 2026-11-21
+direction: box
+entry_kind: decision
+log:
+- '2026-11-21 done created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+source: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key.md
+status_since: 2026-11-21
+---
+
+**Decision.** `check_key` in `src/librarian/tools/create_lifecycle.rs` skips a checkout path for which `KeySpace::is_outside` is true, reading `.codescout/key-space.toml` the way the commit key gate and the derived index do. A repository that uses templates lists `.codescout/templates` under `exclude` (this repository does). Fix commit `efa0b9e0b`, patch-id `bdc2563c83f4`.
+
+**Reason.** A repository template file `.codescout/templates/<name>.md` is a checkout `.md` file, so its stem is a key. A singleton template takes its own name as the key of its box, so the door refused the key for ever. The librarian indexes those files as documents unless the repository excludes them, so a skip in `check_key` alone would have let the door accept a key that the derived index flags as a collision and the gate refuses. The door now reads the same rule.
+
+**Rejected.** A default exclusion of `.codescout/templates` inside `KeySpace` (a wide blast radius: the derived scan, the gate, `cite_text` and the worktree layer all read it). A singleton key other than the template name (breaks "one per repository, key is the name"). Singletons only as built-in templates (no built-in singleton exists, and it would cripple the most natural repository template).
+
+**Reverse it if.** A session that creates documents by `doc create` expected the door to block keys held by files under an excluded subtree. The effect is only more acceptances, the same ones the gate already accepts, plus one new refusal: a malformed `key-space.toml` (see the open entry on it).
