@@ -23,6 +23,8 @@ const TITLE_CLIP: usize = 100;
 const TIE_LIST: usize = 8;
 /// The most headings a `show` line lists, a miss and a missing `Now` section alike.
 const HEADING_LIST: usize = 40;
+/// The longest matching line a `find` hit shows, in characters, the `…` that marks a cut included.
+const MATCH_CLIP: usize = 120;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -63,14 +65,19 @@ fn usage(verb: &str) -> &'static str {
 /// `text` on one line (every control character, newline and tab included, becomes a space) and cut
 /// to [`TITLE_CLIP`] characters with `…`.
 fn clipped(text: &str) -> String {
+    clipped_to(text, TITLE_CLIP)
+}
+
+/// `text` on one line, as [`clipped`], and cut to `max` characters with `…`.
+fn clipped_to(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    if flat.chars().count() <= TITLE_CLIP {
+    if flat.chars().count() <= max {
         return flat;
     }
-    let mut cut: String = flat.chars().take(TITLE_CLIP - 1).collect();
+    let mut cut: String = flat.chars().take(max - 1).collect();
     cut.push('…');
     cut
 }
@@ -478,6 +485,167 @@ fn heading_list(headings: &[String]) -> String {
         0 => shown.join(", "),
         more => format!("{}, and {more} more", shown.join(", ")),
     }
+}
+/// What `find` was asked for.
+struct FindArgs {
+    text: String,
+    all: bool,
+}
+
+/// The arguments after `find`: `--all` is the flag, and every other argument is the text, joined
+/// with one space. Text that is empty or only white space is refused.
+fn find_args(args: &[String]) -> Result<FindArgs, String> {
+    let all = args.iter().any(|a| a == "--all");
+    let text = args
+        .iter()
+        .filter(|a| *a != "--all")
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.trim().is_empty() {
+        return Err(format!(
+            "`find` needs a text to look for; usage: {}",
+            usage("find")
+        ));
+    }
+    Ok(FindArgs { text, all })
+}
+
+/// The first line of `body` that holds `needle` (already lowercase, compared with the line in
+/// lowercase), with its 1-based number in `file`, of which `body` is the end: the lines of the
+/// frontmatter count. The line is trimmed.
+fn first_matching_line(file: &str, body: &str, needle: &str) -> Option<(usize, String)> {
+    let before = file[..file.len() - body.len()].matches('\n').count();
+    body.lines()
+        .enumerate()
+        .find(|(_, line)| line.to_lowercase().contains(needle))
+        .map(|(i, line)| (before + i + 1, line.trim().to_string()))
+}
+
+/// `find` over the loaded box `key`: the entries searched, as [`find`] says, in the order of
+/// [`rows`]. An entry file that cannot be read, is not UTF-8 or has no frontmatter that parses has
+/// no body hit, and is counted in the scope line.
+fn find_in(
+    root: &Path,
+    key: &str,
+    loaded: &LoadedCollection,
+    opts: &FindArgs,
+    json: bool,
+) -> Outcome {
+    let node = loaded.node();
+    let all = rows(loaded);
+    // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
+    let needle = opts.text.to_lowercase();
+    let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) =
+        all.iter().partition(|row| opts.all || row.live);
+    // A row that is left out and not archived is terminal.
+    let not_terminal = left_out.iter().filter(|row| !row.node.archived).count();
+    let not_archived = left_out.len() - not_terminal;
+
+    let mut not_read = 0usize;
+    // The row, and the line of the body that holds the text (`None`: the title does).
+    let mut hits: Vec<(&Row<'_>, Option<(usize, String)>)> = Vec::new();
+    for row in &searched {
+        let line = match std::fs::read_to_string(root.join(&row.node.rel_path)) {
+            Ok(file) => match frontmatter::parse(&file) {
+                Ok((_, body)) => first_matching_line(&file, body, &needle),
+                Err(_) => {
+                    not_read += 1;
+                    None
+                }
+            },
+            Err(_) => {
+                not_read += 1;
+                None
+            }
+        };
+        if line.is_some() || row.node.meta.title.to_lowercase().contains(&needle) {
+            hits.push((row, line));
+        }
+    }
+
+    let stdout = if json {
+        let hits: Vec<_> = hits
+            .iter()
+            .map(|(row, line)| {
+                json!({
+                    "key": row.node.key.as_str(),
+                    "status": row.node.meta.status,
+                    "title": row.node.meta.title,
+                    "path": row.node.rel_path,
+                    "line": line.as_ref().map(|(n, _)| n),
+                    "match": line.as_ref().map_or(row.node.meta.title.as_str(), |(_, text)| text.as_str()),
+                })
+            })
+            .collect();
+        let value = json!({
+            "shown": true,
+            "key": key,
+            "text": opts.text,
+            "hits": hits,
+            "searched": searched.len(),
+            "not_searched": {"terminal": not_terminal, "archived": not_archived},
+            "not_read": not_read,
+            "unparsed": node.unparsed,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for (row, line) in &hits {
+            text.push_str(&format!(
+                "{}  {}  {}\n",
+                row.node.key,
+                row.node.meta.status,
+                clipped(&row.node.meta.title)
+            ));
+            if let Some((n, line)) = line {
+                text.push_str(&format!("  L{n}: {}\n", clipped_to(line, MATCH_CLIP)));
+            }
+        }
+        // The scope: what was searched, what was left out and the flag that adds it.
+        let mut scope = vec!["title and body".to_string()];
+        if not_read > 0 {
+            let files = if not_read == 1 { "file" } else { "files" };
+            scope.push(format!("{not_read} {files} not read"));
+        }
+        match node.unparsed.len() {
+            0 => {}
+            1 => scope.push(format!("1 file does not parse: codescout box {key} check")),
+            n => scope.push(format!("{n} files do not parse: codescout box {key} check")),
+        }
+        let which = if opts.all {
+            scope.push("live, terminal and archived searched".to_string());
+            "entries"
+        } else {
+            scope.push(format!(
+                "{not_terminal} terminal and {not_archived} archived not searched: --all"
+            ));
+            "live entries"
+        };
+        text.push_str(&format!(
+            "{} of {} {which} of {key} hold \"{}\" ({})\n",
+            hits.len(),
+            searched.len(),
+            clipped(&opts.text),
+            scope.join("; ")
+        ));
+        text
+    };
+    Outcome { code: 0, stdout }
+}
+
+/// `find`: the entries of the box `key` whose title or body holds the text, as a literal,
+/// case-insensitive substring. One line per entry (`<key>  <status>  <title>`), then
+/// `  L<n>: <the first matching line>` when the match is in the body (`n` counts the lines of the
+/// entry file). The last line is always the scope: how many of how many entries were searched, what
+/// was left out and the flag that adds it. No hit is exit 0.
+pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
+    let opts = match find_args(args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let loaded = load_collection(root, key)?;
+    Ok(find_in(root, key, &loaded, &opts, json))
 }
 
 #[cfg(test)]
@@ -1271,5 +1439,230 @@ mod tests {
         assert!(title.ends_with('…'));
         let json = parse(&call(&r, Some("k"), Some("show"), &["new"], false, true));
         assert_eq!(json["title"], long.as_str());
+    }
+    fn find_of(r: &Repo, rest: &[&str]) -> Outcome {
+        call(r, Some("k"), Some("find"), rest, false, false)
+    }
+
+    #[test]
+    fn find_matches_title_and_body_without_case() {
+        let r = Repo::new();
+        r.ledger("k");
+        // A title hit (created last, so first), a body hit on the second line of the body (line 9
+        // of the file: the frontmatter takes 7), and a miss.
+        r.entry_with(
+            "k",
+            "2026-11-05-a",
+            "Parser Crash",
+            "open",
+            "2026-11-06",
+            false,
+        );
+        entry_with_body(
+            &r,
+            "2026-11-04-b",
+            "Other",
+            false,
+            "line one\nThe PARSER failed here\nlast\n",
+        );
+        entry_with_body(&r, "2026-11-03-c", "Third", false, "unrelated\n");
+        let out = find_of(&r, &["parser"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-a  open  Parser Crash\n\
+             2026-11-04-b  open  Other\n  L9: The PARSER failed here\n\
+             2 of 3 live entries of k hold \"parser\" (title and body; 0 terminal and 0 archived \
+             not searched: --all)\n"
+        );
+        // Several arguments are one text.
+        let out = find_of(&r, &["failed", "here"]);
+        assert!(out.stdout.contains("2026-11-04-b"), "{out:?}");
+        assert!(out.stdout.contains("hold \"failed here\""), "{out:?}");
+    }
+
+    #[test]
+    fn find_takes_regex_characters_literally() {
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-lit", "Literal", false, "call a.b( now\n");
+        entry_with_body(&r, "2026-11-04-dot", "Dot", false, "call axb( now\n");
+        entry_with_body(&r, "2026-11-03-par", "Par", false, "a.b without paren\n");
+        let out = find_of(&r, &["a.b("]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("2026-11-05-lit"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-04-dot"), "{out:?}");
+        assert!(!out.stdout.contains("2026-11-03-par"), "{out:?}");
+        assert!(out.stdout.contains("1 of 3 live entries"), "{out:?}");
+    }
+
+    #[test]
+    fn find_with_no_hit_is_exit_0_and_names_what_it_searched() {
+        let r = box_of_four();
+        let out = find_of(&r, &["zzz"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "0 of 2 live entries of k hold \"zzz\" (title and body; 1 terminal and 1 archived \
+             not searched: --all)\n"
+        );
+    }
+
+    #[test]
+    fn find_all_reaches_an_archived_entry() {
+        let r = box_of_four();
+        let out = find_of(&r, &["gone"]);
+        assert!(!out.stdout.contains("2026-10-01-gone"), "{out:?}");
+        let out = find_of(&r, &["gone", "--all"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-10-01-gone  open  Gone one\n"),
+            "{out:?}"
+        );
+        let last = out.stdout.lines().last().unwrap();
+        assert!(
+            last.starts_with("1 of 4 entries of k hold \"gone\""),
+            "{last}"
+        );
+        assert!(!last.contains("not searched"), "{last}");
+        // A terminal entry is reached by `--all` too.
+        let out = find_of(&r, &["--all", "done"]);
+        assert!(
+            out.stdout.contains("2026-11-03-done  fixed  Done one"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn find_with_an_empty_text_is_not_done() {
+        let r = box_of_four();
+        for rest in [&[][..], &["  "][..], &["--all"][..]] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("codescout box <key> find <text>"),
+                "{rest:?}: {out:?}"
+            );
+        }
+        let out = call(&r, Some("k"), Some("find"), &[], false, true);
+        assert_eq!(out.code, 2);
+        assert_eq!(parse(&out)["done"], false);
+    }
+
+    #[test]
+    fn find_reads_an_entry_whose_body_is_not_utf8_as_no_match_and_counts_it() {
+        // The loader refuses a box that holds a file that is not UTF-8, so a file that cannot be
+        // read by `find` is one that changed after the box was loaded. The file is changed here
+        // between the two.
+        let r = Repo::new();
+        r.ledger("k");
+        entry_with_body(&r, "2026-11-05-bad", "Bad", false, "needle\n");
+        entry_with_body(&r, "2026-11-04-ok", "Ok", false, "needle\n");
+        let loaded = load_collection(r.path(), "k").unwrap();
+        let bytes = b"---\nentry_kind: f\ntitle: Bad\nstatus: open\nstatus_since: 2026-11-05\n\
+                      created: 2026-11-05\n---\nneedle \xff\xfe\n"
+            .to_vec();
+        std::fs::write(
+            r.path().join("docs/trackers/ledgers/k/2026-11-05-bad.md"),
+            bytes,
+        )
+        .unwrap();
+        let opts = FindArgs {
+            text: "needle".to_string(),
+            all: false,
+        };
+        let out = find_in(r.path(), "k", &loaded, &opts, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("2026-11-05-bad"), "{out:?}");
+        assert!(out.stdout.contains("2026-11-04-ok"), "{out:?}");
+        let last = out.stdout.lines().last().unwrap();
+        assert!(last.contains("1 of 2 live entries"), "{last}");
+        assert!(last.contains("1 file not read"), "{last}");
+        assert!(!last.contains("1 files not read"), "{last}");
+    }
+
+    #[test]
+    fn find_on_a_box_that_holds_a_file_that_is_not_utf8_is_not_shown() {
+        // The loader reads every entry file as UTF-8 and refuses the box when one is not, so the
+        // `file not read` count above is for a file that changed after the load.
+        let r = Repo::new();
+        r.ledger("k");
+        std::fs::write(
+            r.path().join("docs/trackers/ledgers/k/2026-11-05-bad.md"),
+            b"---\ntitle: x\n---\n\xff\xfe\n",
+        )
+        .unwrap();
+        let out = find_of(&r, &["needle"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+        assert!(out.stdout.contains("2026-11-05-bad.md"), "{out:?}");
+    }
+
+    #[test]
+    fn find_json_is_one_object_with_the_shape() {
+        let r = box_of_four();
+        entry_with_body(
+            &r,
+            "2026-11-06-body",
+            "Body hit",
+            false,
+            "x\nthe NEEDLE is here\n",
+        );
+        r.entry_with(
+            "k",
+            "2026-11-07-title",
+            "A needle title",
+            "open",
+            "2026-11-07",
+            false,
+        );
+        let out = call(&r, Some("k"), Some("find"), &["needle"], false, true);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.ends_with("}\n") && out.stdout.matches('\n').count() == 1);
+        assert_eq!(
+            parse(&out),
+            serde_json::json!({
+                "shown": true,
+                "key": "k",
+                "text": "needle",
+                "hits": [
+                    {"key": "2026-11-07-title", "status": "open", "title": "A needle title",
+                     "path": "docs/trackers/ledgers/k/2026-11-07-title.md",
+                     "line": null, "match": "A needle title"},
+                    {"key": "2026-11-06-body", "status": "open", "title": "Body hit",
+                     "path": "docs/trackers/ledgers/k/2026-11-06-body.md",
+                     "line": 9, "match": "the NEEDLE is here"},
+                ],
+                "searched": 4,
+                "not_searched": {"terminal": 1, "archived": 1},
+                "not_read": 0,
+                "unparsed": [],
+            })
+        );
+    }
+
+    #[test]
+    fn find_clips_a_long_matching_line_to_120_and_names_an_unparsed_file() {
+        let r = Repo::new();
+        r.ledger("k");
+        let line = format!("needle {}", "y".repeat(300));
+        entry_with_body(&r, "2026-11-05-long", "Long", false, &format!("{line}\n"));
+        r.write(
+            "docs/trackers/ledgers/k/2026-11-06-bad.md",
+            "---\nentry_kind: f\nstatus: open\n---\nneedle\n",
+        );
+        let out = find_of(&r, &["needle"]);
+        let shown = out.stdout.lines().nth(1).unwrap();
+        let shown = shown.strip_prefix("  L8: ").unwrap();
+        assert_eq!(shown.chars().count(), 120, "{shown:?}");
+        assert!(shown.ends_with('…'), "{shown:?}");
+        let last = out.stdout.lines().last().unwrap();
+        assert!(
+            last.contains("1 file does not parse: codescout box k check"),
+            "{last}"
+        );
+        let json = parse(&call(&r, Some("k"), Some("find"), &["needle"], false, true));
+        assert_eq!(json["hits"][0]["match"], line.as_str());
     }
 }
