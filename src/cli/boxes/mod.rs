@@ -392,13 +392,15 @@ fn refusal_reason(stdout: &str) -> String {
 /// key is the box's (`null` for `codescout box help …`), and the arguments are the verb the help is
 /// of and what followed it, without the help flag. So `box <key> help show`, `box <key> show
 /// --help`, `box <key> show -h` and `box help show` carry `["show"]` (the last with a `null` key).
-/// A script verb is `None`: the script records its own calls.
+/// A `--json` belongs to the call, not to the verb, and is never recorded, wherever it stands
+/// ([`read::without_json`], the reading [`wants_json`] makes). A script verb is `None`: a run of
+/// one through `codescout box` leaves no row at all, because `codescout py` writes none under a box.
 fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
     let rest = || -> Vec<String> {
-        args.args
-            .iter()
+        read::without_json(&args.args, false)
+            .0
+            .into_iter()
             .filter(|a| !matches!(a.as_str(), "--help" | "-h"))
-            .cloned()
             .collect()
     };
     let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
@@ -418,7 +420,7 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
                 "help",
                 std::iter::once(verb.to_string()).chain(rest()).collect(),
             ),
-            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, args.args.clone()),
+            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
             _ => return None,
         };
     Some(json!({
@@ -426,6 +428,18 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
         "verb": verb,
         "args": crate::usage::door::capped_args(&rest),
     }))
+}
+
+/// The result a run of the verb `verb` hands the usage record: exit code `code`, and `reason` for a
+/// refusal. [`door::run_result`] reads every non-zero code as a failure; `check` is the exception for
+/// code 1, which is the check having run and reported findings (not a failed call).
+fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json::Value> {
+    let code = if verb == "check" && code == 1 {
+        0
+    } else {
+        code
+    };
+    crate::usage::door::run_result(code, reason)
 }
 
 /// Write the `call:box` row of a run, after the run and before its output is printed. It never
@@ -441,7 +455,8 @@ fn record_box_run(
         return;
     };
     let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
-    let result = crate::usage::door::run_result(done.outcome.code, &done.reason);
+    let verb = input["verb"].as_str().unwrap_or_default();
+    let result = box_result(verb, done.outcome.code, &done.reason);
     if let Err(e) = crate::usage::door::record_run(
         root,
         "box",
@@ -650,6 +665,28 @@ mod tests {
             input(Some("help"), Some("show"), &["--help"], true),
             want(None, "help", &["show"])
         );
+        // A `--json` is the call's, not the verb's: it is never recorded, wherever it stands, so one
+        // call is one input.
+        assert_eq!(
+            input(Some("l"), Some("list"), &["--all", "--json"], false),
+            want(Some("l"), "list", &["--all"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("list"), &["--json", "--all"], false),
+            want(Some("l"), "list", &["--all"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show", "--json"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["--json"], true),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &["--json"], false),
+            want(None, "help", &["show"])
+        );
         // A script verb has no row here, with or without a `--help`.
         assert_eq!(input(Some("l"), Some("note"), &["x"], false), None);
         assert_eq!(input(Some("l"), Some("note"), &[], true), None);
@@ -665,6 +702,29 @@ mod tests {
             1001,
             "1,000 characters and the ellipsis"
         );
+    }
+
+    #[test]
+    fn a_check_with_findings_is_a_success_and_every_other_non_zero_code_is_a_failure() {
+        // The check ran and reported: exit 1 is a success row.
+        assert!(box_result("check", 0, "").is_ok());
+        assert!(box_result("check", 1, "").is_ok());
+        // A refusal (2), and a code that `check.py` or a signal passes through, are failures.
+        let refused = box_result("check", 2, "no box").unwrap_err().to_string();
+        assert_eq!(refused, "exit code 2: no box");
+        assert_eq!(
+            box_result("check", 3, "").unwrap_err().to_string(),
+            "exit code 3"
+        );
+        // Exit 1 of any other verb is a failure.
+        for verb in ["list", "show", "find", "help", "open"] {
+            assert_eq!(
+                box_result(verb, 1, "why").unwrap_err().to_string(),
+                "exit code 1: why",
+                "{verb}"
+            );
+        }
+        assert!(box_result("show", 0, "").is_ok());
     }
 
     #[test]

@@ -872,6 +872,81 @@ fn a_refused_core_verb_leaves_a_row_with_the_reason() {
 }
 
 #[test]
+fn a_check_that_reports_findings_leaves_a_success_row_and_a_refused_check_an_error_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
+    with_usage_db(&fx);
+    // The check ran and reported a finding: exit 1, and a success row, so that a finding is not
+    // taken for a failed call by whatever reads the failed rows of a session.
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("the log ends at"), "{stdout}");
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[0].error_msg, None, "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "check", "args": []})
+    );
+    // A check that cannot run (a box that cannot be shown) is a refusal, exit 2: an error row
+    // with its reason.
+    let out = boxed(&fx, &["nope", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    let reason = stdout
+        .strip_prefix("NOT SHOWN — ")
+        .expect(&stdout)
+        .trim_end();
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+fn a_json_flag_is_never_part_of_the_recorded_args() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    for args in [
+        &["l", "list", "--all", "--json"][..],
+        &["l", "list", "--json", "--all"],
+        &["l", "help", "show", "--json"],
+        &["l", "show", "--help", "--json"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+            serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show"]}),
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show"]}),
+        ]
+    );
+}
+
+#[test]
 fn a_script_verb_run_leaves_no_call_box_row() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");
@@ -888,7 +963,7 @@ fn a_script_verb_run_leaves_no_call_box_row() {
     assert_eq!(
         box_rows(&fx).len(),
         0,
-        "a script verb records its own calls"
+        "a script verb run through `box` leaves no row: `codescout py` writes none under a box"
     );
 }
 
