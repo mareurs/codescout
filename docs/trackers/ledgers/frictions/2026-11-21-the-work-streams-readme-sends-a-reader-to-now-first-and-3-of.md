@@ -29,4 +29,4 @@ tool: box
 
 **Wanted:** `codescout box work-streams check` reports an open entry with no `## Now`, or the migration from the `<name>-state` memory topics writes one. The readme says `memory(action="now")` adds the section when it is missing; nobody ran it for these 3.
 
-**Not verified:** whether `check` already has such a finding. I did not run `codescout box work-streams check`.
+**Verified after filing (2026-11-21):** `codescout box work-streams check` prints `no findings.` and exits 0 with these 3 entries as they are. So no check reports an open stream entry with no `## Now` today.
