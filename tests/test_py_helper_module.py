@@ -520,6 +520,8 @@ def test_a_first_argument_that_starts_with_a_brace_but_is_not_an_object_is_refus
 def test_json_argument_false_reads_json_from_stdin_and_leaves_a_brace_argument_to_the_verb(module):
     data, rest = module.read_input(['{"x": 1}'], io.StringIO('{"b": 2}'), json_argument=False)
     assert (data, rest) == ({"b": 2}, ['{"x": 1}'])
+
+
 def test_a_json_argument_with_leading_whitespace_is_the_input(module):
     # The Rust door accepts leading whitespace before the object; so does `read_input`.
     data, rest = module.read_input(['  \n{"x": 1}', "--days", "3"], NoRead())

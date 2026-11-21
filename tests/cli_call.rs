@@ -1365,8 +1365,9 @@ fn body_of(stored: &str) -> &str {
     after.strip_prefix('\n').unwrap_or(after)
 }
 
-// mutation: apply the text through a shell-side expansion (an unquoted heredoc), or read the
-// heredoc through a trimmer. The taught form, run by a shell, as an agent runs it.
+// mutation: apply the text through a shell-side expansion (an unquoted heredoc). The taught form,
+// run by a shell, as an agent runs it.
+#[cfg(unix)]
 #[test]
 fn the_taught_create_form_writes_a_hostile_body_byte_for_byte_through_a_shell() {
     let fx = fixture(5);
@@ -1394,11 +1395,11 @@ fn the_taught_create_form_writes_a_hostile_body_byte_for_byte_through_a_shell() 
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
     let on_disk = project_file(&fx, "docs/shell.md");
-    // The heredoc adds exactly one trailing newline after the last body line.
+    // The store ends a body with exactly one newline.
     assert_eq!(
         body_of(&on_disk),
         format!("{body}\n"),
-        "the body is on disk exactly as typed, plus the heredoc's one trailing newline: {on_disk:?}"
+        "the artifact body is the typed body, ended by the one newline the store adds: {on_disk:?}"
     );
 }
 
@@ -1428,8 +1429,7 @@ fn a_stdin_input_takes_a_file_text_source() {
     assert_eq!(body_of(&on_disk), body, "{on_disk:?}");
 }
 
-// mutation: apply the text through a JSON string round trip that re-escapes it, or trim the
-// trailing newline of the source.
+// mutation: apply the text through a JSON string round trip that re-escapes it.
 #[test]
 fn a_body_from_stdin_is_written_byte_for_byte() {
     let fx = fixture(5);
@@ -1538,9 +1538,8 @@ fn encoded_input_passes_a_real_tab() {
     assert!(project_file(&fx, "docs/e.md").contains("C:\temp"));
 }
 
-// mutation: read stdin for the input before `check_stdin_use` runs.
-// mutation: read stdin for the input (or parse it) before `check_stdin_use` runs. Stdin holds text
-// that is not JSON, so a door that read and parsed it first would answer "not valid JSON".
+// The refusal comes before the input is parsed: stdin holds text that is not JSON, so a door that
+// parsed it first would answer "not valid JSON" instead.
 #[test]
 fn text_on_stdin_while_the_input_is_stdin_is_refused_before_reading() {
     let fx = fixture(5);
@@ -1810,6 +1809,7 @@ fn a_text_call_records_its_fields_and_encoded() {
         rows[2].3
     );
 }
+
 // mutation: record `filled` (the pointers reached so far) instead of the requested ones, or leave
 // `_door` out of a refusal's row.
 #[test]

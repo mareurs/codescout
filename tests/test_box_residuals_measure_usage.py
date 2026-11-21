@@ -246,6 +246,7 @@ def test_door_calls_with_an_input_that_was_not_json_are_counted_apart_from_tool_
     _, plain_body = world.verb.render(plain, 14, "usage.db", "cmd", NOW)
     assert "**Door calls whose input was not JSON:**" not in plain_body
 
+
 def other_door_row(tool, session):
     return (f"call:{tool}", stamp(1), '{"path": "a"}', session)
 
@@ -273,6 +274,8 @@ def test_the_entry_names_the_door_calls_of_other_tools(world, tmp_path):
     (tmp_path / "quiet").mkdir()
     _, quiet = world.verb.render(measure(world, tmp_path / "quiet", doc_only), 14, "usage.db", "cmd", NOW)
     assert "tools other than `doc`" not in quiet
+
+
 def two_session_rows():
     return [
         doc_row("get", "builder"),

@@ -449,6 +449,8 @@ def test_albert_feedback_file_refuses_a_mis_escaped_body(world, monkeypatch, cap
     assert out.splitlines()[0].startswith(REFUSAL)
     assert "/body" in out and "--text body -" in out
     assert world.creates == []
+
+
 def test_albert_feedback_file_refuses_an_unexpected_argument(world, monkeypatch, capsys):
     head = json.dumps(good())
     code, out = run(world, monkeypatch, capsys, "", args=(head, "--encode"))

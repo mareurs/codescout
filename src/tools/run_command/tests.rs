@@ -2042,6 +2042,7 @@ async fn run_command_runs_a_door_call_with_a_quoted_heredoc_past_the_gate() {
     };
     assert!(!text.contains("is unquoted"), "got: {text}");
 }
+
 /// `acknowledge_risk=true` lifts this gate like the others: the unquoted heredoc is not refused.
 /// The binary path does not exist, so the command fails after the gate and runs nothing of the
 /// door.

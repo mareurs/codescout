@@ -186,6 +186,8 @@ def test_horizon_add_refuses_a_mis_escaped_body(world, monkeypatch, capsys):
     assert code == 2 and out.startswith(REFUSAL)
     assert "/body" in out and "--text body -" in out
     assert world.creates == []
+
+
 def test_horizon_add_refuses_an_unexpected_argument(world, monkeypatch, capsys):
     head = json.dumps(GOOD)
     code, out = run(world, monkeypatch, capsys, "", args=(head, "--encode"))
