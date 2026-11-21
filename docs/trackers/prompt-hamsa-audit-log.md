@@ -202,6 +202,14 @@ sqlite3 -readonly .codescout/usage.db "select codescout_sha, tool_name, outcome,
 
 **What did not run:** the full `./scripts/gate.sh`, and any behavioural eval. The shipped string is a new variant, so no earlier score transfers to it. Eval design: prompt-tdd, a brief-writing scenario with a subagent dispatch, the arm with line 3 against the arm without it, N >= 10, model pinned, response bound to score.
 
+**Measurements added 2026-11-21 (`usage.db`, 2026-10-23 to 2026-11-21, `memory` calls with `action=read`; they narrow items 3 to 5 above):**
+
+1. Item 4: subagents also receive `CLAUDE.md`. The marker "Contents of .../CLAUDE.md" occurs 2 times in each of 3 of 3 subagent transcripts of this session (its position was not checked). The 210 B Boxes line reaches them, so the gap is smaller than item 4 states.
+2. Item 5: the injected text was read and acted on in `A-54`.
+3. Item 3 (the `research/*` names): 49 research topics are on disk and 40 were read at least once (175 reads, 51 sessions). The other 30 topics: 28 read at least once (357 reads). Research names are 72% of the list bytes and 33% of the reads; per topic that is 3.6 reads against 11.9. Because 82% of the research topics were read, the long tail is used. The candidate move would hide names that agents did read.
+4. Limits: the database holds 139 distinct topic names against 79 on disk (other roots, deleted topics), and a read that follows the list cannot be told from one that follows `CLAUDE.md` or a memory. What an agent loses when a name is absent is unmeasured. A variant that keeps only research names younger than N days is untested.
+5. Item 3 is not recommended on this data. The memory topic `system-prompt` is read (5 reads, 5 sessions) and 3 of its claims match the code; the suspicion that it is stale is withdrawn.
+
 **Outcome:** empty until evidence lands. Do not fill it by inspection.
 
 ## A-51 — get_guide guides: repo-specific text removed so every guide is repo-neutral
