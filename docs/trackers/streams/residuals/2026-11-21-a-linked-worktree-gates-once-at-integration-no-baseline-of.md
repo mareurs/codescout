@@ -25,7 +25,11 @@ status_since: 2026-11-21
 - what each red caught: lean lane, long clippy form, workspace member, whole-repo guard, doctest, fmt or Python light lane;
 - how many times the tip moved and the gate ran again.
 
-**Instrument and blind spot.** The instrument is the gate output of each integration. Keep the output of the first run: a rerun that replaces it hides the red, and the count is then too low. The five lanes have no count from before the change, so no comparison with the old rule is possible. The only comparison is with the cost of 9 to 11 minutes per commit.
+**Instrument, landed in `1c5356876`.** `gate.sh` appends one `result` line per finished run to the pool log (`~/.local/state/codescout/gate-pool.log`): lane exits, seconds per lane, checkout kind (`main` or `linked`), `head`, `tier`. `python3 -I scripts/gate_runs.py --kind linked` prints a row per run, the first runs of each (checkout, head), and how many of them were red. Read the count with it; do not rebuild it by hand.
+
+**Blind spots of the instrument.** It cannot tell a red of the code from a red of the machine: a full disk gives exit 100 like a failing assertion (one of the five reds in the ECC evidence of 2026-11-09 and 2026-11-10 was `Disk quota exceeded`). Read the gate output of each red, and write the cause in this entry. It counts finished runs only, so a gate killed before its summary leaves no line and the count is a lower bound. It reads one machine and one log, and the log is off with `CODESCOUT_GATE_POOL_LOG=off`. The five lanes have no count from before the change; the comparison is with the cost.
+
+**Cost, measured from the same log on 2026-11-21 (one day, 09:26 to 19:23).** `gate.sh`: 19 runs in the main checkout, median 9.2 min; 15 runs in six linked worktrees, median 8.9 min, about 137 minutes in total. Targeted `with-slot.sh` runs in linked worktrees: 475, median 1.3 min. The durations include the load of concurrent sessions.
 
 **Not yet tested.** The seven integration steps are written, not exercised. The first integration under them also tests the loop where the tip moves between the gate and the merge.
 

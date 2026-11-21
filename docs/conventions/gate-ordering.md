@@ -307,6 +307,8 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **What is not measured.** No rate of reds at the integration gate existed before this change. Without one, "the change costs more than it saved" cannot be shown either way. Count the integration gates that fail, and what they caught, before you revert or extend this.
 
+**The count, from `1c5356876` on.** `gate.sh` appends one `result` line per finished run to the pool log (`~/.local/state/codescout/gate-pool.log`). `python3 -I scripts/gate_runs.py --kind linked` prints a row per run and counts the first runs of each (checkout, head) and how many were red. It cannot tell a red of the code from a red of the machine: a full disk gives exit 100 like a failing test, and one of the five reds in the ECC evidence of 2026-11-09 and 2026-11-10 was `Disk quota exceeded`. A person reads the gate output of each red. It counts finished runs on one machine, so it is a lower bound. The reasoning and the cost baseline for 2026-11-21 are in the residuals entry `2026-11-21-a-linked-worktree-gates-once-at-integration-no-baseline-of`.
+
 ## Related
 
 - The executable copy: [`CLAUDE.md`](../../CLAUDE.md) § *Development Commands*.

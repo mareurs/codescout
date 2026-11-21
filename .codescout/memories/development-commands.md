@@ -13,6 +13,7 @@ carries the full evidence for each command; this is the executable summary.
 targeted tests (`scripts/with-slot.sh cargo test …`); the full gate runs once on the rebased branch,
 before `git merge --ff-only`. Steps: `docs/RELEASE.md` § Integrating a Branch into a Moving
 `experiments`; what it gives up: `docs/conventions/gate-ordering.md` § A linked worktree gates once.
+How often that gate is red: `python3 -I scripts/gate_runs.py --kind linked` (the pool log, one machine).
 
 ```bash
 ./scripts/fmt-mine.sh                           # replaces bare `cargo fmt`: formats only own/CLEAN paths
