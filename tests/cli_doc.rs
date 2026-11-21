@@ -1675,6 +1675,96 @@ fn cli_audit_doc_refs_on_an_opted_in_repository_finds_its_tracker() {
     let second = audit();
     assert_eq!(second["tracker_id"], id.as_str(), "{second}");
 }
+/// `scripts/pre-commit-dead-artifact-ids.sh` on an opted-in repository, with the real binary and a real
+/// old-catalog row (E4d-R8): a staged citation of an id the non-empty catalog does not resolve is
+/// refused, and the remedy teaches the `[[key]]` form; a staged citation of an id it does resolve is a
+/// legacy form (`legacy_id`, `low`), which the hook's filter never matches, so the commit passes.
+///
+/// The hook passes open and says so on stderr (`SKIPPED`, `NOT CHECKED`) whenever it cannot ask its
+/// question, and that is also exit 0: the control asserts neither word, so a pass is the audit's.
+/// `tests/pre-commit-dead-artifact-ids.sh` drives the hook's filter and wording through a stub.
+#[test]
+fn the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture() {
+    let tmp = TempDir::new().unwrap();
+    let root = opted_in_repo(&tmp, &[("docs/plan.md", PLAN)]);
+    // A row in the old catalog: only a non-empty catalog can call an id dead.
+    let created = doc_json(
+        &tmp,
+        &root,
+        &[
+            "create",
+            "--kind",
+            "note",
+            "--title",
+            "evt",
+            "--rel-path",
+            "docs/evt.md",
+            "--body",
+            "body",
+        ],
+    );
+    assert_eq!(created["key"], "evt", "{created}");
+    let live = id_at(&root, "docs/evt.md");
+    let dead = "0123456789abcdef";
+    assert_ne!(live, dead);
+
+    let hook = |text: &str| -> std::process::Output {
+        std::fs::write(root.join("docs/cite.md"), text).unwrap();
+        git(&root, &["add", "docs/cite.md"]);
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/scripts/pre-commit-dead-artifact-ids.sh"
+        ))
+        .current_dir(&root)
+        .env("CODESCOUT_BIN", pinned_binary())
+        .env("LIBRARIAN_DB", tmp.path().join("cat.db"))
+        .env("LIBRARIAN_WORKSPACE", tmp.path().join("workspace.toml"))
+        .env("CODESCOUT_ENV_FILE", tmp.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY");
+        for name in codescout::config::embedding_env::all_names() {
+            cmd.env_remove(name);
+        }
+        cmd.output().expect("bash runs the hook")
+    };
+    let stderr_of = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).into_owned();
+
+    let refused = hook(&format!("# Cite\n\nSee `{dead}`.\n"));
+    let stderr = stderr_of(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("REFUSED"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("docs/cite.md:3  {dead}")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[[key]]"),
+        "the remedy teaches the key form: {stderr}"
+    );
+    // A dead id has no document to name, so no key is read: the index is not opened for it.
+    assert!(
+        !derived_db(&root).exists(),
+        "a dead id needs no key, so the audit builds no derived index"
+    );
+
+    let passed = hook(&format!("# Cite\n\nSee `{live}`.\n"));
+    let stderr = stderr_of(&passed);
+    assert_eq!(passed.status.code(), Some(0), "{stderr}");
+    for word in ["REFUSED", "SKIPPED", "NOT CHECKED"] {
+        assert!(!stderr.contains(word), "{word}: {stderr}");
+    }
+    assert!(
+        derived_db(&root).is_file(),
+        "a legacy id the catalog resolves needs its document's key, read from the derived index"
+    );
+}
 
 #[test]
 fn cli_event_list_on_an_opted_in_repository_lists_dual_written_notes() {

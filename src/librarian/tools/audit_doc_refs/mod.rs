@@ -86,13 +86,23 @@ pub enum Verdict {
     /// `doc(action="move")` re-keys the artifact and every citation of the old id
     /// goes dead without changing shape.
     ///
-    /// Deliberately lands in the **`Med`** band in [`severity::default_severity`]
-    /// rather than beside `Missing`, so the check reports before it gates. The live
-    /// corpus held 110 of these in 41 files the day it shipped, and the job it runs
-    /// in gates at `--fail-on high`. Tightening to `High` is a one-arm change, and
-    /// it is owed once that set is reconciled — the same sequence `ci.yml` records
-    /// for this gate's own `never` → `high` move.
+    /// Lands in the **`High`** band in [`severity::default_severity`], beside `Missing`
+    /// and `FileMissing`, so a dead id gates at `--fail-on high`. It shipped in the `Med`
+    /// band, because the live corpus held 110 of these in 41 files the day it shipped and
+    /// the job it runs in gates at `--fail-on high`; the arm moved to `High` on 2026-09-14,
+    /// once that set was reconciled to zero gating instances. The location drops
+    /// (archive, issues, memory, code block, gitignored) still lower a given finding.
     ArtifactMissing,
+    /// A 16-hex artifact id cited on the derived path (E4d-R7). The id is the old
+    /// identity, `sha256(abs_path)`, and the derived index addresses a document by its
+    /// `key`, so the citation is a form to migrate and not a defect to gate.
+    ///
+    /// `Low`, in the `Resolved` bucket: `--fail-on` never counts it and the tracker merger
+    /// never opens an issue for it. Produced only where the old catalog cannot call the
+    /// id dead: an empty or unreadable catalog (CI's case), or a catalog that resolves
+    /// it. A non-empty catalog that does not resolve the id keeps [`Self::ArtifactMissing`].
+    /// `notes` holds the remedy, with the `[[key]]` form when the document has a key.
+    LegacyId,
     Unknown,
     External,
 }
@@ -342,6 +352,9 @@ impl Degradation {
 }
 
 pub mod merger;
+
+#[cfg(test)]
+mod legacy_id_tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Issue {
@@ -596,6 +609,11 @@ async fn call_with_index_cap(
         .abs_path
         .clone();
 
+    // `Some` when this checkout has opted in to the derived index (E4d-R7): a 16-hex citation is
+    // then linted as a legacy form, not judged by the old catalog alone. A repository that has
+    // not opted in is `None` and is audited exactly as before.
+    let derived = super::derived_checkout(ctx)?;
+
     let (globs, excludes): (Vec<String>, Vec<String>) = match args.paths.clone() {
         Some(p) => (p, Vec::new()),
         None => (
@@ -665,6 +683,7 @@ async fn call_with_index_cap(
         basename_index_truncated,
         gitignore,
         live_artifact_ids,
+        legacy_id_lint: derived.is_some(),
     };
 
     let mut all_findings: Vec<Finding> = Vec::new();
@@ -727,6 +746,16 @@ async fn call_with_index_cap(
     // Free the memo here, on the thread that filled it, not at the end of the function.
     drop(_doc_symbols);
 
+    if let Some(project) = derived {
+        name_legacy_ids(
+            ctx,
+            project,
+            resolve_ctx.live_artifact_ids.as_ref(),
+            &mut all_findings,
+        )
+        .await;
+    }
+
     // Split the (language, cause) pairs into the two shapes the surfaces want: the flat
     // language list the tracker template renders, and the per-language cause map that
     // makes `degraded` actionable — `lsp_behind_index` means re-running helps, `no_server`
@@ -753,6 +782,10 @@ async fn call_with_index_cap(
         }
     };
 
+    // Why the tracker was not written, when it was asked for and the write failed. The scan's
+    // findings are returned either way; a failed write used to be a log line and two `null`s.
+    // (Bug `dc9264faa2ac6fc7` is a different defect: the CLI writes without an audit verb.)
+    let mut tracker_error: Option<String> = None;
     let (tracker_id, tracker_path) = if args.emit_tracker {
         let now = chrono::Utc::now();
         let commit = git_head_commit(&repo_root).unwrap_or_else(|| "unknown".to_string());
@@ -771,6 +804,8 @@ async fn call_with_index_cap(
             Ok((id, path)) => (Some(id), Some(path)),
             Err(e) => {
                 tracing::warn!("audit_doc_refs: tracker upsert failed: {e:#}");
+                // The outermost message only: an inner one can name an absolute path.
+                tracker_error = Some(format!("the tracker was not written: {e}"));
                 (None, None)
             }
         }
@@ -778,7 +813,7 @@ async fn call_with_index_cap(
         (None, None)
     };
 
-    let response = build_response(
+    let mut response = build_response(
         &all_findings,
         &all_warnings,
         &degradation,
@@ -787,8 +822,102 @@ async fn call_with_index_cap(
         tracker_path.as_deref(),
         &args.fail_on,
     )?;
+    // Only on a failure: the answer of a run whose write landed keeps its old shape.
+    if let Some(reason) = tracker_error {
+        response["tracker_error"] = json!(reason);
+    }
     Ok(response)
 }
+/// Give each `LegacyId` finding whose id the old catalog resolves the `[[key]]` form of its
+/// document, in `notes` (E4d-R7).
+///
+/// The old catalog names the document an id stands for (`artifact.abs_path`); the derived index
+/// names its key. Both reads are skipped unless some finding needs them: a `LegacyId` finding
+/// whose id the catalog does not hold (an empty or unreadable catalog, CI's case) has no document
+/// to name, so a run with none of the other kind opens neither the catalog's row nor the index.
+/// A document outside this checkout, or one the index gives no key, keeps the plain remedy.
+///
+/// Best effort, and that is the contract: the finding is already `LegacyId`, `Low`, and resolved,
+/// and a failed index read must not fail the audit over a hint. The cause is logged at `warn`.
+/// The catalog lock is released before the index is opened (E4a-R20).
+async fn name_legacy_ids(
+    ctx: &ToolContext,
+    project: &crate::librarian::current_project::CurrentProject,
+    live: Option<&std::collections::HashSet<String>>,
+    findings: &mut [Finding],
+) {
+    use std::collections::{BTreeSet, HashMap};
+
+    let Some(live) = live else { return };
+    let ids: BTreeSet<&str> = findings
+        .iter()
+        .filter(|f| f.resolution.verdict == Verdict::LegacyId)
+        .map(|f| f.candidate.raw_ref.as_str())
+        .filter(|id| live.contains(*id))
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+
+    // id -> the document's path below the git root, for the ids that name one in this checkout.
+    let rel_of: HashMap<String, String> = {
+        let cat = ctx.catalog.lock();
+        ids.iter()
+            .filter_map(|id| {
+                let row = crate::librarian::catalog::artifact::get(&cat, id)
+                    .ok()
+                    .flatten()?;
+                let rel = row.abs_path.strip_prefix(&project.git_root).ok()?;
+                Some((
+                    id.to_string(),
+                    crate::util::fs::RepoPath::from(rel).as_str().to_owned(),
+                ))
+            })
+            .collect()
+    };
+    if rel_of.is_empty() {
+        return;
+    }
+
+    let rels: Vec<String> = rel_of
+        .values()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .cloned()
+        .collect();
+    let keys = super::get_derived::read_fresh(project, move |fresh| {
+        let mut keys: HashMap<String, String> = HashMap::new();
+        for rel in rels {
+            if let Some(key) = crate::librarian::derived::query::document_at(&fresh.conn, &rel)?
+                .and_then(|d| d.key)
+            {
+                keys.insert(rel, key);
+            }
+        }
+        Ok(keys)
+    })
+    .await;
+    let keys = match keys {
+        Ok(keys) => keys,
+        Err(e) => {
+            tracing::warn!("audit_doc_refs: the legacy ids' keys were not read: {e:#}");
+            return;
+        }
+    };
+
+    for f in findings
+        .iter_mut()
+        .filter(|f| f.resolution.verdict == Verdict::LegacyId)
+    {
+        if let Some(key) = rel_of
+            .get(&f.candidate.raw_ref)
+            .and_then(|rel| keys.get(rel))
+        {
+            f.resolution.notes = Some(resolver::legacy_id_note(key));
+        }
+    }
+}
+
 fn git_head_commit(repo_root: &std::path::Path) -> Option<String> {
     let repo = git2::Repository::open(repo_root).ok()?;
     let head = repo.head().ok()?;
@@ -1252,6 +1381,11 @@ fn bucket(verdict: Verdict) -> Bucket {
         // Counting it as unresolved made `--fail-on low`/`any` exit 1 on a working
         // reference — 3 of 44 findings on `docs/RELEASE.md` alone.
         Verdict::Resolved | Verdict::ResolvedBasename | Verdict::External => Bucket::Resolved,
+        // `LegacyId` sits here by decision (E4d-R7). A hex id on the derived path is the old
+        // identity of a document that exists, a form to migrate to `[[key]]`, not a reader
+        // landing nowhere. `--fail-on` reads this bucket, so it never counts, whatever band
+        // the finding carries.
+        Verdict::LegacyId => Bucket::Resolved,
         // `AmbiguousBasename` is a doc defect the author fixes by adding a path prefix,
         // and `default_severity` already bands it `Med` alongside every other verdict
         // here — so this is where it was implicitly grouped all along.
@@ -1543,6 +1677,7 @@ mod tests {
             Verdict::LineOob,
             Verdict::AnchorMissing,
             Verdict::AmbiguousBasename,
+            Verdict::LegacyId,
             Verdict::Unknown,
         ];
         let findings: Vec<Finding> = all.iter().map(|v| mk_finding(*v, Severity::Low)).collect();

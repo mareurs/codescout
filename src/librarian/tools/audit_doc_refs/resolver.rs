@@ -102,6 +102,15 @@ pub struct ResolveCtx<'a> {
     /// expectations, and it mirrors `gitignore` above. A caller that wants the check
     /// must opt in, which for the real audit is `mod.rs::call`.
     pub live_artifact_ids: Option<std::collections::HashSet<String>>,
+    /// `true` on the derived path (E4d-R7): a 16-hex citation is then a legacy form to migrate
+    /// to `[[key]]`, classified [`Verdict::LegacyId`] where the old catalog cannot call it dead,
+    /// and [`Verdict::ArtifactMissing`] only where a non-empty catalog does not resolve it.
+    /// `false` keeps the old three-line answer (live, own id, dead) byte for byte.
+    ///
+    /// A flag and not the derived index itself: resolution here is synchronous, and the one
+    /// thing the index adds, the `[[key]]` of a resolved document, is filled into `notes` by a
+    /// pass in `mod.rs::call` that opens the index only if some finding needs it.
+    pub legacy_id_lint: bool,
 }
 
 pub fn resolve_ref(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
@@ -133,6 +142,11 @@ fn resolve_artifact_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
         severity_reason: SeverityReason::PolicyDefault,
         notes: None,
     };
+    // The derived path (E4d-R7) has its own three-way answer, and the old one stays below it
+    // untouched, so a repository that has not opted in is classified exactly as before.
+    if ctx.legacy_id_lint {
+        return resolve_legacy_id(c, ctx);
+    }
     // No id set supplied: the check is switched off for this run, not passing.
     //
     // An EMPTY set is deliberately NOT treated as "switched off" here, and the placement is
@@ -158,6 +172,59 @@ fn resolve_artifact_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
         c.position,
         ctx,
     )
+}
+/// The note of a [`Verdict::LegacyId`] finding when the document's key is not known: the plain
+/// remedy. A document whose key the derived index gives is told its own (`legacy_id_note`).
+pub(super) const LEGACY_ID_REMEDY: &str =
+    "a legacy artifact id (a hash of the file's absolute path, \
+     which changes when the file moves); cite the document by its key, written [[key]]";
+
+/// The note of a [`Verdict::LegacyId`] finding for a document whose derived key is `key`.
+pub(super) fn legacy_id_note(key: &str) -> String {
+    format!("a legacy artifact id; cite this document by its key, as [[{key}]]")
+}
+
+/// The derived path's answer for a 16-hex citation (E4d-R7), in three parts:
+///
+/// 1. the document quotes its own id: `Resolved`, the self-citation carve-out
+///    [`resolve_artifact_id`] documents, kept so a header that labels itself stays quiet;
+/// 2. the old catalog is unreadable or empty (`None`, CI's case), or it resolves the id:
+///    [`Verdict::LegacyId`], `Low`, with the plain remedy in `notes`;
+/// 3. the catalog is non-empty and does not resolve the id: [`Verdict::ArtifactMissing`], with the
+///    drops `verdict_with_drops_for_ref` applies, as on the old path. A dead id on a developer
+///    machine still gates, and the dead-id pre-commit hook still refuses it.
+///
+/// Never touches the derived index: the `[[key]]` of a resolved document is filled into `notes`
+/// afterwards, by a pass that opens the index only when a finding needs it.
+fn resolve_legacy_id(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
+    let own = crate::librarian::ids::artifact_id_from_abs(&ctx.repo_root.join(&c.md_file));
+    if own == c.raw_ref {
+        return Resolution {
+            verdict: Verdict::Resolved,
+            severity: Severity::Low,
+            severity_reason: SeverityReason::PolicyDefault,
+            notes: None,
+        };
+    }
+    let dead = ctx
+        .live_artifact_ids
+        .as_ref()
+        .is_some_and(|live| !live.contains(&c.raw_ref));
+    if dead {
+        return verdict_with_drops_for_ref(
+            Verdict::ArtifactMissing,
+            &c.raw_ref,
+            Path::new(&c.md_file),
+            c.position,
+            ctx,
+        );
+    }
+    Resolution {
+        verdict: Verdict::LegacyId,
+        severity: severity::default_severity(Verdict::LegacyId),
+        severity_reason: SeverityReason::PolicyDefault,
+        notes: Some(LEGACY_ID_REMEDY.to_owned()),
+    }
 }
 
 fn resolve_file_path(c: &RefCandidate, ctx: &ResolveCtx<'_>) -> Resolution {
@@ -1045,6 +1112,7 @@ mod tests {
     fn ctx<'a>(root: &'a Path, globs: &'a [globset::Glob]) -> ResolveCtx<'a> {
         ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: root,
             memory_globs: globs,
             lsp: None,
@@ -1138,6 +1206,7 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1204,6 +1273,7 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1273,6 +1343,7 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1341,6 +1412,7 @@ mod tests {
         let globs: [globset::Glob; 0] = [];
         let ctx_gi = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &globs,
             lsp: None,
@@ -1608,6 +1680,7 @@ mod tests {
             &c,
             &ResolveCtx {
                 live_artifact_ids: None,
+                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: Some(lsp),
@@ -1627,6 +1700,7 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -1664,6 +1738,7 @@ mod tests {
             std::fs::write(tmp.path().join(file), "x\n").unwrap();
             let ctx = ResolveCtx {
                 live_artifact_ids: None,
+                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: None,
@@ -1701,6 +1776,7 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -1761,6 +1837,7 @@ mod tests {
         let c = cand("foo.rs:bar", "docs/spec.md", RefKind::FileSymbol);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -1809,6 +1886,7 @@ mod tests {
             &c,
             &ResolveCtx {
                 live_artifact_ids: None,
+                legacy_id_lint: false,
                 repo_root: tmp.path(),
                 memory_globs: &[],
                 lsp: Some(lsp),
@@ -1849,6 +1927,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(MockLspProvider::with_shared_client(client.clone())),
@@ -1924,6 +2003,7 @@ mod tests {
         };
         let ctx_for = |lsp| ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: Some(lsp),
@@ -2036,6 +2116,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2076,6 +2157,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2108,6 +2190,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2139,6 +2222,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2175,6 +2259,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2200,6 +2285,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2231,6 +2317,7 @@ mod tests {
     ) -> ResolveCtx<'a> {
         ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root,
             memory_globs: &[],
             lsp: None,
@@ -2350,6 +2437,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2403,6 +2491,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2440,6 +2529,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2474,6 +2564,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2520,6 +2611,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2556,6 +2648,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2580,6 +2673,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2667,6 +2761,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2690,6 +2785,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2734,6 +2830,7 @@ mod tests {
             .collect();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &memory_globs,
             lsp: None,
@@ -2763,6 +2860,7 @@ mod tests {
         index.insert("x.py".to_string(), vec![std::path::PathBuf::from("a/x.py")]);
         let mk = |truncated: bool, index| ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2822,6 +2920,7 @@ mod tests {
                 &cand("foo.rs:renamed_baz", "docs/spec.md", RefKind::FileSymbol),
                 &ResolveCtx {
                     live_artifact_ids: None,
+                    legacy_id_lint: false,
                     repo_root: tmp.path(),
                     memory_globs: &[],
                     lsp: Some(lsp),
@@ -2855,6 +2954,7 @@ mod tests {
         );
         let mk = |truncated: bool, index| ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2892,6 +2992,7 @@ mod tests {
         index.insert("x.py".to_string(), vec![std::path::PathBuf::from("a/x.py")]);
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2912,6 +3013,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("src")).unwrap();
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -2939,6 +3041,7 @@ mod tests {
         );
         let ctx = ResolveCtx {
             live_artifact_ids: None,
+            legacy_id_lint: false,
             repo_root: tmp.path(),
             memory_globs: &[],
             lsp: None,
@@ -3157,6 +3260,7 @@ mod tests {
             basename_index_truncated: false,
             gitignore: None,
             live_artifact_ids: live,
+            legacy_id_lint: false,
         }
     }
 

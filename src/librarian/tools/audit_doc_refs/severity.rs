@@ -31,6 +31,8 @@ pub fn default_severity(verdict: Verdict) -> Severity {
         Missing | FileMissing | ArtifactMissing => High,
         SymbolMissing | AnchorMissing | LineOob | AmbiguousBasename => Med,
         Unknown | ResolvedBasename => Low,
+        // A form to migrate on the derived path, never a defect to gate (E4d-R7).
+        LegacyId => Low,
         Resolved | External => Low,
     }
 }

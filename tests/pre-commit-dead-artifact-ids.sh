@@ -9,10 +9,11 @@
 # when it cannot ask at all — without pretending to test the resolver, which has its own
 # tests in src/librarian/tools/audit_doc_refs/.
 #
-# The end-to-end path (a real binary, a real catalog, a real dead id) was measured by
-# hand on 2026-09-14 and is recorded in the commit; it is deliberately NOT here, because
-# a case that silently skips itself for a missing toolchain is a case that reports
-# success while testing nothing.
+# The end-to-end path on an opted-in repository (a real binary, a real catalog row, a real
+# dead id) is `the_dead_id_hook_refuses_a_dead_id_on_an_opted_in_fixture` in tests/cli_doc.rs.
+# It is a Rust test because `CARGO_BIN_EXE_codescout` makes Cargo build the binary first, so it
+# has no skip branch. It is deliberately NOT here, because a case that silently skips itself
+# for a missing toolchain is a case that reports success while testing nothing.
 set -uo pipefail
 
 SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -82,6 +83,7 @@ has  "1 names the id" "$OUT" "0000000000000000"
 # nobody asserts on, so the two branches are pinned by shape: both must survive, because
 # picking the wrong one destroys the record rather than merely failing.
 has  "1 offers the repoint remedy" "$OUT" "repoint it"
+has  "1 teaches the key form, which survives a move" "$OUT" "[[key]]"
 has  "1 offers the fence remedy for a deliberate mention" "$OUT" "FENCE it"
 has  "1 names the stale-catalog case, which is neither" "$OUT" "your catalog is stale"
 
