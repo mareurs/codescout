@@ -12,7 +12,7 @@ tags:
 
 # Frictions — usage statistics
 
-This tracker holds the measured facts behind the friction ledger. The ledger is in [index.md](index.md). This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
+This tracker holds the measured facts behind the friction ledger. The ledger is in [the frictions ledger](../ledgers/frictions/readme.md). This file has no entry prefix, so you can edit it directly. Add a dated section when you re-measure.
 
 First pass: 2026-11-11. Five analysts measured one topic each: baseline, latency, `grep`, a `grep` versus `rg` versus `git grep` benchmark, and the git library. I re-ran thirteen of the headline queries myself (section 13). Every other number is an analyst count, and its source file is named. The full reports are in `docs/research/` (section 14).
 

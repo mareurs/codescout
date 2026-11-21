@@ -22,6 +22,6 @@ tool: edit_code
 
 A rename hidden inside a `replace` body on a Python method is reported as "dropped the symbol definition", not as a rename. Two rows are confirmed (223327 on 2026-10-28 and 232089 on 2026-10-29), inside a family of 30 `replace_dropped_sibling` rows (12 sessions). In row 223327 the body declares `def test_errored_run_with_no_model_work_is_invalid` for the symbol `IntegrityTest/test_errored_run_is_invalid`, which is a pure rename. The same cause on Rust gets the right message ("`replace` cannot rename", row 248940). Of 3 sampled rows, 0 recovered with a `replace` on the same symbol: 2 went to remove plus insert and 1 to `edit_file`. The archived bug of 2026-09-13 fixed the rename message, and this Python shape still falls through. The mechanism is a hypothesis, not reproduced.
 
-**Detail:** [replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md](replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md)
+**Detail:** [replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md](../../frictions/replace-rename-of-a-python-method-is-reported-as-a-dropped-definition.md)
 
 **Index row:** | FR-13 | 2026-11-11 | med | misleading-output | edit_code | open | **A rename of a Python method inside `replace` is reported as a dropped definition** — 2 rows confirmed of 30 |

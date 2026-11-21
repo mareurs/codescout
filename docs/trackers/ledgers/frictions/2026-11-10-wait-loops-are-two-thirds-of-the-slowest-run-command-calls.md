@@ -22,6 +22,6 @@ tool: run_command
 
 344 of the 512 slowest `run_command` rows (the slowest 1%) are wait loops that use `until`, `while`, `sleep` or `pgrep`. 166 of them ended at their timeout, and all 344 are recorded as `success` ([[frictions:FR-2]]). Build and test rows are 125 of the 512 and show no errors. Example: row 197597, 3,000,065 ms, `while pgrep -f "cargo test --lib$" …; do sleep 10; done`. Two timed-out rows poll with `pgrep -f "cargo test --lib symlinked_temp_dir"`, which matches its own command line (a trap the progressive-disclosure guide already records). Overall latency: p50 94 ms, p90 10,897 ms, p99 291,621 ms. The wake-hook guidance says to start long jobs with `run_in_background` and to end the turn, not to poll.
 
-**Detail:** [run-command-wait-loops-are-two-thirds-of-the-slowest-calls.md](run-command-wait-loops-are-two-thirds-of-the-slowest-calls.md)
+**Detail:** [run-command-wait-loops-are-two-thirds-of-the-slowest-calls.md](../../frictions/run-command-wait-loops-are-two-thirds-of-the-slowest-calls.md)
 
 **Index row:** | FR-14 | 2026-11-11 | med | latency | run_command | open | **Wait loops are two thirds of the slowest `run_command` calls** — 344 of 512; 166 ended at their timeout |

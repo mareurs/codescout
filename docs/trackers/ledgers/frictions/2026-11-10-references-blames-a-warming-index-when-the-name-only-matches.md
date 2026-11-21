@@ -24,6 +24,6 @@ tool: references
 
 18 of 248 successful `references` calls (2026-10-12 to 2026-11-10 UTC) return this warning: "LSP returned 0 references outside the definition file, but `<sym>` appears as a whole word in N+ other source file(s) … the reference index may still be warming after a reindex." The text is built at `src/tools/symbol/references.rs:493`. In 12 of 12 symbols checked, the other-file hits were same-named locals, doc comments, tests or fields. So the LSP answer was right and the stated cause was false. ADR 2026-08-27 clause 3 says: claim only what is proven.
 
-**Detail:** [references-zero-warning-blames-a-warming-index.md](references-zero-warning-blames-a-warming-index.md)
+**Detail:** [references-zero-warning-blames-a-warming-index.md](../../frictions/references-zero-warning-blames-a-warming-index.md)
 
 **Index row:** | FR-1 | 2026-11-11 | med | misleading-output | references | open | **`references` blames a warming index when the name only matches same-named locals** — warning text at references.rs:493 |

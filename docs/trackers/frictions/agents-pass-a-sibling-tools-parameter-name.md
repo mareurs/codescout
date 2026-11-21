@@ -9,7 +9,7 @@ tags:
 
 # Evidence — agents pass a sibling tool's parameter name
 
-Ledger entry: FR-11 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Rows with an empty `input_json` are excluded (FR-3). Sources: the `editcode_other`, `replace`, `editfile`, `search` and `docmem` miners.
+Ledger entry: FR-11 in [2026-11-10-agents-pass-a-sibling-tool-s-parameter-name.md](../ledgers/frictions/2026-11-10-agents-pass-a-sibling-tool-s-parameter-name.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Rows with an empty `input_json` are excluded (FR-3). Sources: the `editcode_other`, `replace`, `editfile`, `search` and `docmem` miners.
 
 ## Per tool
 

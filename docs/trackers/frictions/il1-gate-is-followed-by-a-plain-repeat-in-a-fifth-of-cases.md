@@ -10,7 +10,7 @@ tags:
 
 # Evidence — the `il1` source-read gate is followed by a plain repeat in a fifth of cases
 
-Ledger entry: FR-9 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` miner (full population, not a sample); the family total was re-counted by the lead (354).
+Ledger entry: FR-9 in [2026-11-10-the-il1-source-read-gate-is-followed-by-a-plain-repeat-in-a.md](../ledgers/frictions/2026-11-10-the-il1-source-read-gate-is-followed-by-a-plain-repeat-in-a.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` miner (full population, not a sample); the family total was re-counted by the lead (354).
 
 ## Scale
 

@@ -22,6 +22,6 @@ tool: run_command
 
 `outcome` records whether the tool delivered a result, not whether the command passed. All 314 `run_command` rows whose output contains `timed_out` have `outcome='success'` (149 of them with `timed_out: true`). A text-pattern match also finds at least 1,734 success rows with a non-zero `exit_code`. Example: row 221568 ran `cargo test`, which exited 101, and the row says `success`. So `scripts/friction-probe.py` cannot see failed builds, failed tests or timeouts.
 
-**Detail:** [run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md](run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md)
+**Detail:** [run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md](../../frictions/run-command-timeouts-and-nonzero-exits-are-recorded-as-success.md)
 
 **Index row:** | FR-2 | 2026-11-11 | high | silent-failure | run_command | open | **`run_command` timeouts and failing commands are recorded as `success`** — the probe cannot see them |

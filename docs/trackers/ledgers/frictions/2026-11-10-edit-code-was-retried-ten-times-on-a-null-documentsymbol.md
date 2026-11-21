@@ -22,6 +22,6 @@ tool: edit_code
 
 22 `lsp_document_symbol_null` rows (21 insert, 1 replace; 8 sessions; 2026-10-24 to 2026-11-01). One session retried the same `insert` ten times between 12:41 and 13:12 UTC on 2026-10-31 (ids 240585 to 240698), on `src/tools/run_command/attribution.rs`. Between the retries it ran `run_command` sleeps of 60, 90 and 120 seconds and `pgrep`. `edit_file` was used four times to route around and each worked. The error says "Retry shortly" and never changes after repeats. The causes are known and fixed or mitigated (a null window that outlasts the 5 s budget, and a rust-analyzer watcher that walks symlinked directories). The remaining friction is the advice.
 
-**Detail:** [edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md](edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md)
+**Detail:** [edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md](../../frictions/edit-code-retried-the-same-insert-ten-times-on-a-null-document-symbol.md)
 
 **Index row:** | FR-12 | 2026-11-11 | med | hint-ineffective | edit_code | open | **`edit_code` was retried ten times on a null `documentSymbol` while the hint said "Retry shortly"** — 22 rows, 8 sessions |

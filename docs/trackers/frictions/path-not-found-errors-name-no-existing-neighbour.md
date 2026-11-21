@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `path_not_found` never names an existing neighbour
 
-Ledger entry: FR-7 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` and `search` miners; counts re-checked by the lead.
+Ledger entry: FR-7 in [2026-11-10-path-not-found-never-names-an-existing-neighbour.md](../ledgers/frictions/2026-11-10-path-not-found-never-names-an-existing-neighbour.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `readfile` and `search` miners; counts re-checked by the lead.
 
 ## Scale
 

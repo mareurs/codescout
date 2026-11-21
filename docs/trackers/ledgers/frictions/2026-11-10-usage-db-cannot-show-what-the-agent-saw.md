@@ -22,6 +22,6 @@ tool: usage.db
 
 `input_json` is empty on 22,463 of 117,422 rows (19%) and `output_json` on 43,074 (37%). Both gaps sit on parent-session rows; subagent rows are complete. The input gap is 0% from 2026-11-05. The `cs-hint` text in success rows is echoed file content, not advisories: hooks deliver advisories through `additionalContext`, which `usage.db` does not store. Probe stand-in rows ("[cs-hint] stand-in") sit in the corpus. `lsp_events` has no `session_id` or `project_root`, so LSP failures cannot join to sessions. Every rate in this ledger is therefore partial.
 
-**Detail:** [usage-db-recording-gaps-limit-every-friction-rate.md](usage-db-recording-gaps-limit-every-friction-rate.md)
+**Detail:** [usage-db-recording-gaps-limit-every-friction-rate.md](../../frictions/usage-db-recording-gaps-limit-every-friction-rate.md)
 
 **Index row:** | FR-3 | 2026-11-11 | high | silent-failure | usage.db | open | **`usage.db` cannot show what the agent saw** — 19% empty inputs, 37% empty outputs, hook advisories unrecorded |

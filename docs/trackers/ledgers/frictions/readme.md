@@ -103,7 +103,7 @@ lost work, or no recovery.
 **Capability audit.** The code-level LSP audit (what the client wires, what each server offers, rename's limits, candidate features with sizes) is in `docs/research/2026-11-11-lsp-capability-audit.md`. It is supply, not demand: no friction entry rests on it.
 
 
-**Measurements.** The statistics behind these entries (latency, `grep`, `rg` and `git grep`, the git library) are in [statistics.md](statistics.md). The analyst reports are in `docs/research/2026-11-11-usage-stats-*.md`.
+**Measurements.** The statistics behind these entries (latency, `grep`, `rg` and `git grep`, the git library) are in [statistics.md](../../frictions/statistics.md). The analyst reports are in `docs/research/2026-11-11-usage-stats-*.md`.
 
 ## Healthy — not frictions
 
