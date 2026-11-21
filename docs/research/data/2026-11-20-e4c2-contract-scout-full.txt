@@ -1,0 +1,381 @@
+# E4c-2 scout: the contract (G6), re-measured at 160f2fddb (read-only)
+
+Worktree: `/home/marius/work/claude/codescout/.worktrees/e4c2-contract-20261120`, branch `feat/e4c2-contract-20261120`, HEAD `160f2fddb` (checked: `git log -1` prints `160f2fddb docs(identity): residual wording after the final review (E4c-1 fix wave)`). Paths without a prefix are relative to that worktree. Paths starting with `codescout-companion/` or `sdd/` are relative to `/home/marius/work/claude/claude-plugins` at `de76dbc` (checked: `git log -1`).
+
+Method and limits:
+- Every line number below comes from a `grep` or `read_file` made in this session. I did not run a test, a build or a `codescout` tool call against the worktree, so no runtime output shape is claimed. Shapes come from reading the builders.
+- I used no `symbols`, `references` or `call_graph` call. No language server was started for the worktree by me.
+- Skills loaded: `codescout-companion:reconnaissance`, `buddy:architecture-snow-lion`. Guide fetched: `get_guide("librarian")`.
+- The derived index of the main checkout does not exist: `/home/marius/work/claude/codescout/.codescout/derived.db` is absent (`ls` and `sqlite3 -readonly` both fail), and `find /home/marius/work/claude -maxdepth 6 -name derived.db` finds none. Q3 is therefore a reproduction of the builder's rules over `git ls-tree`, not an index read (see Q3).
+
+Spec anchors (worktree copy of `docs/superpowers/specs/2026-11-11-repo-relative-artifact-key-design.md`):
+- G6 (:71-72): "Tool output shows only keys and grammar forms. Agents copy what tools show, so tools never show an id, a hash or a path for a document reference."
+- Anti-goal (:91): "A tool shows an agent a form of reference that does not survive a move."
+- Tools that change meaning (:311-320): `doc(graft)`, `fix=prune_missing` and `fix=rehome` are removed; `rekey_prefix` stays as a file rewrite; consumers that read hex ids or `catalog.db` move with the read flip (goal-stop-hook, `constitution-check` CLI and hooks, `scripts/file-provenance.py`, `audit_doc_refs`).
+- Cutover (:331-361): one migration window, every session stopped; export, rename, rewrite citations, build. "Nothing has to run against both setups at once."
+- Left to the builder (:368-390): the test duty "no tool output contains a hex id, a path or a row id as a document reference" (:379-380); plan order B, C, D, E (:386-390).
+- E4c1-R3 (plan `docs/superpowers/plans/2026-11-19-artifact-identity-plan-e4c1-expand-keys-and-cli.md:48`): operator ruling "Allow rel_path": `rel_path` is a location, not a reference.
+
+
+## Q1. Where tool output names a document by something other than a key
+
+Legend for "form": HEX = 16-hex old id; ABS = absolute path; REL = git-root-relative path; EV = event id; TOK = entry token `PREFIX-N`; SLUG = `slug:local`; TXT = free text that embeds one of these. "Beside" = whether `key` / `rel_path` sits in the same object.
+
+| action | path | field | form | builder (file:line) | beside |
+|---|---|---|---|---|---|
+| doc get | old | `id` | HEX | `src/librarian/tools/get.rs:568` | no key, no rel_path |
+| doc get | old | `abs_path` | ABS | `get.rs:569` | no |
+| doc get | derived | `id` (the old id of the document) | HEX | `get_derived.rs:82` | key + rel_path (`get_derived.rs:101-104`, `DocNames::put`, `derived_read.rs:111-114`) |
+| doc get | derived | `abs_path` | ABS (`git_root.join(rel_path)`, `get_derived.rs:76`) | `get_derived.rs:83` | key + rel_path |
+| doc get | derived | `id_note` | TXT with the hex input and `[[key]]` | `get_derived.rs:108-114` (only for a hex input of a keyed doc) | key |
+| doc get | both | `links.outgoing[].dst_id`, `links.incoming[].src_id` | HEX (old catalog `links` table, read by the old id on both paths) | `get.rs:420-424`, `:430-434` | no |
+| doc get | both | `entry_links.outgoing[].dst_ref` | HEX or SLUG (an `entry_cite.dst_ref`) | `get.rs:468` | no |
+| doc get | both | `entry_links.incoming[].src` | SLUG (`artifact.slug:local`) | `get.rs:473` | no |
+| doc get | both (worktree session) | `overlay_hint.shadow_id` | HEX | `get.rs:601-604` | no |
+| doc get | both | `observations[].id` | observation row id (not a doc ref) | `get.rs:399-400` | - |
+| doc get | both | `latest_event.id` | EV (not a doc ref) | `get.rs:634-640` | - |
+| doc find (structured) | old | items `id` | HEX | `find.rs:1275` | no |
+| doc find (structured) | old | items `abs_path` | ABS | `find.rs:1279` | no |
+| doc find (structured) | derived | items `id`, `abs_path` | HEX, ABS | `find.rs:1275`, `:1279` | key + rel_path (`find.rs:1281-1287`), `repo` at wider scopes (`:1291-1293`) |
+| doc find (semantic) | always old (`derived_project` only when `a.semantic.is_none()`, `find.rs:974-979`) | items `id`, `abs_path` | HEX, ABS | `find.rs:1275`, `:1279` | **no key, no rel_path even in an opted-in checkout** |
+| doc find (semantic) | old | `matched.retrieve` | TXT: `doc(action="get", id="<hex>", heading=…)` | `find.rs:1366-1371` | no |
+| doc find | both | `hints.claim.unclaimed` | list of HEX (bug items' `id`) | `find.rs:185-189`, inserted `:230` | no |
+| doc create | both (no derived split) | `id` | HEX | `create.rs:742` | key (null allowed, `:748`, `:750-752`) + rel_path (omitted when no managed root holds the file, `:749-754`) |
+| doc create | both | `abs_path` | ABS (forward slashes) | `create.rs:742` | same |
+| doc create (lifecycle) | both | adds `key`, `collection` | key | `create_lifecycle.rs:266-267`, `:482` | - |
+| doc update | both | `id` | HEX: `a.id` after `resolve_doc_refs`, so a key passed in comes back as a hex | `update.rs:1017` | no |
+| doc update (worktree write) | both | `requested_id` | HEX | `update.rs:1020-1021` | no |
+| doc update (worktree write) | both | `abs_path` | ABS | `update.rs:1022` | no |
+| doc move | old only (no derived split) | `id` (new), `previous_id` | HEX | `mv.rs:596`, `:601` | no |
+| doc move | old | `old_abs_path`, `new_abs_path` | ABS | `mv.rs:622-623` | no |
+| doc move | old | `stage_together` | [ABS, ABS] | `mv.rs:710` | no |
+| doc move | old | `inbound_path_citations`, `inbound_citations_cleared`, `inbound_id_citations` | REL paths of citing files (`files_mentioning`, `mv.rs:15-16`, `:593`) | `mv.rs:674-676`, `:690-699`, `:706-708` | locations of citing files, not refs to the moved doc |
+| doc link | both | plain link: `"ok"` promoted to `{status, abs_path, rel_path, requested_id?}` | ABS, REL, HEX | `link.rs:338`; `name_the_target` `artifact.rs:234-257` | rel_path (no key) |
+| doc link (superseding rel) | both | `superseded.id` | HEX (`a.dst_id`, resolved) | `link.rs:323-331` | no |
+| doc link (superseding rel) | both | catalog event payload `target_artifact_id` written (read back by event_list/state_at) | HEX | `link.rs:311` | no |
+| doc augment | both | `"ok"` (or `{status, entries_before, …}`, `augment.rs:307-310`) promoted to `{status, abs_path, rel_path, requested_id?}` | ABS, REL, HEX | `augment.rs:277`; `artifact.rs:234-257` | rel_path |
+| doc append_entry | both | `id` | TOK (the entry id) | `append_entry.rs:446`, `:494` | - |
+| doc append_entry | both | `artifact_id` | HEX (ledger; the overlay target) | `append_entry.rs:447`, `:495` | plus `abs_path`/`rel_path` from `name_the_target` (`artifact.rs:186-188`, `:246-256`) |
+| doc append_entry | both | `cites` | grammar forms (`[[key]]`) - already G6 | `append_entry.rs:459-461`, `:529-531` | - |
+| doc update_entry | both | `entry_id` | TOK | `update_entry.rs:84` | - |
+| doc update_entry | both | `artifact_id` | HEX | `update_entry.rs:85` | plus `abs_path`/`rel_path` (name_the_target) |
+| doc event_create | both | `event_id`, `parent_event_id` | EV | `event_create.rs:712-718` | no doc ref in output |
+| doc event_list | derived | items `id` | EV | `timeline.rs:109-110` | - |
+| doc event_list | derived | items `mutates_artifacts` | HEX via `old_id_of_form`, or the form's own text when unresolvable (`derived_read.rs:66-71`) | `timeline.rs:105-108`, `:119` | no |
+| doc event_list | old | items `id` (EV), `mutates_artifacts` (HEX) | EV, HEX | `timeline.rs:179-189` | no |
+| doc event_list | both | items `payload` (passes through; a `superseded_by` payload holds `target_artifact_id` HEX) | HEX inside payload | `timeline.rs:178` (old) | no |
+| doc graph | derived | nodes `id` | HEX (`ids.id_for`) | `graph.rs:108` | `key` only when `Some` (`graph.rs:109-111`); no rel_path |
+| doc graph | derived | edges `src`, `dst` | HEX | `graph.rs:91-98` | no |
+| doc graph | derived (include_events) | event nodes `artifact_id`; `mutates` edges `dst` | HEX | `graph.rs:120-127`, `:139-141` | no |
+| doc graph | old | nodes `{node_type, id}`; edges `src`/`dst` = `link.src_id`/`dst_id`; event nodes `artifact_id`; edges `dst` = `dst_artifact_id` | HEX | `graph.rs:211`, `:196-199`, `:234`, `:248-251` | no |
+| doc state_at | old | `supersession_chain` | HEX (from `superseded_by.target_artifact_id`, `state_at.rs:120-122`, `:139`) | `state_at.rs:275` | no key |
+| doc state_at | derived | `supersession_chain` | HEX (`old_ids.id_for`, `state_at.rs:670-674`) | `state_at.rs:385` | `key` (`:378`), `supersession_keys` (`:386`) |
+| doc state_at | both | `latest_event_at_as_of.id` | EV | `state_at.rs:143-144` | - |
+| doc gather (refresh) | old only | `artifact_id` | HEX | `refresh.rs:200-201` | no |
+| doc gather | old | `params` (whole params; goal `children[].artifact_id` HEX) | HEX inside params | `refresh.rs:203` | no |
+| doc gather | old | `context.deterministic_child_statuses[]` `{child_id (TOK), artifact_id (HEX)}` | TOK, HEX | `gather.rs:282-288` | no |
+| doc gather | old | `context.<artifacts source>[]` `id`, `abs_path` | HEX, ABS | `gather.rs:400-407` | no |
+| doc gather | old | `context.<observations source>[]` `artifact_id` | HEX | `gather.rs:431-436` | no |
+| doc list_stale | old only | items `id` (= `artifact_id`), `abs_path` | HEX, ABS | `refresh_stale.rs:79-84` | no |
+| doc list_stale | old | `next_step` | TXT `doc(action="gather", id=...)` | `refresh_stale.rs:91-96` | - |
+| doc delete | old | `id`, `would_delete_abs_path` (dry run) | HEX, ABS | `delete.rs:155-159` | no |
+| doc delete | old | `id`, `deleted_abs_path` | HEX, ABS | `delete.rs:220-223` | no |
+| doc graft | old | `from_id`, `into_id`, `would_delete_row.{id,abs_path}`, `would_survive.{id,abs_path}`, `hint` text with the hex | HEX, ABS, TXT | `graft.rs:56-81`; apply `:88-93` | no |
+| doc rekey_prefix | old | `artifact_id` | HEX | `rekey_prefix.rs:64-65` | no |
+| workspace_state_at | old | items `id`, `abs_path`, `supersession_chain` | HEX, ABS, HEX[] | `workspace_state_at.rs:278-288` | no key |
+| workspace_state_at | derived | items `id` (`plan.ids.id_for`), `abs_path`, `supersession_chain` | HEX, ABS, HEX[] | `workspace_state_at.rs:484`, `:507-510`, `:506` | key (null allowed) + rel_path (`:486-490`); `repo` at wider scope (`:694`) |
+| librarian context | old | `included_ids` | HEX[] | `context.rs:1028-1032` | no |
+| librarian context | old | `markdown` text embeds `row.abs_path.display()` in each section heading | ABS inside TXT (key `markdown` is not in `PATH_KEYS`, so MCP leaves it absolute) | `context.rs:960-975` | no |
+| librarian link_scan | old | findings `src_id` | HEX | `link_scan/mod.rs:86-91` | no |
+| librarian link_scan | old | edge views `src_id`, `dst_id` | HEX | `link_scan/mod.rs:884-889` | `src`/`dst` beside are rel_paths (`id_to_rel`) |
+| librarian audit_doc_refs | old | `tracker_id` | HEX | `audit_doc_refs/mod.rs:1374` | `tracker_path` (REL) beside |
+| librarian legibility_scan | old | `tracker_id` | HEX | `legibility_scan/mod.rs:111` | `tracker_path` beside |
+| librarian doctor | old | `violations[].artifact_id` | HEX | `doctor.rs:466` (struct), `Violation::new` `:476-497` | `path` beside (ABS; relativised over MCP) |
+| librarian doctor fix | old | `repaired[].{path,id}`, reseat rows `id` | HEX | `doctor.rs:2345`, `:2574`, `:2622` | path |
+| librarian merge_worktree | old | skipped `ids` | TOK (renumbered entry ids); `document` is `document_label(...)` | `merge_worktree.rs:367-373` | - |
+| librarian audit_log | old | `row_id` | catalog row ids (for `tbl=artifact` presumably a HEX; not checked) | `audit_log.rs:286`, `:307`, `:338` | no |
+| librarian reindex | old | top chunk list `path` | ABS, or HEX when the row is gone | `reindex.rs:895-905` | - |
+| constitution-check CLI | old (locks `ctx.catalog`, `src/cli/constitution_check.rs:31-38`) | `[{id, tracker_id, title, rule}]` | `id` TOK (rule entry id), `tracker_id` HEX | struct `src/librarian/tools/constitution_check.rs:5-11`; filled `:68-85`, `:136-152` | no |
+| memory (box route) | uses `doc` | `entry.id`, `entries[].id` | HEX | `src/memory/intent/boxes.rs:82`, `:421` | `entry.key` beside on add (`:82`); `path` ABS (relativised over MCP: `path` is in `PATH_KEYS`) |
+| any MCP write | MCP only | `wrote_to` | ABS checkout root (not a doc ref) | `src/tools/core/types.rs:632-647`, applied `:2028-2032` | - |
+
+Not checked: `librarian(status)` and `librarian(tracker_design)` outputs beyond the grep (tracker_design's `id` hits are example params, `tracker_design.rs:145-303`); `doctor`'s per-check `detail` texts; `audit_log` payload images (the audit row images carry `id` and `abs_path`: tests `catalog/audit/mod.rs:712-715`, `:1267-1268`).
+
+
+## Q2. Inputs that name a document
+
+Resolution entry point: `resolve_doc_refs` (`doc_ref.rs:82-112`) is called only from `Artifact::call` (`artifact.rs:568`; grep for `resolve_doc_refs(ctx|&` finds no other non-test caller). `key_fields` (`doc_ref.rs:49-57`): `id` for get, update, move, delete, graph, state_at, append_entry, update_entry, rekey_prefix, event_create, event_list, gather, augment; `src_id`, `dst_id` for link; nothing else. `DERIVED_READ_ACTIONS = ["get","event_list","graph","state_at"]` (`doc_ref.rs:43`) skip it when `derived_checkout` is `Some` (`:100-106`); they resolve through `resolve_for_read` (`doc_ref.rs:266-279`) in `get_derived::subject` (`get_derived.rs:59-67`) or `derived_read::with_subject` (`derived_read.rs:43-59`).
+
+`classify` (`doc_ref.rs:157-210`) is shared by both resolvers: a 16-hex is `Hex`; `[[…]]` is stripped once; bracketed or uppercase hex is refused (`:167-174`); an entry `[[key:TOKEN]]` is refused (`:176-198`); anything else, **a path included**, is refused with "Paths are not accepted: doc(action=\"find\", rel_path=\"...\") returns the id of the document at a path" (`:199-210`).
+
+| input | old path (not opted in) | derived path (opted in) | key | `[[key]]` | 16-hex | path |
+|---|---|---|---|---|---|---|
+| `id` of get, event_list, graph, state_at | `resolve_one` → `document_id_of` over old rows (`doc_ref.rs:117-140`; `cite_text.rs:200-244`) | `resolve_for_read` over `derived.db` (`doc_ref.rs:266-279`); hex: old row's path, or matched against computed old ids of every document (`doc_ref.rs:333-347`) | yes | yes | yes | no |
+| `id` of update, move, delete, append_entry, update_entry, rekey_prefix, event_create, gather, augment | `resolve_one` (old rows) | **also `resolve_one` over the old catalog** (not in `DERIVED_READ_ACTIONS`) | yes, if the old catalog has the row | yes | yes | no |
+| `src_id`, `dst_id` (link) | `resolve_one` | `resolve_one` (old catalog) | yes (old rows) | yes | yes | no |
+| `cites` (append_entry) | `resolve_cite_ref` (`catalog/augmentation.rs:2534-2612`): existing hex (`:2537-2550`), `slug:local` (`:2551-2584`), a rel_path suffix of exactly one row's `abs_path` (`:2585-2612`) | same (old catalog) | **no** | **no** (`[[k]]` has no `:`, so it goes to the suffix match and fails; `[[k:T]]` goes to the slug branch) | yes | **yes (unique suffix)** |
+| `event.also_mutates[]` | stored verbatim as `event_edges.dst_artifact_id` (`event_create.rs:579-588`); the text twin calls `grammar_form_of(conn, root, id)` per item (`event_create.rs:439-457`) | same | not resolved | not resolved | effectively required | no |
+| `superseded_by` `payload.target_artifact_id` | verbatim into a `supersedes` link `dst_id` (`event_create.rs:601-617`); read back by old state_at (`state_at.rs:120-122`) | same | not resolved | not resolved | effectively required | no |
+| graft `from_id`, `into_id` | not in `key_fields`; `artifact::get` by the text (`graft.rs:47-52`) | same | no | no | **only form** | no |
+| librarian context `anchor_id` | hex through the links table (`context.rs:727-730`) or `slug:local` (`context.rs:301`) | same (Librarian does not run `resolve_doc_refs`) | no | no | yes | no |
+| librarian audit_doc_refs `tracker_id` | passed to `get::call` and `augment::call` directly (`audit_doc_refs/mod.rs:1039-1045`, `:995-1002`, `:1010-1020`); no `resolve_doc_refs` | `get::call` resolves a key through `get_derived::subject`; `augment::call` does not | old: no | old: no | yes | no |
+| `id` with no active project | refused "Pass the 16-hex id, or activate the project" (`doc_ref.rs:122-128`) | - | no | no | yes | no |
+
+Inputs that only a 16-hex id can satisfy: graft `from_id`/`into_id`; `event.also_mutates`; superseded_by `target_artifact_id`; `librarian(context, anchor_id)` at file grain; the `id` of any action when no project is active; and, for a document whose key is shared or absent (Q3), every `id` field. `cites` takes a path but not a key.
+
+Recent change: `d35849223` (on `experiments`, not on the worktree base) makes a non-string `id` on `augment` and `event_create` a wrong-type refusal instead of "requires 'id'" (`flatten_id`, diff of `artifact.rs`). It does not change which forms are accepted.
+
+
+## Q3. Keyless documents
+
+**The main checkout has no derived index** (see Method). In its place I reproduced the builder's rules over the committed tree of `experiments` (`git ls-tree -r -z --full-tree experiments`):
+- a document is every `.md` blob (case-sensitive extension) that is not a symlink, is UTF-8, and lies inside the key space (`derived/scan.rs:168-169`, `:233-239`; skip reasons `scan.rs:30-36`);
+- the key space excludes the 11 subtrees of `.codescout/key-space.toml` (read at `160f2fddb`; `experiments` does not change it per `git diff --stat 160f2fddb...experiments`);
+- the key is `key_of` (`identity/key.rs:127-148`): the ASCII-lowercased stem, a readme's folder name, refused unless `^[a-z0-9]+(-[a-z0-9]+)*$` and not 16 hex (`key.rs:66-80`). A refused key is stored as `key = NULL`, `key_error = <text>` (`derived/build.rs:1055-1074`).
+
+This reproduction ignores the working-tree layer and assumes `scan_commit` has no other filter; it is not an index measurement.
+
+Result at `experiments`: 2,764 documents in the key space, 223 `.md` files outside it, **17 with no key**, and **26 keys shared by 54 documents**.
+
+Keyless, by folder: `docs/issues` 6, `src/librarian` 3, `.github/ISSUE_TEMPLATE` 2, `scripts/measure` 2, `.github` 1, `docs` 1, `docs/superpowers` 1, `src/prompts` 1. By kind: 6 carry `kind: bug` in frontmatter (`git grep '^kind:'`); the other 11 have no `kind:` line (classification by rules not checked). All 17:
+- `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/ISSUE_TEMPLATE/feature_request.md`, `.github/pull_request_template.md`
+- `docs/PROGRESSIVE_DISCOVERABILITY.md`
+- `docs/issues/2026-09-07-the-stage-log-records-the-stager-so-git-add--A-makes-you-the-owner.md` (bug), `docs/issues/_TEMPLATE.md` (bug)
+- `docs/issues/archive/2026-08-14-artifact-find-rel_path-prefix-matches-absolute-path.md`, `…/2026-09-10-the-references-manual-page-teaches-name_path-a-parameter-the-tool-has-never-accepted.md`, `…/2026-09-11-the-guide-says-run_command-stdout-is-never-rewritten-while-inject_notice-rewrites-it.md`, `…/2026-09-11-the-written_by-check-compares-shas-only-so-two-dirty-builds-at-one-commit-are-equal.md` (all bug)
+- `docs/superpowers/plans/2026-06-01-peer-delegation-phase1.5.md`
+- `scripts/measure/intervention_prompt.md`, `scripts/measure/judge_prompt.md`
+- `src/librarian/prompts/companion_hint.md`, `src/librarian/tools/audit_doc_refs/render_prompt.md`, `src/librarian/tools/legibility_scan/render_prompt.md`, `src/prompts/workspace_onboarding_prompt.md`
+
+Shared keys (a key is present but `resolve_for_read` refuses it as naming several documents, `doc_ref.rs:306-314`; the old resolver refuses too, `cite_text.rs:221-229`): e.g. `index` (3: `docs/manual/src/experimental/index.md`, `docs/trackers/bistriceanu/index.md`, `docs/trackers/frictions/index.md`), `2026-10-27-codex-publish-holds` (3), `security`, `memory`, `overview`, `progressive-disclosure`, `symbol-navigation`, `claude-code`, `copilot`, `cursor`, nine dated plan/spec or plan/report pairs.
+
+How an agent addresses such a document today without a hex id:
+- `doc(find, rel_path=…)` finds it (lifted to a `contains` filter; schema `artifact.rs:377`), and the item carries `id` (and on the derived path `rel_path`, `key: null`).
+- No `id`-taking input accepts a path (`doc_ref.rs:199-210`). The one input that accepts a path is `cites` (`augmentation.rs:2585-2612`).
+- So `get`, `update`, `move`, `delete`, `event_create`, `append_entry` on these 71 documents need the 16-hex `id`. If `id` left the output, an agent could find them but not name them in any other call. The refusals for these cases tell the agent to pass the 16-hex id: `outside_key_space_refusal` (`cite_text.rs:259-265`, shared by the derived resolver `doc_ref.rs:303-305`), the shared-key refusal (`cite_text.rs:223-227`), the no-row refusal (`cite_text.rs:238-241`).
+
+
+## Q4. In-repo consumers of the Q1 fields after E4c-1
+
+| consumer | reads | prefers key/rel_path with fallback? |
+|---|---|---|
+| `audit_doc_refs::ensure_default_tracker` (`audit_doc_refs/mod.rs:918-941`) | `find::call` items `[0].id` and `[0].abs_path`; derives rel from `abs_path` minus project root | **no**: needs both `id` and `abs_path` (`:926-929`) |
+| same, create branch (`:964-976`) | `create::call` result `id` | no |
+| `audit_doc_refs::find_tracker_path` (`:1062-1080`) | `get::call` `rel_path`, fallback `abs_path` | yes |
+| `audit_doc_refs` `load_tracker_params`/`write_tracker_params` (`:995-1022`) | pass the hex into `get::call`/`augment::call` | - |
+| `legibility_scan::ensure_tracker` (`legibility_scan/mod.rs:398-450`) | `find::call` items `[0].id` (`:405-411`); create result `id` (`:440-444`) | no |
+| `refuse_without_old_row` (`tools/mod.rs:191-200`) | takes the hex from those two | - |
+| **`src/memory/intent/boxes.rs`** (not in the previous scout; arrived through the `experiments` merge `509966b8f`: `724226548` is not an ancestor of `c93e1abf9`) | create `abs_path`, `id`, `key` (`:79-82`); get `abs_path` (`:151-153`, refuses without it); find items `id` + `abs_path` (`:264`); then `doc(get|update)` by that `id` (`:580`, `:618`) | **no fallback**; calls `doc.call(...)` (the tool's `call`, not `call_content`), so `abs_path` is absolute there |
+| `src/cli/format.rs` `infer_shape` | GetResult needs `id` + `body` (`:70`); FindResult needs `total` (`:61`, dead per R10) | no |
+| `format.rs` `write_ack` (`:132-150`) | prints `ok: {id}` when `id` present (`:137-138`) | no |
+| `format.rs` `write_find_table` (`:157-220`) | `id` column + `rel_path` column (`:169-195`) | partly (shows both); unreachable per R10 |
+| `format.rs` `write_get_summary` (`:228-256`) | `id` (`:229`, `:236`), `key` (`:238-240`), path `["abs_path","rel_path"]` first match (`:242-247`) | **prefers `abs_path`**, rel_path is the fallback |
+| `format.rs` `write_graph_tree` (`:258-307`) | node `id`; **edges `src_id`/`dst_id`** (`:299-300`) | graph emits `src`/`dst` (`graph.rs:97`, `:196-199`), so every edge prints empty ids (see Surprises) |
+| `format.rs` `write_state_summary` (`:310-345`) | `supersession_chain[].id` (`:338-341`) | the chain is `Vec<String>` (`state_at.rs:26`), so nothing prints (see Surprises) |
+| `format.rs` stale list (`:399-412`) | `id` column | no |
+| guide router `names_path_containing` (`src/util/librarian_response.rs:35-75`) | top-level `abs_path`/`rel_path` (`:43-49`), `old_abs_path`/`new_abs_path` (`:55-57`), `items[]` `abs_path`/`rel_path` (`:58-64`), `violations[].path` (`:70-74`) | accepts either; `move` only via the two `*_abs_path` fields; old-path `find` items have only `abs_path` |
+| callers: `adapter.rs:766-777` (`names_tracker_path`), `src/prompts/guide_index.rs:193-195` | the same | - |
+| `src/tools/core/path_strip.rs` | relativises `PATH_KEYS` values (`:35-52`) | n/a |
+| `src/server.rs` guide_hint tests | `primary(&out)["abs_path"]` (`:17952`, `:18018`, `:18081`, `:18121`, `:18144`); `abs_path` absent on a status update (`:18243`, `:18265`, `:18283`); list_stale items `abs_path` (`:18879`) | no |
+| `src/cli/py/codescout.py` `_record_created` (`:137-145`) | `rel_path`, fallback `abs_path` | yes |
+| `codescout.py` docstring (`:5-6`) | `row.get("key") or row["id"]` | yes |
+| `codescout.py` `find_iter` (`:267-269`) | `items` | - |
+| `.codescout/scripts/albert-feedback/file.py` `relative()` (`:124-133`) | `rel_path` (only without `repo`), fallback `abs_path`, last `id` | yes |
+| same `is_entry()` (`:136-140`) | `rel_path`, fallback `abs_path` | yes |
+| same, create (`:211-212`) | `key` | yes |
+| `.codescout/scripts/horizon/add.py`, `residuals/add.py` `path_of` (`:56-57`), refusal (`:77`), create (`:91-92`) | `rel_path or abs_path`; `id` fallback in the refusal; `key` | yes |
+| `.codescout/scripts/residuals/measure-usage.py` (`:187-188`) | `key` | yes |
+| `scripts/file-provenance.py` | reads `catalog.db` directly (`:129-149`, `:152-170`) and transcript INPUTS `id`, `src_id`, `dst_id`, `into_id`, `artifact_id` (`:481-512`); key resolution `key_target` (`:584-…`) | not an output reader |
+| `scripts/pre-commit-ledger-counts.py:1438` | teaches `codescout doc update <id> --tags …` | text |
+
+Tests that pin output key sets or exact shapes (all `src/librarian/tools/` unless noted):
+- `create_rel_path_tests.rs`: `["abs_path","id","key","rel_path"]` at `:57`, `:82`, `:94`, `:139`; update pin `["abs_path","id","requested_id","updated"]` at `:279` (`update_results_are_unchanged`, `:244`).
+- `create_lifecycle_tests.rs`: `["abs_path","collection","id","key","rel_path"]` (`:123`), `["abs_path","id","key","rel_path"]` (`:524`).
+- `find_derived_tests.rs:315-327` `the_old_catalog_read_paths_gain_no_new_field`: old item keys `{abs_path,id,kind,status,title,updated_at}`.
+- `workspace_state_at.rs:1957-1960` top-level keys `{artifacts,as_of,hints,scope}` with no derived checkout.
+- `state_at.rs:1880-1927` `state_at_and_graph_outputs_are_unchanged`; `graph.rs:654-657` and `:1044-1048` whole-array node equality with `id`.
+- `timeline.rs:454-467` whole event item equality incl. `mutates_artifacts: []`.
+- `format.rs` tests `:468-547` (ack/get shapes with `id`, `abs_path`, `rel_path`, `requested_id`).
+- `src/util/librarian_response.rs:83-160` router tests on `abs_path`/`rel_path`/`old_abs_path`.
+
+Files that read `["id"]`/`["abs_path"]` of doc results in tests (grep count per file): `tests/cli_doc.rs` 24, `tests/test_py_helper_module.py` 11, `tests/test_box_albert_feedback_file.py` 11, `tests/librarian/mcp_integration.rs` 5, `tests/librarian/timemachine_smoke.rs` 5, `tests/cli_call.rs` 4, `tests/test_box_horizon_add.py` 4, `tests/test_box_residuals_add.py` 4, `tests/cli_box.rs` 2, `tests/librarian/goal_archetype.rs` 2, `tests/server_installs_librarian_hooks.rs` 2, `tests/cli_doc_audit_verb.rs` 1, `tests/cli_write_lock.rs` 1, `tests/cross_process_write_lock.rs` 1. In `src/`: `update.rs` 43 sites of `["id"].as_str()`/`.get("id")`, `create.rs` 11, `create_lifecycle_tests.rs` 10 (grep `mode=files`). The `tests/test_phase1b_*`, `test_measure_*` hits are transcript ids, not doc output.
+
+
+## Q5. Companion repository and sdd
+
+`codescout-companion/hooks/goal-stop-hook.mjs`:
+- CLI calls (all through `execFileSync(cs, args)`, stdout only, errors → `''`, `:47-53`):
+  1. `doc find --kind tracker --tag goal --status active --project <cwd> --limit 5 --json` (`:64`). Reads `count` or `items.length` (`:71-75`).
+  2. `doc get <goalId> --full --project <cwd> --json` (`:92`). Reads `augmentation.params` (`:98`) → `status`, `criterion`, `blocked_reason`, `acceptance_signals[].met|description` (`:105-107`, `:131-136`), and `augmentation.last_refreshed_at` (`:108`).
+  3. On `status == "done"`: `doc event list --id <goalId> --kinds note --limit 20 --project <cwd> --json` (`:112`); expects an array (`Array.isArray(gateOut)`, `:114`), then `payload.tag == "gate_check"` and `payload.gate_passed` (`:115`).
+- `goalId = findOut.items[0].id` (`:86`). If `id` disappears: `goalId === ''` → logs "goal id missing from find envelope" and emits `{continue: true, reason: 'goal id missing — fail-open'}` (`:87-90`). The Stop gate silently stops working; no error reaches the user.
+- The CLI now routes these verbs through `via_artifact` (`src/cli/doc.rs:191`, `:270`; `src/cli/doc_event.rs:67`), and `open_ctx` yields `Checkout` (`src/cli/mod.rs:147-180`). In an opted-in repo, `doc get <key>` and `doc event list --id <key>` would resolve a key; in a repo that is not opted in a key also resolves (old catalog, `resolve_one`). So switching the hook to `items[0].key` works where the goal tracker has a unique key; a keyless or shared-key goal would fail open.
+- `doc event list --json` prints the tool value `{items, count, truncated}` (`timeline.rs:56-61`; `format::print` prints the value as-is in JSON mode), so `Array.isArray` is false and the gate text is never read (unchanged since the previous scout).
+- `goal params` come only from the old catalog (`augmentation.params`); the derived index has no params (Q6).
+- `hooks.json:217-220` sets no `timeout` for this hook (harness default; not checked).
+
+`constitution-guard.mjs`: `constitution-check --path <p> --project <cwd>` (`:32`); seen-key `${m.tracker_id}/${m.id}` (`:65`); prints `[${m.id}] ${m.title}` (`:70`). `constitution-brief.mjs`: `constitution-check --project <cwd>` (`:51`), prints `[${r.id}] ${r.title}` (`:67`), no `tracker_id` read. Test stubs with `{"id","tracker_id","title","rule"}`: `constitution-guard.test.sh:50`, `:64`, `:71`, `:74`, `:77`, `:93`; `constitution-brief.test.sh:46`, `:62`.
+
+Agent-facing text that teaches `id`, `created["id"]`, 16-hex or `abs_path`:
+- `codescout-companion/skills/reconnaissance/references/patterns-tracker.md:34` `tracker_id = created["id"]` (would raise `KeyError` if `id` leaves `create`).
+- `…/reconnaissance-patterns-template.md:79-80` ("the existing ledger's catalog id"), `:88` (`append_entry id=tracker_id`).
+- `codescout-companion/skills/reconnaissance/SKILL.md:92` `id="<tracker artifact id>"`.
+- `codescout-companion/skills/tracker-hygiene/SKILL.md:281` ("Repoint citations of the old path AND the old 16-hex id"), `:383` (`id = sha256(abs_path)`), `:399`, `:411`; `…/tracker-hygiene-log-template.md:137`, `:147` (`id="<ledger artifact id>"`).
+- `codescout-companion/skills/spec-drift/SKILL.md:14` ("a catalog id, a file path, or a `feature:` slug"), `:16`, `:71`; `…/spec-drift/references/report-format.md:7` (`(id <artifact id>)`).
+- `codescout-companion/hooks/pre-tool-guard.mjs:324` (`doc(action="get", id=…, heading=…)`), `pre-edit-dirty-check.mjs:104-106` (doc addresses by ID).
+- `sdd/commands/review.md:15` (`constitution-check` JSON), `:20` (`id="<constitution id>"`), `:26` (`id="<spec id>"`); `sdd/skills/sdd-flow/references/artifacts.md:43`, `:49`; `sdd/templates/CLAUDE.md.template:34`.
+- `claude-plugins` is not opted in to the derived read (`git grep derived HEAD -- .gitignore` exits 1).
+
+
+## Q6. constitution_check, goal_aggregation, gather/refresh, list_stale
+
+- `constitution_check::find_matching_rules` / `find_global_rules` (`src/librarian/tools/constitution_check.rs:16-90`, `:97-154`) read the **old catalog** only: `catalog::find::find` over table `artifact` (filter kind=tracker, status=active, tags contains constitution, limit 500, `:17-33`; no project scope), the `gc_grace_days` meta value through `gc::visibility_cutoff_ms` (`catalog/gc.rs:33-42`), and `artifact_augmentation` through `augmentation::get` (`constitution_check.rs:37-39`; `catalog/augmentation.rs:77-95`). They need `entry_collection == "rules"` and `params.rules[]` with `status`, `paths`, `id`, `title`, `rule` (`:40-85`).
+- Output: `id` = the rule's entry id (TOK), `tracker_id` = HEX (`:68-85`). CLI: `src/cli/constitution_check.rs:23-46` locks `ctx.catalog`; `ctx.derived` has no effect.
+- `gather` (`doc(gather)` = `refresh::call`, `artifact.rs:593`): reads `artifact_augmentation` (`refresh.rs:34-37`), goal `children[].{id, artifact_id, archetype}` from params (`refresh.rs:75-93`), then `gather_goal_children` reads each child's augmentation and artifact row by HEX (`gather.rs:212-290`). Emits `artifact_id` HEX (`refresh.rs:200-201`), `params` verbatim, `child_id`+`artifact_id` (`gather.rs:282-288`).
+- `goal_aggregation` is pure logic over params (`child_status_pure`, called through `child_status_in_context`, `gather.rs:252-258`); its ids are TOK (`C-N`).
+- `list_stale` (`refresh_stale.rs:70-97`) reads augmentation `last_refreshed_at`/`refresh_count` from the old catalog and emits `id` HEX and `abs_path`.
+- Derived schema v3 (`src/librarian/derived/schema.rs:10`, tables `:91-230`): table `augmentation` holds `rel_path, sidecar_rel_path, schema_version, prompt, entry_collection, params_schema, render_template, append_mode, history_cap` (`:198-208`): **no `params`, no `last_refreshed_at`, no `refresh_count`**. Table `entry` holds `rel_path, token, level, heading_line, end_line` only (`:115-122`): no rule fields. `entry_doc` holds `entry_kind, status_since, created, closed, revisit_by, valid, fields_json` for an entry document (`:188-197`; insert `build.rs:1128-1136`); what `fields_json` carries was not checked. So the derived index holds neither constitution rules nor goal children nor refresh times; moving these readers needs the Plan E Q3 ruling executed (goal scalars to frontmatter, rules to markdown entries, refresh time from git history: Plan E scout § (e) Q3) or a new derived table.
+
+
+## Q7. Old path vs derived path in a project that is not opted in
+
+- `derived_checkout` (`tools/mod.rs:174-184`) returns `Some` only when `ctx.derived == Checkout`, a current project exists, and `derived::guard::opted_in(git_root)` is true. `opted_in` (`derived/guard.rs:30-32`) means the root `.gitignore` committed at `HEAD` has the line `IGNORE_LINE = "/.codescout/derived.db*"` (`guard.rs:13`). codescout commits it (`git grep derived 160f2fddb -- .gitignore`: line 89); `claude-plugins` does not (Q5).
+- Not opted in, the output is the old shape:
+  - `get`: `id`, `abs_path`, metadata; no `key`, no `rel_path` (`get.rs:566-579`).
+  - `find` structured and semantic: `id`, `kind`, `status`, `title`, `abs_path`, `updated_at`; no `key` (`find.rs:1274-1293`: `DocNames` only when `derived` is `Some`). Pinned by `find_derived_tests.rs:315-327`.
+  - `workspace_state_at`: `id`, `abs_path`, no `key` (`workspace_state_at.rs:278-288`).
+  - `create`: `key` and `rel_path` on every path (`create.rs:742-754`); `name_the_target` writes add `rel_path` on every path (`artifact.rs:246-256`).
+- If `id` and `abs_path` were removed there too, a `get`/`find` item would carry `kind`, `status`, `title` only: no name at all. An agent could still pass a key as input (the old resolver resolves keys, `doc_ref.rs:117-140`), but nothing in the output tells it the key. So on the old path removing both fields requires adding `key`/`rel_path` there (contradicting the pin above and the E4c-1 constraint "An old-path read output gains no new field", plan `:26`), or keeping them, or refusing reads until the repo opts in.
+
+
+## Q8. Entry tokens and event ids under the name `id`
+
+Not document references:
+- `append_entry` `id` = TOK (`append_entry.rs:446`, `:494`).
+- `update_entry` `entry_id` = TOK (`update_entry.rs:84`).
+- `constitution-check` `id` = rule TOK (`constitution_check.rs:68-73`).
+- `event_list` items `id` = EV (`timeline.rs:110`, `:180`); `event_create` `event_id`, `parent_event_id` (`event_create.rs:713-714`); `resolves_intent_id` (`timeline.rs:120`).
+- `state_at` `latest_event_at_as_of.id` = EV (`state_at.rs:144`); `get` `latest_event.id` = EV (`get.rs:635`).
+- `graph` event nodes `id` = EV (`graph.rs:126`, `:233`); source nodes `id` = `kind:uri` (`graph.rs:150-156`, `:272`).
+- `get` `observations[].id` = observation row id (`get.rs:400`).
+- `gather` `child_id` = TOK (`gather.rs:283`).
+- `merge_worktree` skipped `ids` = TOK (`merge_worktree.rs:370`).
+- `audit_log` `row_id` = catalog row id of the named table (`audit_log.rs:286`, `:307`, `:338`).
+- `memory(forget)` `id` = memory UUID (`src/tools/memory/mod.rs:1549-1552`), not librarian.
+Document references named `id`: `get`/`find`/`create`/`update`/`move`/`delete`/`list_stale`/`workspace_state_at` items, `graph` artifact nodes, `link.superseded.id`, `gather` artifacts-source items, the memory box route's `entry.id`/`entries[].id`.
+
+
+## Q9. Refusals and hints that name `reindex` or a 16-hex id
+
+Texts (worktree):
+1. `cite_text::document_id_of` (old resolver, reached by every write action's key on both paths): shared key "name the one you mean by its 16-hex id instead, and if one of these files was moved or deleted, run librarian(action=\"reindex\") and retry" (`catalog/cite_text.rs:221-229`); no row "if the file exists, run librarian(action=\"reindex\") and retry, or pass its 16-hex id" (`:238-241`).
+2. `outside_key_space_refusal` "use its 16-hex id instead" (`cite_text.rs:259-265`), shared by the derived resolver (`doc_ref.rs:303-305`).
+3. `doc_ref::resolve_one` no project: "Pass the 16-hex id, or activate the project." (`doc_ref.rs:122-128`).
+4. `get::unknown_id_refusal` (`get.rs:293-301`; raised `:391`): names `sha256(abs_path)`, `find` by `rel_path`, and `reindex`.
+5. `refuse_without_old_row` (`tools/mod.rs:191-200`): "run librarian(action=\"reindex\"), then retry"; called by `audit_doc_refs/mod.rs:929` and `legibility_scan/mod.rs:411`.
+6. `state_at` "commit … not indexed" → "Run librarian(action=\"reindex\")…" (`state_at.rs:56-57`).
+7. `find` hints: unindexed (`find.rs:523`), degraded (`find.rs:546`), rel_path unindexed refusal (`find.rs:1484-1486`).
+8. `doctor` details: `check_row_behind_file` (`doctor.rs:3937`), `scan_augmentation_declared_but_absent` (`doctor.rs:7197`).
+9. Deser hints with `id=\"<16-hex>\"`: `get.rs:327` (+ "Get an id from doc(action=\"find\", ...)"), `graph.rs:26` (+ Get an id), `state_at.rs:175` (+ Get an id), `:183`, `timeline.rs:31`, `artifact.rs:14` (event_create), `:39` (augment), `append_entry.rs:62`, `augment.rs:289` (+ Get an id), `delete.rs:24` (+ Get an id), `event_create.rs:367`, `graft.rs:25`, `link.rs:20` ("Both ids are 16-hex artifact ids from find/get"), `mv.rs:143` (+ get an id), `refresh.rs:30`, `rekey_prefix.rs:24`, `update.rs:528` (+ Get an id), `update_entry.rs:48`.
+10. Other hints that point at an id the output must carry: `find.rs:1368-1371` (`matched.retrieve`), `refresh_stale.rs:91-96`, `context.rs:941`, `:986` (`doc(get, id=…)` with no id given in the context output), the `find` claim hint (`find.rs:200-217`, `id="<id>"`).
+11. Schema/description: `artifact.rs:343` (`id`: "key, [[key]] or 16-hex id. No path: find(rel_path=…) returns it."), `:376` (`new_rel_path`: "a move MINTS A NEW ID (id = sha256(abs_path)) … `id` (new), `previous_id` …"), `:450-453`, `:508` (`cites`: "16-hex id, `<slug>:<local>`, or unique rel_path"), `:536` (`also_mutates`: "additional document ids").
+
+Tests that assert them:
+- `cite_text.rs`: `a_shared_key_is_refused_naming_every_holder_and_the_hex_remedy` (`:977` 16-hex, `:981` reindex), `an_uncatalogued_key_is_refused_naming_the_catalog_as_the_scope` (`:1002`, `:1005`), `a_row_marked_missing_is_not_resolved` (`:1024`), `a_worktree_only_document_resolves` (`:1167`).
+- `doc_ref.rs`: `no_active_project_refuses_a_key_and_passes_hex` (`:669`), `a_refused_key_names_its_field_and_does_not_say_cite_refused` (`:717`), `a_key_outside_the_key_space_is_refused` (`:1550`, the 16-hex text on the derived path); absence of reindex: `:1520`, `:1633`.
+- `get.rs` `get_missing_returns_null` (`:1074`); `get_derived_tests.rs:226`, `:275` (absence).
+- `audit_doc_refs/mod.rs:2483`, `legibility_scan/mod.rs:1197` (refuse_without_old_row).
+- `state_at.rs:812`; `find.rs:2324`, `:2387`; `find_derived_tests.rs:600` (old path names reindex as a precondition).
+- `doctor.rs:9577`, `:11071`, `:11198` (presence), `:23675` (absence); `update.rs:1743`.
+- `artifact.rs` `doc_schema_names_the_key_forms` (`:1187` pins `[[key]]` and `16-hex` in the schema).
+- `d35849223` adds `a_non_string_id_on_a_flattened_action_is_refused_as_a_wrong_type` asserting `"e.g."` in the hint (diff of `artifact.rs`); the `<16-hex>` hint text is kept as an argument of `flatten_id`.
+
+
+## Q10. Prompt surfaces
+
+- `TOOL_SURFACE_CHAR_BUDGET = 57_574` (`src/server.rs:6650`), enforced by `tool_surface_under_budget` (`:6653-6697`); `tool_surface_report_lengths` prints the map (`:6733-6734`). The constant's own log says the advertised total was measured at **53,843 (headroom 3,731)** after nine `doc` actions left the advertised list and seven description edits (`server.rs:6629-6648`). I did not run the test. The E4c-1 plan's "16 bytes of headroom" (`…e4c1…md:28`) predates these entries.
+- Advertised vs callable: `DOC_HIDDEN` (`src/librarian/advertised.rs:13-23`) hides graft, state_at, rekey_prefix, gather, link, graph, list_stale, event_list, augment(`merge`) and their only parameters (`from_id`, `into_id`, `src_id`, `dst_id`, …) from `tools/list`. So `src_id`/`dst_id`/`from_id`/`into_id` texts are not in the budget; `id` (`artifact.rs:343`), `new_rel_path` (`:376`), `cites` (`:508`), `also_mutates` (`:536`) are (not hidden by `DOC_HIDDEN`; `DOC_TEXT_EDITS` `advertised.rs:31-67` touches `limit`, `force`, `augment*` only).
+- `doc` description (`artifact.rs:270`, cap 1,800 `:272-274`) names no output field.
+- Guides (`src/prompts/guides/`):
+  - `librarian.md:20` (`id` 16-hex row; "derived `get`/`find` give `key` … and `rel_path`"), `:29` ("use `id` for stable references (links, events)"), `:60-61` (`id="<id>"`), `:308` (`anchor_id="<id>"`), `:371` (link answer `abs_path`), `:425` ("Catalog identity is `id = sha256(abs_path)`"), `:464-465`.
+  - `tracker-conventions.md:17-18` (`sha256(abs_path)`, read new id from `id`, `previous_id`), `:33` (re-point "paths and 16-hex ids"), `:107`, `:110`, `:318`, `:334-335`, `:347` ("Cite by ID … artifact ids (16-hex)"), `:350`.
+  - `librarian-runtime.md:16`, `:120`, `:125`, `:128` (`move` mints a new `id`).
+  - `scripting.md:15` (`d["id"]`), `:18` (item fields `id`, `abs_path`, derived adds `key`, `rel_path`).
+  - `src/prompts/source.md`, `builders.rs`, `.codescout/system-prompt.md`: no hit for `16-hex|abs_path|id="<id>"`.
+- Manual (`docs/manual/src/concepts/`): `artifact-cutover.md:431`, `:449`, `:567` (create result `{id, abs_path, rel_path, key}`), `:571` ("`id` and `abs_path` remain in every output"), `:575-576`, `:587`; `artifact-move.md:8`, `:15`; `link-scan.md:36`, `:57`; `artifact-cli.md:107`; `entry-citations.md:121`; `worktree-overlay.md:14`.
+- `src/prompts/README.md`: rule 7 (`:7`) a changed response shape needs a prompt-surface review; rule 9 (`:57`) current situation, no history words ("was removed", "formerly", "no longer"); rule 10 (`:59`) guides are repo-neutral, enforced by `no_guide_names_a_path_or_field_only_this_repo_has` and `tracker_conventions_names_no_repo_specific_artifact_kind` (`src/prompts/mod.rs`). p50 emission `CEILING = 12_244` (`server.rs:19345`, test `:19246`); the E4c-1 state doc gives a 7 B margin (not re-measured).
+
+
+## Q11. `experiments` ahead of the worktree base
+
+`git log --oneline 160f2fddb..experiments`: 12 commits (e25a8eef1, d35849223, 96384266c, 21c24d741, e7bb37880, ddc729b42, 272fce622, 49b1620b0, 1fb7add5c, 661260897, 9917ae765, 67bc54113). `git diff --stat 160f2fddb...experiments`: 17 files, +707 −64; code files `src/cli/boxes/{commit,names,open}.rs`, `src/librarian/tools/{artifact,create,delete,mod}.rs`, `tests/test_box_albert_feedback_file.py`; the rest are docs and memories.
+
+Touching Q1/Q2/Q4/Q10 files:
+- `d35849223` (`artifact.rs`, `create.rs`, `tools/mod.rs`): Q2/Q9. New `flatten_id` (`artifact.rs` +19) so a non-string `id` on `augment`/`event_create` is a wrong-type refusal; the `<16-hex>` hints move into its arguments unchanged. `create.rs` picks the serde hint by mode (`CREATE_ENTRY_HINT`, `CREATE_COLLECTION_HINT`, `create_hint`); no id text. `tools/mod.rs` adds a test (`a_wrongly_typed_create_shows_the_example_of_its_own_mode`). No output shape changes. Conflict risk: E4c-2 edits the same hint strings in `artifact.rs:14`, `:39`.
+- `21c24d741` (boxes, `tests/test_box_albert_feedback_file.py`): Q4. Renames the test that pins albert-feedback `relative()` naming a candidate outside the roots by its `id` (`test_a_candidate_outside_the_roots_is_named_by_its_id_not_its_path`). The `id` fallback stays pinned. `commit.rs`/`names.rs`/`open.rs` changes are git-env hardening, comments and tests; no doc-output read.
+- `272fce622`, `ddc729b42`, `e7bb37880` (`delete.rs`): `file_git_state` hardening (`git_command`, `GIT_ENV_TO_REMOVE`, `silent_status_state`). The output keys `id`, `would_delete_abs_path`, `deleted_abs_path` are untouched (grep of the diff for `json!`/`"id"`/`abs_path` finds only test call sites).
+- Docs-only: `e25a8eef1`, `96384266c`, `49b1620b0`, `1fb7add5c`, `661260897`, `9917ae765`, `67bc54113`.
+
+
+## Q12. MCP path relativisation
+
+- `strip_paths_in_value` (`src/tools/core/path_strip.rs:76-103`; the module moved from `src/tools/path_strip.rs` to `src/tools/core/`) walks the result and, for every key in `PATH_KEYS` (`:35-52`: `abs_path`, `deleted_abs_path`, `directory`, `entries`, `file`, `file_path`, `main_path`, `new_abs_path`, `new_path`, `old_abs_path`, `path`, `prompt_path`, `rel_path`, `stage_together`, `synthesis_prompt_path`, `targets`), strips a leading `<root>/` (never to `""`, `:111-121`). `ROOT_KEYS` (`:58-66`) stay absolute.
+- It runs in `call_content` after the tool returns (`src/tools/core/types.rs:2022-2024`), with prefixes from `agent.project_root_for(workspace_override)` (`types.rs:1989-2002`), i.e. the **project root**, not the git root. `wrote_to` and `annotate_write_path` run after it (`types.rs:2025-2038`); `annotate_write_path` keys on the input `path` (`types.rs:1913-1920`), which `doc` input does not have.
+- MCP caller sees: `abs_path` of a document under the project root as a project-relative string (equal to `rel_path` when project root = git root; different when the project is a subfolder, where `rel_path` stays git-root-relative per `written_location`, `tools/mod.rs:570-581`); `abs_path` outside the project root (umbrella member, other repo) stays absolute. Not in `PATH_KEYS`, so absolute over MCP: `would_delete_abs_path` (`delete.rs:159`), absolute paths inside `context.markdown` (`context.rs:960-975`), `inbound_*` lists are already relative.
+- CLI (`codescout doc …`, `codescout call doc`, `codescout py`) never runs `call_content`: every `abs_path` is absolute. Internal callers (`audit_doc_refs`, `legibility_scan`, the memory box route) also see absolute paths.
+
+
+## Q13. Overlap with E5-E8 (Plan E scout `docs/research/2026-11-15-artifact-identity-plan-e-scout.md` § (b))
+
+Every HEX on the derived path is computed by `OldIds::id_for` from `ids::artifact_id_from_abs` (`doc_ref.rs:31`, `:381-411`). E8 deletes `ids.rs` and `catalog/` (scout § E8). So every hex field dies with E8 at the latest; the question is which ones are cheaper to remove now.
+
+Cheaper in a later plan (tied to old-catalog row identity that the plan removes anyway):
+- `doc move` `id`/`previous_id`/`id_changed`/`history_grafted`/`id_repair_error` (`mv.rs:596-621`) and the `new_rel_path` schema text "MINTS A NEW ID" (`artifact.rs:376`): E7 makes move a rename with no id and no graft (scout § E7). Removing now means editing a code path E7 rewrites.
+- `requested_id` (`update.rs:1020-1021`, `artifact.rs:243-245`), `overlay_hint.shadow_id` (`get.rs:601-604`), find `overlay: true` and the worktree `abs_path` of update: E7 removes the overlay (`resolve_write_target`, shadow rows).
+- `doc graft` outputs and inputs (`graft.rs`): removed by the spec (`:313-314`) and E7.
+- `get` `links` (`dst_id`/`src_id`, from the old `links` table) and `observations[].id`, `entry_links` (`slug:local`): E6 ends catalog-held links/observations as stores; the derived index has edges keyed by rel_path (`schema.rs:123-134`).
+- `doctor` `violations[].artifact_id`, fix outputs `id`: E6 drops catalog-only checks; E8 drops the `fix=` modes.
+- `audit_log` `row_id`: E8 retires audit.
+- `append_entry`/`update_entry`/`rekey_prefix` `artifact_id` and `refresh`/`gather`/`list_stale` `artifact_id`/`id`: E6 rewrites these writers (append_entry allocation, `update_entry` on markdown, `augment` sidecar only) and Q3 moves goal params out of the catalog.
+- `librarian link_scan` `src_id`/`dst_id`: the Plan E scout places "The old link scanner retires" in E4 (§ E4); it is still present at `160f2fddb`.
+- semantic `find` shape and `matched.retrieve`: E5 flips semantic find to the derived index (§ E5); doing G6 there before E5 means a second edit of the old semantic branch.
+
+Cheaper now (the derived builder already holds the key and rel_path):
+- derived `get` `id`/`abs_path` (`get_derived.rs:82-83`; `DocNames` beside), derived `find` items (`find.rs:1275-1287`), derived `workspace_state_at` items (`workspace_state_at.rs:484-510`), derived `graph` nodes/edges (`graph.rs:91-111`; `query::document_at` already read for `key`), derived `state_at` `supersession_chain` (the keys are in `supersession_keys`, `state_at.rs:386`), derived `event_list` `mutates_artifacts` (the forms are in `r.mutates` before `old_id_of_form`, `timeline.rs:103-108`). These are pure output edits; the old id is still needed internally for old-catalog joins (`get.rs:388-470` reads links, augmentation and observations by the old id on the derived path too).
+- `create` `id`/`abs_path` (`create.rs:742`): `key`/`rel_path` are already beside; but four internal readers use `id` (Q4).
+
+
+## Surprises (against the E4c-1 state doc, its plan, or the previous scout)
+
+1. **No `derived.db` exists in the main checkout or anywhere under `/home/marius/work/claude` (depth 6).** The brief's Q3 source is absent; Q3 is a reproduction.
+2. **Semantic `find` never reads the derived index** (`find.rs:974-979`): in an opted-in checkout its items have `id`/`abs_path` and no `key`/`rel_path`. The guide says "derived `get`/`find` give `key`" (`librarian.md:20`) without that limit.
+3. **Write actions resolve keys through the old catalog even in an opted-in checkout** (`doc_ref.rs:43`, `:100-106`, `:117-140`): a key of a committed document the old catalog lacks is refused with the text that names `reindex` (`cite_text.rs:238-241`). The E4a-R10 "derived refusals never name reindex" holds only for the four read actions.
+4. **`cites` takes no key and no `[[key]]`, but takes a path** (`augmentation.rs:2534-2612`; schema `artifact.rs:508`). It is the one input that accepts a rel_path and the one doc-ref input with no key form.
+5. **`update` returns the resolved hex in `id`** even when the caller passed a key (`update.rs:1017` after `resolve_doc_refs`).
+6. **The derived resolver tells the agent to pass a 16-hex id** for a key outside the key space (`cite_text.rs:259-265` via `doc_ref.rs:303-305`; pinned `doc_ref.rs:1550`).
+7. **A consumer the previous scout did not list:** `src/memory/intent/boxes.rs` (memory box route) reads `create`/`get`/`find` `abs_path` and `id` with no `rel_path` fallback (`:79-82`, `:151-153`, `:264`) and emits `entry.id`/`entries[].id` HEX in the `memory` tool's own output (`:82`, `:421`). It came in with the `experiments` merge `509966b8f` and was not covered by E4c-1 R8.
+8. **Human CLI output drift (found, not filed):** `write_graph_tree` reads edge `src_id`/`dst_id` (`format.rs:299-300`) while graph emits `src`/`dst` (`graph.rs:97`, `:196-199`), so edges print with empty ids; `write_state_summary` reads `supersession_chain[].id` (`format.rs:338-341`) while the chain is a list of strings (`state_at.rs:26`), so it prints nothing. The E4c-1 state doc lists only the find-table bug (R10).
+9. **`write_get_summary` prefers `abs_path` over `rel_path`** (`format.rs:242-247`), the opposite of R8's "prefer rel_path".
+10. **The tool-surface budget has about 3,731 characters of headroom** by its own log (`server.rs:6629-6648`), not 16 bytes (E4c-1 plan `:28`). Not re-measured by me.
+11. `librarian(context)` puts absolute paths inside `markdown` text and HEX ids in `included_ids`, and its hints say `doc(get, id=…)` without giving the id (`context.rs:941`, `:960-975`, `:986`, `:1028-1032`). Neither scout listed `context`.
+12. The `find` claim hint lists HEX ids (`hints.claim.unclaimed`, `find.rs:185-189`, `:230`), and `would_delete_abs_path` (`delete.rs:159`) is not in `PATH_KEYS` (absolute over MCP, while `deleted_abs_path` is relativised).
+13. Unchanged from the previous scout and still true: `goal-stop-hook`'s gate text is never read (event list returns an object, `timeline.rs:56-61`, hook `:114`); `constitution_check` ignores `ctx.derived` and project scope.
+14. The `links` of a derived `get` come from the old catalog by the old id (`get.rs:388-436`), not from derived edges; on the derived path the edges of `get` and of `graph` can disagree.
+
+
+## Decisions the operator must make
+
+1. **Where `id`/`abs_path` leave: in each builder, or at the door (`Artifact::call` result, MCP and CLI).** Internal callers read them from direct tool calls: `audit_doc_refs` (`mod.rs:926-929`, `:976`), `legibility_scan` (`mod.rs:405-411`, `:440-444`) call `find::call`/`create::call` and pass the hex to `augment::call`, which runs no key resolution; the memory box route calls the registered `doc` tool (`boxes.rs:76`, `:143`, `:255`) and passes `id` back into `get`/`update` (`:580`, `:618`). A builder-level removal breaks all three; a door-level filter leaves the old id inside.
+2. **Keyless and shared-key documents (17 + 54 by the Q3 reproduction).** No `id` input accepts a path (`doc_ref.rs:199-210`) and refusals send the agent to the hex (`cite_text.rs:223-227`, `:238-241`, `:259-265`). Options: accept `rel_path` as an input form, keep `id` for documents whose `key` is null or shared, or rename them before E4c-2 (cutover step 2, spec `:349`). Each needs a test duty of its own.
+3. **Repositories that are not opted in.** Old-path output has no `key` (`get.rs:566-579`, `find.rs:1274-1293`, `workspace_state_at.rs:278-288`) and a pin forbids adding one (`find_derived_tests.rs:315-327`). Removing `id`/`abs_path` there leaves no name. Choose: keep them on the old path, add `key`/`rel_path` there (lift the pin and E4c-1's constraint), or refuse until opt-in. `claude-plugins` is such a repository today.
+4. **Whether G6 waits for E5 on semantic `find`** (old shape only, `find.rs:974-979`) and for E7 on `move`/overlay fields and E6 on `get` links and write-result `artifact_id` (Q13). Doing them now edits code those plans rewrite.
+5. **Inputs that only a hex satisfies** (graft, `also_mutates`, `target_artifact_id`, `context.anchor_id`, `cites` without keys). If output stops showing hex ids, these inputs need key forms in the same plan, or an agent cannot compose them. Graft is removed by the spec anyway (`:313-314`).
+6. **Write-action key resolution on an opted-in checkout** goes through the old catalog (`doc_ref.rs:100-106`, `:117-140`). Should E4c-2 resolve write keys over the derived index (the old row is still needed for the write until E6), and reword the `reindex` refusals?
+7. **The `constitution-check` contract.** `tracker_id` is HEX (`constitution_check.rs:75`); the guard's seen-key is `${tracker_id}/${id}` (`constitution-guard.mjs:65`), so a change of form re-denies each rule once per session; sdd text reads it (`sdd/commands/review.md:15`). The data needed to compute a key (rules in params) is not in the derived index (Q6). Release order of codescout, companion and sdd relative to the migration window.
+8. **The goal-stop-hook contract.** It reads `items[0].id` (`goal-stop-hook.mjs:86`) and fails open silently without it (`:87-90`); its gate check expects an array (`:114`). Switching it to `key` fails open for a keyless or shared-key goal. Its params come only from the old catalog. Companion repository change, owner and order.
+9. **`rel_path` (R3) and `append_entry`'s `id`.** R3 allows `rel_path`; the spec's test duty (`:379-380`) says "no … path … as a document reference". `append_entry` `id` is an entry token (`append_entry.rs:446`), not a document reference (Q8); keep or rename it, and rename `artifact_id` beside it to `key`?
+10. **Human CLI output** (`format.rs`): `infer_shape` needs `id` (`:70`), the ack prints `ok: {id}` (`:137-138`), and two renderers already read wrong fields (Surprise 8). Fix in E4c-2 or file separately.
+11. **Guide and manual text** that teaches `id` (`librarian.md:20`, `:29`, `:425`; `tracker-conventions.md:17-18`, `:33`, `:347-350`; `scripting.md:15`, `:18`; manual `artifact-cutover.md:571`): rewrite in the same commit as the output change (README rule 7) and keep the p50 `CEILING` (`server.rs:19345`) in view.
+
+Not checked: runtime output of any tool; `librarian(status)` and `tracker_design` outputs beyond grep; `audit_log` row images; what `entry_doc.fields_json` holds; what `grammar_form_of` does with a key in `also_mutates`; the companion hook timeouts; whether the human `doc find` table bug (R10) is still filed open.
+
+Ledger checked: I did not query the bug ledger with `doc(find)` (read-only scout; a `doc` call on the main checkout was avoided). A grep of `docs/issues/` for `write_graph_tree`, `format.rs`, `memory/intent`, `would_delete_abs_path` found no bug for Surprises 7, 8 and 12.

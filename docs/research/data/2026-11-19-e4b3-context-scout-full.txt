@@ -1,0 +1,332 @@
+# E4b-3 scout: moving `librarian(context)` to the derived index
+
+Checkout: `/home/marius/work/claude/codescout/.worktrees/e4b3-context-20261119` (feat/e4b3-context-20261119 @ c93e1abf9). All paths below are relative to it. Read-only. Nothing was built or tested. The Q8 counts come from `sqlite3 -readonly` on the machine-global old catalog.
+
+Phase 0 skipped (no memory reads, no bug-ledger query): the brief asked for code facts only. Ledger checked: none.
+
+---
+
+## Q1. Derived edges, entries, slug vs key
+
+### The `edge` table (schema v3), `src/librarian/derived/schema.rs:123-133`
+```
+edge(src_rel_path TEXT NOT NULL, ord INTEGER NOT NULL, line INTEGER NOT NULL, kind TEXT NOT NULL,
+     target_repo TEXT, target_key TEXT, target_token TEXT, dst_key TEXT, rel TEXT,
+     PRIMARY KEY (src_rel_path, ord))
+```
+- **The edge table has NO source-entry column.** It has no `src_local`, no source token and no source section. The table records the source document (`src_rel_path`), the citation's position (`ord`) and its file line (`line`) only.
+- `kind` is one of `file`, `entry`, `local`, `unknown_key`, `key_collision`, `undefined_token`, `ambiguous_token`, `cross_repo`, `malformed` (`build.rs:1202-1216 edge_kind`; module doc `build.rs:18-28`). A bare token that names nothing in its own document (`NotLocal`) gets no row.
+- `target_key` / `target_token` hold the citation as written. A malformed target's raw text is kept in `target_key` (`schema.rs:73-78`).
+- `dst_key` is the key of the resolved document, and only for `file` and `entry` (`build.rs:1219-1232 edge_dst_key`). For a `local` edge (a citation of the document's own entry) `dst_key` is NULL. Through a folder index, `dst_key` is the owned document that defines the token.
+- `rel` is the canonical label of a relation paragraph (`**Depends on:** [[b]]` → `depends_on`). It is NULL for every other citation, for a bare or malformed citation, and inside event sections (`build.rs:24-28`, insert at `build.rs:1142-1180`).
+
+### Entry-grain citation: can it be stored, and can it be queried?
+- **Stored: partly.** The destination side is stored. An `entry` edge (`[[key:TOKEN]]`) carries `dst_key` + `target_token`. A `local` edge carries `target_token` with `dst_key` NULL. The source entry is NOT stored. It can only be derived by joining `edge.line` to the source document's `entry` spans.
+- `diff.rs:797-802 enclosing_entry(spans, line)` does that join: the innermost span with `heading_line <= line <= end_line`, the greatest `heading_line`. Its doc comment calls it "`link_scan::extract::entry_section_at` over the stored `entry` rows". It is private to `diff.rs`. Its span loader is `diff.rs:807` `SELECT rel_path, token, heading_line, end_line FROM entry` (private `load_entry_spans`).
+- **Queried: neither query exists.**
+  - No query function gives "outgoing entry citations from entry (key, local)".
+  - No query function gives "incoming entry citations to entry (key, local)".
+  - `query.rs` holds exactly one edge query, `edges_from(conn, rel_path) -> (Vec<EdgeRecord>, usize)` (`query.rs:225-252`). It is outgoing, at document grain, and keeps only `kind IN ('file','entry')`:
+    ```sql
+    SELECT e.src_rel_path, d.rel_path, e.dst_key, COALESCE(e.rel,'cites'), e.kind
+    FROM edge e JOIN document d ON d."key" = e.dst_key
+    WHERE e.src_rel_path = ?1 AND e.dst_key IS NOT NULL AND e.kind IN ('file','entry') ORDER BY e.ord
+    ```
+  - `EdgeRecord {src_rel_path, dst_rel_path, dst_key, rel, kind}` (`query.rs:200-209`) does not even carry `target_token`.
+  - Production code has no query on `edge.dst_key` (grep `dst_key = ?` matches only `refresh.rs:418`, an UPDATE). The only other edge reads are `diff.rs:903 load_new_edges`, `refresh.rs:393 reresolve` and tests.
+
+### Old row shapes
+- `EntryCiteRow {src_slug, src_local, dst_ref, rel, origin, created_at}` (`catalog/entry_cite.rs:6-13`). PK `(src_slug, src_local, dst_ref, rel)`.
+- `outgoing_from_entry(cat, src_slug, src_local)` is `WHERE src_slug=?1 AND src_local=?2` (`entry_cite.rs:94-104`).
+- `incoming(cat, dst_ref)` is `WHERE dst_ref=?1` (`entry_cite.rs:106-108`). `dst_ref` is a 16-hex artifact id or `<slug>:<TOKEN>`.
+- `collect` has no ORDER BY (`entry_cite.rs:115-125`). `context` re-sorts the nodes anyway.
+- `diff.rs:43-95` (module doc, "Edges") gives the mapping old ↔ derived:
+  - Old entry grain `(src, dst, token)` matches derived `entry` edges plus `local` edges ("the old catalog records those as entry cites with the same slug on both sides").
+  - The old scanner wrote no row for a citation outside every entry section (preamble, `## Index`).
+  - It wrote no row for a self-citation from inside the defining entry.
+  - It REBUILT `dst_ref`: id and path links became hex; `R-43` and `stem:R-43` became `<dst_slug>:<TOKEN>`. The closed grammar reads only `[[key]]` and `[[key:TOKEN]]`, plus a bare token inside its own document. So old rows from id, path, bare cross-document or stem-qualified citations have no derived edge (`DiffCause::ClosedGrammarDropsEdge`, `diff.rs:113-123`).
+
+### What an entry looks like in the derived index
+- `entry(rel_path, token, level, heading_line, end_line, PK(rel_path, token, heading_line))` (`schema.rs:115-122`).
+- The token is stored as written in the heading id (e.g. `R-3`). Rows come from the same parser the old path uses: `parse_document` calls `link_scan::extract::entry_sections(text)` and maps `s.id → token`, plus `level`, `heading_line` and `end_line` (`build.rs:877-885`).
+- **The section text is not stored.** Only the line span is. There is no `section` table (the brief's "`section`/`entry` tables": the table is `entry`). Chunks carry `entry_token`, `entry_part` and `entry_parts` (`schema.rs:135-146`), but a chunk is an embedding unit, not the section.
+- So `statement_node`'s inputs (`declared_section_text`, `parse_validity`, `parse_rests_on`, `section.text`; `context.rs:146-198`) still need the file text.
+
+### Slug vs key
+- **Old slug.** `artifact.rs:350-405 ensure_slug`. Base = `slugify(title)`, else `slugify(file stem)`, else `"tracker"`. It is truncated to `SLUG_BASE_MAX`, deduplicated machine-wide with `-2`, `-3`, ..., and never 16-hex. `slugify` lowercases and turns runs of non-alphanumerics into `-` (`artifact.rs:318-331`). The slug column is UNIQUE across the whole machine catalog.
+- **Derived key.** `identity/key.rs:127-145 key_of(rel_path)`. It is the lowercased file stem. For `README.md` it is the folder name.
+- **They differ whenever the title slugifies differently from the stem, or a machine-wide collision suffixed the slug.** The diff module says so explicitly: "A slug is `slugify(title)` or the file stem and is **not** a key: it is never compared with `document."key"` as text" (`diff.rs:50-52`).
+- Measured (Q8): among the 108 trackers that are entry-cite sources in this repository, only 10 have slug = lowercase stem. Examples:
+  - `session-log-bug-fix-work-stream` ↔ `bug-fix-session-log`
+  - `codescout-usage-frictions-u-n-log` ↔ `codescout-usage-frictions`
+  - `windows-platform-support-win-n-issue-index` ↔ `windows-platform-support`
+  - `reconnaissance-patterns` happens to match.
+- **DIFFERENT ANSWER.** An entry anchor `anchor_id="<slug>:<local>"` and every `reference` / `included_ids` string in mode A (`format!("{slug}:{local}")`, `context.rs:191`) are slug-based. Derived citations name `<key>:<TOKEN>`.
+
+---
+
+## Q2. Derived documents for candidate discovery
+
+- **(a) Filtering.**
+  - `find_derived.rs:140-204 derived_page(ctx, project, scope, filter, archived, limit, offset) -> DerivedPage` serves `Scope::Project | Scope::Repo` only. It bails on Umbrella and All (`find_derived.rs:154-156`).
+  - `find_derived.rs:318-432 derived_page_scoped(ctx, members, filter, archived, limit, offset) -> (DerivedPage, FanoutNotes)` serves umbrella members.
+  - Both read `query::documents(conn)` (`query.rs:84-88`: every document, ORDER BY rel_path). They filter in memory with `filter::eval_catalog(f, &document_json(...))` (`find_derived.rs:458-491 match_checkout`).
+  - Allowed fields are `filter::check_allowed(f, &["key"])`, i.e. `ALLOWED_FIELDS` plus `key` (`filter.rs:76-90`, `filter.rs:526-528`): kind, status, topic, time_scope, updated_at, created_at, confidence, tags, owners, rel_path, abs_path, title, id, key.
+  - `document_json` (`find_derived.rs:525-557`) emits id (the old id), kind, status, confidence, tags, owners, rel_path (relative), abs_path (git root + rel), plus key/title/topic/time_scope/created_at/updated_at when present.
+  - **`tags contains goal`: yes.** `eval` `Contains` on an array is exact-member equality (`filter.rs:660`), the same as SQL `json_each ... value = ?` (`filter.rs:185-190`).
+  - **`title contains` / `topic contains`: yes.** The string `contains` is ASCII-case-insensitive in `eval` (`filter.rs:649-659`) and is a LIKE on the SQL path. `Or` is supported.
+  - **Refused:** unknown fields; range ops on `rel_path` (`filter.rs:255-257`); empty `and`/`or`; empty `in`/`nin`; wrong operand types. These are the same refusals `compile` gives.
+  - **Not ignored, but meaning changes:** `abs_path` prefix clauses still evaluate against `root.join(rel_path)`. On the derived path `find` filters by `base`, never by `apply_scope`'s output (`find.rs:967-973`).
+- **(b) Hidden statuses.** `HIDDEN_STATUSES = ["archived","superseded","retired"]` (`tools/mod.rs:30`). The derived path has no dedicated hide. The caller folds `status nin HIDDEN_STATUSES` into the filter (as `context` already builds it), and `ArchivedCount::Hidden(unhidden)` counts what the hide removed (`find_derived.rs:78-94`). Derived `status` is computed by the old indexer's precedence rules (`build.rs:975-1000 derive_metadata`).
+- **(c) Scope.**
+  - Project: prefix = `subdirectory_prefix(project)` (`find_derived.rs:514-519`, through `scope::rel_prefix`). Repo: no prefix. Both use `rel_path.starts_with(prefix)` (`find_derived.rs:166-176`).
+  - Umbrella: `scope::members_of` → `Members{checkouts: Vec<Member{git_root, prefixes}>, not_opted_in, no_git}` (`scope.rs:310-431`). `derived_members(ctx, scope)` returns `None` unless `ctx.derived == Checkout` and a current project exists (`scope.rs:437-445`). The fan-out is `derived::fanout::read_members` with deadline `fanout_budget(tool_timeout_secs)` (`find_derived.rs:332-342`).
+  - **`Scope::All` is always mapped to the umbrella members** in `members_of` (`scope.rs:362-372`).
+  - **DIFFERENT ANSWER.** `context` uses `UmbrellaPolicy::Literal` (`context.rs:603`; `scope.rs:57-61`). Its `all` is the whole machine catalog with no prefix at all (`apply_scope` `Scope::All => None`, `scope.rs:201`). The derived path has no equivalent of a literal `all`. The prompt guide repeats the rule: "in `librarian(context)`, `all` is literal" (`src/prompts/guides/librarian-runtime.md:29-30`).
+- **(d) Ordering and limits.**
+  - Derived order is E4a-R9's: uncommitted first, then `updated_at` (newest `doc_history.committed_at`, a git commit time) descending, with undated documents last, then rel_path (`find_derived.rs:495-504 by_recency`, `:178`). Umbrella pages add repo name, rel_path, then root (`:383-391`).
+  - Old order: `catalog::find::find` uses `ORDER BY updated_at DESC, id` (`catalog/find.rs:29`), where `updated_at` is the catalog row's own time.
+  - **DIFFERENT ORDER** for modes C (fallback) and D. Both truncate to 50 or 10, so the order also decides WHICH candidates survive the cap.
+  - `derived_page` sorts all matches and then pages (`skip(offset).take(limit)`), so a 51 or 11 limit maps directly.
+- **Visibility cutoff.**
+  - Old: `catalog::gc::visibility_cutoff_ms(conn, now) = now - grace_days*86_400_000`, default 14 days (`catalog/gc.rs:40-42`). `visibility_sql`: `missing_since IS NULL OR missing_since > cutoff` (`gc.rs:47-49`). So the old path still lists rows whose file vanished within the grace window.
+  - Derived: **not present.** The index is HEAD plus the working-tree layer. A deleted working-tree file is a removal (`derived/worktree.rs:1-27`; layer state `deleted` stores no document), so it disappears at once.
+  - Repository main checkout today: 0 rows with `missing_since` (Q8), so this changes nothing on current data.
+  - Old modes A and B never apply the cutoff: the `rows_map` SELECT at `context.rs:844-865` has no `missing_since` predicate.
+- **Worktree overlay.**
+  - Old: `worktree::shadowed_main_ids(&cat, current)` (`tools/worktree.rs:383`) and `overlay_exclusions(&cat, current)` (`:352`). They are applied through `apply_scope(..., &worktree_exclusions)` and through the post-filter at `context.rs:871-886` (`is_under_any`, `tools/worktree.rs:370`).
+  - Derived: `read_fresh(project, ..)` opens `open_fresh(&project.git_root)` (`get_derived.rs:157-171`). In a linked worktree, `git_root` is the worktree, so the index is the worktree's own and holds no main twin ("In a linked worktree the index is the worktree's own, so no main twin is counted", `find_derived.rs:132-133`).
+  - `.worktrees/` is git-ignored (`.gitignore:7`, `:215`), so other worktrees' files are not in the main checkout's index. The derived path therefore needs neither dedup.
+  - Ids: `old_ids(ctx, cp)` (`doc_ref.rs:413-429`). In a linked-worktree session it reads `chosen_rows_under(&cat.conn, &project.git_root)` once (a map from path to the worktree's own catalog row id). Otherwise it reads nothing. `OldIds::id_for(rel)` (`doc_ref.rs:402-407`) returns the worktree row's id when present, else `artifact_id_from_abs(main_root.unwrap_or(git_root)/rel)`. Umbrella members other than the session's own use `OldIds::for_root(&member.git_root)` (`doc_ref.rs:393-398`, `find_derived.rs:362-365`).
+
+---
+
+## Q3. Links for the file anchor (mode B)
+
+- **Derived `graph`.**
+  - `graph.rs:39` `with_subject(ctx, &a.id, |fresh, target, ids| derived_graph(...))`.
+  - `derived_graph` (`graph.rs:66-...`) runs a BFS over `query::edges_from` (`graph.rs:84`). It is **outgoing only** ("outgoing only", `graph.rs:57`), deduplicated by `(src_old_id, dst_old_id, rel)` (`graph.rs:96-101`), and counts unresolved edges.
+- **Incoming-edge query: not present.** I looked in `query.rs` (whole file) and grepped `src/librarian` for `dst_key = ?`, `e.dst_key =`, `edges_to`, `incoming_edges` and `citers_of`. Nothing exists. The only incoming readers are old-catalog ones: `links::incoming` (`catalog/links.rs:33-35`), `entry_cite::incoming` and `entry_cite::incoming_like`.
+- **Rels by store** (counts from Q8):
+  - **Old catalog only:**
+    - `worktree_of`: `LINEAGE_REL`, `tools/worktree.rs:19`. 25 rows from repo sources.
+    - Manual `doc(link)` rels: `relates_to`, `tracks`, `implements`, `references`, `relates`, `followed-by`, `depends_on`, `child_of`, `amends`, ...
+    - `supersedes`: written by `event_create`, `tools/event_create.rs:542, 607-609`.
+    - The cutover exports all non-`cites`, non-`worktree_of` links as "manual links" (`cutover/old_rows.rs:149-150`: `WHERE rel NOT IN ('cites','worktree_of')`). They reach the derived index only if written into files as relation paragraphs.
+    - In the derived index `supersedes` exists only as a relation-paragraph `rel`. `get_derived` notes "`superseded_by` has no event section on the derived path (E4b2-R4)" (`get.rs:618`).
+  - **Derived `edge`:** citations only (`[[key]]`, `[[key:TOKEN]]`, local bare tokens), with `rel` NULL (→ `cites`) or a relation-paragraph label.
+- **Differences between the old file-anchor neighbourhood (`context.rs:727-742`) and the derived edges:**
+  1. Direction. The old path takes outgoing AND incoming. The derived path has outgoing only.
+  2. Dedupe. The old path dedups by id across all rels (`ids.contains`). `edges_from` returns one row per citation (several rows per destination), which needs dedup by `dst_rel_path`.
+  3. Self. `edges_from` keeps a `file`/`entry` edge whose destination is the source itself. The old scanner "never links a document to itself" (`diff.rs:58-60`).
+  4. Unresolved kinds (`unknown_key`, `key_collision`, `undefined_token`, `ambiguous_token`, `malformed`) and `local` / `cross_repo` give no neighbour. Old artifact-grain `cites` rows came from id links, path links and md links as well (`link_scan`), and the closed grammar drops those (`diff.rs:113-123`).
+  5. Old `worktree_of` neighbours (main twin or shadow) do not exist in the derived index. The old path drops them through `shadowed_mains` anyway.
+  6. Ordering. Old order is SQLite's unspecified plan order (`links::collect` has no ORDER BY, `catalog/links.rs:63-76`), outgoing first and then incoming. Derived order is `ORDER BY e.ord` (citation order). Both are then stably sorted by (tracker, augmented, other) (`context.rs:893-904`).
+  7. The old anchor id must be a 16-hex catalog id (`anchor_id` is never key-resolved, see Q6). The derived subject would be found by `rel_path` from the old id or the key.
+
+---
+
+## Q4. Events for `last_appraisal`
+
+- **Old.** `last_appraisal(cat, artifact_id, reference)` (`context.rs:238-278`) reads `catalog::events::timeline_for_artifact(cat, aid, Some(&["reviewed"]), None, 200)` (`catalog/events.rs:94-...`, `ORDER BY created_at DESC, id DESC LIMIT ?`). It counts events whose payload has `entry == reference` and non-blank `instrument`, `observed` and `verdict`. `latest` is the first match's verdict. `aid` = `SELECT id FROM artifact WHERE slug=?1` (`context.rs:363-373`).
+- **Derived reader.** `query::events_of(conn, rel_path, kinds: Option<&[String]>, since_ms, until_ms, limit) -> Vec<EventRecord>` (`query.rs:150-180`), `ORDER BY created_at_ms DESC, heading_line DESC LIMIT ?4`. `EventRecord.payload: serde_json::Value` is the parsed `payload_json` (`query.rs:121-137`, `event_row` `query.rs:331-...`). `get_derived` uses it for `latest_event` (limit 1) and for `reviewed` events (`get_derived.rs:111-124`).
+  - **No function returns "reviewed events with parsed appraisal fields".** `events_of(conn, rel, Some(&["reviewed".into()]), None, None, 200)` gives the raw payload Value, and the `entry`/`instrument`/`observed`/`verdict` checks would be the caller's.
+- **Text-twin format** (`catalog/event_text.rs:1-28`, `render_event_section` `:158-205`):
+  ```
+  ### reviewed — 2026-11-14T06:30:00Z — <author>
+  <!-- event {"id":"…","kind":"reviewed","created_at_ms":…,"author":"…",[anchor_commit,head_commit,parent,resolves,source]} -->
+
+  ```event-payload
+  {
+    "entry": "<slug>:<local>",
+    "instrument": "…",
+    "observed": "…",
+    "verdict": "held"
+  }
+  ```
+  ```
+  Only a `note` whose payload is exactly `{"text":…}` becomes a blockquote. Any other payload, including a `reviewed` one, is a pretty-JSON `event-payload` fence (`event_text.rs:189-201`). `payload_of` parses the fence back with `serde_json::from_str` (`event_text.rs:254-276`). The build stores `serde_json::to_string(&event.payload)` (`build.rs:938-958 event_row`). **The fields survive the round trip** as arbitrary JSON keys.
+- **Where twins can live: never in a ledger.** `TWIN_KINDS = ["note","verdict","intent","reviewed","external_signal"]` (`event_text.rs:461-462`). A twin needs a home: `twin_home_refusal` requires `single_writer: true` and refuses "ledger or entry document" (a document declaring `entry_prefix`, or an entry document) (`event_text.rs:470-490`). `event_create` writes the twin only through `single_writer_target`, otherwise "skipped: <reason>" and the event row is kept catalog-only (`event_create.rs:405-416`, `:621-661`).
+  - **Consequence.** A `reviewed` appraisal of a Statement is recorded against the ledger artifact (`aid` = the slug's artifact, `context.rs:363-373`). Ledgers declare `entry_prefix` (confirmed: `docs/trackers/reconnaissance-patterns.md` is refused by `read_file` as "a ledger — it declares an entry_prefix"). So **such an appraisal can never have a text twin, and the derived `event` table can never hold one.** On the derived path, `last_appraisal` would always find 0.
+- **Counts.**
+  - Old catalog, machine-wide: 17 `reviewed` events. **0 with `json_extract(payload,'$.entry')` and `$.instrument` non-null. 0 with all four fields.** Repository main checkout: 2 `reviewed` events, 0 with `entry`.
+  - Committed files at HEAD of this checkout (`git grep '^<!-- event '`): **0 real event sections.** Two hits are documentation examples with `…` placeholders, which do not parse as JSON: `docs/manual/src/concepts/artifact-cli.md:90` and `docs/superpowers/plans/2026-11-14-artifact-identity-plan-c2-events-and-links.md:68`. The derived `event` table of this repository is empty at HEAD.
+  - Old catalog repository-main events by kind: field_patch 6803, worktree_fork 61, worktree_merge 36, note 30, superseded_by 6, status_change 3, reviewed 2, verdict 2, external_signal 1.
+- **DIFFERENT ANSWER.** Today both stores give `appraisals_recorded: 0` for every anchor on current data. By construction the derived store can never give anything else for a ledger Statement.
+
+---
+
+## Q5. What the derived path still reads from the old catalog; the id rule; the gate
+
+- **`get` on the derived path** (`get_derived.rs:1-10` doc; `get.rs:342-560`). It reads by the subject's old id (E4a-R8):
+  - `observations::list_for_artifact(&cat,&id)` (`get.rs:396`)
+  - `links::outgoing/incoming(&cat,&id)` (`get.rs:421, :431`)
+  - entry links: `SELECT slug FROM artifact WHERE id=?1`, then `entry_cite::incoming(&cat,&id)`, `entry_cite::outgoing(&cat,slug)` and `entry_cite::incoming_like(&cat,"{slug}:%")` (`get.rs:445-477`)
+  - `augmentation::get(&cat,&id)` (`get.rs:505`)
+  - provenance `commits::head_commit` (`get.rs:513-517`)
+  - the overlay hint (`get.rs:594-607`)
+
+  Events are NOT read from the old catalog. `latest_event` and the `reviewed` facts come from `events_of` (E4b2-R5, `get.rs:484-499`, `:523`).
+- **`find` on the derived path** reads `augmentation::list_all_ids(cat)` for the `augmented` count (`find_derived.rs:100-112 catalog_summary`). The `augmented` id-list filter stays on the old ids (module doc `find_derived.rs:10-13`).
+- **The augmentation facts `context` renders** (`context.rs:888-891`, `:947-971`) are `augmentation::get_batch(&cat, &candidate_ids)` → `AugmentationRow.{prompt, render_template, params, last_refreshed_at, refresh_count}`.
+  - The derived `augmentation` table (`schema.rs:198-208`) holds `prompt`, `render_template`, `entry_collection`, `params_schema`, `append_mode` and `history_cap`. It has **no `params`, `refresh_count` or `last_refreshed_at`**.
+  - No production query reads the derived `augmentation` table; only `changes.rs:180` reads `sidecar_rel_path` for refresh planning.
+  - So `[LIVE]` blocks must stay old-catalog-by-old-id, or they lose params, refresh count and timestamp.
+- **Id rule (E4a-R8 / E4b2-R3).**
+  - Every id shown is the **old id** of the document: `OldIds::id_for(rel_path)` (`doc_ref.rs:402-407`) or `old_id_for(ctx, project, rel_path)` (`doc_ref.rs:435-441`).
+  - `find`'s `PageItem.row.id` is the old id (`find_derived.rs:562-591`). `graph` maps both edge ends through `ids.id_for` (`graph.rs:92-95`). `get`'s head `"id": target.old_id` (`get_derived.rs:81`).
+  - A key is accepted as input, and in a derived context the action resolves it itself. Output never shows a derived-only id. `DerivedFacts.key` adds `key` beside the id (`find_derived.rs:37-48`).
+  - `included_ids` today: hex old catalog ids in modes B, C and D; `<slug>:<local>` strings in mode A.
+- **Gate.**
+  - `derived_checkout(ctx)` (`tools/mod.rs:174-183`) returns `Some(project)` iff all of these hold:
+    - `ctx.derived == DerivedSource::Checkout`
+    - `ctx.current_project` is set
+    - `guard::opted_in(&project.git_root)?`, i.e. the root `.gitignore` committed at HEAD has the `IGNORE_LINE`
+  - Otherwise it returns `None`, and the call reads the old catalog. A git failure is a recoverable refusal, never a fallback (`tools/mod.rs:155-173`).
+  - `with_subject(ctx, id, read)` (`derived_read.rs:43-64`): `derived_checkout` `None` → `Read::OldCatalog(id)`; else `read_fresh` → `resolve_for_read(ctx, project, &fresh, "id", id)` → `old_ids` → `spawn_blocking(read)`. `ReadResolution::OldCatalog{id}` (a hex id the index sends back to the old catalog, E4a-R18) → `Read::OldCatalog`.
+  - `derived_members(ctx, scope)` (`scope.rs:437-445`) gates on `ctx.derived == Checkout` and a current project. It does not check opt-in itself: `members_of` reads each member's opt-in, and the call uses the derived path only if `not_opted_in.is_empty()`.
+  - `find` uses `derived_checkout` only when `semantic.is_none()` and scope ∈ {Project, Repo} (`find.rs:974-979`). It uses `derived_members` only when `semantic.is_none()` and scope ∈ {Umbrella, All}, the latter after the `Require` aliasing (`find.rs:985-991`).
+  - `workspace_state_at`, a `librarian` action like `context`, follows the same pattern: Project/Repo → `derived_checkout`; Umbrella/All → `derived_members` with `not_opted_in.is_empty()`; otherwise old (`workspace_state_at.rs:128-140`).
+
+---
+
+## Q6. Entry points, adapters, surfaces
+
+- **Callers of `context::call`:**
+  - Production: `librarian.rs:168` only (`"context" => super::context::call(ctx, args).await`).
+  - Tests: `read_door_tests.rs:741, 755, 1988, 2124`; the adapter test `adapter.rs:1896` goes through the real `librarian` tool.
+  - CLI: **none**. `codescout call` runs `CALLABLE_TOOLS = ["doc"]` only (`cli/call.rs:33`), and the CLI context sets `derived = DerivedSource::Absent` (`cli/mod.rs:86`).
+- **Context.** MCP librarian calls go through `LibrarianAdapter::call` → `derive_ctx(active_root, progress, call_tool_timeout_secs)` (`adapter.rs:517-521`), the same as `doc`. `derive_ctx` carries `derived: self.ctx.derived` (`adapter.rs:731`). The boot context sets `DerivedSource::Checkout` (`librarian/mod.rs:566`). So `context` already receives a `ToolContext` with `derived: Checkout` and the per-call `tool_timeout_secs`.
+- **`DERIVED_READ_ACTIONS`** (`doc_ref.rs:43`) is `["get","event_list","graph","state_at"]`. It is consulted only inside `resolve_doc_refs` (`doc_ref.rs:82-117`), which runs only for the `doc` tool (`artifact.rs:559`), and only for the fields `key_fields(action)` returns (`doc_ref.rs:49-57`; `context` is not listed).
+  - `librarian` never calls `resolve_doc_refs`, so `anchor_id` is never key-resolved. It is used as given: `<slug>:<local>` → mode A, anything else → `links::outgoing/incoming(&cat, anchor_id)` plus an `id IN (...)` lookup.
+  - **`context` needs no `DERIVED_READ_ACTIONS` entry.** Adding one would do nothing for the `librarian` tool.
+- **Tool surface and prompt text:**
+  - Schema fields (`librarian.rs:77-86`):
+    - `topic`: "context: subject for semantic/LIKE search across titles and topics"
+    - `anchor_id`: "context: artifact id to anchor the bundle (uses link graph)". It does not mention the `<slug>:<local>` form.
+    - `max_tokens`
+    - `include_archived`: "context/workspace_state_at: include archived and superseded artifacts when gathering". It omits `retired`, which `HIDDEN_STATUSES` hides.
+    - `scope`: shared enum project/repo/umbrella/all
+  - Description: `librarian.rs:34` "context: pack topic/anchor neighbourhood into a markdown bundle."
+  - `Args` (`context.rs:16-27`) takes `{topic, anchor_id, max_tokens, scope, include_archived}`. Nothing in it is store-specific, so no field must change.
+  - `src/prompts/source.md:354`: `librarian(action=context, topic="...")`.
+  - Guides (fetched through `get_guide`): `guides/librarian.md:26,141,307-308`, `guides/librarian-runtime.md:14,29-30,67,72`, `guides/tracker-conventions.md:279`, `guides/untrusted-content.md:56`.
+  - `src/prompts/shape_census.txt:43` (`librarian.context 29`).
+  - Companion plugin (`/home/marius/work/claude/claude-plugins/codescout-companion/`): **no** match for `action="context"`, `librarian(context`, `"action": "context"` or `anchor_id`.
+- **Budget.** `server.rs:6624 TOOL_SURFACE_CHAR_BUDGET = 57_574`. Its doc comment (`server.rs:6616-6622`) records "TOTAL 57_574 (headroom 0)" as of 2026-11-17. I did not measure; the brief's 16-byte figure comes from elsewhere. Either way the tool surface must stay byte-identical.
+- **Doc vs code drift.**
+  - `guides/librarian-runtime.md:14-20` says listing tools including `librarian(context)` return a `hints` block (`more_in_repo`, `hidden_archived`, ...). `context` returns no `hints` key: its keys are `markdown`, `included_ids`, `overflow`, `scope` (`context.rs:1028-1033`).
+  - The `include_archived` schema text omits `retired`.
+
+---
+
+## Q7. Tests and fixtures
+
+**`context.rs mod tests` (L1037-2988): 33 `#[tokio::test]` (counted).**
+
+| Group | n | Tests |
+|---|---|---|
+| A entry anchor: packing | 7 | `an_entry_anchor_packs_the_statement_and_both_sides_of_it` (1656), `a_colon_anchor_that_names_no_entry_falls_through_to_the_file_grain_path` (2129), `a_nested_childs_declaration_is_not_read_as_the_anchors` (2151), `an_oversized_entry_anchor_does_not_starve_its_neighbours` (2202), `a_mutual_neighbour_is_packed_once_and_labelled_mutual` (2270), `mutual_neighbours_survive_the_budget_before_one_way_ones` (2328), `a_neighbourhood_that_does_not_fit_whole_is_excerpted_rather_than_dropped` (2395) |
+| A tap / exposure | 4 | `a_load_bearing_statement_arms_the_tap_and_says_what_would_discharge_it` (1772), `the_tap_stays_silent_one_citation_below_the_floor` (1828), `same_ledger_citations_do_not_arm_the_tap` (1865), `one_ledger_citing_from_many_entries_counts_as_one_voice` (1900) |
+| A appraisal | 4 | `an_evidence_carrying_held_verdict_discharges_the_obligation` (1931), `a_verdict_without_evidence_does_not_discharge_anything` (1966), `a_refuted_verdict_leaves_the_tap_armed_and_names_itself` (2017), `the_most_recent_appraisal_governs_not_the_first_one_found` (2077) |
+| B file anchor | 1 | `anchor_neighbors_are_not_starved_by_oversized_anchor` (1536) (plus the A fall-through test) |
+| C topic | 4 | `context_packs_distinct_artifacts_never_two_chunks_of_one` (1147, semantic), `sqlite_topic_context_survives_knn_widening_past_backend_limit` (1247, semantic), `topic_search_returns_matching_artifacts` (1339, LIKE fallback), `topic_search_hides_retired_artifacts` (1394) |
+| D active goals | 2 | `no_args_with_no_active_goals_returns_empty` (2604), `no_args_returns_active_goals_header` (2616) |
+| Budget / caps | 3 | `max_tokens_caps_inclusion` (1439), `omitted_signal_when_budget_truncates` (1478), `body_preview_marks_line_truncation` (1508) |
+| Worktree overlay | 2 | `a_worktree_session_drops_the_main_twin_its_shadow_supersedes` (2471), `a_main_checkout_never_pulls_in_another_worktrees_shadow` (2543) |
+| Scope | 2 | `default_scope_is_project_and_excludes_other_repos` (2653), `scope_all_stays_literal_and_reaches_outside_the_umbrella` (2704) |
+| Augmentation / [LIVE] | 4 | `live_header_present_for_augmented_artifact` (2786), `render_template_projects_params_into_context` (2836), `render_template_error_surfaces_in_context` (2891), `augmented_artifacts_sorted_before_plain` (2937) |
+
+Hints: no dedicated hint test. The `overflow.hint` is asserted inside the budget tests.
+
+Outside the module:
+- `read_door_tests.rs:594-599` (`#8 librarian(context) file anchor`, `#9 ... entry anchor`), `:1980-1988`, `:2116-2124` (`context_counts_nothing_of_a_pre_fix_row_after_one_reindex`)
+- `adapter.rs:1840-1896` (`an_overflowing_librarian_context_hints_the_markdown_and_it_returns_it`)
+- `librarian.rs:417` (`every_action_labelled_schema_key_is_honored_by_that_action`)
+
+**The 10 most important** (the identity-, edge- and store-dependent ones):
+1. `an_entry_anchor_packs_the_statement_and_both_sides_of_it`
+2. `same_ledger_citations_do_not_arm_the_tap`
+3. `one_ledger_citing_from_many_entries_counts_as_one_voice`
+4. `a_load_bearing_statement_arms_the_tap_and_says_what_would_discharge_it`
+5. `the_most_recent_appraisal_governs_not_the_first_one_found`
+6. `a_colon_anchor_that_names_no_entry_falls_through_to_the_file_grain_path`
+7. `anchor_neighbors_are_not_starved_by_oversized_anchor`
+8. `no_args_returns_active_goals_header`
+9. `a_worktree_session_drops_the_main_twin_its_shadow_supersedes`
+10. `scope_all_stays_literal_and_reaches_outside_the_umbrella`
+
+**Old fixtures (catalog-only, files written beside them):**
+- `mk_ctx(tmp_root, cat)` (`context.rs:1094-1102`): `realign_abs_paths` (rewrites `/r/` → tmp root, `:1084-1092`), then `TestToolContextBuilder::new(cat).with_root(Root{name:"r", path}).build()`. There is no current project (so scope falls back to `all`, with `scope_fallback` set) and `derived` is the default `Absent`.
+- `seed_ledger(cat, root, name, slug, body)` (`:1625-1638`) writes the file, upserts the row and **forces `artifact.slug`**.
+- `seed_edge(cat, src_slug, src_local, dst_ref)` (`:1640-1654`) **inserts `entry_cite` rows directly. The edges are not in the file text.** For example, `seed_edge(&cat,"ledger","W-2","ledger:W-1")` has no `W-1` citation in W-2's body (`:1656-1690`).
+- `seed_appraisal_at` (`:1751-1759`) inserts catalog `reviewed` events through `TestEventRowBuilder`.
+
+**Derived fixtures (from `find_derived_tests.rs`, `get_derived_tests.rs`, `tools/testfixture.rs`):**
+- `derived::testkit::opted_in(files) -> (TempDir, PathBuf)` (`derived/testkit.rs:186-...`): the temp dir is its own git repository with `files` committed and the `.gitignore` `IGNORE_LINE` committed; root is `<canon tmp>/checkout`.
+- `testkit::linked_worktree(files)` (`:201`) for a worktree session.
+- `testfixture::plain(root)` (`testfixture.rs:51-58`) gives a `CurrentProject{abs_path=git_root=root, main_root:None, umbrella:None}`.
+- `testfixture::derived_ctx(project, rows)` (`testfixture.rs:63-84`): in-memory catalog + `rows` upserted + `TestToolContextBuilder::new(cat).with_root(Root{name:"r", path: git_root}).with_current_project(Arc::new(project)).with_derived_reads().build()`. It asserts `derived_checkout(&ctx).is_some()`.
+- **No explicit index build is needed.** The first read's `read_fresh` → `open_fresh(&git_root)` builds or refreshes `<root>/.codescout/derived.db` (`get_derived.rs:157-171`; `reader.rs:81`).
+- Helpers: `id_at(root, rel)` (`testfixture.rs:86-88`) gives the old id; `head_ms(root)` the commit time. Events in a fixture are `render_event_section(&EventText{...})` pushed into the file text (`get_derived_tests.rs:470-478`). Old-catalog facts (augmentation) are seeded into `ctx.catalog` by old id (`get_derived_tests.rs:482-484`; `find_derived_tests.rs:91-112 augment`). The old-only context twin is `find_derived_tests::old_ctx(project, rows, name)` (`find_derived_tests.rs:116-128`).
+- **So a derived `context` test needs:**
+  - `opted_in` with ledgers whose citations are written in the text as `[[key:TOKEN]]`, or bare `TOKEN` inside the same document
+  - `derived_ctx(plain(&root), &[old rows needed for augmentation])`
+  - augmentation rows keyed by `id_at(&root, rel)`
+
+  A `reviewed` appraisal twin cannot be placed in a ledger (Q4).
+
+**Result-shape keys:**
+- Mode A (`context.rs:529-578`): `markdown`, `included_ids`, `overflow{candidates, included, omitted, candidates_capped:false, grain:"entry", packing:"whole"|"excerpted", unresolved_edges, hint?}`, `scope{applied, root, subdir, umbrella, scope_fallback}`, and, when armed, `verification{entry, verification_state, appraisals_recorded, validity_class_declared, cited_by_statements}`.
+- Modes B, C, D (`context.rs:1006-1033`): `markdown`, `included_ids`, `overflow{candidates, included, omitted, candidates_capped, hint?}`, `scope{...}`. B, C and D carry no `grain` key. D's markdown starts `## Active goals\n\n` when non-empty (`:906-912`).
+- `scope_summary` (`context.rs:80-97`): `root` = git_root file name, `subdir` is always `""` when a project exists, `umbrella`.
+
+---
+
+## Q8. Measurements (old catalog, read-only)
+
+Source: `/home/marius/.local/share/librarian/catalog.db` (544 MB plus a 10 MB WAL; machine-global, as `derived/old_catalog.rs:331` resolves it). `/home/marius/work/claude/codescout/.codescout/` holds no catalog (only `call_edges.db` and `usage.db`). Opened with `sqlite3 -readonly`. The SQL is in the scratchpad files `q8.sql`, `q8b.sql` and `q8c.sql`. "Repository main" = `abs_path LIKE '/home/marius/work/claude/codescout/%'` and not under `.worktrees/`.
+
+- **Artifacts:** machine 8361. Repository main 3111, all live (0 `missing_since`). 2 rows under `.worktrees/`.
+- **Repository main by kind:** bug 1770, plan 360, tracker 268, spec 204, doc 152, unknown 82, entry 72, research 51, memory 50, pointer 26, adr 23, report 15, convention 14, eval 7, note 6, collection 4, review 2, guide 2, task 1, roadmap 1, research-note 1.
+- **Non-null slug:** machine 8357 of 8361. Repository main 3111 of 3111.
+  - slug = lowercase file stem: 111 of 3111 repository rows.
+  - Among the entry-cite source documents of the repository: 116 documents, 10 slug = stem. Of those, 108 are trackers (10 slug = stem), and they hold 3540 of the 3583 rows.
+- **`entry_cite`, machine:** 6967 rows; 318 distinct `src_slug`; 2721 distinct `dst_ref`. By rel/origin: cites/scan 6700, cites/write 13, rests-on/scan 254. `dst_ref` hex (file grain): 407. Same-ledger (`dst_ref LIKE src_slug||':%'`): 3525.
+- **`entry_cite`, repository-sourced:** 3583 rows from 116 slugs, 1307 distinct `src_slug:src_local`. Same-ledger 1577, cross-ledger 1706, hex 300.
+- **Tap population:** 54 `dst_ref`s machine-wide have ≥ 5 distinct foreign citing slugs. The constant's comment (`context.rs:46-50`) measured 5 on 2026-08-21.
+- **`reviewed` events:** machine 17. With `$.entry` and `$.instrument` non-null: **0**. With all of entry, instrument, observed and verdict: **0**. Repository main: 2 `reviewed`, 0 with `entry`.
+- **Augmentation (`artifact_augmentation`):** machine 118. Repository main live 40, of which 18 have `render_template`.
+- **Links by rel, machine:** cites 7239, worktree_of 53, relates_to 13, tracks 12, implements 10, supersedes 6, references 6, relates 5, followed-by 5, and 1 each of remediates, related, promoted-to, peer_of, part_of, depends_on, child_of, amends.
+- **Links by rel, source in repository main:** cites 3730, worktree_of 25, supersedes 5, relates 2, and 1 each of related, peer_of, implements.
+- **Mode D population:** repository active trackers tagged `goal`: **0**. Trackers tagged `goal` at any status: 1.
+- **Derived event sections in committed `.md` at HEAD of this checkout:** 0 real (2 placeholder examples).
+
+---
+
+## Places where the old catalog and the derived index would answer the same `context` call differently
+
+1. **Identity (mode A).** `anchor_id` and reference strings are `<slug>:<local>`, and the slug is title-derived. Derived citations are `<key>:<TOKEN>`. Only about 10 of 108 citing trackers have slug = key. `included_ids`, `verification.entry` and the `## <ref> · <dir>` headings would change unless slugs are mapped.
+2. **Same-ledger neighbours (mode A).** The old path packs them (1577 repository rows). They are derived `local` edges (`dst_key` NULL), which `edges_from` drops. Old `## Index` and preamble citations produced no row; derived `entry`/`local` edges include them unless filtered with `enclosing_entry`.
+3. **Source entry (mode A outward).** Derived needs the join `edge.line` ∈ `entry` span. No query exists, and `diff.rs::enclosing_entry` is private.
+4. **Inward edges (modes A and B).** No derived incoming query exists.
+5. **Old-only edges.** Edges from id links, path links, md links and stem-qualified tokens are dropped by the closed grammar. `worktree_of` and manual `doc(link)` rels exist only in the catalog unless cutover wrote relation paragraphs.
+6. **Appraisals (mode A).** These can never be in the derived index for a ledger (no twin home). Both stores give 0 today.
+7. **Ordering (modes C fallback, D, B).** The old path orders by catalog `updated_at` (and by unspecified link order in B). The derived path orders uncommitted first, then git commit time, then `rel_path` (and `ord` in B). This changes which candidates survive the 50 or 10 cap.
+8. **Visibility.** The old path shows rows whose file vanished within the 14-day grace window; the derived path drops them at once. Currently 0 rows are affected.
+9. **Scope `all`.** `context`'s `all` is literal machine-wide, and the derived `members_of(All)` means umbrella. Mode A ignores scope entirely today (machine-unique slug lookup, no `apply_scope`).
+10. **Metadata.** Derived `title` comes from the first H1 for a frontmatter-error file (the old title was NULL), and derived tags and owners are sorted (`build.rs:960-974`). That can change `title/topic contains` matches and the `## {title}` header.
+11. **Worktree.** The derived index is the worktree's own, with no main twin and no foreign shadow, so the overlay filters become no-ops. The old path shows the worktree's own catalog row ids through `chosen_rows_under`, and the derived path reuses them through `OldIds`.
+
+## Surprises
+- The derived `edge` table stores no source entry, only `src_rel_path`, `ord` and `line`. Entry-grain outgoing needs a join on `entry` spans, and the only code that does it (`diff.rs::enclosing_entry`, `load_entry_spans`) is private to the diff.
+- `query.rs` has no incoming-edge query and no entry-grain query at all. `edges_from` keeps only `file` and `entry` and drops `local`, which is how a ledger cites its own entries: 1577 of the 3583 repository `entry_cite` rows.
+- Slugs are title-derived and machine-unique, not keys. Only about 10 of the 108 citing trackers have slug = stem (e.g. `session-log-bug-fix-work-stream` vs key `bug-fix-session-log`), so the `<slug>:<local>` anchor and reference strings change identity.
+- A `reviewed` event can never have a text twin in a ledger: `twin_home_refusal` refuses "ledger or entry document". The derived `last_appraisal` would always be 0.
+- The old catalog holds 0 evidence-carrying appraisals machine-wide (17 `reviewed` events, none with `entry`), and the committed files hold 0 event sections. The appraisal half of mode A has no live data on either side.
+- Mode D's live population is 0 (no active `goal`-tagged tracker in this repository).
+- `context`'s `scope="all"` is literal (machine-wide). The derived `members_of` maps `All` to the umbrella, so the derived path has no `all` with the same meaning.
+- `anchor_id` is never key-resolved: `resolve_doc_refs` is `doc`-only. `DERIVED_READ_ACTIONS` cannot apply to `context`, and the CLI cannot call `librarian`.
+- The derived `augmentation` table has no `params`, `refresh_count` or `last_refreshed_at`, so `[LIVE]` blocks must stay on the old catalog by old id.
+- Doc vs code drift: the `librarian-runtime` guide says `context` returns a `hints` block, and it does not. The `include_archived` schema text omits `retired`. The `server.rs` comment records headroom 0, not 16 (not measured).
+- The old test fixtures seed `entry_cite` rows that have no citation in the file text. The derived tests must write real `[[key:TOKEN]]` citations.

@@ -10,7 +10,7 @@ entry_prefix:
 - F
 - W
 entry_high_water_F: 39
-entry_high_water_W: 17
+entry_high_water_W: 19
 ---
 # Session Log — Artifact Identity (internal uid, portable key)
 
@@ -161,6 +161,8 @@ entry_high_water_W: 17
 | W-15 | 2026-11-17 | high | Opus plan review run beside the first independent tasks | a torn read of a stored history that a peer could make persistent; a CLI flip against the plan's own rule; eight SQL-versus-evaluator filter differences; a shallow-clone `created_at` that is false; every git project losing `get` and `find` | validated |
 | W-16 | 2026-11-17 | high | phase-time the real corpus before planning a performance change | a seeding-only plan that leaves a worktree created behind its seed at 18 s and the 16 s walk in every first read | validated |
 | W-17 | 2026-11-18 | high | a reviewer asks for the test of a documented guarantee | a non-derived v3 file seeded as a derived index; a stale skip reason kept as Current | validated |
+| W-18 | 2026-11-20 | high | re-scout at the real base before planning the contract half | `id` removal that would strand 71 documents, every cross-repo item and every non-opted-in repo; a peer file reading `id` with no fallback | validated |
+| W-19 | 2026-11-20 | high | independent Opus plan review before any task, claims re-verified against the code | a producer-first task order that ends Task 1 red and breaks production memory boxes; a uniqueness check placed where the connection is closed; a dead condition | validated |
 
 ---
 
@@ -1508,6 +1510,26 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 **Rule:** for a seam that claims equality with a rebuild, ask for the oracle test over every shape of the input, and treat a doc sentence with no test as a claim to run, not a fact.
 
 **Valid:** dated 2026-11-18
+
+## W-18 — A re-scout at the real base before planning E4c-2 found that removing id strands 71 documents and every non-opted-in repository
+
+**Valid:** dated 2026-11-20
+
+**Observed:** The E4c-1 hand-off listed what E4c-2 removes (`id`, `abs_path` and the other hex fields), but it was measured at `c93e1abf9`. A re-scout at `160f2fddb` before planning found four facts the hand-off and the E4c-1 plan lacked: (1) 71 documents (17 invalid names, 26 shared keys; confirmed with `codescout key-gate`, 43 problems) and every document of another repository at scope umbrella/all can be addressed only by their 16-hex id (`doc_ref.rs:182-186`); (2) a repository that is not opted in shows no `key`, so removing `id` there leaves no name; (3) `src/memory/intent/boxes.rs`, merged from `experiments` in `509966b8f`, reads `id` and `abs_path` with no fallback and puts hex ids in the `memory` tool's own output; (4) the tool-surface budget log records 3,731 characters of headroom, not the 16 the E4c-1 plan states (`server.rs:6629-6648`).
+
+**Counterfactual:** A plan from the hand-off alone would have removed `id` everywhere. That makes 71 documents and every cross-repository item unaddressable, empties every name in non-opted-in repositories such as `claude-plugins`, and breaks the memory box route at a peer's file. It would also have placed the projection at the `Artifact::call` door, which cannot tell a shared key without a second open of `derived.db`.
+
+**Applied:** Plan E4c-2 (`9b51aa3e874a52f5`) rulings R3 (the reference rule: `id` only where the key cannot address the document, operator-approved), R4 (the rule lives in `DocNames`), R5 (old path unchanged, operator-approved) and R11 (the memory-intent peer notice).
+
+## W-19 — An Opus plan review found a producer-first task order that would break memory boxes while every test stayed green
+
+**Valid:** dated 2026-11-20
+
+**Observed:** An independent Opus review of the E4c-2 plan, run before any task started, found that the plan dropped fields in Tasks 1-3 and moved their readers only in Task 5. Three opted-in `tests/cli_doc.rs` tests would go red or pass as `Null == Null` (`:1460` panics on `i["id"].as_str().unwrap()`), and the memory box route (`boxes.rs:151-153` refuses without `abs_path`) would fail every verb in an opted-in checkout while its own tests, which run the old path, stay green. It also found that the shared-key check sat in `find.rs` where the derived connection is already closed (the facts are in `find_derived.rs`), that `workspace_state_at` inserts `abs_path` after `DocNames::put`, and that the planned condition for a hex-named file is unreachable because `key_of` refuses hex keys. I verified three of these against the code before applying them.
+
+**Counterfactual:** Executed as written, Task 1 would have ended red on the DEFAULT gate lane and left production memory boxes broken for four tasks, and the cost would have surfaced at the whole-branch review or later.
+
+**Applied:** Plan E4c-2 (`9b51aa3e874a52f5`) was reordered consumers-first (Tasks 1-2), `find_derived.rs` and the `current` map carry the uniqueness facts, and the dead condition was removed.
 
 ## Template for new entries
 
