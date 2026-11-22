@@ -13,7 +13,9 @@ verb adds an `## Evidence (auto)` section: the failed calls of your root session
 `--minutes` minutes, one line each, as `- row <id> · <tool> · <family> · <time> · <message>`.
 
 Output, one item per line: the new entry's key; `evidence: <n> rows from session <id>` or
-`evidence: none (<reason>)`; then `candidates:` and up to three lines `- <path>: <title>` (open bugs
+`evidence: none (<reason>)`; for each tag given, `tags: a, b (known)` and one `new tag: x (...)` line
+per tag outside the vocabulary (`tags: ... (vocabulary not found)` when the template has no
+`## Known tags`); then `candidates:` and up to three lines `- <path>: <title>` (open bugs
 and frictions that look like the same finding), or `candidates: none`. The entry is filed either way.
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
@@ -46,6 +48,9 @@ SEVERITIES = ["low", "med", "high"]
 # A tag is lowercase words joined by single hyphens. Core imposes no shape; only `note` does.
 TAG_SHAPE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 MAX_TAG_LEN = 32
+# The vocabulary of known tags: a section of the entry template, edited by hand, one bullet per tag.
+TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
+KNOWN_TAG_BULLET = re.compile(r"^- `([^`]+)`\s*[—-]\s*(.+)$")
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 CLOSED_FRICTION_STATUSES = {"fixed-verified", "wontfix", "not-a-friction", "duplicate"}
 NOT_ENTRIES = {"readme.md"}
@@ -273,6 +278,8 @@ def read_fields(args):
         raise Refusal(f"`severity` must be one of: {', '.join(SEVERITIES)}")
     out["tags"] = read_tags(args.tag, data.get("tags", []))
     return out
+
+
 def read_tags(flagged, given):
     """The tags from the `--tag` flags, then from the JSON `tags` list: each checked, repeats dropped."""
     if not isinstance(given, list) or not all(isinstance(t, str) for t in given):
@@ -286,6 +293,41 @@ def read_tags(flagged, given):
             )
     return tags
 
+
+def known_tags(root):
+    """The tags of `## Known tags` in the entry template, each with its meaning; None when the
+    file or the section is missing. A bullet is ``- `tag` — meaning``; reading stops at the next `## `."""
+    try:
+        text = (Path(root) / TEMPLATE_REL).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    found, inside, seen = {}, False, False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == "known tags"
+            seen = seen or inside
+            continue
+        match = KNOWN_TAG_BULLET.match(line) if inside else None
+        if match:
+            found[match.group(1)] = match.group(2).strip()
+    return found if seen else None
+
+
+def tag_lines(tags, known):
+    """The lines `note` prints about the tags it filed: the known ones in one line, each new one in
+    its own line, or one line saying the vocabulary was not found."""
+    if not tags:
+        return []
+    if known is None:
+        return [f"tags: {', '.join(tags)} (vocabulary not found)"]
+    lines = []
+    old = [t for t in tags if t in known]
+    if old:
+        lines.append(f"tags: {', '.join(old)} (known)")
+    for tag in tags:
+        if tag not in known:
+            lines.append(f"new tag: {tag} (add it to Known tags in {TEMPLATE_REL} if it should stay)")
+    return lines
 
 
 def normalise(title):
@@ -318,6 +360,8 @@ def live_entries(root):
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     return [r for r in rows if is_entry(r, root)]
+
+
 def open_box_bugs():
     """Open bugs of the bugs box, read by its folder: the catalog has no `entry_kind` column.
 
@@ -391,6 +435,8 @@ def file_note(argv):
 
     print(key)
     print(evidence_line)
+    for line in tag_lines(fields["tags"], known_tags(root)):
+        print(line)
     if found:
         print("candidates:")
         for _, path, row_title in found:

@@ -551,3 +551,88 @@ def test_tags_must_be_a_list_of_strings(world, monkeypatch, capsys):
         assert code == 2, out
         assert out.startswith(REFUSAL) and "tags" in out, out
     assert world.creates == []
+
+
+TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
+VOCABULARY = """# Frictions — entry template and vocabularies
+
+## Vocabularies
+
+- `not-a-tag` — a bullet outside the section is not read
+
+## Known tags
+
+Say what a tag means in one line.
+
+- `system` — anything outside a codescout tool
+- `os-package` — a missing OS package
+
+## Template for new entries
+
+- `after-the-section` — not read either
+"""
+
+
+def with_vocabulary(monkeypatch, tmp_path, text=VOCABULARY):
+    path = tmp_path / TEMPLATE_REL
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+
+
+def test_known_tags_reads_the_bullets_of_the_section(world, monkeypatch, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    assert world.verb.known_tags(str(tmp_path)) == {
+        "system": "anything outside a codescout tool",
+        "os-package": "a missing OS package",
+    }
+
+
+def test_known_tags_is_none_without_the_file_or_the_section(world, monkeypatch, tmp_path):
+    assert world.verb.known_tags(str(tmp_path)) is None
+    with_vocabulary(monkeypatch, tmp_path, text="# T\n\n## Vocabularies\n\n- `x` — y\n")
+    assert world.verb.known_tags(str(tmp_path)) is None
+
+
+def test_note_prints_the_tags_as_known(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system", "os-package"))
+    assert code == 0, out
+    assert "tags: system, os-package (known)" in out.splitlines()
+
+
+def test_note_names_a_new_tag_and_still_files(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system", "brand-new"))
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "tags: system (known)" in lines
+    assert (
+        "new tag: brand-new (add it to Known tags in "
+        "docs/trackers/frictions/entry-template.md if it should stay)"
+    ) in lines
+    assert world.creates[-1]["tags"] == ["system", "brand-new"]
+
+
+def test_note_says_when_the_vocabulary_is_missing(world, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    code, out = run(world, monkeypatch, capsys, tagged("system"))
+    assert code == 0, out
+    assert "tags: system (vocabulary not found)" in out.splitlines()
+
+
+def test_note_without_tags_prints_no_tag_line(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, base_argv())
+    assert code == 0, out
+    assert not [line for line in out.splitlines() if line.startswith(("tags:", "new tag:"))]
+
+
+def test_the_tag_lines_come_before_the_candidates(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system"))
+    lines = out.splitlines()
+    assert lines[0] == "2026-11-21-a-friction"
+    assert lines[1].startswith("evidence:")
+    assert lines[2] == "tags: system (known)"
+    assert lines[3].startswith("candidates:")

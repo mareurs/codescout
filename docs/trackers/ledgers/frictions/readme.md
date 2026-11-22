@@ -49,7 +49,7 @@ The frictions of codescout: measured places where an agent loses calls, work or 
 
 ## What counts as a friction
 
-Count is not friction: a gate that is obeyed on the next call is healthy teaching (`2026-08-15-tool-usage-investigation:TU-7`; [the gates judged healthy](../../frictions/healthy-gates.md)). Admit an entry when one holds, and say which:
+Count is not friction: a gate that is obeyed on the next call is healthy teaching (`2026-08-15-tool-usage-investigation:TU-7`; [the gates judged healthy](../../frictions/healthy-gates.md)). Admit an entry when one holds; say which:
 
 - the agent repeats the same call after an error, needs three or more calls to recover, or never recovers;
 - it routes around the tool (`run_command` sed, cat, grep);
@@ -67,9 +67,9 @@ Count is not friction: a gate that is obeyed on the next call is healthy teachin
 
 ## Statuses and severity
 
-`inbox`: one unmeasured observation, filed by `note`. `open`: admitted, has an `FR-N`, meets the rules. `fixing`: names the branch. `not-a-friction`: the measurement shows healthy recovery. `wontfix` and `duplicate` (names the other key) say why. Severity is recovery cost: `low` one call; `med` two or more calls or a route around the tool; `high` a silent wrong result, lost work or no recovery.
+`inbox`: one unmeasured observation, filed by `note`. `open`: admitted, has an `FR-N`, meets the rules. `fixing`: names the branch. `not-a-friction`: measured, and recovery is healthy. `wontfix` and `duplicate` (names the other key) say why. Severity is recovery cost, anchored in [the template](../../frictions/entry-template.md).
 
 ## Verbs
 
-- `note` attaches your session's failed calls of the last 30 minutes and lists up to three look-alike entries or bugs.
-- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` (five `- ` lines), laid out in [the template](../../frictions/entry-template.md).
+- `note` attaches your session's failed calls of the last 30 minutes and lists up to three look-alikes. `--tag <t>` says where (`system`: a script or OS friction; [known tags](../../frictions/entry-template.md)).
+- `admit <key>` refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**`, laid out in [the template](../../frictions/entry-template.md).

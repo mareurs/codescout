@@ -27,6 +27,17 @@ readme). The ledger's `check` requires an `FR-N` on an entry with that status.
 `med` — needs two or more calls, or routes around the tool; `high` — silent wrong result,
 lost work, or no recovery.
 
+## Known tags
+
+A tag says where a friction happened. `system` marks a friction that does not come from a codescout tool: a script of this repository's harness, a missing OS package, a broken Python environment. For such an entry, `tool` names the script or the binary (`scripts/fmt-mine.sh`, `python3`), and the admission bar is the same: the command, its exit code and the end of its output.
+
+A tag needs no registration: `note --tag <t>` files an entry with any tag of the right shape, lowercase words joined by hyphens. To keep a new tag, add a bullet here. `check` reports two tags that differ only in spelling, and a tag used once that is not listed here.
+
+- `system` — anything outside a codescout tool: harness scripts, OS packages, the Python environment
+- `harness-script` — a script this repository ships, such as `scripts/gate.sh`, `scripts/with-slot.sh` or `scripts/fmt-mine.sh`
+- `os-package` — a missing or wrong OS package
+- `python-env` — the Python interpreter or its packages
+
 ## Template for new entries
 
 **Observed:** what happened, in one or two sentences: the tool, the call, the result, and what you expected instead.
