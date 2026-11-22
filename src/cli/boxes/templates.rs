@@ -326,7 +326,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_builtin_set_is_issues_and_worklog_and_each_parses() {
+    fn the_builtin_set_is_issues_runtime_and_worklog_and_each_parses() {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
@@ -423,13 +423,9 @@ mod tests {
 
     #[test]
     fn the_runtime_template_is_built_in_and_parses() {
-        use crate::librarian::lifecycle::schema::{FieldType, StatusClass};
+        use crate::librarian::lifecycle::schema::{FieldType, KeyStyle, StatusClass};
 
-        let all = builtin();
-        let r = all
-            .iter()
-            .find(|t| t.name == "runtime")
-            .expect("`runtime` is a built-in template");
+        let r = builtin_named("runtime");
         assert!(r.singleton);
         assert_eq!(r.lifetime, Lifetime::Ledger);
         assert_eq!(r.origin, Origin::Builtin);
@@ -441,11 +437,78 @@ mod tests {
         };
         let schema = crate::librarian::lifecycle::schema::parse_schema(Lifecycle::Ledger, &fm)
             .expect("the runtime schema parses");
-        assert_eq!(schema.fields["topics"], FieldType::List);
-        assert!(!schema.fields.contains_key("tags"));
+        // The whole schema of spec D4.
+        assert_eq!(
+            schema.entry_kinds,
+            [
+                "note",
+                "question",
+                "idea",
+                "lesson",
+                "residual",
+                "script",
+                "decision",
+                "measurement"
+            ]
+        );
+        assert_eq!(
+            schema.fields,
+            [
+                ("topics".to_string(), FieldType::List),
+                ("source".to_string(), FieldType::Scalar),
+                ("not_a_box".to_string(), FieldType::Scalar),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            schema.statuses,
+            [
+                ("open".to_string(), StatusClass::Open),
+                ("blocked".to_string(), StatusClass::Blocked),
+                ("done".to_string(), StatusClass::Terminal),
+                ("promoted".to_string(), StatusClass::Terminal),
+                ("dropped".to_string(), StatusClass::Terminal),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(schema.initial_status, "open");
+        assert_eq!(schema.key_style, KeyStyle::Dated);
+        assert_eq!(schema.hot_cap, Some(12));
+        assert_eq!(schema.stale_after_days, Some(30));
+        assert_eq!(
+            schema.commit,
+            crate::librarian::lifecycle::schema::CommitMode::NewEntries
+        );
+        assert_eq!(schema.exit_when, None);
         assert_eq!(schema.candidate_min, Some(5));
-        assert_eq!(schema.statuses["promoted"], StatusClass::Terminal);
-        assert_eq!(schema.statuses["dropped"], StatusClass::Terminal);
+    }
+    #[test]
+    fn the_runtime_entry_template_is_read_by_the_lifecycle_reader() {
+        let r = builtin_named("runtime");
+        let t = crate::librarian::lifecycle::write::entry_template(&r.body).unwrap();
+        assert!(
+            t.starts_with("**What:**")
+                && t.contains("**Why it matters:**")
+                && t.contains("**Next step:**"),
+            "{t}"
+        );
+    }
+
+    /// The runtime readme names only verbs that exist: a lesson that held up ends through
+    /// `close <entry> promoted`.
+    #[test]
+    fn the_runtime_readme_names_only_verbs_that_exist() {
+        let r = builtin_named("runtime");
+        assert!(
+            !r.body
+                .split(|c: char| !c.is_alphanumeric() && c != '-')
+                .any(|word| word == "promote"),
+            "{}",
+            r.body
+        );
+        assert!(r.body.contains("codescout box close <entry>"), "{}", r.body);
     }
 
     #[test]

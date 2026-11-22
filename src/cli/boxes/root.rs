@@ -24,7 +24,7 @@ use crate::librarian::lifecycle::collection::{
 };
 use crate::librarian::lifecycle::entry::EntryMeta;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
-use crate::librarian::lifecycle::schema::StatusClass;
+use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::lifecycle::table;
 
 pub use super::new::ROOT_LEDGER;
@@ -140,6 +140,25 @@ fn topics_in(fields: &BTreeMap<String, Value>) -> Option<Vec<String>> {
 /// A topic as it is compared: trimmed and lowercased.
 fn normal(text: &str) -> String {
     text.trim().to_lowercase()
+}
+/// Whether `schema` declares the field `topics` as a list: only such a collection has topics to sum.
+pub fn declares_topics(schema: &CollectionSchema) -> bool {
+    schema.fields.get(FIELD_TOPICS) == Some(&FieldType::List)
+}
+
+/// The topics of `metas` ([`topics_of`]) with how many of them hold each, most held first and then
+/// by topic. An entry that names a topic twice counts once.
+pub fn topic_counts<'a>(metas: impl IntoIterator<Item = &'a EntryMeta>) -> Vec<(String, usize)> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for meta in metas {
+        let held: BTreeSet<String> = topics_of(meta).unwrap_or_default().into_iter().collect();
+        for topic in held {
+            *counts.entry(topic).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
 }
 
 /// The box candidates of the ledger `loaded`: each topic that at least `candidate_min` of its

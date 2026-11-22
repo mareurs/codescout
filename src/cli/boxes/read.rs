@@ -15,6 +15,7 @@ use super::core::CORE;
 use super::door::LibrarianDoor;
 use super::not_done;
 use super::open::live_keys;
+use super::root::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{
@@ -40,6 +41,8 @@ const MATCH_CLIP: usize = 120;
 pub(crate) const UNREAD_PATH_CLIP: usize = 200;
 /// The longest reason `find` without a key gives for a box it could not search, in characters.
 const REASON_CLIP: usize = 160;
+/// The most topics the `topics:` line of `list` names; `--json` lists every one.
+const TOPIC_LIST: usize = 20;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -327,11 +330,30 @@ fn tags_in_use(rows: &[Row<'_>]) -> String {
     }
 }
 
+/// The `topics:` line of `list`: each topic with its count, most held first, at most
+/// [`TOPIC_LIST`] of them and then how many more; `topics: none` when no live entry holds one.
+fn topics_line(topics: &[(String, usize)]) -> String {
+    if topics.is_empty() {
+        return "topics: none\n".to_string();
+    }
+    let mut named: Vec<String> = topics
+        .iter()
+        .take(TOPIC_LIST)
+        .map(|(topic, count)| format!("{topic} ({count})"))
+        .collect();
+    if topics.len() > TOPIC_LIST {
+        named.push(format!("and {} more", topics.len() - TOPIC_LIST));
+    }
+    format!("topics: {}\n", named.join(", "))
+}
+
 /// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
 /// counts what is not shown and names the flag that shows it. `--status S` keeps one status (a
 /// terminal one is shown when asked for by name; archived entries still need `--all`). An entry
 /// file that does not parse is counted in the footer, which names `check`; an entry file that
-/// cannot be read is counted and named there with its reason (and in `unread` of `--json`).
+/// cannot be read is counted and named there with its reason (and in `unread` of `--json`). A box
+/// whose schema declares `topics` as a list gets a `topics:` line after the footer that sums the
+/// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let opts = match list_args(&args) {
@@ -385,6 +407,9 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
         .iter()
         .filter(|row| asked_for(row) && !searched(row) && row.node.archived)
         .count();
+    // The topics in use, for a box that declares them: the live entries, whatever was asked for.
+    let topics = declares_topics(&node.schema)
+        .then(|| topic_counts(all.iter().filter(|row| row.live).map(|row| &row.node.meta)));
 
     let stdout = if json {
         let entries: Vec<_> = shown
@@ -401,7 +426,7 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 })
             })
             .collect();
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "key": key,
             "tag": opts.tag,
@@ -410,6 +435,12 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             "unparsed": unparsed_only(&loaded),
             "unread": unread_json(&loaded.unread),
         });
+        if let Some(topics) = &topics {
+            value["topics"] = topics
+                .iter()
+                .map(|(topic, count)| json!({"topic": topic, "count": count}))
+                .collect();
+        }
         format!("{value}\n")
     } else {
         let mut text = String::new();
@@ -450,6 +481,9 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             )
         };
         text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
+        if let Some(topics) = &topics {
+            text.push_str(&topics_line(topics));
+        }
         let unparsed = unparsed_only(&loaded);
         if !unparsed.is_empty() {
             text.push_str(&format!(
@@ -1740,6 +1774,95 @@ mod tests {
         let out = call(&r, Some("nope"), Some("list"), &[], false, false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+    }
+    /// A ledger `t` whose schema declares `topics` as a list, with the given entries: each is
+    /// `(stem, status, the topics line or "")`.
+    fn topics_box(entries: &[(&str, &str, &str)]) -> Repo {
+        let r = Repo::new();
+        r.write(
+            "docs/trackers/ledgers/t/readme.md",
+            "---\ntitle: T\nentry_kinds: [f]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+        );
+        for (stem, status, topics) in entries {
+            r.write(
+                &format!("docs/trackers/ledgers/t/{stem}.md"),
+                &format!("---\nentry_kind: f\ntitle: {stem}\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{topics}---\n"),
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn list_sums_the_topics_of_the_live_entries_when_the_box_declares_them() {
+        let r = topics_box(&[
+            ("a", "open", "topics: [\"Gate \"]\n"),
+            ("b", "open", "topics: [gate]\n"),
+            ("c", "open", "topics: [docs]\n"),
+            // A string, not a list: no topic.
+            ("d", "open", "topics: gate\n"),
+            // A terminal entry is not live: its topic is not counted.
+            ("e", "fixed", "topics: [gate, old]\n"),
+        ]);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.starts_with("topics: "))
+                .collect::<Vec<_>>(),
+            [&"topics: gate (2), docs (1)"],
+            "{out:?}"
+        );
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(
+            parse(&out)["topics"],
+            serde_json::json!([{"topic": "gate", "count": 2}, {"topic": "docs", "count": 1}])
+        );
+    }
+
+    #[test]
+    fn the_topics_line_names_at_most_twenty_and_counts_the_rest() {
+        // 22 topics: `t00` held by three entries, `t01` by two, the other twenty by one each.
+        let mut entries: Vec<(String, String)> = (0..22)
+            .map(|i| (format!("e{i:02}"), format!("topics: [t{i:02}]\n")))
+            .collect();
+        entries.push(("x1".into(), "topics: [t00, t01]\n".into()));
+        entries.push(("x2".into(), "topics: [t00]\n".into()));
+        let borrowed: Vec<(&str, &str, &str)> = entries
+            .iter()
+            .map(|(s, t)| (s.as_str(), "open", t.as_str()))
+            .collect();
+        let r = topics_box(&borrowed);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("topics: "))
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert!(
+            line.starts_with("topics: t00 (3), t01 (2), t02 (1), t03 (1), "),
+            "{line}"
+        );
+        assert!(line.ends_with(", t19 (1), and 2 more"), "{line}");
+        // JSON is for programs: every topic.
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(parse(&out)["topics"].as_array().unwrap().len(), 22);
+    }
+
+    #[test]
+    fn a_box_that_declares_no_topics_lists_no_topics() {
+        let r = box_of_four();
+        let out = list_of(&r, &[]);
+        assert!(!out.stdout.contains("topics"), "{out:?}");
+        let out = call(&r, Some("k"), Some("list"), &[], false, true);
+        assert!(parse(&out).get("topics").is_none(), "{out:?}");
+        // Declared, but no live entry holds a topic.
+        let r = topics_box(&[("a", "open", "")]);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        assert!(out.stdout.contains("\ntopics: none\n"), "{out:?}");
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(parse(&out)["topics"], serde_json::json!([]));
     }
 
     #[test]
