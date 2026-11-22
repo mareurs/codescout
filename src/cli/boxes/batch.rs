@@ -207,31 +207,46 @@ fn session_file_name(session: &str) -> Result<String> {
 /// `*`) on first use. A file whose last line was cut short gets a newline first, so the new record
 /// does not join the torn text.
 pub fn record_write(root: &Path, rec: &BatchRecord) -> Result<()> {
+    record_writes(root, std::slice::from_ref(rec))
+}
+
+/// Append every record of `recs` (all of one session) in one write, so a failure leaves none of
+/// them, as [`record_write`] does for one. Nothing is written when any record is not valid.
+pub fn record_writes(root: &Path, recs: &[BatchRecord]) -> Result<()> {
+    let Some(first) = recs.first() else {
+        return Ok(());
+    };
     let dir = root.join(BATCH_DIR);
     make_state_dir(&dir)?;
-    let file = dir.join(session_file_name(&rec.session)?);
-    if !is_record_time(&rec.at) {
-        bail!(
-            "`{}` is not a record time; use record_time (YYYY-MM-DDTHH:MM:SS.ffffffZ)",
-            rec.at
-        );
+    let file = dir.join(session_file_name(&first.session)?);
+    let mut text = String::new();
+    for rec in recs {
+        if rec.session != first.session {
+            bail!("a batch of records holds the records of one session");
+        }
+        if !is_record_time(&rec.at) {
+            bail!(
+                "`{}` is not a record time; use record_time (YYYY-MM-DDTHH:MM:SS.ffffffZ)",
+                rec.at
+            );
+        }
+        text.push_str(&serde_json::to_string(rec).context("cannot serialise a batch record")?);
+        text.push('\n');
     }
-    let mut line = serde_json::to_string(rec).context("cannot serialise a batch record")?;
-    line.push('\n');
     let needs_break = match std::fs::read(&file) {
         Ok(bytes) => bytes.last().is_some_and(|b| *b != b'\n'),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
     };
     if needs_break {
-        line.insert(0, '\n');
+        text.insert(0, '\n');
     }
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&file)
         .with_context(|| format!("cannot open {}", file.display()))?;
-    f.write_all(line.as_bytes())
+    f.write_all(text.as_bytes())
         .with_context(|| format!("cannot append to {}", file.display()))
 }
 

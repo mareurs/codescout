@@ -182,22 +182,22 @@ pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
 fn record_all(l: &Landing<'_>, session: &str, items: &[(String, Blob)]) -> Result<()> {
     let pid = l.rec.pid();
     let write = || -> Result<()> {
+        // Every blob first, then every line in one append: a path that cannot be read leaves no
+        // record of the paths before it.
+        let mut records = Vec::with_capacity(items.len());
         for (path, pre) in items {
-            batch::record_write(
-                l.root,
-                &BatchRecord {
-                    box_key: l.key.to_string(),
-                    path: path.clone(),
-                    verb: l.verb.to_string(),
-                    pre: pre.clone(),
-                    post: batch::blob_of(l.root, path)?,
-                    session: session.to_string(),
-                    pid,
-                    at: batch::record_time(SystemTime::now()),
-                },
-            )?;
+            records.push(BatchRecord {
+                box_key: l.key.to_string(),
+                path: path.clone(),
+                verb: l.verb.to_string(),
+                pre: pre.clone(),
+                post: batch::blob_of(l.root, path)?,
+                session: session.to_string(),
+                pid,
+                at: batch::record_time(SystemTime::now()),
+            });
         }
-        Ok(())
+        batch::record_writes(l.root, &records)
     };
     match l.lock {
         Lock::Held => write(),
@@ -352,5 +352,49 @@ mod tests {
         // No home, no session: no pid, and no failure.
         assert_eq!(Recorder::new(Some("sid-live".into()), None).pid(), None);
         assert_eq!(Recorder::new(None, Some(home.path().into())).pid(), None);
+    }
+    // mutation: `record_all` appends each record as its blob is computed, not all after the last.
+    #[test]
+    fn a_two_path_write_whose_second_blob_cannot_be_computed_leaves_no_record() {
+        use crate::cli::boxes::commit::tests::{readme_line, repo_with_readme};
+        use crate::librarian::lifecycle::collection::load_collection;
+        let t = repo_with_readme(&readme_line("commit: batched\n"));
+        let root = t.repo.path();
+        let (a, b) = (
+            "docs/trackers/ledgers/l/a.md",
+            "docs/trackers/ledgers/l/b.md",
+        );
+        t.write(a, "a\n");
+        // A symbolic link has no blob: the second path fails.
+        std::os::unix::fs::symlink("a.md", root.join(b)).unwrap();
+        let schema = load_collection(root, "l").unwrap().tree.collections[0]
+            .schema
+            .clone();
+        let rec = Recorder::new(None, None);
+        let landing = Landing {
+            root,
+            dir: "docs/trackers/ledgers/l",
+            schema: &schema,
+            key: "l",
+            verb: "close",
+            rec: &rec,
+            lock: Lock::Held,
+        };
+        let items = vec![(a.to_string(), Blob::Absent), (b.to_string(), Blob::Absent)];
+        let err = record_all(&landing, "s-two", &items).unwrap_err();
+        assert!(format!("{err:#}").contains("symbolic link"), "{err:#}");
+        let set = batch::read_records(root).unwrap();
+        assert!(
+            set.by_session.values().all(|v| v.is_empty()),
+            "no record of the first path: {set:?}"
+        );
+        // With both readable, both are recorded.
+        std::fs::remove_file(root.join(b)).unwrap();
+        t.write(b, "b\n");
+        record_all(&landing, "s-two", &items).unwrap();
+        assert_eq!(
+            batch::read_records(root).unwrap().by_session["s-two"].len(),
+            2
+        );
     }
 }
