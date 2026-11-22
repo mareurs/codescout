@@ -2,6 +2,9 @@
 kind: entry
 status: inbox
 title: 'system: gate.sh leases the RAM tier when its pool budget reads as covered, and the run dies on ENOSPC before any test runs'
+tags:
+- system
+- harness-script
 created: 2026-11-22
 entry_kind: friction
 friction_kind: gate-too-loose

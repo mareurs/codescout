@@ -2,6 +2,9 @@
 kind: entry
 status: inbox
 title: 'system: fmt-mine.sh refuses to format a file whose every hunk is mine, because other sessions'' coverage is UNKNOWN, and the diagnostic is a wall of coverage gaps'
+tags:
+- system
+- harness-script
 created: 2026-11-22
 entry_kind: friction
 friction_kind: gate-too-strict
