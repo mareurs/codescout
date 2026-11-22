@@ -1,10 +1,18 @@
-//! The core verbs that write: `codescout box <key> add`.
+//! The core verbs that write: `codescout box <key> add`, `now` and `edit`.
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
-//! runs too ([`file_entry`]), so both routes file an entry one way. The dispatcher runs a write in
-//! the async path of `run` (`src/cli/boxes/mod.rs`); [`add`] takes the project write lock once for
-//! every door call of the verb, and refuses a root inside a linked git worktree before it opens
-//! anything ([`linked_worktree`]).
+//! runs too ([`file_entry`], [`box_now`], [`box_edit`]), so both routes write one way. The dispatcher
+//! runs a write in the async path of `run` (`src/cli/boxes/mod.rs`); each verb takes the project
+//! write lock once for every door call of the verb, and refuses a root inside a linked git worktree
+//! before it opens anything ([`linked_worktree`]).
+//!
+//! `now <entry>` and `edit <entry>` change an entry that exists. The entry is named as `show` names it
+//! ([`resolve`]: a key, a fragment of a key or of the title; a tie is refused and listed), and the box
+//! function is given its title, so a write that would reach another entry than the one named (two
+//! entries of one title, an archived entry) is refused first ([`lands_elsewhere`]). `now` takes
+//! `--text body -` (raw) or `{"text": …}`; `edit` takes `--old T --new T` or `{"old": …, "new": …}`;
+//! both take `--text FIELD SOURCE` and `--encoded` as `add` does. Neither commits: the answer is the
+//! key and the one `git commit … -- <path>` line to run ([`commit_line`]), as `promote` prints it.
 //!
 //! Input: `--title T`, `--kind K`, `--status S`, `--text <field> <source>` (repeatable, `-` is
 //! stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
@@ -26,15 +34,17 @@ use serde_json::{json, Map, Value};
 
 use super::commit::commit_new_entries;
 use super::door::LibrarianDoor;
+use super::read::{resolve, rows, Row};
 use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::{
     apply_text, check_stdin_use, find_control_escape, guard_refusal, parse_error_hint, read_source,
     TextArg,
 };
-use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
 use crate::memory::intent::boxes::{
-    file_entry, linked_worktree, DocDoor, LinkedWorktree, LiveDuplicate, NewBoxEntry,
+    box_edit, box_now, file_entry, linked_worktree, normalise, DocDoor, LinkedWorktree,
+    LiveDuplicate, NewBoxEntry,
 };
 use crate::tools::RecoverableError;
 
@@ -97,6 +107,83 @@ struct AddArgs {
     /// The first argument that is not a flag, when it starts with `{`.
     json: Option<String>,
 }
+impl AddArgs {
+    /// The input `add` reads: JSON comes from stdin only when neither a JSON argument nor
+    /// `--title` is given.
+    fn source(&self) -> Source<'_> {
+        Source {
+            json: self.json.as_deref(),
+            flags: vec![
+                Flag::new("--title", "title", None, &self.title),
+                Flag::new("--kind", "kind", Some("entry_kind"), &self.kind),
+                Flag::new("--status", "status", None, &self.status),
+            ],
+            texts: &self.texts,
+            encoded: self.encoded,
+            json_on_stdin: self.json.is_none() && self.title.is_none(),
+            none_given: "no entry was given: pass --title T (with --kind K and --text body -), or \
+                         one JSON object as the first argument or on stdin",
+        }
+    }
+}
+
+/// A flag that gives one field of the input object: the flag, the key it sets, a second spelling
+/// of the key that the JSON may use, and the value the flag was given.
+struct Flag<'a> {
+    flag: &'static str,
+    key: &'static str,
+    alias: Option<&'static str>,
+    value: &'a Option<String>,
+}
+
+impl<'a> Flag<'a> {
+    fn new(
+        flag: &'static str,
+        key: &'static str,
+        alias: Option<&'static str>,
+        value: &'a Option<String>,
+    ) -> Flag<'a> {
+        Flag {
+            flag,
+            key,
+            alias,
+            value,
+        }
+    }
+}
+
+/// What a write verb reads its input object from: the JSON argument, the flags that give a field,
+/// the `--text` sources and `--encoded`. `json_on_stdin` says the JSON is to be read from stdin,
+/// and `none_given` is the refusal when stdin then holds nothing.
+struct Source<'a> {
+    json: Option<&'a str>,
+    flags: Vec<Flag<'a>>,
+    texts: &'a [TextArg],
+    encoded: bool,
+    json_on_stdin: bool,
+    none_given: &'static str,
+}
+
+/// The `--text FIELD SOURCE` at `args[i]`, or why it is refused.
+fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
+    let (Some(field), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
+        return Err(
+            "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)".to_string(),
+        );
+    };
+    Ok(TextArg {
+        field: field.clone(),
+        source: source.clone(),
+    })
+}
+
+/// The refusal of `--project` after the box key: it is a flag of `box`, before the key.
+fn project_flag(verb: &str) -> String {
+    format!(
+        "--project is not a flag of `{verb}`; give it before the box key: \
+         codescout box --project <dir> <key> {verb}"
+    )
+}
 
 /// Read the arguments of `add`. A flag given twice, a flag without its value, `--project` (a flag
 /// of `box`, which goes before the key) and any other argument are refused.
@@ -123,29 +210,14 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
                 i += 2;
             }
             "--text" => {
-                let (Some(field), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
-                    return Err(
-                        "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)"
-                            .to_string(),
-                    );
-                };
-                a.texts.push(TextArg {
-                    field: field.clone(),
-                    source: source.clone(),
-                });
+                a.texts.push(text_arg(args, i)?);
                 i += 3;
             }
             "--encoded" => {
                 a.encoded = true;
                 i += 1;
             }
-            "--project" => {
-                return Err(
-                    "--project is not a flag of `add`; give it before the box key: \
-                     codescout box --project <dir> <key> add"
-                        .to_string(),
-                )
-            }
+            "--project" => return Err(project_flag("add")),
             _ => {
                 rest.push(arg);
                 i += 1;
@@ -183,27 +255,23 @@ fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> 
     }
 }
 
-/// The input object of `add`: the JSON (from the first argument, or from stdin when there is
-/// neither a JSON argument nor `--title`), checked for control characters decoded from escapes
-/// unless `--encoded`, then the flags, then each `--text` source.
-fn input_of(a: &AddArgs, stdin: &mut dyn Read) -> Result<Map<String, Value>, Refusal> {
-    let json_on_stdin = a.json.is_none() && a.title.is_none();
-    check_stdin_use(json_on_stdin, &a.texts)?;
-    let mut obj = match &a.json {
+/// The input object of a write verb: the JSON (from the first argument, or from stdin when
+/// `json_on_stdin`), checked for control characters decoded from escapes unless `--encoded`, then
+/// the flags, then each `--text` source.
+fn input_of(src: &Source<'_>, stdin: &mut dyn Read) -> Result<Map<String, Value>, Refusal> {
+    check_stdin_use(src.json_on_stdin, src.texts)?;
+    let mut obj = match src.json {
         Some(raw) => parse_object(raw, "argument")?,
-        None if json_on_stdin => {
+        None if src.json_on_stdin => {
             let raw = read_source("-", stdin)?;
             if raw.trim().is_empty() {
-                return Err(Refusal::new(
-                    "no entry was given: pass --title T (with --kind K and --text body -), or one \
-                     JSON object as the first argument or on stdin",
-                ));
+                return Err(Refusal::new(src.none_given));
             }
             parse_object(&raw, "stdin")?
         }
         None => Map::new(),
     };
-    if !a.encoded {
+    if !src.encoded {
         if let Some(hit) = find_control_escape(&Value::Object(obj.clone())) {
             let (reason, hint) = guard_refusal(&hit);
             return Err(Refusal {
@@ -212,22 +280,20 @@ fn input_of(a: &AddArgs, stdin: &mut dyn Read) -> Result<Map<String, Value>, Ref
             });
         }
     }
-    for (flag, key, value) in [
-        ("--title", "title", &a.title),
-        ("--kind", "kind", &a.kind),
-        ("--status", "status", &a.status),
-    ] {
-        let Some(value) = value else { continue };
-        let taken = obj.contains_key(key) || (key == "kind" && obj.contains_key("entry_kind"));
+    for flag in &src.flags {
+        let Some(value) = flag.value else { continue };
+        let key = flag.key;
+        let taken = obj.contains_key(key) || flag.alias.is_some_and(|a| obj.contains_key(a));
         if taken {
             return Err(Refusal::new(format!(
-                "`{flag}` and the JSON input both give the {key}; give it once"
+                "`{}` and the JSON input both give the {key}; give it once",
+                flag.flag
             )));
         }
         obj.insert(key.to_string(), json!(value));
     }
     let mut value = Value::Object(obj);
-    for text in &a.texts {
+    for text in src.texts {
         let body = read_source(&text.source, stdin)?;
         apply_text(&mut value, &text.field, body, &text.source)?;
     }
@@ -311,24 +377,34 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
 /// The entry `args` and `stdin` describe, or the refusal of the input.
 fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
     let a = add_args(args)?;
-    entry_of(&input_of(&a, stdin)?)
+    entry_of(&input_of(&a.source(), stdin)?)
 }
 
 /// The refusal of a box write whose checkout is a linked worktree, naming the main checkout.
-fn worktree_refusal(key: &str, wt: &LinkedWorktree) -> Refusal {
+fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
     Refusal {
         reason: format!(
-            "`codescout box {key} add` writes a box entry, and the checkout {checkout} is a linked \
+            "`codescout box {key} {verb}` writes a box entry, and the checkout {checkout} is a linked \
              worktree of the main checkout {main}: an entry written from a worktree is not \
              reachable from the next call, so box writes are refused here"
         ),
         hint: Some(format!(
-            "run it in the main checkout: codescout box --project {main} {key} add …; the reads \
+            "run it in the main checkout: codescout box --project {main} {key} {verb} …; the reads \
              (list, show, find) work from this worktree"
         )),
     }
+}
+
+/// The context of `cli::open_ctx` for the project at `root`.
+async fn context_of(root: &Path) -> Result<crate::librarian::tools::ToolContext> {
+    let opts = crate::cli::CommonOpts {
+        project: Some(root.to_path_buf()),
+        json: false,
+        no_color: true,
+    };
+    crate::cli::open_ctx(&opts).await
 }
 
 /// `codescout box <key> add <args>` in the checkout `root`, through the librarian door: refuse a
@@ -345,18 +421,13 @@ pub async fn add(
     reason: &mut String,
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
-        return Ok(refused(json, &worktree_refusal(key, &wt)));
+        return Ok(refused(json, &worktree_refusal(key, "add", &wt)));
     }
     let entry = match parse(args, stdin) {
         Ok(entry) => entry,
         Err(r) => return Ok(refused(json, &r)),
     };
-    let opts = crate::cli::CommonOpts {
-        project: Some(root.to_path_buf()),
-        json: false,
-        no_color: true,
-    };
-    let ctx = crate::cli::open_ctx(&opts).await?;
+    let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
     let door = LibrarianDoor::new(&ctx)?;
     Ok(file(&door, key, &entry, json, &mut std::io::stderr(), reason).await)
@@ -459,6 +530,347 @@ fn refusal_of(e: anyhow::Error) -> Refusal {
     }
     Refusal::new(one_line(&e))
 }
+/// What `now` and `edit` do to an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Change {
+    Now { text: String },
+    Edit { old: String, new: String },
+}
+
+impl Change {
+    /// The verb that makes the change.
+    fn verb(&self) -> &'static str {
+        match self {
+            Change::Now { .. } => "now",
+            Change::Edit { .. } => "edit",
+        }
+    }
+}
+
+/// The arguments of `now` and `edit`, before any input is read.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RewriteArgs {
+    entry: Option<String>,
+    old: Option<String>,
+    new: Option<String>,
+    texts: Vec<TextArg>,
+    encoded: bool,
+    /// The argument that starts with `{`.
+    json: Option<String>,
+}
+
+/// Read the arguments of `verb` (`now` or `edit`): the entry, `--old` and `--new` (of `edit`),
+/// `--text`, `--encoded` and one JSON object. A flag given twice, a flag without its value,
+/// `--project` and any other argument are refused.
+fn rewrite_flags(verb: &str, args: &[String]) -> Result<RewriteArgs, String> {
+    let mut a = RewriteArgs::default();
+    let mut rest: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--old" | "--new" if verb == "edit" => {
+                let value = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
+                let slot = if arg == "--old" {
+                    &mut a.old
+                } else {
+                    &mut a.new
+                };
+                if slot.is_some() {
+                    return Err(format!("`{arg}` is given twice; give it once"));
+                }
+                *slot = Some(value.clone());
+                i += 2;
+            }
+            "--text" => {
+                a.texts.push(text_arg(args, i)?);
+                i += 3;
+            }
+            "--encoded" => {
+                a.encoded = true;
+                i += 1;
+            }
+            "--project" => return Err(project_flag(verb)),
+            flag if flag.starts_with("--") => {
+                return Err(format!("`{flag}` is not a flag of `{verb}`"));
+            }
+            _ => {
+                rest.push(arg);
+                i += 1;
+            }
+        }
+    }
+    if let Some(at) = rest.iter().position(|r| r.trim_start().starts_with('{')) {
+        a.json = Some(rest.remove(at).to_string());
+    }
+    if !rest.is_empty() {
+        a.entry = Some(rest.remove(0).to_string());
+    }
+    if !rest.is_empty() {
+        return Err(format!("unexpected argument(s): {}", rest.join(" ")));
+    }
+    Ok(a)
+}
+
+/// The change that `obj` holds for `verb`, or the refusal of what breaks its contract.
+fn change_of(verb: &str, obj: &Map<String, Value>) -> Result<Change, Refusal> {
+    let keys = if verb == "now" {
+        "text (or body)"
+    } else {
+        "old, new"
+    };
+    if let Some(other) = obj.keys().find(|k| match verb {
+        "now" => !matches!(k.as_str(), "text" | "body"),
+        _ => !matches!(k.as_str(), "old" | "new"),
+    }) {
+        return Err(Refusal::new(format!(
+            "`{other}` is not a key of `{verb}`; the keys are: {keys}"
+        )));
+    }
+    let text = |name: &str| -> Result<Option<String>, Refusal> {
+        match obj.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(Refusal::new(format!("`{name}` must be a string"))),
+        }
+    };
+    if verb == "now" {
+        let text = match (text("text")?, text("body")?) {
+            (Some(_), Some(_)) => {
+                return Err(Refusal::new(
+                    "`text` and `body` both give the text; give the text once",
+                ))
+            }
+            (a, b) => a.or(b),
+        };
+        return match text {
+            Some(t) if !t.trim().is_empty() => Ok(Change::Now { text: t }),
+            _ => Err(Refusal::new(
+                "`text` is missing or empty; it must be a non-empty string",
+            )),
+        };
+    }
+    let old = match text("old")? {
+        Some(o) if !o.is_empty() => o,
+        _ => {
+            return Err(Refusal::new(
+                "`old` is missing or empty; it must be the text to replace, a non-empty string",
+            ))
+        }
+    };
+    let new = text("new")?.ok_or_else(|| {
+        Refusal::new("`new` is missing; give the replacement (an empty string deletes `old`)")
+    })?;
+    Ok(Change::Edit { old, new })
+}
+
+/// The entry argument and the change of `verb` (`now` or `edit`) that `args` and `stdin` give, or
+/// the refusal of the input. The entry is named before any input is read.
+fn rewrite_args(
+    verb: &str,
+    args: &[String],
+    stdin: &mut dyn Read,
+) -> Result<(String, Change), Refusal> {
+    let a = rewrite_flags(verb, args)?;
+    let Some(entry) = a.entry.clone() else {
+        return Err(Refusal::new(format!(
+            "`{verb}` needs an entry: codescout box <key> {verb} <entry> …; <entry> is a key, a \
+             fragment of a key or a title"
+        )));
+    };
+    let (flags, none_given) = if verb == "edit" {
+        (
+            vec![
+                Flag::new("--old", "old", None, &a.old),
+                Flag::new("--new", "new", None, &a.new),
+            ],
+            "no change was given: pass --old T --new T, or one JSON object {\"old\": …, \"new\": …} \
+             as an argument or on stdin",
+        )
+    } else {
+        (
+            Vec::new(),
+            "no text was given: pass --text body - (or a file), or one JSON object {\"text\": …} \
+             as an argument or on stdin",
+        )
+    };
+    let json_on_stdin =
+        a.json.is_none() && a.texts.is_empty() && flags.iter().all(|f| f.value.is_none());
+    let src = Source {
+        json: a.json.as_deref(),
+        flags,
+        texts: &a.texts,
+        encoded: a.encoded,
+        json_on_stdin,
+        none_given,
+    };
+    let change = change_of(verb, &input_of(&src, stdin)?)?;
+    Ok((entry, change))
+}
+
+/// The refusal for the entry `row` when a write on it would reach another entry or none. The box
+/// functions find an entry by its normalised title, live ones before closed ones, and archived
+/// entries are not theirs to find, so the entry that `resolve` chose is written only when that
+/// search ends on it.
+fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
+    let key = row.node.key.as_str();
+    if row.node.archived {
+        return Some(Refusal::new(format!(
+            "the entry {key} is archived; a write changes the entries that are not in archive/"
+        )));
+    }
+    let title = normalise(&row.node.meta.title);
+    let same: Vec<&Row<'_>> = all
+        .iter()
+        .filter(|r| !r.node.archived && normalise(&r.node.meta.title) == title)
+        .collect();
+    let live: Vec<&Row<'_>> = same.iter().copied().filter(|r| r.live).collect();
+    let found = if live.is_empty() { &same } else { &live };
+    if found.len() == 1 && found[0].node.key == row.node.key {
+        return None;
+    }
+    let others: Vec<&str> = same
+        .iter()
+        .filter(|r| r.node.key != row.node.key)
+        .map(|r| r.node.key.as_str())
+        .collect();
+    Some(Refusal::new(format!(
+        "the entry {key} has the title {:?}, which {} also has: a write finds its entry by title, \
+         so it would not reach {key}; retitle or close all but one of them so that the title \
+         names one entry",
+        row.node.meta.title,
+        others.join(", ")
+    )))
+}
+
+/// `now` or `edit` (`change`) on the entry of the box `key` that `entry` names, through `door`. The
+/// entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a title), and
+/// the box function ([`box_now`], [`box_edit`]) is given its title. A box that cannot be read whole
+/// is left to the box function, which refuses it in its own words. Nothing is committed: the answer
+/// is the key of the entry and the one `git commit` line to run ([`commit_line`]).
+async fn rewrite(
+    door: &dyn DocDoor,
+    key: &str,
+    entry: &str,
+    change: &Change,
+    json: bool,
+) -> Outcome {
+    let root = door.root();
+    let subject = match load_collection_lenient(root, key) {
+        Ok(loaded) if loaded.unread.is_empty() => {
+            let all = rows(&loaded);
+            let row = match resolve(&all, entry, key) {
+                Ok(row) => row,
+                Err(why) => return refused(json, &Refusal::new(why)),
+            };
+            if let Some(r) = lands_elsewhere(&all, row) {
+                return refused(json, &r);
+            }
+            row.node.meta.title.clone()
+        }
+        _ => entry.to_string(),
+    };
+    let done = match change {
+        Change::Now { text } => box_now(door, key, &subject, text).await,
+        Change::Edit { old, new } => box_edit(door, key, &subject, old, new).await,
+    };
+    let answer = match done {
+        Ok(answer) => answer,
+        Err(e) => return refused(json, &refusal_of(e)),
+    };
+    let abs = answer["entry"]["path"].as_str().unwrap_or_default();
+    let rel = Path::new(abs)
+        .strip_prefix(root)
+        .map(crate::util::fs::to_forward_slash)
+        .unwrap_or_else(|_| abs.to_string());
+    let name = rel.rsplit('/').next().unwrap_or(&rel);
+    let entry_key = name.strip_suffix(".md").unwrap_or(name);
+    let commit = commit_line(key, change.verb(), entry_key, &rel);
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": commit})
+        )
+    } else {
+        format!("{entry_key}\n{commit}\n")
+    };
+    Outcome { code: 0, stdout }
+}
+
+/// `codescout box <key> <verb> <args>` for `now` and `edit` in the checkout `root`: refuse a linked
+/// worktree, read the input, open the context, take the project write lock once for every door call
+/// and change the entry ([`rewrite`]).
+async fn rewrite_run(
+    root: &Path,
+    key: &str,
+    verb: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+) -> Result<Outcome> {
+    if let Some(wt) = linked_worktree(root) {
+        return Ok(refused(json, &worktree_refusal(key, verb, &wt)));
+    }
+    let (entry, change) = match rewrite_args(verb, args, stdin) {
+        Ok(parsed) => parsed,
+        Err(r) => return Ok(refused(json, &r)),
+    };
+    let ctx = context_of(root).await?;
+    let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} {verb}")).await?;
+    let door = LibrarianDoor::new(&ctx)?;
+    Ok(rewrite(&door, key, &entry, &change, json).await)
+}
+
+/// `codescout box <key> now <entry> …`: replace the `## Now` section of the entry, or add it. The
+/// last parameter is the one of [`add`], which a failed commit step fills; `now` commits nothing.
+pub async fn now(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+    _reason: &mut String,
+) -> Result<Outcome> {
+    rewrite_run(root, key, "now", args, json, stdin).await
+}
+
+/// `codescout box <key> edit <entry> …`: replace the one occurrence of `old` in the entry.
+pub async fn edit(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+    _reason: &mut String,
+) -> Result<Outcome> {
+    rewrite_run(root, key, "edit", args, json, stdin).await
+}
+
+/// The `git commit` line of a changed entry, as `promote` prints it: the message and the path of
+/// the entry (repo-relative; quoted for a shell when it needs it) after `--`, so it commits that
+/// file alone, whatever else is staged.
+fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> String {
+    format!(
+        "git commit -m \"docs(trackers): {key}: {verb} {entry}\" -- {}",
+        shell_word(rel)
+    )
+}
+
+/// `word` as one shell word: as it is when it holds only the characters of a path that need no
+/// quote, in single quotes otherwise.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -468,12 +880,12 @@ mod tests {
     use std::sync::Mutex;
 
     /// A door that records each input and answers `create` by writing the entry file, as `doc`
-    /// does, with the key `<n>-<title words>`. Every other action is refused.
+    /// does, with the key `<n>-<title words>`, and `get` and `update` of an entry file by reading
+    /// and rewriting its body. Every other action is refused.
     struct FakeDoor {
         root: PathBuf,
         calls: Mutex<Vec<Value>>,
     }
-
     impl FakeDoor {
         fn new(r: &Repo) -> FakeDoor {
             FakeDoor {
@@ -485,14 +897,61 @@ mod tests {
         fn calls(&self) -> Vec<Value> {
             self.calls.lock().unwrap().clone()
         }
+
+        /// The file of the box `k` whose catalog id is `id`.
+        fn file_of(&self, id: &str) -> Option<PathBuf> {
+            let mut dirs = vec![self.root.join("docs/trackers/ledgers/k")];
+            while let Some(dir) = dirs.pop() {
+                for e in std::fs::read_dir(&dir).ok()?.flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else if crate::librarian::ids::artifact_id_from_abs(&path) == id {
+                        return Some(path);
+                    }
+                }
+            }
+            None
+        }
+
+        /// The frontmatter (up to and with its closing fence) and the body of an entry file.
+        fn split(text: &str) -> (&str, &str) {
+            let end = text[3..].find("\n---\n").expect("a frontmatter") + 3 + 5;
+            text.split_at(end)
+        }
+
+        /// `doc(get, full)`: the body of the entry; an id the folder has no file for is the refusal the
+        /// catalog gives for a row it lacks.
+        fn get(&self, input: &Value) -> Result<Value> {
+            let id = input["id"].as_str().unwrap();
+            let Some(path) = self.file_of(id) else {
+                return Err(RecoverableError::new(format!("unknown artifact id {id}")).into());
+            };
+            let text = std::fs::read_to_string(path).unwrap();
+            Ok(json!({"id": id, "body": FakeDoor::split(&text).1}))
+        }
+
+        /// `doc(update)` with a `body` patch: the file with its frontmatter kept.
+        fn update(&self, input: &Value) -> Result<Value> {
+            let id = input["id"].as_str().unwrap();
+            let path = self.file_of(id).expect("an update of a known entry");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let head = FakeDoor::split(&text).0.to_string();
+            let body = input["patch"]["body"].as_str().unwrap();
+            std::fs::write(&path, format!("{head}{body}")).unwrap();
+            Ok(json!({"id": id}))
+        }
     }
 
     #[async_trait::async_trait]
     impl DocDoor for FakeDoor {
         async fn call(&self, input: Value) -> Result<Value> {
             self.calls.lock().unwrap().push(input.clone());
-            if input["action"] != "create" {
-                anyhow::bail!("the fake door answers create only");
+            match input["action"].as_str() {
+                Some("get") => return self.get(&input),
+                Some("update") => return self.update(&input),
+                Some("create") => {}
+                _ => anyhow::bail!("the fake door answers create, get and update only"),
             }
             let n = self.calls.lock().unwrap().len();
             let slug = input["title"]
@@ -943,5 +1402,520 @@ mod tests {
             .path()
             .join("docs/trackers/ledgers/k/2026-11-21-cache-policy.md")
             .is_file());
+    }
+    const GOAL_AND_NOW: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
+    const CACHE: &str = "docs/trackers/ledgers/k/2026-11-05-cache-policy.md";
+
+    /// An entry of the box `k` with `body`, in the folder or in `archive/`.
+    fn entry_with(r: &Repo, name: &str, title: &str, status: &str, archived: bool, body: &str) {
+        let sub = if archived { "archive/" } else { "" };
+        r.write(
+            &format!("docs/trackers/ledgers/k/{sub}{name}.md"),
+            &format!(
+                "---\nentry_kind: finding\ntitle: {}\nstatus: {status}\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n{body}",
+                serde_json::to_string(title).unwrap()
+            ),
+        );
+    }
+
+    /// The box `k` with the live entry `2026-11-05-cache-policy` (`body`), all of it committed.
+    fn box_with_cache(body: &str) -> Repo {
+        let r = box_k(&["finding"], false);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            body,
+        );
+        committed(&r);
+        r
+    }
+
+    fn file_text(r: &Repo, rel: &str) -> String {
+        std::fs::read_to_string(r.path().join(rel)).unwrap()
+    }
+
+    /// `now` or `edit` through `door` with `args` and `stdin`, as [`now`] and [`edit`] run it after
+    /// the context is open.
+    async fn rewrite_through(
+        door: &FakeDoor,
+        verb: &str,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> Outcome {
+        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+            Ok((entry, change)) => rewrite(door, "k", &entry, &change, json).await,
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    #[tokio::test]
+    async fn now_replaces_the_now_section_and_prints_the_commit_line() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        // The entry is named by a fragment of its key; the text comes raw from stdin.
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "--text", "body", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-05-cache-policy\ngit commit -m \"docs(trackers): k: now 2026-11-05-cache-policy\" -- {CACHE}\n"
+            )
+        );
+        let text = file_text(&r, CACHE);
+        assert!(text.contains("## Now\n\nfresh state"), "{text}");
+        assert!(!text.contains("old state"), "{text}");
+        assert!(text.contains("## Goal\n\nkeep me\n"), "{text}");
+        // It does not commit and stages nothing: HEAD stays, the index is clean, the file is modified.
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+        assert_eq!(
+            git(r.path(), &["status", "--porcelain"]),
+            format!("M {CACHE}")
+        );
+        // `--json` carries the same line.
+        let out =
+            rewrite_through(&door, "now", &["cache", "{\"text\": \"again\"}"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "commit": format!("git commit -m \"docs(trackers): k: now 2026-11-05-cache-policy\" -- {CACHE}"),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn now_adds_the_section_to_an_entry_that_has_none() {
+        let r = box_with_cache("## Goal\n\nkeep me\n");
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "{\"text\": \"fresh state\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = file_text(&r, CACHE);
+        assert!(
+            text.contains("## Goal\n\nkeep me\n"),
+            "the other section stays: {text}"
+        );
+        assert!(text.contains("## Now\n\nfresh state"), "{text}");
+        assert_eq!(text.matches("## Now").count(), 1, "{text}");
+    }
+
+    #[tokio::test]
+    async fn edit_replaces_one_occurrence() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["Cache policy", "--old", "keep me", "--new", "kept"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-05-cache-policy\ngit commit -m \"docs(trackers): k: edit 2026-11-05-cache-policy\" -- {CACHE}\n"
+            )
+        );
+        assert_eq!(
+            file_text(&r, CACHE),
+            GOAL_AND_NOW_FILE.replace("keep me", "kept")
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+        // The JSON form and the raw `--text` form give the same fields; an empty `new` deletes.
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "{\"old\": \"old state\", \"new\": \"\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!file_text(&r, CACHE).contains("old state"));
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--text", "old", "-", "--new", "x"],
+            "kept",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(file_text(&r, CACHE).contains("## Goal\n\nx\n"));
+    }
+
+    /// The whole file of [`box_with_cache`] when its body is [`GOAL_AND_NOW`].
+    const GOAL_AND_NOW_FILE: &str = "---\nentry_kind: finding\ntitle: \"Cache policy\"\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n## Goal\n\nkeep me\n\n## Now\n\nold state\n";
+
+    #[tokio::test]
+    async fn edit_with_old_found_zero_times_refuses_and_says_so() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "absent text", "--new", "x"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("was not found in the entry"), "{out:?}");
+        assert_eq!(
+            file_text(&r, CACHE),
+            GOAL_AND_NOW_FILE,
+            "nothing was written"
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_with_old_found_twice_refuses_and_says_how_many() {
+        let r = box_with_cache("## Goal\n\nsame\n\n## Now\n\nsame\n");
+        let before = file_text(&r, CACHE);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(
+            &door,
+            "edit",
+            &["cache", "--old", "same", "--new", "x"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("was found 2 times"), "{out:?}");
+        assert_eq!(file_text(&r, CACHE), before, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn now_and_edit_name_the_candidates_when_the_entry_fits_two_live_entries() {
+        let r = box_k(&["finding"], false);
+        entry_with(
+            &r,
+            "2026-11-05-cache-a",
+            "Cache a",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        entry_with(
+            &r,
+            "2026-11-04-cache-b",
+            "Cache b",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        let door = FakeDoor::new(&r);
+        let files = |r: &Repo| {
+            (
+                file_text(r, "docs/trackers/ledgers/k/2026-11-05-cache-a.md"),
+                file_text(r, "docs/trackers/ledgers/k/2026-11-04-cache-b.md"),
+            )
+        };
+        let before = files(&r);
+        for (verb, args) in [
+            ("now", vec!["cache", "{\"text\": \"x\"}"]),
+            ("edit", vec!["cache", "--old", "keep me", "--new", "x"]),
+        ] {
+            let out = rewrite_through(&door, verb, &args, "", false).await;
+            assert_eq!(out.code, 2, "{verb}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{verb}: {out:?}");
+            assert!(
+                out.stdout.contains("fits 2 entries equally well"),
+                "{out:?}"
+            );
+            assert!(
+                out.stdout.contains("2026-11-05-cache-a  Cache a"),
+                "{out:?}"
+            );
+            assert!(
+                out.stdout.contains("2026-11-04-cache-b  Cache b"),
+                "{out:?}"
+            );
+            assert_eq!(files(&r), before, "{verb}: nothing was written");
+        }
+        assert_eq!(door.calls(), Vec::<Value>::new(), "the door was not asked");
+    }
+
+    #[tokio::test]
+    async fn a_write_that_would_land_on_another_entry_than_the_one_named_is_refused() {
+        // The box functions find an entry by its title. Two live entries of one title: the key names
+        // one of them, but the title is a tie, so the write is refused and names both.
+        let r = box_k(&["finding"], false);
+        entry_with(
+            &r,
+            "2026-11-05-cache-a",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        entry_with(
+            &r,
+            "2026-11-04-cache-b",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        // A closed entry whose title a live entry holds too: a write on the closed one would land on
+        // the live one.
+        entry_with(
+            &r,
+            "2026-10-01-old-draft",
+            "Retry budget",
+            "done",
+            false,
+            GOAL_AND_NOW,
+        );
+        entry_with(
+            &r,
+            "2026-11-02-retry",
+            "Retry budget",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        // An archived entry cannot be written.
+        entry_with(&r, "2026-09-01-gone", "Gone", "open", true, GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        for (wanted, says) in [
+            ("2026-11-05-cache-a", "2026-11-04-cache-b"),
+            ("2026-10-01-old-draft", "2026-11-02-retry"),
+            ("2026-09-01-gone", "is archived"),
+        ] {
+            let out =
+                rewrite_through(&door, "now", &[wanted, "{\"text\": \"x\"}"], "", false).await;
+            assert_eq!(out.code, 2, "{wanted}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{wanted}: {out:?}");
+            assert!(out.stdout.contains(says), "{wanted}: {out:?}");
+        }
+        assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was written");
+        // A closed entry that no live entry shares a title with can still be written.
+        entry_with(
+            &r,
+            "2026-10-02-closed",
+            "Closed one",
+            "done",
+            false,
+            GOAL_AND_NOW,
+        );
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["2026-10-02-closed", "{\"text\": \"x\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn now_and_edit_read_their_input_by_the_grammar_of_add() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let door = FakeDoor::new(&r);
+        let refused_with = |out: &Outcome, words: &str| {
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+            assert!(out.stdout.contains(words), "{words}: {out:?}");
+        };
+        let cases: &[(&str, &[&str], &str, &str)] = &[
+            // An unknown key is refused and the keys are named.
+            (
+                "now",
+                &["cache", "{\"text\": \"x\", \"bogus\": 1}"],
+                "",
+                "`bogus` is not a key",
+            ),
+            (
+                "edit",
+                &["cache", "{\"old\": \"a\", \"new\": \"b\", \"text\": \"c\"}"],
+                "",
+                "`text` is not a key",
+            ),
+            // No entry, no text, no old.
+            ("now", &[], "", "needs an entry"),
+            ("now", &["cache"], "", "no text was given"),
+            (
+                "now",
+                &["cache", "{\"text\": \"  \"}"],
+                "",
+                "`text` is missing or empty",
+            ),
+            (
+                "edit",
+                &["cache", "--new", "x"],
+                "",
+                "`old` is missing or empty",
+            ),
+            (
+                "edit",
+                &["cache", "--old", "keep me"],
+                "",
+                "`new` is missing",
+            ),
+            // The flags of another verb, and a flag given twice.
+            (
+                "now",
+                &["cache", "--old", "a"],
+                "",
+                "`--old` is not a flag of `now`",
+            ),
+            (
+                "edit",
+                &["cache", "--old", "a", "--old", "b", "--new", "x"],
+                "",
+                "`--old` is given twice",
+            ),
+            (
+                "now",
+                &["cache", "x", "y"],
+                "",
+                "unexpected argument(s): x y",
+            ),
+            // `--project` is a flag of `box`.
+            (
+                "now",
+                &["cache", "--project", "/x"],
+                "",
+                "give it before the box key",
+            ),
+            // The text from stdin and the text in the JSON are two sources of one field.
+            (
+                "now",
+                &["cache", "{\"text\": \"x\"}", "--text", "body", "-"],
+                "x",
+                "give the text once",
+            ),
+            // A control character that an escape in the JSON decoded to.
+            (
+                "now",
+                &["cache", "{\"text\": \"a\\u001bb\"}"],
+                "",
+                "decoded from an escape",
+            ),
+        ];
+        for (verb, args, stdin, words) in cases {
+            let out = rewrite_through(&door, verb, args, stdin, false).await;
+            refused_with(&out, words);
+        }
+        assert_eq!(
+            file_text(&r, CACHE),
+            GOAL_AND_NOW_FILE,
+            "nothing was written"
+        );
+        // `--encoded` takes the JSON a program made, control characters included.
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "{\"text\": \"a\\u001bb\"}", "--encoded"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        // `body` is the field the raw text of `add` goes to, and is `text` for `now`.
+        let out = rewrite_through(
+            &door,
+            "now",
+            &["cache", "{\"text\": \"x\", \"body\": \"y\"}"],
+            "",
+            false,
+        )
+        .await;
+        refused_with(&out, "give the text once");
+    }
+
+    #[tokio::test]
+    async fn now_in_a_linked_worktree_is_refused() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let wt = r.path().join("wt");
+        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
+        let wt_before = std::fs::read_to_string(wt.join(CACHE)).unwrap();
+        let mut reason = String::new();
+        let out = now(
+            &wt,
+            "k",
+            &strings(&["cache", "--text", "body", "-"]),
+            false,
+            &mut "b\n".as_bytes(),
+            &mut reason,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("linked worktree of the main checkout {main}:")),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k now …")),
+            "the remedy names the verb and the main checkout: {out:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join(CACHE)).unwrap(),
+            wt_before,
+            "nothing was written in the worktree"
+        );
+        // `edit` is refused the same way.
+        let out = edit(
+            &wt,
+            "k",
+            &strings(&["cache", "--old", "a", "--new", "b"]),
+            false,
+            &mut "".as_bytes(),
+            &mut reason,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} k edit …")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_commit_line_quotes_a_path_that_needs_it() {
+        assert_eq!(
+            commit_line("k", "now", "2026-11-05-a", "docs/k/2026-11-05-a.md"),
+            "git commit -m \"docs(trackers): k: now 2026-11-05-a\" -- docs/k/2026-11-05-a.md"
+        );
+        assert_eq!(
+            commit_line("k", "edit", "a", "dir with space/it's.md"),
+            "git commit -m \"docs(trackers): k: edit a\" -- 'dir with space/it'\\''s.md'"
+        );
     }
 }

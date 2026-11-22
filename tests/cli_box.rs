@@ -657,7 +657,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 }
 
 const CARD_START: &str = "box core: the verbs every box has";
-const CORE_LINE: &str = "core: add check find help list show (codescout box help)\n";
+const CORE_LINE: &str = "core: add check edit find help list now show (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -2268,5 +2268,358 @@ fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
         std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
         2,
         "the readme and the closed entry: nothing was written"
+    );
+}
+// ---- the core `now` and `edit` -------------------------------------------------------------------
+
+/// The key of a new entry of `residuals` whose body is `body`, filed by `add` (which commits it).
+fn residual_with_body(fx: &Fixture, title: &str, body: &str) -> String {
+    let file = body_file(fx, body);
+    let out = boxed(
+        fx,
+        &[
+            "residuals",
+            "add",
+            "--title",
+            title,
+            "--kind",
+            "residual",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    text(&out.stdout).trim_end().to_string()
+}
+
+fn entry_rel(key: &str) -> String {
+    format!("docs/trackers/ledgers/residuals/{key}.md")
+}
+
+const SECTIONS: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
+
+/// Run the printed commit line (a shell line) in the fixture project.
+fn run_printed_commit(fx: &Fixture, line: &str) -> std::process::Output {
+    Command::new("sh")
+        .args(["-c", line])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap()
+}
+
+// mutation: make `now` or `edit` commit the entry itself (HEAD moves), or print no line.
+#[test]
+fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    // `now`: the entry is named by a fragment of its title, the text comes raw from stdin.
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "now", "cache pol", "--text", "body", "-"],
+        "fresh state\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    let commit = format!("git commit -m \"docs(trackers): residuals: now {key}\" -- {rel}");
+    assert_eq!(lines, [key.as_str(), commit.as_str()], "{stdout}");
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("## Now\n\nfresh state"), "{entry}");
+    assert!(entry.contains("## Goal\n\nkeep me\n"), "{entry}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("M {rel}")
+    );
+    // The printed line is runnable and commits that file alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): residuals: now {key}\n\n{rel}")
+    );
+
+    // `edit`: one occurrence, by flags.
+    let out = boxed(
+        &fx,
+        &[
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let commit = format!("git commit -m \"docs(trackers): residuals: edit {key}\" -- {rel}");
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [key.as_str(), commit.as_str()]
+    );
+    assert!(std::fs::read_to_string(fx.root.join(&rel))
+        .unwrap()
+        .contains("## Goal\n\nkept\n"));
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    let done = run_printed_commit(&fx, stdout.lines().nth(1).unwrap());
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+
+    // A `now` on an entry with no `## Now` section adds one.
+    let bare = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "now", &bare, "{\"text\": \"started\"}"],
+        "",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let entry = std::fs::read_to_string(fx.root.join(entry_rel(&bare))).unwrap();
+    assert!(entry.contains("## Goal\n\ng\n"), "{entry}");
+    assert!(entry.contains("## Now\n\nstarted"), "{entry}");
+
+    // An occurrence count other than one refuses, says how many, and writes nothing.
+    let before = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    for (old, says) in [
+        ("absent text", "was not found in the entry"),
+        ("e", "times in the entry"),
+    ] {
+        let out = boxed(
+            &fx,
+            &["residuals", "edit", &key, "--old", old, "--new", "x"],
+        );
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+        assert!(stdout.contains(says), "{stdout}");
+        assert_eq!(std::fs::read_to_string(fx.root.join(&rel)).unwrap(), before);
+    }
+}
+
+/// The holder record a test process leaves while it holds the project write lock: take the
+/// OS-level flock of `.codescout/write.lock`, then write the record that names `holder`, in the
+/// order `write_guard::acquire` uses. Dropping the file releases the lock.
+fn hold_the_lock(fx: &Fixture, holder: &str) -> std::fs::File {
+    use fs4::fs_std::FileExt;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fx.root.join(".codescout/write.lock"))
+        .unwrap();
+    lock.try_lock_exclusive()
+        .expect("the test process takes the lock uncontested");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::write(
+        fx.root.join(".codescout/write.lock.holder"),
+        format!("{now_ms}\t{holder}"),
+    )
+    .unwrap();
+    lock
+}
+
+/// Every file of the box `residuals` with its bytes, in path order.
+fn residuals_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Run a write verb of `residuals` with the project write lock held by another process: it is
+/// refused with exit 2, names the holder, and the box is as it was.
+fn assert_a_held_lock_refuses(fx: &Fixture, args: &[&str]) {
+    let before = residuals_files(fx);
+    let lock = hold_the_lock(fx, "codescout:sid-beta append_entry");
+    let out = boxed(fx, args);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("codescout:sid-beta append_entry"),
+        "the refusal names the holder: {stdout}"
+    );
+    assert_eq!(
+        residuals_files(fx),
+        before,
+        "a refused write changes nothing"
+    );
+    drop(lock);
+}
+
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_now_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let body = body_file(&fx, "fresh state\n");
+    assert_a_held_lock_refuses(&fx, &["residuals", "now", &key, "--text", "body", &body]);
+}
+
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_edit_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+    );
+}
+
+// mutation: remove the `write_lock::take` call from `write::add`; the verb then exits 0.
+#[test]
+fn core_add_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let body = body_file(&fx, "b\n");
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "add",
+            "--title",
+            "Locked out",
+            "--kind",
+            "residual",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+}
+
+/// An entry file of `residuals` written by hand, so the catalog has no row for it.
+fn hand_written_entry(fx: &Fixture) -> String {
+    let key = "2026-11-20-by-hand";
+    std::fs::write(
+        fx.root.join(entry_rel(key)),
+        format!("---\nentry_kind: residual\ntitle: By hand\nstatus: open\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\n{SECTIONS}"),
+    )
+    .unwrap();
+    key.to_string()
+}
+
+// mutation: drop the `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs`;
+// the refusal is then the catalog's bare `unknown artifact id`.
+#[test]
+fn core_now_and_edit_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_reindex() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = hand_written_entry(&fx);
+    let before = residuals_files(&fx);
+    let body = body_file(&fx, "fresh state\n");
+    for args in [
+        vec!["residuals", "now", &key, "--text", "body", &body],
+        vec![
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+    ] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+        let first = stdout.lines().next().unwrap();
+        assert!(first.starts_with("NOT DONE — "), "{stdout}");
+        assert!(
+            first.contains("has no catalog row") && first.contains(&entry_rel(&key)),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("librarian(action=\"reindex\")"),
+            "the hint names the repair: {stdout}"
+        );
+        assert_eq!(residuals_files(&fx), before, "nothing was written");
+    }
+}
+
+#[test]
+fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the_reason() {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rows_before = box_rows(&fx).len();
+    let body = body_file(&fx, "fresh state\n");
+    let args = ["residuals", "now", &key, "--text", "body", &body];
+    let out = boxed(&fx, &args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // An entry that is not there: refused, and the row keeps the reason.
+    let missing = ["residuals", "now", "zzz-nothing", "--text", "body", &body];
+    let out = boxed(&fx, &[&missing[..], &["--json"][..]].concat());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap().to_string();
+    assert!(
+        reason.starts_with("no entry matches \"zzz-nothing\""),
+        "{reason}"
+    );
+    let rows = box_rows(&fx);
+    let rows = &rows[rows_before..];
+    assert_eq!(rows.len(), 2, "one row per run: {rows:?}");
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": "residuals", "verb": "now",
+            "args": [key, "--text", "body", body],
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[1].input["verb"], "now", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].input["args"],
+        serde_json::json!(["zzz-nothing", "--text", "body", body]),
+        "`--json` is not recorded: {:?}",
+        rows[1]
+    );
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
     );
 }
