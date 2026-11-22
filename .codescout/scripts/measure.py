@@ -11,7 +11,11 @@ the method, the window and the blind spot of each number:
   verb `open`), the `call:box` rows whose refusal says `no collection`, and the `memory` rows with
   `box: "runtime"`.
 
-Usage: codescout box measure [--days N] [--dry-run] [--db PATH]
+Usage: codescout box runtime measure [--days N] [--dry-run] [--db PATH]
+
+Run it as a verb of the root ledger (`codescout box runtime measure`), which commits the entry it files.
+The key-less `codescout box measure` runs it as a root verb, which commits nothing, so it refuses to
+file there; its `--dry-run` works in both forms.
 
 `--days` is the window, 30 by default. `--db` names another usage.db; the default is the `.codescout/usage.db`
 of this checkout, or of its main checkout when this is a linked worktree. `--dry-run` prints the entry and files nothing.
@@ -37,6 +41,8 @@ REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
 LEDGER = "docs/trackers/ledgers/runtime"
+# The key of the root ledger: the box key a verb of `runtime` runs under.
+LEDGER_KEY = "runtime"
 ARCHIVE = "archive"
 TRACKERS = "docs/trackers"
 TOPIC = "runtime-experiment"
@@ -480,12 +486,12 @@ class _Parser(argparse.ArgumentParser):
     """An argument parser whose error is one refusal line, not a usage block on stderr."""
 
     def error(self, message):
-        raise Refusal(f"{message}; the flags are --days N, --db PATH and --dry-run (codescout box measure --help)")
+        raise Refusal(f"{message}; the flags are --days N, --db PATH and --dry-run (codescout box runtime measure --help)")
 
 
 
 def parse_args(argv):
-    parser = _Parser(prog="codescout box measure", add_help=True)
+    parser = _Parser(prog="codescout box runtime measure", add_help=True)
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS)
     parser.add_argument("--db", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -493,6 +499,14 @@ def parse_args(argv):
     if args.days < 1:
         raise Refusal("--days must be 1 or more; give a whole number of days such as --days 30")
     return args
+
+
+def _box_key():
+    """The box key this run has, or `None` when it runs as a root verb (no box variables)."""
+    try:
+        return codescout.box.key()
+    except codescout.CodescoutError:
+        return None
 
 
 def run(argv, now=None):
@@ -509,6 +523,11 @@ def run(argv, now=None):
 
 def _run(argv, now):
     args = parse_args(argv)
+    if not args.dry_run and _box_key() != LEDGER_KEY:
+        raise Refusal(
+            "not run as a verb of the root ledger, so the entry would not be committed; "
+            "run `codescout box runtime measure` (or add --dry-run to print it)"
+        )
     now = now or datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
     # The window is `days` dates ending today, both counted.
@@ -534,7 +553,7 @@ def _run(argv, now):
             numbers["navigation_why"] = f"the usage database could not be read: {e}"
         finally:
             conn.close()
-    command_line = ("codescout box measure " + " ".join(argv)).strip()
+    command_line = ("codescout box runtime measure " + " ".join(argv)).strip()
     title, body = render(numbers, since_day, today, args.days, source, command_line)
     if args.dry_run:
         print(title)

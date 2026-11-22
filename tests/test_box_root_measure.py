@@ -477,3 +477,22 @@ def test_a_db_found_by_fallback_is_named_as_read_and_chosen_by_fallback(world, m
     assert f"read: {project / '.codescout' / 'usage.db'}" in nav
     assert "chosen by fallback" in nav
     assert "the usage.db the door writes for this checkout" not in nav
+
+
+def test_a_run_outside_the_root_ledger_refuses_to_file_and_a_dry_run_still_prints(world, capsys):
+    # The key-less `codescout box measure` is a root verb: no box variables, and nothing it files
+    # would be committed. Only `codescout box runtime measure` files the entry.
+    def no_box():
+        raise world.CodescoutError("CODESCOUT_BOX_KEY is not set")
+
+    world.box.key = no_box
+    db = empty_db(world)
+    code = world.verb.run(["--db", str(db)], now=NOW)
+    out = capsys.readouterr().out
+    assert code == 2
+    assert out.startswith(REFUSAL + "not run as a verb of the root ledger"), out
+    assert "codescout box runtime measure" in out, out
+    assert world.creates == []
+    code = world.verb.run(["--dry-run", "--db", str(db)], now=NOW)
+    assert code == 0
+    assert world.creates == []
