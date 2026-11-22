@@ -239,7 +239,9 @@ enum Commands {
     /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
     /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
     /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
-    /// `git commit` line to run. `decisions` and `timeline` also run with no key, over every box.
+    /// `git commit` line to run. In a box whose readme says `commit: batched`, all of these
+    /// record the write instead and print `pending: committed at the end of the turn`;
+    /// `codescout box flush` commits it. `decisions` and `timeline` also run with no key, over every box.
     /// A box write is refused in a linked git worktree.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. A verb that is not a core verb runs the script

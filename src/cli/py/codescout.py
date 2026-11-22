@@ -575,10 +575,13 @@ class _Box:
     the one door the core verbs use and takes the project write lock; the helper runs no `git`
     command and stages nothing. `add` commits the entry it files when the readme says
     `commit: new-entries`; `now`, `edit` and `close` leave the commit to the verb that called them.
+    In a box whose readme says `commit: batched`, each write is recorded instead and
+    `codescout box flush` commits it at the end of the turn; the answer then carries
+    `"pending": true` and no `commit` string, so the helper prints no commit note for it.
     On success the helper prints what the core said about committing on its own stderr: the
     `git add … && git commit …` line that `now`, `edit` and `close` answer with, and the commit
-    notes of `add` ("committed <sha>", "not committed: <reason>"). Nothing is written to stdout;
-    the return value is the key alone.
+    notes of `add` ("committed <sha>", "not committed: <reason>"); it relays only a `commit`
+    string. Nothing is written to stdout; the return value is the key alone.
     """
 
     def key(self):
