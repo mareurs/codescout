@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: '`section_write_reads_and_writes_under_one_lease` fails with "lock timed out" on a loaded host'
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> mitigated codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
-unverified: 'Not established: that `fsync` stalls caused the one failure (the mechanism is read from the code; the 6.48 s run is consistent with a five-second wait but nothing timed the transaction); how often it fails (the report names six runs of the test, two inside full lane runs, one alone and three in filtered runs, with one failure; that count is from the report, not rerun by the filer); the filer did not reproduce it. The failing run''s log was not kept. No fix exists, so there is no regression test.'
+unverified: 'Not established: that the original test failed because of fsync stalls (the mechanism was read from the code, nothing timed the transaction); that the retrying test survives a loaded host (the flake was never reproduced, only the retry helper is tested); how often the original failed (one failure in six runs, from the report). The production limit of five seconds is unchanged.'
 ---
 
 ## Summary
@@ -47,15 +49,20 @@ The report lines quoted in Symptom. No log of the failing run was kept beyond th
 
 ## Fix
 
-Not started. Options for the operator: make the lock-wait limit injectable (a parameter of `prepare`) so the test can pass a generous one; or make the test tolerate the timeout (retry the call) since the production refusal is the designed answer to a contended lock. Do not widen the production limit for a test. The related bug `docs/trackers/ledgers/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md` touches the same constant.
+The test retries the timeout, in `src/memory/guarded.rs` (`retry_on_lock_timeout`, four calls at most, only for `LockTimedOut`), as a caller of the tool would, because the timeout is the designed answer to a contended lease. The limit stays five seconds in production. The options listed were: make the lock-wait limit injectable (a parameter of `prepare`) so the test can pass a generous one; or make the test tolerate the timeout (retry the call) since the production refusal is the designed answer to a contended lock. Do not widen the production limit for a test. The related bug `docs/trackers/ledgers/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md` touches the same constant.
 
 ## Tests added
 
-None. The bug is open.
+In `src/memory/guarded.rs`: `a_lock_timeout_is_retried_until_the_call_succeeds` and `a_lock_timeout_is_given_up_after_the_last_attempt` (both red before, on assertions) and `an_error_that_is_not_the_lock_timeout_is_not_retried` (a guard). Two mutations of the helper (retry any error, one attempt too many) were each killed. The flake itself was not reproduced, so no test shows the original test surviving a loaded host.
 
 ## Workarounds
 
 Rerun the test alone; it passes. In the gate, a single red of this name with "lock timed out" is this bug, not a locking defect, provided the same test passes on a rerun.
+
+## Fix provenance
+
+- **SHA:** 9d22d8d11 (experiments)
+- **patch-id:** 1ec7c4ce078721dbc5426281b4619f4202af5c92
 
 ## Resume
 
@@ -67,3 +74,7 @@ Run `scripts/with-slot.sh cargo nextest run --workspace --no-default-features -E
 - `.superpowers/sdd/2026-11-19-memory-intent-core-step-1/final-fix-wave-report.md` (git-ignored; the measurement)
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+
+## Closed
+
+Mitigated in 9d22d8d11: the test retries the lock timeout as a caller would; the production limit is unchanged and the flake was never reproduced.
