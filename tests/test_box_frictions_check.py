@@ -167,20 +167,6 @@ def with_vocabulary(monkeypatch, tmp_path, *known):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
 
 
-@pytest.mark.parametrize(
-    "one, other",
-    [("python-env", "python_env"), ("Env", "env"), ("os-package", "os-packages"), ("a/b", "ab")],
-)
-def test_tags_that_differ_only_in_spelling_are_a_finding(world, monkeypatch, capsys, one, other):
-    world.add("2026-11-10-a", status="inbox", tags=[one])
-    world.add("2026-11-10-b", status="inbox", tags=[other])
-    code, out = run(world, monkeypatch, capsys)
-    assert code == 1, out
-    assert f"tags {one!r} and {other!r} differ only in spelling" in out or (
-        f"tags {other!r} and {one!r} differ only in spelling" in out
-    ), out
-
-
 def test_a_tag_used_once_and_not_known_is_a_finding(world, monkeypatch, capsys, tmp_path):
     with_vocabulary(monkeypatch, tmp_path, "system")
     world.add("2026-11-10-a", status="inbox", tags=["system", "brand-new"])
@@ -205,13 +191,10 @@ def test_a_tag_used_twice_is_clean_even_when_unknown(world, monkeypatch, capsys,
     assert run(world, monkeypatch, capsys) == (0, "")
 
 
-def test_a_missing_vocabulary_skips_the_once_used_finding(world, monkeypatch, capsys, tmp_path):
+def test_a_missing_vocabulary_skips_the_tag_finding(world, monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
     world.add("2026-11-10-a", status="inbox", tags=["brand-new"])
     assert run(world, monkeypatch, capsys) == (0, "")
-    world.add("2026-11-10-b", status="inbox", tags=["brand_new"])
-    code, out = run(world, monkeypatch, capsys)
-    assert code == 1 and "differ only in spelling" in out, out
 
 
 def test_entries_without_tags_add_no_finding(world, monkeypatch, capsys, tmp_path):

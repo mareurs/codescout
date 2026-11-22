@@ -74,6 +74,10 @@ pub struct Findings {
     /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
     /// `scratch`.
     pub notes: Vec<String>,
+    /// One line for each set of tags that differ only in spelling (case, `-`, `_`, `/` or one
+    /// trailing `s`): `tags 'a' and 'b' differ only in spelling; keep one`. The tags of every entry
+    /// of the folder count, archived ones included.
+    pub tag_drift: Vec<String>,
 }
 
 impl Findings {
@@ -85,7 +89,42 @@ impl Findings {
             && self.unread.is_empty()
             && self.readme_over_budget.is_none()
             && self.reserved_key.is_none()
+            && self.tag_drift.is_empty()
     }
+}
+
+/// What two spellings of one tag share: lower case, no `-`, `_` or `/`, one trailing `s` dropped.
+fn tag_key(tag: &str) -> String {
+    let key: String = tag
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | '/'))
+        .collect();
+    match key.strip_suffix('s') {
+        Some(stem) if !stem.is_empty() => stem.to_string(),
+        _ => key,
+    }
+}
+
+/// The lines of [`Findings::tag_drift`] for the tags `tags` (repeats do not matter): one for each
+/// group of two or more spellings that share a [`tag_key`], in the order of the key.
+fn tag_drift<'a>(tags: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut groups: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> =
+        std::collections::BTreeMap::new();
+    for tag in tags {
+        groups.entry(tag_key(tag)).or_default().insert(tag);
+    }
+    groups
+        .into_values()
+        .filter(|spellings| spellings.len() > 1)
+        .map(|spellings| {
+            let names: Vec<String> = spellings.iter().map(|s| format!("'{s}'")).collect();
+            format!(
+                "tags {} differ only in spelling; keep one",
+                names.join(" and ")
+            )
+        })
+        .collect()
 }
 
 /// The repo-relative readme of the collection folder `dir` and the bytes of its body: the bytes
@@ -131,6 +170,15 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
         .collect();
+    let tag_drift = tag_drift(
+        loaded
+            .tree
+            .collections
+            .iter()
+            .filter(|c| c.dir == loaded.dir)
+            .flat_map(|c| &c.entries)
+            .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
+    );
     let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
     // `help` and `new` make a box unreachable (a finding); `scratch` is only noted.
     let reserved = RESERVED_KEYS.contains(&key);
@@ -155,6 +203,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
         reserved_key,
         notes,
+        tag_drift,
     })
 }
 
@@ -212,6 +261,7 @@ fn render_text(f: &Findings) -> String {
         ("shadowed scripts", &shadowed),
         ("readme over budget", &over_budget),
         ("reserved key", &reserved),
+        ("tag drift", &f.tag_drift),
     ] {
         push_list(&mut text, label, list);
     }
@@ -293,6 +343,7 @@ pub fn check_box(
                     "limit": README_BODY_BUDGET,
                 })),
                 "reserved_key": f.reserved_key,
+                "tag_drift": f.tag_drift,
                 "notes": f.notes,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
@@ -371,6 +422,70 @@ mod tests {
             let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
             (String::from_utf8(out).unwrap(), o)
         }
+    }
+
+    /// An entry `name` with these `tags` (a YAML flow sequence body, e.g. `a, b`).
+    fn tagged(r: &Repo, name: &str, tags: &str) {
+        r.write(
+            &format!("docs/trackers/ledgers/l/{name}.md"),
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\n\
+                 created: 2026-11-10\ntags: [{tags}]\n---\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn tags_that_differ_only_in_spelling_are_a_finding() {
+        for (one, other) in [
+            ("python-env", "python_env"),
+            ("Env", "env"),
+            ("os-package", "os-packages"),
+            ("a/b", "ab"),
+        ] {
+            let r = Repo::new();
+            tagged(&r, "a", one);
+            tagged(&r, "b", other);
+            let (text, o) = r.check(false);
+            assert_eq!(o.code, 1, "{one} {other}: {text}");
+            let mut names = [one, other];
+            names.sort_unstable();
+            assert!(
+                text.contains(&format!(
+                    "tag drift (1):\n- tags '{}' and '{}' differ only in spelling; keep one\n",
+                    names[0], names[1]
+                )),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn tags_that_agree_or_that_are_absent_are_clean() {
+        let r = Repo::new();
+        tagged(&r, "a", "system, harness-script");
+        tagged(&r, "b", "system");
+        tagged(&r, "c", "");
+        r.entry("d", "open", &[]);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn the_tag_drift_is_in_json() {
+        let r = Repo::new();
+        tagged(&r, "a", "python-env");
+        tagged(&r, "b", "python_env");
+        let (_, o) = r.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(
+            v["tag_drift"],
+            serde_json::json!([
+                "tags 'python-env' and 'python_env' differ only in spelling; keep one"
+            ])
+        );
+        assert_eq!(o.code, 1);
     }
 
     #[test]
