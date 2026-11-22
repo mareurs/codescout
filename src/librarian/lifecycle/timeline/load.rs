@@ -4,7 +4,9 @@
 //! cited document may sit in another box. This module finds the file a key names and parses only
 //! the files a box's decisions need, never the whole tree:
 //!
-//! - [`tracked_markdown`] lists the repository's tracked markdown (git, not a directory walk).
+//! - [`repo_markdown`] lists the repository's markdown the way the lifecycle scan does: tracked
+//!   files and untracked files git does not ignore, because a new decision is the record before
+//!   anyone commits it (git, not a directory walk).
 //! - [`KeyIndex`] maps each key to the paths that spell it; only a key with exactly one path is
 //!   a citation that can be followed.
 //! - [`load_for_box`] reads the box's own documents, then every document they cite, then the
@@ -15,20 +17,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::process::Command;
 
 use anyhow::{anyhow, bail};
 use chrono::NaiveDate;
 
 use crate::librarian::frontmatter;
-use crate::librarian::identity::grammar::Reference;
 use crate::librarian::identity::key::{key_of, Key};
 use crate::librarian::lifecycle::anchor::{hash_text, target_text, AnchorTarget};
+use crate::librarian::lifecycle::checks::local_target;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, TRACKERS_DIR};
 use crate::librarian::lifecycle::relations::{relations, Relation};
-use crate::librarian::lifecycle::scan::git;
+use crate::librarian::lifecycle::scan::{
+    git, is_tracker_file, portable_reason, require_top_level, GitFor,
+};
 use crate::librarian::lifecycle::tree::closed_of;
-use crate::librarian::read_door::{self, ReadError};
+use crate::librarian::read_door::{self, ReadDoor, ReadError};
 
 /// The `entry_kind` of a decision.
 const DECISION_KIND: &str = "decision";
@@ -78,30 +83,54 @@ impl KeyIndex {
     }
 }
 
-/// The repo-relative paths of the markdown files git tracks at `root`, sorted, `/`-separated.
-/// Untracked files are not listed. `root` must be the top level of a git checkout: every project
-/// has git (operator decision of 2026-11-18), so anything else is an error that says to run
-/// `git init`.
-pub fn tracked_markdown(root: &Path) -> anyhow::Result<Vec<String>> {
-    require_git_top_level(root)?;
-    let out = git(root)
-        .args(["ls-files", "-z", "--", ":(icase)*.md"])
+/// The repo-relative paths of the markdown files of the checkout at `root`, sorted and
+/// `/`-separated: tracked files and untracked files git does not ignore (`ls-files --cached
+/// --others --exclude-standard`, as the lifecycle scan lists them), so a decision written but not
+/// yet committed is in the index. A path git lists twice (a merge conflict lists one per stage; a
+/// file deleted from disk is still listed as tracked) appears once. A path that is not UTF-8 is
+/// dropped: git lists it, but it cannot spell a key. `root` must be the top level of a git
+/// checkout: every project has git (operator decision of 2026-11-18), so a directory with no
+/// repository is an error that says to run `git init`; a subfolder of a repository is an error
+/// that says it is not the top level.
+pub fn repo_markdown(root: &Path) -> anyhow::Result<Vec<String>> {
+    repo_markdown_with(root, &git)
+}
+
+fn repo_markdown_with(root: &Path, git_for: GitFor) -> anyhow::Result<Vec<String>> {
+    // Git's messages are read to tell "no repository" from every other failure, so they are
+    // asked for in the C locale.
+    let c_locale = |dir: &Path| -> Command {
+        let mut cmd = git_for(dir);
+        cmd.env("LC_ALL", "C");
+        cmd
+    };
+    if let Err(e) = require_top_level(root, &c_locale) {
+        if e.to_string().contains("not a git repository") {
+            bail!(
+                "this directory is not a git repository; the timeline reads the files git lists, \
+                 so run `git init` at the project root (every project has git)"
+            );
+        }
+        return Err(e);
+    }
+    let out = c_locale(root)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ":(icase)*.md",
+        ])
         .output()
-        .map_err(|e| {
-            anyhow!(
-                "cannot run `git` to list the markdown of `{}`: {e}",
-                root.display()
-            )
-        })?;
+        .map_err(|e| anyhow!("cannot run `git` to list the markdown files: {e}"))?;
     if !out.status.success() {
         bail!(
-            "cannot list the tracked markdown of `{}`: {}",
-            root.display(),
+            "cannot list the markdown files: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    // Git lists a path with a merge conflict once per stage. A path that is not UTF-8 cannot
-    // spell a key, so it has no place in a key index.
     let paths: BTreeSet<String> = out
         .stdout
         .split(|b| *b == 0)
@@ -112,29 +141,6 @@ pub fn tracked_markdown(root: &Path) -> anyhow::Result<Vec<String>> {
     Ok(paths.into_iter().collect())
 }
 
-/// The error for a directory that is not the top of a git checkout.
-fn require_git_top_level(root: &Path) -> anyhow::Result<()> {
-    let not_git = || {
-        anyhow!(
-            "`{}` is not the top level of a git repository; the timeline reads tracked files, \
-             so run `git init` there (every project has git)",
-            root.display()
-        )
-    };
-    let out = git(root)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|e| anyhow!("cannot run `git` at `{}`: {e}", root.display()))?;
-    if !out.status.success() {
-        return Err(not_git());
-    }
-    let top = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
-    match (Path::new(&top).canonicalize(), root.canonicalize()) {
-        (Ok(top), Ok(root_real)) if top == root_real => Ok(()),
-        _ => Err(not_git()),
-    }
-}
-
 /// One parsed document of the set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
@@ -142,7 +148,8 @@ pub struct Doc {
     pub rel_path: String,
     /// Where the file sits under `docs/trackers/<lifecycle>/`; `None` for any other file.
     pub placement: Option<Placement>,
-    /// `Some` only when the frontmatter parses as an entry.
+    /// `Some` only when the frontmatter parses as an entry. A document whose frontmatter is
+    /// broken therefore reads as a non-decision; box `check` is what reports it.
     pub meta: Option<EntryMeta>,
     /// Every `File` or `Entry` citation on a label line.
     pub relations: Vec<Relation>,
@@ -150,24 +157,36 @@ pub struct Doc {
     pub closed: Option<NaiveDate>,
 }
 
-/// The documents a box's decisions need, and the index that resolves keys over the whole
-/// repository (or, for [`DocSet::from_texts`], over exactly the given paths).
+/// The documents a box's decisions need, and the index that resolves keys over the repository's
+/// markdown (or, for [`DocSet::from_texts`], over exactly the given paths).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocSet {
     /// Keyed by `rel_path`.
     pub docs: BTreeMap<String, Doc>,
+    /// Every path of the listing except the files that were gone from the disk when the loader
+    /// went to read them.
     pub index: KeyIndex,
+    /// Files outside `docs/trackers` that were cited but could not be read (not UTF-8, a symlink
+    /// out of the repository, deny-listed): repo-relative path to the reason, which names no
+    /// machine path.
+    pub unreadable: BTreeMap<String, String>,
 }
 
 impl DocSet {
     /// The document `key` names. `Err` unless the key names exactly one path and that document is
     /// in the set. The error is what the index says: `One` means the key is unique but its file
-    /// was not loaded.
+    /// was not loaded (beyond the loader's depth, or unreadable, see [`DocSet::unreadable`]);
+    /// `None` also covers a file that was gone from the disk.
     pub fn doc_of(&self, key: &Key) -> Result<&Doc, Resolution<'_>> {
         match self.index.resolve(key) {
             Resolution::One(path) => self.docs.get(path).ok_or(Resolution::One(path)),
             other => Err(other),
         }
+    }
+
+    /// Why the file at `path` could not be read, when the loader tried and failed.
+    pub fn unreadable(&self, path: &str) -> Option<&str> {
+        self.unreadable.get(path).map(String::as_str)
     }
 
     /// Whether `doc` is an entry of kind `decision`.
@@ -191,12 +210,14 @@ impl DocSet {
         DocSet {
             docs: parsed,
             index: KeyIndex::from_paths(paths),
+            unreadable: BTreeMap::new(),
         }
     }
 }
 
 /// Parse one document. `None` when its path gives no key. A frontmatter block that does not
-/// parse leaves `meta` and `closed` empty; the relations come from the body either way.
+/// parse leaves `meta` and `closed` empty (the document reads as a non-decision; box `check`
+/// reports the broken block); the relations come from the body either way.
 fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
     let key = key_of(rel_path).ok()?;
     let (meta, closed) = match frontmatter::parse(text) {
@@ -214,21 +235,10 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
 }
 
 /// The paths a document's relations cite that name exactly one file. Only a citation with no repo
-/// qualifier is followed, as `checks::local_target` does: another repository's document is not
-/// in this checkout.
+/// qualifier is followed (`checks::local_target`): another repository's document is not in this
+/// checkout.
 fn cited_paths<'a>(doc: &Doc, index: &'a KeyIndex) -> Vec<&'a str> {
     unique_paths(doc.relations.iter(), index)
-}
-
-/// The key a relation cites in this repository: a `File` or `Entry` citation with no repo qualifier.
-fn local_key(r: &Relation) -> Option<&Key> {
-    match &r.reference {
-        Reference::File { repo: None, key }
-        | Reference::Entry {
-            repo: None, key, ..
-        } => Some(key),
-        _ => None,
-    }
 }
 
 /// The paths `relations` cite whose key names exactly one file.
@@ -237,7 +247,7 @@ fn unique_paths<'a, 'r>(
     index: &'a KeyIndex,
 ) -> Vec<&'a str> {
     relations
-        .filter_map(local_key)
+        .filter_map(local_target)
         .filter_map(|key| match index.resolve(key) {
             Resolution::One(path) => Some(path),
             _ => None,
@@ -255,28 +265,72 @@ fn successor_paths<'a>(doc: &Doc, index: &'a KeyIndex) -> Vec<&'a str> {
     )
 }
 
-/// Read and parse `paths` not yet in `docs`. A tracked file that is gone from the disk (deleted,
-/// not yet staged) is left out; any other failed read is an error naming the file.
-fn load_paths<'p>(
-    root: &Path,
-    paths: impl IntoIterator<Item = &'p str>,
-    docs: &mut BTreeMap<String, Doc>,
-) -> anyhow::Result<()> {
-    let door = read_door::for_project(root);
-    for rel_path in paths {
-        if docs.contains_key(rel_path) {
-            continue;
-        }
-        let text = match door.text(&root.join(rel_path)) {
-            Ok(text) => text,
-            Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => bail!("cannot read `{rel_path}`: {}", e.into_anyhow()),
-        };
-        if let Some(doc) = parse_doc(rel_path, &text) {
-            docs.insert(rel_path.to_string(), doc);
+/// Reads and parses files one batch at a time, and remembers what became of each path.
+struct Loader<'r> {
+    root: &'r Path,
+    door: ReadDoor,
+    /// The root as the door and the OS may spell it, for `portable_reason`.
+    canonical_root: Option<std::path::PathBuf>,
+    docs: BTreeMap<String, Doc>,
+    /// Listed paths whose file was gone from the disk.
+    missing: BTreeSet<String>,
+    unreadable: BTreeMap<String, String>,
+    /// Every path already tried, whatever came of it.
+    seen: BTreeSet<String>,
+}
+
+impl<'r> Loader<'r> {
+    fn new(root: &'r Path) -> Loader<'r> {
+        Loader {
+            root,
+            door: read_door::for_project(root),
+            canonical_root: root.canonicalize().ok(),
+            docs: BTreeMap::new(),
+            missing: BTreeSet::new(),
+            unreadable: BTreeMap::new(),
+            seen: BTreeSet::new(),
         }
     }
-    Ok(())
+
+    /// Read and parse each of `paths` not tried before. A file gone from the disk is noted in
+    /// `missing`. Any other failed read is an error when the file is under `docs/trackers` (a box
+    /// that cannot be read whole must not be judged), and is noted in `unreadable` otherwise: a
+    /// cited document outside the trackers only supplies a citation or a `closed:` date.
+    fn load<'p>(&mut self, paths: impl IntoIterator<Item = &'p str>) -> anyhow::Result<()> {
+        for rel_path in paths {
+            if !self.seen.insert(rel_path.to_string()) {
+                continue;
+            }
+            match self.door.text(&self.root.join(rel_path)) {
+                Ok(text) => {
+                    if let Some(doc) = parse_doc(rel_path, &text) {
+                        self.docs.insert(rel_path.to_string(), doc);
+                    }
+                }
+                Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    self.missing.insert(rel_path.to_string());
+                }
+                Err(e) => {
+                    let reason = self.reason(&e, rel_path);
+                    if is_tracker_file(rel_path) {
+                        bail!(
+                            "cannot read tracker file `{rel_path}`: {reason}; \
+                             the box cannot be judged without it"
+                        );
+                    }
+                    self.unreadable.insert(rel_path.to_string(), reason);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reason(&self, e: &ReadError, rel_path: &str) -> String {
+        let roots: Vec<&Path> = std::iter::once(self.root)
+            .chain(self.canonical_root.as_deref())
+            .collect();
+        portable_reason(e, &roots, rel_path)
+    }
 }
 
 /// Whether `path` lies below the folder `dir` (repo-relative; a trailing `/` is ignored).
@@ -285,92 +339,111 @@ fn is_under(path: &str, dir: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The documents the decisions of the boxes in `box_dirs` need, over the tracked markdown of
-/// `root`: every markdown file under each box folder (its `archive/` part included), then every
-/// document those cite, then every document the cited decisions cite (one level further), then
-/// the successor each loaded document's `**Superseded by:**` line names. A cited key that names
-/// two files or none adds no document; the returned index still holds every tracked path, so a
-/// reader can say why. Only these files are parsed.
+/// The documents the decisions of the boxes in `box_dirs` need, over the markdown of `root` (see
+/// [`repo_markdown`]): every markdown file under each box folder (its `archive/` part included),
+/// then every document those cite, then every document the cited decisions cite (one level
+/// further), then the successor each loaded document's `**Superseded by:**` line names. Only a
+/// citation with no repo qualifier is followed, and a cited key that names two files or none adds
+/// no document; the returned index holds every listed path whose file exists, so a reader can say
+/// why a key did not resolve. Only the files named above are parsed.
 pub fn load_for_box(root: &Path, box_dirs: &[String]) -> anyhow::Result<DocSet> {
-    load_with(root, tracked_markdown(root)?, box_dirs)
+    load_with(root, repo_markdown(root)?, box_dirs)
 }
 
-fn load_with(root: &Path, tracked: Vec<String>, box_dirs: &[String]) -> anyhow::Result<DocSet> {
-    let box_paths: Vec<&str> = tracked
+fn load_with(root: &Path, listed: Vec<String>, box_dirs: &[String]) -> anyhow::Result<DocSet> {
+    let box_paths: Vec<&str> = listed
         .iter()
         .map(String::as_str)
         .filter(|p| box_dirs.iter().any(|d| is_under(p, d)))
         .collect();
-    let index = KeyIndex::from_paths(tracked.iter().cloned());
-    let mut docs: BTreeMap<String, Doc> = BTreeMap::new();
+    let index = KeyIndex::from_paths(listed.iter().cloned());
+    let mut loader = Loader::new(root);
 
     // The box itself.
-    load_paths(root, box_paths.iter().copied(), &mut docs)?;
+    loader.load(box_paths.iter().copied())?;
 
     // What the box's documents cite.
     let cited: BTreeSet<&str> = box_paths
         .iter()
-        .filter_map(|p| docs.get(*p))
+        .filter_map(|p| loader.docs.get(*p))
         .flat_map(|d| cited_paths(d, &index))
         .collect();
-    load_paths(root, cited.iter().copied(), &mut docs)?;
+    loader.load(cited.iter().copied())?;
 
     // What the cited decisions cite: one level further, and no more.
     let second: BTreeSet<&str> = cited
         .iter()
-        .filter_map(|p| docs.get(*p))
+        .filter_map(|p| loader.docs.get(*p))
         .filter(|d| DocSet::is_decision(d))
         .flat_map(|d| cited_paths(d, &index))
         .collect();
-    load_paths(root, second.iter().copied(), &mut docs)?;
+    loader.load(second.iter().copied())?;
 
     // The successors of everything loaded, following a chain of supersessions to its end.
     loop {
-        let successors: BTreeSet<&str> = docs
+        let successors: BTreeSet<&str> = loader
+            .docs
             .values()
             .flat_map(|d| successor_paths(d, &index))
-            .filter(|p| !docs.contains_key(*p))
+            .filter(|p| !loader.seen.contains(*p))
             .collect();
-        let before = docs.len();
-        load_paths(root, successors, &mut docs)?;
-        if docs.len() == before {
+        if successors.is_empty() {
             break;
         }
+        loader.load(successors)?;
     }
-    Ok(DocSet { docs, index })
+
+    // A listed file that was gone from the disk names nothing: a key that only it spelled
+    // resolves to no document.
+    let index = KeyIndex::from_paths(
+        listed
+            .iter()
+            .filter(|p| !loader.missing.contains(*p))
+            .cloned(),
+    );
+    Ok(DocSet {
+        docs: loader.docs,
+        index,
+        unreadable: loader.unreadable,
+    })
 }
 
 /// [`load_for_box`] over every collection folder under `docs/trackers/{ledgers,streams,temp}`,
-/// archived collections included (a folder is a collection when a tracked file places in it).
+/// archived collections included (a folder is a collection when a listed file places in it).
 pub fn load_all_decision_boxes(root: &Path) -> anyhow::Result<DocSet> {
-    let tracked = tracked_markdown(root)?;
-    let dirs: BTreeSet<String> = tracked
+    let listed = repo_markdown(root)?;
+    let dirs: BTreeSet<String> = listed
         .iter()
         .filter(|p| is_under(p, TRACKERS_DIR))
         .filter_map(|p| place(p).and_then(Result::ok))
         .map(|placement| placement.collection_dir)
         .collect();
     let dirs: Vec<String> = dirs.into_iter().collect();
-    load_with(root, tracked, &dirs)
+    load_with(root, listed, &dirs)
 }
 
 /// What an anchor's target hashes to in the working tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnchorState {
     Hash(String),
-    /// The target cannot be hashed; the text says why.
+    /// The target cannot be hashed; the text says why and names no machine path.
     Gone(String),
 }
 
 /// The hash of `t` in the file as it is on disk now (uncommitted edits included).
 pub fn hash_in_worktree(root: &Path, t: &AnchorTarget) -> AnchorState {
-    let door = read_door::for_project(root);
-    let text = match door.text(&root.join(t.path())) {
+    let loader = Loader::new(root);
+    let text = match loader.door.text(&root.join(t.path())) {
         Ok(text) => text,
         Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return AnchorState::Gone("file is missing".to_string())
         }
-        Err(e) => return AnchorState::Gone(format!("file cannot be read: {}", e.into_anyhow())),
+        Err(e) => {
+            return AnchorState::Gone(format!(
+                "file cannot be read: {}",
+                loader.reason(&e, t.path())
+            ))
+        }
     };
     match target_text(&text, t) {
         Ok(cut) => AnchorState::Hash(hash_text(&cut)),
@@ -574,18 +647,158 @@ mod tests {
         let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
         assert!(set.doc_of(&k("new")).is_ok(), "{:?}", paths(&set));
     }
-
     #[test]
-    fn an_untracked_markdown_file_is_not_in_the_index() {
+    fn an_untracked_markdown_file_that_git_does_not_ignore_is_in_the_index() {
         let r = Repo::new();
         r.track("docs/trackers/ledgers/l/readme.md", README);
         r.write("docs/trackers/ledgers/l/loose.md", &decision("", "x\n"));
-        let tracked = tracked_markdown(r.root()).unwrap();
-        assert_eq!(tracked, ["docs/trackers/ledgers/l/readme.md"]);
-        let ix = KeyIndex::from_paths(tracked);
-        assert!(matches!(ix.resolve(&k("loose")), Resolution::None));
+        let listed = repo_markdown(r.root()).unwrap();
+        assert_eq!(
+            listed,
+            [
+                "docs/trackers/ledgers/l/loose.md",
+                "docs/trackers/ledgers/l/readme.md"
+            ]
+        );
         let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
-        assert_eq!(paths(&set), ["docs/trackers/ledgers/l/readme.md"]);
+        assert!(matches!(
+            set.index.resolve(&k("loose")),
+            Resolution::One("docs/trackers/ledgers/l/loose.md")
+        ));
+        assert!(DocSet::is_decision(set.doc_of(&k("loose")).unwrap()));
+    }
+
+    #[test]
+    fn a_gitignored_markdown_file_is_not_in_the_index() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.write(".gitignore", "ignored.md\n");
+        r.write("docs/trackers/ledgers/l/ignored.md", &decision("", "x\n"));
+        let listed = repo_markdown(r.root()).unwrap();
+        assert_eq!(listed, ["docs/trackers/ledgers/l/readme.md"]);
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert!(matches!(set.index.resolve(&k("ignored")), Resolution::None));
+    }
+
+    #[test]
+    fn a_cited_file_deleted_from_the_disk_resolves_to_none() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/l/a.md",
+            &decision("", "**Rests on:** [[b]]\n"),
+        );
+        r.track("docs/trackers/ledgers/m/b.md", &decision("", "x\n"));
+        r.git(&["commit", "-q", "-m", "c"]);
+        // Still listed by git as tracked, gone from the disk.
+        std::fs::remove_file(r.root().join("docs/trackers/ledgers/m/b.md")).unwrap();
+        assert!(repo_markdown(r.root())
+            .unwrap()
+            .contains(&"docs/trackers/ledgers/m/b.md".to_string()));
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert!(set.doc_of(&k("a")).is_ok());
+        assert!(matches!(set.doc_of(&k("b")), Err(Resolution::None)));
+        assert!(set.unreadable.is_empty());
+    }
+
+    #[test]
+    fn a_cited_unreadable_file_outside_the_trackers_is_recorded_and_the_load_succeeds() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/l/a.md",
+            &decision("", "**Rests on:** [[bin]]\n"),
+        );
+        std::fs::create_dir_all(r.root().join("docs/research")).unwrap();
+        std::fs::write(r.root().join("docs/research/bin.md"), [0xff, 0xfe, b'x']).unwrap();
+        r.git(&["add", "--", "docs/research/bin.md"]);
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert!(set.doc_of(&k("a")).is_ok());
+        let reason = set.unreadable("docs/research/bin.md").expect("recorded");
+        assert!(!reason.is_empty());
+        assert!(
+            !reason.contains(r.root().to_str().unwrap()),
+            "the reason names a machine path: {reason}"
+        );
+        assert!(set.unreadable("docs/trackers/ledgers/l/a.md").is_none());
+        // Unique, but not loaded.
+        assert!(matches!(set.doc_of(&k("bin")), Err(Resolution::One(_))));
+        assert!(DocSet::from_texts([]).unreadable.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_file_under_the_trackers_fails_the_load_without_a_machine_path() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        std::fs::write(
+            r.root().join("docs/trackers/ledgers/l/bin.md"),
+            [0xff, 0xfe, b'x'],
+        )
+        .unwrap();
+        r.git(&["add", "--", "docs/trackers/ledgers/l/bin.md"]);
+        let err = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("cannot read tracker file `docs/trackers/ledgers/l/bin.md`"),
+            "{err}"
+        );
+        assert!(!err.contains(r.root().to_str().unwrap()), "{err}");
+    }
+
+    #[test]
+    fn a_repo_qualified_citation_does_not_load_a_local_document_of_the_same_key() {
+        let r = Repo::new();
+        r.track("docs/trackers/ledgers/l/readme.md", README);
+        r.track(
+            "docs/trackers/ledgers/l/a.md",
+            &decision("", "**Rests on:** [[other-repo/b]]\n"),
+        );
+        r.track("docs/trackers/ledgers/m/b.md", &decision("", "x\n"));
+        let set = load_for_box(r.root(), &["docs/trackers/ledgers/l".to_string()]).unwrap();
+        assert_eq!(
+            paths(&set),
+            [
+                "docs/trackers/ledgers/l/a.md",
+                "docs/trackers/ledgers/l/readme.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_root_without_git_names_git_init() {
+        let dir = tempfile::tempdir().unwrap();
+        // A TMPDIR inside a checkout must not change the result: git may not look above the
+        // temporary directory.
+        let ceiling = dir.path().parent().unwrap().to_path_buf();
+        let capped = move |d: &Path| {
+            let mut cmd = git(d);
+            cmd.env("GIT_CEILING_DIRECTORIES", &ceiling);
+            cmd
+        };
+        let err = repo_markdown_with(dir.path(), &capped)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("git init"), "{err}");
+        assert!(!err.contains(dir.path().to_str().unwrap()), "{err}");
+    }
+
+    #[test]
+    fn a_subfolder_of_a_repository_is_not_the_top_level_and_is_not_told_to_git_init() {
+        let r = Repo::new();
+        r.track("docs/a.md", "x\n");
+        let err = repo_markdown(&r.root().join("docs"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("is not the top level of its git checkout"),
+            "{err}"
+        );
+        assert!(!err.contains("git init"), "{err}");
+        let err = load_for_box(&r.root().join("docs"), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is not the top level"), "{err}");
     }
 
     #[test]
@@ -699,24 +912,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_root_without_git_names_git_init() {
-        let dir = tempfile::tempdir().unwrap();
-        let err = tracked_markdown(dir.path()).unwrap_err().to_string();
-        assert!(err.contains("git init"), "{err}");
-        let err = load_for_box(dir.path(), &[]).unwrap_err().to_string();
-        assert!(err.contains("git init"), "{err}");
-    }
-
     /// An instrument, not a check: what the reader costs on this repository (run it in release).
-    /// Prints the tracked markdown count, the milliseconds for the listing plus the key index, and
+    /// Prints the markdown file count, the milliseconds for the listing plus the key index, and
     /// the milliseconds for `load_all_decision_boxes`.
     #[test]
     #[ignore]
     fn measure_load_all_decision_boxes_on_this_repository() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let start = std::time::Instant::now();
-        let tracked = tracked_markdown(root).unwrap();
+        let tracked = repo_markdown(root).unwrap();
         let count = tracked.len();
         let index = KeyIndex::from_paths(tracked);
         let index_ms = start.elapsed().as_millis();
@@ -725,8 +929,8 @@ mod tests {
         let start = std::time::Instant::now();
         let set = load_all_decision_boxes(root).unwrap();
         let load_ms = start.elapsed().as_millis();
-        println!("tracked markdown files: {count}");
-        println!("tracked_markdown + KeyIndex: {index_ms} ms");
+        println!("markdown files: {count}");
+        println!("repo_markdown + KeyIndex: {index_ms} ms");
         println!(
             "load_all_decision_boxes: {load_ms} ms ({} documents parsed)",
             set.docs.len()
