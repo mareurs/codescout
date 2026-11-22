@@ -231,10 +231,11 @@ enum Commands {
     /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
     /// `--help`) go before the verb.
     ///
-    /// `codescout box <key> <verb> [args]`: the binary answers the thirteen core verbs itself, in
-    /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`,
-    /// `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline`, except that `check` then runs
-    /// the box's `check.py` when it has one. A script named after one of the other twelve
+    /// `codescout box <key> <verb> [args]`: the binary answers the fifteen core verbs itself, in
+    /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
+    /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
+    /// `check` then runs the box's `check.py` when it has one. A script named after one of the
+    /// other fourteen
     /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
     /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
     /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
