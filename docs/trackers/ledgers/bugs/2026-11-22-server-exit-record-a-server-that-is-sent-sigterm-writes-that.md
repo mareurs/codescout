@@ -40,3 +40,12 @@ The gate run before it had `LEAN=100 DEFAULT=100`. Only the lean failure was rea
 **Tests added:** none; this is a failing test, not a fix.
 
 **Resume:** run the lean lane a few times on a loaded host and on a commit from before 2026-11-22, to see whether it fails there too. Then read what the server does between SIGTERM and the exit write, and decide whether the 10 s wait at `tests/server_exit_record.rs:142` is the cause or the server is slow to write.
+
+## Now
+
+Occurrences seen by the artifact-identity session (2026-11-22), all in ./scripts/gate.sh, all passing in isolation or on rerun:
+
+- E5a gate run 3 or 4 on integration db5a0b044 (load average above 100), 10.653 s.
+- Merge gate on c6f9596d0 (experiments 399f8f209 into integration/identity-e4-e8-20261117), DEFAULT lane only (LEAN passed it), 10.705 s, while a subagent ran cargo in the same worktree.
+
+So the failure is not tied to one tree; both runs were under heavy parallel load. The companion test worktree_remove_script::the_worktree_remove_suite_passes failed once in the same E5a gate series (44.067 s).
