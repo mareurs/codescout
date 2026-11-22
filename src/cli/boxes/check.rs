@@ -83,9 +83,11 @@ pub struct Findings {
     /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
     /// [`readme_body_bytes`] for the span.
     pub readme_over_budget: Option<usize>,
-    /// The box's key when it is `help`, `new`, `decisions` or `timeline`. Only `findings()` and
-    /// `check_box()` show it: the binary answers `codescout box <that key>` before it looks up a
-    /// box, so no command line reaches `check` of such a box.
+    /// The box's key when it is one of [`RESERVED_KEYS`] other than `scratch`: `flush`, `help`,
+    /// `new`, `decisions`, `timeline` (the binary answers `codescout box <that key>` before it looks
+    /// up a box, so no command line reaches `check` of such a box) or `batched` (no command of the
+    /// binary answers it, so `codescout box batched check` does reach the box, but the box's state
+    /// folder `.codescout/state/batched/` is the folder of the batched records).
     pub reserved_key: Option<String>,
     /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
     /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
@@ -339,6 +341,11 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .reserved_key
         .iter()
         .map(|key| {
+            if key == "batched" {
+                return format!(
+                    "`{key}`: the box shares `.codescout/state/batched/` with the batched records, so its state folder would collide with them; give the box another key"
+                );
+            }
             format!(
                 "`{key}`: the binary answers `codescout box {key}` itself, so this box cannot be opened by its key; give the box another key"
             )
@@ -754,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn a_box_keyed_help_or_new_is_a_finding() {
+    fn a_box_keyed_with_a_reserved_word_is_a_finding_that_names_the_true_reason() {
         for key in ["batched", "help", "new", "decisions", "timeline"] {
             let r = Repo::with_key(key);
             let f = findings(r.0.path(), key).unwrap();
@@ -768,6 +775,15 @@ mod tests {
                 "{text}"
             );
             assert!(text.contains("give the box another key"), "{text}");
+            if key == "batched" {
+                assert!(text.contains(".codescout/state/batched"), "{text}");
+                assert!(
+                    !text.contains("answers"),
+                    "no dispatcher arm answers it: {text}"
+                );
+            } else {
+                assert!(text.contains("the binary answers"), "{text}");
+            }
             let (_, o) = r.check_key(key, true);
             let v: Value = serde_json::from_str(&o.stdout).unwrap();
             assert_eq!(v["reserved_key"], key, "{v}");
