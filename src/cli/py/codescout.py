@@ -19,6 +19,15 @@ The object comes from the first argument when that starts with `{`, else from st
 <field> <source>` (repeatable) fills one string field from stdin (`-`) or a file, so the text never
 passes through JSON escaping; `--encoded` says an encoder wrote the JSON. A refusal raises
 `InputError`.
+
+A verb of a box files and changes entries with the core's own writes, for the box it runs in:
+
+    key = codescout.box.add(entry_kind="residual", title="...", body="...")
+    codescout.box.now(key, "what is under way")
+    codescout.box.edit(key, "old words", "new words")
+    codescout.box.close(key, "done", "why")
+
+Each returns the key of the entry; a refusal raises `CodescoutError` with the reason.
 """
 import json
 import os
@@ -107,6 +116,37 @@ def _failure(proc):
         stderr=proc.stderr,
         body=body if is_json and isinstance(body, dict) else None,
     )
+
+
+def _box_failure(proc, key, verb):
+    """The error of a `codescout box <key> <verb> --json` that exited non-zero.
+
+    A refusal (`NOT DONE`, exit 2) is an object with `not_done` and maybe `hint`: its reason is the
+    error. A write that wrote and then failed (`add` exits 1 when its commit step fails) answers
+    with the key of the entry, which the error names so that a retry does not file it twice.
+    """
+    is_json, body = _parsed(proc.stdout)
+    if is_json and isinstance(body, dict):
+        reason = body.get("not_done", body.get("not_shown"))
+        if isinstance(reason, str):
+            hint = body.get("hint")
+            return CodescoutError(
+                reason,
+                exit_code=proc.returncode,
+                hint=None if hint is None else str(hint),
+                stderr=proc.stderr,
+                body=body,
+            )
+        if body.get("done") is True and isinstance(body.get("key"), str):
+            detail = proc.stderr.strip() or "no output"
+            return CodescoutError(
+                f"codescout box {key} {verb} wrote the entry {body['key']} and exited "
+                f"{proc.returncode}: {detail}",
+                exit_code=proc.returncode,
+                stderr=proc.stderr,
+                body=body,
+            )
+    return _failure(proc)
 
 
 def call(tool, **args):
@@ -527,7 +567,19 @@ def _record_created(result):
 
 
 class _Box:
-    """The box a verb runs in, from the `CODESCOUT_BOX_*` variables `codescout box` sets."""
+    """The box a verb runs in, from the `CODESCOUT_BOX_*` variables `codescout box` sets.
+
+    `add`, `now`, `edit` and `close` run the core verb of the same name for this box: the entry
+    is sent as one JSON object on stdin, the answer is the key of the entry, and a refusal
+    (`NOT DONE`, exit 2) raises `CodescoutError` with the reason as `error`. Each writes through
+    the one door the core verbs use and takes the project write lock; the helper runs no `git`
+    command and stages nothing. `add` commits the entry it files when the readme says
+    `commit: new-entries`; `now`, `edit` and `close` leave the commit to the verb that called them.
+    On success the helper prints what the core said about committing on its own stderr: the
+    `git add … && git commit …` line that `now`, `edit` and `close` answer with, and the commit
+    notes of `add` ("committed <sha>", "not committed: <reason>"). Stdout and the return value
+    stay the key alone.
+    """
 
     def key(self):
         """The box key, such as `frictions`."""
@@ -540,6 +592,61 @@ class _Box:
     def state_dir(self):
         """The absolute folder the box keeps its state in; git ignores it."""
         return _environment("CODESCOUT_BOX_STATE")
+
+    def add(self, **fields):
+        """File a new entry in this box; return its key.
+
+        `fields` is the entry object of `codescout box <key> add`: `entry_kind` (or `kind`),
+        `title`, `body`, and optionally `status` and `fields` (a dict). The core refuses any
+        other key, and a live entry with the same title.
+        """
+        return self._write("add", None, fields)
+
+    def now(self, entry, text):
+        """Replace the `## Now` section of `entry` (a key, a fragment of one, or a title) with `text`; return its key."""
+        return self._write("now", entry, {"text": text})
+
+    def edit(self, entry, old, new):
+        """Replace the one occurrence of `old` in `entry` with `new` (`""` deletes it); return its key."""
+        return self._write("edit", entry, {"old": old, "new": new})
+
+    def close(self, entry, status, text=None):
+        """Move `entry` to the terminal status `status`, with `text` as its reason; return its key."""
+        fields = {"status": status}
+        if text is not None:
+            fields["text"] = text
+        return self._write("close", entry, fields)
+
+    def _write(self, verb, entry, fields):
+        key = self.key()
+        binary = _environment("CODESCOUT_BIN")
+        project = _environment("CODESCOUT_PROJECT")
+        argv = [binary, "box", "--project", project, "--json", key, verb]
+        if entry is not None:
+            argv.append(entry)
+        # `json.dumps` escapes a tab or a line break; `--encoded` says an encoder wrote the JSON.
+        argv.append("--encoded")
+        proc = _execute(argv, json.dumps(fields))
+        if proc.returncode != 0:
+            raise _box_failure(proc, key, verb)
+        is_json, body = _parsed(proc.stdout)
+        entry_key = body.get("key") if is_json and isinstance(body, dict) else None
+        if not isinstance(entry_key, str) or not entry_key:
+            raise CodescoutError(
+                f"codescout box {key} {verb} answered without the key of the entry: "
+                f"{proc.stdout[:200]!r}",
+                exit_code=proc.returncode,
+                stderr=proc.stderr,
+                body=body if is_json and isinstance(body, dict) else None,
+            )
+        notes = proc.stderr
+        commit = body.get("commit")
+        if isinstance(commit, str):
+            notes += ("" if not notes or notes.endswith("\n") else "\n") + commit
+        if notes:
+            sys.stderr.write(notes if notes.endswith("\n") else notes + "\n")
+            sys.stderr.flush()
+        return entry_key
 
 
 class _Doc:

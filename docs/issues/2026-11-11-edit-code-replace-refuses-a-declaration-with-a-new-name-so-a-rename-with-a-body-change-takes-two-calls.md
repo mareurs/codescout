@@ -64,7 +64,7 @@ By design. Read at the bytes:
 
 Script: `usage-replace-would-rename.py` in the session scratchpad (not in the repo).
 
-**Already measured by the project, and judged healthy.** `docs/trackers/ledgers/frictions/readme.md` lists `replace_would_rename` under "Healthy — not frictions" (gates that fire often while the agent recovers on the next call; "do not rank them by count"): 41 rows, 21 of 41 renamed then replaced within 3 calls. `docs/research/2026-11-11-usage-stats-baseline.md` has the same 41 rows. The archived bug `docs/issues/archive/2026-09-13-edit-code-replace-with-a-renamed-body-misattributes-the-error.md` fixed the message of this very gate. My sample (5 of the last 8 followed by a `rename`) agrees with the ledger's reading.
+**Already measured by the project, and judged healthy.** `docs/trackers/frictions/healthy-gates.md` lists `replace_would_rename` (gates that fire often while the agent recovers on the next call; "do not rank them by count"): 41 rows, 21 of 41 renamed then replaced within 3 calls. `docs/research/2026-11-11-usage-stats-baseline.md` has the same 41 rows. The archived bug `docs/issues/archive/2026-09-13-edit-code-replace-with-a-renamed-body-misattributes-the-error.md` fixed the message of this very gate. My sample (5 of the last 8 followed by a `rename`) agrees with the ledger's reading.
 
 ## Hypotheses tried
 

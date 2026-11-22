@@ -10,12 +10,17 @@
 //! starts the interpreter when the environment is current. Every view starts with the one line of
 //! the core, and the first box call of a session with the core card in its place.
 //!
-//! The core is `check`, `decisions`, `find`, `help`, `list`, `show` and `timeline`: the binary
-//! answers them before it looks for a script, and the names are reserved in every box. A script
-//! with a core name is never run, except `check.py`, which runs after the core `check`; the open
-//! view lists the others as `shadowed scripts, never run:`. The keys `help` (`codescout box help`),
-//! `new` (`codescout box new`), `scratch` (the folder scratch boxes live under), `decisions` and
-//! `timeline` (the same two verbs over every box, with no key) are reserved: no box has them.
+//! The core is `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `show`
+//! and `timeline`: the binary answers them before it looks for a script, and the names are reserved
+//! in every box. `add`, `close`, `edit` and `now` write through the `doc` door,
+//! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
+//! `make_run`), and the sync [`evaluate`] refuses it. So does `find --meaning`, which asks the
+//! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
+//! folder in the sync path. A script with a core name is never run,
+//! except `check.py`, which runs after the core `check`; the open view lists the others as
+//! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
+//! new`), `scratch` (the folder scratch boxes live under), `decisions` and `timeline` (the same
+//! two verbs over every box, with no key) are reserved: no box has them.
 //!
 //! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
 //! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
@@ -29,6 +34,7 @@
 pub mod check;
 pub mod commit;
 pub mod core;
+pub mod door;
 mod names;
 pub mod new;
 pub mod open;
@@ -36,6 +42,7 @@ pub mod read;
 pub mod run_verb;
 pub mod templates;
 pub mod timeline;
+pub mod write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -56,10 +63,11 @@ pub use open::ROOT_INDEX;
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box. The core verbs `check`, `decisions`, `find`, `help`, `list`,
-    /// `show` and `timeline` are the box's own commands, answered by the binary before any script
-    /// is looked for. A hyphen value is taken so that the root views, which have no key
-    /// (`codescout box decisions --at <date>`), find their flag among the arguments.
+    /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
+    /// `find`, `help`, `list`, `now`, `show` and `timeline` are the box's own commands, answered by
+    /// the binary before any script is looked for. A hyphen value is taken so that the root views,
+    /// which have no key (`codescout box decisions --at <date>`), find their flag among the
+    /// arguments.
     #[arg(allow_hyphen_values = true)]
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
@@ -210,6 +218,13 @@ fn run_a_verb(
         "find" => return read::find(root, key, &args.args, json),
         "decisions" => return timeline::decisions(root, Some(key), &args.args, json),
         "timeline" => return timeline::timeline(root, Some(key), &args.args, json),
+        // A write is async and runs in `run` (`write_run`), never here: `evaluate` is not async.
+        name if core::is_write(name) => {
+            return Ok(not_done(
+                json,
+                "a write runs in `run`, not in `evaluate`: nothing is written here",
+            ))
+        }
         // Every other core name is asked of the table, not of a literal list: a verb added to
         // `CORE` never reaches the script path.
         name if core::is_core(name) => return Ok(not_done(json, "not built")),
@@ -467,6 +482,106 @@ async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
         reason,
     }
 }
+/// Whether the call runs a core write ([`core::WRITES`]): a box key, a write verb, and not a request
+/// for the help of that verb (any spelling of that is [`asks_for_help`], and writes nothing).
+fn is_write(args: &BoxArgs) -> bool {
+    !is_root_command(args)
+        && args.key.is_some()
+        && args.verb.as_deref().is_some_and(core::is_write)
+        && !asks_for_help(args)
+}
+
+/// [`evaluate_run`] for a core write, which is async because it goes through the `doc` door. It
+/// takes the same card, the same root and the same refusal reason, and its answer is
+/// `Answer::Whole`, so `run` shares the tail (the usage row, the print and the exit) with every
+/// other answer. A failed commit step gives the row its words, as a script verb's run does.
+async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = wants_json(args);
+    let card = core::first_box_call(session);
+    let mut ran_reason = String::new();
+    let (out, root) = match project_root(args, cwd) {
+        Ok(root) => {
+            let out = write(args, &root, json, &mut ran_reason)
+                .await
+                .unwrap_or_else(|e| not_done(json, &one_line(&e)));
+            (out, Some(root))
+        }
+        Err(e) => (not_shown(json, &one_line(&e)), None),
+    };
+    let reason = if ran_reason.is_empty() {
+        refusal_reason(&out.stdout)
+    } else {
+        ran_reason
+    };
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
+/// Whether the call asks the semantic index: a box key, the verb `find` with `--meaning` among its
+/// arguments, and not a request for the help of `find` (any spelling of that is [`asks_for_help`],
+/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`].
+fn is_meaning(args: &BoxArgs) -> bool {
+    !is_root_command(args)
+        && args.key.is_some()
+        && args.verb.as_deref() == Some("find")
+        && !asks_for_help(args)
+        && read::asks_for_meaning(&args.args)
+}
+
+/// [`evaluate_run`] for `find --meaning`, which is async because it goes through the `doc` door. It
+/// takes the same card, the same root and the same refusal reason, and its answer is
+/// `Answer::Whole`, so `run` shares the tail (the usage row, the print and the exit) with every
+/// other answer. The row is the verb `find` with the arguments as given, the flag included. A query
+/// reads and writes nothing, so it takes no write lock.
+async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = wants_json(args);
+    let card = core::first_box_call(session);
+    let (out, root) = match project_root(args, cwd) {
+        Ok(root) => {
+            let key = args.key.as_deref().unwrap_or_default();
+            let (rest, _) = read::without_json(&args.args, json);
+            let out = read::find_by_meaning(&root, key, &rest, json)
+                .await
+                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            (out, Some(root))
+        }
+        Err(e) => (not_shown(json, &one_line(&e)), None),
+    };
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
+
+/// Run the write verb of `args` in `root` with this process's stdin. A terminal stdin is read as
+/// empty, so a call that sends nothing is refused instead of waiting for typing.
+async fn write(args: &BoxArgs, root: &Path, json: bool, reason: &mut String) -> Result<Outcome> {
+    use std::io::IsTerminal;
+    let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
+        return Ok(not_done(json, "a write needs a box key and a verb"));
+    };
+    let (rest, _) = read::without_json(&args.args, json);
+    let stdin = std::io::stdin();
+    let mut empty = std::io::empty();
+    let mut locked;
+    let input: &mut dyn std::io::Read = if stdin.is_terminal() {
+        &mut empty
+    } else {
+        locked = stdin.lock();
+        &mut locked
+    };
+    match verb {
+        "add" => write::add(root, key, &rest, json, input, reason).await,
+        "now" => write::now(root, key, &rest, json, input, reason).await,
+        "edit" => write::edit(root, key, &rest, json, input, reason).await,
+        "close" => write::close(root, key, &rest, json, input, reason).await,
+        other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
+    }
+}
 
 /// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object
 /// `--json` prints), and an empty text for any other output.
@@ -608,6 +723,10 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let timer = std::time::Instant::now();
     let done = if is_make(&args) {
         make_run(&args, &cwd, &session).await
+    } else if is_write(&args) {
+        write_run(&args, &cwd, &session).await
+    } else if is_meaning(&args) {
+        meaning_run(&args, &cwd, &session).await
     } else {
         evaluate_run(
             &args,
@@ -1169,12 +1288,12 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
-        assert_eq!(root["core"][5], "show", "{root}");
+        assert_eq!(root["core"][9], "show", "{root}");
         assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
         assert_eq!(key["verbs"][0]["name"], "file", "{key}");
-        assert_eq!(key["core"][0], "check", "{key}");
+        assert_eq!(key["core"][0], "add", "{key}");
         assert!(key["core_card"].is_null(), "{key}");
         assert!(key["readme"].is_string(), "{key}");
         assert_eq!(key["verbs"][0]["description"], "File.", "{key}");
@@ -1258,7 +1377,7 @@ mod tests {
     }
 
     const CORE_LINE: &str =
-        "core: check decisions find help list show timeline (codescout box help)\n";
+        "core: add check close decisions edit find help list now show timeline (codescout box help)\n";
 
     fn card_first_line() -> &'static str {
         core::CARD.lines().next().unwrap()
@@ -1519,11 +1638,15 @@ mod tests {
         assert_eq!(
             v["core"],
             json!([
+                "add",
                 "check",
+                "close",
                 "decisions",
+                "edit",
                 "find",
                 "help",
                 "list",
+                "now",
                 "show",
                 "timeline"
             ])
@@ -1673,11 +1796,107 @@ mod tests {
                         .starts_with(&format!("{verb}: k (docs/trackers/ledgers/k)")),
                     "{verb}: {out:?}"
                 );
+            } else if matches!(verb, "add" | "now" | "edit" | "close") {
+                // A write runs in the async path of `run`: the sync `evaluate` refuses it and
+                // writes nothing, and its script did not run.
+                assert_eq!(out.code, 2, "{verb}: {out:?}");
+                assert_eq!(
+                    out.stdout,
+                    "NOT DONE — a write runs in `run`, not in `evaluate`: nothing is written here\n",
+                    "{verb}"
+                );
             } else {
                 // A core verb with no assertion above would pass this loop unchecked.
                 panic!("{verb}: a core verb this test does not assert on");
             }
         }
+    }
+    #[test]
+    fn a_write_verb_takes_the_async_path_and_its_help_does_not() {
+        let add = |rest: &[&str], help| args_of(Some("k"), Some("add"), rest, help);
+        assert!(is_write(&add(&["--title", "T"], false)));
+        // Its help, in each spelling, is answered by `evaluate` and writes nothing.
+        assert!(!is_write(&add(&["--help"], false)));
+        assert!(!is_write(&add(&["-h"], false)));
+        assert!(!is_write(&add(&[], true)));
+        // `add` is a write only as a verb of a box: not after the reserved keys, not as a key.
+        assert!(!is_write(&args_of(Some("new"), Some("add"), &[], false)));
+        assert!(!is_write(&args_of(Some("help"), Some("add"), &[], false)));
+        assert!(!is_write(&args_of(Some("k"), Some("list"), &[], false)));
+        // `now`, `edit` and `close` take the same path, and their help is as quiet as `add`'s.
+        for verb in ["now", "edit", "close"] {
+            let args = |rest: &[&str], help| args_of(Some("k"), Some(verb), rest, help);
+            assert!(is_write(&args(&["x"], false)), "{verb}");
+            assert!(!is_write(&args(&["--help"], false)), "{verb}");
+            assert!(!is_write(&args(&[], true)), "{verb}");
+            // The row is the verb under the key of the box, with the arguments as given and no
+            // `--json`.
+            assert_eq!(
+                usage_input(&args(
+                    &["x", "done", "--text", "reason", "-", "--json"],
+                    false
+                )),
+                Some(json!({
+                    "key": "k", "verb": verb, "args": ["x", "done", "--text", "reason", "-"]
+                })),
+                "{verb}"
+            );
+        }
+        // Its row is the verb `add` of the box, with the arguments as given, `--json` left out.
+        assert_eq!(
+            usage_input(&add(&["--title", "T", "--json"], false)),
+            Some(json!({"key": "k", "verb": "add", "args": ["--title", "T"]}))
+        );
+    }
+    /// The one rule that keeps a plain `find` off the door: only a `find` with `--meaning` takes the
+    /// async path (`meaning_run`, which opens the context); every other `find` stays in the sync
+    /// `evaluate`.
+    #[test]
+    fn only_a_find_with_meaning_takes_the_async_path_and_a_plain_find_does_not() {
+        let find = |rest: &[&str], help| args_of(Some("k"), Some("find"), rest, help);
+        assert!(is_meaning(&find(&["--meaning", "how retries end"], false)));
+        assert!(is_meaning(&find(&["q", "--meaning", "x"], false)));
+        assert!(is_meaning(&find(&["--meaning", "q", "--json"], false)));
+        // Each is a `find` of the folder path: a text, `--all`, `--limit` (text without
+        // `--meaning`), no argument at all.
+        for rest in [
+            &["retry"][..],
+            &["--all", "x"],
+            &["--limit", "3"],
+            &["--json", "retry"],
+            &[],
+        ] {
+            assert!(!is_meaning(&find(rest, false)), "{rest:?}");
+        }
+        // Its help, in each spelling, is answered by `evaluate` and asks nothing.
+        assert!(!is_meaning(&find(&["--meaning", "--help"], false)));
+        assert!(!is_meaning(&find(&["--meaning", "-h"], false)));
+        assert!(!is_meaning(&find(&["--meaning", "q"], true)));
+        // `--meaning` belongs to `find` of a box: not to another verb, not after a reserved key.
+        assert!(!is_meaning(&args_of(
+            Some("k"),
+            Some("list"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            Some("new"),
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            Some("help"),
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            None,
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
     }
 
     #[test]

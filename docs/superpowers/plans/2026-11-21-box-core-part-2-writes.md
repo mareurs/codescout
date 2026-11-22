@@ -27,7 +27,7 @@ Already done by part 1, so not in this plan: the shadowed-verb finding of `check
 - A `check` finding for a readme body above 2,000 bytes.
 - A refusal prints `NOT DONE — <reason>` and exits 2.
 - Core names are reserved: a script with a core name is never run.
-- `add` commits the entry it created when the readme says `commit: new-entries`, through `commit::commit_new_entries`. `now`, `edit` and `close` do not commit: each prints the one `git commit … -- <path>` line to run.
+- `add` commits the entry it created when the readme says `commit: new-entries`, through `commit::commit_new_entries`. `now`, `edit` and `close` do not commit: each prints the one line `git add -- <path> && git commit -m <msg> -- <path>` to run (every word through `util::text::shell_quote`; the entry may be untracked, and `git commit -- <untracked>` fails).
 - Each core verb run writes one `call:box` row (`usage_input` in `src/cli/boxes/mod.rs`) with the box key, the verb, the outcome and the error text of a refusal.
 - `<entry>` is a key, a fragment of a key, or a title that fits exactly one live entry (`read::resolve`).
 - Agent-facing text states the current situation only: no "no longer", "formerly", "was" (`src/prompts/README.md` rule 9).
@@ -43,7 +43,7 @@ Input classes the spec implies and no single task would think of. The task that 
 3. A new title that matches an archived or terminal entry: the core `add` files it (only live entries refuse); the refusal for a live match names the existing entry. (Task 2)
 4. `now` on an entry with no `## Now` section adds one; `edit` with `old` found 0 times or more than once refuses and says how many. (Task 3)
 5. A box whose catalog row is missing or points at a moved file (the failure of 2026-11-21): the four writes either work or refuse with a text that says the catalog is the cause. (Task 1)
-6. A body with a control character or invalid UTF-8 through `--text`: refused by the grammar of `text_fields`, not written. (Task 2)
+6. A mis-escaped control character in a JSON object, and a `--text` source that is not UTF-8: refused by the grammar of `text_fields`, nothing written. A `--text` source is raw by design: tabs and backslashes in it stay as written. (Task 2)
 
 ---
 
@@ -55,7 +55,7 @@ Input classes the spec implies and no single task would think of. The task that 
 - Test: `src/memory/intent/boxes.rs` tests, `src/cli/boxes/door.rs` tests
 
 **Interfaces:**
-- Produces: `pub trait DocDoor: Send + Sync { async fn call(&self, input: Value) -> Result<Value>; fn root(&self) -> &Path; }` in `src/memory/intent/boxes.rs`. Every `box_*` function takes `door: &dyn DocDoor` in place of `doc: &dyn Tool, ctx: &ToolContext`. Same names, same other parameters, same results.
+- Produces: `#[async_trait::async_trait] pub trait DocDoor: Send + Sync { async fn call(&self, input: Value) -> Result<Value>; fn root(&self) -> &Path; }` in `src/memory/intent/boxes.rs` (`async_trait`, as `Tool` does, so `&dyn DocDoor` works). Every `box_*` function takes `door: &dyn DocDoor` in place of `doc: &dyn Tool, ctx: &ToolContext`. Same names, same other parameters, same results.
 - Produces: `AdapterDoor` (memory route: wraps `Arc<dyn crate::tools::Tool>` and `&ToolContext`) in `src/tools/memory/intent.rs`; `LibrarianDoor` (CLI route: wraps the librarian `doc` tool and `librarian::tools::ToolContext` from `cli::open_ctx`) in `src/cli/boxes/door.rs`.
 - Produces: `open_box(door, key) -> Result<BoxInfo>` reads the readme file with `load_collection(door.root(), key)`, not `doc get`.
 
@@ -71,12 +71,12 @@ Input classes the spec implies and no single task would think of. The task that 
 
 **Files:**
 - Create: `src/cli/boxes/write.rs` (the write verbs; Task 3 and 4 extend it)
-- Modify: `src/cli/boxes/core.rs` (`CORE`, `CARD`), `src/cli/boxes/mod.rs` (`run_a_verb`: `add` arm, which today answers `not built`), `src/cli/boxes/names.rs` if the script guard lists core names by hand
+- Modify: `src/cli/boxes/core.rs` (`CORE`, `CARD`), `src/cli/boxes/mod.rs` (`show` refuses a write verb in the sync path; `run` and a `make_run`-style async path run it), `src/cli/boxes/names.rs` if the script guard lists core names by hand
 - Test: `src/cli/boxes/write.rs` tests; `tests/cli_box.rs` (real binary)
 
 **Interfaces:**
 - Consumes: `DocDoor`, `LibrarianDoor` (Task 1); `read::{rows, resolve}`; `text_fields::{check_stdin_use, read_source, apply_text, find_control_escape, guard_refusal, TextArg}`; `commit::commit_new_entries(root, dir, schema, key, verb, run: &VerbRun)`.
-- Produces: `pub fn add(root: &Path, key: &str, args: &[String], json: bool, stdin: &mut dyn Read) -> Result<Outcome>` in `write.rs`.
+- Produces: `pub async fn add(root: &Path, key: &str, args: &[String], json: bool, stdin: &mut dyn Read) -> Result<Outcome>` in `write.rs`. It is async because the door is. **Dispatch follows `new`:** `evaluate` (`show` in `mod.rs`) is sync, so for a write verb it returns a `not_done` that says the write runs in `run`, as it does for `(Some("new"), Some(_))`; `run` sends a write verb to an async `make_run`-style path, which calls `write::add(...).await` and shares the tail (usage row, print, exit) with every other answer. Read `run`, `make_run` and `new::create` first and copy their shape. Tasks 3 and 4 add their verbs to the same path.
 - Input grammar: `--title T`, `--kind K`, `--status S`, `--text <field> <source>`, `--encoded`, or one JSON object as the first argument or on stdin. The object accepts `entry_kind` or `kind`, `title`, `body`, `status`, `fields` (sent as `extra` to `doc create`). `kind` may be left out when the box declares exactly one entry kind.
 
 - [ ] **Step 1: Write the failing tests** in `write.rs` (temp repo as `Repo` in `mod.rs` tests, a fake door that records its input):
@@ -90,8 +90,8 @@ Input classes the spec implies and no single task would think of. The task that 
   - `add_commits_the_new_entry_when_the_readme_says_commit_new_entries_and_only_then`.
   - `a_core_write_is_recorded_as_a_call_box_row_with_its_verb` — through the dispatcher (`record_box_run`): the row's `input.verb` is `add`, the key is the box's, and a refusal puts its reason in the row. Task 3 and 4 add the same assertion for `now`, `edit` and `close`.
 - [ ] **Step 2: Run them to see them fail.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL (no module).
-- [ ] **Step 3: Implement `add`** in `write.rs`. The duplicate check runs over `read::rows(&loaded)` with `normalise`, live rows only. Reuse the worktree test of `refuse_box_write_in_a_worktree` through a function both routes call; move it next to `DocDoor` rather than copying it. The write lock is taken once per verb run, as Step 1 of Task 1 decided.
-- [ ] **Step 4: Add `add` to `CORE`** with usage `codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]` and one summary line. Add the input forms and the meaning of exit 2 to `CARD`; the 800-byte test must stay green. Replace the `not built` arm of `run_a_verb` for `add`.
+- [ ] **Step 3: Implement `add`** in `write.rs`. The duplicate check runs over `read::rows(&loaded)` with `normalise`, live rows only. `commit_new_entries` takes a `&VerbRun`: build one by hand with `created` = the new entry's repo-relative path (read `VerbRun` in `run_verb.rs`). Reuse the worktree test of `refuse_box_write_in_a_worktree` through a function both routes call; move it next to `DocDoor` rather than copying it. The write lock is taken once per verb run, as Step 1 of Task 1 decided.
+- [ ] **Step 4: Add `add` to `CORE`** with usage `codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]` and one summary line. **Rewrite `CARD` compactly:** it is 771 bytes today (limit 800), with one `codescout box <key> <verb>` prefix per line, so four more verbs do not fit. Print the prefix once (`codescout box <key> <verb>:`), then one short line per verb, then the three input forms (JSON object as first argument or on stdin; `--text <field> <source>` for a raw body; `--encoded` for JSON a program made), then the meaning of exit 2. The card must keep naming every `CORE` verb and stay at most 800 bytes after Task 4 too; Tasks 3 and 4 add one short line each. The `build the dispatch` change is the one Step 3 names (async path), not an edit of the `not built` arm.
 - [ ] **Step 5: Write the real-binary test** `core_add_files_an_entry_in_residuals_and_commits_it` in `tests/cli_box.rs`: a scratch repository with a `commit: new-entries` readme, one `add` run, one commit that holds only the new file.
 - [ ] **Step 6: Run `cli::boxes::` and `cli_box`.** PASS. Commit `feat(box): codescout box <key> add files an entry in the binary`.
 
@@ -106,7 +106,7 @@ Input classes the spec implies and no single task would think of. The task that 
 - Produces: `pub fn now(...)`, `pub fn edit(...)` in `write.rs`, same parameter shape as `add`. `now <entry> --text body -` or `{"text": "..."}`; `edit <entry> --old T --new T`, or the JSON `{"old":…,"new":…}`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `now_replaces_the_now_section_and_prints_the_commit_line` — the printed line is `git commit … -- <path>`, one line, with the entry's repo-relative path; the file changed; nothing is staged.
+  - `now_replaces_the_now_section_and_prints_the_commit_line` — the printed line is `git add -- <path> && git commit -m <msg> -- <path>`, one line, with the entry's repo-relative path; the file changed; nothing is staged.
   - `now_adds_the_section_to_an_entry_that_has_none`. (Review Focus 4)
   - `edit_replaces_one_occurrence`; `edit_with_old_found_zero_times_refuses_and_says_so`; `edit_with_old_found_twice_refuses_and_says_how_many`. (Review Focus 4)
   - `now_and_edit_name_the_candidates_when_the_entry_fits_two_live_entries` (the `read::resolve` tie text passes through).
@@ -170,14 +170,14 @@ Input classes the spec implies and no single task would think of. The task that 
 
 **Files:** Modify `src/cli/boxes/check.rs` (`Findings`, `findings`, `render_text`); Test: `check.rs` tests.
 
-**Interfaces:** `Findings` gains `readme_over_budget: Option<usize>` (the body bytes) printed as a finding, with the limit 2,000 as a `const README_BODY_BUDGET: usize = 2000;`. It goes **after** Task 8, so no box is red when it lands.
+**Interfaces:** `Findings` gains `readme_over_budget: Option<usize>` (the body bytes) printed as a finding, with the limit 2,000 as a `const README_BODY_BUDGET: usize = 2000;`. It goes **after** Task 8, so no box is red when it lands. `Findings` also gains a finding for a box whose key is in `RESERVED_KEYS` (`src/cli/boxes/core.rs`): such a box is unreachable, because `codescout box new` lists templates and the dispatcher takes `help` and `new` first; `scratch` stays reachable until build step 3 gives it a meaning, so it is a note and not a finding (residual `2026-11-21-a-box-whose-key-is-help-new-or-scratch-made-by-a-raw-doc`, folded in at the request of session `150acfa9`, who does not touch `check.rs`). Tests: `a_box_keyed_help_or_new_is_a_finding`, `a_box_keyed_scratch_is_not_a_finding_yet`.
 
 - [ ] **Step 1: Write the failing tests:** `a_readme_body_of_2001_bytes_is_a_finding`; `a_readme_body_of_2000_bytes_is_clean`; `the_finding_is_in_json_and_names_the_size`.
 - [ ] **Step 2: Run FAIL. Step 3: Implement. Step 4: Run `codescout box <key> check` on all six boxes — exit 0.** If one stays above 2,000 bytes, it is a finding for its owner; do not raise the limit here. Commit `feat(box): check reports a readme body above 2,000 bytes`.
 
 ### Task 10: Integrate
 
-- [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push.
+- [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push. **Step 5: from the main checkout** (the core writes refuse a linked worktree), close the horizon idea `2026-11-18-one-shared-add-verb-for-every-box` as `adopted` with `codescout box horizon close 2026-11-18-one-shared-add-verb-for-every-box adopted --text reason -` (reason, dated: the box-core spec decides it and the core `add` implements it), run the printed commit line, and check `codescout box horizon check`.
 
 ## Decisions of the operator (2026-11-21)
 
@@ -195,4 +195,32 @@ Input classes the spec implies and no single task would think of. The task that 
 
 ## Outcome
 
-(Filled at the end of Task 10.)
+### Task 7: the cases of the two `add` test files and the core test that holds each
+
+`tests/test_box_residuals_add.py` and `tests/test_box_horizon_add.py` are the same file twice (a diff shows only the box key, its kinds, field names and example titles), so one row covers a case of both. Core tests are in `src/cli/boxes/write.rs` (`write::tests`, a fake door over a real folder) and `tests/cli_box.rs` (the real binary, real files, a real git repository). A row marked NEW got its core test in this task, before the case was deleted.
+
+| Case of the Python file (both boxes) | Core test that holds the same behaviour | Status |
+|---|---|---|
+| `test_it_files_one_entry_through_the_door_and_prints_its_key` (the door gets `collection`, `kind`, `title`, `extra`, `body`; stdout is the key) | `add_files_one_entry_and_prints_its_key`, `add_takes_the_json_that_the_residuals_add_script_takes` (`write.rs`); `core_add_files_an_entry_in_residuals_and_commits_it` (`cli_box.rs`, real file and real commit) | covered |
+| `test_a_status_goes_through_and_none_is_not_invented` | `add_takes_the_json_that_the_residuals_add_script_takes` (status `open` reaches the door); `add_files_one_entry_and_prints_its_key` (the exact door input has no `status` key); `core_add_files_an_entry_in_residuals_and_commits_it` (`status: open` in the file, not the initial `new`) | covered |
+| `test_a_live_entry_with_the_same_title_is_refused` (title compared after case, punctuation and spacing) | `add_refuses_a_live_entry_with_the_same_normalised_title_and_names_it` (`write.rs`); `a_core_write_is_recorded_as_a_call_box_row_with_its_verb` (`cli_box.rs`, the second run of the real binary); `box_add_refuses_a_live_entry_with_the_same_normalised_title` (`memory/intent/boxes.rs`) | covered; intentional difference (a): the script asserted a `doc find` filter on the folder, the core reads the folder and calls no `find` |
+| `test_the_readme_of_the_stream_is_not_a_duplicate` (`readme.md` of the folder is no entry) | NEW `add_files_a_title_that_only_the_readme_of_the_box_has` (`write.rs`) and `core_add_files_a_title_that_only_the_readme_of_the_box_has` (`cli_box.rs`, the title `Residuals` of the real readme) | NEW; the folder model holds the readme apart from the entries. Neither box folder holds an `index.md` or `statistics.md` (the other two names the script skipped; checked by `ls`) |
+| `test_an_archived_entry_with_the_same_title_does_not_block_a_new_one` | `add_files_a_title_that_only_an_archived_or_terminal_entry_has` (an archived entry and a terminal one) | covered (the core also files over a terminal entry, which the script did not test) |
+| contract breaks, parametrised (7 inputs): `not json`; `[1]`; blank `title`; `body` 3; `fields` `[]`; `status` 5 | the list of eight refusals inside `add_takes_the_json_that_the_residuals_add_script_takes` (each asserts exit 2, the `NOT DONE — ` text and no door call) | covered, texts kept |
+| contract break: `entry_kind` missing | `add_without_a_kind_in_a_box_with_two_kinds_lists_them`, `add_without_a_kind_in_a_box_with_one_kind_uses_it` (`write.rs`); `core_add_refuses_what_the_box_does_not_declare_and_writes_nothing` (`cli_box.rs`, the real `residuals` box with two kinds) | intentional difference (b): `kind` is optional when the box declares exactly one kind; with several (both real boxes declare five) the core refuses and lists them |
+| `test_a_failure_of_the_door_is_a_refusal_not_a_traceback` (`CodescoutError` becomes `NOT DONE — codescout failed: …`) | NEW `add_words_a_refusal_of_the_door_as_not_done_and_files_nothing` (`write.rs`: a refusal with message and hint, and a plain failure, text and `--json`); `core_add_refuses_what_the_box_does_not_declare_and_writes_nothing` and `core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one` (`cli_box.rs`, the real `doc`) | NEW; intentional difference (c): the core prints the message of `doc` and its hint, with no `codescout failed: ` prefix, and names what the box declares |
+| `test_an_answer_without_a_key_is_a_refusal` | NEW `add_prints_the_key_of_the_new_file_when_the_answer_of_the_door_names_none` (`write.rs`) | NEW; intentional difference (d): the core prints the key of the new file's name and exits 0, because the entry exists (the script printed `NOT DONE` for an entry it had created) |
+| `test_..._takes_the_body_raw_from_stdin_with_text` (head JSON as the argument, `--text body -`; tab, backslash and CRLF stay) | `add_takes_the_json_that_the_residuals_add_script_takes` (head plus `--text body -` with `C:\temp`); `add_files_one_entry_and_prints_its_key` (tab, CR and LF reach the door as written) | covered |
+| `test_..._refuses_a_mis_escaped_body` (`C:\temp\new` written by hand in JSON) | `add_refuses_a_control_character_in_a_text_source_and_writes_nothing` (first argument and stdin; the `/body` path and `--text body -` in the answer; `--encoded` lets it through) | covered |
+| `test_..._refuses_an_unexpected_argument` (`--encode`) | the `payload, --encode` row of the refusal list in `add_takes_the_json_that_the_residuals_add_script_takes` | covered |
+
+Core behaviour with no Python case, pinned now: `add_refuses_a_key_the_entry_does_not_have_and_names_the_keys_it_has` (`write.rs`) and the `source` row of `core_add_refuses_what_the_box_does_not_declare_and_writes_nothing` (`cli_box.rs`).
+
+Intentional differences, for the controller and the operator (the core is the contract; each is stricter or clearer, none loses a write):
+
+- (e) **An unknown top-level key is refused.** `add.py` read only `entry_kind`, `title`, `body`, `status`, `fields` and ignored the rest; the core answers ``NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields``. A caller that sent `source` at the top level had it dropped without a word; it now learns that `source` belongs in `fields`. The `call:box` rows of the real callers (11) hold only `entry_kind`, `title`, `status`, `fields`.
+- (a)-(d) above.
+
+Real-binary run of the core `add` on scratch copies of both boxes, and the `check` of each after the scripts were deleted, are in `.superpowers/sdd/2026-11-21-box-core-part-2-writes/task-7-report.md`.
+
+(The rest of the Outcome is filled at the end of Task 10.)

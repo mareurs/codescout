@@ -6,12 +6,19 @@
 //! collection, so each guard `doc` has applies unchanged; a `kind`, field or status the readme does
 //! not declare is refused by `doc`, and the refusal passes through with the declared values added
 //! to its message ([`naming_the_declared`]). One check is this module's own: `close` takes only a
-//! status the readme declares terminal, which `doc(update)` does not check. This module opens no
-//! file. It never touches a `LibToolContext`: it takes the registered `doc` tool and the caller's
-//! [`ToolContext`].
+//! status the readme declares terminal, which `doc(update)` does not check.
 //!
-//! The write lock is the caller's: the server takes the cross-process lock for the `memory` call, and
-//! the nested `doc` call takes no second one.
+//! Two routes run these functions, and each reaches `doc` through its own [`DocDoor`]: the
+//! `memory(box=…)` route through the registered `doc` tool and the call's context
+//! (`tools::memory::intent::AdapterDoor`), the command line through the librarian `doc` tool and
+//! the context of `cli::open_ctx` (`cli::boxes::door::LibrarianDoor`). The files this module reads
+//! itself are the box folder's, which [`open_box`] loads under [`DocDoor::root`]: the readme, and
+//! the entries that `list`, the duplicate check of `add` and the entry lookup of `edit`, `now` and
+//! `close` see. So a readme or an entry file the catalog has no row for is seen. A box query by
+//! meaning still asks `doc(find)`.
+//!
+//! The write lock is the caller's: the server takes the cross-process lock for the `memory` call,
+//! the command line takes it once for the verb, and no door takes a second one.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,64 +26,98 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use crate::librarian::lifecycle::collection::{
+    load_collection, load_collection_lenient, CollectionLoadError, Unread,
+};
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
 use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
-use crate::tools::{RecoverableError, Tool, ToolContext};
+use crate::tools::RecoverableError;
+
+/// How the box functions reach `doc` and the checkout, whichever route called them.
+#[async_trait::async_trait]
+pub trait DocDoor: Send + Sync {
+    /// Runs `doc` on `input` and returns its answer. A refusal of `doc` comes back as a
+    /// [`RecoverableError`], so [`naming_the_declared`] can add to its message.
+    async fn call(&self, input: Value) -> Result<Value>;
+
+    /// The checkout whose `docs/trackers/` holds the boxes: absolute and canonical, the root
+    /// `doc` resolves a box key against, so a folder under it is spelled as the catalog spells
+    /// paths. A box write never runs with a root inside a linked git worktree
+    /// ([`linked_worktree`]): the memory route refuses it before it builds its door, and its
+    /// door's root is the main checkout; the command line refuses it before it opens its context,
+    /// so the root of its door is the project root `cli::open_ctx` resolved, which for a write is
+    /// a main checkout (or a checkout with no worktrees).
+    fn root(&self) -> &Path;
+}
+/// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedWorktree {
+    /// The top folder of the linked worktree, canonical.
+    pub(crate) checkout: std::path::PathBuf,
+    /// The top folder of its main checkout, canonical when it exists.
+    pub(crate) main: std::path::PathBuf,
+}
+
+/// The linked git worktree `root` lies in, with its main checkout, or `None` for a main checkout,
+/// a submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does
+/// not name. The one worktree test of a box write, which both routes ask: `doc` resolves a box key
+/// to the main checkout's readme and an entry to the main checkout's file, so an entry written
+/// from a worktree is not reachable from the next call, and every box write refuses such a root.
+pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
+    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let checkout =
+        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
+    if !is_linked_worktree(&checkout) {
+        return None;
+    }
+    let main = worktree_main_root(&checkout)?;
+    let main = std::fs::canonicalize(&main).unwrap_or(main);
+    Some(LinkedWorktree { checkout, main })
+}
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and
-/// `fields` as its declared fields. Refuses when a live entry of the box has the same normalised
-/// title, naming that entry's path; otherwise calls `doc(create)`, which checks the kind, the fields
-/// and the key against the readme and refuses what it does not declare.
+/// `fields` as its declared fields, through [`file_entry`]. Refuses when a live entry of the box has
+/// the same normalised title, naming that entry's path; otherwise calls `doc(create)`, which checks
+/// the kind, the fields and the key against the readme and refuses what it does not declare.
 ///
 /// The answer says the entry is not committed: an entry made through MCP is written to the working
 /// tree only, and is committed with git like any other file. The box's own `add` verb
 /// (`codescout box <key> add`) commits only the files its run creates, so it cannot commit this
 /// one; it files a new entry.
 pub(crate) async fn box_add(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     box_key: &str,
     kind: &str,
     subject: &str,
     content: &str,
     fields: Option<&Value>,
 ) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
-    let wanted = normalise(subject);
-    if let Some(existing) = live_entries(doc, ctx, &bx, None)
-        .await?
-        .0
-        .into_iter()
-        .find(|e| normalise(&e.title) == wanted)
-    {
-        return Err(refuse(
-            format!(
-                "box `{box_key}` already has a live entry with this title: {} (`{}`)",
-                existing.path, existing.title
+    let entry = NewBoxEntry {
+        kind: Some(kind),
+        title: subject,
+        body: content,
+        status: None,
+        fields,
+    };
+    let created = file_entry(door, box_key, &entry).await.map_err(|e| {
+        match e.downcast::<LiveDuplicate>() {
+            Ok(dup) => refuse(
+                format!(
+                    "box `{box_key}` already has a live entry with this title: {} (`{}`)",
+                    dup.path, dup.title
+                ),
+                format!(
+                    "do not file it again; change it with memory(action=\"edit\"), \
+                     memory(action=\"now\") or memory(action=\"close\", box=\"{box_key}\", \
+                     subject=\"{}\")",
+                    dup.title
+                ),
             ),
-            format!(
-                "do not file it again; change it with memory(action=\"edit\"), \
-                 memory(action=\"now\") or memory(action=\"close\", box=\"{box_key}\", \
-                 subject=\"{}\")",
-                existing.title
-            ),
-        ));
-    }
-    let mut input = json!({
-        "action": "create",
-        "collection": box_key,
-        "kind": kind,
-        "title": subject,
-        "body": content,
-    });
-    if let Some(fields) = fields {
-        input["extra"] = fields.clone();
-    }
-    let created = doc
-        .call(input, ctx)
-        .await
-        .map_err(|e| naming_the_declared(&bx, e))?;
+            Err(e) => e,
+        }
+    })?;
     let path = created["abs_path"].as_str().unwrap_or_default();
     Ok(json!({
         "box": box_key,
@@ -89,30 +130,146 @@ pub(crate) async fn box_add(
     }))
 }
 
-/// What a box is: its key, its folder (absolute, no trailing separator) and what its readme
-/// declares: the entry kinds, the field names, and the status words with their class (`open`,
-/// `blocked`, `deferred`, `terminal`).
+/// One new entry of a box, as [`file_entry`] files it. `kind` may be `None` when the box declares
+/// exactly one entry kind; `status` `None` lets `doc` give the readme's `initial_status`; `fields`
+/// goes to `doc(create)` as `extra`.
+pub(crate) struct NewBoxEntry<'a> {
+    pub(crate) kind: Option<&'a str>,
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) status: Option<&'a str>,
+    pub(crate) fields: Option<&'a Value>,
+}
+
+/// The refusal of [`file_entry`] for a title a live entry of the box has (normalised as
+/// [`normalise`] does): the entry's absolute path and its title. Each route words it with its own
+/// remedy, so it is a type of its own and not a [`RecoverableError`].
+#[derive(Debug)]
+pub(crate) struct LiveDuplicate {
+    pub(crate) path: String,
+    pub(crate) title: String,
+}
+
+impl std::fmt::Display for LiveDuplicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a live entry already has this title: {} (`{}`)",
+            self.path, self.title
+        )
+    }
+}
+
+impl std::error::Error for LiveDuplicate {}
+
+/// Files `entry` in the box `box_key`, the one implementation of `add` for both routes. Opens the
+/// box to write (every entry file must be readable, so the duplicate check sees every title),
+/// takes the box's one entry kind when `entry.kind` is `None` (and refuses, naming the kinds,
+/// when it declares several), refuses a title a live entry has with a [`LiveDuplicate`], then
+/// calls `doc(create)`. A refusal of `doc` passes through with what the box declares
+/// ([`naming_the_declared`]), or names the closed entry that holds the key
+/// ([`naming_the_key_holder`]). Returns the answer of `doc(create)`: `{"id", "abs_path", "key",
+/// "collection"}`.
+pub(crate) async fn file_entry(
+    door: &dyn DocDoor,
+    box_key: &str,
+    entry: &NewBoxEntry<'_>,
+) -> Result<Value> {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let kind = match (entry.kind, bx.entry_kinds.as_slice()) {
+        (Some(kind), _) => kind.to_string(),
+        (None, [only]) => only.clone(),
+        (None, kinds) => {
+            return Err(refuse(
+                format!(
+                    "no entry kind was given, and box `{box_key}` declares {} entry kinds: {}",
+                    kinds.len(),
+                    kinds.join(", ")
+                ),
+                "name one of them as the kind of the entry",
+            ))
+        }
+    };
+    let wanted = normalise(entry.title);
+    if let Some(existing) = live_entries(door, &bx, None)
+        .await?
+        .0
+        .into_iter()
+        .find(|e| normalise(&e.title) == wanted)
+    {
+        return Err(LiveDuplicate {
+            path: existing.path,
+            title: existing.title,
+        }
+        .into());
+    }
+    let mut input = json!({
+        "action": "create",
+        "collection": box_key,
+        "kind": kind,
+        "title": entry.title,
+        "body": entry.body,
+    });
+    if let Some(status) = entry.status {
+        input["status"] = json!(status);
+    }
+    if let Some(fields) = entry.fields {
+        input["extra"] = fields.clone();
+    }
+    door.call(input)
+        .await
+        .map_err(|e| naming_the_declared(&bx, e))
+        .map_err(|e| naming_the_key_holder(&bx, e))
+}
+
+/// What a box is: its key, its folder (absolute, no trailing separator), what its readme
+/// declares (the entry kinds, the field names, and the status words with their class: `open`,
+/// `blocked`, `deferred`, `terminal`), and its entries as the folder held them when it was opened.
 struct BoxInfo {
     key: String,
     dir: String,
     entry_kinds: Vec<String>,
     fields: Vec<String>,
     statuses: BTreeMap<String, String>,
+    /// The entries of the folder that are not archived, live and terminal, in the order
+    /// `cli::boxes::read::rows` gives them (newest `created` first).
+    entries: Vec<Entry>,
+    /// How many archived entries the folder holds.
+    archived: usize,
+    /// The entry files that do not parse (and were read), repo-relative, in path order.
+    unparsed: Vec<String>,
+    /// The entry files that could not be read. Always empty for a box opened to write, which
+    /// refuses such a file instead.
+    unread: Vec<Unread>,
 }
 
-/// One live entry of a box, as `doc(find)` lists it.
+/// What a box is opened for, which picks the loader: a read verb shows what it can read and names
+/// the rest, a write verb must see every title (the duplicate and ambiguity checks), so one file
+/// it cannot read refuses it.
+#[derive(Clone, Copy)]
+enum Opening {
+    /// `list` and a query: [`load_collection_lenient`].
+    Read,
+    /// `add`, `edit`, `now`, `close`: [`load_collection`].
+    Write,
+}
+
+/// One entry of a box: from the box folder (`open_box`), or as `doc(find)` lists it (a box query).
+#[derive(Clone)]
 struct Entry {
+    /// The artifact id: the catalog's id of the file, `sha256(abs_path)`.
     id: String,
     title: String,
     status: String,
+    /// Absolute, `/`-separated.
     path: String,
+    /// Live as `cli::boxes::read::rows` has it: not archived, and its status class is not
+    /// `terminal`.
+    live: bool,
 }
 
 /// The files of a box folder that are not entries.
 const NOT_ENTRIES: [&str; 3] = ["readme.md", "index.md", "statistics.md"];
-
-/// How many rows one `doc(find)` page asks for (the tool's own cap is 500).
-const PAGE: usize = 200;
 
 /// How many chunk hits of one artifact a `doc(find, semantic=…)` page can hold: `doc(find)` keeps
 /// the best two chunks per artifact (the `2` passed to `semantic_find` in
@@ -126,7 +283,7 @@ fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error 
 }
 
 /// A title as the duplicate check compares it: lowercase, punctuation removed, whitespace
-/// collapsed (the rule of `.codescout/scripts/residuals/add.py:normalise`). The read verbs of a
+/// collapsed (the duplicate rule of `codescout box <key> add`). The read verbs of a
 /// box (`cli::boxes::read`) name an entry by a title with the same rule.
 pub(crate) fn normalise(title: &str) -> String {
     title
@@ -139,55 +296,92 @@ pub(crate) fn normalise(title: &str) -> String {
         .join(" ")
 }
 
-/// Reads the readme of the box `key` through `doc(get)`: the box folder is the readme's parent, and
-/// the entry kinds, fields and status words (with their classes) are the readme's.
-async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInfo> {
-    let got = doc.call(json!({ "action": "get", "id": key }), ctx).await?;
-    let kind = got["kind"].as_str().unwrap_or_default();
-    if kind != "collection" {
-        return Err(refuse(
-            format!("`{key}` names a document of kind `{kind}`, not a box"),
-            "pass the key of a box (a collection readme), such as `residuals`",
-        ));
-    }
-    let readme = got["abs_path"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("doc(get) answered for box `{key}` without an abs_path"))?;
-    let dir = Path::new(readme)
-        .parent()
-        .and_then(Path::to_str)
-        .ok_or_else(|| anyhow::anyhow!("the readme of box `{key}` ({readme}) has no folder"))?
-        .to_string();
-    let declared = &got["extra"];
-    let entry_kinds = declared["entry_kinds"]
-        .as_array()
-        .map(|kinds| {
-            kinds
-                .iter()
-                .filter_map(|k| k.as_str().map(String::from))
-                .collect()
+/// Reads the box `key` from its folder under the door's root: the box folder, the entry kinds,
+/// fields and status words (with their classes) the readme declares, and the entries the folder
+/// holds. The catalog is not asked, so a readme or an entry file it has no row for is seen.
+/// `opening` picks the loader: [`load_collection_lenient`] to read, which names an entry file it
+/// cannot read in `unread`, and [`load_collection`] to write, which refuses the box for it.
+async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<BoxInfo> {
+    let loaded = match opening {
+        Opening::Read => load_collection_lenient(door.root(), key),
+        Opening::Write => load_collection(door.root(), key),
+    };
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(CollectionLoadError::NotFound(_)) => return Err(no_box(door, key).await),
+        Err(e) => return Err(load_refusal(&e, None)),
+    };
+    let schema = loaded.schema();
+    let dir = crate::util::fs::to_forward_slash(&door.root().join(&loaded.dir));
+    let rows = crate::cli::boxes::read::rows(&loaded);
+    let archived = rows.iter().filter(|row| row.node.archived).count();
+    let entries = rows
+        .into_iter()
+        .filter(|row| !row.node.archived)
+        .map(|row| {
+            let abs = door.root().join(&row.node.rel_path);
+            Entry {
+                id: crate::librarian::ids::artifact_id_from_abs(&abs),
+                title: row.node.meta.title.clone(),
+                status: row.node.meta.status.clone(),
+                path: crate::util::fs::to_forward_slash(&abs),
+                live: row.live,
+            }
         })
-        .unwrap_or_default();
-    let fields = declared["fields"]
-        .as_object()
-        .map(|fields| fields.keys().cloned().collect())
-        .unwrap_or_default();
-    let statuses = declared["statuses"]
-        .as_object()
-        .map(|words| {
-            words
-                .iter()
-                .filter_map(|(word, class)| Some((word.clone(), class.as_str()?.to_string())))
-                .collect()
+        .collect();
+    let statuses = schema
+        .statuses
+        .iter()
+        .filter_map(|(word, class)| {
+            let class = serde_json::to_value(class).ok()?;
+            Some((word.clone(), class.as_str()?.to_string()))
         })
-        .unwrap_or_default();
+        .collect();
     Ok(BoxInfo {
         key: key.to_string(),
         dir,
-        entry_kinds,
-        fields,
+        entry_kinds: schema.entry_kinds.clone(),
+        fields: schema.fields.keys().cloned().collect(),
         statuses,
+        entries,
+        archived,
+        unparsed: crate::cli::boxes::read::unparsed_only(&loaded)
+            .into_iter()
+            .cloned()
+            .collect(),
+        unread: loaded.unread.clone(),
     })
+}
+
+/// The hint of a refusal whose key opens no box.
+const BOX_KEY_HINT: &str = "pass the key of a box (a collection readme), such as `residuals`";
+
+/// The refusal of a key no live box folder holds a readme for. When `doc` knows a document by the
+/// key and it is not a collection, the refusal names its kind; otherwise it names the folders that
+/// were searched.
+async fn no_box(door: &dyn DocDoor, key: &str) -> anyhow::Error {
+    if let Ok(got) = door.call(json!({ "action": "get", "id": key })).await {
+        let kind = got["kind"].as_str().unwrap_or_default();
+        if kind != "collection" {
+            return refuse(
+                format!("`{key}` names a document of kind `{kind}`, not a box"),
+                BOX_KEY_HINT,
+            );
+        }
+    }
+    load_refusal(
+        &CollectionLoadError::NotFound(key.to_string()),
+        Some(BOX_KEY_HINT),
+    )
+}
+
+/// A [`CollectionLoadError`] as a refusal: its problem as the message, and `hint`, or else the
+/// error's own remedy, as the hint. Each text of the error is `<problem>; <remedy>`, and no remedy
+/// holds a `; `.
+fn load_refusal(e: &CollectionLoadError, hint: Option<&str>) -> anyhow::Error {
+    let text = e.to_string();
+    let (problem, remedy) = text.rsplit_once("; ").unwrap_or((text.as_str(), ""));
+    refuse(problem, hint.unwrap_or(remedy))
 }
 
 /// Adds what the box declares to a refusal of `doc(create)` that names a kind, a status or a field
@@ -219,95 +413,129 @@ fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
     e
 }
 
-/// The live entries of the box, as `doc(find)` returns them by default (archived rows are hidden):
-/// the rows directly in the box folder, without the readme, index or statistics, each entry once.
-/// Without `semantic`, every live entry, page by page. With `semantic`, one page of the best
-/// matches, in rank order: room for `limit` entries plus one, so the caller can tell that more
-/// match, and the flag is true when `doc` filled the page, so rows past it were not seen (rows that
-/// are not entries, such as files in a nested folder, can use up its room).
+/// Says why `doc(create)` refused with `path exists: <rel_path>` when the file at that path is a
+/// terminal (closed) entry of the box: a closed entry does not block its title (the duplicate check
+/// counts live entries), but its key is the one a new entry of the same title and day would take.
+/// Any other refusal passes through unchanged.
+fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
+    let Some(refusal) = e.downcast_ref::<RecoverableError>() else {
+        return e;
+    };
+    let Some(rest) = refusal.message.strip_prefix("path exists: ") else {
+        return e;
+    };
+    let rel = rest.split_once("; ").map_or(rest, |(rel, _)| rel);
+    let Some(holder) = bx
+        .entries
+        .iter()
+        .find(|entry| !entry.live && entry.path.ends_with(&format!("/{rel}")))
+    else {
+        return e;
+    };
+    let reopen: Vec<&str> = bx
+        .statuses
+        .iter()
+        .filter(|(_, class)| class.as_str() != "terminal")
+        .map(|(word, _)| word.as_str())
+        .collect();
+    refuse(
+        format!(
+            "box `{}` has a closed entry at {} (`{}`, status `{}`) that holds the key the new \
+             entry would take",
+            bx.key, holder.path, holder.title, holder.status
+        ),
+        format!(
+            "give the new entry another title, or reopen that entry with \
+             doc(action=\"update\", id=\"{}\", patch={{status:\"…\"}}) and a status that is not \
+             terminal ({})",
+            holder.id,
+            reopen.join(", ")
+        ),
+    )
+}
+
+/// The live entries of the box. Without `semantic`, every live entry the box folder held when
+/// [`open_box`] read it, live as `cli::boxes::read::rows` has it (not archived, status class not
+/// `terminal`), with `false`: the folder is read whole, so no entry was left unseen. With
+/// `semantic`, one page of `doc(find, semantic=…)` restricted to the box folder, as `doc` returns it
+/// by default (archived rows are hidden, terminal ones are not, and each is `live` by its status's
+/// class): the rows directly in the box folder, without the readme,
+/// index or statistics, each entry once, in rank order. The page has room for `limit` entries plus
+/// one, so the caller can tell that more match, and the flag is true when `doc` filled the page, so
+/// rows past it were not seen (rows that are not entries, such as files in a nested folder, can use
+/// up its room).
 async fn live_entries(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     bx: &BoxInfo,
     semantic: Option<(&str, usize)>,
 ) -> Result<(Vec<Entry>, bool)> {
-    let prefix = format!("{}/", bx.dir);
+    let Some((query, limit)) = semantic else {
+        let live = bx.entries.iter().filter(|e| e.live).cloned().collect();
+        return Ok((live, false));
+    };
+    // A semantic page holds chunk hits, up to `HITS_PER_ARTIFACT` of one artifact, and not every
+    // artifact is an entry (the readme can be one). So ask for room for `limit` entries plus one
+    // (to see whether more match) plus the files that are not entries, each at its most hits: then
+    // a page that is not full has shown every entry it ranks. The room is what is asked, within
+    // `doc(find)`'s own cap.
+    let asked = rows_asked(limit);
+    let room = asked.min(crate::librarian::tools::find::MAX_LIMIT);
+    let page = door
+        .call(json!({
+            "action": "find",
+            "filter": { "rel_path": { "contains": format!("{}/", bx.dir) } },
+            "offset": 0,
+            "semantic": query,
+            "limit": asked,
+        }))
+        .await?;
+    let items = page["items"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("doc(find) answered for box `{}` without items", bx.key))?;
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut offset = 0;
-    loop {
-        let mut input = json!({
-            "action": "find",
-            "filter": { "rel_path": { "contains": prefix } },
-            "offset": offset,
-        });
-        // How many rows this page can hold: what is asked, within `doc(find)`'s own cap.
-        let room = match semantic {
-            // A semantic page holds chunk hits, up to `HITS_PER_ARTIFACT` of one artifact, and not
-            // every artifact is an entry (the readme can be one). So ask for room for `limit`
-            // entries plus one (to see whether more match) plus the files that are not entries,
-            // each at its most hits: then a page that is not full has shown every entry it ranks.
-            Some((query, limit)) => {
-                let asked = rows_asked(limit);
-                input["semantic"] = json!(query);
-                input["limit"] = json!(asked);
-                asked.min(crate::librarian::tools::find::MAX_LIMIT)
-            }
-            None => {
-                input["limit"] = json!(PAGE);
-                PAGE
-            }
+    for item in items {
+        let (Some(id), Some(path)) = (item["id"].as_str(), item["abs_path"].as_str()) else {
+            continue;
         };
-        let page = doc.call(input, ctx).await?;
-        let items = page["items"].as_array().ok_or_else(|| {
-            anyhow::anyhow!("doc(find) answered for box `{}` without items", bx.key)
-        })?;
-        for item in items {
-            let (Some(id), Some(path)) = (item["id"].as_str(), item["abs_path"].as_str()) else {
-                continue;
-            };
-            // A semantic page can hold two chunk hits of one artifact; the first is the better
-            // ranked, and the entry is listed once, at that rank.
-            if !seen.insert(id.to_string()) {
-                continue;
-            }
-            let p = Path::new(path);
-            let is_entry = p.parent() == Some(Path::new(&bx.dir))
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| !NOT_ENTRIES.contains(&n));
-            if is_entry {
-                entries.push(Entry {
-                    id: id.to_string(),
-                    title: item["title"].as_str().unwrap_or_default().to_string(),
-                    status: item["status"].as_str().unwrap_or_default().to_string(),
-                    path: path.to_string(),
-                });
-            }
+        // A semantic page can hold two chunk hits of one artifact; the first is the better
+        // ranked, and the entry is listed once, at that rank.
+        if !seen.insert(id.to_string()) {
+            continue;
         }
-        offset += items.len();
-        if semantic.is_some() {
-            return Ok((entries, items.len() >= room));
-        }
-        if items.len() < PAGE {
-            return Ok((entries, false));
+        let p = Path::new(path);
+        let is_entry = p.parent() == Some(Path::new(&bx.dir))
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !NOT_ENTRIES.contains(&n));
+        if is_entry {
+            entries.push(Entry {
+                id: id.to_string(),
+                title: item["title"].as_str().unwrap_or_default().to_string(),
+                status: item["status"].as_str().unwrap_or_default().to_string(),
+                path: path.to_string(),
+                live: bx
+                    .statuses
+                    .get(item["status"].as_str().unwrap_or_default())
+                    .is_none_or(|class| class != "terminal"),
+            });
         }
     }
+    Ok((entries, items.len() >= room))
 }
 
 /// Replaces `old_string` by `new_string` in the body of the live entry titled `subject`. `old_string`
 /// must occur exactly once in the entry's body (its frontmatter is not touched).
 pub(crate) async fn box_edit(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     old_string: &str,
     new_string: &str,
 ) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
-    let entry = find_entry(doc, ctx, &bx, subject).await?;
-    rewrite(doc, ctx, &bx, &entry, None, |body| {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let entry = find_entry(&bx, subject)?;
+    rewrite(door, &bx, &entry, None, |body| {
         edit_in_entry(body, old_string, new_string)
     })
     .await?;
@@ -340,15 +568,14 @@ fn edit_in_entry(body: &str, old_string: &str, new_string: &str) -> Result<Strin
 /// section when the entry has none. A `Now` at another level than the entry's sections is the one
 /// replaced ([`entry_section`]).
 pub(crate) async fn box_now(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     content: &str,
 ) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
-    let entry = find_entry(doc, ctx, &bx, subject).await?;
-    rewrite(doc, ctx, &bx, &entry, None, |body| {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let entry = find_entry(&bx, subject)?;
+    rewrite(door, &bx, &entry, None, |body| {
         Ok(replace_section(body, &entry_section(body, "Now"), content)?.content)
     })
     .await?;
@@ -393,14 +620,25 @@ pub(crate) fn entry_section_heading(body: &str, name: &str) -> Option<HeadingInf
 /// status the box's readme declares. `doc(update)` accepts a declared non-terminal status (`open`),
 /// so this check is ours.
 pub(crate) async fn box_close(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     status: &str,
     content: &str,
 ) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
+    box_close_with(door, box_key, subject, status, Some(content)).await
+}
+
+/// [`box_close`] with the reason optional: without one the entry's body is written back as it is
+/// and only its status changes.
+pub(crate) async fn box_close_with(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    status: &str,
+    content: Option<&str>,
+) -> Result<Value> {
+    let bx = open_box(door, box_key, Opening::Write).await?;
     let terminal: Vec<&str> = bx
         .statuses
         .iter()
@@ -421,9 +659,12 @@ pub(crate) async fn box_close(
         };
         return Err(refuse(message, hint));
     }
-    let entry = find_entry(doc, ctx, &bx, subject).await?;
-    rewrite(doc, ctx, &bx, &entry, Some(status), |body| {
-        Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
+    let entry = find_entry(&bx, subject)?;
+    rewrite(door, &bx, &entry, Some(status), |body| match content {
+        Some(content) => {
+            Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
+        }
+        None => Ok(body.to_string()),
     })
     .await?;
     let mut answer = written(&bx, &entry);
@@ -431,22 +672,38 @@ pub(crate) async fn box_close(
     Ok(answer)
 }
 
-/// Lists the live entries of the box: title, status, path and id of each.
-pub(crate) async fn box_list(doc: &dyn Tool, ctx: &ToolContext, box_key: &str) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
-    let (entries, _) = live_entries(doc, ctx, &bx, None).await?;
-    Ok(listing(
-        &bx,
-        &entries,
-        format!(
-            "box `{}` has no live entry in {} (archived entries are not listed)",
-            bx.key, bx.dir
-        ),
-    ))
+/// Lists the live entries of the box: title, status, path and id of each. An empty listing's note
+/// names what the box holds that is not listed: the terminal (closed) and archived entries, the
+/// entry files that do not parse, the files that could not be read.
+pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value> {
+    let bx = open_box(door, box_key, Opening::Read).await?;
+    let (entries, _) = live_entries(door, &bx, None).await?;
+    let terminal = bx.entries.iter().filter(|e| !e.live).count();
+    let mut note = format!(
+        "box `{}` has no live entry in {}; not listed: {terminal} terminal and {} archived entries",
+        bx.key, bx.dir, bx.archived
+    );
+    if !bx.unparsed.is_empty() {
+        let n = bx.unparsed.len();
+        let files = if n == 1 { "file does" } else { "files do" };
+        note.push_str(&format!(
+            "; {n} {files} not parse (`unparsed`): codescout box {} check",
+            bx.key
+        ));
+    }
+    if !bx.unread.is_empty() {
+        let n = bx.unread.len();
+        let files = if n == 1 { "file" } else { "files" };
+        note.push_str(&format!("; {n} {files} not read (`unread`)"));
+    }
+    Ok(listing(&bx, &entries, note))
 }
 
 /// The answer of a listing or a query: the box, its folder, the entries. An empty answer carries
 /// `note`, which names the scope that was examined, so a zero is not read as an absence elsewhere.
+/// Entry files of the folder that do not parse are named in `unparsed`, and files that could not
+/// be read in `unread` (`{path, reason}`, as `codescout box <key> list --json` has them), each key
+/// only when it names one.
 fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
     let mut answer = json!({
         "box": bx.key,
@@ -460,30 +717,36 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
     if entries.is_empty() {
         answer["note"] = json!(empty_note);
     }
+    if !bx.unparsed.is_empty() {
+        answer["unparsed"] = json!(bx.unparsed);
+    }
+    if !bx.unread.is_empty() {
+        answer["unread"] = json!(crate::cli::boxes::read::unread_json(&bx.unread));
+    }
     answer
 }
 
 /// Searches the box by meaning: `doc(find, semantic=query)` restricted to the box folder, at most
-/// `limit` live entries. Entries of other boxes are never returned. `has_more` says whether more
-/// entries may match than `limit` let through: one entry past `limit` came back, or `doc` filled
-/// its page, so rows past it were not seen. `more_hint` then says what to do: a larger `limit`
-/// below the top one, a narrower `query` at the top (see [`more_hint`]).
+/// `limit` entries that are not archived, terminal (closed) ones included: a query asks for
+/// meaning, not state, and each row carries its status. Entries of other boxes are never returned.
+/// `has_more` says whether more entries may match than `limit` let through: one entry past `limit`
+/// came back, or `doc` filled its page, so rows past it were not seen. `more_hint` then says what
+/// to do: a larger `limit` below the top one, a narrower `query` at the top (see [`more_hint`]).
 pub(crate) async fn box_query(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     box_key: &str,
     query: &str,
     limit: usize,
 ) -> Result<Value> {
-    let bx = open_box(doc, ctx, box_key).await?;
-    let (mut entries, page_full) = live_entries(doc, ctx, &bx, Some((query, limit))).await?;
+    let bx = open_box(door, box_key, Opening::Read).await?;
+    let (mut entries, page_full) = live_entries(door, &bx, Some((query, limit))).await?;
     let has_more = entries.len() > limit || page_full;
     entries.truncate(limit);
     let mut answer = listing(
         &bx,
         &entries,
         format!(
-            "no live entry of box `{}` (folder {}) came back for `{query}`; \
+            "no entry of box `{}` (folder {}) came back for `{query}`; archived entries and \
              entries of other boxes are not searched",
             bx.key, bx.dir
         ),
@@ -495,6 +758,7 @@ pub(crate) async fn box_query(
     }
     Ok(answer)
 }
+
 /// The largest `limit` whose page of `doc(find)` rows has room for that many entries at their most
 /// hits: past it, the rows a box query asks of `doc(find)` exceed `doc(find)`'s own cap, so
 /// `doc(find)` returns the same capped page. A larger `limit` can still show more entries of that
@@ -532,23 +796,28 @@ fn rows_asked(limit: usize) -> usize {
         .saturating_mul(HITS_PER_ARTIFACT)
 }
 
-/// The one live entry whose normalised title equals the normalised `subject`. No match is refused
-/// with the nearest live titles and the box; two are refused naming both paths.
-async fn find_entry(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
-    bx: &BoxInfo,
-    subject: &str,
-) -> Result<Entry> {
+/// The entry of the box folder whose normalised title equals the normalised `subject`, among the
+/// entries that are not archived. A live match wins over terminal ones, as it does in
+/// `cli::boxes::read::resolve`, so a closed entry can still be closed again or have its `Now`
+/// replaced while no live entry has its title. No match is refused with the nearest live titles and
+/// the box; two matches of the same liveness are refused naming both paths.
+fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
     let wanted = normalise(subject);
-    let (mut hits, others): (Vec<Entry>, Vec<Entry>) = live_entries(doc, ctx, bx, None)
-        .await?
-        .0
-        .into_iter()
+    let (hits, others): (Vec<Entry>, Vec<Entry>) = bx
+        .entries
+        .iter()
+        .cloned()
         .partition(|e| normalise(&e.title) == wanted);
+    let (mut live, terminal): (Vec<Entry>, Vec<Entry>) = hits.into_iter().partition(|e| e.live);
+    let (mut hits, which) = if live.is_empty() {
+        (terminal, "terminal entries")
+    } else {
+        (std::mem::take(&mut live), "live entries")
+    };
     match hits.len() {
         1 => Ok(hits.remove(0)),
         0 => {
+            let others: Vec<Entry> = others.into_iter().filter(|e| e.live).collect();
             let near = nearest_titles(&others, &wanted);
             let seen = if near.is_empty() {
                 format!("the box has no live entry in {}", bx.dir)
@@ -570,7 +839,7 @@ async fn find_entry(
         }
         n => Err(refuse(
             format!(
-                "box `{}` has {n} live entries titled `{subject}`: {}",
+                "box `{}` has {n} {which} titled `{subject}`: {}",
                 bx.key,
                 hits.iter()
                     .map(|e| e.path.as_str())
@@ -604,19 +873,16 @@ fn nearest_titles(entries: &[Entry], wanted: &str) -> Vec<String> {
 /// Reads the entry's body, applies `change` to it and writes the result back with `status` when
 /// one is given. A refusal of `change` names the entry and the box.
 async fn rewrite(
-    doc: &dyn Tool,
-    ctx: &ToolContext,
+    door: &dyn DocDoor,
     bx: &BoxInfo,
     entry: &Entry,
     status: Option<&str>,
     change: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
-    let got = doc
-        .call(
-            json!({ "action": "get", "id": entry.id, "full": true }),
-            ctx,
-        )
-        .await?;
+    let got = door
+        .call(json!({ "action": "get", "id": entry.id, "full": true }))
+        .await
+        .map_err(|e| without_a_catalog_row(bx, entry, e))?;
     // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
     if got.get("overflow").is_some_and(|o| !o.is_null()) {
         return Err(refuse(
@@ -650,12 +916,28 @@ async fn rewrite(
     // that overwrites a body it did not read; this body was read a moment ago and `change` touched
     // one section of it, so a smaller section can only shrink the entry by what the caller
     // replaced. The topic route writes without that guard for the same reason.
-    doc.call(
-        json!({ "action": "update", "id": entry.id, "patch": patch, "force": true }),
-        ctx,
-    )
-    .await?;
+    door.call(json!({ "action": "update", "id": entry.id, "patch": patch, "force": true }))
+        .await?;
     Ok(())
+}
+
+/// The refusal of `doc(get)` for an entry the box folder holds but the catalog has no row for
+/// (`unknown artifact id`): it names the file, the box and the missing row, so the caller knows
+/// the catalog is behind the folder. Any other failure passes through unchanged.
+fn without_a_catalog_row(bx: &BoxInfo, entry: &Entry, e: anyhow::Error) -> anyhow::Error {
+    let no_row = e
+        .downcast_ref::<RecoverableError>()
+        .is_some_and(|r| r.message.starts_with("unknown artifact id "));
+    if !no_row {
+        return e;
+    }
+    refuse(
+        format!(
+            "the entry file {} of box `{}` has no catalog row, so `doc` cannot rewrite it",
+            entry.path, bx.key
+        ),
+        "run librarian(action=\"reindex\") so the catalog reads the file, then repeat the call",
+    )
 }
 
 /// The answer of a verb that changed an entry: not committed, as every box write through MCP.
@@ -684,6 +966,7 @@ mod tests {
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::TestToolContextBuilder;
     use crate::librarian::workspace::Root;
+    use crate::tools::{Tool, ToolContext};
 
     const VECTOR: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 
@@ -765,6 +1048,13 @@ mod tests {
         }
     }
 
+    /// The door `memory(box=…)` builds, over the fixture's `doc` tool and core context.
+    async fn door(fx: &Fixture) -> crate::tools::memory::AdapterDoor<'_> {
+        crate::tools::memory::AdapterDoor::new(fx.doc.clone(), &fx.ctx)
+            .await
+            .unwrap_or_else(|e| panic!("the memory route's door: {e:#}"))
+    }
+
     /// The directory of the box `key`, as the catalog spells it.
     fn box_dir(fx: &Fixture, key: &str) -> String {
         format!("{}/docs/trackers/ledgers/{key}", fx.root.display())
@@ -798,7 +1088,7 @@ mod tests {
 
     /// Adds a `finding` entry through the box route and returns the answer.
     async fn add(fx: &Fixture, key: &str, title: &str, body: &str) -> Value {
-        box_add(&*fx.doc, &fx.ctx, key, "finding", title, body, None)
+        box_add(&door(fx).await, key, "finding", title, body, None)
             .await
             .unwrap_or_else(|e| panic!("adding {title}: {e:#}"))
     }
@@ -931,8 +1221,7 @@ mod tests {
 
         let err = err_text(
             box_add(
-                &*fx.doc,
-                &fx.ctx,
+                &door(&fx).await,
                 "notes",
                 "finding",
                 "  cache   POLICY",
@@ -960,7 +1249,7 @@ mod tests {
         make_box(&fx, "notes").await;
 
         let err =
-            err_text(box_add(&*fx.doc, &fx.ctx, "notes", "bogus", "Title", "body\n", None).await);
+            err_text(box_add(&door(&fx).await, "notes", "bogus", "Title", "body\n", None).await);
 
         assert!(
             err.contains("bogus") && err.contains("finding"),
@@ -976,7 +1265,7 @@ mod tests {
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
 
-        let answer = box_now(&*fx.doc, &fx.ctx, "notes", "cache policy", "fresh state")
+        let answer = box_now(&door(&fx).await, "notes", "cache policy", "fresh state")
             .await
             .unwrap();
 
@@ -997,7 +1286,7 @@ mod tests {
         let path = path_of(&add(&fx, "notes", "Cache policy", "## Goal\n\nship it\n").await);
         let before = read(&path);
 
-        box_now(&*fx.doc, &fx.ctx, "notes", "Cache policy", "fresh state")
+        box_now(&door(&fx).await, "notes", "Cache policy", "fresh state")
             .await
             .unwrap();
 
@@ -1066,7 +1355,7 @@ mod tests {
         add(&fx, "notes", "Cache policy", SECTIONS).await;
         add(&fx, "notes", "Retry budget", SECTIONS).await;
 
-        let err = err_text(box_now(&*fx.doc, &fx.ctx, "notes", "Cache polcy", "x").await);
+        let err = err_text(box_now(&door(&fx).await, "notes", "Cache polcy", "x").await);
 
         assert!(err.contains("`notes`"), "the refusal names the box: {err}");
         assert!(
@@ -1089,9 +1378,8 @@ mod tests {
         let before = read(&path);
 
         for status in ["open", "parked", "bogus"] {
-            let err = err_text(
-                box_close(&*fx.doc, &fx.ctx, "notes", "Cache policy", status, "why").await,
-            );
+            let err =
+                err_text(box_close(&door(&fx).await, "notes", "Cache policy", status, "why").await);
             assert!(
                 err.contains(status),
                 "the refusal names the status it refuses: {err}"
@@ -1112,8 +1400,7 @@ mod tests {
         let before = read(&path);
 
         let answer = box_close(
-            &*fx.doc,
-            &fx.ctx,
+            &door(&fx).await,
             "notes",
             "Cache policy",
             "done",
@@ -1138,8 +1425,7 @@ mod tests {
 
         // Closing again replaces the section, it does not stack a second one.
         box_close(
-            &*fx.doc,
-            &fx.ctx,
+            &door(&fx).await,
             "notes",
             "Cache policy",
             "dropped",
@@ -1150,6 +1436,30 @@ mod tests {
         let again = read(&path);
         assert_eq!(again.matches("## Closed").count(), 1, "{again}");
         assert!(again.contains("no longer") && !again.contains("shipped in 1.2"));
+    }
+    #[tokio::test]
+    async fn box_close_without_a_reason_sets_the_status_and_keeps_the_body_as_it_is() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let answer = box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None)
+            .await
+            .unwrap();
+
+        let after = read(&path);
+        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        assert_eq!(fm.unwrap().status.as_deref(), Some("done"), "{after}");
+        let (_, old_body) = crate::librarian::frontmatter::parse(&before).unwrap();
+        assert_eq!(body, old_body, "the body is as it was: {after}");
+        assert!(!after.contains("## Closed"), "{after}");
+        assert_eq!(answer["status"], json!("done"), "{answer}");
+
+        // The terminal-status rule is the same with or without a reason.
+        let err =
+            err_text(box_close_with(&door(&fx).await, "notes", "Cache policy", "open", None).await);
+        assert!(err.contains("not a terminal one"), "{err}");
     }
 
     #[tokio::test]
@@ -1173,7 +1483,7 @@ mod tests {
             "precondition: {unfiltered}"
         );
 
-        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 10)
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 10)
             .await
             .unwrap();
 
@@ -1197,8 +1507,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("retitling: {e:#}"));
 
-        let err =
-            err_text(box_edit(&*fx.doc, &fx.ctx, "notes", "Cache policy", "one", "uno").await);
+        let err = err_text(box_edit(&door(&fx).await, "notes", "Cache policy", "one", "uno").await);
 
         assert!(
             err.contains(&path_of(&a)) && err.contains(&path_of(&b)),
@@ -1219,7 +1528,7 @@ mod tests {
         add(&fx, "other", "Alpha elsewhere", "alpha\n").await;
         embed_all(&fx).await;
 
-        let answer = box_query(&*fx.doc, &fx.ctx, "quiet", "alpha", 10)
+        let answer = box_query(&door(&fx).await, "quiet", "alpha", 10)
             .await
             .unwrap();
 
@@ -1334,7 +1643,7 @@ mod tests {
         let fx = fixture().await;
         let paths = three_two_chunk_entries(&fx).await;
 
-        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 5)
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 5)
             .await
             .unwrap();
 
@@ -1359,7 +1668,7 @@ mod tests {
         let fx = fixture().await;
         three_two_chunk_entries(&fx).await;
 
-        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 3)
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 3)
             .await
             .unwrap();
 
@@ -1432,7 +1741,7 @@ mod tests {
             "precondition: the nested files are rows of the box folder: {raw}"
         );
 
-        let answer = box_query(&*fx.doc, &fx.ctx, "notes", "alpha", 1)
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 1)
             .await
             .unwrap();
 
@@ -1484,7 +1793,7 @@ mod tests {
         let id = answer["entry"]["id"].as_str().unwrap().to_string();
         let before = read(&path);
 
-        let err = err_text(box_now(&*fx.doc, &fx.ctx, "notes", "Long entry", "new state").await);
+        let err = err_text(box_now(&door(&fx).await, "notes", "Long entry", "new state").await);
         assert!(
             err.contains(&format!("doc(action=\"update\", id=\"{id}\""))
                 && err.contains("body_edits"),
@@ -1518,16 +1827,9 @@ mod tests {
         let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
         let before = read(&path);
 
-        box_edit(
-            &*fx.doc,
-            &fx.ctx,
-            "notes",
-            "Cache policy",
-            "keep me",
-            "kept",
-        )
-        .await
-        .unwrap();
+        box_edit(&door(&fx).await, "notes", "Cache policy", "keep me", "kept")
+            .await
+            .unwrap();
 
         assert_eq!(
             read(&path),
@@ -1537,15 +1839,14 @@ mod tests {
 
         // `s` occurs several times in the body: refused, scope named, nothing written.
         let after = read(&path);
-        let err = err_text(box_edit(&*fx.doc, &fx.ctx, "notes", "Cache policy", "s", "z").await);
+        let err = err_text(box_edit(&door(&fx).await, "notes", "Cache policy", "s", "z").await);
         assert!(
             err.contains("times") && err.contains(&path) && err.contains("`notes`"),
             "the refusal counts the occurrences and names the entry and the box: {err}"
         );
         let err = err_text(
             box_edit(
-                &*fx.doc,
-                &fx.ctx,
+                &door(&fx).await,
                 "notes",
                 "Cache policy",
                 "absent text",
@@ -1566,10 +1867,451 @@ mod tests {
         add(&fx, "notes", "Beta two", "beta\n").await;
         add(&fx, "other", "Alpha elsewhere", "alpha\n").await;
 
-        let answer = box_list(&*fx.doc, &fx.ctx, "notes").await.unwrap();
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
 
         assert_eq!(titles(&answer), ["Alpha one", "Beta two"], "{answer}");
         assert_eq!(answer["dir"], json!(box_dir(&fx, "notes")), "{answer}");
         assert_eq!(answer["entries"][0]["status"], json!("open"), "{answer}");
+    }
+    /// A box written to disk by hand, as a box committed on a branch or created before the catalog
+    /// was indexed: its readme has no catalog row. Two entry kinds, one declared field, three
+    /// status words.
+    fn write_box_on_disk(fx: &Fixture, key: &str) {
+        let dir = fx.root.join(format!("docs/trackers/ledgers/{key}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "---\nkind: collection\ntitle: Box on disk\nentry_kinds: [finding, question]\n\
+             fields:\n  severity: {type: enum, values: [low, high]}\n\
+             statuses: {open: open, parked: blocked, done: terminal}\ninitial_status: open\n---\n\
+             A box.\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn open_box_reads_the_readme_when_the_catalog_has_no_row_for_the_key() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        // The precondition the test names: the catalog does not know the key.
+        let lookup = fx
+            .doc
+            .call(json!({ "action": "get", "id": "probe" }), &fx.ctx)
+            .await;
+        assert!(
+            lookup.is_err(),
+            "the catalog must have no row for the key: {lookup:?}"
+        );
+
+        let bx = open_box(&door(&fx).await, "probe", Opening::Write)
+            .await
+            .unwrap_or_else(|e| panic!("open_box of a box on disk: {e:#}"));
+
+        assert_eq!(bx.key, "probe");
+        assert_eq!(bx.dir, box_dir(&fx, "probe"));
+        assert_eq!(bx.entry_kinds, ["finding", "question"]);
+        assert_eq!(bx.fields, ["severity"]);
+        let statuses: Vec<(&str, &str)> = bx
+            .statuses
+            .iter()
+            .map(|(w, c)| (w.as_str(), c.as_str()))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ("done", "terminal"),
+                ("open", "open"),
+                ("parked", "blocked")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn open_box_of_a_key_that_is_no_box_names_the_kinds_it_found() {
+        let fx = fixture().await;
+        fx.doc
+            .call(
+                json!({
+                    "action": "create", "kind": "spec", "rel_path": "docs/specs/plain.md",
+                    "title": "Plain", "body": "Not a box.\n"
+                }),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("making a spec: {e:#}"));
+
+        let err = match open_box(&door(&fx).await, "plain", Opening::Write).await {
+            Ok(bx) => panic!("a spec opened as box {}", bx.dir),
+            Err(e) => e,
+        };
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert_eq!(
+            refusal.message,
+            "`plain` names a document of kind `spec`, not a box"
+        );
+        assert!(
+            refusal
+                .hint()
+                .is_some_and(|h| h.contains("such as `residuals`")),
+            "the hint names a box key: {refusal:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_box_of_a_key_nothing_has_names_the_folders_it_searched() {
+        let fx = fixture().await;
+
+        let err = match open_box(&door(&fx).await, "nothing", Opening::Write).await {
+            Ok(bx) => panic!("an unknown key opened as box {}", bx.dir),
+            Err(e) => e,
+        };
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert!(
+            refusal.message.contains("\"nothing\"")
+                && refusal
+                    .message
+                    .contains("docs/trackers/ledgers, streams or temp"),
+            "the refusal names the key and the folders searched: {err:#}"
+        );
+        assert!(
+            refusal
+                .hint()
+                .is_some_and(|h| h.contains("such as `residuals`")),
+            "the hint names a box key: {refusal:?}"
+        );
+    }
+
+    /// An entry file of kind `finding` written into the box folder by hand, so the catalog has no
+    /// row for it. Returns its absolute path, spelled as the box functions spell it.
+    fn write_entry_on_disk(fx: &Fixture, key: &str, stem: &str, title: &str) -> String {
+        let path = format!("{}/{stem}.md", box_dir(fx, key));
+        std::fs::write(
+            &path,
+            format!(
+                "---\nentry_kind: finding\ntitle: {title}\nstatus: open\n\
+                 status_since: 2026-11-20\ncreated: 2026-11-20\n---\n## Now\n\nby hand\n"
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    /// Asserts the precondition the tests of an entry file without a catalog row name: `doc`
+    /// knows no artifact with the id the catalog would give the file.
+    async fn assert_no_catalog_row(fx: &Fixture, path: &str) {
+        let id = crate::librarian::ids::artifact_id_from_abs(Path::new(path));
+        let got = fx
+            .doc
+            .call(json!({ "action": "get", "id": id }), &fx.ctx)
+            .await;
+        assert!(
+            got.is_err(),
+            "the catalog must have no row for {path}: {got:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn find_entry_finds_an_entry_file_the_catalog_has_no_row_for() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
+        assert_no_catalog_row(&fx, &path).await;
+        let door = door(&fx).await;
+        let bx = open_box(&door, "probe", Opening::Write).await.unwrap();
+
+        let entry = find_entry(&bx, "written BY hand")
+            .unwrap_or_else(|e| panic!("find_entry of an entry file on disk: {e:#}"));
+
+        assert_eq!(entry.path, path);
+        assert_eq!(entry.title, "Written by hand");
+        assert_eq!(entry.status, "open");
+        assert_eq!(
+            entry.id,
+            crate::librarian::ids::artifact_id_from_abs(Path::new(&path)),
+            "the id is the one the catalog gives the file"
+        );
+    }
+
+    #[tokio::test]
+    async fn box_list_lists_an_entry_file_the_catalog_has_no_row_for() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
+        assert_no_catalog_row(&fx, &path).await;
+
+        let answer = box_list(&door(&fx).await, "probe").await.unwrap();
+
+        assert_eq!(answer["count"], json!(1), "{answer}");
+        assert_eq!(answer["entries"][0]["path"], json!(path), "{answer}");
+        assert_eq!(answer["entries"][0]["title"], json!("Written by hand"));
+    }
+
+    #[tokio::test]
+    async fn box_add_refuses_the_title_of_an_entry_file_the_catalog_has_no_row_for() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
+        assert_no_catalog_row(&fx, &path).await;
+        let before = files_in(&fx, "probe");
+
+        let err = err_text(
+            box_add(
+                &door(&fx).await,
+                "probe",
+                "finding",
+                "Written by hand!",
+                "again\n",
+                None,
+            )
+            .await,
+        );
+
+        assert!(
+            err.contains("already has a live entry") && err.contains(&path),
+            "the refusal names the entry file: {err}"
+        );
+        assert_eq!(files_in(&fx, "probe"), before, "no second file was written");
+    }
+
+    #[tokio::test]
+    async fn a_closed_entry_is_not_listed_and_close_still_finds_it() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Open one", "a\n").await;
+        add(&fx, "notes", "Closed one", "b\n").await;
+        box_close(&door(&fx).await, "notes", "Closed one", "done", "shipped")
+            .await
+            .unwrap();
+
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
+
+        assert_eq!(
+            titles(&answer),
+            ["Open one"],
+            "a terminal entry is not live, as `codescout box <key> list` has it: {answer}"
+        );
+        box_close(
+            &door(&fx).await,
+            "notes",
+            "Closed one",
+            "dropped",
+            "no longer",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a closed entry can be closed again: {e:#}"));
+    }
+
+    #[tokio::test]
+    async fn a_live_entry_wins_over_a_closed_one_of_its_title() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let closed = path_of(&add(&fx, "notes", "Cache policy", "old\n").await);
+        box_close(&door(&fx).await, "notes", "Cache policy", "done", "shipped")
+            .await
+            .unwrap();
+        // A second entry of the title, live: filed under another title and retitled through `doc`,
+        // because its key would be the closed entry's.
+        let second = add(&fx, "notes", "Cache policy again", "new\n").await;
+        fx.doc
+            .call(
+                json!({"action": "update", "id": second["entry"]["id"], "patch": {"title": "Cache policy"}}),
+                &fx.ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("retitling: {e:#}"));
+        let live = path_of(&second);
+        let closed_text = read(&closed);
+
+        box_now(&door(&fx).await, "notes", "Cache policy", "fresh state")
+            .await
+            .unwrap_or_else(|e| panic!("now with a live and a closed entry of one title: {e:#}"));
+
+        assert!(
+            read(&live).contains("## Now\n\nfresh state"),
+            "{}",
+            read(&live)
+        );
+        assert_eq!(read(&closed), closed_text, "the closed entry is untouched");
+    }
+
+    /// An entry file of the box `key` whose bytes are not UTF-8, so no loader can read it.
+    fn write_unreadable_entry(fx: &Fixture, key: &str) -> String {
+        let rel = format!("docs/trackers/ledgers/{key}/2026-11-20-unreadable.md");
+        std::fs::write(fx.root.join(&rel), [0xff, 0xfe, 0x00]).unwrap();
+        rel
+    }
+
+    #[tokio::test]
+    async fn the_read_verbs_read_a_box_with_an_unreadable_entry_file_and_name_it() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        embed_all(&fx).await;
+        let bad = write_unreadable_entry(&fx, "notes");
+
+        let listed = box_list(&door(&fx).await, "notes")
+            .await
+            .unwrap_or_else(|e| panic!("list of a box with an unreadable file: {e:#}"));
+        assert_eq!(titles(&listed), ["Alpha one"], "{listed}");
+        assert_eq!(
+            listed["unread"][0]["path"],
+            json!(bad),
+            "the listing names it: {listed}"
+        );
+        assert!(listed["unread"][0]["reason"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty()));
+
+        let found = box_query(&door(&fx).await, "notes", "alpha", 5)
+            .await
+            .unwrap_or_else(|e| panic!("query of a box with an unreadable file: {e:#}"));
+        assert_eq!(titles(&found), ["Alpha one"], "{found}");
+
+        // A write must see every title, so it still refuses the box.
+        let err = err_text(box_now(&door(&fx).await, "notes", "Alpha one", "x").await);
+        assert!(
+            err.contains(&bad),
+            "the write names the file it cannot read: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_listing_names_the_closed_archived_and_unparsed_entries_it_hides() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Closed one", "a\n").await;
+        box_close(&door(&fx).await, "notes", "Closed one", "done", "shipped")
+            .await
+            .unwrap();
+        let dir = fx.root.join("docs/trackers/ledgers/notes");
+        std::fs::create_dir_all(dir.join("archive")).unwrap();
+        std::fs::write(
+            dir.join("archive/2026-10-01-old.md"),
+            "---\nentry_kind: finding\ntitle: Old\nstatus: done\nstatus_since: 2026-10-01\n\
+             created: 2026-10-01\nclosed: 2026-10-01\n---\nold\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("2026-11-20-broken.md"),
+            "---\ntitle: Broken\n---\nno kind\n",
+        )
+        .unwrap();
+
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
+
+        assert_eq!(answer["count"], json!(0), "{answer}");
+        let note = answer["note"].as_str().unwrap();
+        assert!(
+            note.contains("1 terminal") && note.contains("1 archived"),
+            "the note counts the closed and the archived entries it hides: {note}"
+        );
+        assert!(
+            note.contains("1 file does not parse"),
+            "the note counts the entry file that does not parse: {note}"
+        );
+        assert_eq!(
+            answer["unparsed"],
+            json!(["docs/trackers/ledgers/notes/2026-11-20-broken.md"]),
+            "{answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_query_by_meaning_returns_a_closed_entry_with_its_status_and_claims_no_liveness() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "quiet").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        box_close(&door(&fx).await, "notes", "Alpha one", "done", "shipped")
+            .await
+            .unwrap();
+        embed_all(&fx).await;
+
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 5)
+            .await
+            .unwrap();
+        assert_eq!(titles(&answer), ["Alpha one"], "{answer}");
+        assert_eq!(answer["entries"][0]["status"], json!("done"), "{answer}");
+
+        let empty = box_query(&door(&fx).await, "quiet", "alpha", 5)
+            .await
+            .unwrap();
+        let note = empty["note"].as_str().unwrap();
+        assert!(
+            !note.contains("live"),
+            "a query returns closed entries too, so its zero does not say `live`: {note}"
+        );
+        assert!(
+            note.contains("archived"),
+            "the zero names what it does not search: {note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_of_a_title_a_closed_entry_of_today_holds_names_that_entry() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let closed = path_of(&add(&fx, "notes", "Cache policy", "old\n").await);
+        box_close(&door(&fx).await, "notes", "Cache policy", "done", "shipped")
+            .await
+            .unwrap();
+
+        let err = box_add(
+            &door(&fx).await,
+            "notes",
+            "finding",
+            "Cache policy",
+            "new\n",
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert!(
+            refusal.message.contains(&closed) && refusal.message.contains("closed"),
+            "the refusal names the closed entry that holds the key: {refusal:?}"
+        );
+        let hint = refusal.hint().unwrap_or_default();
+        assert!(
+            hint.contains("another title") && hint.contains("reopen"),
+            "the hint says to change the title or reopen the entry: {refusal:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_on_an_entry_file_with_no_catalog_row_names_the_catalog() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
+        assert_no_catalog_row(&fx, &path).await;
+        let before = read(&path);
+
+        let err = box_now(&door(&fx).await, "probe", "Written by hand", "x")
+            .await
+            .unwrap_err();
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert!(
+            refusal.message.contains(&path)
+                && refusal.message.contains("probe")
+                && refusal.message.contains("no catalog row"),
+            "the refusal names the file, the box and the missing row: {refusal:?}"
+        );
+        assert!(
+            refusal.hint().is_some_and(|h| h.contains("reindex")),
+            "{refusal:?}"
+        );
+        assert_eq!(read(&path), before, "nothing was written");
     }
 }

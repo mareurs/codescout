@@ -113,7 +113,7 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
 }
 
 /// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
-/// never runs a script ([`core::never_runs_a_script`]: `find`, `help`, `list`, `show`), even when
+/// never runs a script ([`core::never_runs_a_script`]: `add`, `find`, `help`, `list`, `show`), even when
 /// the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
 /// `check`. [`shadowed`] reads the files that never run.
 pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
@@ -413,10 +413,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join(".codescout/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["check", "find", "help", "list", "show", "note"] {
+        for name in [
+            "add", "check", "close", "edit", "find", "help", "list", "now", "show", "note",
+        ] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
         }
-        for name in ["find", "help", "list", "show"] {
+        for name in [
+            "add", "close", "edit", "find", "help", "list", "now", "show",
+        ] {
             assert!(
                 script(d.path(), Some("l"), name).is_none(),
                 "{name}.py never runs, so `script` must not return it"
@@ -426,6 +430,6 @@ mod tests {
         assert!(script(d.path(), Some("l"), "check").is_some());
         assert!(script(d.path(), Some("l"), "note").is_some());
         // `shadowed` still sees every file that never runs.
-        assert_eq!(shadowed(d.path(), "l").len(), 4);
+        assert_eq!(shadowed(d.path(), "l").len(), 8);
     }
 }

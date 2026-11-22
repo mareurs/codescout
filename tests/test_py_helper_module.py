@@ -654,3 +654,215 @@ def test_read_input_defaults_to_the_process_arguments_and_stdin(module, monkeypa
 def test_read_input_and_input_error_are_exported(module):
     assert {"read_input", "InputError"} <= set(module.__all__)
     assert issubclass(module.InputError, module.CodescoutError)
+
+
+# ---- codescout.box.add, now, edit and close: the core verbs, run for the box the verb is in ----
+
+
+@pytest.fixture
+def in_box(module, stub, monkeypatch):
+    """A stub binary and the variables a verb of the box `frictions` runs with."""
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "frictions")
+    return stub
+
+
+def _written(key="e-1", **extra):
+    """The `--json` answer of a core write that wrote."""
+    return {"stdout": json.dumps({"done": True, "box": "frictions", "key": key, **extra}) + "\n"}
+
+
+def _refused(reason, **extra):
+    """The `--json` answer of a core write that refused: `NOT DONE`, exit 2."""
+    return {"stdout": json.dumps({"done": False, "not_done": reason, **extra}) + "\n", "exit": 2}
+
+
+COMMIT = "git add -- p.md && git commit -m 'docs(trackers): frictions: now e-1' -- p.md"
+
+# helper name, how a test calls it, the argv the binary gets after `box --project P --json <key>`,
+# and the one JSON object that goes to its stdin
+BOX_WRITES = {
+    "add": (
+        lambda box: box.add(entry_kind="residual", title="T", body="b", status="open",
+                            fields={"direction": "box"}),
+        ["add", "--encoded"],
+        {"entry_kind": "residual", "title": "T", "body": "b", "status": "open",
+         "fields": {"direction": "box"}},
+    ),
+    "now": (
+        lambda box: box.now("e-1", "doing it"),
+        ["now", "e-1", "--encoded"],
+        {"text": "doing it"},
+    ),
+    "edit": (
+        lambda box: box.edit("e-1", "old words", "new words"),
+        ["edit", "e-1", "--encoded"],
+        {"old": "old words", "new": "new words"},
+    ),
+    "close": (
+        lambda box: box.close("e-1", "fixed", "done in abc"),
+        ["close", "e-1", "--encoded"],
+        {"status": "fixed", "text": "done in abc"},
+    ),
+}
+
+
+@pytest.mark.parametrize("verb", sorted(BOX_WRITES))
+def test_each_helper_runs_its_core_verb_with_the_input_object_on_stdin(module, in_box, verb):
+    call, verb_argv, sent = BOX_WRITES[verb]
+    in_box.reply(_written("e-1"))
+    assert call(module.box) == "e-1"
+    (made,) = in_box.calls()
+    assert made["argv"] == ["box", "--project", in_box.project, "--json", "frictions", *verb_argv]
+    assert json.loads(made["stdin"]) == sent
+
+
+def test_close_without_a_reason_sends_no_text(module, in_box):
+    in_box.reply(_written("e-1"))
+    assert module.box.close("e-1", "fixed") == "e-1"
+    (made,) = in_box.calls()
+    assert json.loads(made["stdin"]) == {"status": "fixed"}
+
+
+def test_edit_may_delete_the_old_text(module, in_box):
+    in_box.reply(_written("e-1"))
+    module.box.edit("e-1", "gone", "")
+    assert json.loads(in_box.calls()[0]["stdin"]) == {"old": "gone", "new": ""}
+
+
+def test_text_with_a_tab_and_a_backslash_goes_through_as_it_is(module, in_box):
+    """`json.dumps` escapes a tab; `--encoded` says an encoder wrote the JSON, so the core's guard
+    against a mis-escaped control character does not refuse it."""
+    in_box.reply(_written("e-1"))
+    module.box.now("e-1", "a\tb \\ c\nd")
+    (made,) = in_box.calls()
+    assert "--encoded" in made["argv"]
+    assert json.loads(made["stdin"]) == {"text": "a\tb \\ c\nd"}
+
+
+def test_the_helpers_use_the_box_key_of_the_running_verb(module, stub, monkeypatch):
+    monkeypatch.setenv("CODESCOUT_BOX_KEY", "residuals")
+    stub.reply(_written("r-1"))
+    for call, _, _ in BOX_WRITES.values():
+        call(module.box)
+    argvs = [c["argv"] for c in stub.calls()]
+    assert len(argvs) == len(BOX_WRITES)
+    assert [a[4] for a in argvs] == ["residuals"] * len(BOX_WRITES)
+    assert [a[5] for a in argvs] == [BOX_WRITES[v][1][0] for v in BOX_WRITES]
+
+
+@pytest.mark.parametrize("verb", sorted(BOX_WRITES))
+def test_a_helper_outside_a_box_verb_says_so_before_it_spawns(module, stub, monkeypatch, verb):
+    monkeypatch.delenv("CODESCOUT_BOX_KEY", raising=False)
+    with pytest.raises(module.CodescoutError) as caught:
+        BOX_WRITES[verb][0](module.box)
+    assert "CODESCOUT_BOX_KEY" in str(caught.value)
+    assert not (stub.directory / "record.jsonl").exists()
+
+
+def test_add_raises_with_the_not_done_reason_on_exit_2(module, in_box):
+    reason = "a live entry already has this title: docs/x.md; do not file it again"
+    in_box.reply(_refused(reason, hint="update that entry instead"))
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.add(entry_kind="f", title="T", body="b")
+    assert caught.value.error == reason
+    assert "NOT DONE" not in str(caught.value)
+    assert caught.value.exit_code == 2
+    assert caught.value.hint == "update that entry instead"
+    assert caught.value.body["done"] is False
+
+
+@pytest.mark.parametrize("verb", ["now", "edit", "close"])
+def test_now_edit_and_close_raise_with_the_not_done_reason_on_exit_2(module, in_box, verb):
+    reason = "`old` was found 2 times in the entry; give more text"
+    in_box.reply(_refused(reason))
+    with pytest.raises(module.CodescoutError) as caught:
+        BOX_WRITES[verb][0](module.box)
+    assert caught.value.error == reason
+    assert caught.value.exit_code == 2
+    assert caught.value.hint is None
+    assert len(in_box.calls()) == 1
+
+
+def test_a_key_the_core_refuses_is_sent_and_its_refusal_relayed(module, in_box):
+    """The accepted keys live in `entry_of` and `ENTRY_KEYS` of `src/cli/boxes/write.rs`, where the
+    core refuses any other; the helper does not keep a second copy of the set."""
+    refusal = "`source` is not a key of an entry; the keys are: entry_kind (or kind), title, body"
+    in_box.reply(_refused(refusal))
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.add(entry_kind="f", title="T", body="b", source="docs/x.md")
+    assert caught.value.error == refusal
+    assert json.loads(in_box.calls()[0]["stdin"])["source"] == "docs/x.md"
+
+
+def test_a_write_that_exits_1_after_writing_names_the_entry_it_made(module, in_box):
+    """A failed commit step of `add` exits 1 with the entry filed; a retry would file it twice."""
+    in_box.reply({**_written("r-7"), "stderr": "commit: the commit failed\n", "exit": 1})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.add(entry_kind="f", title="T", body="b")
+    assert caught.value.exit_code == 1
+    assert "r-7" in str(caught.value)
+    assert "commit: the commit failed" in caught.value.stderr
+    assert caught.value.body["key"] == "r-7"
+
+
+def test_a_failure_without_json_keeps_what_the_process_said(module, in_box):
+    in_box.reply({"stderr": "boom", "exit": 3})
+    with pytest.raises(module.CodescoutError) as caught:
+        module.box.now("e-1", "t")
+    assert caught.value.exit_code == 3
+    assert "boom" in caught.value.error
+
+
+@pytest.mark.parametrize("stdout", ['{"done": true}\n', '{"done": true, "key": ""}\n', "e-1\n"])
+def test_an_answer_that_names_no_key_raises(module, in_box, stdout):
+    in_box.reply({"stdout": stdout})
+    with pytest.raises(module.CodescoutError):
+        module.box.now("e-1", "t")
+
+
+def test_a_helper_returns_the_key_and_never_runs_the_commit_line(module, in_box, tmp_path):
+    """The answer of `now` carries the one `git add … && git commit …` line. The helper returns
+    the key alone and runs nothing: the binary is called once, and no `git` runs."""
+    in_box.reply(_written("e-1", commit=COMMIT))
+    result = module.box.now("e-1", "t")
+    assert result == "e-1" and isinstance(result, str)
+    assert len(in_box.calls()) == 1
+
+
+# ---- what the core says about committing reaches the verb's stderr ----
+
+
+@pytest.mark.parametrize("verb", ["now", "edit", "close"])
+def test_the_commit_line_of_now_edit_and_close_reaches_stderr(module, in_box, capsys, verb):
+    in_box.reply(_written("e-1", commit=COMMIT))
+    assert BOX_WRITES[verb][0](module.box) == "e-1"
+    shown = capsys.readouterr()
+    assert shown.err == COMMIT + "\n"
+    assert shown.out == ""
+
+
+@pytest.mark.parametrize("note", [
+    "committed 0123456789ab: 1 new file(s)\n",
+    "not committed: git's `codescout.boxCommit` is false\n  docs/x.md (left in the working tree)\n",
+])
+def test_the_commit_notes_of_add_reach_stderr(module, in_box, capsys, note):
+    """Exit 0 with a note: a `commit: new-entries` box whose commit step committed, or was vetoed."""
+    in_box.reply({**_written("r-1"), "stderr": note})
+    assert module.box.add(entry_kind="f", title="T", body="b") == "r-1"
+    shown = capsys.readouterr()
+    assert shown.err == note
+    assert shown.out == ""
+
+
+def test_a_write_with_nothing_to_say_prints_nothing(module, in_box, capsys):
+    in_box.reply(_written("e-1", commit=None))
+    module.box.now("e-1", "t")
+    module.box.add(entry_kind="f", title="T", body="b")
+    shown = capsys.readouterr()
+    assert (shown.out, shown.err) == ("", "")
+
+
+def test_a_note_without_a_line_break_is_ended_with_one(module, in_box, capsys):
+    in_box.reply({**_written("r-1", commit=COMMIT), "stderr": "committed abc: 1 new file(s)"})
+    module.box.close("r-1", "fixed")
+    assert capsys.readouterr().err == "committed abc: 1 new file(s)\n" + COMMIT + "\n"

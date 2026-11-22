@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 mod intent;
 mod recall_view;
 
+/// The box tests of `memory::intent::boxes` run the box functions on the door this route builds.
+#[cfg(test)]
+pub(crate) use intent::AdapterDoor;
+
 /// Render a `memory(action="read")` result.
 ///
 /// Normally the memory text verbatim. When the topic resolved from the project's
