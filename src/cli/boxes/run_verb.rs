@@ -87,7 +87,7 @@ fn make_state_dir(dir: &Path) -> Result<()> {
 /// `/` separators: entries live in subfolders such as `archive/` too. Symbolic links are not
 /// followed. The collection was just loaded, so a folder that cannot be read is an error and not an
 /// empty set: an empty set would silently turn off the check that a created file is new.
-fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
+pub(super) fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
     fn walk(abs: &Path, rel: &str, out: &mut BTreeSet<String>) -> Result<()> {
         let read = std::fs::read_dir(abs)
             .with_context(|| format!("cannot read the box folder {}", abs.display()))?;
@@ -278,7 +278,7 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
 /// The reason a run's row keeps when the verb exited 0 and its commit step failed, worded as
 /// [`conclude`] prints it, and empty when the step did not fail (the paths are on `out`, the reason
 /// is for the row).
-fn commit_reason(result: &Result<CommitOutcome>) -> String {
+pub(super) fn commit_reason(result: &Result<CommitOutcome>) -> String {
     match result {
         Ok(CommitOutcome::Failed { reason, .. }) => format!("not committed: {reason}"),
         Ok(CommitOutcome::CommitStands { reason, .. }) => {
@@ -292,7 +292,11 @@ fn commit_reason(result: &Result<CommitOutcome>) -> String {
 /// Say what the commit step did and give the exit code: the verb's own, or 1 when a commit was
 /// attempted and failed, or when the commit stands but a later step failed, or when the step
 /// could not run.
-fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io::Write) -> i32 {
+pub(super) fn conclude(
+    result: Result<CommitOutcome>,
+    ran: &VerbRun,
+    out: &mut dyn std::io::Write,
+) -> i32 {
     let mut say = |text: String| {
         let _ = writeln!(out, "{text}");
     };

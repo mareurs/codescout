@@ -1,10 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `check`, `find`, `help`, `list` and `show` are reserved names in every box: a script
+//! `add`, `check`, `find`, `help`, `list` and `show` are reserved names in every box: a script
 //! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the five, the card that teaches them and the text of `help`. `run_a_verb`
-//! (`src/cli/boxes/mod.rs`) asks it first.
+//! of the six, which of them write ([`WRITES`]), the card that teaches them and the text of
+//! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,11 @@ pub struct CoreVerb {
 
 /// The core verbs, sorted by name.
 pub const CORE: &[CoreVerb] = &[
+    CoreVerb {
+        name: "add",
+        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it",
+    },
     CoreVerb {
         name: "check",
         usage: "codescout box <key> check",
@@ -54,6 +59,15 @@ pub const CORE: &[CoreVerb] = &[
     },
 ];
 
+/// The core verbs that write. A write goes through the `doc` door, which is async, so it runs in
+/// the async path of `run` (`src/cli/boxes/mod.rs`), never in the sync `evaluate`.
+pub const WRITES: &[&str] = &["add"];
+
+/// Whether `name` is a core verb that writes ([`WRITES`]).
+pub fn is_write(name: &str) -> bool {
+    WRITES.contains(&name)
+}
+
 /// Whether `name` is a core verb, and so never a script.
 pub fn is_core(name: &str) -> bool {
     CORE.iter().any(|v| v.name == name)
@@ -67,15 +81,18 @@ pub fn never_runs_a_script(name: &str) -> bool {
 
 /// The card that teaches the core. At most 800 bytes (a test holds the number).
 pub const CARD: &str = concat!(
-    "box core: the verbs every box has (shown once per session; `codescout box help` shows it again)\n",
-    "  codescout box <key>                open: what the box adds, its verbs, the hot view, its rules\n",
-    "  codescout box <key> list           live entries: key, status, title   [--status S] [--all]\n",
-    "  codescout box <key> show <entry>   status and the Now section         [--full] [--section H]\n",
-    "  codescout box <key> find <text>    entries whose title or body holds the text   [--all]\n",
-    "  codescout box <key> check          the findings of the box\n",
-    "  codescout box <key> help [verb]    this card, or one verb\n",
-    "<entry>: a key, or a fragment of a key or a title that fits one entry.\n",
-    "Exit 2 with `NOT DONE — <reason>` or `NOT SHOWN — <reason>` is a refusal. --json gives one JSON object.\n",
+    "box core: the verbs every box has\n",
+    "codescout box <key> <verb>:\n",
+    "  (no verb)     open: its verbs, hot view, rules\n",
+    "  list          live entries [--status S] [--all]\n",
+    "  show <entry>  status, Now [--full] [--section H]\n",
+    "  find <text>   in title or body [--all]\n",
+    "  add           file an entry [--title T] [--kind K] [--status S]\n",
+    "  check         the box's findings\n",
+    "  help [verb]   this card, or one verb\n",
+    "<entry>: key, key fragment or title of one entry.\n",
+    "Input: JSON (1st arg or stdin); --text FIELD SOURCE (raw, - = stdin); --encoded (JSON a program made).\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN line). --json: one object.\n",
 );
 /// Words that are not box keys at the key position: `codescout box help` and `codescout box new`
 /// are the binary's own commands, and `scratch` is the folder scratch boxes live under. A box
@@ -223,22 +240,33 @@ mod tests {
     fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
         assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
         for v in CORE {
-            assert!(CARD.contains(v.name), "the card does not name {}", v.name);
+            let line = format!("\n  {} ", v.name);
+            assert!(
+                CARD.contains(&line),
+                "the card has no line of its own for {}",
+                v.name
+            );
         }
     }
 
     #[test]
-    fn the_core_is_exactly_five_verbs_sorted() {
+    fn the_core_is_exactly_six_verbs_sorted_and_add_is_its_one_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
-        assert_eq!(names, ["check", "find", "help", "list", "show"]);
-        assert!(is_core("list") && !is_core("add"));
+        assert_eq!(names, ["add", "check", "find", "help", "list", "show"]);
+        assert!(is_core("list") && is_core("add") && !is_core("note"));
+        assert_eq!(WRITES, ["add"]);
+        assert!(
+            WRITES.iter().all(|w| is_core(w)),
+            "every write is a core verb"
+        );
+        assert!(is_write("add") && !is_write("list"));
     }
 
     #[test]
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: check find help list show (codescout box help)\n"
+            "core: add check find help list show (codescout box help)\n"
         );
     }
 
