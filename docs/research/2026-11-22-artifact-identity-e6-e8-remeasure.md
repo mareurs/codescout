@@ -24,6 +24,19 @@ Written 2026-11-22, after E5a merged into `integration/identity-e4-e8-20261117` 
 
 ## Decisions the operator must make
 
-See the session answer of 2026-11-22 for options and picks; the decisions taken are recorded below.
+The controller proposed ten decisions with options and picks on 2026-11-22; the operator accepted every pick ("ok, go"). They are recorded below.
 
 ## Decisions
+
+- **2026-11-22, operator accepted all picks D1 to D10:**
+  - **D1.** Merge `experiments` into integration now, before the E6 plan. The merge is gated whole before integration moves.
+  - **D2.** A small **E5c** comes before E6: umbrella/all semantic search and `status` read the derived index, and the Qdrant dimension-change bug is fixed.
+  - **D3.** The E6 write flip applies only to opted-in checkouts. The machine-wide catalog keeps serving the repositories that did not opt in.
+  - **D4.** Stop writing `field_patch` events. Typed events stay in the catalog until a file home is designed.
+  - **D5.** Keep `append_entry`. It allocates the next id from the file (`max(frontmatter mark, body max) + 1`) under a file lock, and `entry_reservation` goes. Migrating the flat trackers is not a prerequisite (closes re-scout question 3).
+  - **D6.** First slice: `event_create` refuses a document that is not single-writer. A file home for events on shared documents is designed later (closes re-scout question 4 for now).
+  - **D7.** One E6 plan, two gated slices. E6a: the door (`create`, `update`, `delete`), a write-key resolver over the derived index with the file-on-disk refusal, D4, removal of the box linked-worktree refusal, and porting `write_anchors` (and dropping `catalog_counts` of `box end`). E6b: `append_entry`, `event_create`, `link`, `augment`, `update_entry`, the catalog-only doctor checks, the old-indexer stop. E6a is built first.
+  - **D8.** E7 splits in three: E7a move (the key rewrite arrives with the merge; the `refile` call goes after E6a; the trait stays until E8a), E7b overlay (after E6), E7c guard (after E6 and E8a).
+  - **D9.** E8 splits in three: E8a catalog tail, E8b move the tracker CLI's cutover dependencies into `tracker_migration/` (`CodeRefs`, `Class`/`Status`, `load_and_plan`, `CommonArgs`, `NoOldRowsUnderRoot`, `resolve_old_catalog`, testkit), E8c delete the cutover after the tracker migration (closes re-scout question 2).
+  - **D10.** The claude-plugins skills that assume catalog behaviour (reconnaissance, tracker-hygiene, spec-drift) change in the same release as E6b.
+- **Next batch:** the merge (D1), then E5c (D2), then one E6 plan (D7) with E6a built first.
