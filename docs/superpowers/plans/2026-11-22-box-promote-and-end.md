@@ -157,4 +157,11 @@
 
 ## Outcome
 
-(To be filled when the plan is executed.)
+**Task 1 done (2026-11-22)** in `8f9748106` on `experiments` (patch-id `c2a3ff1c7dde67ebc7870d3c312e32eb619a9679`; local, not pushed). Gate green on the rebased branch (FMT, CLIPPY, LEAN and DEFAULT exit 0, Python 2342 passed). RED first: `admit.py` not found. `codescout box frictions help admit` prints the usage.
+
+- **Differed from the plan, Step 4:** `codescout box frictions check` exits **1**, not 0. The cause is a data finding that the main checkout shows before this change: `2026-11-21-codescout-box-key-verb-help-prints-the-help-of-box-and-a is fixed-verified and has no FR-N`. It is not a rename effect and was not touched.
+- **Differed from the plan, files:** the verb text changed too (`promoted` → `admitted` in the output, the refusal and the module docstring, which is the box description); no test asserted those texts except the docstring line.
+- **Left as it is:** the batched-commits spec (another session) still says `frictions promote` as an example (line 90); the plans, the lifetimes spec and a residual entry name the old verb as the thing renamed.
+- **Confirms Recon 2:** `docs/superpowers/specs/2026-11-21-frictions-box-design.md` (the "Retracted" bullet) already records that the box commit step is built for new files only (`refusal`, `commit_with`), which is the reason for Ruling 1.
+
+Tasks 2 to 5 wait for box core part 2 on `experiments`.
