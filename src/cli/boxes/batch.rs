@@ -7,8 +7,9 @@
 //! chain against the blob HEAD holds and the blob the working file holds, and says whether a flush
 //! may commit the path, whether someone already committed it, or why it is stuck.
 //!
-//! No function here takes a lock: the caller holds the write lock of the box. `at` is an RFC 3339
-//! UTC time of fixed width, so ordering by `at` is ordering as a string.
+//! No function here takes a lock: the caller holds the write lock of the box. `at` is written by
+//! [`record_time`] in one fixed-width UTC shape, and [`record_write`] refuses any other, so ordering
+//! by `at` is ordering as a string.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -17,6 +18,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 use super::run_verb::make_state_dir;
 
@@ -68,6 +70,37 @@ pub struct BatchRecord {
     pub at: String,
 }
 
+/// The time of a record: UTC with microseconds and a trailing `Z`, always 27 characters, for
+/// example `2026-11-22T06:25:25.123456Z`. Strings of this shape sort in time order.
+pub fn record_time(now: SystemTime) -> String {
+    chrono::DateTime::<chrono::Utc>::from(now)
+        .format("%Y-%m-%dT%H:%M:%S%.6fZ")
+        .to_string()
+}
+
+/// Whether `at` has the shape [`record_time`] writes: `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
+fn is_record_time(at: &str) -> bool {
+    let b = at.as_bytes();
+    b.len() == 27
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'.',
+            26 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+/// A path of the repository: relative, with no `..` component.
+fn check_rel(rel: &str) -> Result<()> {
+    let p = Path::new(rel);
+    if p.is_absolute() || p.components().any(|c| c == std::path::Component::ParentDir) {
+        bail!("{rel} is not a path inside the repository: it is absolute or has a `..` component");
+    }
+    Ok(())
+}
+
 /// A `git` process in `root`, free of the variables a hook sets for another repository.
 fn git(root: &Path) -> Command {
     let mut c = Command::new("git");
@@ -82,6 +115,7 @@ fn git(root: &Path) -> Command {
 /// that does not exist is `Absent`; a symbolic link or anything that is not a regular file is an
 /// error, as is any other failure to read it.
 pub fn blob_of(root: &Path, rel: &str) -> Result<Blob> {
+    check_rel(rel)?;
     let full = root.join(rel);
     let meta = match std::fs::symlink_metadata(&full) {
         Ok(m) => m,
@@ -109,9 +143,22 @@ pub fn blob_of(root: &Path, rel: &str) -> Result<Blob> {
     ))
 }
 
-/// The blob `base` (a commit, usually `HEAD`) holds at `rel`, relative to `root`; `Absent` when it
-/// holds nothing there, including a repository with no commit yet. Any other failure is an error.
+/// The blob `base` holds at `rel`, relative to `root`; `Absent` when that commit holds nothing
+/// there. `base` must resolve to a commit: a name that is not one, or a repository with no commit
+/// yet, is an error and not `Absent`. Any other failure is an error too.
 pub fn head_blob(root: &Path, base: &str, rel: &str) -> Result<Blob> {
+    check_rel(rel)?;
+    let commit = format!("{base}^{{commit}}");
+    let out = git(root)
+        .args(["rev-parse", "--verify", "--quiet", &commit])
+        .output()
+        .context("cannot run git rev-parse")?;
+    if !out.status.success() {
+        bail!(
+            "`{base}` is not a commit in this repository {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
     let spec = format!("{base}:./{rel}");
     let out = git(root)
         .args(["rev-parse", "--verify", "--quiet", &spec])
@@ -148,6 +195,12 @@ pub fn record_write(root: &Path, rec: &BatchRecord) -> Result<()> {
     let dir = root.join(BATCH_DIR);
     make_state_dir(&dir)?;
     let file = dir.join(session_file_name(&rec.session)?);
+    if !is_record_time(&rec.at) {
+        bail!(
+            "`{}` is not a record time; use record_time (YYYY-MM-DDTHH:MM:SS.ffffffZ)",
+            rec.at
+        );
+    }
     let mut line = serde_json::to_string(rec).context("cannot serialise a batch record")?;
     line.push('\n');
     let needs_break = match std::fs::read(&file) {
@@ -265,65 +318,84 @@ pub fn chains(set: &RecordSet) -> Vec<Chain> {
 pub enum Verdict {
     /// HEAD holds the first `pre` and the working file holds the last `post`: commit it.
     Eligible,
-    /// The working file already equals HEAD: someone committed it, only the records are left.
+    /// The working file equals HEAD; nothing to commit.
     Done,
     /// A flush must not touch it; the text says what differs.
     Stuck(String),
 }
 
 /// Judge `chain` against the blob HEAD holds (`head`) and the blob of the working file (`work`).
-/// `held` says whether a session holds a publish hold. The checks run in this order and the
-/// `Stuck` text names the first that fails: a held session; a link between two records that does
-/// not match; HEAD holding another version than the first `pre` (unless the working file equals
-/// HEAD, which is `Done`); the working file differing from the last `post`.
+/// `held` says whether a session holds a publish hold.
+///
+/// A working file that equals HEAD is `Done` first, whatever else is true of the chain: there is
+/// nothing to commit and nothing a hold could publish. Otherwise the checks run in this order and
+/// the `Stuck` text names the first that fails: a held session; a link between two records that
+/// does not match; HEAD holding another version than the first `pre`; the working file differing
+/// from the last `post`. Every `Stuck` chain has a working file that differs from HEAD, so
+/// committing the path by hand turns it into `Done`.
 pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict {
     let (Some(first), Some(last)) = (chain.records.first(), chain.records.last()) else {
         return Verdict::Stuck("the chain has no records".to_string());
     };
+    if work == head {
+        return Verdict::Done;
+    }
+    let path = &chain.path;
     if let Some(r) = chain.records.iter().find(|r| held(&r.session)) {
         let sid: String = r.session.chars().take(8).collect();
         return Verdict::Stuck(format!(
-            "session {sid} holds a publish hold; release the hold or end that session first"
+            "session {sid} holds a publish hold; release the hold, or commit {path} by hand to \
+             settle it"
         ));
     }
     for pair in chain.records.windows(2) {
         if pair[1].pre != pair[0].post {
-            return Verdict::Stuck(
-                "a record's pre does not match the previous post, so a write is missing from \
-                 the records; compare the file with HEAD and commit it by hand"
-                    .to_string(),
-            );
+            return Verdict::Stuck(format!(
+                "a record's pre does not match the previous post, so a write to {path} is \
+                 missing from the records; commit the path by hand to settle it"
+            ));
         }
     }
     if *head != first.pre {
-        if work == head {
-            return Verdict::Done;
-        }
-        return Verdict::Stuck(
-            "HEAD holds another version of this path than the one the first record started \
-             from; someone committed it, so compare the working file with HEAD and commit it \
-             by hand"
-                .to_string(),
-        );
+        return Verdict::Stuck(format!(
+            "HEAD holds a version of {path} this chain did not start from; commit the path by \
+             hand to settle it"
+        ));
     }
     if *work != last.post {
-        return Verdict::Stuck(if *work == Blob::Absent {
-            "the pending file was deleted after its last record".to_string()
-        } else {
-            "the working file changed after its last record; commit it by hand or restore it"
-                .to_string()
+        return Verdict::Stuck(match (work, &last.post) {
+            (Blob::Absent, Blob::Id(post)) => format!(
+                "{path} was deleted after its last record; commit the deletion by hand to settle \
+                 it, or restore the file with `git cat-file -p {post} > {path}`"
+            ),
+            _ => format!(
+                "the working file changed after its last record; commit {path} by hand to settle \
+                 it"
+            ),
         });
     }
     Verdict::Eligible
 }
 
-/// Rewrite each session file without the records of `paths`; a file left with no line is deleted.
-/// A line that does not parse is not a record of any path and stays. A file with nothing to
-/// remove is not rewritten.
+/// Rewrite each session file without the records of `paths`; a file left with no record is
+/// deleted, and its torn lines with it (the flush that reads them has named them already). In a
+/// file that keeps a record, a line that does not parse stays. A file with no record of `paths` is
+/// not touched.
 pub fn remove_paths(root: &Path, paths: &BTreeSet<String>) -> Result<()> {
     for (_, file) in session_files(root)? {
         let lines = read_lines(&file)?;
-        let total = lines.len();
+        let removed = lines
+            .iter()
+            .filter(|(_, l)| matches!(l, Line::Record(r) if paths.contains(&r.path)))
+            .count();
+        if removed == 0 {
+            continue;
+        }
+        let records_left = lines
+            .iter()
+            .filter(|(_, l)| matches!(l, Line::Record(_)))
+            .count()
+            - removed;
         let kept: Vec<String> = lines
             .into_iter()
             .filter_map(|(_, line)| match line {
@@ -333,10 +405,7 @@ pub fn remove_paths(root: &Path, paths: &BTreeSet<String>) -> Result<()> {
             })
             .collect::<std::result::Result<_, _>>()
             .context("cannot serialise a batch record")?;
-        if kept.len() == total {
-            continue;
-        }
-        if kept.is_empty() {
+        if records_left == 0 {
             std::fs::remove_file(&file)
                 .with_context(|| format!("cannot delete {}", file.display()))?;
         } else {
@@ -377,6 +446,11 @@ mod tests {
         }
     }
 
+    /// A valid record time `n` seconds past a fixed minute.
+    fn at(n: u64) -> String {
+        record_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + n))
+    }
+
     fn never(_: &str) -> bool {
         false
     }
@@ -392,7 +466,7 @@ mod tests {
 
     #[test]
     fn a_new_entry_untouched_since_its_record_is_eligible() {
-        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1")]);
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
         assert_eq!(
             judge(&c, &Blob::Absent, &id("a1"), &never),
             Verdict::Eligible
@@ -402,9 +476,9 @@ mod tests {
     #[test]
     fn add_now_close_chain_is_eligible_with_the_last_post() {
         let c = chain(vec![
-            rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1"),
-            rec("d/a.md", id("a1"), id("a2"), "s2", "t2"),
-            rec("d/a.md", id("a2"), id("a3"), "s1", "t3"),
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("a1"), id("a2"), "s2", &at(2)),
+            rec("d/a.md", id("a2"), id("a3"), "s1", &at(3)),
         ]);
         assert_eq!(
             judge(&c, &Blob::Absent, &id("a3"), &never),
@@ -417,45 +491,54 @@ mod tests {
 
     #[test]
     fn a_working_blob_equal_to_head_is_done() {
-        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1")]);
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
         assert_eq!(judge(&c, &id("b9"), &id("b9"), &never), Verdict::Done);
     }
 
     #[test]
     fn an_unrecorded_edit_is_stuck_and_says_the_working_file_changed() {
-        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1")]);
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
         let reason = stuck(judge(&c, &Blob::Absent, &id("edited"), &never));
         assert!(reason.contains("working file changed"), "{reason}");
         assert!(reason.contains("last record"), "{reason}");
+        assert!(reason.contains("commit d/a.md by hand"), "{reason}");
     }
 
     #[test]
     fn a_peer_commit_of_another_blob_is_stuck_and_says_head_changed() {
-        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1")]);
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
         // HEAD holds a version that is neither the recorded pre nor the working file.
         let reason = stuck(judge(&c, &id("peer"), &id("a1"), &never));
-        assert!(reason.contains("HEAD holds another version"), "{reason}");
+        assert!(
+            reason.contains("HEAD holds a version of d/a.md this chain did not start from"),
+            "{reason}"
+        );
+        assert!(reason.contains("commit the path by hand"), "{reason}");
     }
 
     #[test]
     fn a_gap_in_the_chain_is_stuck() {
+        // The first link is sound; the gap is on the second link, so a check of the first
+        // link alone passes it.
         let c = chain(vec![
-            rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1"),
-            rec("d/a.md", id("zz"), id("a3"), "s1", "t2"),
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("a1"), id("a2"), "s1", &at(2)),
+            rec("d/a.md", id("zz"), id("a3"), "s1", &at(3)),
         ]);
         let reason = stuck(judge(&c, &Blob::Absent, &id("a3"), &never));
         assert!(
             reason.contains("does not match the previous post"),
             "{reason}"
         );
+        assert!(reason.contains("commit the path by hand"), "{reason}");
     }
 
     #[test]
     fn a_held_session_in_the_chain_is_stuck_and_names_it() {
         let c = chain(vec![
-            rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1"),
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
             // A gap as well: the held session is named first, the order is fixed.
-            rec("d/a.md", id("zz"), id("a3"), "abcdef0123456789", "t2"),
+            rec("d/a.md", id("zz"), id("a3"), "abcdef0123456789", &at(2)),
         ]);
         let held = |s: &str| s == "abcdef0123456789";
         let reason = stuck(judge(&c, &Blob::Absent, &id("a3"), &held));
@@ -465,22 +548,71 @@ mod tests {
             "only the first 8 characters: {reason}"
         );
         assert!(reason.contains("publish hold"), "{reason}");
+        assert!(reason.contains("commit d/a.md by hand"), "{reason}");
         // Without the hold the same chain is stuck on the gap.
         let reason = stuck(judge(&c, &Blob::Absent, &id("a3"), &never));
         assert!(reason.contains("previous post"), "{reason}");
+        // A working file that equals HEAD is Done: nothing is left to publish, hold or no hold.
+        assert_eq!(judge(&c, &id("a3"), &id("a3"), &held), Verdict::Done);
+    }
+    #[test]
+    fn a_pending_new_entry_deleted_by_hand_is_done() {
+        // HEAD never held it and the working file is gone: nothing to commit.
+        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
+        assert_eq!(
+            judge(&c, &Blob::Absent, &Blob::Absent, &never),
+            Verdict::Done
+        );
     }
 
     #[test]
-    fn a_deleted_pending_entry_is_stuck() {
-        let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1")]);
-        let reason = stuck(judge(&c, &Blob::Absent, &Blob::Absent, &never));
-        assert!(reason.contains("deleted"), "{reason}");
+    fn an_existing_entry_deleted_by_hand_is_stuck_and_names_the_file_and_the_way_back() {
+        let c = chain(vec![rec("d/a.md", id("v1"), id("v2"), "s1", &at(1))]);
+        let reason = stuck(judge(&c, &id("v1"), &Blob::Absent, &never));
+        assert!(reason.contains("d/a.md was deleted"), "{reason}");
+        assert!(
+            reason.contains("git cat-file -p v2 > d/a.md"),
+            "the restore names the post and the path: {reason}"
+        );
+        assert!(reason.contains("commit the deletion by hand"), "{reason}");
+    }
+
+    #[test]
+    fn a_gap_followed_by_a_hand_commit_is_done() {
+        let c = chain(vec![
+            rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("zz"), id("a3"), "s1", &at(2)),
+        ]);
+        // The gap makes the chain stuck while HEAD lacks the file; committing the working file
+        // by hand (head != first pre, work == head) settles it.
+        assert!(matches!(
+            judge(&c, &Blob::Absent, &id("a3"), &never),
+            Verdict::Stuck(_)
+        ));
+        assert_eq!(judge(&c, &id("a3"), &id("a3"), &never), Verdict::Done);
+    }
+
+    #[test]
+    fn a_chain_with_no_net_change_is_done() {
+        let c = chain(vec![
+            rec("d/a.md", id("v1"), id("v2"), "s1", &at(1)),
+            rec("d/a.md", id("v2"), id("v1"), "s1", &at(2)),
+        ]);
+        // head == first pre == last post == work.
+        assert_eq!(judge(&c, &id("v1"), &id("v1"), &never), Verdict::Done);
+    }
+
+    #[test]
+    fn a_reverted_edit_is_done() {
+        // The record says v2, the file was put back to what HEAD holds.
+        let c = chain(vec![rec("d/a.md", id("v1"), id("v2"), "s1", &at(1))]);
+        assert_eq!(judge(&c, &id("v1"), &id("v1"), &never), Verdict::Done);
     }
 
     #[test]
     fn a_chain_that_removes_a_path_is_eligible_when_the_file_is_gone() {
         // A move writes the old path with post Absent.
-        let c = chain(vec![rec("d/old.md", id("o1"), Blob::Absent, "s1", "t1")]);
+        let c = chain(vec![rec("d/old.md", id("o1"), Blob::Absent, "s1", &at(1))]);
         assert_eq!(
             judge(&c, &id("o1"), &Blob::Absent, &never),
             Verdict::Eligible
@@ -499,7 +631,7 @@ mod tests {
 
     #[test]
     fn a_record_is_one_json_line_with_the_box_key_named_box() {
-        let r = rec("d/a.md", Blob::Absent, id("abc123"), "s1", "t1");
+        let r = rec("d/a.md", Blob::Absent, id("abc123"), "s1", &at(1));
         let line = serde_json::to_string(&r).unwrap();
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["box"], "bugs");
@@ -515,8 +647,8 @@ mod tests {
     #[test]
     fn record_write_creates_the_folder_and_its_gitignore() {
         let root = scratch();
-        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1");
-        let b = rec("d/a.md", id("a1"), id("a2"), "s1", "t2");
+        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        let b = rec("d/a.md", id("a1"), id("a2"), "s1", &at(2));
         record_write(root.path(), &a).unwrap();
         let ignore = root.path().join(BATCH_DIR).join(".gitignore");
         assert!(std::fs::read_to_string(&ignore).unwrap().contains("*\n"));
@@ -531,11 +663,81 @@ mod tests {
     #[test]
     fn record_write_refuses_a_session_that_is_not_a_file_name() {
         let root = scratch();
-        for bad in ["", "../x", "a/b", "."] {
-            let r = rec("d/a.md", Blob::Absent, id("a1"), bad, "t1");
-            assert!(record_write(root.path(), &r).is_err(), "{bad:?}");
+        // Each of these is caught by its own check: `.jsonl` appended to `..`, `.` or the empty
+        // name is a valid file name, and a backslash or NUL is not a separator on Linux.
+        for bad in ["", ".", "..", "a/b", "a\\b", "a\0b"] {
+            let r = rec("d/a.md", Blob::Absent, id("a1"), bad, &at(1));
+            let err = record_write(root.path(), &r).unwrap_err().to_string();
+            assert!(
+                err.contains("not usable as a session file name"),
+                "{bad:?}: {err}"
+            );
         }
-        assert!(!root.path().join(".codescout/state/x.jsonl").exists());
+        let dir = root.path().join(BATCH_DIR);
+        let files: Vec<_> = std::fs::read_dir(&dir)
+            .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        assert!(
+            files.iter().all(|f| f == ".gitignore"),
+            "nothing was written: {files:?}"
+        );
+    }
+
+    #[test]
+    fn record_time_is_fixed_width_and_sorts_in_time_order() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(
+            record_time(UNIX_EPOCH + Duration::from_micros(1_700_000_000_123_456)),
+            "2023-11-14T22:13:20.123456Z"
+        );
+        // Times of different magnitudes, in time order: the strings sort the same way.
+        let micros = [
+            0u64,
+            1,
+            999_999,
+            1_000_000,
+            59_999_999,
+            3_600_000_000,
+            86_400_000_000,
+            1_700_000_000_000_000,
+            1_700_000_000_000_001,
+            4_000_000_000_999_999,
+        ];
+        let strings: Vec<String> = micros
+            .iter()
+            .map(|m| record_time(UNIX_EPOCH + Duration::from_micros(*m)))
+            .collect();
+        assert!(strings.iter().all(|s| s.len() == 27 && is_record_time(s)));
+        let mut sorted = strings.clone();
+        sorted.sort();
+        assert_eq!(sorted, strings);
+    }
+
+    #[test]
+    fn record_write_refuses_a_time_that_is_not_the_record_shape() {
+        let root = scratch();
+        for bad in [
+            "2026-11-22T06:25:25Z",
+            "2026-11-22T06:25:25.123456+00:00",
+            "2026-11-22 06:25:25.123456Z",
+            "2026-11-22T06:25:25.12345Z",
+            "2026-11-22T06:25:25.12345xZ",
+            "t1",
+            "",
+        ] {
+            let r = rec("d/a.md", Blob::Absent, id("a1"), "s1", bad);
+            let err = record_write(root.path(), &r).unwrap_err().to_string();
+            assert!(err.contains("not a record time"), "{bad:?}: {err}");
+        }
+        assert!(!session_file(root.path(), "s1").exists());
+        let ok = rec(
+            "d/a.md",
+            Blob::Absent,
+            id("a1"),
+            "s1",
+            "2026-11-22T06:25:25.123456Z",
+        );
+        record_write(root.path(), &ok).unwrap();
     }
 
     #[test]
@@ -548,8 +750,8 @@ mod tests {
     #[test]
     fn a_torn_last_line_is_listed_and_skipped() {
         let root = scratch();
-        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1");
-        let b = rec("d/b.md", Blob::Absent, id("b1"), "s1", "t2");
+        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        let b = rec("d/b.md", Blob::Absent, id("b1"), "s1", &at(2));
         record_write(root.path(), &a).unwrap();
         record_write(root.path(), &b).unwrap();
         // A crash in the middle of an append leaves half a line and no newline.
@@ -563,7 +765,7 @@ mod tests {
         assert_eq!(set.by_session["s1"], vec![a.clone(), b.clone()]);
 
         // The next append does not glue to the torn text: the new record survives.
-        let c = rec("d/c.md", Blob::Absent, id("c1"), "s1", "t3");
+        let c = rec("d/c.md", Blob::Absent, id("c1"), "s1", &at(3));
         record_write(root.path(), &c).unwrap();
         let set = read_records(root.path()).unwrap();
         assert_eq!(set.torn, vec![("s1.jsonl".to_string(), 3)]);
@@ -573,8 +775,8 @@ mod tests {
     #[test]
     fn a_torn_line_in_the_middle_is_listed_and_the_records_around_it_survive() {
         let root = scratch();
-        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1");
-        let b = rec("d/b.md", Blob::Absent, id("b1"), "s1", "t2");
+        let a = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        let b = rec("d/b.md", Blob::Absent, id("b1"), "s1", &at(2));
         let dir = root.path().join(BATCH_DIR);
         std::fs::create_dir_all(&dir).unwrap();
         let text = format!(
@@ -592,39 +794,25 @@ mod tests {
     #[test]
     fn chains_merge_records_of_two_sessions_by_time() {
         let root = scratch();
-        let r1 = rec(
-            "d/a.md",
-            Blob::Absent,
-            id("a1"),
-            "s1",
-            "2026-11-22T10:00:01Z",
-        );
-        let r2 = rec("d/a.md", id("a1"), id("a2"), "s2", "2026-11-22T10:00:02Z");
-        let r3 = rec("d/a.md", id("a2"), id("a3"), "s1", "2026-11-22T10:00:03Z");
-        let other = rec(
-            "d/b.md",
-            Blob::Absent,
-            id("b1"),
-            "s2",
-            "2026-11-22T10:00:00Z",
-        );
-        // Written out of order across sessions, and two records with the same time in one file.
-        let tie1 = rec(
-            "d/c.md",
-            Blob::Absent,
-            id("c1"),
-            "s2",
-            "2026-11-22T10:00:09Z",
-        );
-        let tie2 = rec("d/c.md", id("c1"), id("c2"), "s2", "2026-11-22T10:00:09Z");
-        for r in [&r1, &r3, &r2, &other, &tie1, &tie2] {
+        // Two sessions interleave on one path: s1 writes at 1, 3, 5 and s2 at 2, 4 (written to
+        // disk session by session, so file order alone is not time order).
+        let r1 = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        let r2 = rec("d/a.md", id("a1"), id("a2"), "s2", &at(2));
+        let r3 = rec("d/a.md", id("a2"), id("a3"), "s1", &at(3));
+        let r4 = rec("d/a.md", id("a3"), id("a4"), "s2", &at(4));
+        let r5 = rec("d/a.md", id("a4"), id("a5"), "s1", &at(5));
+        let other = rec("d/b.md", Blob::Absent, id("b1"), "s2", &at(0));
+        // Two records with the same time in one file.
+        let tie1 = rec("d/c.md", Blob::Absent, id("c1"), "s2", &at(9));
+        let tie2 = rec("d/c.md", id("c1"), id("c2"), "s2", &at(9));
+        for r in [&r5, &r1, &r3, &r4, &r2, &other, &tie1, &tie2] {
             record_write(root.path(), r).unwrap();
         }
         let set = read_records(root.path()).unwrap();
         let cs = chains(&set);
         assert_eq!(cs.len(), 3);
         let a = cs.iter().find(|c| c.path == "d/a.md").unwrap();
-        assert_eq!(a.records, vec![r1, r2, r3]);
+        assert_eq!(a.records, vec![r1, r2, r3, r4, r5]);
         let c = cs.iter().find(|c| c.path == "d/c.md").unwrap();
         assert_eq!(c.records, vec![tie1, tie2], "ties keep file order");
         assert_eq!(
@@ -636,13 +824,13 @@ mod tests {
     #[test]
     fn remove_paths_deletes_an_emptied_file_and_keeps_other_records() {
         let root = scratch();
-        let s1a = rec("d/a.md", Blob::Absent, id("a1"), "s1", "t1");
-        let s1b = rec("d/b.md", Blob::Absent, id("b1"), "s1", "t2");
-        let s2a = rec("d/a.md", id("a1"), id("a2"), "s2", "t3");
+        let s1a = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        let s1b = rec("d/b.md", Blob::Absent, id("b1"), "s1", &at(2));
+        let s2a = rec("d/a.md", id("a1"), id("a2"), "s2", &at(3));
         for r in [&s1a, &s1b, &s2a] {
             record_write(root.path(), r).unwrap();
         }
-        // A torn line is not a record of any path: it stays.
+        // A torn line stays in a file that keeps a record.
         let f1 = session_file(root.path(), "s1");
         let mut text = std::fs::read_to_string(&f1).unwrap();
         text.push_str("torn\n");
@@ -661,21 +849,18 @@ mod tests {
         assert_eq!(set.by_session["s1"], vec![s1b]);
         assert_eq!(set.torn, vec![("s1.jsonl".to_string(), 2)]);
 
-        // Removing the last record deletes the last file only when nothing else is in it.
-        let paths: BTreeSet<String> = ["d/b.md".to_string()].into();
-        remove_paths(root.path(), &paths).unwrap();
-        assert!(
-            session_file(root.path(), "s1").exists(),
-            "the torn line keeps the file"
-        );
         // A path with no record changes nothing.
-        let before = std::fs::read_to_string(session_file(root.path(), "s1")).unwrap();
+        let before = std::fs::read_to_string(&f1).unwrap();
         let none: BTreeSet<String> = ["nope".to_string()].into();
         remove_paths(root.path(), &none).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(session_file(root.path(), "s1")).unwrap(),
-            before
-        );
+        assert_eq!(std::fs::read_to_string(&f1).unwrap(), before);
+
+        // The last record goes: the file goes with it, torn line included.
+        let paths: BTreeSet<String> = ["d/b.md".to_string()].into();
+        remove_paths(root.path(), &paths).unwrap();
+        assert!(!f1.exists(), "a file with no record left is deleted");
+        let set = read_records(root.path()).unwrap();
+        assert!(set.by_session.is_empty() && set.torn.is_empty());
     }
 
     // ---- git -------------------------------------------------------------------------------
@@ -754,8 +939,9 @@ mod tests {
     fn head_blob_reads_the_committed_version_and_absent_when_there_is_none() {
         let dir = repo();
         let root = dir.path();
-        // An unborn branch holds nothing.
-        assert_eq!(head_blob(root, "HEAD", "d/a.md").unwrap(), Blob::Absent);
+        // A branch with no commit is not a commit to read from: an error, not Absent.
+        let err = head_blob(root, "HEAD", "d/a.md").unwrap_err().to_string();
+        assert!(err.contains("not a commit"), "{err}");
         put(root, "d/a.md", "one\n");
         g(root, &["add", "-A"]);
         g(root, &["commit", "-q", "-m", "first"]);
@@ -786,5 +972,44 @@ mod tests {
     fn head_blob_outside_a_repository_is_an_error() {
         let dir = scratch();
         assert!(head_blob(dir.path(), "HEAD", "a.md").is_err());
+    }
+    #[test]
+    fn head_blob_refuses_a_base_that_is_not_a_commit() {
+        let dir = repo();
+        let root = dir.path();
+        put(root, "d/a.md", "one\n");
+        g(root, &["add", "-A"]);
+        g(root, &["commit", "-q", "-m", "first"]);
+        let err = head_blob(root, "no-such-branch", "d/a.md")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not a commit"), "{err}");
+        // A blob id is an object, but not a commit.
+        let blob = g(root, &["rev-parse", "HEAD:d/a.md"]);
+        assert!(head_blob(root, &blob, "d/a.md").is_err());
+    }
+
+    #[test]
+    fn a_path_that_is_absolute_or_climbs_out_is_refused() {
+        let dir = repo();
+        let root = dir.path();
+        put(root, "d/a.md", "one\n");
+        g(root, &["add", "-A"]);
+        g(root, &["commit", "-q", "-m", "first"]);
+        let outside = dir.path().join("d/a.md");
+        for bad in [outside.to_str().unwrap(), "../a.md", "d/../../a.md"] {
+            let e1 = blob_of(root, bad).unwrap_err().to_string();
+            let e2 = head_blob(root, "HEAD", bad).unwrap_err().to_string();
+            assert!(
+                e1.contains("not a path inside the repository"),
+                "{bad}: {e1}"
+            );
+            assert!(
+                e2.contains("not a path inside the repository"),
+                "{bad}: {e2}"
+            );
+        }
+        // The same file by a relative path still reads.
+        assert!(matches!(blob_of(root, "d/a.md").unwrap(), Blob::Id(_)));
     }
 }
