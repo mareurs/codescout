@@ -9,10 +9,8 @@ log:
 status_since: 2026-11-22
 ---
 
-Commit 69fea5e42 (and the pilot commit 95e9f91e8) moved 59 bug files from `docs/issues/` into `docs/trackers/ledgers/bugs/`. The commit hook counted 60 citations in 54 files of the old paths: plans, specs, trackers, three memories, archived bugs and six archived issues.
+The 60 citations that the commit hook counted in 54 documents are repointed in commit `7a8154891`. The commit message says "97 by the repoint verb, 25 by hand"; the measured split is 83 citations through the door and 38 by hand.
 
-Each moved entry has a new id and a new key, so a citation of the old path or the old id resolves to nothing.
+**Still open:** 34 files outside `docs/` cite the old names. They are source comments (`src/librarian/...`, `src/prompts/...`, one bug cited twelve times), memories and the anchors files that point at the old paths, two scripts, and the audit log (never edited). Source comments in `src/prompts/mod.rs` sit inside strings that tests may read, so they need a build and the gate, not a text pass.
 
-**Resume:** list the citations again with `git show --name-status -M 69fea5e42` against `grep -rn <old stem>`, then repoint each live one to the new entry key. An archived document may keep its old citation. Two files named in the hook output cite a moved bug from inside the bugs box itself.
-
-**Not moved:** two legacy files were never tracked by git, so they stayed in `docs/issues/`: `2026-11-22-nested-read-only-memory-mount-leaves-member-configuration.md` and `2026-11-22-deleted-rust-worktree-retains-5-2-gib-swapped-lsp-state.md`. Their entries exist in the box, so each bug now has two copies until the untracked file is removed.
+**Resume:** run `git grep -n -F <old stem> -- ':!docs'` for the stems in `codescout py .codescout/scripts/repoint.py`'s input, change the source comments in one commit with the gate, and update the memory anchors with the memory tool.
