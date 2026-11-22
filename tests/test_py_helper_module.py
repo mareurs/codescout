@@ -827,3 +827,42 @@ def test_a_helper_returns_the_key_and_never_runs_the_commit_line(module, in_box,
     result = module.box.now("e-1", "t")
     assert result == "e-1" and isinstance(result, str)
     assert len(in_box.calls()) == 1
+
+
+# ---- what the core says about committing reaches the verb's stderr ----
+
+
+@pytest.mark.parametrize("verb", ["now", "edit", "close"])
+def test_the_commit_line_of_now_edit_and_close_reaches_stderr(module, in_box, capsys, verb):
+    in_box.reply(_written("e-1", commit=COMMIT))
+    assert BOX_WRITES[verb][0](module.box) == "e-1"
+    shown = capsys.readouterr()
+    assert shown.err == COMMIT + "\n"
+    assert shown.out == ""
+
+
+@pytest.mark.parametrize("note", [
+    "committed 0123456789ab: 1 new file(s)\n",
+    "not committed: git's `codescout.boxCommit` is false\n  docs/x.md (left in the working tree)\n",
+])
+def test_the_commit_notes_of_add_reach_stderr(module, in_box, capsys, note):
+    """Exit 0 with a note: a `commit: new-entries` box whose commit step committed, or was vetoed."""
+    in_box.reply({**_written("r-1"), "stderr": note})
+    assert module.box.add(entry_kind="f", title="T", body="b") == "r-1"
+    shown = capsys.readouterr()
+    assert shown.err == note
+    assert shown.out == ""
+
+
+def test_a_write_with_nothing_to_say_prints_nothing(module, in_box, capsys):
+    in_box.reply(_written("e-1", commit=None))
+    module.box.now("e-1", "t")
+    module.box.add(entry_kind="f", title="T", body="b")
+    shown = capsys.readouterr()
+    assert (shown.out, shown.err) == ("", "")
+
+
+def test_a_note_without_a_line_break_is_ended_with_one(module, in_box, capsys):
+    in_box.reply({**_written("r-1", commit=COMMIT), "stderr": "committed abc: 1 new file(s)"})
+    module.box.close("r-1", "fixed")
+    assert capsys.readouterr().err == "committed abc: 1 new file(s)\n" + COMMIT + "\n"

@@ -572,9 +572,13 @@ class _Box:
     `add`, `now`, `edit` and `close` run the core verb of the same name for this box: the entry
     is sent as one JSON object on stdin, the answer is the key of the entry, and a refusal
     (`NOT DONE`, exit 2) raises `CodescoutError` with the reason as `error`. Each writes through
-    the one door the core verbs use, takes the project write lock, and never runs a `git` command.
-    `add` commits the entry it files when the readme says `commit: new-entries`; `now`, `edit` and
-    `close` leave the commit to the verb that called them.
+    the one door the core verbs use and takes the project write lock; the helper runs no `git`
+    command and stages nothing. `add` commits the entry it files when the readme says
+    `commit: new-entries`; `now`, `edit` and `close` leave the commit to the verb that called them.
+    On success the helper prints what the core said about committing on its own stderr: the
+    `git add … && git commit …` line that `now`, `edit` and `close` answer with, and the commit
+    notes of `add` ("committed <sha>", "not committed: <reason>"). Stdout and the return value
+    stay the key alone.
     """
 
     def key(self):
@@ -635,6 +639,13 @@ class _Box:
                 stderr=proc.stderr,
                 body=body if is_json and isinstance(body, dict) else None,
             )
+        notes = proc.stderr
+        commit = body.get("commit")
+        if isinstance(commit, str):
+            notes += ("" if not notes or notes.endswith("\n") else "\n") + commit
+        if notes:
+            sys.stderr.write(notes if notes.endswith("\n") else notes + "\n")
+            sys.stderr.flush()
         return entry_key
 
 

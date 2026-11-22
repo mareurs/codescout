@@ -434,6 +434,28 @@ fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     assert!(file.contains("under\tway"), "a tab stays a tab: {file}");
     assert!(file.contains("## Closed"), "{file}");
     // No helper commits or stages: the box does not say `commit: new-entries`.
+    // What the core printed for each of now, edit and close reaches the verb's stderr as the user
+    // sees it: the one line to run of each, and the note of add's commit step.
+    let stderr = text(&out.stderr);
+    let path = format!("docs/trackers/ledgers/l/{key}.md");
+    for verb in ["now", "edit", "close"] {
+        let line = format!(
+            "git add -- {path} && git commit -m 'docs(trackers): l: {verb} {key}' -- {path}"
+        );
+        assert_eq!(
+            stderr.lines().filter(|l| *l == line).count(),
+            1,
+            "the commit line of {verb}: {stderr}"
+        );
+    }
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|l| l.starts_with("not committed: "))
+            .collect::<Vec<_>>(),
+        ["not committed: the box's readme does not say commit: new-entries"],
+        "the note of add's commit step: {stderr}"
+    );
     let dirty = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
     assert_eq!(dirty.lines().count(), 1, "one untracked entry: {dirty}");
     assert!(git(&fx.root, &["diff", "--cached", "--name-only"]).is_empty());
@@ -461,6 +483,11 @@ fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entr
         text(&out.stdout)
     );
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    assert!(
+        text(&out.stderr).contains("committed ") && text(&out.stderr).contains("1 new file(s)"),
+        "the note of the commit step reaches the verb's stderr: {}",
+        text(&out.stderr)
+    );
     let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
     assert_eq!(files.lines().count(), 1, "{files}");
     assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
