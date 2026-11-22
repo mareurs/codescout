@@ -43,7 +43,7 @@ Input classes the spec implies and no single task would think of. The task that 
 3. A new title that matches an archived or terminal entry: the core `add` files it (only live entries refuse); the refusal for a live match names the existing entry. (Task 2)
 4. `now` on an entry with no `## Now` section adds one; `edit` with `old` found 0 times or more than once refuses and says how many. (Task 3)
 5. A box whose catalog row is missing or points at a moved file (the failure of 2026-11-21): the four writes either work or refuse with a text that says the catalog is the cause. (Task 1)
-6. A body with a control character or invalid UTF-8 through `--text`: refused by the grammar of `text_fields`, not written. (Task 2)
+6. A mis-escaped control character in a JSON object, and a `--text` source that is not UTF-8: refused by the grammar of `text_fields`, nothing written. A `--text` source is raw by design: tabs and backslashes in it stay as written. (Task 2)
 
 ---
 
@@ -170,7 +170,7 @@ Input classes the spec implies and no single task would think of. The task that 
 
 **Files:** Modify `src/cli/boxes/check.rs` (`Findings`, `findings`, `render_text`); Test: `check.rs` tests.
 
-**Interfaces:** `Findings` gains `readme_over_budget: Option<usize>` (the body bytes) printed as a finding, with the limit 2,000 as a `const README_BODY_BUDGET: usize = 2000;`. It goes **after** Task 8, so no box is red when it lands.
+**Interfaces:** `Findings` gains `readme_over_budget: Option<usize>` (the body bytes) printed as a finding, with the limit 2,000 as a `const README_BODY_BUDGET: usize = 2000;`. It goes **after** Task 8, so no box is red when it lands. `Findings` also gains a finding for a box whose key is in `RESERVED_KEYS` (`src/cli/boxes/core.rs`): such a box is unreachable, because `codescout box new` lists templates and the dispatcher takes `help` and `new` first; `scratch` stays reachable until build step 3 gives it a meaning, so it is a note and not a finding (residual `2026-11-21-a-box-whose-key-is-help-new-or-scratch-made-by-a-raw-doc`, folded in at the request of session `150acfa9`, who does not touch `check.rs`). Tests: `a_box_keyed_help_or_new_is_a_finding`, `a_box_keyed_scratch_is_not_a_finding_yet`.
 
 - [ ] **Step 1: Write the failing tests:** `a_readme_body_of_2001_bytes_is_a_finding`; `a_readme_body_of_2000_bytes_is_clean`; `the_finding_is_in_json_and_names_the_size`.
 - [ ] **Step 2: Run FAIL. Step 3: Implement. Step 4: Run `codescout box <key> check` on all six boxes — exit 0.** If one stays above 2,000 bytes, it is a finding for its owner; do not raise the limit here. Commit `feat(box): check reports a readme body above 2,000 bytes`.
