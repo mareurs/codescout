@@ -1178,6 +1178,40 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Now\n\nfresh"));
     }
+    /// An entry whose body has a `# Now` heading (a title) and no `Now` section: `now` creates the
+    /// section beside the entry's others. It is not refused as "the document title", a refusal whose
+    /// remedy ("choose another name") a verb that fixes its name cannot follow.
+    #[tokio::test]
+    async fn now_on_an_entry_whose_body_has_a_title_named_now_creates_the_section() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let body = "# Now\n\ntitle text\n\n## Goal\n\ng\n";
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Title named now", "content": body
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+
+        Memory
+        .call(
+            json!({ "action": "now", "box": "notes", "subject": "Title named now", "content": "fresh" }),
+            &ctx,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("now: {e:#}"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# Now\n\ntitle text\n\n## Goal\n\ng\n"),
+            "the title and its text are as they were: {text}"
+        );
+        assert!(text.contains("## Now\n\nfresh\n"), "{text}");
+    }
+
     /// A refusal of a section verb on a box entry names lines of the entry's body (the text after the
     /// frontmatter), and the entry's file holds its frontmatter before them. The scope prefix says where
     /// line 1 is, and the claim is true: the line the refusal names is that line of the body, found in

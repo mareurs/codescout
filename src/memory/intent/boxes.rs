@@ -603,12 +603,36 @@ pub(crate) async fn box_now(
 /// The subject that names the entry section `name` (`Now`, `Closed`) where the entry has it. The
 /// verb fixes the name, so the caller cannot spell its level: when headings of that name exist at
 /// levels from `##` down, the name spelled at the shallowest of them (`### Now`); when none does,
-/// the bare name, so the section is created at the entry's section level.
+/// the bare name, so the section is created at the entry's section level. When the only heading of
+/// that name is the entry's `# ` title, the name is spelled at the entry's section level instead.
 pub(crate) fn entry_section(body: &str, name: &str) -> String {
-    entry_section_heading(body, name).map_or_else(
-        || name.to_string(),
-        |heading| format!("{} {name}", "#".repeat(heading.level)),
-    )
+    if let Some(heading) = entry_section_heading(body, name) {
+        return format!("{} {name}", "#".repeat(heading.level));
+    }
+    // No section of that name. A bare name that is the entry's `# ` title would be refused as the
+    // document title, and the verb cannot choose another name: spell it at the level the entry's
+    // sections have (`##` when it has none), so the section is created beside them.
+    let wanted = name.to_lowercase();
+    let headings = parse_all_headings(body);
+    if !headings
+        .iter()
+        .any(|h| h.level == 1 && heading_is_named(h, &wanted))
+    {
+        return name.to_string();
+    }
+    let level = headings
+        .iter()
+        .map(|h| h.level)
+        .filter(|level| *level >= 2)
+        .min()
+        .unwrap_or(2);
+    format!("{} {name}", "#".repeat(level))
+}
+
+/// Whether the text of `heading` is `wanted` (lowercase) once case and inline formatting are set
+/// aside.
+fn heading_is_named(heading: &HeadingInfo, wanted: &str) -> bool {
+    strip_inline_formatting(heading.text.trim_start_matches('#')).to_lowercase() == wanted
 }
 
 /// The heading of `body` that [`entry_section`] spells for `name`, as the entry has it: the first,
@@ -618,9 +642,7 @@ pub(crate) fn entry_section_heading(body: &str, name: &str) -> Option<HeadingInf
     let wanted = name.to_lowercase();
     let mut found: Option<HeadingInfo> = None;
     for heading in parse_all_headings(body) {
-        let named = heading.level >= 2
-            && strip_inline_formatting(heading.text.trim_start_matches('#')).to_lowercase()
-                == wanted;
+        let named = heading.level >= 2 && heading_is_named(&heading, &wanted);
         if named
             && found
                 .as_ref()
@@ -1498,9 +1520,39 @@ mod tests {
             entry_section("## Goal\n\ng\n\n#### **now**\n", "Now"),
             "#### Now"
         );
-        // Absent, or only the title: the bare name, created at the entry's level.
+        // Absent: the bare name, created at the entry's level.
         assert_eq!(entry_section("## Goal\n\ng\n", "Now"), "Now");
-        assert_eq!(entry_section("# Now\n\ng\n", "Now"), "Now");
+        assert_eq!(entry_section("# Title\n\ng\n", "Now"), "Now");
+    }
+
+    /// A bare name that is the entry's `# ` title is refused by `replace_section` as the document
+    /// title, and a verb that fixes its name cannot choose another. So the name is spelled, at the
+    /// level the entry's sections have (`##` when it has none), and the section is created beside
+    /// them; the title is not touched.
+    #[test]
+    fn a_name_the_entry_has_only_as_its_title_is_spelled_at_the_entry_s_section_level() {
+        for (body, spelled) in [
+            ("# Now\n\ntitle text\n", "## Now"),
+            ("# Now\n\ntitle text\n\n## Goal\n\ng\n", "## Now"),
+            ("# Now\n\ntitle text\n\n### Goal\n\ng\n", "### Now"),
+            ("# **now**\n\ntitle text\n\n## Goal\n\ng\n", "## Now"),
+        ] {
+            let subject = entry_section(body, "Now");
+            assert_eq!(subject, spelled, "{body:?}");
+            let content = replace_section(body, &subject, "fresh")
+                .unwrap_or_else(|e| panic!("{body:?}: {e:#}"))
+                .content;
+            assert!(
+                content.starts_with(body.trim_end())
+                    && content.ends_with(&format!("{spelled}\n\nfresh\n")),
+                "{body:?}: the title is kept and the section is added after it: {content:?}"
+            );
+        }
+        // A section of that name, wherever it is, wins over the title.
+        assert_eq!(
+            entry_section("# Now\n\nt\n\n### Now\n\ns\n", "Now"),
+            "### Now"
+        );
     }
     /// `entry_section` and `locate` (behind `replace_section`) must agree on names: whatever
     /// heading `entry_section` spells for, `replace_section` replaces that one section instead of
