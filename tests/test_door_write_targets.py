@@ -7,6 +7,7 @@ never a guess.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -137,6 +138,85 @@ def test_a_door_write_counts_as_a_write_and_a_door_read_does_not(wt):
     assert wt.writes_through_the_door("Bash", write)
     assert not wt.writes_through_the_door("Bash", read)
     assert not wt.writes_through_the_door("Bash", {"command": "ls"})
+
+
+# The short form of the door, `codescout doc create|update|move|link <flags>`, is the same write as
+# its JSON spelling, so the scan must read the same targets from it. Each pair is the short command
+# and the door input it stands for; the test compares the two spellings, so a change to how the JSON
+# form is read moves both.
+# Issue: docs/issues/2026-11-22-file-provenance-does-not-read-the-doc-short-form.md
+CREATE = {"action": "create", "rel_path": "docs/n.md"}
+UPDATE_BY_ID = {"action": "update", "id": "fixture-artifact-id"}
+SHORT_PAIRS = [
+    ("codescout doc create --kind spec --title t --rel-path docs/n.md --body - <<'EOF'\nb `x` $y\nEOF", CREATE),
+    ("codescout doc create --kind spec --title t --rel-path=docs/n.md", CREATE),
+    ("codescout doc create --rel-path docs/n.md --kind spec --title 'a b' --tags x,y", CREATE),
+    ("codescout doc update fixture-artifact-id --body - <<'EOF'\nb\nEOF", UPDATE_BY_ID),
+    ("codescout doc update --title 'a b' fixture-artifact-id", UPDATE_BY_ID),
+    ("codescout doc update fixture-artifact-id --patch-params '{\"a\":\"$V\"}' --force", UPDATE_BY_ID),
+    ("codescout doc update --json fixture-artifact-id --body -", UPDATE_BY_ID),
+    ("cd /repo && codescout doc update fixture-artifact-id --body -", UPDATE_BY_ID),
+    ("true; codescout doc update fixture-artifact-id --status done | jq .id", UPDATE_BY_ID),
+    # An unquoted heredoc rewrites the body, and the body does not move the target.
+    ("codescout doc update fixture-artifact-id --body - <<EOF\nb $x\nEOF", UPDATE_BY_ID),
+    ("codescout doc move fixture-artifact-id --new-rel-path docs/archive/x.md",
+     {"action": "move", "id": "fixture-artifact-id", "new_rel_path": "docs/archive/x.md"}),
+    ("codescout doc link --src fixture-artifact-id --dst other-id --rel supersedes",
+     {"action": "link", "src_id": "fixture-artifact-id", "dst_id": "other-id", "rel": "supersedes"}),
+]
+SHORT_NOT_READ = [
+    ("a read, get", "codescout doc get fixture-artifact-id"),
+    ("a read, find", "codescout doc find --kind bug"),
+    ("`--project`, which moves the base of a relative path",
+     "codescout doc create --kind spec --title t --rel-path docs/n.md --project /other --body -"),
+    ("`--project=`", "codescout doc create --kind spec --title t --rel-path docs/n.md --project=/other"),
+    ("`--repo`, a root the call's cwd does not name",
+     "codescout doc create --kind spec --title t --rel-path docs/n.md --repo other"),
+    ("a flag the scan does not know",
+     "codescout doc create --kind spec --title t --rel-path docs/n.md --bogus"),
+    ("a target the shell expands, in a double-quoted argument",
+     'codescout doc create --kind spec --title t --rel-path "docs/$NAME.md"'),
+    ("a backtick in an id", "codescout doc update 'a`b' --body -"),
+    ("a create with no path", "codescout doc create --kind spec --title t"),
+    ("an update with no id", "codescout doc update --body -"),
+    ("an unclosed quote", "codescout doc create --kind spec --title 't --rel-path docs/n.md"),
+    ("the verb named as an argument", "echo codescout doc update fixture-artifact-id --body -"),
+    ("the verb named in a search", "grep -rn 'codescout doc create' scripts"),
+    ("another subcommand", "codescout docs update fixture-artifact-id --body -"),
+    ("an unknown id", "codescout doc update unknown-id --body -"),
+    ("an example in a quoted heredoc body",
+     "cat <<'EOF'\ncodescout doc update fixture-artifact-id --body -\nEOF"),
+    ("an example in a single-quoted message",
+     "git commit -m 'codescout doc update fixture-artifact-id --body -'"),
+]
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize("cmd,door_input", SHORT_PAIRS, ids=[c[:40] for c, _ in SHORT_PAIRS])
+def test_a_short_form_write_has_the_targets_of_its_json_form(fp, wt, name, cmd, door_input):
+    json_form = "codescout call doc '%s'" % json.dumps(door_input)
+    want = targets(fp, wt, name, json_form)
+    assert want, "the JSON form must be attributed, or this pair pins nothing"
+    assert targets(fp, wt, name, cmd) == want
+
+
+@pytest.mark.parametrize("name", SHELLS)
+@pytest.mark.parametrize("why,cmd", SHORT_NOT_READ, ids=[w for w, _ in SHORT_NOT_READ])
+def test_a_short_form_call_that_is_not_readable_for_certain_attributes_nothing(fp, wt, name, why, cmd):
+    assert targets(fp, wt, name, cmd) == [], why
+
+
+def test_a_short_form_write_counts_as_a_write_and_a_short_read_does_not(wt):
+    assert wt.writes_through_the_door("Bash", {"command": "codescout doc update fixture-artifact-id --body -"})
+    assert wt.writes_through_the_door("Bash", {"command": "codescout doc move fixture-artifact-id --new-rel-path docs/y.md"})
+    assert not wt.writes_through_the_door("Bash", {"command": "codescout doc get fixture-artifact-id"})
+    assert not wt.writes_through_the_door("Bash", {"command": "codescout doc find --kind bug"})
+
+
+def test_only_the_shell_tools_carry_a_short_form_call(wt):
+    cmd = "codescout doc update fixture-artifact-id --body -"
+    for name in ("Edit", "Write", "mcp__codescout__doc", "mcp__codescout__read_file", "unknown_tool"):
+        assert wt.door_calls(name, {"command": cmd}) == [], name
 
 
 def _shell_history(root, env, cmd):
