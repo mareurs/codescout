@@ -21,6 +21,29 @@ use rmcp::model::Content;
 use serde_json::Value;
 use std::time::Instant;
 
+/// The build a dropped-row line names: the `sha`, with `+dirty` when the tree was not clean.
+pub(crate) fn build_label() -> String {
+    let build = db::BuildProvenance::current();
+    format!("{}{}", build.sha, if build.dirty { "+dirty" } else { "" })
+}
+
+/// One line of `usage-dropped-rows.log`, newline included: `started_at`, tool, pin (`-` when
+/// none), the error chain, the process id, the build and `wait_ms`, separated by tabs. The server's
+/// recorder and the door write the same line through this function, so the two cannot drift; the
+/// tool name tells a reader which one dropped the row (the door's carries the `call:` prefix).
+pub(crate) fn dropped_row_line(
+    started_at: &str,
+    tool_name: &str,
+    pin: Option<&std::path::Path>,
+    chain: &str,
+    pid: u32,
+    build: &str,
+    wait_ms: u128,
+) -> String {
+    let pin = pin.map_or_else(|| "-".to_string(), |p| p.display().to_string());
+    format!("{started_at}\t{tool_name}\t{pin}\t{chain}\t{pid}\t{build}\t{wait_ms}\n")
+}
+
 pub struct UsageRecorder {
     agent: Agent,
     debug: bool,
@@ -245,8 +268,7 @@ impl UsageRecorder {
         wait_ms: u128,
     ) {
         let chain = format!("{error:#}").replace(['\n', '\r', '\t'], " ");
-        let build = db::BuildProvenance::current();
-        let build = format!("{}{}", build.sha, if build.dirty { "+dirty" } else { "" });
+        let build = build_label();
         tracing::warn!(
             tool = tool_name,
             pin = ?workspace_override,
@@ -258,10 +280,15 @@ impl UsageRecorder {
         let Some(root) = self.agent.project_root().await else {
             return;
         };
-        let pin = workspace_override.map_or_else(|| "-".to_string(), |p| p.display().to_string());
-        let pid = std::process::id();
-        let line =
-            format!("{started_at}\t{tool_name}\t{pin}\t{chain}\t{pid}\t{build}\t{wait_ms}\n");
+        let line = dropped_row_line(
+            started_at,
+            tool_name,
+            workspace_override,
+            &chain,
+            std::process::id(),
+            &build,
+            wait_ms,
+        );
         let Ok(mut file) = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)

@@ -128,60 +128,69 @@ pub fn record_call(
     if !db_root.join(".codescout").join("usage.db").is_file() {
         return Ok(false);
     }
-    let conn = db::open_db_door(db_root)?;
+    let waited = std::time::Instant::now();
+    let wrote = (|| -> anyhow::Result<bool> {
+        let conn = db::open_db_door(db_root)?;
 
-    let (outcome, error_msg) = match result {
-        Ok(_) => ("success", None),
-        Err(e) => {
-            let (outcome, msg) = classify_door_error(e);
-            (outcome, Some(msg))
-        }
-    };
-    let friction_target = if outcome == "success" {
-        None
-    } else {
-        extract_friction_target(input)
-    };
-    // The underlying tool's name, not the row's `call:doc`: the families are keyed on the
-    // tool whose message it is.
-    let err_family = error_msg
-        .as_deref()
-        .and_then(|m| db::normalize_err_family(tool, m));
-    let input_json = serde_json::to_string(input).ok();
-    let project_root_str = root.to_string_lossy().to_string();
-    let session_id = format!("door-{}", std::process::id());
+        let (outcome, error_msg) = match result {
+            Ok(_) => ("success", None),
+            Err(e) => {
+                let (outcome, msg) = classify_door_error(e);
+                (outcome, Some(msg))
+            }
+        };
+        let friction_target = if outcome == "success" {
+            None
+        } else {
+            extract_friction_target(input)
+        };
+        // The underlying tool's name, not the row's `call:doc`: the families are keyed on the
+        // tool whose message it is.
+        let err_family = error_msg
+            .as_deref()
+            .and_then(|m| db::normalize_err_family(tool, m));
+        let input_json = serde_json::to_string(input).ok();
+        let project_root_str = root.to_string_lossy().to_string();
+        let session_id = format!("door-{}", std::process::id());
 
-    db::insert_record(
-        &conn,
-        &door_tool_name(tool),
-        latency_ms,
-        outcome,
-        false,
-        error_msg.as_deref(),
-        // The sha and its dirty bit as one value, measured, never assumed.
-        db::BuildProvenance::current(),
-        None,
-        &session_id,
-        input_json.as_deref(),
-        None,
-        cc_session_id.filter(|s| !s.is_empty()),
-        friction_target.as_deref(),
-        None,
-        err_family,
-        Some(project_root_str.as_str()),
-        Some(started_at),
-        None,
-        db::BufferLinkage::default(),
-        None,
-        db::MeasurementLinkage::default(),
-    )?;
-    // Best effort: the row is written, so nothing here fails the call. The log is the one the
-    // connection has open, so a symbolic link to the database gives the target's log; a
-    // connection that reports no path falls back to the log beside the database.
-    let wal =
-        db::door_wal_path(&conn).unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
-    db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
-    Ok(true)
+        db::insert_record(
+            &conn,
+            &door_tool_name(tool),
+            latency_ms,
+            outcome,
+            false,
+            error_msg.as_deref(),
+            // The sha and its dirty bit as one value, measured, never assumed.
+            db::BuildProvenance::current(),
+            None,
+            &session_id,
+            input_json.as_deref(),
+            None,
+            cc_session_id.filter(|s| !s.is_empty()),
+            friction_target.as_deref(),
+            None,
+            err_family,
+            Some(project_root_str.as_str()),
+            Some(started_at),
+            None,
+            db::BufferLinkage::default(),
+            None,
+            db::MeasurementLinkage::default(),
+        )?;
+        // Best effort: the row is written, so nothing here fails the call. The log is the one the
+        // connection has open, so a symbolic link to the database gives the target's log; a
+        // connection that reports no path falls back to the log beside the database.
+        let wal = db::door_wal_path(&conn)
+            .unwrap_or_else(|| db_root.join(".codescout").join("usage.db-wal"));
+        db::door_checkpoint_if_wal_large(&conn, &wal, db::DOOR_WAL_CHECKPOINT_BYTES);
+        Ok(true)
+    })();
+    // The row is lost: leave the line the server's recorder leaves, so a probe that counts the log
+    // sees door drops too. The caller still gets the `Err`.
+    if let Err(e) = &wrote {
+        note_dropped_door_row(db_root, tool, started_at, e, waited.elapsed());
+    }
+    wrote
 }
 
 /// The longest argument a run's row keeps, in characters.
@@ -194,6 +203,41 @@ const ARG_COUNT_CAP: usize = 64;
 /// The longest reason a failed run's row keeps, in characters.
 // cap-class: NOT_A_CAP — bounds the one-line reason stored in a usage row; the run's own output reaches the caller whole, so no result is shortened
 const REASON_CAP: usize = 400;
+
+/// Append one line to `<db_root>/.codescout/usage-dropped-rows.log` for a door row that was not
+/// written. Best effort, and never creating a directory: the caller found `usage.db` in that folder,
+/// so the folder exists, and a line that cannot be written is lost without a word (the `WARN` the
+/// caller prints is the other sink).
+fn note_dropped_door_row(
+    db_root: &Path,
+    tool: &str,
+    started_at: &str,
+    error: &anyhow::Error,
+    waited: std::time::Duration,
+) {
+    use std::io::Write;
+    let dir = db_root.join(".codescout");
+    if !dir.is_dir() {
+        return;
+    }
+    let chain = format!("{error:#}").replace(['\n', '\r', '\t'], " ");
+    let line = super::dropped_row_line(
+        started_at,
+        &door_tool_name(tool),
+        None,
+        &chain,
+        std::process::id(),
+        &super::build_label(),
+        waited.as_millis(),
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("usage-dropped-rows.log"))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
 
 /// [`record_call`] for a caller that has a directory and no catalog: `codescout py` and
 /// `codescout box` run before, and without, the tool context the door builds.
@@ -855,6 +899,72 @@ mod tests {
             "the door waited {elapsed:?}"
         );
         assert_eq!(count_rows(dir.path()), 0, "no row after the lock is gone");
+    }
+
+    /// The server leaves a line in `usage-dropped-rows.log` for a row it could not write; the door
+    /// did not, so a probe that counts the file saw no drops while door rows were lost. The line
+    /// carries the same fields: `started_at`, the `call:` tool name, `-` for no pin, the error,
+    /// the process id, the build and the milliseconds the write waited.
+    // mutation: leave the line out of `record_call`; leave it out of `record_run`; write the
+    // tool name without its `call:` prefix; write the wait as 0.
+    #[test]
+    fn a_dropped_door_row_leaves_one_line_in_the_dropped_rows_log() {
+        let log = |dir: &tempfile::TempDir| {
+            std::fs::read_to_string(dir.path().join(".codescout").join("usage-dropped-rows.log"))
+                .unwrap_or_default()
+        };
+        let held = |dir: &tempfile::TempDir| {
+            let holder = Connection::open(dir.path().join(".codescout").join("usage.db")).unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            holder
+        };
+
+        let dir = fixture();
+        let holder = held(&dir);
+        let out = record_call(
+            &project_at(dir.path()),
+            "doc",
+            &json!({}),
+            "2026-11-22 10:00:00.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+        assert!(out.is_err());
+        let text = log(&dir);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        let f: Vec<&str> = text.trim_end().split('\t').collect();
+        assert_eq!(f.len(), 7, "{text}");
+        assert_eq!(f[0], "2026-11-22 10:00:00.000");
+        assert_eq!(f[1], "call:doc");
+        assert_eq!(f[2], "-");
+        assert!(f[3].contains("locked"), "{text}");
+        assert_eq!(f[4], std::process::id().to_string());
+        assert!(
+            f[6].parse::<u128>().unwrap() >= 200,
+            "waited about 250 ms: {text}"
+        );
+
+        // A run of `codescout py` or `box` goes through `record_run`: the same line, its own tool.
+        let dir = fixture();
+        let holder = held(&dir);
+        let out = record_run(
+            dir.path(),
+            "box",
+            &json!({}),
+            "2026-11-22 10:00:01.000",
+            1,
+            None,
+            &Ok(json!({})),
+        );
+        holder.execute_batch("ROLLBACK;").unwrap();
+        drop(holder);
+        assert!(out.is_err());
+        let text = log(&dir);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("\tcall:box\t"), "{text}");
     }
 
     /// The door does not run the retention sweep: a row older than 30 days is still there after
