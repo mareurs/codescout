@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde_json::Value;
 
+use super::anchor::{Anchor, KEY_ANCHORS};
 use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED};
 use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
@@ -211,11 +212,24 @@ pub(crate) fn reread(
 /// `reread`, and what an edit starts from. A document with no frontmatter is `NoFrontmatter`,
 /// which must be known before any normalising rewrite (that inserts a frontmatter).
 pub(crate) fn read_entry(text: &str) -> Result<EntryMeta, Vec<WriteProblem>> {
-    let fm = match frontmatter::parse(text) {
-        Ok((Some(fm), _)) => fm,
-        Ok((None, _)) => return Err(vec![WriteProblem::NoFrontmatter]),
-        Err(e) => return Err(vec![WriteProblem::BadYaml(e.to_string())]),
-    };
+    entry_of(&parse_front(text)?)
+}
+
+/// The frontmatter of `text`; a document with no frontmatter is `NoFrontmatter`.
+fn parse_front(text: &str) -> Result<Frontmatter, Vec<WriteProblem>> {
+    match frontmatter::parse(text) {
+        Ok((Some(fm), _)) => Ok(fm),
+        Ok((None, _)) => Err(vec![WriteProblem::NoFrontmatter]),
+        Err(e) => Err(vec![WriteProblem::BadYaml(e.to_string())]),
+    }
+}
+
+/// [`read_entry`] of a document as if it held no `anchors`, for the one writer that replaces the
+/// list: a list that does not read must not stop its own repair, while every other defect of the
+/// entry still does.
+pub(crate) fn read_entry_ignoring_anchors(text: &str) -> Result<EntryMeta, Vec<WriteProblem>> {
+    let mut fm = parse_front(text)?;
+    fm.extra.remove(KEY_ANCHORS);
     entry_of(&fm)
 }
 
@@ -374,6 +388,27 @@ fn append_log(fm: &mut Frontmatter, line: String) {
             items.push(Value::String(line));
         }
     }
+}
+
+/// Write the `anchors` list of `doc`, in the order given; an empty slice removes the key. This is
+/// the only writer of the key: the `doc` door and `fields` refuse it as a reserved name. The
+/// result is not re-read against a schema (the caller re-reads it with the rest of its edit);
+/// a document with no frontmatter is `NoFrontmatter`. The list the document holds is replaced
+/// whatever it holds, so a list that does not read is repaired here
+/// ([`read_entry_ignoring_anchors`]); any other defect of the entry refuses the write.
+pub fn set_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
+    read_entry_ignoring_anchors(doc)?;
+    edit_doc(doc, |fm| {
+        if anchors.is_empty() {
+            fm.extra.remove(KEY_ANCHORS);
+        } else {
+            fm.extra.insert(
+                KEY_ANCHORS.to_string(),
+                Value::Array(anchors.iter().map(|a| Value::String(a.render())).collect()),
+            );
+        }
+        Ok(())
+    })
 }
 
 /// Re-date the revisit of an entry without a status write: the entry's own status must need one,

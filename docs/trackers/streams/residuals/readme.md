@@ -29,6 +29,7 @@ statuses:
   blocked: blocked
   done: terminal
   wontfix: terminal
+  superseded: terminal
 ---
 
 # Residuals

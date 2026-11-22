@@ -26,6 +26,7 @@ use clap::Args;
 use serde_json::{json, Value};
 
 use crate::cli::boxes::read::{clipped, clipped_to, UNREAD_PATH_CLIP};
+use crate::cli::boxes::timeline::suspect_reasons;
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::lifecycle::collection::load_collection_lenient;
 use crate::librarian::lifecycle::hot_view::{hot_view, render_markdown, SCOPE};
@@ -95,7 +96,7 @@ fn show(args: &HotViewArgs, cwd: &Path, today: NaiveDate, note_unread: bool) -> 
         .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
     // Read only: an entry file that cannot be read does not close the view, and is named.
     let loaded = load_collection_lenient(&root, &args.collection)?;
-    let view = hot_view(&loaded, today)?;
+    let view = hot_view(&loaded, today, &suspect_reasons(&root, &loaded))?;
     let problems = loaded.tree.problems.len();
 
     let stdout = if args.json {

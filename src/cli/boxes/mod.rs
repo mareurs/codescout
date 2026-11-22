@@ -10,16 +10,18 @@
 //! starts the interpreter when the environment is current. Every view starts with the one line of
 //! the core, and the first box call of a session with the core card in its place.
 //!
-//! The core is `add`, `check`, `close`, `edit`, `find`, `help`, `list`, `now` and `show`: the binary
-//! answers them before it looks for a script, and the names are reserved in every box. `add`,
-//! `close`, `edit` and `now` write through the `doc` door,
+//! The core is `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`,
+//! `reaffirm`, `show`, `supersede` and `timeline`: the binary answers them before it looks for a
+//! script, and the names are reserved in every box. `add`, `close`, `edit`, `now`, `reaffirm` and
+//! `supersede` write through the `doc` door,
 //! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
 //! `make_run`), and the sync [`evaluate`] refuses it. So does `find --meaning`, which asks the
 //! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
 //! folder in the sync path. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
-//! new`) and `scratch` (the folder scratch boxes live under) are reserved: no box has them.
+//! new`), `scratch` (the folder scratch boxes live under), `decisions` and `timeline` (the same
+//! two verbs over every box, with no key) are reserved: no box has them.
 //!
 //! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
 //! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
@@ -40,6 +42,7 @@ pub mod open;
 pub mod read;
 pub mod run_verb;
 pub mod templates;
+pub mod timeline;
 pub mod write;
 use std::path::{Path, PathBuf};
 
@@ -62,9 +65,12 @@ pub use open::ROOT_INDEX;
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box. The core verbs `add`, `check`, `close`, `edit`, `find`, `help`,
-    /// `list`, `now` and `show`
-    /// are the box's own commands, answered by the binary before any script is looked for.
+    /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
+    /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
+    /// own commands, answered by the binary before any script is looked for. A hyphen value is taken so that the root views,
+    /// which have no key (`codescout box decisions --at <date>`), find their flag among the
+    /// arguments.
+    #[arg(allow_hyphen_values = true)]
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -119,6 +125,16 @@ fn show(
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
         (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
+        // `decisions` and `timeline` are reserved keys too: the same views over every box.
+        (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
+            help(json, root, None, Some(view))
+        }
+        (Some("decisions"), verb) => {
+            timeline::decisions(root, None, &root_view_args(args, verb), json)
+        }
+        (Some("timeline"), verb) => {
+            timeline::timeline(root, None, &root_view_args(args, verb), json)
+        }
         (Some("new"), None) => Ok(new::list(root, json)),
         // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
         (Some("new"), Some(_)) => Ok(not_done(
@@ -204,6 +220,8 @@ fn run_a_verb(
         "list" => return read::list(root, key, &args.args, json),
         "show" => return read::show(root, key, &args.args, json),
         "find" => return read::find(root, key, &args.args, json),
+        "decisions" => return timeline::decisions(root, Some(key), &args.args, json),
+        "timeline" => return timeline::timeline(root, Some(key), &args.args, json),
         // A write is async and runs in `run` (`write_run`), never here: `evaluate` is not async.
         name if core::is_write(name) => {
             return Ok(not_done(
@@ -304,17 +322,43 @@ fn asks_for_help(args: &BoxArgs) -> bool {
 }
 
 /// The `--json` of the call. The parser leaves a `--json` that follows a verb's first argument
-/// among the arguments: for a core verb, and for any verb after the reserved keys `help` and `new`,
-/// those arguments are the binary's, so it counts. A script verb's arguments are the script's own.
+/// among the arguments: for a core verb, and for any verb after the reserved keys `help`, `new`,
+/// `decisions` and `timeline`, those arguments are the binary's, so it counts. A script verb's
+/// arguments are the script's own.
 fn wants_json(args: &BoxArgs) -> bool {
     let binarys_own = is_root_command(args) || args.verb.as_deref().is_some_and(core::is_core);
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `help` or `new`: the binary's own commands, which take no box.
-/// Everything that follows such a key is the binary's, so a `--json` among it counts.
+/// Whether the key of the call is `help`, `new`, `decisions` or `timeline`: the binary's own
+/// commands, which take no box. Everything that follows such a key is the binary's, so a `--json`
+/// among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
-    matches!(args.key.as_deref(), Some("help" | "new"))
+    matches!(
+        args.key.as_deref(),
+        Some("help" | "new" | "decisions" | "timeline")
+    )
+}
+
+/// Whether the call asks for the help of a root view: the key is `decisions` or `timeline` and a
+/// `--help` the parser took, or a `--help` or `-h` among the arguments after it.
+fn root_view_asks_for_help(args: &BoxArgs) -> bool {
+    matches!(args.key.as_deref(), Some("decisions" | "timeline"))
+        && (args.help
+            || args
+                .verb
+                .as_deref()
+                .is_some_and(|v| v == "--help" || v == "-h")
+            || args.args.iter().any(|a| a == "--help" || a == "-h"))
+}
+
+/// The arguments of a root view: the word the parser took as the verb, then the rest. With no box
+/// key in the way, the first argument (`--at`, `--since`) lands in the verb position.
+fn root_view_args(args: &BoxArgs, verb: Option<&str>) -> Vec<String> {
+    verb.map(str::to_string)
+        .into_iter()
+        .chain(args.args.iter().cloned())
+        .collect()
 }
 
 /// Whether the call asks for the help of `codescout box new`: the key is `new` and a `--help` the
@@ -609,6 +653,8 @@ async fn write(args: &BoxArgs, root: &Path, json: bool, reason: &mut String) -> 
         "now" => write::now(root, key, &rest, json, input, reason).await,
         "edit" => write::edit(root, key, &rest, json, input, reason).await,
         "close" => write::close(root, key, &rest, json, input, reason).await,
+        "supersede" => write::supersede(root, key, &rest, json, input, reason).await,
+        "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }
 }
@@ -666,6 +712,16 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             // `new` is the binary's own command, with no box key: its help is `help new` however it
             // is typed, and a run of it is the verb `new` with what follows the key.
             (Some("new"), _) if new_asks_for_help(args) => (None, "help", vec!["new".to_string()]),
+            // A root view is the verb with no box: its help is `help` of the verb, and a run is
+            // the verb with what follows the key.
+            (Some(view @ ("decisions" | "timeline")), _) if root_view_asks_for_help(args) => {
+                (None, "help", vec![view.to_string()])
+            }
+            (Some(view @ ("decisions" | "timeline")), verb) => (
+                None,
+                view,
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             (Some("new"), verb) => (
                 None,
                 "new",
@@ -1365,7 +1421,7 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
-        assert_eq!(root["core"][8], "show", "{root}");
+        assert_eq!(root["core"][10], "show", "{root}");
         assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
@@ -1454,7 +1510,7 @@ mod tests {
     }
 
     const CORE_LINE: &str =
-        "core: add check close edit find help list now show (codescout box help)\n";
+        "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n";
 
     fn card_first_line() -> &'static str {
         core::CARD.lines().next().unwrap()
@@ -1714,7 +1770,21 @@ mod tests {
         assert_eq!(v["shown"], true, "{v}");
         assert_eq!(
             v["core"],
-            json!(["add", "check", "close", "edit", "find", "help", "list", "now", "show"])
+            json!([
+                "add",
+                "check",
+                "close",
+                "decisions",
+                "edit",
+                "find",
+                "help",
+                "list",
+                "now",
+                "reaffirm",
+                "show",
+                "supersede",
+                "timeline"
+            ])
         );
         assert!(v["core_card"].is_null(), "{v}");
         assert_eq!(
@@ -1853,7 +1923,18 @@ mod tests {
                     out.stdout.contains("`find` needs a text to look for"),
                     "{verb}: {out:?}"
                 );
-            } else if matches!(verb, "add" | "now" | "edit" | "close") {
+            } else if verb == "decisions" || verb == "timeline" {
+                // The core answered: the box has no decision, and the script did not run.
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert!(
+                    out.stdout
+                        .starts_with(&format!("{verb}: k (docs/trackers/ledgers/k)")),
+                    "{verb}: {out:?}"
+                );
+            } else if matches!(
+                verb,
+                "add" | "now" | "edit" | "close" | "supersede" | "reaffirm"
+            ) {
                 // A write runs in the async path of `run`: the sync `evaluate` refuses it and
                 // writes nothing, and its script did not run.
                 assert_eq!(out.code, 2, "{verb}: {out:?}");
@@ -1880,8 +1961,9 @@ mod tests {
         assert!(!is_write(&args_of(Some("new"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("help"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("k"), Some("list"), &[], false)));
-        // `now`, `edit` and `close` take the same path, and their help is as quiet as `add`'s.
-        for verb in ["now", "edit", "close"] {
+        // `now`, `edit`, `close`, `supersede` and `reaffirm` take the same path, and their help is as
+        // quiet as `add`'s.
+        for verb in ["now", "edit", "close", "supersede", "reaffirm"] {
             let args = |rest: &[&str], help| args_of(Some("k"), Some(verb), rest, help);
             assert!(is_write(&args(&["x"], false)), "{verb}");
             assert!(!is_write(&args(&["--help"], false)), "{verb}");

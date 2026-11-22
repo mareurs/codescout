@@ -1,0 +1,1531 @@
+//! The read verbs `decisions` and `timeline`, per box (`codescout box <key> decisions`) and at the
+//! root over every box (`codescout box decisions`), and the count the open view shows.
+//!
+//! The judgements are `lifecycle::timeline` (pure); the files, git and the working tree are
+//! `lifecycle::timeline::load`. This module parses the arguments, draws the lines and the JSON, and
+//! hashes each anchor target once per call. A read writes nothing, and its `--json` holds no
+//! timestamp, no absolute path and no map-order dependence: two runs on one clean tree print the
+//! same bytes.
+//!
+//! A refusal is a `NOT SHOWN — <reason>` line with exit 2, as the other read verbs print one. An
+//! error of the loaders (no git, the root is not the top level of a checkout, an unknown box) is
+//! returned as an error, which the dispatcher prints the same way.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::Result;
+use chrono::NaiveDate;
+use serde_json::{json, Value};
+
+use super::core::CORE;
+use super::read::{clipped, without_json};
+use crate::cli::hot_view::{not_shown, Outcome};
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::anchor::AnchorTarget;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection};
+use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
+use crate::librarian::lifecycle::layout::Role;
+use crate::librarian::lifecycle::timeline as judge;
+use crate::librarian::lifecycle::timeline::load::{self, AnchorState, Doc, DocSet};
+use crate::librarian::lifecycle::timeline::{Ended, Item, ItemKind, Reason, State};
+
+/// The most decisions a refusal to choose lists.
+const TIE_LIST: usize = 8;
+
+/// The usage line of the core verb `verb`, from the table the card and `help` are built on.
+fn usage(verb: &str) -> &'static str {
+    CORE.iter().find(|v| v.name == verb).map_or("", |v| v.usage)
+}
+
+fn day(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("{n} {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+// ---- arguments -------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    Decisions,
+    Timeline,
+}
+
+impl Verb {
+    fn name(self) -> &'static str {
+        match self {
+            Verb::Decisions => "decisions",
+            Verb::Timeline => "timeline",
+        }
+    }
+}
+
+/// What a call asked for. `at` belongs to `decisions`, `since` and `entry` to `timeline`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Opts {
+    at: Option<NaiveDate>,
+    since: Option<NaiveDate>,
+    entry: Option<String>,
+}
+
+/// The value of a flag: the text after `=`, or the next word.
+fn flag_value<'a>(
+    verb: Verb,
+    flag: &str,
+    inline: Option<&'a str>,
+    rest: &mut std::slice::Iter<'a, String>,
+) -> Result<&'a str, String> {
+    match inline.or_else(|| rest.next().map(String::as_str)) {
+        Some(value) => Ok(value),
+        None => Err(format!(
+            "`{flag}` needs a value; usage: {}",
+            usage(verb.name())
+        )),
+    }
+}
+
+/// A date, `YYYY-MM-DD` only (a day, not an instant).
+fn date_value(verb: Verb, flag: &str, text: &str) -> Result<NaiveDate, String> {
+    parse_date(text).ok_or_else(|| {
+        format!(
+            "`{flag}` takes a date as YYYY-MM-DD (a day, not a time), not {text:?}; usage: {}",
+            usage(verb.name())
+        )
+    })
+}
+
+/// The arguments after the verb (without `--json`), or the reason one is refused.
+fn parse_args(verb: Verb, args: &[String]) -> Result<Opts, String> {
+    let mut out = Opts::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (arg.as_str(), None),
+        };
+        match (verb, flag) {
+            (Verb::Decisions, "--at") => {
+                let text = flag_value(verb, flag, inline, &mut rest)?;
+                out.at = Some(date_value(verb, flag, text)?);
+            }
+            (Verb::Timeline, "--since") => {
+                let text = flag_value(verb, flag, inline, &mut rest)?;
+                out.since = Some(date_value(verb, flag, text)?);
+            }
+            (Verb::Timeline, "--entry") => {
+                let wanted = flag_value(verb, flag, inline, &mut rest)?;
+                if wanted.trim().is_empty() {
+                    return Err(format!(
+                        "`--entry` needs a decision key or a fragment of one; usage: {}",
+                        usage(verb.name())
+                    ));
+                }
+                out.entry = Some(wanted.to_string());
+            }
+            _ => {
+                return Err(format!(
+                    "`{}` takes no argument {arg:?}; usage: {}",
+                    verb.name(),
+                    usage(verb.name())
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---- the decisions of a box ---------------------------------------------------------------------
+
+/// A decision of the set with its parsed entry.
+struct Held<'a> {
+    doc: &'a Doc,
+    meta: &'a EntryMeta,
+}
+
+/// The decisions of one box: every entry of kind `decision` in its folder, archived ones included,
+/// newest `created` first and the key as the tie-break (the order `list` uses).
+struct BoxView<'a> {
+    key: Key,
+    dir: String,
+    held: Vec<Held<'a>>,
+}
+
+/// The box a call is about: its key and its folder.
+type Only = (Key, String);
+
+/// The boxes of `set` that hold a decision, by folder; with `only`, that box alone, present even
+/// when it holds none (a box with no decision still answers).
+fn box_views<'a>(set: &'a DocSet, only: Option<&Only>) -> Vec<BoxView<'a>> {
+    let mut views: BTreeMap<String, BoxView<'a>> = BTreeMap::new();
+    if let Some((key, dir)) = only {
+        views.insert(
+            dir.clone(),
+            BoxView {
+                key: key.clone(),
+                dir: dir.clone(),
+                held: Vec::new(),
+            },
+        );
+    }
+    for doc in set.docs.values() {
+        let (Some(meta), Some(place)) = (&doc.meta, &doc.placement) else {
+            continue;
+        };
+        if !DocSet::is_decision(doc) || place.role != Role::Entry {
+            continue;
+        }
+        if only.is_some_and(|(_, dir)| *dir != place.collection_dir) {
+            continue;
+        }
+        views
+            .entry(place.collection_dir.clone())
+            .or_insert_with(|| BoxView {
+                key: place.collection.clone(),
+                dir: place.collection_dir.clone(),
+                held: Vec::new(),
+            })
+            .held
+            .push(Held { doc, meta });
+    }
+    let mut out: Vec<BoxView<'a>> = views.into_values().collect();
+    for view in &mut out {
+        view.held.sort_by(|a, b| {
+            b.meta
+                .created
+                .cmp(&a.meta.created)
+                .then_with(|| a.doc.key.cmp(&b.doc.key))
+        });
+    }
+    out
+}
+
+/// Remember what each anchor target hashed to, so one call hashes a target once however many
+/// decisions cite it (`assess` judges a decision again for each decision that rests on it).
+fn memoised<'a>(
+    inner: impl Fn(&AnchorTarget) -> AnchorState + 'a,
+) -> impl Fn(&AnchorTarget) -> AnchorState + 'a {
+    let seen: RefCell<BTreeMap<String, AnchorState>> = RefCell::new(BTreeMap::new());
+    move |target| {
+        let key = target.to_string();
+        if let Some(hit) = seen.borrow().get(&key) {
+            return hit.clone();
+        }
+        let state = inner(target);
+        seen.borrow_mut().insert(key, state.clone());
+        state
+    }
+}
+
+/// A decision in force, judged.
+struct Line {
+    key: String,
+    status: String,
+    title: String,
+    created: NaiveDate,
+    status_since: NaiveDate,
+    path: String,
+    state: State,
+    /// Facts that are not reasons: a supersession written whose target is still in force.
+    notes: Vec<String>,
+}
+
+/// One box in the answer of `decisions`.
+struct BoxReport {
+    key: String,
+    dir: String,
+    in_force: Vec<Line>,
+    hidden: usize,
+}
+
+impl BoxReport {
+    fn suspect(&self) -> usize {
+        self.in_force
+            .iter()
+            .filter(|l| matches!(l.state, State::Suspect(_)))
+            .count()
+    }
+}
+
+/// The decisions in force of each box, judged against the working tree through `hash`.
+fn reports(
+    set: &DocSet,
+    views: &[BoxView<'_>],
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Vec<BoxReport> {
+    views
+        .iter()
+        .map(|view| {
+            let in_force: Vec<Line> = view
+                .held
+                .iter()
+                .filter(|h| judge::in_force(h.meta))
+                .map(|h| Line {
+                    key: h.doc.key.to_string(),
+                    status: h.meta.status.clone(),
+                    title: h.meta.title.clone(),
+                    created: h.meta.created,
+                    status_since: h.meta.status_since,
+                    path: h.doc.rel_path.clone(),
+                    state: judge::assess(set, h.doc, hash),
+                    notes: judge::supersedes_target_live(set, h.doc)
+                        .iter()
+                        .map(|old| format!("supersedes [[{old}]], which is still in force"))
+                        .collect(),
+                })
+                .collect();
+            BoxReport {
+                key: view.key.to_string(),
+                dir: view.dir.clone(),
+                hidden: view.held.len() - in_force.len(),
+                in_force,
+            }
+        })
+        .collect()
+}
+
+fn state_word(state: &State) -> &'static str {
+    match state {
+        State::Fresh => "fresh",
+        State::Unanchored => "unanchored",
+        State::Suspect(_) => "suspect",
+    }
+}
+
+/// The text of `decisions`: per box one header and one line per decision in force, the reasons
+/// and notes of a decision indented under it. No box holds a decision: one line says so.
+fn decisions_text(boxes: &[BoxReport]) -> String {
+    if boxes.is_empty() {
+        return "decisions: no box holds a decision\n".to_string();
+    }
+    let mut out = String::new();
+    for (i, b) in boxes.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "decisions: {} ({}): {} in force, {} suspect, {} hidden (superseded or dropped)\n",
+            b.key,
+            b.dir,
+            b.in_force.len(),
+            b.suspect(),
+            b.hidden
+        ));
+        for line in &b.in_force {
+            out.push_str(&format!(
+                "- [[{}]] {} since {}, {}: {}\n",
+                line.key,
+                line.status,
+                line.status_since,
+                state_word(&line.state),
+                clipped(&line.title)
+            ));
+            if let State::Suspect(reasons) = &line.state {
+                for reason in reasons {
+                    out.push_str(&format!("    {reason}\n"));
+                }
+            }
+            for note in &line.notes {
+                out.push_str(&format!("    {note}\n"));
+            }
+        }
+    }
+    out
+}
+
+fn key_json(key: &Key) -> Value {
+    json!(key.as_str())
+}
+
+/// One reason as JSON: its `kind` (a stable word), the facts it names, and its `text` as the text
+/// view prints it.
+fn reason_json(reason: &Reason) -> Value {
+    let text = reason.to_string();
+    match reason {
+        Reason::AnchorChanged { target } => {
+            json!({"kind": "anchor_changed", "target": target, "text": text})
+        }
+        Reason::AnchorGone { target, why } => {
+            json!({"kind": "anchor_gone", "target": target, "why": why, "text": text})
+        }
+        Reason::RestsOnEnded { key, how } => {
+            let how = match how {
+                Ended::SupersededBy(by) => {
+                    json!({"how": "superseded", "by": by.as_ref().map(key_json)})
+                }
+                Ended::Dropped => json!({"how": "dropped"}),
+                Ended::Closed(date) => json!({"how": "closed", "closed": day(*date)}),
+            };
+            json!({"kind": "rests_on_ended", "key": key_json(key), "ended": how, "text": text})
+        }
+        Reason::RestsOnAmbiguous { key, count } => {
+            json!({"kind": "rests_on_ambiguous", "key": key_json(key), "count": count, "text": text})
+        }
+        Reason::RestsOnMissing { key } => {
+            json!({"kind": "rests_on_missing", "key": key_json(key), "text": text})
+        }
+        Reason::RestsOnUnreadable { key, why } => {
+            json!({"kind": "rests_on_unreadable", "key": key_json(key), "why": why, "text": text})
+        }
+        Reason::RestsOnSuspect { key } => {
+            json!({"kind": "rests_on_suspect", "key": key_json(key), "text": text})
+        }
+    }
+}
+
+/// The JSON of `decisions` without `--at`: `{"shown", "verb", "at": null, "boxes": [{"key", "dir",
+/// "in_force", "suspect", "hidden", "decisions": [{"key", "status", "title", "created",
+/// "status_since", "path", "state", "reasons", "notes"}]}]}`. `state` is `fresh`, `unanchored` or
+/// `suspect`; `reasons` is empty unless it is `suspect`.
+fn decisions_json(boxes: &[BoxReport]) -> Value {
+    let boxes: Vec<Value> = boxes
+        .iter()
+        .map(|b| {
+            let decisions: Vec<Value> = b
+                .in_force
+                .iter()
+                .map(|l| {
+                    let reasons: Vec<Value> = match &l.state {
+                        State::Suspect(rs) => rs.iter().map(reason_json).collect(),
+                        _ => Vec::new(),
+                    };
+                    json!({
+                        "key": l.key,
+                        "status": l.status,
+                        "title": l.title,
+                        "created": day(l.created),
+                        "status_since": day(l.status_since),
+                        "path": l.path,
+                        "state": state_word(&l.state),
+                        "reasons": reasons,
+                        "notes": l.notes,
+                    })
+                })
+                .collect();
+            json!({
+                "key": b.key,
+                "dir": b.dir,
+                "in_force": b.in_force.len(),
+                "suspect": b.suspect(),
+                "hidden": b.hidden,
+                "decisions": decisions,
+            })
+        })
+        .collect();
+    json!({"shown": true, "verb": "decisions", "at": null, "boxes": boxes})
+}
+
+/// A decision that was in force on a date.
+struct AtLine {
+    key: String,
+    title: String,
+    created: NaiveDate,
+    path: String,
+}
+
+struct AtBox {
+    key: String,
+    dir: String,
+    in_force: Vec<AtLine>,
+}
+
+/// The decisions that were in force on `date` in each box: `created` on or before it and not left
+/// force on or before it. No fresh or suspect state: that judges the working tree as it is now.
+fn at_reports(
+    set: &DocSet,
+    views: &[BoxView<'_>],
+    only: Option<&Only>,
+    date: NaiveDate,
+) -> Vec<AtBox> {
+    let filter: Option<Vec<Key>> = only.map(|(key, _)| vec![key.clone()]);
+    let keys = judge::in_force_at(set, filter.as_deref(), date);
+    views
+        .iter()
+        .map(|view| AtBox {
+            key: view.key.to_string(),
+            dir: view.dir.clone(),
+            in_force: view
+                .held
+                .iter()
+                .filter(|h| keys.contains(&h.doc.key))
+                .map(|h| AtLine {
+                    key: h.doc.key.to_string(),
+                    title: h.meta.title.clone(),
+                    created: h.meta.created,
+                    path: h.doc.rel_path.clone(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn at_text(boxes: &[AtBox], date: NaiveDate) -> String {
+    if boxes.is_empty() {
+        return "decisions: no box holds a decision\n".to_string();
+    }
+    let mut out = String::new();
+    for (i, b) in boxes.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "decisions: {} ({}) on {}: {} in force\n",
+            b.key,
+            b.dir,
+            day(date),
+            b.in_force.len()
+        ));
+        for line in &b.in_force {
+            out.push_str(&format!(
+                "- [[{}]] created {}: {}\n",
+                line.key,
+                day(line.created),
+                clipped(&line.title)
+            ));
+        }
+    }
+    out
+}
+
+/// The JSON of `decisions --at`: `{"shown", "verb", "at", "boxes": [{"key", "dir", "in_force",
+/// "decisions": [{"key", "title", "created", "path"}]}]}`.
+fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
+    let boxes: Vec<Value> = boxes
+        .iter()
+        .map(|b| {
+            let decisions: Vec<Value> = b
+                .in_force
+                .iter()
+                .map(|l| {
+                    json!({
+                        "key": l.key,
+                        "title": l.title,
+                        "created": day(l.created),
+                        "path": l.path,
+                    })
+                })
+                .collect();
+            json!({
+                "key": b.key,
+                "dir": b.dir,
+                "in_force": b.in_force.len(),
+                "decisions": decisions,
+            })
+        })
+        .collect();
+    json!({"shown": true, "verb": "decisions", "at": day(date), "boxes": boxes})
+}
+
+// ---- loading -------------------------------------------------------------------------------------
+
+/// The documents a call reads, and the box it is about (`None`: every box). `whole` loads every
+/// box even for one key: a chain that crosses boxes needs documents the box itself does not cite.
+fn load_scope(root: &Path, key: Option<&str>, whole: bool) -> Result<(DocSet, Option<Only>)> {
+    let only = match key {
+        Some(key) => {
+            let loaded = load_collection_lenient(root, key)?;
+            Some((Key::parse(key)?, loaded.dir.clone()))
+        }
+        None => None,
+    };
+    let set = match &only {
+        Some((_, dir)) if !whole => load::load_for_box(root, std::slice::from_ref(dir))?,
+        _ => load::load_all_decision_boxes(root)?,
+    };
+    Ok((set, only))
+}
+
+fn outcome(json: bool, value: Value, text: String) -> Outcome {
+    Outcome {
+        code: 0,
+        stdout: if json { format!("{value}\n") } else { text },
+    }
+}
+
+/// `decisions`: the decisions in force of the box `key` (`None`: of every box, archived streams
+/// included), each fresh, suspect with its reasons, or unanchored, then the count of decisions
+/// hidden because they were superseded or dropped. `--at YYYY-MM-DD` lists what was in force on
+/// that date instead. The working tree is read, never written.
+pub fn decisions(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    let opts = match parse_args(Verb::Decisions, &args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_shown(json, &why)),
+    };
+    let (set, only) = load_scope(root, key, false)?;
+    let views = box_views(&set, only.as_ref());
+    if let Some(date) = opts.at {
+        let boxes = at_reports(&set, &views, only.as_ref(), date);
+        return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
+    }
+    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    let boxes = reports(&set, &views, &hash);
+    Ok(outcome(
+        json,
+        decisions_json(&boxes),
+        decisions_text(&boxes),
+    ))
+}
+
+/// One decision in force of a box, judged, for `check` and the hot view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    pub key: Key,
+    pub rel_path: String,
+    /// Every reason the decision is suspect, as `decisions` words it; empty when it is not.
+    pub reasons: Vec<String>,
+    /// `(target, the box that holds it)` for each `**Supersedes:**` target that is still in force.
+    pub live_targets: Vec<(Key, Key)>,
+}
+
+/// The decisions in force of the box `loaded`, judged against the working tree, newest first. Only
+/// the box's own decisions: a decision of another box is that box's. The documents come from
+/// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
+/// decision costs no repository listing: the answer is empty and nothing is read.
+pub fn judge_box(root: &Path, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
+    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    judge_box_with(
+        loaded,
+        || load::load_for_box(root, std::slice::from_ref(&loaded.dir)),
+        &hash,
+    )
+}
+
+fn judge_box_with(
+    loaded: &LoadedCollection,
+    load_set: impl FnOnce() -> Result<DocSet>,
+    hash: &dyn Fn(&AnchorTarget) -> AnchorState,
+) -> Result<Vec<Judged>> {
+    let holds = loaded
+        .node()
+        .entries
+        .iter()
+        .any(|e| e.meta.entry_kind == load::DECISION_KIND);
+    if !holds {
+        return Ok(Vec::new());
+    }
+    let set = load_set()?;
+    let only: Only = (loaded.key.clone(), loaded.dir.clone());
+    let views = box_views(&set, Some(&only));
+    let Some(view) = views.first() else {
+        return Ok(Vec::new());
+    };
+    Ok(view
+        .held
+        .iter()
+        .filter(|h| judge::in_force(h.meta))
+        .map(|h| Judged {
+            key: h.doc.key.clone(),
+            rel_path: h.doc.rel_path.clone(),
+            reasons: match judge::assess(&set, h.doc, hash) {
+                State::Suspect(reasons) => reasons.iter().map(ToString::to_string).collect(),
+                State::Fresh | State::Unanchored => Vec::new(),
+            },
+            live_targets: judge::supersedes_target_live(&set, h.doc)
+                .into_iter()
+                .filter_map(|target| {
+                    let holder = set
+                        .doc_of(&target)
+                        .ok()?
+                        .placement
+                        .as_ref()?
+                        .collection
+                        .clone();
+                    Some((target, holder))
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// The first reason of each suspect decision in force of the box `loaded`, by entry key: what the
+/// hot view flags. A box that holds no decision costs no repository listing. When the documents
+/// cannot be read (no git, an unreadable tracker file) the map is empty: the hot view then shows no
+/// flag rather than failing, and `check` is what names the cause.
+pub fn suspect_reasons(root: &Path, loaded: &LoadedCollection) -> BTreeMap<Key, String> {
+    judge_box(root, loaded)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|j| Some((j.key, j.reasons.into_iter().next()?)))
+        .collect()
+}
+
+/// `(in force, suspect)` of the decisions in the box folder `dir` (repo-relative), for the open
+/// view; `None` when the box holds no decision, and when its documents cannot be read (the open
+/// view then shows no such line rather than a failure).
+pub fn box_decision_counts(root: &Path, dir: &str) -> Option<(usize, usize)> {
+    let set = load::load_for_box(root, &[dir.to_string()]).ok()?;
+    let key = Key::parse(dir.rsplit('/').next()?).ok()?;
+    let only: Only = (key, dir.to_string());
+    let views = box_views(&set, Some(&only));
+    let view = views.first().filter(|v| !v.held.is_empty())?;
+    let hash = memoised(|target| load::hash_in_worktree(root, target));
+    let boxes = reports(&set, std::slice::from_ref(view), &hash);
+    let report = boxes.first()?;
+    Some((report.in_force.len(), report.suspect()))
+}
+
+// ---- the history ---------------------------------------------------------------------------------
+
+/// What a history line says, with the box of a successor resolved.
+enum What {
+    Created { status: String },
+    Changed { from: String, to: String },
+    Confirmed { status: String },
+    SupersededBy { by: String, by_box: Option<String> },
+}
+
+struct Row {
+    date: NaiveDate,
+    key: String,
+    collection: String,
+    what: What,
+}
+
+impl Row {
+    fn of(set: &DocSet, item: &Item) -> Row {
+        let what = match &item.kind {
+            ItemKind::Created { status } => What::Created {
+                status: status.clone(),
+            },
+            ItemKind::Changed { from, to } => What::Changed {
+                from: from.clone(),
+                to: to.clone(),
+            },
+            ItemKind::Confirmed { status } => What::Confirmed {
+                status: status.clone(),
+            },
+            ItemKind::SupersededBy { by } => What::SupersededBy {
+                by: by.to_string(),
+                by_box: set
+                    .doc_of(by)
+                    .ok()
+                    .and_then(|d| d.placement.as_ref())
+                    .map(|p| p.collection.to_string()),
+            },
+        };
+        Row {
+            date: item.date,
+            key: item.key.to_string(),
+            collection: item.collection.to_string(),
+            what,
+        }
+    }
+
+    fn says(&self) -> String {
+        match &self.what {
+            // The status the entry was created with; for an entry with no `log`, the one it has now.
+            What::Created { status } => format!("created {status}"),
+            What::Changed { from, to } => format!("{from} -> {to}"),
+            What::Confirmed { status } => format!("confirmed {status}"),
+            What::SupersededBy { by, by_box } => match by_box {
+                Some(b) => format!("superseded by [[{by}]] ({b})"),
+                None => format!("superseded by [[{by}]]"),
+            },
+        }
+    }
+}
+
+/// What a `timeline` answer covers.
+enum Span {
+    Box { key: String, dir: String },
+    Everything,
+    Chain(Vec<Key>),
+}
+
+fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String {
+    let scope = match span {
+        Span::Box { key, dir } => format!("{key} ({dir})"),
+        Span::Everything => "every box".to_string(),
+        Span::Chain(keys) => {
+            let names: Vec<String> = keys.iter().map(|k| format!("[[{k}]]")).collect();
+            format!("chain {}", names.join(" -> "))
+        }
+    };
+    let since = since.map_or(String::new(), |d| format!(" since {}", day(d)));
+    let mut out = format!("timeline: {scope}{since}: {}\n", plural(rows.len(), "item"));
+    for row in rows {
+        out.push_str(&format!(
+            "{} [[{}]] ({}) {}\n",
+            day(row.date),
+            row.key,
+            row.collection,
+            row.says()
+        ));
+    }
+    out
+}
+
+/// The JSON of `timeline`: `{"shown", "verb", "scope", "since", "items": [{"date", "key", "box",
+/// "kind", …}]}`. `scope` is `{"box", "dir"}` for one box, `{"box": null}` for every box, or
+/// `{"chain": [keys, oldest first]}`. An item's `kind` is `created` (`status`), `changed` (`from`,
+/// `to`), `confirmed` (`status`) or `superseded_by` (`by`, `by_box`).
+fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
+    let scope = match span {
+        Span::Box { key, dir } => json!({"box": key, "dir": dir}),
+        Span::Everything => json!({"box": null}),
+        Span::Chain(keys) => json!({"chain": keys.iter().map(key_json).collect::<Vec<_>>()}),
+    };
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            let mut item = json!({
+                "date": day(row.date),
+                "key": row.key,
+                "box": row.collection,
+            });
+            let extra = match &row.what {
+                What::Created { status } => json!({"kind": "created", "status": status}),
+                What::Changed { from, to } => {
+                    json!({"kind": "changed", "from": from, "to": to})
+                }
+                What::Confirmed { status } => json!({"kind": "confirmed", "status": status}),
+                What::SupersededBy { by, by_box } => {
+                    json!({"kind": "superseded_by", "by": by, "by_box": by_box})
+                }
+            };
+            if let (Value::Object(map), Value::Object(more)) = (&mut item, extra) {
+                map.extend(more);
+            }
+            item
+        })
+        .collect();
+    json!({
+        "shown": true,
+        "verb": "timeline",
+        "scope": scope,
+        "since": since.map(day),
+        "items": items,
+    })
+}
+
+/// The one decision `wanted` names among the decisions of `views` (the key equal to it, else a
+/// key holding it; `[[ ]]` and case are ignored), or the refusal.
+fn resolve_entry(views: &[BoxView<'_>], wanted: &str, scope: &str) -> Result<Key, String> {
+    let fragment = wanted
+        .trim()
+        .trim_start_matches("[[")
+        .trim_end_matches("]]")
+        .to_lowercase();
+    let all: Vec<&Held<'_>> = views.iter().flat_map(|v| v.held.iter()).collect();
+    let exact: Vec<&Held<'_>> = all
+        .iter()
+        .copied()
+        .filter(|h| h.doc.key.as_str() == fragment)
+        .collect();
+    let hits: Vec<&Held<'_>> = if exact.is_empty() {
+        all.iter()
+            .copied()
+            .filter(|h| !fragment.is_empty() && h.doc.key.as_str().contains(&fragment))
+            .collect()
+    } else {
+        exact
+    };
+    match hits.as_slice() {
+        [one] => Ok(one.doc.key.clone()),
+        [] => Err(format!(
+            "no decision matches {wanted:?} among the {} of {scope}; name a decision key, or a fragment of one",
+            plural(all.len(), "decision")
+        )),
+        many => {
+            let shown: Vec<String> = many
+                .iter()
+                .take(TIE_LIST)
+                .map(|h| format!("{}  {}", h.doc.key, clipped(&h.meta.title)))
+                .collect();
+            let more = match many.len().saturating_sub(TIE_LIST) {
+                0 => String::new(),
+                n => format!("; and {n} more"),
+            };
+            Err(format!(
+                "{wanted:?} fits {} decisions equally well: {}{more}; name one by more of its key",
+                many.len(),
+                shown.join("; ")
+            ))
+        }
+    }
+}
+
+/// `timeline`: the history of the decisions of the box `key` (`None`: of every box, archived
+/// streams included), oldest first, from `--since YYYY-MM-DD` on: one line per `created`, status
+/// change or confirmation in an entry's `log`, and per supersession. An entry with no `log` gets
+/// one `created <status>` line, with the status it has now. `--entry <entry>` follows one
+/// decision's chain of predecessors and successors across boxes.
+pub fn timeline(root: &Path, key: Option<&str>, args: &[String], json: bool) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    let opts = match parse_args(Verb::Timeline, &args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_shown(json, &why)),
+    };
+    let (set, only) = load_scope(root, key, opts.entry.is_some())?;
+    let (span, items) = match &opts.entry {
+        Some(wanted) => {
+            let views = box_views(&set, only.as_ref());
+            let scope = only
+                .as_ref()
+                .map_or("every box".to_string(), |(k, _)| format!("the box {k}"));
+            let entry = match resolve_entry(&views, wanted, &scope) {
+                Ok(entry) => entry,
+                Err(why) => return Ok(not_shown(json, &why)),
+            };
+            let chain = judge::chain(&set, &entry);
+            let items: Vec<Item> = judge::items(&set, None, opts.since)
+                .into_iter()
+                .filter(|item| chain.contains(&item.key))
+                .collect();
+            (Span::Chain(chain), items)
+        }
+        None => {
+            let filter: Option<Vec<Key>> = only.as_ref().map(|(k, _)| vec![k.clone()]);
+            let span = match &only {
+                Some((k, dir)) => Span::Box {
+                    key: k.to_string(),
+                    dir: dir.clone(),
+                },
+                None => Span::Everything,
+            };
+            (span, judge::items(&set, filter.as_deref(), opts.since))
+        }
+    };
+    let rows: Vec<Row> = items.iter().map(|item| Row::of(&set, item)).collect();
+    Ok(outcome(
+        json,
+        timeline_json(&span, opts.since, &rows),
+        timeline_text(&span, opts.since, &rows),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn s(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    fn date(text: &str) -> NaiveDate {
+        parse_date(text).unwrap()
+    }
+
+    fn hash_of(digit: char) -> AnchorState {
+        AnchorState::Hash(digit.to_string().repeat(64))
+    }
+
+    /// A decision file created on `created`: `extra` is more frontmatter lines (newline-terminated).
+    fn decision(title: &str, status: &str, created: &str, extra: &str, body: &str) -> String {
+        format!(
+            "---\nentry_kind: decision\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
+             created: {created}\n{extra}---\n{body}\n"
+        )
+    }
+
+    fn path(boxname: &str, key: &str) -> String {
+        format!("docs/trackers/streams/{boxname}/{key}.md")
+    }
+
+    fn set(docs: &[(String, String)]) -> DocSet {
+        DocSet::from_texts(docs.iter().cloned())
+    }
+
+    fn anchored(target: &str, digit: char) -> String {
+        format!(
+            "anchors:\n  - \"{target} sha256:{}\"\n",
+            digit.to_string().repeat(64)
+        )
+    }
+
+    fn only(key: &str) -> Only {
+        (
+            Key::parse(key).unwrap(),
+            format!("docs/trackers/streams/{key}"),
+        )
+    }
+
+    const BOX_README: &str = "---\ntitle: S\nentry_kinds: [decision, note]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    /// The ledger `s` of a temp directory, loaded: `readme.md` and the files `(name, text)`.
+    fn loaded_box(readme: &str, files: &[(&str, String)]) -> (tempfile::TempDir, LoadedCollection) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("docs/trackers/ledgers/s");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("readme.md"), readme).unwrap();
+        for (name, text) in files {
+            std::fs::write(folder.join(format!("{name}.md")), text).unwrap();
+        }
+        let loaded = crate::librarian::lifecycle::collection::load_collection_dir(
+            dir.path(),
+            "docs/trackers/ledgers/s",
+        )
+        .unwrap();
+        (dir, loaded)
+    }
+
+    #[test]
+    fn a_box_with_no_decision_is_judged_without_loading_any_document() {
+        let note = "---\nentry_kind: note\ntitle: n\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\n";
+        let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-01-n", note.to_string())]);
+        let judged = judge_box_with(
+            &loaded,
+            || panic!("a box with no decision lists nothing"),
+            &|_| panic!("a box with no decision hashes nothing"),
+        )
+        .unwrap();
+        assert!(judged.is_empty());
+        // The same box with a decision does load.
+        let (_dir, loaded) = loaded_box(
+            BOX_README,
+            &[("2026-11-01-d", decision("D", "open", "2026-11-01", "", ""))],
+        );
+        let loads = Cell::new(0);
+        let judged = judge_box_with(
+            &loaded,
+            || {
+                loads.set(loads.get() + 1);
+                Ok(set(&[(
+                    "docs/trackers/ledgers/s/2026-11-01-d.md".to_string(),
+                    decision("D", "open", "2026-11-01", "", ""),
+                )]))
+            },
+            &|_| hash_of('1'),
+        )
+        .unwrap();
+        assert_eq!(loads.get(), 1);
+        assert_eq!(judged.len(), 1);
+        assert!(judged[0].reasons.is_empty());
+    }
+
+    #[test]
+    fn a_judged_decision_carries_all_its_reasons_and_the_box_of_a_live_supersession_target() {
+        let target = "src/a.rs#f";
+        let mine = decision(
+            "Mine",
+            "open",
+            "2026-11-05",
+            &anchored(target, '1'),
+            "**Supersedes:** [[2026-11-01-far]]",
+        );
+        let far = decision("Far", "open", "2026-11-01", "", "");
+        let (_dir, loaded) = loaded_box(BOX_README, &[("2026-11-05-mine", mine.clone())]);
+        let docs = set(&[
+            (
+                "docs/trackers/ledgers/s/2026-11-05-mine.md".to_string(),
+                mine,
+            ),
+            ("docs/trackers/ledgers/o/2026-11-01-far.md".to_string(), far),
+        ]);
+        // The anchor changed: a reason; the target in another box is still in force: a live target.
+        let judged = judge_box_with(&loaded, || Ok(docs), &|_| hash_of('2')).unwrap();
+        assert_eq!(judged.len(), 1, "only the decisions of this box");
+        assert_eq!(judged[0].reasons, ["anchor src/a.rs#f changed"]);
+        let (target, holder) = &judged[0].live_targets[0];
+        assert_eq!((target.as_str(), holder.as_str()), ("2026-11-01-far", "o"));
+    }
+
+    // ---- arguments ----
+
+    #[test]
+    fn a_date_is_year_month_day_only_and_a_bad_one_is_refused_with_the_usage() {
+        let ok = parse_args(Verb::Decisions, &s(&["--at", "2026-11-10"])).unwrap();
+        assert_eq!(ok.at, Some(date("2026-11-10")));
+        let inline = parse_args(Verb::Decisions, &s(&["--at=2026-11-10"])).unwrap();
+        assert_eq!(inline.at, Some(date("2026-11-10")));
+        let since = parse_args(Verb::Timeline, &s(&["--since", "2026-11-10"])).unwrap();
+        assert_eq!(since.since, Some(date("2026-11-10")));
+        for bad in [
+            "2026-13-01",
+            "2026-8-1",
+            "11/10",
+            "2026-11-10T00:00",
+            "today",
+            "",
+        ] {
+            let why = parse_args(Verb::Decisions, &s(&["--at", bad])).unwrap_err();
+            assert!(why.contains("YYYY-MM-DD"), "{bad:?}: {why}");
+            assert!(
+                why.contains("codescout box [<key>] decisions"),
+                "usage: {why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flag_without_its_value_and_an_unknown_argument_are_refused() {
+        for (verb, args) in [
+            (Verb::Decisions, s(&["--at"])),
+            (Verb::Timeline, s(&["--since"])),
+            (Verb::Timeline, s(&["--entry"])),
+            (Verb::Timeline, s(&["--entry", " "])),
+            (Verb::Decisions, s(&["--since", "2026-11-10"])),
+            (Verb::Timeline, s(&["--at", "2026-11-10"])),
+            (Verb::Decisions, s(&["extra"])),
+        ] {
+            let why = parse_args(verb, &args).unwrap_err();
+            assert!(
+                why.contains("usage: codescout box [<key>] "),
+                "{args:?}: {why}"
+            );
+        }
+        let t = parse_args(
+            Verb::Timeline,
+            &s(&["--entry", "a", "--since", "2026-11-01"]),
+        )
+        .unwrap();
+        assert_eq!(t.entry.as_deref(), Some("a"));
+        assert_eq!(t.since, Some(date("2026-11-01")));
+    }
+
+    // ---- hashing ----
+
+    #[test]
+    fn one_call_hashes_each_target_once() {
+        let calls = Cell::new(0usize);
+        let hash = memoised(|_t| {
+            calls.set(calls.get() + 1);
+            hash_of('1')
+        });
+        let a = crate::librarian::lifecycle::anchor::parse_target("src/a.rs#f").unwrap();
+        let b = crate::librarian::lifecycle::anchor::parse_target("src/b.rs#g").unwrap();
+        for _ in 0..3 {
+            assert_eq!(hash(&a), hash_of('1'));
+        }
+        assert_eq!(calls.get(), 1, "the same target is hashed once");
+        hash(&b);
+        assert_eq!(calls.get(), 2, "another target is hashed on its own");
+    }
+
+    #[test]
+    fn a_target_shared_by_decisions_is_hashed_once_for_all_of_them() {
+        // Three decisions anchor the one target, and two of them rest on the first: `assess`
+        // asks the hash again for each cited decision.
+        let target = "src/a.rs#f";
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-a"),
+                decision("A", "open", "2026-11-01", &anchored(target, '1'), ""),
+            ),
+            (
+                path("s", "2026-11-02-b"),
+                decision(
+                    "B",
+                    "open",
+                    "2026-11-02",
+                    &anchored(target, '1'),
+                    "**Rests on:** [[2026-11-01-a]]",
+                ),
+            ),
+            (
+                path("s", "2026-11-03-c"),
+                decision(
+                    "C",
+                    "open",
+                    "2026-11-03",
+                    &anchored(target, '1'),
+                    "**Rests on:** [[2026-11-01-a]]",
+                ),
+            ),
+        ]);
+        let calls = Cell::new(0usize);
+        let hash = memoised(|_t| {
+            calls.set(calls.get() + 1);
+            hash_of('1')
+        });
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &hash);
+        assert_eq!(boxes[0].in_force.len(), 3);
+        assert_eq!(calls.get(), 1, "one target, one hash, for the whole call");
+    }
+
+    // ---- decisions ----
+
+    fn fixture() -> DocSet {
+        set(&[
+            (
+                path("s", "2026-11-01-fresh"),
+                decision("Fresh one", "open", "2026-11-01", &anchored("src/a.rs#f", '1'), ""),
+            ),
+            (
+                path("s", "2026-11-02-moved"),
+                decision("Moved one", "done", "2026-11-02", &anchored("src/b.rs#g", '2'), ""),
+            ),
+            (
+                path("s", "2026-11-03-plain"),
+                decision("Plain one", "open", "2026-11-03", "", ""),
+            ),
+            (
+                path("s", "2026-11-04-old"),
+                decision(
+                    "Old one",
+                    "superseded",
+                    "2026-11-04",
+                    "closed: 2026-11-10\nlog:\n  - \"2026-11-04 open created me\"\n  - \"2026-11-10 open -> superseded me\"\n",
+                    "**Superseded by:** [[2026-11-05-new]]",
+                ),
+            ),
+            (
+                path("s", "2026-11-05-new"),
+                decision(
+                    "New one",
+                    "open",
+                    "2026-11-05",
+                    "",
+                    "**Supersedes:** [[2026-11-04-old]]",
+                ),
+            ),
+        ])
+    }
+
+    /// What the working tree holds: `src/a.rs#f` as anchored, `src/b.rs#g` edited.
+    fn tree(t: &AnchorTarget) -> AnchorState {
+        match t.to_string().as_str() {
+            "src/a.rs#f" => hash_of('1'),
+            "src/b.rs#g" => hash_of('9'),
+            other => panic!("unexpected anchor {other}"),
+        }
+    }
+
+    #[test]
+    fn decisions_text_is_a_header_a_line_per_decision_in_force_and_indented_reasons() {
+        let docs = fixture();
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        // Newest first. The superseded decision is hidden, the count says so.
+        assert_eq!(
+            decisions_text(&boxes),
+            "decisions: s (docs/trackers/streams/s): 4 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+             - [[2026-11-05-new]] open since 2026-11-05, unanchored: New one\n\
+             - [[2026-11-03-plain]] open since 2026-11-03, unanchored: Plain one\n\
+             - [[2026-11-02-moved]] done since 2026-11-02, suspect: Moved one\n\
+             \x20   anchor src/b.rs#g changed\n\
+             - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
+        );
+    }
+
+    #[test]
+    fn a_superseded_decision_is_never_a_line_in_force() {
+        let docs = fixture();
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let text = decisions_text(&boxes);
+        assert!(!text.contains("[[2026-11-04-old]]"), "{text}");
+        assert_eq!(boxes[0].hidden, 1);
+    }
+
+    #[test]
+    fn a_box_with_no_decision_still_answers_with_zero_counts() {
+        let docs = set(&[]);
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        assert_eq!(
+            decisions_text(&boxes),
+            "decisions: s (docs/trackers/streams/s): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+        );
+    }
+
+    #[test]
+    fn the_root_with_no_decision_in_any_box_says_so() {
+        let docs = set(&[]);
+        let boxes = reports(&docs, &box_views(&docs, None), &tree);
+        assert_eq!(
+            decisions_text(&boxes),
+            "decisions: no box holds a decision\n"
+        );
+    }
+
+    #[test]
+    fn the_root_lists_each_box_that_holds_a_decision_and_another_boxes_decision_stays_out_of_a_box()
+    {
+        let docs = set(&[
+            (
+                path("a", "2026-11-01-x"),
+                decision("X", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("b", "2026-11-02-y"),
+                decision(
+                    "Y",
+                    "open",
+                    "2026-11-02",
+                    "",
+                    "**Rests on:** [[2026-11-01-x]]",
+                ),
+            ),
+        ]);
+        let root = reports(&docs, &box_views(&docs, None), &tree);
+        let text = decisions_text(&root);
+        assert!(
+            text.contains("decisions: a (docs/trackers/streams/a): 1 in force"),
+            "{text}"
+        );
+        assert!(
+            text.contains("decisions: b (docs/trackers/streams/b): 1 in force"),
+            "{text}"
+        );
+        let o = only("b");
+        let just_b = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let text = decisions_text(&just_b);
+        assert!(
+            text.contains("[[2026-11-02-y]]") && !text.contains("[[2026-11-01-x]]"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_supersession_whose_target_is_still_in_force_is_a_note_not_a_reason() {
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-old"),
+                decision("Old", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("s", "2026-11-02-new"),
+                decision(
+                    "New",
+                    "open",
+                    "2026-11-02",
+                    "",
+                    "**Supersedes:** [[2026-11-01-old]]",
+                ),
+            ),
+        ]);
+        let o = only("s");
+        let boxes = reports(&docs, &box_views(&docs, Some(&o)), &tree);
+        let text = decisions_text(&boxes);
+        assert!(
+            text.contains(
+                "- [[2026-11-02-new]] open since 2026-11-02, unanchored: New\n    supersedes [[2026-11-01-old]], which is still in force\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(boxes[0].suspect(), 0);
+    }
+
+    #[test]
+    fn decisions_json_carries_the_facts_of_the_text_and_is_the_same_twice() {
+        let docs = fixture();
+        let o = only("s");
+        let run = || decisions_json(&reports(&docs, &box_views(&docs, Some(&o)), &tree));
+        let first = run();
+        assert_eq!(first.to_string(), run().to_string());
+        let b = &first["boxes"][0];
+        assert_eq!(b["in_force"], 4);
+        assert_eq!(b["suspect"], 1);
+        assert_eq!(b["hidden"], 1);
+        let moved = b["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["key"] == "2026-11-02-moved")
+            .unwrap();
+        assert_eq!(moved["state"], "suspect");
+        assert_eq!(moved["created"], "2026-11-02");
+        assert_eq!(moved["status_since"], "2026-11-02");
+        assert_eq!(moved["reasons"][0]["kind"], "anchor_changed");
+        assert_eq!(moved["reasons"][0]["target"], "src/b.rs#g");
+        assert_eq!(moved["reasons"][0]["text"], "anchor src/b.rs#g changed");
+        assert_eq!(
+            moved["path"], "docs/trackers/streams/s/2026-11-02-moved.md",
+            "a repo-relative path, never an absolute one"
+        );
+    }
+
+    #[test]
+    fn every_reason_has_a_kind_and_its_text() {
+        let key = |k: &str| Key::parse(k).unwrap();
+        let reasons = [
+            Reason::AnchorChanged { target: "a".into() },
+            Reason::AnchorGone {
+                target: "a".into(),
+                why: "w".into(),
+            },
+            Reason::RestsOnEnded {
+                key: key("k"),
+                how: Ended::SupersededBy(Some(key("n"))),
+            },
+            Reason::RestsOnEnded {
+                key: key("k"),
+                how: Ended::Dropped,
+            },
+            Reason::RestsOnEnded {
+                key: key("k"),
+                how: Ended::Closed(date("2026-11-02")),
+            },
+            Reason::RestsOnAmbiguous {
+                key: key("k"),
+                count: 2,
+            },
+            Reason::RestsOnMissing { key: key("k") },
+            Reason::RestsOnUnreadable {
+                key: key("k"),
+                why: "w".into(),
+            },
+            Reason::RestsOnSuspect { key: key("k") },
+        ];
+        let kinds: Vec<String> = reasons
+            .iter()
+            .map(|r| {
+                let v = reason_json(r);
+                assert_eq!(v["text"], r.to_string());
+                v["kind"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "anchor_changed",
+                "anchor_gone",
+                "rests_on_ended",
+                "rests_on_ended",
+                "rests_on_ended",
+                "rests_on_ambiguous",
+                "rests_on_missing",
+                "rests_on_unreadable",
+                "rests_on_suspect",
+            ]
+        );
+        let how = |r: &Reason| reason_json(r)["ended"].clone();
+        assert_eq!(how(&reasons[2]), json!({"how": "superseded", "by": "n"}));
+        assert_eq!(how(&reasons[3]), json!({"how": "dropped"}));
+        assert_eq!(
+            how(&reasons[4]),
+            json!({"how": "closed", "closed": "2026-11-02"})
+        );
+    }
+
+    #[test]
+    fn at_lists_what_was_in_force_on_the_date_with_no_state() {
+        let docs = fixture();
+        let o = only("s");
+        let views = box_views(&docs, Some(&o));
+        // The old decision was created 2026-11-04 and left force 2026-11-10; the new one is later.
+        let on = |d: &str| at_text(&at_reports(&docs, &views, Some(&o), date(d)), date(d));
+        let nov7 = on("2026-11-07");
+        assert!(
+            nov7.contains("[[2026-11-04-old]] created 2026-11-04: Old one"),
+            "{nov7}"
+        );
+        assert!(nov7.contains(" on 2026-11-07: 5 in force\n"), "{nov7}");
+        assert!(
+            !nov7.contains(", fresh") && !nov7.contains("suspect") && !nov7.contains("unanchored"),
+            "{nov7}"
+        );
+        let nov10 = on("2026-11-10");
+        assert!(
+            !nov10.contains("[[2026-11-04-old]]"),
+            "left force that day: {nov10}"
+        );
+        let nov2 = on("2026-11-02");
+        assert!(nov2.contains("2 in force"), "{nov2}");
+        assert!(
+            !nov2.contains("[[2026-11-03-plain]]"),
+            "created later: {nov2}"
+        );
+        let json = at_json(
+            &at_reports(&docs, &views, Some(&o), date("2026-11-02")),
+            date("2026-11-02"),
+        );
+        assert_eq!(json["at"], "2026-11-02");
+        assert_eq!(json["boxes"][0]["in_force"], 2);
+    }
+
+    // ---- timeline ----
+
+    #[test]
+    fn an_entry_with_no_log_shows_one_created_line_with_its_current_status() {
+        let docs = set(&[(
+            path("s", "2026-11-01-plain"),
+            decision("Plain", "done", "2026-11-01", "", ""),
+        )]);
+        let items = judge::items(&docs, None, None);
+        let rows: Vec<Row> = items.iter().map(|i| Row::of(&docs, i)).collect();
+        let span = Span::Box {
+            key: "s".into(),
+            dir: "docs/trackers/streams/s".into(),
+        };
+        assert_eq!(
+            timeline_text(&span, None, &rows),
+            "timeline: s (docs/trackers/streams/s): 1 item\n2026-11-01 [[2026-11-01-plain]] (s) created done\n"
+        );
+    }
+
+    #[test]
+    fn a_supersession_names_the_box_of_its_successor() {
+        let docs = set(&[
+            (
+                path("a", "2026-11-01-old"),
+                decision(
+                    "Old",
+                    "superseded",
+                    "2026-11-01",
+                    "closed: 2026-11-10\nlog:\n  - \"2026-11-01 open created me\"\n  - \"2026-11-10 open -> superseded me\"\n",
+                    "**Superseded by:** [[2026-11-10-new]]",
+                ),
+            ),
+            (
+                path("b", "2026-11-10-new"),
+                decision("New", "open", "2026-11-10", "", "**Supersedes:** [[2026-11-01-old]]"),
+            ),
+        ]);
+        let rows: Vec<Row> = judge::items(&docs, None, None)
+            .iter()
+            .map(|i| Row::of(&docs, i))
+            .collect();
+        let text = timeline_text(&Span::Everything, None, &rows);
+        assert_eq!(
+            text,
+            "timeline: every box: 4 items\n\
+             2026-11-01 [[2026-11-01-old]] (a) created open\n\
+             2026-11-10 [[2026-11-01-old]] (a) open -> superseded\n\
+             2026-11-10 [[2026-11-01-old]] (a) superseded by [[2026-11-10-new]] (b)\n\
+             2026-11-10 [[2026-11-10-new]] (b) created open\n"
+        );
+        let json = timeline_json(&Span::Everything, Some(date("2026-11-05")), &rows);
+        assert_eq!(json["since"], "2026-11-05");
+        assert_eq!(json["scope"], json!({"box": null}));
+        assert_eq!(json["items"][2]["kind"], "superseded_by");
+        assert_eq!(json["items"][2]["by_box"], "b");
+        assert_eq!(json["items"][1]["from"], "open");
+    }
+
+    #[test]
+    fn an_entry_fragment_must_name_one_decision() {
+        let docs = set(&[
+            (
+                path("s", "2026-11-01-alpha"),
+                decision("Alpha", "open", "2026-11-01", "", ""),
+            ),
+            (
+                path("s", "2026-11-02-alpine"),
+                decision("Alpine", "open", "2026-11-02", "", ""),
+            ),
+        ]);
+        let views = box_views(&docs, None);
+        let key = |w: &str| resolve_entry(&views, w, "every box");
+        assert_eq!(
+            key("2026-11-01-alpha").unwrap().as_str(),
+            "2026-11-01-alpha"
+        );
+        assert_eq!(
+            key("[[2026-11-01-Alpha]]").unwrap().as_str(),
+            "2026-11-01-alpha"
+        );
+        assert_eq!(key("alph").unwrap().as_str(), "2026-11-01-alpha");
+        let tie = key("2026-11-0").unwrap_err();
+        assert!(
+            tie.contains("fits 2 decisions") && tie.contains("Alpine"),
+            "{tie}"
+        );
+        let none = key("zzz").unwrap_err();
+        assert!(
+            none.contains("no decision matches \"zzz\"") && none.contains("2 decisions"),
+            "{none}"
+        );
+    }
+}

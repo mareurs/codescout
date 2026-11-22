@@ -1,10 +1,11 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `close`, `edit`, `find`, `help`, `list`, `now` and `show` are reserved names in
-//! every box: a script `.codescout/scripts/<key>/<name>.py` with one of them is never run as a
-//! verb. The one exception is `check.py`, which runs after the findings of the core `check`. This
-//! module holds the table of the nine, which of them write ([`WRITES`]), the card that teaches them
-//! and the text of `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
+//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`,
+//! `supersede` and `timeline` are reserved names in every box: a script
+//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
+//! is `check.py`, which runs after the findings of the core `check`. This module holds the table
+//! of the thirteen, which of them write ([`WRITES`]), the card that teaches them and the text of
+//! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
 
@@ -29,8 +30,8 @@ pub struct CoreVerb {
 pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
-        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it",
+        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [JSON]",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for kind decision only",
     },
     CoreVerb {
         name: "check",
@@ -40,12 +41,17 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "close",
         usage: "codescout box <key> close <entry> <status> [--text FIELD SOURCE] [JSON]",
-        summary: "move the entry to a terminal status of the box, with the reason (--text reason -) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
+        summary: "move the entry to a terminal status of the box, with the reason (--text reason -, raw text) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
+    },
+    CoreVerb {
+        name: "decisions",
+        usage: "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        summary: "decisions in force, each fresh, suspect (with reasons) or unanchored; --at: in force on that date",
     },
     CoreVerb {
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [JSON]",
-        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); commits nothing and prints the git commit line to run",
+        summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "find",
@@ -65,18 +71,33 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "now",
         usage: "codescout box <key> now <entry> [--text body -] [JSON]",
-        summary: "replace the Now section of the entry, or add one; commits nothing and prints the git commit line to run",
+        summary: "replace the Now section of the entry with raw text (--text body -, not JSON), or add one; commits nothing and prints the git commit line to run",
+    },
+    CoreVerb {
+        name: "reaffirm",
+        usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]",
+        summary: "record that the decision still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read); --text reason - adds a dated paragraph under Reaffirmed; a decision that left force refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "show",
         usage: "codescout box <key> show <entry> [--full] [--section H]",
         summary: "status and the Now section of one entry; <entry> is a key, or a fragment of a key or a title that fits one entry",
     },
+    CoreVerb {
+        name: "supersede",
+        usage: "codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [JSON]",
+        summary: "file a decision that replaces each <old> (a decision key in any box, an archived stream included) and close each as superseded, citing the new one; every check runs before the first write; commits nothing and prints one git commit line that names every file written",
+    },
+    CoreVerb {
+        name: "timeline",
+        usage: "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
+        summary: "decision history, oldest first; --entry follows one chain across boxes; an entry with no log shows one `created <status>` line with its current status",
+    },
 ];
 
 /// The core verbs that write. A write goes through the `doc` door, which is async, so it runs in
 /// the async path of `run` (`src/cli/boxes/mod.rs`), never in the sync `evaluate`.
-pub const WRITES: &[&str] = &["add", "close", "edit", "now"];
+pub const WRITES: &[&str] = &["add", "close", "edit", "now", "reaffirm", "supersede"];
 
 /// Whether `name` is a core verb that writes ([`WRITES`]).
 pub fn is_write(name: &str) -> bool {
@@ -98,25 +119,27 @@ pub fn never_runs_a_script(name: &str) -> bool {
 pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
-    "  (no verb)     open: its verbs, hot view, rules\n",
+    "  (no verb)     open: verbs, hot view, rules\n",
     "  list          live entries [--status S] [--all]\n",
-    "  show <entry>  status, Now [--full] [--section H]\n",
+    "  show <entry>  status, Now [--full]\n",
     "  find <text>   title/body [--all|--meaning Q]\n",
-    "  add           file an entry [--title T] [--kind K] [--status S]\n",
+    "  add           file an entry [--title T] [--kind K]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  replace old by new [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
-    "  check         the box's findings\n",
-    "  help [verb]   this card, or one verb\n",
-    "<entry>: key, key fragment or title of one entry.\n",
-    "Input: JSON (1st arg or stdin); --text FIELD SOURCE (raw, - = stdin); --encoded (JSON a program made).\n",
-    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN line). --json: one object.\n",
+    "  check         its findings\n",
+    "  help [verb]   this card or one verb\n",
+    "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
+    "<entry>: key or fragment of key/title.\n",
+    "Input: JSON arg/stdin, --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
+    "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
 );
 
 /// What `codescout box help` adds to the card at the root: the commands that need no box key.
 pub const ROOT_HELP: &str = concat!(
     "Without a key:\n",
     "  codescout box new    make a box from a template (codescout box help new)\n",
+    "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
 );
 
 /// The names of the core verbs, space separated, in table order.
@@ -251,27 +274,78 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
-        assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
-        for v in CORE {
-            let line = format!("\n  {} ", v.name);
+    fn the_harness_and_the_system_prompt_name_every_core_verb_and_the_count() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let harness = std::fs::read_to_string(root.join(".codescout/harness.md")).unwrap();
+        let prompt = std::fs::read_to_string(root.join(".codescout/system-prompt.md")).unwrap();
+        let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
+        assert_eq!(
+            names.len(),
+            13,
+            "harness.md says `thirteen`: update it with CORE"
+        );
+        assert!(
+            prompt.contains(&format!("`{}`", names.join("|"))),
+            "system-prompt.md lists the core verbs as `{}`, in CORE order",
+            names.join("|")
+        );
+        let section = harness
+            .split("## The core verbs")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("harness.md has a section `The core verbs`");
+        assert!(section.contains("thirteen verbs"), "{section}");
+        for name in &names {
             assert!(
-                CARD.contains(&line),
-                "the card has no line of its own for {}",
-                v.name
+                section.contains(&format!("`{name}`")),
+                "harness.md § The core verbs does not name `{name}`"
             );
         }
     }
 
     #[test]
-    fn the_core_is_nine_verbs_sorted_and_add_close_edit_and_now_are_its_writes() {
+    fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
+        assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
+        // A verb is named in the head of an indented card line: the words before the first double
+        // space or before ` (`. The read verbs that take an optional key (`decisions`,
+        // `timeline`) share one line, and a name that only occurs in the help text of a line
+        // (`(codescout box help decisions)`, a description) does not count.
+        for v in CORE {
+            let on_a_line = CARD.lines().filter(|l| l.starts_with("  ")).any(|l| {
+                let head = l.trim_start().split("  ").next().unwrap_or_default();
+                let head = head.split(" (").next().unwrap_or_default();
+                head.split_whitespace().any(|w| w == v.name)
+            });
+            assert!(on_a_line, "the card has no line for {}", v.name);
+        }
+    }
+
+    #[test]
+    fn the_core_is_thirteen_verbs_sorted_and_six_of_them_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
-            ["add", "check", "close", "edit", "find", "help", "list", "now", "show"]
+            [
+                "add",
+                "check",
+                "close",
+                "decisions",
+                "edit",
+                "find",
+                "help",
+                "list",
+                "now",
+                "reaffirm",
+                "show",
+                "supersede",
+                "timeline"
+            ]
         );
         assert!(is_core("list") && is_core("add") && is_core("close") && !is_core("note"));
-        assert_eq!(WRITES, ["add", "close", "edit", "now"]);
+        assert_eq!(
+            WRITES,
+            ["add", "close", "edit", "now", "reaffirm", "supersede"]
+        );
         assert!(
             WRITES.iter().all(|w| is_core(w)),
             "every write is a core verb"
@@ -281,7 +355,11 @@ mod tests {
                 && is_write("now")
                 && is_write("edit")
                 && is_write("close")
+                && is_write("supersede")
+                && is_write("reaffirm")
                 && !is_write("list")
+                && !is_write("decisions")
+                && !is_write("timeline")
         );
     }
 
@@ -289,7 +367,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check close edit find help list now show (codescout box help)\n"
+            "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n"
         );
     }
 
