@@ -1423,8 +1423,13 @@ fn cli_in_a_repository_that_is_not_opted_in_reads_the_old_catalog_and_creates_no
     }
 }
 
+/// A CLI call from a subfolder of the repository answers for the repository: the process cwd
+/// walks up to the nearest `.git` (as the server resolves a call, and as the box verbs rely on),
+/// so `find` lists every document, each `rel_path` relative to the git root, and the index is the
+/// repository's. `LIBRARIAN_CWD` is taken as given, so it is the explicit way to scope a call to the
+/// subfolder.
 #[test]
-fn cli_in_a_subdirectory_scopes_find_to_the_subdirectory() {
+fn cli_in_a_subdirectory_answers_for_the_repository_and_librarian_cwd_scopes_it() {
     let tmp = TempDir::new().unwrap();
     let root = opted_in_repo(
         &tmp,
@@ -1434,23 +1439,37 @@ fn cli_in_a_subdirectory_scopes_find_to_the_subdirectory() {
             ("sub-x/other.md", PLAN),
         ],
     );
+    let all_three = ["docs/top.md", "sub-x/other.md", "sub/docs/inner.md"];
 
     let from_root = doc_json(&tmp, &root, &["find"]);
     let mut all = rel_paths(&from_root);
     all.sort();
-    assert_eq!(
-        all,
-        ["docs/top.md", "sub-x/other.md", "sub/docs/inner.md"],
-        "{from_root}"
-    );
+    assert_eq!(all, all_three, "{from_root}");
 
     let sub = root.join("sub");
     let from_sub = doc_json(&tmp, &sub, &["find"]);
-    // Scoped to the subdirectory, and `rel_path` still relative to the git root.
-    assert_eq!(rel_paths(&from_sub), ["sub/docs/inner.md"], "{from_sub}");
-    assert_eq!(from_sub["items"][0]["key"], "inner", "{from_sub}");
+    let mut listed = rel_paths(&from_sub);
+    listed.sort();
+    assert_eq!(
+        listed, all_three,
+        "the repository, from its subfolder: {from_sub}"
+    );
     // The index belongs to the repository, not to the directory the CLI ran in.
     assert!(derived_db(&root).is_file());
+    assert!(!derived_db(&sub).exists());
+
+    // `LIBRARIAN_CWD` is taken as given: the call is scoped to the subfolder, and `rel_path` is
+    // still relative to the git root.
+    let out = run_cmd(&tmp)
+        .current_dir(&root)
+        .env("LIBRARIAN_CWD", &sub)
+        .args(["doc", "find", "--json"])
+        .assert()
+        .success();
+    let scoped: serde_json::Value =
+        serde_json::from_slice(&out.get_output().stdout).expect("find --json answers JSON");
+    assert_eq!(rel_paths(&scoped), ["sub/docs/inner.md"], "{scoped}");
+    assert_eq!(scoped["items"][0]["key"], "inner", "{scoped}");
     assert!(!derived_db(&sub).exists());
 }
 
