@@ -10,9 +10,9 @@
 //! starts the interpreter when the environment is current. Every view starts with the one line of
 //! the core, and the first box call of a session with the core card in its place.
 //!
-//! The core is `add`, `check`, `edit`, `find`, `help`, `list`, `now` and `show`: the binary answers
-//! them before it looks for a script, and the names are reserved in every box. `add`, `edit` and
-//! `now` write through the `doc` door,
+//! The core is `add`, `check`, `close`, `edit`, `find`, `help`, `list`, `now` and `show`: the binary
+//! answers them before it looks for a script, and the names are reserved in every box. `add`,
+//! `close`, `edit` and `now` write through the `doc` door,
 //! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
 //! `make_run`), and the sync [`evaluate`] refuses it. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
@@ -60,8 +60,8 @@ pub use open::ROOT_INDEX;
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box. The core verbs `add`, `check`, `edit`, `find`, `help`, `list`,
-    /// `now` and `show`
+    /// The verb to run in the box. The core verbs `add`, `check`, `close`, `edit`, `find`, `help`,
+    /// `list`, `now` and `show`
     /// are the box's own commands, answered by the binary before any script is looked for.
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
@@ -569,6 +569,7 @@ async fn write(args: &BoxArgs, root: &Path, json: bool, reason: &mut String) -> 
         "add" => write::add(root, key, &rest, json, input, reason).await,
         "now" => write::now(root, key, &rest, json, input, reason).await,
         "edit" => write::edit(root, key, &rest, json, input, reason).await,
+        "close" => write::close(root, key, &rest, json, input, reason).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }
 }
@@ -1323,7 +1324,7 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
-        assert_eq!(root["core"][7], "show", "{root}");
+        assert_eq!(root["core"][8], "show", "{root}");
         assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
@@ -1411,7 +1412,8 @@ mod tests {
         )
     }
 
-    const CORE_LINE: &str = "core: add check edit find help list now show (codescout box help)\n";
+    const CORE_LINE: &str =
+        "core: add check close edit find help list now show (codescout box help)\n";
 
     fn card_first_line() -> &'static str {
         core::CARD.lines().next().unwrap()
@@ -1671,7 +1673,7 @@ mod tests {
         assert_eq!(v["shown"], true, "{v}");
         assert_eq!(
             v["core"],
-            json!(["add", "check", "edit", "find", "help", "list", "now", "show"])
+            json!(["add", "check", "close", "edit", "find", "help", "list", "now", "show"])
         );
         assert!(v["core_card"].is_null(), "{v}");
         assert_eq!(
@@ -1810,7 +1812,7 @@ mod tests {
                     out.stdout.contains("`find` needs a text to look for"),
                     "{verb}: {out:?}"
                 );
-            } else if matches!(verb, "add" | "now" | "edit") {
+            } else if matches!(verb, "add" | "now" | "edit" | "close") {
                 // A write runs in the async path of `run`: the sync `evaluate` refuses it and
                 // writes nothing, and its script did not run.
                 assert_eq!(out.code, 2, "{verb}: {out:?}");
@@ -1837,17 +1839,25 @@ mod tests {
         assert!(!is_write(&args_of(Some("new"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("help"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("k"), Some("list"), &[], false)));
-        // `now` and `edit` take the same path, and their help is as quiet as `add`'s.
-        for verb in ["now", "edit"] {
+        // `now`, `edit` and `close` take the same path, and their help is as quiet as `add`'s.
+        for verb in ["now", "edit", "close"] {
             let args = |rest: &[&str], help| args_of(Some("k"), Some(verb), rest, help);
             assert!(is_write(&args(&["x"], false)), "{verb}");
             assert!(!is_write(&args(&["--help"], false)), "{verb}");
             assert!(!is_write(&args(&[], true)), "{verb}");
+            // The row is the verb under the key of the box, with the arguments as given and no
+            // `--json`.
+            assert_eq!(
+                usage_input(&args(
+                    &["x", "done", "--text", "reason", "-", "--json"],
+                    false
+                )),
+                Some(json!({
+                    "key": "k", "verb": verb, "args": ["x", "done", "--text", "reason", "-"]
+                })),
+                "{verb}"
+            );
         }
-        assert_eq!(
-            usage_input(&args_of(Some("k"), Some("now"), &["x", "--json"], false)),
-            Some(json!({"key": "k", "verb": "now", "args": ["x"]}))
-        );
         // Its row is the verb `add` of the box, with the arguments as given, `--json` left out.
         assert_eq!(
             usage_input(&add(&["--title", "T", "--json"], false)),

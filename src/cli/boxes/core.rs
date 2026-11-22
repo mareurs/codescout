@@ -1,10 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `edit`, `find`, `help`, `list`, `now` and `show` are reserved names in every box: a script
-//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
-//! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the eight, which of them write ([`WRITES`]), the card that teaches them and the text of
-//! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
+//! `add`, `check`, `close`, `edit`, `find`, `help`, `list`, `now` and `show` are reserved names in
+//! every box: a script `.codescout/scripts/<key>/<name>.py` with one of them is never run as a
+//! verb. The one exception is `check.py`, which runs after the findings of the core `check`. This
+//! module holds the table of the nine, which of them write ([`WRITES`]), the card that teaches them
+//! and the text of `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +36,11 @@ pub const CORE: &[CoreVerb] = &[
         name: "check",
         usage: "codescout box <key> check",
         summary: "the findings of the box, then the box's check.py when it has one; exit 1 on findings",
+    },
+    CoreVerb {
+        name: "close",
+        usage: "codescout box <key> close <entry> <status> [--text FIELD SOURCE] [JSON]",
+        summary: "move the entry to a terminal status of the box, with the reason (--text reason -) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "edit",
@@ -71,7 +76,7 @@ pub const CORE: &[CoreVerb] = &[
 
 /// The core verbs that write. A write goes through the `doc` door, which is async, so it runs in
 /// the async path of `run` (`src/cli/boxes/mod.rs`), never in the sync `evaluate`.
-pub const WRITES: &[&str] = &["add", "edit", "now"];
+pub const WRITES: &[&str] = &["add", "close", "edit", "now"];
 
 /// Whether `name` is a core verb that writes ([`WRITES`]).
 pub fn is_write(name: &str) -> bool {
@@ -100,6 +105,7 @@ pub const CARD: &str = concat!(
     "  add           file an entry [--title T] [--kind K] [--status S]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  replace old by new [--old T --new T]\n",
+    "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  check         the box's findings\n",
     "  help [verb]   this card, or one verb\n",
     "<entry>: key, key fragment or title of one entry.\n",
@@ -258,26 +264,32 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_eight_verbs_sorted_and_add_edit_and_now_are_its_writes() {
+    fn the_core_is_nine_verbs_sorted_and_add_close_edit_and_now_are_its_writes() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
-            ["add", "check", "edit", "find", "help", "list", "now", "show"]
+            ["add", "check", "close", "edit", "find", "help", "list", "now", "show"]
         );
-        assert!(is_core("list") && is_core("add") && !is_core("note"));
-        assert_eq!(WRITES, ["add", "edit", "now"]);
+        assert!(is_core("list") && is_core("add") && is_core("close") && !is_core("note"));
+        assert_eq!(WRITES, ["add", "close", "edit", "now"]);
         assert!(
             WRITES.iter().all(|w| is_core(w)),
             "every write is a core verb"
         );
-        assert!(is_write("add") && is_write("now") && is_write("edit") && !is_write("list"));
+        assert!(
+            is_write("add")
+                && is_write("now")
+                && is_write("edit")
+                && is_write("close")
+                && !is_write("list")
+        );
     }
 
     #[test]
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check edit find help list now show (codescout box help)\n"
+            "core: add check close edit find help list now show (codescout box help)\n"
         );
     }
 

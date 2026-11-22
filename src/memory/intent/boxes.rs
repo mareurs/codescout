@@ -626,6 +626,18 @@ pub(crate) async fn box_close(
     status: &str,
     content: &str,
 ) -> Result<Value> {
+    box_close_with(door, box_key, subject, status, Some(content)).await
+}
+
+/// [`box_close`] with the reason optional: without one the entry's body is written back as it is
+/// and only its status changes.
+pub(crate) async fn box_close_with(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    status: &str,
+    content: Option<&str>,
+) -> Result<Value> {
     let bx = open_box(door, box_key, Opening::Write).await?;
     let terminal: Vec<&str> = bx
         .statuses
@@ -648,8 +660,11 @@ pub(crate) async fn box_close(
         return Err(refuse(message, hint));
     }
     let entry = find_entry(&bx, subject)?;
-    rewrite(door, &bx, &entry, Some(status), |body| {
-        Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
+    rewrite(door, &bx, &entry, Some(status), |body| match content {
+        Some(content) => {
+            Ok(replace_section(body, &entry_section(body, "Closed"), content)?.content)
+        }
+        None => Ok(body.to_string()),
     })
     .await?;
     let mut answer = written(&bx, &entry);
@@ -1421,6 +1436,30 @@ mod tests {
         let again = read(&path);
         assert_eq!(again.matches("## Closed").count(), 1, "{again}");
         assert!(again.contains("no longer") && !again.contains("shipped in 1.2"));
+    }
+    #[tokio::test]
+    async fn box_close_without_a_reason_sets_the_status_and_keeps_the_body_as_it_is() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let path = path_of(&add(&fx, "notes", "Cache policy", SECTIONS).await);
+        let before = read(&path);
+
+        let answer = box_close_with(&door(&fx).await, "notes", "Cache policy", "done", None)
+            .await
+            .unwrap();
+
+        let after = read(&path);
+        let (fm, body) = crate::librarian::frontmatter::parse(&after).unwrap();
+        assert_eq!(fm.unwrap().status.as_deref(), Some("done"), "{after}");
+        let (_, old_body) = crate::librarian::frontmatter::parse(&before).unwrap();
+        assert_eq!(body, old_body, "the body is as it was: {after}");
+        assert!(!after.contains("## Closed"), "{after}");
+        assert_eq!(answer["status"], json!("done"), "{answer}");
+
+        // The terminal-status rule is the same with or without a reason.
+        let err =
+            err_text(box_close_with(&door(&fx).await, "notes", "Cache policy", "open", None).await);
+        assert!(err.contains("not a terminal one"), "{err}");
     }
 
     #[tokio::test]
