@@ -50,7 +50,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "find",
         usage: "codescout box <key> find <text> [--all] [--tag T], or codescout box <key> find --meaning \"<query>\" [--limit N]",
-        summary: "entries whose title or body holds the text; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
+        summary: "entries whose title or body holds the text; --tag T searches only the entries that carry the tag T; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses (nothing was searched) when no index answers",
     },
     CoreVerb {
         name: "help",
@@ -60,7 +60,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "list",
         usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title",
+        summary: "live entries: key, status, title; --tag T keeps the entries that carry the tag T (a tag is made by giving it to an entry)",
     },
     CoreVerb {
         name: "now",
@@ -299,6 +299,20 @@ mod tests {
         let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
         assert!(text.contains("codescout box <key> list"), "{text}");
         assert!(text.contains("--status S"), "{text}");
+    }
+    #[test]
+    fn help_of_list_and_find_names_the_tag_flag_and_where_a_tag_comes_from() {
+        let dir = tempfile::tempdir().unwrap();
+        for verb in ["list", "find"] {
+            let text = help_text(dir.path(), Some("k"), Some(verb)).unwrap();
+            assert!(text.contains("[--tag T]"), "{verb}: {text}");
+            assert!(text.contains("carry the tag T"), "{verb}: {text}");
+        }
+        let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
+        assert!(
+            text.contains("a tag is made by giving it to an entry"),
+            "{text}"
+        );
     }
 
     #[test]
