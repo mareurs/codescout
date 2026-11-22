@@ -1,0 +1,390 @@
+# Plan review: Artifact Identity Plan E4d (doctor, link scanner, hex lint)
+
+Reviewer: independent Opus plan reviewer, 2026-11-21. Nothing in the repository was edited; this file is
+the only write.
+
+**Read against:** worktree `.worktrees/e4d-doctor-scanner-hexlint-20261121` at `35812a1c3` (the merge of
+`experiments` at `f65f5e5f0` onto `eb56f1a32`; `git merge-base --is-ancestor` confirms both). The scout read
+`eb56f1a32`. Line numbers below are at `35812a1c3`.
+
+**Loaded:** skills `codescout-companion:reconnaissance` and `buddy:architecture-snow-lion`; guides
+`librarian` and `tracker-conventions`. **Read in full:** the plan, the scout, the E4c-2 state doc; the spec
+§§ Goals, Identity, Citation grammar, Catalog is derived, Tools that change meaning, Removed, Cutover; the
+E4c-2 plan's Task 3 as the format model.
+
+**Not run:** no `cargo` test. A cold test build would take a pool slot and evict another tree's compiled
+units (the scout's own side-effect note), so the tool-surface total and the p50 total are not re-measured.
+§ 6 gives what I measured without cargo.
+
+---
+
+## 1. Findings, ranked
+
+### Critical
+
+**C1. Task 2 changes every doctor report that is not opted in. That breaks Global Constraint 1 and R10, and
+no test in the plan can see it.**
+`by_check` starts from `Check::ALL`, with every declared check at 0 (`src/librarian/tools/doctor.rs:1398-1401`).
+So adding `duplicate_key` and `invalid_key` to `declare_checks!` adds `"duplicate_key": 0` and
+`"invalid_key": 0` to `summary.by_check` on every doctor run. That includes the old path. The comment above
+that code (`doctor.rs:1389-1394`) says why the zeros are there: a 0 means "this check ran and found nothing".
+On the old path the key checks do not run, so the 0 is a false clean result. R10 says the checks are
+"absent on the old path". Global Constraint 1 says old-path `doctor` output stays byte-identical. Task 2
+breaks both, at Task 2's commit. Task 3's test `the_old_doctor_report_is_byte_identical_when_not_opted_in`
+is written after Task 2, so its baseline already holds the two keys, and it passes without testing
+anything. `doctor_key_checks_are_absent_on_the_old_path` is ambiguous: "absent" from the rows is true, but
+"absent" from `by_check` is false.
+*Fix:* when the run is not opted in, leave the two keys out of `by_check`, or list them under a
+`not_run`-style field. Capture the old-path snapshot before Task 2's code change, and pin the `by_check`
+key set exactly.
+
+**C2. Task 1 would add about 900 to 2,500 entries to the `doc-ref-audit` tracker on the first MCP run on an
+opted-in repository.**
+`merge_into_tracker` adds a new open `Issue` for every finding whose verdict is not `Resolved`,
+`ResolvedBasename`, `External` or `Unknown` (`src/librarian/tools/audit_doc_refs/merger.rs:44-67`,
+`is_resolved_verdict` `:76-78`). `emit_tracker` is on by default (`audit_doc_refs/mod.rs:381-385`,
+`default_true` `:391-393`). A new `LegacyId` verdict fits none of those excluded cases. The scout counted
+2,521 classified 16-hex tokens (910 distinct). Each distinct (`md_file`, `raw_ref`) pair becomes a tracker
+issue. These are augmentation params, which cutover step 1 exports into committed files (spec § Cutover,
+step 1). The plan does not name `merger.rs`. It also does not name `bucket()` (`audit_doc_refs/mod.rs:1247-1270`),
+an exhaustive match that splits verdicts into the summary groups and the `--fail-on` counts. The plan only
+says "bucket not `Broken`".
+*Fix:* add `merger.rs` to Task 1's files. Rule that `LegacyId` never opens a tracker issue (an exclusion
+like the one for `Unknown`). Name the bucket explicitly; see I8 for why the choice matters. Add a test:
+on the derived path, a run over a fixture with hex ids leaves the tracker's issue count unchanged.
+
+**C3. R7 makes R8 false. On an opted-in repository the dead-id pre-commit hook stops refusing anything, and
+its test cannot see the change.**
+The hook runs the CLI with `--fail-on never` and refuses only findings with
+`ref_kind=="artifact_id" && verdict=="artifact_missing" && severity=="high"`
+(`scripts/pre-commit-dead-artifact-ids.sh:101-123`). It is wired into `scripts/pre-commit-run.sh:212`.
+The CLI builds its context with `DerivedSource::Checkout` (`src/cli/mod.rs:170-177`), and this branch is
+opted in (`.gitignore:89` holds `/.codescout/derived.db*` at HEAD). After Task 1, every hex id on the
+derived path becomes `LegacyId` at Low, so the hook's filter matches nothing. R8 says the hook "keeps its
+behavior". In fact it goes inert. `tests/pre-commit-dead-artifact-ids.sh` feeds the hook a canned report
+from a stub binary (`:72-77`, `:95`, `:121`, `:159`), so it stays green either way. It also runs in CI
+(`.github/workflows/ci.yml:238`).
+*Fix:* choose one of two rulings and state it.
+(a) On the derived path, an id the old catalog resolves becomes `LegacyId` (Low), and an id it does not
+resolve stays `ArtifactMissing` (High). This preserves the hook and still never gates in CI, because CI's
+catalog is empty (`live_ids_or_disabled`, `mod.rs:553-557`).
+(b) Accept that the hook goes inert until cutover step 3. Rewrite R8 to say so, and add a hook test that
+drives the real binary on an opted-in fixture.
+
+### Important
+
+**I1. Task 4 leaves the branch red at its own commit, on a test it never runs.**
+The G6 sweep allowlists `/get/links/incoming/*/src_id`, `/get/links/outgoing/*/dst_id` and their
+`get_by_hex` twins, all with owner "E6 (`get` `links`)" (`src/librarian/tools/g6_sweep_tests.rs:63-79`).
+The sweep also asserts that each allowlist entry still appears in the output: "the allowlist entry … matches
+no 16-hex id or path of the output: remove it" (`:505-516`). When Task 4 moves `get` links to derived edges,
+those pointers disappear and
+`no_derived_path_output_names_a_document_by_hex_or_absolute_path` fails. The sweep fixture's
+`alpha implements beta` link is a catalog row only (`:238-246`), so on derived edges it disappears as well.
+`g6_sweep_tests.rs` is not in Task 4's files. Step 4's filters (`link_scan`, `get`, `librarian`) do not
+match that test's path, so the failure first shows at the Task 5 gate. Separately, the sweep's module doc
+says doctor is "Not swept … (E8)" (`:15-18`). That becomes false at Task 3, and the plan neither sweeps
+doctor nor updates the note.
+
+**I2. Task 2's named mutation does not compile, so it cannot turn a test red.**
+"Drop `duplicate_key` from `declare_checks!`; the pin must go red." The pin test's exempt bucket refers to
+`Check::…​.as_str()` by variant (`doctor.rs:16870-16903`), and the scan would name `Check::DuplicateKey`,
+so the mutant is a compile error. If the check is built by wire string instead, `Violation::new`
+`debug_assert!`s on an undeclared name (`doctor.rs:481-486`), and a scan test panics, not the pin.
+*Fix:* mutate the classification instead. Remove the variant from the bucket it was placed in, and the
+`accounted == all` assertion goes red (`doctor.rs:16929-16936`). Or change the `admits_relevance_exemption`
+arm, and the allow-list count assertion goes red (`:17011-17018`, currently 6).
+
+**I3. The Interfaces sections list inputs that do not exist and give no signatures.**
+- Task 2 "Consumes `derived::query` for `problem` rows." No such function exists. The public functions of
+  `src/librarian/derived/query.rs` are `document_at`, `documents_with_key`, `shared_keys`, `documents`,
+  `skipped_with_key`, `is_skipped`, `checkout_name`, `events_of`, `event_resolved_by`, `edges_from`,
+  `history_of`, `histories` and `history_is_bounded` (`:67-318`). Only the builder, refresh and tests read
+  `problem` (`derived/build.rs:1314`, `derived/refresh.rs:427`). Task 2 must produce the reader, with its
+  signature. Note that `problem.rel_paths` is a JSON array (`schema.rs:147`; `build.rs:1288-1299`).
+- Task 4 needs incoming edges. Only `edges_from(conn, rel_path)` (outgoing) exists (`query.rs:237-266`);
+  an incoming query by `dst_key` must be produced.
+- Task 3's `Population` type, the new form of `DoctorScope::admit` (today
+  `admit(&mut self, check, id, abs_path)`, `doctor/scope.rs:307`), and the source of `artifact_id` when
+  `needs_id` holds (`doc_ref::old_ids` / `OldIds::for_root`, `doc_ref.rs:532-538`) have no names or
+  signatures. The E4c-2 plan's Task 3 gave exact signatures and key sets. This plan gives neither, so each
+  implementer will decide them.
+
+**I4. The plan does not pin where Task 2's and Task 3's derived reads run relative to doctor's catalog lock.**
+Doctor takes one `parking_lot` lock over the old catalog and runs every scan under it (`doctor.rs:956-963`).
+The async scan already runs before that lock for this reason: "it AWAITS — so it must run before the
+`parking_lot` catalog lock below, never inside it" (`doctor.rs:948-950`). The fan-out primitive is async
+(`read_members`, `src/librarian/derived/fanout.rs:101`). `open_fresh` is synchronous, may refresh the index,
+and its own doc says async callers must use `spawn_blocking` (`derived/reader.rs:79`). Doing a refresh
+under the lock would block every other catalog user for the length of the refresh.
+*Fix:* add a Global Constraint: every derived read (the key-check `problem` rows and the document
+populations of all members) runs before `ctx.catalog.lock()`. The results are then passed into the scans.
+
+**I5. Missing failure mode: the derived index refuses to open, or must be rebuilt.**
+`derived_checkout` checks only the committed ignore line (`src/librarian/tools/mod.rs:174-184`). It does not
+check that the index exists or is current. `open_fresh` then refreshes the index, or refuses with one of
+several recoverable errors: guard refusal, schema too new, unborn HEAD, HEAD moved (`reader.rs:72-79`,
+`:93-139`). The plan does not say what doctor does in either case. Today a `find` on a broken index refuses
+(`audit_doc_refs/mod.rs:2433-2436` uses the shared `BROKEN_INDEX_REFUSAL` fixture). A doctor that refuses
+outright also loses checks 1-23, which R9 says must keep running.
+*Fix:* rule that a derived-read failure in doctor still runs the catalog-only checks. The file-grain and
+key checks then report as not run, and the answer names that and the scope it covered. Pin both outcomes.
+Also, Task 3 measures only "release, warm". Measure a stale index too (a refresh inside doctor). The
+fan-out deadline is half the tool timeout (`fanout.rs:47-51`).
+
+**I6. Derived `scope=project` makes Ruling 17's corpus smaller, and two scope classes are not covered.**
+The validity family's exposure "Stays GLOBAL/unscoped — Ruling 17 … narrowing the metric itself would
+understate real cross-repo exposure and manufacture false negatives" (`doctor.rs:1060-1065`).
+`cited_prefix_with_no_definer` follows the same rule: "the corpus decides whether a prefix is unowned"
+(`:1013-1017`). R4 gives the cross-checkout exposure only for `umbrella|all`. With derived `scope=project`,
+the corpus is one checkout, so a prefix defined in a sibling repository now looks unowned. R4's
+"cost if wrong" names only the umbrella count. Two more gaps:
+(a) **Worktree session.** The old `project` scope includes the main checkout when `main_root` is set
+(test `scope_project_includes_the_main_checkout_when_a_main_root_is_set`, `doctor/scope.rs:813-841`).
+`members_of(Project)` is the session's own `git_root` only (`tools/scope.rs:353-359`).
+(b) **`scope=repo`.** The doctor schema accepts it (`scope.rs:37-39`; `librarian.rs:84-86`), and R4 does
+not mention it.
+*Fix:* rule the corpus for `scope=project` and `scope=repo` (all of the session's checkouts, or one), and
+pin one test per scope class: project, repo, umbrella, worktree session.
+
+**I7. R6 understates what `get` loses, and gives no output shape.**
+`get` links today return two parts. `links` reads every `artifact_link` rel, not only scan `cites`
+(`get.rs:420-447`). `entry_links` reads `entry_cite` of both origins (`get.rs:449-482`). A read-only
+query of the live catalog for this repository's sources shows `cites` 3,730, `worktree_of` 28,
+`supersedes` 5, `relates` 2, `related` 1, `peer_of` 1, `implements` 1. Across the machine, `entry_cite`
+holds `scan/cites` 6,700, `scan/rests-on` 254 and `write/cites` 13. Manual links that exist only in the
+catalog, and write-origin entry cites, are not scanner output. They too vanish from derived `get` until
+cutover step 1 exports them. R6 names only "3,730 scan rows". The plan also does not say what derived
+`links` and `entry_links` contain (keys, field names: `dst_key`/`rel`/`kind`?), or how the R6 hint reads.
+
+**I8. Task 1's bucket and its mutation depend on each other, and the plan fixes neither.**
+`--fail-on` counts a finding unless its bucket is `Resolved`. The severity is read only after that
+(`audit_doc_refs/mod.rs:1355-1366`). If `LegacyId` goes in `Resolved`, then "raise `LegacyId` to High"
+leaves the exit code at 0, and the mutation does not turn the test red. If it goes in `Unknown`,
+`--fail-on low` exits 1 on every opted-in tree, and `summary.n_unknown` grows by about 2,500. Separately,
+Step 4's "CI-shaped" command runs on a developer machine whose catalog is not empty, so it does not have
+CI's shape. Only the unit test `a_hex_id_is_lint_even_with_an_empty_catalog` has it.
+*Fix:* rule the bucket. Have the empty-catalog test assert `severity == "low"` and
+`exit_code == 0` under `fail_on="high"` on an opted-in fixture. Make the mutation target that test.
+
+**I9. Several tests can pass on an empty set or an unchanged baseline.**
+- `file_grain_checks_find_the_same_rows_from_either_population`: two empty populations agree. Require the
+  fixture to make each of checks 25-44 fire at least once in both populations, and assert that per check.
+  Otherwise "drops one row" goes red only for checks the fixture happens to cover.
+- `doctor_key_checks_are_absent_on_the_old_path`: needs a fixture that really has a collision and an
+  invalid name, so that absence means something. See C1 for `by_check`.
+- `a_patch_id_span_is_still_skipped`: needs an unlabelled control hex token in the same file that is
+  reported.
+- `the_old_doctor_report_is_byte_identical_when_not_opted_in`: needs a baseline captured before Task 2
+  (C1). Doctor output also includes machine-dependent maps (`catalog_health.outside_roots_by_project`,
+  scout § 1), so name which fields are compared.
+
+**I10. The plan does not list which link-scan fields the companion reads.**
+`tracker-hygiene/SKILL.md` reads `counts.edges_missing` (`:58`, `:61-63`), `edges_missing[0]`/`edges_stale[0]`
+as its repair proof (`:103-105`), `edges_added`/`edges_pruned` (`:392`) and `CrossRepoToken` (`:266-267`,
+`:284`). It uses `audit_doc_refs` "0 high findings as the gate" for moves (`:283-286`), which C3 and R7
+change. The old report also emits `prefix_conflicts` and rests-on findings (`link_scan/mod.rs:927-1009`).
+Task 4 produces only `dangling`, `ambiguous` and `cross_repo`. Task 4 should state, for every old field,
+whether it is kept, renamed or absent on the derived path. Task 5 should then rewrite exactly those skill
+lines.
+
+**I11. R4 says it uses `find`'s fan-out, but contradicts `find`'s rule for a member that is not opted in.**
+`find` sends the whole call to the old catalog when any member has not opted in: "pages never mix stores"
+(`tools/scope.rs:318-321`; `find.rs:947-958`; `find_derived.rs:332-333`). R4 and Review Focus 3 serve only
+that member from the old catalog and the rest from derived indexes. A mixed-store doctor answer may be the
+right choice: doctor is a report, not a page, and each row could say where it came from. But that is a new
+ruling with a cost, and the plan presents it as reuse. The plan also does not pin how a member that misses
+the deadline or fails is reported (`FanoutNotes.pending`/`failed`, `find_derived.rs:219-269`).
+
+### Minor
+
+- **M1.** R3 says derived rows carry "`key` and `rel_path`", but Task 2 adds only `key`. `Violation`'s
+  field is `path` (`doctor.rs:453-472`). Say that `path` is the `rel_path` on the derived path, or add a
+  field. Give `key` both `skip_serializing_if = "Option::is_none"` and `default`, because `Violation` also
+  derives `Deserialize`.
+- **M2.** `DocNames::put` edits the JSON keys `id`, `abs_path` and `rel_path` (`derived_read.rs:192-199`).
+  `Violation` holds `artifact_id` and `path`. Only the rule builders (`new`, `shared`, `foreign`, `unsure`)
+  are reusable. See § 5.
+- **M3.** Check 24 (`sidecar_unparseable`) is named by neither R9 ("1-23") nor Task 3 ("25-44"). Check 22
+  is in 1-23, but R1's Out list skips it (it lists 15-21 and 23). Name 22 and 24 explicitly, and 45-47 too.
+- **M4.** Task 5's Step 4 gates "the untouched, committed tree" before Step 5 makes the commit. Commit
+  first, then gate that SHA.
+- **M5.** The `librarian` tool description says link_scan "write=true materializes/prunes them"
+  (`librarian.rs:46-48`), which is false on an opted-in repository whether or not the report shape changes.
+  Task 4's "if the report shape changes" should be unconditional. The doctor description lists no key
+  checks (`:49-54`). Tool-surface headroom is 3,730 (see § 6).
+- **M6.** `tests/recon_bootstrap_test.py` starts the server on a fresh `git init` temp repository without
+  the ignore line (`:125-138`), so it stays on the old path. R11's change to it is optional.
+- **M7.** R12's memory fix (`.codescout/memories/artifact-identity-state.md:45`, "57_664 with zero
+  headroom", verified) has no owning task. Put it in Task 5. The guide sentence "reports it at `Med` on
+  purpose" (tracker-conventions § *Why a green gate…*, 310 B) is about a stale **path** citation after an
+  archive move, so the verdict it describes is `FileMissing`/`Missing` (High, `severity.rs:31`), not
+  `ArtifactMissing`. Fix the sentence to match.
+- **M8.** `audit_doc_refs` uses the project's `abs_path` as its root (`audit_doc_refs/mod.rs:589-596`),
+  while derived `rel_path` is measured from the git root, so a sub-project needs a mapping for the
+  `[[key]]` note. Open the derived index only when at least one id resolves. Then CI, with an empty
+  catalog and a default-depth `actions/checkout`, `ci.yml:1029`, never builds an index.
+- **M9.** At umbrella scope after Task 3, do the key checks fan out, or stay on one checkout as Task 2
+  says? Rule it.
+- **M10.** Known bug `dc9264faa2ac6fc7` (open): CLI `audit-doc-refs` writes audited tables without an
+  audit verb. It is on Task 1's tracker path. Cite it, and do not widen it.
+- **M11.** `src/cli/doctor.rs` has no human renderer (`run` prints through `format::print`, `:173-192`;
+  `format.rs` has no doctor fields). Drop "if the human output lists checks".
+- **M12.** The plan keeps `extract.rs` under `tools/link_scan/` with no owner for moving it. The derived
+  index builder imports a tool module (`derived/build.rs:89`, scout § 2). Name the stage that moves it
+  (see § 5).
+
+---
+
+## 2. Task order and interfaces
+
+| Task | Consumes | Produced earlier? | Red at its commit? |
+|---|---|---|---|
+| 1 | `derived_checkout` | yes (`tools/mod.rs:174`) | Not red, but C2 and C3 are silent behavior changes. |
+| 2 | `derived::query` `problem` reader; `DocNames` | **No reader** (I3); `DocNames` yes | Not red; C1 changes old-path output. |
+| 3 | Task 2 `Violation.key`; `DocNames`; fan-out | yes; yes; `read_members` yes (I4, I11) | No test named goes red. The baseline is vacuous (C1, I9). |
+| 4 | Task 3 (derived doctor reads no scan rows) | yes on the derived path; the old path still reads them (`doctor/scope.rs:530-569`), which is consistent with R5 | **Red:** `g6_sweep_tests::no_derived_path_output_names_a_document_by_hex_or_absolute_path` (I1). |
+| 5 | all | — | Gate catches I1 only if Task 4 left it. |
+
+The order (key checks, then population, then scanner) is sound. Task 4 depending on Task 3 holds only for
+the derived path, which is what R5 intends.
+
+## 3. The ten scout claims, re-verified at `35812a1c3`
+
+1. **Doctor has no derived reference.** Confirmed. `grep derived_checkout|derived::|DerivedSource|DocNames`
+   under `src/librarian/tools/` finds 26 files, none of them `doctor.rs`, `doctor/scope.rs` or `link_scan/`.
+2. **A derived `problem` table exists, with a query function.** Table and kinds confirmed (`derived/schema.rs:147`;
+   `build.rs:1288-1299` for `invalid_key`/`duplicate_key`). Query function: **wrong**. There is none in
+   `query.rs` (I3).
+3. **`Violation.artifact_id` and its serialization.** Confirmed: `Option<String>` with no serde attribute
+   (`doctor.rs:466`), so `None` serializes as `"artifact_id": null`. Adding `key` with
+   `skip_serializing_if` keeps old rows byte-identical. **But** `by_check` does not stay identical (C1).
+4. **The fan-out helper `find` uses.** Confirmed: `members_of`/`derived_members` (`tools/scope.rs:340-445`)
+   and `read_members` with deadline notes (`derived/fanout.rs:101`). Doctor can reuse them, but only before
+   the catalog lock (I4). Doctor can reuse the helper, but not `find`'s policy for a member that is not
+   opted in (I11).
+5. **`get` links call sites.** Confirmed at `get.rs:420-462`. Also `entry_links` at `:449-482`.
+   `get_derived.rs:1-10` says links are read by the old id.
+6. **`link_scan` callers.** Confirmed. Production: `librarian.rs:176` only. Tests: `append_entry.rs:2323`,
+   `:2358`, `:2395`; `read_door_tests.rs:882`; `tests/link_scan.rs`. The last uses temp-directory contexts
+   that are not git checkouts, so it stays on the old path.
+7. **`severity.rs` and the CI command.** Confirmed: `Missing | FileMissing | ArtifactMissing => High`
+   (`severity.rs:31`). The `ArtifactMissing` doc still says Med (`audit_doc_refs/mod.rs:86-94`). CI runs
+   `codescout audit-doc-refs --no-emit-tracker --fail-on high --json --project .` with an empty seeded
+   workspace (`ci.yml:1025-1050`).
+8. **The three pin tests and the declared-check tables.** Confirmed: `summary_total_partitions_by_check`
+   `:15049`, `every_declared_check_is_scope_gated_or_a_named_exemption` `:16836`,
+   `admits_relevance_exemption_allow_list_stays_exhaustive_over_check_all` `:16972`. Line numbers unchanged
+   by the merge. `declare_checks!` is at `:401`, `ROW_GRAIN_SCOPED_CHECKS` at `:568`.
+9. **`DocNames` is the naming rule.** Confirmed (`derived_read.rs:145-219`). Its `put` does not fit
+   `Violation` (M2).
+10. **`audit_doc_refs` live ids and the tracker error.** Confirmed: `SELECT id FROM artifact` behind
+    `live_ids_or_disabled` (`mod.rs:647-657`, `:553-557`). The upsert failure is logged and becomes
+    `(None, None)` (`mod.rs:771-775`).
+
+Also checked: the constants `TOOL_SURFACE_CHAR_BUDGET = 57_574` (`server.rs:6661`), `DOCTOR_CEILING = 5_735`
+(`:14158`), the archive-move `CEILING = 7_188` (now `:18818`, was `:18801`), the p50 `CEILING = 12_244`
+(`:19409`), `MAX_DECLARED_SECTION_BYTES = 2500` (`guide_index.rs:273`) and `WRITE_CEILING_LINK = 1_315 + 128`
+(`:304`). All are unchanged by the merge.
+
+## 4. Rulings R3-R9
+
+- **R3:** Consistent with the spec's G6. "`rel_path`" does not match `path` (M1). Old rows stay
+  byte-identical under Task 2 only at row level; `by_check` changes (C1).
+- **R4:** Contradicts the E4b2-R9 rule it claims to reuse (I11). Leaves `scope=project` and `scope=repo`
+  corpora and worktree sessions unruled (I6).
+- **R5:** Consistent with the spec (lines 219-221). The derived report's field list is missing (I10).
+- **R6:** Its cost is understated (I7). It moves an E6 item forward without updating the G6 sweep, which
+  makes Task 4 red (I1).
+- **R7:** Its own reasoning holds. Combined with R8 and the CLI's derived context, the dead-id hook goes
+  inert (C3). It also adds to the tracker (C2).
+- **R8:** False as written (C3).
+- **R9:** Consistent with dual-write until E6. But a broken derived index must not take these checks down
+  with it (I5).
+- **Task 3 old path byte-identical:** possible, but no test can show it: the baseline must predate Task 2
+  (C1, I9).
+
+## 5. Architecture (snow-lion)
+
+- **The `Population` source in Task 3.** It has two concrete implementations (old `artifact` rows, derived
+  `document` rows) and a named change scenario (E8 deletes the old one), so the boundary is justified. Its
+  shape is undefined (I3). Keep it an enum or two functions that return one row type, not a trait.
+  Confidence: high.
+- **Reusing `DocNames` for doctor rows.** Right for the rule (`needs_id`), wrong for the emitter: `put`
+  edits a JSON map with other key names. A small adapter that builds a `Violation` from a `DocNames` and an
+  old id gives one place for the rule. A second hand-written emitter would repeat the P18 debt E4c-2
+  already logged ("E6 touches four emitters instead of one"). Change scenario: E6/E8 removes `artifact_id`
+  from all rows by editing one function. Confidence: medium.
+- **Coupling the plan leaves in place.** `derived/build.rs:89` (core index), the cutover, and doctor all
+  import `tools::link_scan::extract`. Doctor's scope also imports `link_scan::diff::CITES_REL`
+  (`doctor/scope.rs:44`). The dependency points outward, from the derived core to a tool module whose other
+  files E8 deletes. Keeping `extract.rs` there for E4d is acceptable, but name the stage that moves it to a
+  neutral module (for example under `librarian/identity/`), or E8 inherits a tool folder that holds only
+  the grammar (M12). Confidence: high on the fact, medium on the urgency.
+- **A mixed-store doctor answer.** It is a new boundary policy with no named change scenario. Rule it
+  explicitly, or follow `find` (I11).
+
+## 6. Byte limits (measured without cargo)
+
+| Limit | Measured at `35812a1c3` | Owner |
+|---|---|---|
+| librarian § "librarian(action=...) — Reference" ≤ 2,500 B | 4,358 B including its `###` child, less § doctor repairs 1,872 B gives **about 2,485 B, about 15 B free** (matches the scout) | Task 5 |
+| § doctor repairs | 1,872 B (the `server.rs:14148` comment says 2,338: stale, R12) | Task 5 |
+| `DOCTOR_CEILING` 5,735 | not re-measured (needs cargo); draws both sections above | Task 5 |
+| tracker-conventions § Why a green gate… | 310 B; feeds the archive-move ceiling 7,188 | Task 1 |
+| § Cross-linking | 946 B; `WRITE_CEILING_LINK` 1,443 | Task 5 |
+| § Citing an entry — bare, or qualified | 569 B | Task 5 |
+| `scripting.md` ≤ 2,000 | 1,991 B; the plan does not touch it | none |
+| Tool surface 57,574 (headroom 3,730 at `eb56f1a32`) | not re-measured; constant unchanged | Task 4 (the `librarian` description and schema for link_scan), Task 2 only if it edits the doctor description |
+| p50 12,244 (margin about 9 B, last recorded) | not re-measured. The p50 fixture's paths are `docs/specs/*` (`server.rs:14073`, `:14113`, `:19552`, `:19600`), so sections filtered to `path~docs/trackers/` are not served | Task 5, only if it edits a section served by an unfiltered `doc.get/find/create/update/append_entry/move` |
+
+## 7. Verdict
+
+**rework, then approve**
+
+### Numbered fixes for the plan text
+
+1. **(C1)** Task 2: rule how `by_check` reads on the old path (no key-check keys, or a `not_run` list);
+   capture an old-path doctor snapshot before Task 2's code change; pin the exact `by_check` key set on
+   both paths; reword R10 and Global Constraint 1 to match.
+2. **(C2)** Task 1: add `audit_doc_refs/merger.rs` to Files; `LegacyId` never opens a tracker issue; add
+   test `a_legacy_id_run_leaves_the_tracker_issue_count_unchanged`.
+3. **(C3)** Pick R8(a) (dead ids keep `ArtifactMissing`/High on the derived path) or R8(b) (the hook goes
+   inert until cutover step 3); rewrite R8; add a hook test that drives the real binary on an opted-in
+   fixture.
+4. **(I8)** Task 1: name `LegacyId`'s `bucket()` arm and its `default_severity` arm; the empty-catalog test
+   asserts `severity=="low"` and `exit_code==0` at `fail_on="high"`; drop the claim that Step 4's
+   developer-machine CLI run is CI-shaped.
+5. **(I1)** Task 4: add `g6_sweep_tests.rs`. Move the four `/get…/links…` allowlist entries to derived
+   expectations, or delete them. Run the G6 sweep in Step 4. Update the sweep's "Not swept: doctor (E8)"
+   note in Task 3, or sweep doctor's derived rows.
+6. **(I2)** Task 2: replace the mutation with one that removes the check from its bucket in
+   `every_declared_check_is_scope_gated_or_a_named_exemption`, or one that changes the
+   `admits_relevance_exemption` count.
+7. **(I3)** Interfaces: Task 2 **produces** a `problem` reader (give its signature). Task 4 produces an
+   incoming-edge query. Task 3 names `Population`, the new `admit`, and the `artifact_id` source
+   (`old_ids` / `OldIds::for_root`).
+8. **(I4)** Global Constraint: every derived read in doctor runs before `ctx.catalog.lock()`, on
+   `spawn_blocking` or through `read_members`.
+9. **(I5)** Add Review Focus 7: when the derived index fails or must be rebuilt, doctor still serves
+   checks 1-23 and names what did not run. Measure a cold-refresh doctor run as well as a warm one.
+10. **(I6)** R4: rule the corpus for `scope=project` and `scope=repo` (Ruling 17), and for a worktree
+    session; pin one test per scope class.
+11. **(I11)** R4: either follow `find` (a whole-call old-catalog fallback) or state the mixed-store
+    ruling with its cost and a field that says where each part came from; pin a member that is pending
+    or failed.
+12. **(I7)** R6: count manual and write-origin links as lost too; give the exact derived `links` and
+    `entry_links` key sets and the hint text.
+13. **(I9)** Tests: the parity fixture makes each of checks 25-44 fire in both populations; add controls
+    to the patch-id and old-path-absence tests; name the fields the byte-identity test compares.
+14. **(I10)** Task 4: list every old link-scan report field as kept, renamed or absent; Task 5 rewrites
+    exactly those `tracker-hygiene/SKILL.md` lines (`:56-63`, `:103-105`, `:266-289`, `:389-393`).
+15. **(M1-M12)** Use `path` as the `rel_path`, with serde `default` on `key`; name checks 22, 24 and
+    45-47; commit before gating in Task 5; make the `librarian` description edit unconditional; give the
+    memory fix (R12) to Task 5 and correct the verdict the green-gate sentence names; open the derived
+    index lazily in `audit_doc_refs`; rule the key-check scope at umbrella; cite bug `dc9264faa2ac6fc7`;
+    drop the CLI human-output step; name the stage that moves `extract.rs`.
+
+Ledger checked: `dc9264faa2ac6fc7` (open, CLI audit-doc-refs audit verb, relevant to Task 1),
+`b9eec23561e3299b` (investigating, doctor guide sections served per violation class, adjacent to Task 5).
+Known from the scout: `fe65babc93a25084` (fixed), `9cc05c1207754967` (mitigated).

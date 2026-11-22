@@ -1,0 +1,134 @@
+# Merge report: `git merge experiments` into feat/e4d-doctor-scanner-hexlint-20261121
+
+- HEAD (E4d): `371f884d5`. MERGE_HEAD (experiments): `fa6eae7db`. Base: `f65f5e5f0`.
+- **Status: BLOCKED at the commit.** All 5 conflicted files are resolved and staged, and every
+  requested test is green, but `git commit --no-edit` is refused by the pre-commit hook
+  `scripts/pre-commit-dead-artifact-ids.sh`. The merge is NOT committed. MERGE_HEAD is still in
+  place and the index holds the full resolution. No commit SHA.
+
+## Why the commit is refused (not caused by the resolution)
+
+The hook audits every staged `.md` file. A merge commit stages every file the 250 peer commits
+changed, and one of them,
+`docs/trackers/ledgers/frictions/2026-11-21-memory-box-frictions-refuses-every-action-a-vanished-catalog.md`
+(experiments `b5c06df60` and `79fbe5c6c`), quotes the id `c1d2c957f73638f1` on lines 26 and 34. That
+id is a deliberate mention: the entry describes a vanished catalog row with that id. The row no
+longer resolves in the catalog, so the hook reports it as `artifact_missing`, severity `high`.
+
+How I checked that the cause is on experiments:
+- `git diff --cached experiments -- <that file>` is empty, so the staged file is byte-identical
+  to experiments.
+- `./target/release/codescout audit-doc-refs --paths <that file> --no-emit-tracker --fail-on never --json --project .`
+  run in the main checkout (`/home/marius/work/claude/codescout`, which is on experiments) gives the
+  same two findings: `('c1d2c957f73638f1', 'artifact_missing', 'high')` x2.
+
+The hook's own text gives the remedy for a deliberate mention: put it in a fenced block. That
+means editing a peer's tracker entry, which does not resolve any of the five conflicts, so I did not
+do it. I also did not use `--no-verify`. The controller has to decide:
+(a) fence the two mentions in that entry, as a separate commit on experiments or inside this
+merge, or (b) authorize a commit that skips the hook.
+
+## Per file, per hunk
+
+### `src/prompts/guides/scripting.md` (1 hunk)
+- HEAD: shortened the exit-code line and the `help(doc)` line ("the script's", "`codescout py:`
+  stderr lines", "the `doc` schema", "The other actions work too.") to make room within the
+  2,150-byte cap, after the E4d item-shape text grew.
+- experiments: added the bullet "A doc body goes in a raw string (`r"""..."""`) or is read from a
+  file: `"C:\temp"` holds a TAB in a Python literal." and kept the two long lines from the base.
+- Merged: experiments' new bullet, then HEAD's two short lines. The size is 2,109 bytes, under the
+  2,150 cap (`scripting_guide_carries_its_required_content_within_its_size_cap`). HEAD's version
+  was 1,991 bytes and experiments' 2,117 bytes. No cap changed.
+
+### `docs/PROBES.md` (1 hunk, ~247)
+- HEAD: added the `scripts/probe-cli-derived-timing.py` row.
+- experiments: added the `.codescout/scripts/frictions/recent.py` row.
+- Base: empty. Merged: both rows, HEAD's row first.
+
+### `docs/manual/src/concepts/artifact-cli.md` (1 hunk, ~120)
+- HEAD: `jq '.items[] | .id'`, because `find` through `Artifact::call` answers an object with
+  `items`.
+- experiments: the comment "(forced with --json; the default for the four short verbs when piped)"
+  with the base's `jq '.[] | .id'`.
+- Merged: experiments' comment with HEAD's `.items[]`. Both sides now reach `Artifact::call`
+  (experiments through `run_recorded`). `doc_find_on_empty_catalog_returns_empty_items_json`
+  (tests/cli_doc.rs) asserts the `items` shape.
+
+### `tests/cli_doc.rs` (1 hunk, ~145, in the command builder)
+- HEAD: `env_remove("CLAUDE_CODE_SESSION_ID")` and `current_dir(tmp)`, so that a CLI process does
+  not build `<checkout>/.codescout/derived.db` (E4c1-R7).
+- experiments: the same two calls plus `env_remove("CODESCOUT_SESSION_ID")` and
+  `XDG_STATE_HOME=<tmp>/state`, for the door's usage row and guide ledger.
+- Merged: experiments' code (a superset of HEAD's) with both comments. HEAD's derived-index reason
+  is a second paragraph.
+
+### `src/cli/doc.rs` (7 hunks)
+The two sides changed the same verbs in different ways:
+- HEAD (E4c-1 Task 3, carried in E4d) added `via_artifact`, which runs every CLI verb through
+  `Artifact::call`. That gives key resolution (`resolve_doc_refs`), the `doc.<action>` stamp after
+  the key resolves, and `name_the_target`. HEAD also removed `stamp_audit_verb`.
+- experiments (`abb9d160c`, `246243f43`, `2c8d9675a`) sent `get`, `find`, `create` and `update`
+  through `through_the_door` -> `cli::call::run_recorded`, which gives the usage row, the write
+  lock, the guide and JSON on a pipe (`print_short_form`). `run_recorded` -> `run_tool` ->
+  `registered_tool("doc")`, and that is `Artifact`, so it reaches the same `Artifact::call`. It
+  also kept `stamp_audit_verb` for move, link and event create.
+
+There is a real contradiction for get, find, create and update. I used experiments' structure
+(`through_the_door`) for those four. E4d's behavior is kept because that path also reaches
+`Artifact::call`. For graph, state_at, move, link, event list, event create, augment and gather,
+HEAD's `via_artifact` stays, so keys work on every verb. `stamp_audit_verb` stays removed, and
+nothing calls it.
+
+1. ~197 (`run_find` tail): experiments (`through_the_door`, `door_input`, `print_short_form`,
+   `write_short_form`).
+2. ~336 (`run_get`/`build_get_tool_args`): experiments.
+3. ~573 (doc comment of `via_artifact`): HEAD's text, plus one sentence: "`doc get`, `find`,
+   `create` and `update` reach the same dispatcher by the door's recorded path instead
+   ([`through_the_door`]), which adds the usage row, the write lock and the guide."
+4. ~615 (`run_create`): experiments (`create_call` is gone; `run_recorded` takes the lock).
+5. ~784 (`run_update`): experiments (`update_call` is gone).
+6. ~906 (test-module comment): rewritten to say that get, find, create and update go by
+   `through_the_door` and the others by `via_artifact`, with HEAD's stamp-after-resolve wording.
+7. ~1120 (`update_stamps_the_same_audit_verb_as_the_mcp_path`): experiments (`private_door` with
+   the `"update"` action). The 16-hex id is the same on both sides.
+
+Changes outside the markers that the merge needed (each caused by mixing the two sides):
+- `move_call` and `link_call` doc comments: the auto-merge took experiments' "stamps the audit
+  verb, then calls the tool function" over HEAD's body (`via_artifact`). They now say
+  "`doc(action="move")` through the dispatcher ([`via_artifact`])" and the same for link.
+- `a_refused_key_leaves_no_audit_stamp_on_the_cli` (HEAD test): its update case called
+  `update_call`, which experiments removed. It now runs the update through `private_door` with
+  `mk_project_ctx`, the real CLI path. The door takes the write lock, and the lock needs a
+  project. It asserts that the resolver refuses (`has the key \`conventions\``) and that nothing
+  is stamped. The other cases (move, link dst, event_create, gather, augment) are unchanged.
+
+## Verification (both feature sets; `TMPDIR=/dev/shm`, `scripts/with-slot.sh`)
+
+| Command | default | `--no-default-features` |
+|---|---|---|
+| `cargo test --test cli_doc` | 38 passed | 38 passed |
+| `cargo test --test cli_call` | 60 passed | 60 passed |
+| `cargo test --test doc_tool_refs` | 31 passed | 31 passed |
+| `cargo test --test result_caps` | 71 passed | 71 passed |
+| `cargo test --lib cli::doc` | 52 passed | 52 passed |
+| `cargo test --lib prompts::` | 159 passed | 159 passed |
+| `cargo test --lib server::guide_hint_tests` | 114 passed | 114 passed |
+| `cargo test --lib tool_surface` | 2 passed | 2 passed |
+| `cargo test --lib ceiling` | 21 passed | 21 passed |
+| `cargo test --lib size_cap` | 2 passed | 2 passed |
+| `cargo test --lib g6_sweep` | 3 passed | 3 passed |
+| `cargo test --lib schema_reads_tests` | 4 passed | 4 passed |
+| `cargo test --lib link_scan` | 127 passed | 127 passed |
+| `cargo test --lib doctor` | 436 passed | 436 passed |
+| `cargo clippy --lib --tests -- -D warnings` | clean (rc 0) | clean (rc 0) |
+
+- `rustfmt --edition 2021 --check src/cli/doc.rs tests/cli_doc.rs`: clean.
+- Python: `python3 -m pytest -q tests/test_probe_section_signatures.py tests/test_probe_mechanism_tools_registry.py tests/test_census_guide_deliveries.py tests/test_measure_observability.py tests/test_probe_guide_opening_marker.py`:
+  118 passed, 67 subtests passed.
+- `grep -rn '^<<<<<<<\|^>>>>>>>\|^|||||||' src tests docs scripts`: no output.
+- Test reds: none.
+
+## Concerns / unrelated defects
+- The dead-id refusal above (experiments' frictions entry quotes the vanished row id
+  `c1d2c957f73638f1` outside a fence). It blocks any merge of experiments that stages that file,
+  not only this one.
