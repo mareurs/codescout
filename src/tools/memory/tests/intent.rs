@@ -1178,6 +1178,63 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Now\n\nfresh"));
     }
+    /// A refusal of a section verb on a box entry names lines of the entry's body (the text after the
+    /// frontmatter), and the entry's file holds its frontmatter before them. The scope prefix says where
+    /// line 1 is, and the claim is true: the line the refusal names is that line of the body, found in
+    /// the file after the closing `---` of the frontmatter.
+    #[tokio::test]
+    async fn a_box_refusal_that_names_a_line_says_where_line_1_of_the_body_is_in_the_file() {
+        // The file the box writes has a blank line between the closing `---` and the body; a file
+        // written by hand may have none. Either way the scope prefix says where body line 1 is.
+        for blank_after_frontmatter in [true, false] {
+            let (_tmp, _root, ctx) = fixture().await;
+            let body = "## Goal\n\ng\n\n## Now\n\n```\nstate\n";
+            let added = Memory
+                .call(
+                    json!({
+                        "action": "add", "box": "notes", "kind": "finding",
+                        "subject": "Counted fence", "content": body
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("add: {e:#}"));
+            let path = added["entry"]["path"].as_str().unwrap().to_string();
+            if !blank_after_frontmatter {
+                let file = std::fs::read_to_string(&path).unwrap();
+                let edited = file.replacen("---\n\n## Goal", "---\n## Goal", 1);
+                assert_ne!(file, edited, "the file had a blank line to remove: {file}");
+                std::fs::write(&path, edited).unwrap();
+            }
+            let file = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = file.lines().collect();
+
+            let err = Memory
+                .call(
+                    json!({ "action": "now", "box": "notes", "subject": "Counted fence", "content": "fresh" }),
+                    &ctx,
+                )
+                .await
+                .unwrap_err();
+            let r = refusal(&err);
+            let number_after = |marker: &str| -> usize {
+                r.message
+                    .split(marker)
+                    .nth(1)
+                    .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("the refusal holds `{marker}` and a number: {r}"))
+            };
+            let starts = number_after("line 1 of its body is line ");
+            let named = number_after("opened on its line ");
+            assert_eq!(
+                lines[starts + named - 2],
+                "```",
+                "blank_after_frontmatter={blank_after_frontmatter}: body line {named} is file line {}: {r}",
+                starts + named - 1
+            );
+        }
+    }
 
     #[tokio::test]
     async fn read_with_a_box_and_a_zero_limit_is_refused() {

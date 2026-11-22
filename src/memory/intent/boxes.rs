@@ -918,6 +918,19 @@ fn nearest_titles(entries: &[Entry], wanted: &str) -> Vec<String> {
         .collect()
 }
 
+/// The 1-based line of the entry file `path` on which `body` starts: the text `doc(get)` returned,
+/// found in the file after its frontmatter, so the blank line a box writes below the closing `---`
+/// (and any a hand-written file has or lacks) is counted as the file has it. `None` when the file
+/// cannot be read, has no frontmatter that parses, or does not hold the body after it: the scope
+/// then makes no claim about lines.
+fn body_start_line(path: &str, body: &str) -> Option<usize> {
+    let file = std::fs::read_to_string(path).ok()?;
+    let (_, rest) = crate::librarian::frontmatter::parse(&file).ok()?;
+    let from = file.len() - rest.len();
+    let at = from + file[from..].find(body)?;
+    Some(file[..at].matches('\n').count() + 1)
+}
+
 /// [`rewrite_entry`] for an entry of an opened box.
 async fn rewrite(
     door: &dyn DocDoor,
@@ -965,7 +978,11 @@ pub(super) async fn rewrite_entry(
             got["body_error"]
         ));
     };
-    let scope = format!("entry `{path}` of box `{box_key}`");
+    let mut scope = format!("entry `{path}` of box `{box_key}`");
+    // A refusal names lines of the body; the file holds its frontmatter before them.
+    if let Some(line) = body_start_line(path, body) {
+        scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
+    }
     let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
     let mut patch = json!({ "body": new_body });
     if let Some(status) = status {
