@@ -1088,30 +1088,34 @@ fn refused_after_writes(
 }
 
 /// The files a decision verb changed, for a call that failed: the ones `written` lists, then each of
-/// `candidates` (a box key and a path, the files the verb may change) that `written` does not list
-/// and whose blob now differs from the one [`Reach::pre`] holds. A door can write a file and fail
+/// `candidates` (a box key and a path, the files the verb may change) that is not listed yet and
+/// whose blob now differs from the one [`Reach::pre`] holds. A door can write a file and fail
 /// afterwards (`write_anchors` on the catalog row, `doc(update)` on its catalog commit), so a file it
-/// wrote is not always listed. The verb holds the write lock of the project, so a blob that differs is
-/// this call's write. A candidate whose pre-image or blob cannot be read is not picked up.
+/// wrote is not always listed. A differing blob is taken to be this call's write: the project write
+/// lock keeps out other codescout writers only, so a process that edits the file during the call
+/// could be mistaken for it, as on the success path. A candidate that cannot be compared (its
+/// pre-image or its blob cannot be read) counts as changed, so [`land_decision`] says why it is not
+/// recorded and the commit line names it; one that does not exist, before and after, does not.
 fn changed_after_failure(
     root: &Path,
     reach: &Reach,
     written: &Written,
     candidates: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let listed = |rel: &str| {
-        written.changed.iter().any(|(_, r)| r == rel)
-            || written.new.as_ref().is_some_and(|(_, r)| r == rel)
-    };
     let mut changed = written.changed.clone();
     for (b, rel) in candidates {
-        if listed(rel) {
+        if changed.iter().any(|(_, r)| r == rel)
+            || written.new.as_ref().is_some_and(|(_, r)| r == rel)
+        {
             continue;
         }
-        if let (Some(Ok(pre)), Ok(now)) = (reach.pre.get(rel), batch::blob_read(root, rel)) {
-            if *pre != now {
-                changed.push((b.clone(), rel.clone()));
-            }
+        let differs = match (reach.pre.get(rel), batch::blob_read(root, rel)) {
+            (Some(Ok(pre)), Ok(now)) => *pre != now,
+            (Some(_), _) => true,
+            (None, _) => false,
+        };
+        if differs {
+            changed.push((b.clone(), rel.clone()));
         }
     }
     changed
@@ -3873,6 +3877,161 @@ mod tests {
         assert_eq!(second.pre, first.post, "the chain links pre to post");
         assert_eq!(second.post, blob(&r, &rel));
         assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    /// A door whose `set_anchors` rewrites the file as [`RehashingDoor`] does and then refuses, as the
+    /// real `write_anchors` does when the catalog row cannot be updated after the file is written.
+    struct RehashThenFailDoor {
+        inner: RehashingDoor,
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for RehashThenFailDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.inner.call(input).await
+        }
+
+        fn root(&self) -> &Path {
+            self.inner.root()
+        }
+
+        async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+            self.inner.set_anchors(id, anchors).await?;
+            Err(RecoverableError::new(format!(
+                "the anchors of {id} are written, but the catalog row could not be updated"
+            ))
+            .into())
+        }
+    }
+
+    // mutation: the failure path lands only what the door call returned Ok for, so an anchor write that
+    // the door made and then refused is on no record, and the repeat reads its pre-image after it.
+    #[tokio::test]
+    async fn a_batched_reaffirm_whose_anchors_are_written_and_then_refused_records_the_file() {
+        let r = batched_decision_box();
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-keep-a",
+            "Keep a",
+            &a_rs_anchor(),
+            "We keep a.\n",
+        );
+        committed(&r);
+        // `src/a.rs` changes, so the stored anchor no longer matches what `HEAD` holds.
+        r.write("src/a.rs", "pub fn a() { 1 }\n");
+        committed(&r);
+        let before = head_blob_of(&r, &rel);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = RehashThenFailDoor {
+            inner: RehashingDoor {
+                inner: FakeDoor::new(&r),
+            },
+        };
+        let mut notes = Vec::new();
+
+        let out = reaffirm_through(
+            &door,
+            "k",
+            "keep-a",
+            &[],
+            None,
+            false,
+            &rec("s1"),
+            &mut notes,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("the catalog row could not be updated"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("git add"), "{out:?}");
+        let recs = records(&door.inner.inner);
+        assert_eq!(recs.len(), 1, "the anchor write is recorded: {recs:?}");
+        assert_eq!(recs[0].path, rel);
+        assert_eq!(recs[0].pre, before, "the pre-image is HEAD's");
+        assert_eq!(recs[0].post, blob(&r, &rel));
+        assert_ne!(recs[0].pre, recs[0].post, "the door wrote the file");
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+    }
+
+    // mutation: `changed_after_failure` tests a candidate against `written` only, so an old key that
+    // is given twice is listed twice and its two records make the chain Stuck.
+    #[tokio::test]
+    async fn a_batched_supersede_of_one_old_given_twice_records_it_once_after_a_write_then_refusal()
+    {
+        let r = batched_decision_box();
+        let a = "2026-11-01-old-a";
+        let a_rel = decision_entry(&r, a, "Old a", "", "We chose a.\n");
+        committed(&r);
+        let a_before = head_blob_of(&r, &a_rel);
+        let door = FakeDoor::failing_after_update_of(&r, &a_rel);
+
+        let (out, notes) = supersede_as(
+            &door,
+            &rec("s1"),
+            "k",
+            &[a.to_string(), a.to_string()],
+            &[],
+            &new_choice(),
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        let new_rel = format!("docs/trackers/ledgers/k/{}", new_choice_file(&r));
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "the new decision and the old one: {recs:?}");
+        let old = record_of(&recs, &a_rel);
+        assert_eq!(old.pre, a_before);
+        assert_eq!(old.post, blob(&r, &a_rel));
+        assert!(
+            out.stdout.contains(&format!(
+                "written and recorded for `codescout box flush`: {new_rel}, {a_rel}\n"
+            )),
+            "the old one is named once: {out:?}"
+        );
+    }
+
+    // mutation: `changed_after_failure` skips a candidate that it cannot compare, so a file that the
+    // door may have written is on no record and no commit line.
+    #[test]
+    fn a_candidate_that_cannot_be_compared_counts_as_changed_and_one_that_is_absent_does_not() {
+        let r = decision_box();
+        let root = std::fs::canonicalize(r.path()).unwrap();
+        let k = |name: &str| ("k".to_string(), format!("docs/trackers/ledgers/k/{name}"));
+        // The pre-image could not be read.
+        let unreadable = k("unreadable.md");
+        r.write(&unreadable.1, "now\n");
+        // The file is not a regular file now, so its blob cannot be read.
+        let folder = k("folder");
+        std::fs::create_dir_all(root.join(&folder.1)).unwrap();
+        // The file did not exist and does not now.
+        let absent = k("absent.md");
+        // The file holds what it held.
+        let same = k("same.md");
+        r.write(&same.1, "same\n");
+        let pre = BTreeMap::from([
+            (unreadable.1.clone(), Err("cannot read it".to_string())),
+            (folder.1.clone(), Ok(Blob::Absent)),
+            (absent.1.clone(), Ok(Blob::Absent)),
+            (same.1.clone(), Ok(batch::blob_of(&root, &same.1).unwrap())),
+        ]);
+        let reach = Reach {
+            plans: BTreeMap::new(),
+            pre,
+        };
+        let candidates = vec![
+            same.clone(),
+            unreadable.clone(),
+            absent.clone(),
+            folder.clone(),
+        ];
+
+        let changed = changed_after_failure(&root, &reach, &Written::default(), &candidates);
+
+        assert_eq!(changed, vec![unreadable, folder]);
     }
 
     #[tokio::test]
