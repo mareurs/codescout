@@ -328,3 +328,48 @@ async fn not_opted_in_context_is_byte_identical_to_the_base() {
         serde_json::to_vec(&want).unwrap()
     );
 }
+
+/// A checkout whose repository git cannot open (its config does not parse) answers a topic on the
+/// old path, byte for byte as a context that never reads derived, though the context has a derived
+/// store: the opt-in cannot be read, so the call is not derived, and it is not refused.
+// mutation: propagate the `derived_checkout` error (`?`) on the topic path again.
+#[tokio::test]
+async fn a_checkout_git_cannot_open_answers_the_topic_on_the_old_path() {
+    let doc = |t: &str| md("spec", "active", t, "");
+    let (_tmp, root) = opted_in(&[("docs/a.md", &doc("A")), ("docs/b.md", &doc("B"))]);
+    let files = ["docs/a.md", "docs/b.md"];
+    let base = old_path_ctx(&root, &files, false).await;
+    let mut wired = old_path_ctx(&root, &files, true).await;
+    let store = Arc::new(InMemoryDerivedStore::new());
+    let dyn_store: Arc<dyn DerivedVectorStore> = store.clone();
+    wired.derived_vectors = Some(Arc::new(InMemoryDerivedFactory::new(dyn_store)));
+    std::fs::write(
+        root.join(".git/config"),
+        "[core\n\trepositoryformatversion = x\n",
+    )
+    .unwrap();
+    assert!(
+        crate::librarian::tools::derived_checkout(&wired).is_err(),
+        "precondition: the opt-in cannot be read"
+    );
+
+    let args = json!({"topic": TOPIC, "max_tokens": 5000});
+    let want = call(&base, args.clone()).await.unwrap();
+    let got = call(&wired, args)
+        .await
+        .expect("an unreadable opt-in must not refuse the topic");
+    assert_eq!(
+        included(&want).len(),
+        2,
+        "precondition: the old path packs both: {want}"
+    );
+    assert!(got.get("derived_candidates_without_old_id").is_none());
+    assert_eq!(
+        serde_json::to_vec(&got).unwrap(),
+        serde_json::to_vec(&want).unwrap()
+    );
+    assert!(
+        store.knn_ks().is_empty(),
+        "the derived store is never asked"
+    );
+}

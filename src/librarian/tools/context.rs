@@ -677,7 +677,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // E5a-R9: a topic at scope `project` takes its candidates from the checkout's derived vectors
     // when the call reads the checkout's derived index and has a derived vector store and an
     // embedder (the gate `find` uses for its semantic page). Every other call stays on the old
-    // catalog, unchanged. Decided before any catalog lock is taken: the derived call awaits.
+    // catalog, unchanged, a checkout whose opt-in git cannot read among them. Decided before any
+    // catalog lock is taken: the derived call awaits.
     let mut derived_without_old_id: Option<usize> = None;
     let derived_candidate_ids: Option<Vec<String>> = match (&topic_vec, a.anchor_id.is_none()) {
         (Some(vec), true)
@@ -685,7 +686,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                 && ctx.derived_vectors.is_some()
                 && ctx.embedding.is_some() =>
         {
-            match crate::librarian::tools::derived_checkout(ctx)? {
+            match crate::librarian::tools::derived_checkout_for_semantic(ctx) {
                 Some(project) => {
                     let archived_clause = if a.include_archived {
                         None

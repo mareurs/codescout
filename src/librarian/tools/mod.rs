@@ -170,8 +170,9 @@ pub enum DerivedSource {
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
 /// for any other reason is a recoverable refusal that names no absolute path, never a switch to
-/// the old catalog. Takes no catalog lock. The opt-in itself is [`opted_in`], which the members of
-/// a wider scope share (E4b2-R9).
+/// the old catalog; a write result ([`derived_checkout_for_result`]) and a semantic read
+/// ([`derived_checkout_for_semantic`]) read that error as the old path instead. Takes no catalog
+/// lock. The opt-in itself is [`opted_in`], which the members of a wider scope share (E4b2-R9).
 ///
 /// [`IGNORE_LINE`]: crate::librarian::derived::guard::IGNORE_LINE
 /// [`opted_in`]: crate::librarian::derived::guard::opted_in
@@ -632,6 +633,22 @@ pub(crate) fn derived_checkout_for_result(
         Ok(project) => project,
         Err(e) => {
             tracing::warn!("a write result names its document the old way: {e:#}");
+            None
+        }
+    }
+}
+/// The project whose derived vectors a semantic read takes (`find` with `semantic`, `context` with
+/// a `topic`): [`derived_checkout`], with an error (git cannot open the repository, or read its
+/// `HEAD` or committed `.gitignore`) logged and read as not derived. The call then answers on the
+/// old catalog's semantic path, as for a checkout that has not opted in, where a refusal would
+/// leave the caller with no answer at all.
+pub(crate) fn derived_checkout_for_semantic(
+    ctx: &ToolContext,
+) -> Option<&crate::librarian::current_project::CurrentProject> {
+    match derived_checkout(ctx) {
+        Ok(project) => project,
+        Err(e) => {
+            tracing::warn!("a semantic read takes the old catalog's vectors: {e:#}");
             None
         }
     }
