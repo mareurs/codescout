@@ -2,8 +2,9 @@
 //!
 //! The verb runs through `codescout py`, never through a Python found here, so it gets the
 //! project's environment and the `codescout` helper module. This function adds the variables of
-//! the box on top of what the runner sets and passes nothing else: no interpreter variable is
-//! exported to the child (`PYTHONSAFEPATH`, `PYTHONPATH` and the like stay the runner's business).
+//! the box on top of what the runner sets and passes nothing else: one interpreter variable,
+//! `PYTHONUNBUFFERED=1`, because the verb's stdout is a pipe here; `PYTHONSAFEPATH`, `PYTHONPATH`
+//! and the like stay the runner's business.
 //!
 //! | variable | value |
 //! |---|---|
@@ -15,6 +16,10 @@
 //! Stdin is the caller's. Stdout and stderr go to the caller's streams through a [`Tee`], byte for
 //! byte, and the last bytes of each are kept in the [`VerbRun`] for the usage row of the run. The
 //! verb's exit code is the result.
+//!
+//! While the verb runs, SIGINT, SIGTERM and SIGHUP that reach this process go on to it, as they do
+//! in `codescout py` ([`crate::cli::py::signals`]): this process does not end at the signal, so the verb's cleanup
+//! output still reaches the caller, and the verb's own exit code is the result.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -25,6 +30,7 @@ use anyhow::{Context, Result};
 
 use super::commit::{commit_new_entries, CommitOutcome};
 use super::names::{plain_name, script, verbs, STATE_DIR};
+use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::lifecycle::collection::load_collection;
 
@@ -171,6 +177,7 @@ pub fn run_verb_with(
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
+    let watch = Watch::start();
     let mut child = Command::new(exe)
         .arg("py")
         .arg("--project")
@@ -190,8 +197,9 @@ pub fn run_verb_with(
         .with_context(|| format!("cannot run {}", exe.display()))?;
     let out_tee = child.stdout.take().map(|s| Tee::start(s, stdout));
     let err_tee = child.stderr.take().map(|s| Tee::start(s, Sink::Stderr));
-    let status = child
-        .wait()
+    watch.child(&child);
+    let (status, _received) = watch
+        .wait(&mut child)
         .with_context(|| format!("cannot wait for {}", exe.display()))?;
     // Only after the child ended: its streams are closed then, and `finish` does not wait long.
     let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();

@@ -1173,6 +1173,71 @@ fn a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends()
     }
 }
 
+/// Runs the verb `wait` of box `l` and interrupts it. The verb prints `started`, then waits (at most
+/// 20 s); on SIGTERM or SIGINT it prints `cleanup-line` and exits with 3. The signal goes out once the
+/// caller has read `started`. With `group`, it is a SIGINT to the box's whole process group (what a
+/// terminal's Ctrl-C does); otherwise a SIGTERM to the box process alone (what a supervisor does).
+/// Returns the box's exit code (`None`: ended by a signal) and everything it wrote to stdout after
+/// `started`.
+fn interrupt_a_running_verb(group: bool) -> (Option<i32>, String) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "wait",
+        "import os, signal, time\n\
+         def stop(signum, frame):\n    print('cleanup-line', flush=True)\n    os._exit(3)\n\
+         signal.signal(signal.SIGTERM, stop)\nsignal.signal(signal.SIGINT, stop)\n\
+         print('started', flush=True)\n\
+         for _ in range(400):\n    time.sleep(0.05)\n",
+    );
+    let mut cmd = box_command(&fx, &fx.root, None, &["l", "wait"]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    if group {
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    assert_eq!(first, "started\n", "the verb did not start");
+    let send = if group {
+        format!("kill -s INT -- -{pid}")
+    } else {
+        format!("kill -s TERM {pid}")
+    };
+    let sent = Command::new("sh").arg("-c").arg(send).status().unwrap();
+    assert!(sent.success(), "the signal was not sent");
+    let mut rest = String::new();
+    reader.read_to_string(&mut rest).unwrap();
+    (child.wait().unwrap().code(), rest)
+}
+
+// mutation: run the verb without `signals::Watch`, so the box ends at the signal.
+#[test]
+fn a_sigterm_to_the_box_alone_reaches_the_verb_and_its_cleanup_line_reaches_the_caller() {
+    let (code, out) = interrupt_a_running_verb(false);
+    assert!(
+        out.contains("cleanup-line"),
+        "the cleanup line was lost: {out:?}"
+    );
+    assert_eq!(code, Some(3), "the box passes the verb's exit code through");
+}
+
+// mutation: run the verb without `signals::Watch`, so the box ends at the signal.
+#[test]
+fn a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller() {
+    let (code, out) = interrupt_a_running_verb(true);
+    assert!(
+        out.contains("cleanup-line"),
+        "the cleanup line was lost: {out:?}"
+    );
+    assert_eq!(code, Some(3), "the box passes the verb's exit code through");
+}
+
 #[test]
 fn a_box_failed_record_does_not_change_the_run() {
     let fx = fixture();

@@ -12,7 +12,7 @@
 mod env;
 mod out;
 mod run;
-mod signals;
+pub(crate) mod signals;
 mod stamp_key;
 
 use std::path::PathBuf;
