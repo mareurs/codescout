@@ -38,6 +38,7 @@ use crate::librarian::lifecycle::log::log_disagreement;
 /// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
 /// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims
 /// leading and trailing whitespace, so it shows fewer bytes than this measure.
+// cap-class: NOT_A_CAP — a threshold that turns a readme body above it into a `check` finding naming the size; nothing is read, shown or returned in part because of it
 const README_BODY_BUDGET: usize = 2000;
 
 /// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
