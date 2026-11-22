@@ -24,9 +24,13 @@ import gate_runs  # noqa: E402
 LANES = ("python", "fmt", "clippy", "lean", "default")
 
 
-def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, **exits):
-    """One result line, written with the pool log's own formatter, so the format is the writer's."""
+def result_line(checkout="/w/a", head="h1", kind="linked", who="gate.sh", total=500, behind=None, ahead=None, **exits):
+    """One result line, written with the pool log's own formatter, so the format is the writer's.
+
+    `behind` and `ahead` are written only when given: a line from before gate.sh wrote them has neither."""
     fields = [("who", who), ("pid", "100"), ("checkout", checkout), ("kind", kind), ("head", head)]
+    if behind is not None:
+        fields += [("base", "experiments"), ("behind", behind), ("ahead", ahead)]
     fields += [(f"exit_{lane}", exits.get(lane, 0)) for lane in LANES]
     fields += [("seconds_total", total)] + [(f"seconds_{lane}", 10) for lane in LANES]
     return gpl.format_line("result", fields)
@@ -103,6 +107,45 @@ class Summary(unittest.TestCase):
     def test_an_empty_population_has_no_median_and_zero_runs(self):
         s = gate_runs.summarize([])
         self.assertEqual((s["runs"], s["median_total_s"]), (0, None))
+
+
+class Position(unittest.TestCase):
+    """Where a linked run stood against `experiments`: the signal that tells an integration gate from the rest."""
+
+    def positions(self, *lines):
+        rows = gate_runs.parse_results(list(lines))
+        gate_runs.summarize(rows)
+        return [r["position"] for r in rows]
+
+    def test_rebased_on_the_tip_with_commits_ahead_is_an_integration_candidate(self):
+        self.assertEqual(self.positions(result_line(behind=0, ahead=3)), ["integration"])
+
+    def test_a_tip_with_commits_the_head_lacks_is_a_run_before_the_rebase(self):
+        self.assertEqual(self.positions(result_line(behind=2, ahead=3)), ["behind"])
+
+    def test_nothing_ahead_is_level_and_not_a_candidate(self):
+        self.assertEqual(self.positions(result_line(behind=0, ahead=0)), ["level"])
+
+    def test_a_line_without_a_position_is_unknown_and_never_a_candidate(self):
+        self.assertEqual(self.positions(result_line()), ["unknown"])
+        bad = result_line(behind=0, ahead=1).replace("behind=0", "behind=none")
+        self.assertEqual(self.positions(bad), ["unknown"])
+
+    def test_a_main_checkout_row_has_no_position(self):
+        self.assertEqual(self.positions(result_line(kind="main", behind=0, ahead=1)), [None])
+
+    def test_the_summary_counts_first_runs_by_position_and_names_the_red_candidates(self):
+        rows = gate_runs.parse_results([
+            result_line(checkout="/w/a", head="h1", behind=0, ahead=1, lean=1),   # candidate, red
+            result_line(checkout="/w/a", head="h1", behind=0, ahead=1),           # rerun: not counted again
+            result_line(checkout="/w/b", head="h2", behind=0, ahead=2),           # candidate, green
+            result_line(checkout="/w/c", head="h3", behind=4, ahead=1, lean=1),   # before the rebase
+            result_line(checkout="/w/d", head="h4", behind=0, ahead=0),           # level
+            result_line(checkout="/w/e", head="h5"),                              # no position
+        ])
+        c = gate_runs.summarize(rows)["integration_candidates"]
+        self.assertEqual(c, {"runs": 2, "red": 1, "before_rebase": 1, "level": 1, "unknown": 1})
+
 
 
 def run_cli(*args, log_text=None):

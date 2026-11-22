@@ -1808,6 +1808,7 @@ eq "Z14b gate_runs.py reads both real lines: two runs, one red, the red lanes na
 ZR="$WORK/z-main"; ZW="$WORK/z-linked"; ZE="$WORK/z-events"; rm -rf "$ZR" "$ZW" "$ZE"
 git init -q "$ZR"
 git -C "$ZR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+git -C "$ZR" branch experiments
 git -C "$ZR" worktree add -q "$ZW" -b z-branch
 mkdir -p "$ZW/scripts"
 cp "$POOLDIR/gate.sh" "$POOLDIR/session_context.py" "$POOLDIR/session-context-v1.schema.json" "$ZW/scripts/"
@@ -1826,6 +1827,26 @@ eq "Z19 its checkout is the worktree, not the main checkout" "$(z_field "$zf" ch
 eq "Z20 with no lease the tier is none, and the changed tracked files are a whole number" \
     "$(z_field "$zf" tier) $(z_field "$zf" dirty_tracked | grep -c -E '^[0-9]+$')" "none 1"
 eq "Z20b and the run is a --check run" "$(z_field "$zf" check_only)" "1"
+# The position against `experiments`, read before the lanes ran: the signal that tells the integration gate (rebased on the
+# tip, commits ahead) from a run before the rebase. z-branch starts level with `experiments`.
+z_pos() { z_field "$1" base; z_field "$1" behind; z_field "$1" ahead; }
+z_at()  { grep '^result ' "$ZE" | sed -n "${1}p"; }
+z_linked_gate() {
+    ( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" \
+        GATE_TEST_TAG="$1" GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-$1" 2>&1
+}
+eq "Z21 a branch level with experiments is behind 0 ahead 0" "$(z_pos "$zf" | tr '\n' ' ')" "experiments 0 0 "
+git -C "$ZW" -c user.name=t -c user.email=t@t commit -q --allow-empty -m own
+z_linked_gate z6; rc=$?
+eq "Z22 a commit of its own makes it ahead 1, behind 0: the integration position" "$rc$(z_pos "$(z_at 2)" | tr '\n' ' ')" "0experiments 0 1 "
+git -C "$ZR" -c user.name=t -c user.email=t@t update-ref refs/heads/experiments \
+    "$(git -C "$ZR" -c user.name=t -c user.email=t@t commit-tree -m tip -p experiments 'experiments^{tree}')"
+z_linked_gate z7; rc=$?
+eq "Z23 a commit that experiments gained makes it behind 1, ahead 1: a run before the rebase" "$rc$(z_pos "$(z_at 3)" | tr '\n' ' ')" "0experiments 1 1 "
+git -C "$ZR" branch -q -D experiments
+z_linked_gate z8; rc=$?
+eq "Z24 with no experiments branch both are none, so the reader cannot call it an integration" "$rc$(z_pos "$(z_at 4)" | tr '\n' ' ')" "0experiments none none "
 rm -rf "$POOL" "$ZLOG" "$ZR" "$ZW" "$ZE" "$WORK/z-target"
 
 echo "AA. a kept RAM slot over the ceiling is emptied before it is admitted, so one slot cannot grow until the pool is full (bug 1a6ad4aa9d098477)"

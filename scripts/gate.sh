@@ -244,6 +244,15 @@ fi
 # among the Cargo lanes, and a red Python lane still lets every Cargo lane run. Its output is held in a
 # file and printed whole once it is joined, so it cannot interleave with a Cargo lane's.
 GATE_T0=$SECONDS
+# Where this checkout stands against the integration branch, read BEFORE the lanes run (the tip may move during them).
+# docs/RELEASE.md step 1 of § Integrating a Branch: the branch is rebased onto `experiments` (behind 0) and holds
+# commits of its own (ahead above 0) when the integration gate runs. A gate run at any other position is a run
+# before the rebase, which that section says proves nothing about the tip. `none` when `experiments` or HEAD is
+# missing (a fixture, a fresh clone): the reader then cannot call the run an integration candidate.
+GATE_BASE=experiments; GATE_BEHIND=none; GATE_AHEAD=none
+if gate_pos=$(git -C "$ROOT" rev-list --left-right --count "refs/heads/$GATE_BASE...HEAD" 2>/dev/null); then
+    read -r GATE_BEHIND GATE_AHEAD <<<"$gate_pos"
+fi
 # Wall seconds per lane, printed in the summary below: the gate's duration was recorded
 # nowhere (bug e1515917e4215c93), and duration is the dimension that grows with the tests.
 PY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codescout-gate-python.XXXXXX") || exit 2
@@ -331,7 +340,7 @@ if declare -F gate_pool_event >/dev/null 2>&1; then
     gate_pool_event result who=gate.sh pid="$$" checkout="$ROOT" kind="$GATE_KIND" \
         head="$(git -C "$ROOT" rev-parse --verify -q HEAD 2>/dev/null || echo none)" \
         dirty_tracked="$(( $(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l) ))" \
-        check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" \
+        check_only="$CHECK_ONLY" tier="${GATE_TIER:-none}" base="$GATE_BASE" behind="$GATE_BEHIND" ahead="$GATE_AHEAD" \
         exit_python="$PYTHON_LIGHT" exit_fmt="$FMT" exit_clippy="$CLIPPY" exit_lean="$LEAN" exit_default="$DEFAULT" fmt_state="$FMT_STATE" \
         seconds_total="$T_TOTAL" seconds_python="$T_PYTHON" seconds_fmt="$T_FMT" seconds_clippy="$T_CLIPPY" seconds_lean="$T_LEAN" seconds_default="$T_DEFAULT"
 fi

@@ -11,15 +11,22 @@ The line, written at the end of gate.sh (the contract between the two scripts, p
 tests/gate-slot.sh and by tests/test_gate_runs.py):
 
   event=result who=gate.sh pid= checkout= kind=main|linked head=<sha>|none dirty_tracked=N check_only=0|1
-  tier=ram|disk|none exit_python= exit_fmt= exit_clippy= exit_lean= exit_default= fmt_state=
-  seconds_total= seconds_python= seconds_fmt= seconds_clippy= seconds_lean= seconds_default=
+  tier=ram|disk|none base=experiments behind=N|none ahead=N|none exit_python= exit_fmt= exit_clippy= exit_lean=
+  exit_default= fmt_state= seconds_total= seconds_python= seconds_fmt= seconds_clippy= seconds_lean= seconds_default=
 
-`pid` is the gate's own, so it pairs the line with the `lease` and `end` lines of the same run.
+`pid` is the gate's own, so it pairs the line with the `lease` and `end` lines of the same run. `behind` and `ahead`
+are `git rev-list --left-right --count experiments...HEAD`, read before the lanes ran: the commits of `experiments`
+HEAD lacks, and the commits HEAD has beyond it. They are `none` when `experiments` or HEAD is missing.
 
 What the count is, and what it is not:
 
-  - A "first run" is the first result of one (checkout, head) in a LINKED worktree. Under the rule every gate run
-    there is an integration gate or a rerun of one. A rerun on the same head is a repeat of a red, or a flake.
+  - A "first run" is the first result of one (checkout, head) in a LINKED worktree. A rerun on the same head is a
+    repeat of a red, or a flake.
+  - A first run is NOT always an integration gate. Sessions gate a linked worktree before they rebase it, and the log
+    of 2026-11-22 held 42 first runs where the rule allows one per integration. An "integration candidate" is a first
+    run with behind 0 and ahead above 0: the position that docs/RELEASE.md § Integrating a Branch step 2 names. It is
+    a candidate, not proof, because a branch rebased and gated again without merging looks the same. A line from
+    before gate.sh wrote the position counts under "no position recorded".
   - It cannot tell a red of the code from a red of the machine. A full disk or a lock that timed out under load
     gives exit 100 like a failing assertion. The cause of each red is read from the gate's own output, by a person.
   - Only finished runs leave a line. A gate killed before its summary leaves none, so the count is a lower bound.
@@ -56,6 +63,7 @@ def parse_results(lines):
         except (KeyError, ValueError):
             continue
         dirty = fields.get("dirty_tracked", "")
+        behind, ahead = fields.get("behind", ""), fields.get("ahead", "")
         rows.append({
             "ts": fields.get("ts", ""),
             "kind": fields.get("kind", ""),
@@ -65,6 +73,9 @@ def parse_results(lines):
             "tier": fields.get("tier", ""),
             "fmt_state": fields.get("fmt_state", ""),
             "dirty_tracked": int(dirty) if dirty.isdigit() else None,
+            "base": fields.get("base", ""),
+            "behind": int(behind) if behind.isdigit() else None,
+            "ahead": int(ahead) if ahead.isdigit() else None,
             "check_only": fields.get("check_only", ""),
             "exits": exits,
             "seconds": seconds,
@@ -90,8 +101,29 @@ def mark_first_runs(rows):
     return rows
 
 
+def mark_positions(rows):
+    """Set row["position"] for a linked row: where HEAD stood against the integration branch when the run began.
+
+    "integration": rebased onto the tip (behind 0) with commits of its own (ahead above 0), the position of the
+    gate that docs/RELEASE.md § Integrating a Branch step 2 names. "behind": the tip held commits HEAD lacked, so
+    the run came before the rebase. "level": nothing ahead, nothing to integrate. "unknown": the line has no
+    position (a line from before gate.sh wrote it, or no `experiments` branch in that checkout). None for any other
+    kind of row. It is a candidate and not proof: a branch rebased and gated again without merging looks the same."""
+    for row in rows:
+        if row["kind"] != "linked":
+            row["position"] = None
+        elif row["behind"] is None or row["ahead"] is None:
+            row["position"] = "unknown"
+        elif row["behind"] > 0:
+            row["position"] = "behind"
+        else:
+            row["position"] = "integration" if row["ahead"] > 0 else "level"
+    return rows
+
+
 def summarize(rows):
     mark_first_runs(rows)
+    mark_positions(rows)
     red = [r for r in rows if red_lanes(r)]
     by_kind = {}
     for r in rows:
@@ -100,6 +132,7 @@ def summarize(rows):
         k["red"] += 1 if red_lanes(r) else 0
     first = [r for r in rows if r["first_run"] is True]
     again = [r for r in rows if r["first_run"] is False]
+    candidates = [r for r in first if r["position"] == "integration"]
     totals = [r["seconds"]["total"] for r in rows]
     return {
         "runs": len(rows),
@@ -107,6 +140,13 @@ def summarize(rows):
         "red": len(red),
         "by_kind": by_kind,
         "first_runs": {"runs": len(first), "red": sum(1 for r in first if red_lanes(r))},
+        "integration_candidates": {
+            "runs": len(candidates),
+            "red": sum(1 for r in candidates if red_lanes(r)),
+            "before_rebase": sum(1 for r in first if r["position"] == "behind"),
+            "level": sum(1 for r in first if r["position"] == "level"),
+            "unknown": sum(1 for r in first if r["position"] == "unknown"),
+        },
         "reruns": {"runs": len(again), "green": sum(1 for r in again if not red_lanes(r))},
         "median_total_s": statistics.median(totals) if totals else None,
     }
@@ -116,8 +156,9 @@ def render_row(row):
     lanes = ",".join(red_lanes(row)) or "green"
     minutes = row["seconds"]["total"] / 60
     first = {True: "first", False: "rerun", None: "-"}[row.get("first_run")]
+    position = row.get("position") or "-"
     return (f"{row['ts']}  {row['kind']:6s}  {row['checkout']}  {row['head'][:9]}  "
-            f"{minutes:5.1f} min  {first:5s}  {lanes}")
+            f"{minutes:5.1f} min  {first:5s}  {position:11s}  {lanes}")
 
 
 def render_report(rows, summary):
@@ -130,6 +171,10 @@ def render_report(rows, summary):
         out.append(f"  {kind}: runs {k['runs']}, red {k['red']}")
     f, a = summary["first_runs"], summary["reruns"]
     out.append(f"first runs of linked checkouts: {f['runs']}, red: {f['red']}")
+    c = summary["integration_candidates"]
+    out.append(f"  of them integration candidates (rebased on the tip, commits ahead): {c['runs']}, red: {c['red']}; "
+               f"before the rebase: {c['before_rebase']}, level with the tip: {c['level']}, "
+               f"no position recorded: {c['unknown']}")
     out.append(f"reruns of a head already run: {a['runs']}, green: {a['green']}")
     return "\n".join(out)
 
