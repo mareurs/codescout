@@ -657,7 +657,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 }
 
 const CARD_START: &str = "box core: the verbs every box has";
-const CORE_LINE: &str = "core: add check edit find help list now show (codescout box help)\n";
+const CORE_LINE: &str = "core: add check close edit find help list now show (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -2564,6 +2564,138 @@ fn core_edit_waits_for_the_write_lock_and_names_its_holder() {
         ],
     );
 }
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_close_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let body = body_file(&fx, "shipped\n");
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "close",
+            &key,
+            "done",
+            "--text",
+            "reason",
+            &body,
+        ],
+    );
+}
+
+// mutation: leave `close` out of the dispatch of `write` in `src/cli/boxes/mod.rs`; drop the
+// terminal-status check from `box_close_with`; drop the `git add -- <path> &&` of the commit line;
+// drop the already-closed refusal of `write::rewrite`.
+#[test]
+fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    // The entry is named by a fragment of its title; the reason comes raw from stdin.
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "residuals",
+            "close",
+            "cache pol",
+            "done",
+            "--text",
+            "reason",
+            "-",
+        ],
+        "shipped in 1.2\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: close {key}' -- {rel}"
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [key.as_str(), commit.as_str()],
+        "{stdout}"
+    );
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("\nstatus: done\n"), "{entry}");
+    assert!(entry.contains("## Goal\n\nkeep me\n"), "{entry}");
+    assert!(
+        entry.ends_with("\n## Closed\n\nshipped in 1.2\n"),
+        "{entry}"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("M {rel}")
+    );
+    // The printed line is runnable and commits that file alone.
+    let done = run_printed_commit(&fx, stdout.lines().nth(1).unwrap());
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): residuals: close {key}\n\n{rel}")
+    );
+
+    // An entry that is closed already refuses, whichever terminal status is asked for, and names
+    // the status it has.
+    let out = boxed(&fx, &["residuals", "close", &key, "done"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "NOT DONE — the entry {key} is closed already: its status is `done`"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+
+    // A status the readme does not declare terminal refuses and lists the terminal ones.
+    let other = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let other_rel = entry_rel(&other);
+    let before = std::fs::read_to_string(fx.root.join(&other_rel)).unwrap();
+    for (status, says) in [
+        (
+            "open",
+            "`open` is a `open` status of box `residuals`, not a terminal one",
+        ),
+        (
+            "blocked",
+            "`blocked` is a `blocked` status of box `residuals`, not a terminal one",
+        ),
+        (
+            "bogus",
+            "`bogus` is not a status that box `residuals` declares",
+        ),
+    ] {
+        let out = boxed(&fx, &["residuals", "close", &other, status]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{status}: {stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{status}: {stdout}");
+        assert!(stdout.contains(says), "{status}: {stdout}");
+        assert!(
+            stdout.contains("close with a terminal status: done"),
+            "{status}: {stdout}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fx.root.join(&other_rel)).unwrap(),
+            before,
+            "{status}: nothing was written"
+        );
+    }
+
+    // Without a reason only the status changes.
+    let out = boxed(&fx, &["residuals", "close", &other, "done"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let entry = std::fs::read_to_string(fx.root.join(&other_rel)).unwrap();
+    let body_of = |text: &str| text[text[3..].find("\n---\n").unwrap() + 8..].to_string();
+    assert!(entry.contains("\nstatus: done\n"), "{entry}");
+    assert_eq!(body_of(&entry), body_of(&before), "the body is as it was");
+}
 
 // mutation: remove the `write_lock::take` call from `write::add`; the verb then exits 0.
 #[test]
@@ -2601,7 +2733,7 @@ fn hand_written_entry(fx: &Fixture) -> String {
 // mutation: drop the `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs`;
 // the refusal is then the catalog's bare `unknown artifact id`.
 #[test]
-fn core_now_and_edit_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_reindex() {
+fn core_now_edit_and_close_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_reindex() {
     let fx = fixture();
     residuals_box(&fx);
     let key = hand_written_entry(&fx);
@@ -2617,6 +2749,15 @@ fn core_now_and_edit_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_r
             "keep me",
             "--new",
             "kept",
+        ],
+        vec![
+            "residuals",
+            "close",
+            &key,
+            "done",
+            "--text",
+            "reason",
+            &body,
         ],
     ] {
         let out = boxed(&fx, &args);
@@ -2684,4 +2825,106 @@ fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the
         "{:?}",
         rows[1]
     );
+}
+#[test]
+fn an_edit_and_a_close_run_and_their_refusals_are_recorded_as_call_box_rows_with_the_verb_and_the_reason(
+) {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let other = residual_with_body(&fx, "Retry budget", SECTIONS);
+    let rows_before = box_rows(&fx).len();
+    let body = body_file(&fx, "shipped\n");
+    // (the arguments, the reason of the refusal when the run is refused). A refused run is asked
+    // for with `--json`, which is not recorded; the reason is the one the answer holds.
+    let runs: Vec<(Vec<&str>, bool)> = vec![
+        (
+            vec![
+                "residuals",
+                "edit",
+                &key,
+                "--old",
+                "keep me",
+                "--new",
+                "kept",
+            ],
+            true,
+        ),
+        (
+            vec![
+                "residuals",
+                "edit",
+                "zzz-nothing",
+                "--old",
+                "a",
+                "--new",
+                "b",
+            ],
+            false,
+        ),
+        (
+            vec![
+                "residuals",
+                "close",
+                &key,
+                "done",
+                "--text",
+                "reason",
+                &body,
+            ],
+            true,
+        ),
+        (vec!["residuals", "close", &other, "open"], false),
+    ];
+    let mut reasons = Vec::new();
+    for (args, ok) in &runs {
+        let mut full = args.clone();
+        if !ok {
+            full.push("--json");
+        }
+        let out = boxed(&fx, &full);
+        if *ok {
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                text(&out.stdout)
+            );
+        } else {
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{args:?}: {}",
+                text(&out.stdout)
+            );
+            let v: serde_json::Value =
+                serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+            reasons.push(v["not_done"].as_str().unwrap().to_string());
+        }
+    }
+    let rows = box_rows(&fx);
+    let rows = &rows[rows_before..];
+    assert_eq!(rows.len(), runs.len(), "one row per run: {rows:?}");
+    let mut refused = reasons.iter();
+    for ((args, ok), row) in runs.iter().zip(rows) {
+        assert_eq!(
+            row.input,
+            serde_json::json!({"key": "residuals", "verb": args[1], "args": &args[2..]}),
+            "{row:?}"
+        );
+        if *ok {
+            assert_eq!(row.outcome, "success", "{row:?}");
+            assert_eq!(row.error_msg, None, "{row:?}");
+        } else {
+            let reason = refused.next().unwrap();
+            assert_eq!(row.outcome, "error", "{row:?}");
+            assert_eq!(
+                row.error_msg.as_deref(),
+                Some(format!("exit code 2: {reason}").as_str()),
+                "{row:?}"
+            );
+        }
+    }
+    assert!(reasons[1].contains("not a terminal one"), "{reasons:?}");
 }
