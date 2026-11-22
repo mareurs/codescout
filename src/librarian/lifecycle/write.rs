@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde_json::Value;
 
+use super::anchor::{Anchor, KEY_ANCHORS};
 use super::entry::{parse_entry, validate_entry, EntryMeta, EntryProblem, RESERVED};
 use super::log::{actor_token, LogEvent, LogItem, KEY_LOG};
 use super::naming::{entry_rel_path, entry_stem, slug, StemError, RESERVED_STEM};
@@ -360,6 +361,25 @@ fn append_log(fm: &mut Frontmatter, line: String) {
             items.push(Value::String(line));
         }
     }
+}
+
+/// Write the `anchors` list of `doc`, in the order given; an empty slice removes the key. This is
+/// the only writer of the key: the `doc` door and `fields` refuse it as a reserved name. The
+/// result is not re-read against a schema (the caller re-reads it with the rest of its edit);
+/// a document with no frontmatter is `NoFrontmatter`.
+pub fn set_anchors(doc: &str, anchors: &[Anchor]) -> Result<String, Vec<WriteProblem>> {
+    read_entry(doc)?;
+    edit_doc(doc, |fm| {
+        if anchors.is_empty() {
+            fm.extra.remove(KEY_ANCHORS);
+        } else {
+            fm.extra.insert(
+                KEY_ANCHORS.to_string(),
+                Value::Array(anchors.iter().map(|a| Value::String(a.render())).collect()),
+            );
+        }
+        Ok(())
+    })
 }
 
 /// Re-date the revisit of an entry without a status write: the entry's own status must need one,

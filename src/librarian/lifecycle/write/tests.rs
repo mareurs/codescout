@@ -721,6 +721,80 @@ fn a_reserved_key_is_refused_here() {
         }
     }
 }
+fn two_anchors() -> Vec<crate::librarian::lifecycle::anchor::Anchor> {
+    let h = "b".repeat(64);
+    ["src/a.rs#f", "scripts/g.sh"]
+        .iter()
+        .map(|t| {
+            crate::librarian::lifecycle::anchor::Anchor::parse(&format!("{t} sha256:{h}")).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn set_anchors_writes_then_an_empty_list_removes_the_key() {
+    let anchors = two_anchors();
+    let written = set_anchors(&doc("open"), &anchors).unwrap();
+    // The `#` of a symbol target stays inside one scalar: the read-back is the input, in order.
+    assert_eq!(read_entry(&written).unwrap().anchors, anchors);
+    let cleared = set_anchors(&written, &[]).unwrap();
+    assert!(!cleared.contains("anchors:"), "{cleared}");
+    assert!(read_entry(&cleared).unwrap().anchors.is_empty());
+}
+
+#[test]
+fn set_anchors_replaces_the_list_and_leaves_the_rest_of_the_entry() {
+    let anchors = two_anchors();
+    let first = set_anchors(&doc("open"), &anchors).unwrap();
+    let second = set_anchors(&first, &anchors[1..]).unwrap();
+    let m = read_entry(&second).unwrap();
+    assert_eq!(m.anchors, anchors[1..].to_vec());
+    assert_eq!(m.status, "open");
+    assert_eq!(m.entry_kind, read_entry(&doc("open")).unwrap().entry_kind);
+}
+
+#[test]
+fn set_anchors_on_a_document_with_no_frontmatter_is_refused() {
+    let problems = set_anchors("just text\n", &two_anchors()).unwrap_err();
+    assert!(
+        problems.contains(&WriteProblem::NoFrontmatter),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn anchors_is_refused_as_a_field_on_create_and_update() {
+    let mut i = input("friction", "Anchored");
+    i.fields
+        .insert("anchors".into(), json!(["src/a.rs sha256:x"]));
+    let problems = make(&i).unwrap_err();
+    assert!(
+        problems.contains(&WriteProblem::FieldReserved("anchors".into())),
+        "{problems:?}"
+    );
+    for edit in [Some(json!(["x"])), None, Some(Value::Null)] {
+        let got = change_fields(
+            &doc("open"),
+            &schema(),
+            &edits(&[("anchors", edit.clone())]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            got,
+            vec![WriteProblem::FieldReserved("anchors".into())],
+            "{edit:?}"
+        );
+    }
+    let got = upd(
+        &doc("open"),
+        &with_fields(&[("anchors", Some(json!(["x"])))]),
+    )
+    .unwrap_err();
+    assert!(
+        got.contains(&WriteProblem::FieldReserved("anchors".into())),
+        "{got:?}"
+    );
+}
 
 #[test]
 fn a_wrongly_typed_value_is_invalid() {
