@@ -11,7 +11,7 @@ source: operator decision 2026-11-21, f7852c214 and ac236872e
 status_since: 2026-11-21
 ---
 
-**Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments`, not pushed: `f7852c214` and `ac236872e`.
+**Decision, operator 2026-11-21, "for now".** A linked worktree commits on the targeted tests (`scripts/with-slot.sh cargo test`). It runs the full gate once, at integration, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only`. The shared checkout is unchanged. Landed on `experiments` in `f7852c214` and `ac236872e`.
 
 **Where the rule is written.** `CLAUDE.md` § Development Commands; `docs/RELEASE.md` § Commit Discipline and § Integrating a Branch into a Moving `experiments` (seven steps, the rebase first); `.codescout/system-prompt.md`; memory `development-commands`. What the decision gives up is in `docs/conventions/gate-ordering.md` § A linked worktree gates once, at integration.
 
@@ -33,4 +33,4 @@ status_since: 2026-11-21
 
 **Not yet tested.** The seven integration steps are written, not exercised. The first integration under them also tests the loop where the tip moves between the gate and the merge.
 
-**Revisit.** Decide to keep, extend or revert after ten counted integrations or after 30 days, whichever comes first. The number ten is a guess, not a measurement. The collection marks an open entry stale after 30 days.
+**Revisit.** Decide to keep, extend or revert after ten counted integrations or after 30 days, whichever comes first. The number ten is a guess, not a measurement. Only the 30 days has a prompt: the collection marks an open entry stale after 30 days, and the hot view shows the flag. Nothing counts integrations. When the flag shows, or when you integrate a branch, run `python3 -I scripts/gate_runs.py --kind linked` and compare its count of first runs with ten. The entry stays `open`: the decision waits for nothing, so `blocked` with `revisit_by` does not fit.
