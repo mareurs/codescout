@@ -7,7 +7,7 @@ title: 'The default box: the root box keeps entries in a runtime ledger: design'
 
 # The default box: design
 
-**Status:** draft, waiting for the operator's approval. Written 2026-11-22 from a conversation with the operator. Builder check done the same day (see the last section).
+**Status:** approved by the operator on 2026-11-22 ("ok, go"), after the builder check. Written 2026-11-22 from a conversation with the operator. Builder check done the same day (see the last section).
 **Rests on:** box core part 2 (the write verbs; branch `feat/box-core-part-2-20261121`), the plan for `promote` and `end` (`docs/superpowers/plans/2026-11-22-box-promote-and-end.md`, not executed), and the batched-commits design (`docs/superpowers/specs/2026-11-22-box-batched-commits-design.md`, draft; branch `feat/box-batched-commits-20261122`).
 **Continues:** horizon entry `2026-11-18-the-root-box-is-the-runtime-box-with-verbs-from-the-binary`.
 
