@@ -115,7 +115,7 @@ The **date a decision left force** is the date of the first `log` item whose new
 
 1. **Refuse before any write** when: an `<old>` does not resolve to exactly one entry in the repository (an ambiguous key names every file it fits); an `<old>` is not of kind `decision`; an `<old>` has left force already; the box of an `<old>` or the box `<key>` does not declare `superseded: terminal` or the `decision` kind; an anchor cannot be hashed or its file differs from `HEAD` (D3).
 2. **Write the new entry** with the create path of `add`, but without `add`'s commit step: kind `decision`, one `**Supersedes:** [[<old>]]` line per target at the top of the body, the anchors in frontmatter.
-3. **Close each old entry** with the path of `close <old> superseded`, with the reason `Superseded by [[<new>]].` The old body is not otherwise changed. Its `log` gets `<date> <from> -> superseded <actor>`.
+3. **Close each old entry** with the path of `close <old> superseded`, with the reason line `**Superseded by:** [[<new>]]` (a column-0 label line, so the reader follows it as the successor link without scanning other boxes). The old body is not otherwise changed. Its `log` gets `<date> <from> -> superseded <actor>`.
 4. **Commit.** Under `commit: new-entries` the verb commits nothing and prints one commit line that names every file it wrote (`commit_with` refuses paths outside one box folder, and committing the new entry before step 3 would publish the half-done state). Under `commit: batched` the batch records every file.
 
 `<old>` may be in another box, and may be in an archived stream.
@@ -140,7 +140,7 @@ anchors:
 - 'scripts/gate.sh sha256:91ab…'
 ```
 
-- `anchors` becomes the eighth `RESERVED` name. The door refuses it as a field (`render_entry`, `apply_fields`), and it stays refused there: the `doc` tool and `codescout call doc` get no `anchors` parameter. Only the core verbs `supersede`, `reaffirm` and `add` (for kind `decision`, with `--anchor`) write it, through a lifecycle write function that takes anchor targets, not hashes, and computes each hash itself. *(Writer's call.)*
+- `anchors` becomes the eighth `RESERVED` name. The door refuses it as a field (`render_entry`, `apply_fields`), and it stays refused there: the `doc` tool and `codescout call doc` get no `anchors` parameter. Only the core verbs `supersede`, `reaffirm` and `add` (for kind `decision`, with `--anchor`) write it, through `DocDoor::set_anchors`, a trait method whose default refuses; only the command-line door (`LibrarianDoor`) implements it, in-crate, from targets whose hashes the binary computes. Box functions reach a file only through the `DocDoor` (box core part 2), and its JSON `call` refuses reserved names, so the method is the one seam that adds no public parameter. The MCP memory route keeps the default refusal; the timeline verbs are command-line verbs. *(Writer's call, revised in the plan scout, session log `F-2`.)*
 - One item is one line, `<target> sha256:<hex>`, so the list stays readable in a diff and needs no nested YAML.
 - The hash is SHA-256 of the target text with line ends normalised to LF and trailing whitespace removed from each line, so a CRLF checkout and a whitespace-only change do not mark a decision suspect.
 - **At write time the target must be committed as it is:** a write verb refuses an anchor whose file differs from `HEAD` (staged or unstaged), so a committed hash always matches committed code. *(Writer's call.)*
@@ -161,7 +161,7 @@ A decision in force is **suspect** when at least one reason holds. Each reason i
 Resolving a citation across boxes. *(Writer's call.)*
 
 - The reader builds a key index from the file names of the tracked markdown (`git ls-files '*.md'`, or a walk of the same set when git is absent): key to repository path. It parses only the files that the decisions cite, and for reason 3 the files those cited decisions cite. It never parses the 3152 files.
-- Only a citation whose key maps to exactly one file counts. A key that maps to two or more files is shown as `rests on [[k]], which names 2 documents` and makes the decision suspect, because the reader cannot tell which one it rests on.
+- Only a citation whose key maps to exactly one file counts. A key that maps to two or more files is shown as `rests on [[k]], which names 2 documents` and makes the decision suspect, because the reader cannot tell which one it rests on. A key that maps to no file is shown as `rests on [[k]], which names no document` and makes the decision suspect too: a deleted or renamed decision is a change under it. *(Writer's call.)*
 - Nothing is written when an agent reads.
 
 **Clearing a suspect mark.** `codescout box <key> reaffirm <entry> [--anchor A]... [--text reason -]` records that the decision still holds:
@@ -176,7 +176,7 @@ Resolving a citation across boxes. *(Writer's call.)*
 
 - `codescout box <key> decisions [--at <date>] [--json]`: the decisions of box `<key>` in force, each with its state (fresh, suspect with reasons, unanchored), title, key, status, `created` and `status_since`; then one line with the count of superseded and dropped decisions that are hidden. `--at <date>` lists the decisions in force on that date: `created` on or before it, and not left force on or before it (D1); it shows no fresh or suspect state.
 - `codescout box <key> timeline [--since <date>] [--entry <entry>] [--json]`: the history of the decisions of box `<key>`, oldest first. One line per item: `created` (from the first `log` item, or the `created` field when the entry has no log), every status change and confirmation from `log`, and every supersession, written as `<old> superseded by <new> (<box>)`. Same date: ordered by entry key (operator decision 7). `--entry` follows one decision's chain of predecessors and successors across boxes.
-- `codescout box decisions` and `codescout box timeline` (the root, no key): the same over every box of the repository, archived stream folders included (operator decision 6).
+- `codescout box decisions` and `codescout box timeline` (the root, no key): the same over every box of the repository, archived stream folders included (operator decision 6). `decisions` and `timeline` join `help`, `new` and `scratch` as reserved keys (`RESERVED_KEYS`, `src/cli/boxes/new.rs`), so no box can take either name. *(Writer's call.)*
 - **The open view** (`codescout box <key>`) adds one line when the box holds decisions: `decisions: N in force, M suspect (codescout box <key> decisions)`.
 - **The hot view** shows a suspect decision as a hot entry with the flag `suspect` and its first reason, ranked with the `stale` and `revisit due` flags. It uses the same key index as D4. If the measurement of build step 2 shows that the index does not fit the 3000 ms budget of `hot-view.mjs` beside the other collections, the hot view shows reason 1 and same-box reasons only and says so in its scope line. *(Writer's call.)*
 - **`codescout box <key> check`** (`findings()` in `src/cli/boxes/check.rs`) gains two findings, for the decisions of box `<key>` only: `supersedes_target_live` (D2) and `decision_suspect` (one per suspect decision). A suspect decision makes the `check` of its own box exit 1, and the `check` of no other box. Its scope line changes to say that cited decisions in other folders are read for these two findings. The pure `lifecycle::checks` module and `CHECK_NAMES` do not change. *(Writer's call.)*
@@ -270,3 +270,7 @@ A fresh Opus subagent read the first draft as a builder. Its six questions and s
 6. `supersede` commits nothing and prints one commit line (D2).
 7. Suspect propagates one level (D4); reaffirming a decision does not clear a mark inherited from a suspect decision it rests on.
 8. A `## Reaffirmed` section in the body holds reaffirmation reasons (D4).
+9. `anchors` reaches the file through `DocDoor::set_anchors` (default: refuse), implemented only by the command-line door; the timeline verbs are not on the MCP memory route (D3, session log `F-2`).
+10. A citation whose key names no document makes the decision suspect, like an ambiguous one (D4).
+11. The old decision's `## Closed` section holds `**Superseded by:** [[new]]` as a label line, the successor link the reader follows (D2).
+12. `decisions` and `timeline` become reserved box keys (D5).
