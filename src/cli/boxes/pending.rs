@@ -34,6 +34,9 @@ const ROOT_LINE_BYTES: usize = 240;
 pub(super) struct Pending {
     /// `(session id, records)` for each session that has records, in id order.
     pub sessions: Vec<(String, usize)>,
+    /// `(session id, reason)` of the last flush of a session with records that did not end clean
+    /// (`failed` or `stands`), kept by that flush.
+    pub failures: Vec<(String, String)>,
     /// `(path, reason)` for each chain a flush would leave alone; the reason names the hand commit.
     pub stuck: Vec<(String, String)>,
     /// `(session file name, 1-based line)` of each line that is not a record.
@@ -74,6 +77,11 @@ pub(super) fn read(root: &Path) -> Pending {
         torn: set.torn.clone(),
         ..Pending::default()
     };
+    out.failures = batch::read_last(root)
+        .into_iter()
+        .filter(|(sid, _)| out.sessions.iter().any(|(s, _)| s == sid))
+        .map(|(sid, last)| (sid, format!("{}: {}", last.kind, last.reason)))
+        .collect();
     let all = batch::chains(&set);
     if all.is_empty() {
         return out;
@@ -99,6 +107,14 @@ pub(super) fn read(root: &Path) -> Pending {
 }
 
 impl Pending {
+    /// What the last flush of `sid` left unsaid to the agent, when it did not end clean.
+    fn failure_of(&self, sid: &str) -> Option<&str> {
+        self.failures
+            .iter()
+            .find(|(s, _)| s == sid)
+            .map(|(_, why)| why.as_str())
+    }
+
     /// The stuck paths inside the folder `dir` (repo-relative) of a box.
     fn stuck_in(&self, dir: &str) -> impl Iterator<Item = &(String, String)> {
         let prefix = format!("{}/", dir.trim_end_matches('/'));
@@ -123,6 +139,10 @@ impl Pending {
         let mut t = String::new();
         for (sid, n) in self.sessions.iter().take(ROOT_SHOWN) {
             t.push_str(&format!("pending: {n} records of session {}\n", sid8(sid)));
+            if let Some(why) = self.failure_of(sid) {
+                let line = format!("flush failed: {why}");
+                t.push_str(&format!("{}\n", one_line_bytes(&line, ROOT_LINE_BYTES)));
+            }
         }
         if let Some(more) = self
             .sessions
@@ -173,7 +193,10 @@ impl Pending {
         value["pending"] = Value::Array(
             self.sessions
                 .iter()
-                .map(|(sid, n)| json!({"session": sid, "records": n}))
+                .map(|(sid, n)| match self.failure_of(sid) {
+                    Some(why) => json!({"session": sid, "records": n, "flush_failed": why}),
+                    None => json!({"session": sid, "records": n}),
+                })
                 .collect(),
         );
         value["stuck"] = Self::stuck_json(self.stuck.iter());

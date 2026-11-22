@@ -249,6 +249,67 @@ pub fn record_writes(root: &Path, recs: &[BatchRecord]) -> Result<()> {
     f.write_all(text.as_bytes())
         .with_context(|| format!("cannot append to {}", file.display()))
 }
+/// The last flush of a session that did not end clean, kept beside its records as
+/// `<session>.last`, so a view can say why the records still wait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastOutcome {
+    /// `failed` (the commit step did not commit) or `stands` (a commit exists and needs a hand).
+    pub kind: String,
+    pub reason: String,
+    /// A record time ([`record_time`]).
+    pub at: String,
+}
+
+fn last_path(root: &Path, session: &str) -> Result<PathBuf> {
+    session_file_name(session)?;
+    Ok(root.join(BATCH_DIR).join(format!("{session}.last")))
+}
+
+/// Keep the outcome of a flush that did not end clean for `session`, replacing an earlier one.
+pub fn write_last(root: &Path, session: &str, kind: &str, reason: &str) -> Result<()> {
+    let file = last_path(root, session)?;
+    make_state_dir(&root.join(BATCH_DIR))?;
+    let last = LastOutcome {
+        kind: kind.to_string(),
+        reason: reason.to_string(),
+        at: record_time(SystemTime::now()),
+    };
+    let text = serde_json::to_string(&last).context("cannot serialise a flush outcome")?;
+    crate::util::fs::atomic_write(&file, &format!("{text}\n"))
+        .with_context(|| format!("cannot write {}", file.display()))
+}
+
+/// Forget the outcome kept for `session`; none kept is no error.
+pub fn clear_last(root: &Path, session: &str) -> Result<()> {
+    let file = last_path(root, session)?;
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("cannot delete {}", file.display())),
+    }
+}
+
+/// The outcome kept for each session, by session id. A file that does not parse is skipped, and a
+/// folder that does not exist keeps none.
+pub fn read_last(root: &Path) -> BTreeMap<String, LastOutcome> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(root.join(BATCH_DIR)) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(sid) = name.strip_suffix(".last") else {
+            continue;
+        };
+        let parsed = std::fs::read_to_string(entry.path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<LastOutcome>(&t).ok());
+        if let Some(last) = parsed {
+            out.insert(sid.to_string(), last);
+        }
+    }
+    out
+}
 
 /// Every record on disk, by session, and the lines that did not parse.
 #[derive(Debug, Default)]
@@ -438,6 +499,14 @@ pub fn remove_paths(root: &Path, paths: &BTreeSet<String>) -> Result<()> {
         if records_left == 0 {
             std::fs::remove_file(&file)
                 .with_context(|| format!("cannot delete {}", file.display()))?;
+            // The outcome kept for the session goes with its file.
+            if let Some(sid) = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".jsonl"))
+            {
+                clear_last(root, sid)?;
+            }
         } else {
             let mut text = kept.join("\n");
             text.push('\n');
@@ -854,6 +923,38 @@ mod tests {
             cs.iter().find(|c| c.path == "d/b.md").unwrap().records,
             vec![other]
         );
+    }
+
+    // mutation: `remove_paths` leaves `<sid>.last` of a deleted session file, or `session_files`
+    // takes `.last` files for record files.
+    #[test]
+    fn the_kept_flush_outcome_goes_with_its_session_file_and_is_no_record_file() {
+        let root = scratch();
+        let r = rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1));
+        record_write(root.path(), &r).unwrap();
+        write_last(root.path(), "s1", "failed", "a hook said no").unwrap();
+        write_last(root.path(), "s2", "stands", "check the tip").unwrap();
+        let kept = read_last(root.path());
+        assert_eq!(kept["s1"].kind, "failed");
+        assert_eq!(kept["s1"].reason, "a hook said no");
+        assert!(is_record_time(&kept["s1"].at));
+        assert_eq!(kept.len(), 2);
+        // Neither `.last` file is a session file, a record or a torn line.
+        let set = read_records(root.path()).unwrap();
+        assert_eq!(set.by_session.keys().collect::<Vec<_>>(), vec!["s1"]);
+        assert!(set.torn.is_empty(), "{:?}", set.torn);
+        assert_eq!(session_files(root.path()).unwrap().len(), 1);
+        // The file of s1 goes: its outcome goes with it; the outcome of s2 (no file) stays.
+        let paths: BTreeSet<String> = ["d/a.md".to_string()].into();
+        remove_paths(root.path(), &paths).unwrap();
+        assert!(!session_file(root.path(), "s1").exists());
+        let kept = read_last(root.path());
+        assert_eq!(kept.keys().collect::<Vec<_>>(), vec!["s2"]);
+        // Clearing one that is not kept is no error.
+        clear_last(root.path(), "s1").unwrap();
+        clear_last(root.path(), "s2").unwrap();
+        assert!(read_last(root.path()).is_empty());
+        assert!(write_last(root.path(), "a/b", "failed", "x").is_err());
     }
 
     #[test]

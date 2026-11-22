@@ -160,6 +160,7 @@ fn flush_locked(
     let all = batch::chains(&set);
     let taken = taken_chains(root, &set, &all, who, liveness, now)?;
     if taken.is_empty() {
+        keep_outcome(root, who, &[], &report);
         return Ok(report);
     }
     // Every check below reads this commit, and the commit step must stand on it too.
@@ -184,6 +185,7 @@ fn flush_locked(
     if !eligible.is_empty() {
         commit_eligible(git, who, &base, &eligible, &mut report, &mut settled)?;
     }
+    keep_outcome(root, who, &eligible, &report);
     if !settled.is_empty() {
         batch::remove_paths(root, &settled).with_context(|| {
             let made = match (&report.sha, &report.stands) {
@@ -199,6 +201,33 @@ fn flush_locked(
     }
     report.done.sort();
     Ok(report)
+}
+
+/// Keep what a flush that did not end clean says (`failed` or `stands`) for each session whose
+/// records it touched (the flushing session and the sessions of the `eligible` chains), where the
+/// views read it ([`batch::write_last`]); a clean flush forgets it. A flush that did not commit
+/// because `HEAD` moved changes nothing: the next flush judges again. Keeping it is best effort: a
+/// view that lacks the line is no reason to fail a flush.
+fn keep_outcome(root: &Path, who: &Flusher, eligible: &[&Chain], report: &FlushReport) {
+    let mut sessions: BTreeSet<&str> = eligible
+        .iter()
+        .flat_map(|c| c.records.iter().map(|r| r.session.as_str()))
+        .collect();
+    if let Flusher::Session { id, .. } = who {
+        sessions.insert(id);
+    }
+    let outcome = match (&report.failed, &report.stands) {
+        (Some(reason), _) => Some(("failed", reason)),
+        (None, Some(reason)) => Some(("stands", reason)),
+        (None, None) if report.moved.is_some() => return,
+        (None, None) => None,
+    };
+    for sid in sessions {
+        let _ = match outcome {
+            Some((kind, reason)) => batch::write_last(root, sid, kind, reason),
+            None => batch::clear_last(root, sid),
+        };
+    }
 }
 
 /// `held`, asked once per session: the lookup runs a git process.
@@ -1317,6 +1346,62 @@ mod tests {
         assert_eq!(report.torn, vec![("s1.jsonl".to_string(), 2)]);
         assert_eq!(report.committed, vec![A.to_string()]);
         assert_eq!(file_text(&t, "s1"), None);
+    }
+
+    // mutation: do not keep the outcome, keep it on a clean flush, or read `.last` as a record file.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_flush_leaves_its_reason_for_the_views_and_a_clean_flush_removes_it() {
+        use crate::cli::boxes::pending;
+        use std::os::unix::fs::PermissionsExt;
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        // A second path that stays stuck, so the session file outlives the clean flush below and
+        // only the flush itself can remove the kept outcome.
+        add(&t, "s1", B, "b\n", 2);
+        t.write(B, "b edited after its record\n");
+        let hook = t.repo.path().join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho no commits today\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let report = run_session(&t, "s1");
+        assert!(report.failed.is_some(), "{report:?}");
+        let last = t.repo.path().join(BATCH_DIR).join("s1.last");
+        assert!(last.is_file(), "the outcome is kept beside the records");
+        // The kept outcome is no record file.
+        let set = batch::read_records(t.repo.path()).unwrap();
+        assert_eq!(set.by_session.keys().collect::<Vec<_>>(), ["s1"]);
+        assert!(set.torn.is_empty(), "{:?}", set.torn);
+        // The views say it next to the session's `pending:` line.
+        let view = pending::read(t.repo.path());
+        let text = view.root_text();
+        let (p, f) = (
+            text.find("pending: 2 records of session s1").unwrap(),
+            text.find("flush failed: failed: ").expect(&text),
+        );
+        assert!(p < f && text.contains("no commits today"), "{text}");
+        let mut json = serde_json::json!({});
+        view.root_json(&mut json);
+        assert!(
+            json["pending"][0]["flush_failed"]
+                .as_str()
+                .is_some_and(|s| s.contains("no commits today")),
+            "{json}"
+        );
+        // A later clean flush commits, removes the records and the kept outcome.
+        std::fs::remove_file(&hook).unwrap();
+        let report = run_session(&t, "s1");
+        assert!(
+            report.failed.is_none() && report.sha.is_some(),
+            "{report:?}"
+        );
+        assert!(
+            t.repo.path().join(BATCH_DIR).join("s1.jsonl").exists(),
+            "the stuck path keeps the session file"
+        );
+        assert!(!last.exists(), "a clean flush removes the kept outcome");
+        assert!(!pending::read(t.repo.path())
+            .root_text()
+            .contains("flush failed"));
     }
 
     // mutation: remove the records whatever the commit step said.
