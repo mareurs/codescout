@@ -188,6 +188,76 @@ mod tests {
         MemoryStore::from_dir(dir.join(".codescout/memories")).unwrap()
     }
 
+    /// The most calls `retry_on_lock_timeout` makes: the first, and three more.
+    const ATTEMPTS: usize = 4;
+
+    /// `call`, again while it fails with the write-lock timeout, up to `ATTEMPTS` calls in all. The
+    /// timeout is the designed answer to a contended lease (the tool tells its caller to retry), so a
+    /// test that makes two writers contend on purpose must retry it as that caller would; any other
+    /// error, and the last timeout, are returned as they are.
+    fn retry_on_lock_timeout<T>(
+        mut call: impl FnMut() -> Result<T, GuardedWriteError>,
+    ) -> Result<T, GuardedWriteError> {
+        let mut attempt = 1;
+        loop {
+            match call() {
+                Err(GuardedWriteError::Failed(e))
+                    if attempt < ATTEMPTS
+                        && e.downcast_ref::<crate::memory::LockTimedOut>().is_some() =>
+                {
+                    attempt += 1;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn timed_out() -> GuardedWriteError {
+        GuardedWriteError::Failed(crate::memory::LockTimedOut.into())
+    }
+
+    #[test]
+    fn a_lock_timeout_is_retried_until_the_call_succeeds() {
+        let mut calls = 0;
+        let result = retry_on_lock_timeout(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(timed_out())
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(result.unwrap(), 3);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_lock_timeout_is_given_up_after_the_last_attempt() {
+        let mut calls = 0;
+        let result = retry_on_lock_timeout(|| -> Result<(), _> {
+            calls += 1;
+            Err(timed_out())
+        });
+        assert_eq!(calls, ATTEMPTS);
+        assert!(
+            matches!(result, Err(GuardedWriteError::Failed(e)) if e.downcast_ref::<crate::memory::LockTimedOut>().is_some()),
+            "the last timeout comes back as it is"
+        );
+    }
+
+    #[test]
+    fn an_error_that_is_not_the_lock_timeout_is_not_retried() {
+        let mut calls = 0;
+        let result = retry_on_lock_timeout(|| -> Result<(), _> {
+            calls += 1;
+            Err(GuardedWriteError::Failed(anyhow::anyhow!("disk full")))
+        });
+        assert_eq!(calls, 1);
+        assert!(
+            matches!(result, Err(GuardedWriteError::Failed(e)) if e.to_string() == "disk full")
+        );
+    }
+
     /// Both threads pass a barrier together, and each holds its edit for 150 ms. A read taken
     /// before the lease would give both threads the original document, so neither edit would see
     /// the other's section and the second write would erase the first one's section.
@@ -206,12 +276,14 @@ mod tests {
                 let (store, barrier, saw_other) = (&store, &barrier, &saw_other);
                 s.spawn(move || {
                     barrier.wait();
-                    guarded_section_write(store, None, "notes", |doc| {
-                        if doc.contains(&format!("## {other}")) {
-                            saw_other.fetch_add(1, Ordering::SeqCst);
-                        }
-                        std::thread::sleep(Duration::from_millis(150));
-                        append_to_section(doc, mine, &format!("{mine} body"))
+                    retry_on_lock_timeout(|| {
+                        guarded_section_write(store, None, "notes", |doc| {
+                            if doc.contains(&format!("## {other}")) {
+                                saw_other.fetch_add(1, Ordering::SeqCst);
+                            }
+                            std::thread::sleep(Duration::from_millis(150));
+                            append_to_section(doc, mine, &format!("{mine} body"))
+                        })
                     })
                     .unwrap();
                 });
