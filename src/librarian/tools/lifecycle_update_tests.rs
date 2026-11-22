@@ -332,6 +332,173 @@ async fn an_entry_with_kind_bug_gets_no_closed_stamp() {
         "{text}"
     );
 }
+/// A ledger `d` of bugs, with the status words of the `issues` template that the closing checks
+/// read, and the `no_fix_commit` field a box bug uses to say it has no fix commit.
+const BUGS_LEDGER: &str = "---\ntitle: Bugs\nentry_kinds: [bug, friction]\n\
+    statuses: {open: open, fixed: terminal, mitigated: terminal, wontfix: terminal}\n\
+    initial_status: open\nfields:\n  no_fix_commit: {type: scalar}\n---\n\n# Bugs\n";
+
+/// Where a box entry goes when it is archived: a folder of its box.
+const ARCHIVED: &str = "docs/trackers/ledgers/d/archive/2026-11-01-pick-x.md";
+
+/// The section a closed bug needs: a SHA and a patch-id, each on its own line.
+const FIX_PAIR: &str =
+    "\n## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n- **patch-id:** `e9f8df63b911`\n";
+
+/// A temp project holding the readme of the bugs ledger.
+fn bugs_project() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    write(tmp.path(), README, BUGS_LEDGER);
+    tmp
+}
+
+/// A box entry of `entry_kind` in `status`, with `tail` after its body.
+fn box_entry_text(entry_kind: &str, status: &str, tail: &str) -> String {
+    format!(
+        "---\nkind: entry\nentry_kind: {entry_kind}\ntitle: Pick X\nstatus: {status}\n\
+         status_since: 2026-11-01\ncreated: 2026-11-01\n---\n\n## Decision\n\nWe pick X.\n{tail}"
+    )
+}
+
+/// The fix-anchor advisory through the tool: an entry update takes its status change from
+/// `update_entry`, which clears the status of the patch, so the advisory must read the status the
+/// caller asked for. Calling `closing_advisory` directly cannot see that.
+#[tokio::test]
+async fn closing_a_box_bug_without_a_fix_anchor_returns_the_advisory_and_still_writes() {
+    for status in ["fixed", "mitigated"] {
+        let tmp = bugs_project();
+        let ctx = mk_ctx(tmp.path());
+        let id = seed(
+            &ctx,
+            tmp.path(),
+            ENTRY,
+            &box_entry_text("bug", "open", ""),
+            "entry",
+            "open",
+        );
+
+        let v = update(&ctx, &id, json!({"status": status})).await.unwrap();
+
+        let adv = v["fix_anchor_advisory"].as_str().expect("advisory present");
+        assert!(
+            adv.contains("no fix anchor") && adv.contains("codescout box d"),
+            "{status}: {adv}"
+        );
+        let text = read(tmp.path(), ENTRY);
+        assert!(has_line(&text, &format!("status: {status}")), "{text}");
+        assert_eq!(row(&ctx, &id).status, status, "the write must still happen");
+    }
+}
+
+#[tokio::test]
+async fn a_box_bug_closed_with_its_anchor_or_as_wontfix_or_of_another_kind_gets_no_advisory() {
+    let tmp = bugs_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        ENTRY,
+        &box_entry_text("bug", "open", ""),
+        "entry",
+        "open",
+    );
+    let v = update(&ctx, &id, json!({"status": "wontfix"}))
+        .await
+        .unwrap();
+    assert!(v["fix_anchor_advisory"].is_null(), "wontfix: {v}");
+
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        "docs/trackers/ledgers/d/2026-11-02-with-pair.md",
+        &box_entry_text("bug", "open", FIX_PAIR),
+        "entry",
+        "open",
+    );
+    let v = update(&ctx, &id, json!({"status": "fixed"})).await.unwrap();
+    assert!(
+        v["fix_anchor_advisory"].is_null(),
+        "the pair is declared: {v}"
+    );
+
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        "docs/trackers/ledgers/d/2026-11-03-no-commit.md",
+        &box_entry_text("bug", "open", ""),
+        "entry",
+        "open",
+    );
+    let v = update(
+        &ctx,
+        &id,
+        json!({"status": "fixed", "extra": {"no_fix_commit": "doc note only"}}),
+    )
+    .await
+    .unwrap();
+    assert!(v["fix_anchor_advisory"].is_null(), "no_fix_commit: {v}");
+
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        "docs/trackers/ledgers/d/2026-11-04-friction.md",
+        &box_entry_text("friction", "open", ""),
+        "entry",
+        "open",
+    );
+    let v = update(&ctx, &id, json!({"status": "fixed"})).await.unwrap();
+    assert!(
+        v["fix_anchor_advisory"].is_null(),
+        "another entry kind: {v}"
+    );
+}
+
+#[tokio::test]
+async fn moving_an_unanchored_box_bug_into_the_archive_is_refused_and_moves_nothing() {
+    let tmp = bugs_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        ENTRY,
+        &box_entry_text("bug", "fixed", ""),
+        "entry",
+        "fixed",
+    );
+
+    let err = super::mv::call(&ctx, json!({"id": id, "new_rel_path": ARCHIVED}))
+        .await
+        .expect_err("an unanchored fixed bug must not be archived");
+
+    let err = format!("{err:#}");
+    assert!(err.contains("no fix anchor"), "{err}");
+    assert!(
+        tmp.path().join(ENTRY).exists(),
+        "the file stays where it was"
+    );
+    assert!(!tmp.path().join(ARCHIVED).exists(), "nothing was moved");
+}
+
+#[tokio::test]
+async fn moving_an_anchored_box_bug_into_the_archive_succeeds() {
+    let tmp = bugs_project();
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(
+        &ctx,
+        tmp.path(),
+        ENTRY,
+        &box_entry_text("bug", "fixed", FIX_PAIR),
+        "entry",
+        "fixed",
+    );
+
+    super::mv::call(&ctx, json!({"id": id, "new_rel_path": ARCHIVED}))
+        .await
+        .expect("a fixed bug with its fix pair may be archived");
+
+    assert!(tmp.path().join(ARCHIVED).exists());
+    assert!(!tmp.path().join(ENTRY).exists());
+}
 
 /// I-1 through the tool: a stray key and an undeclared status, repaired in one call.
 #[tokio::test]

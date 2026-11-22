@@ -7725,6 +7725,20 @@ pub(crate) fn refuse_unanchored_archive(
     {
         return Ok(());
     }
+    // A `kind: bug` file leaves doctor's sweep when it is archived. A box entry was never in the
+    // sweep (it selects `kind = 'bug'`), so its refusal gives the reason that holds for it: the
+    // fix would have no pointer left.
+    let (patch_id_reason, anchor_reason) = if kind == "bug" {
+        (
+            "archiving it would take it out of `fix_anchor_missing_patch_id`, the only check that asks for the patch-id",
+            "archiving it would take it out of `terminal_status_without_fix_anchor`, the only check that asks for one",
+        )
+    } else {
+        (
+            "archiving it would leave the fix without a pointer that survives the rebase",
+            "archiving it would leave the fix without any pointer to it",
+        )
+    };
     // Two states reach here and they owe different edits, so they get different text: a record
     // that declared NOTHING owes both bullets; one that declared a SHA owes the half that
     // survives a rebase. Telling the second "declares no fix anchor" contradicts the file its
@@ -7734,8 +7748,7 @@ pub(crate) fn refuse_unanchored_archive(
             format!(
                 "doc(action=\"{surface}\") refused: this `{status}` bug declares a fix SHA but no \
                  patch-id, and a SHA alone orphans on the next rebase (`experiments` is rebased \
-                 after every ship); archiving it would take it out of \
-                 `fix_anchor_missing_patch_id`, the only check that asks for the patch-id"
+                 after every ship); {patch_id_reason}"
             ),
             format!(
                 "{} One update may add it and archive in the same call. Then archive.",
@@ -7746,8 +7759,7 @@ pub(crate) fn refuse_unanchored_archive(
     Err(LibrarianRecoverableError::with_hint(
         format!(
             "doc(action=\"{surface}\") refused: this `{status}` bug declares no fix anchor, and \
-             archiving it would take it out of `terminal_status_without_fix_anchor`, the only \
-             check that asks for one"
+             {anchor_reason}"
         ),
         format!(
             "{} One update may add it and archive in the same call. Then archive.",
@@ -25172,6 +25184,42 @@ body
             "/r/docs/trackers/ledgers/bugs/archive/x.md"
         )));
         assert!(!in_archive_dir(std::path::Path::new(BOX_ENTRY_PATH)));
+    }
+    #[test]
+    fn the_archive_refusal_of_a_box_entry_does_not_name_the_sweep_that_skips_it() {
+        // Doctor's sweep selects `kind = 'bug'`: a box entry was never in its population, so the
+        // refusal must not say that archiving takes the entry out of it.
+        let none = box_entry("bug", "fixed", "");
+        let err = format!(
+            "{:#}",
+            refuse_unanchored_archive("entry", "fixed", &none, "move").unwrap_err()
+        );
+        assert!(err.contains("no fix anchor"), "{err}");
+        assert!(!err.contains("terminal_status_without_fix_anchor"), "{err}");
+        let sha_only =
+            format!("{none}## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n");
+        let err = format!(
+            "{:#}",
+            refuse_unanchored_archive("entry", "fixed", &sha_only, "move").unwrap_err()
+        );
+        assert!(err.contains("patch-id"), "{err}");
+        assert!(!err.contains("fix_anchor_missing_patch_id"), "{err}");
+    }
+
+    #[test]
+    fn the_archive_refusal_of_a_bug_file_still_names_the_sweep() {
+        let err = format!(
+            "{:#}",
+            refuse_unanchored_archive("bug", "fixed", "## Summary\n\nFixed.\n", "move")
+                .unwrap_err()
+        );
+        assert!(err.contains("terminal_status_without_fix_anchor"), "{err}");
+        let sha_only = "## Fix provenance\n\n- **SHA:** `5a72304c` (`experiments`)\n";
+        let err = format!(
+            "{:#}",
+            refuse_unanchored_archive("bug", "fixed", sha_only, "move").unwrap_err()
+        );
+        assert!(err.contains("fix_anchor_missing_patch_id"), "{err}");
     }
 }
 /// The doctor reads `.codescout/cc_session_id` out of every unregistered `.worktrees/` entry, and

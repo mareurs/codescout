@@ -591,6 +591,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let original = crate::librarian::read_door::ReadDoor::new(super::managed_roots(ctx))
         .text_for_write(&full)
         .map_err(crate::librarian::read_door::ReadError::into_anyhow)?;
+    // A lifecycle entry's status change is taken by `update_entry` below and cleared from the
+    // patch, so the closing advisory reads the status the caller asked for, saved here.
+    let requested_status = a.patch.status.clone();
     // A lifecycle entry (`layout::place` gives `Role::Entry`; the frontmatter `kind` is not read)
     // takes its frontmatter change from `update_entry`, which validates the result. From here on
     // the generic code reads the changed text as `original` and a patch without `status`, `title`,
@@ -871,10 +874,10 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // A call that CLOSES a bug without leaving the recoverable fix pair is told so in the
     // response. It informs and never refuses: the write below always happens. Same predicate as
-    // the archive guard above (`doctor::fix_anchor_gap`), checked against the file as written.
+    // the archive guard above (`doctor::fix_anchor_gap`), checked against the file as written. It
+    // reads `requested_status`, not `patch.status`: for a box entry the patch no longer holds it.
     // docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
-    let fix_anchor_advisory = patch
-        .status
+    let fix_anchor_advisory = requested_status
         .as_deref()
         .and_then(|s| super::doctor::closing_advisory(&row.kind, &row.abs_path, s, &new_content));
 
