@@ -3562,6 +3562,30 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         "{stdout}"
     );
 }
+// mutation: remove the refusal of `--meaning=` and `--limit` from `read::find_args`; both are then
+// searched as text, and exit 0 with "no entry" for a text no one asked for.
+#[test]
+fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    for args in [
+        &["l", "find", "--meaning=retries"][..],
+        &["l", "find", "--limit", "3", "retries"][..],
+        &["l", "find", "--limit=3", "retries"][..],
+    ] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(
+            stdout.starts_with("NOT DONE — nothing was searched: "),
+            "{args:?}: {stdout}"
+        );
+        assert!(
+            stdout.contains("`--meaning \"<query>\"`"),
+            "{args:?}: the refusal names the right spelling: {stdout}"
+        );
+    }
+}
 
 // mutation: remove the `worktree_meaning_refusal` calls from `read::find_by_meaning` and
 // `read::find_through`; the worktree query then runs the index and exits 2 with another text.

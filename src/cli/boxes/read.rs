@@ -618,8 +618,33 @@ struct FindArgs {
 }
 
 /// The arguments after `find`: `--all` is the flag, and every other argument is the text, joined
-/// with one space. Text that is empty or only white space is refused.
+/// with one space. Text that is empty or only white space is refused. An argument that is the
+/// misspelling of the semantic search is refused too, and nothing is searched: `--meaning=<query>`
+/// (the query is the next argument of `--meaning`) and `--limit` or `--limit=N` (it belongs to
+/// `--meaning`). There is no way to look for such a text, since every other argument is text and
+/// there is no escape; each refusal names the right spelling.
 fn find_args(args: &[String]) -> Result<FindArgs, String> {
+    for arg in args {
+        let why = if arg.starts_with("--meaning=") {
+            format!(
+                "{} is not a flag: `--meaning` takes the query as the next argument, \
+                 `--meaning \"<query>\"`",
+                clipped(arg)
+            )
+        } else if arg == "--limit" || arg.starts_with("--limit=") {
+            format!(
+                "{} belongs to `--meaning`, and no `--meaning` is given: \
+                 `--meaning \"<query>\"` takes `--limit N`",
+                clipped(arg)
+            )
+        } else {
+            continue;
+        };
+        return Err(format!(
+            "nothing was searched: {why}; usage: {}",
+            usage("find")
+        ));
+    }
     let all = args.iter().any(|a| a == "--all");
     let text = args
         .iter()
@@ -2147,6 +2172,41 @@ mod tests {
     }
 
     #[test]
+    fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+        let r = box_of_four();
+        for rest in [
+            &["--meaning=retries"][..],
+            &["--limit", "3", "retries"][..],
+            &["--limit=3", "retries"][..],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.starts_with("NOT DONE — nothing was searched: "),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("`--meaning \"<query>\"`"),
+                "{rest:?}: {out:?}"
+            );
+        }
+        // `--json` is the same refusal.
+        let out = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["--limit", "3", "x"],
+            false,
+            true,
+        );
+        assert_eq!(out.code, 2);
+        assert_eq!(parse(&out)["done"], false);
+        // A text that merely holds the words is still searched.
+        let out = find_of(&r, &["meaning", "limit"]);
+        assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    #[test]
     fn find_reads_an_entry_whose_body_is_not_utf8_as_no_match_and_counts_it() {
         // The lenient loader refuses no box for an entry file that is not UTF-8, so a file that
         // `find_in` cannot read is one that changed after the box was loaded. The file is changed
@@ -2734,23 +2794,23 @@ mod tests {
         let door = PanicDoor {
             root: std::fs::canonicalize(r.path()).unwrap(),
         };
-        // Each is a `find` of part 1: a plain text, `--all`, and `--limit` (a flag of `--meaning`
-        // only, so here it is text), with the answer the folder path gives.
-        for args in [
-            &["one"][..],
-            &["--all", "gone"],
-            &["--limit", "3"],
-            &["new", "--json"],
-        ] {
+        // Each is a `find` of part 1: a plain text and `--all`, with the answer the folder path
+        // gives.
+        for args in [&["one"][..], &["--all", "gone"], &["new", "--json"]] {
             let out = found_through(&door, args, false).await.unwrap();
             let direct = find(r.path(), "k", &strings(args), false).unwrap();
             assert_eq!(out.code, 0, "{args:?}: {out:?}");
             assert_eq!(out.stdout, direct.stdout, "{args:?}");
         }
+        // `--limit` is a flag of `--meaning` only: without it the refusal is the folder path's, and
+        // the door is not called.
         let out = found_through(&door, &["--limit", "3"], false)
             .await
             .unwrap();
-        assert!(out.stdout.contains("hold \"--limit 3\""), "{out:?}");
+        let direct = find(r.path(), "k", &strings(&["--limit", "3"]), false).unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout, direct.stdout);
+        assert!(out.stdout.contains("nothing was searched"), "{out:?}");
     }
 
     #[tokio::test]
