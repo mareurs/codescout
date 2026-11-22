@@ -1,0 +1,1602 @@
+//! The decision verbs of the box core: `supersede`, `reaffirm`, and the `--anchor` of `add`.
+//!
+//! A decision is an entry of kind `decision` in a box whose readme declares that kind and the
+//! status `superseded` with the class `terminal`. These functions write through the same
+//! [`DocDoor`] as the other box functions, so the guards of `doc` apply unchanged, and they are
+//! command-line verbs: the anchors reach the file through [`DocDoor::set_anchors`], which only
+//! the command-line door implements.
+//!
+//! Every pre-check of a verb runs before its first write, so a refusal leaves every file as it
+//! was. Only the writes themselves can leave a half-done state, and then the error names the
+//! entry that was written and the command that finishes the job.
+//!
+//! No verb commits. The caller prints the one `git` line that commits every file written
+//! (`cli::boxes::write`), so a cross-box supersession is one commit and never publishes the new
+//! decision before its target is closed.
+
+use std::collections::BTreeSet;
+
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use super::boxes::{
+    box_declarations, entry_section, file_entry, locate_entry, refuse, rewrite_entry,
+    without_a_catalog_row, Declared, DocDoor, LiveDuplicate, NewBoxEntry,
+};
+use super::text::{append_to_section, replace_section};
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::Key;
+use crate::librarian::lifecycle::anchor::{prepare, Anchor};
+use crate::librarian::lifecycle::collection::load_collection_dir;
+use crate::librarian::lifecycle::entry::parse_entry;
+use crate::librarian::lifecycle::layout::{place, Role};
+use crate::librarian::lifecycle::schema::StatusClass;
+use crate::librarian::lifecycle::timeline::in_force;
+use crate::librarian::lifecycle::timeline::load::{
+    load_for_box, repo_markdown, DocSet, KeyIndex, Resolution,
+};
+use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
+use crate::librarian::read_door;
+use crate::tools::RecoverableError;
+
+/// The entry kind of a decision.
+const DECISION: &str = "decision";
+/// The status a decision ends in when a successor replaces it.
+const SUPERSEDED: &str = "superseded";
+
+/// The message of a refusal, or the one-line text of any other failure.
+fn reason_of(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<RecoverableError>() {
+        Some(r) => r.message.clone(),
+        None => e.to_string(),
+    }
+    .lines()
+    .map(str::trim)
+    .filter(|l| !l.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// `targets` as anchors, hashed from the files as they are in `HEAD`. Refused, with no write made,
+/// at the first target that cannot be anchored (the refusal names it).
+fn prepared(
+    root: &std::path::Path,
+    targets: &[String],
+    hint: impl Into<String>,
+) -> Result<Vec<Anchor>> {
+    prepare(root, targets).map_err(|e| refuse(e.to_string(), hint))
+}
+
+/// The hint of an anchor that cannot be written.
+const COMMIT_THE_TARGET: &str =
+    "an anchor names a file that is committed as it is: commit the file first, then repeat the call";
+
+/// Why the box `key`, which declares `declared`, cannot hold a superseded decision, or `None`.
+/// `new_box` also asks for the kind `decision`. The text names the line of the readme to add.
+fn undeclared(key: &str, declared: &Declared, new_box: bool) -> Option<String> {
+    let readme = format!("{}/readme.md", declared.dir);
+    if new_box && !declared.entry_kinds.iter().any(|k| k == DECISION) {
+        return Some(format!(
+            "box `{key}` does not declare the entry kind `{DECISION}` (it declares: {}); add \
+             `{DECISION}` to `entry_kinds:` in {readme}",
+            declared.entry_kinds.join(", ")
+        ));
+    }
+    match declared.statuses.get(SUPERSEDED).map(String::as_str) {
+        Some("terminal") => None,
+        Some(class) => Some(format!(
+            "box `{key}` declares `{SUPERSEDED}` as a `{class}` status, not a terminal one; make \
+             the line `{SUPERSEDED}: terminal` under `statuses:` in {readme}"
+        )),
+        None => Some(format!(
+            "box `{key}` does not declare the status `{SUPERSEDED}`; add the line \
+             `{SUPERSEDED}: terminal` under `statuses:` in {readme}"
+        )),
+    }
+}
+
+/// A decision that a supersession replaces: where its file is and which box holds it.
+struct Old {
+    key: String,
+    rel_path: String,
+    /// The key of the collection that holds the file (an archived stream folder included).
+    box_key: String,
+    /// The catalog id of the file.
+    id: String,
+}
+
+/// Each of `olds` (an entry key) as the one decision it names, in any box of the repository,
+/// archived stream folders included. Refused, naming the key: a key that names no file or more
+/// than one (an ambiguous key names every file it fits), a file that is not an entry of a box, an
+/// entry that is not a decision, a decision that has left force, a box that does not declare
+/// `superseded: terminal`, and a file the catalog has no row for (`doc` could not close it).
+/// Reads only: nothing is written.
+async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Result<Vec<Old>> {
+    let root = door.root();
+    let index = KeyIndex::from_paths(repo_markdown(root)?);
+    // The folder of each old, so that one load reads each box once.
+    let mut placed = Vec::new();
+    for old in olds {
+        let key = Key::parse(old).map_err(|_| {
+            refuse(
+                format!("`{old}` is not an entry key (lowercase letters, digits and dashes)"),
+                "name the decision by its full key: the file name without `.md`",
+            )
+        })?;
+        let path = match index.resolve(&key) {
+            Resolution::One(path) => path.to_string(),
+            Resolution::Many(paths) => {
+                return Err(refuse(
+                    format!(
+                        "the key `{old}` names {} files: {}; a supersession needs a key that \
+                         names one",
+                        paths.len(),
+                        paths.join(", ")
+                    ),
+                    "rename one of the files so that its key is its own, then repeat the call",
+                ))
+            }
+            Resolution::None => {
+                return Err(refuse(
+                    format!("no entry of this repository has the key `{old}`"),
+                    "name the decision by its full key (the file name without `.md`); \
+                     `codescout box <key> decisions` lists the keys of a box",
+                ))
+            }
+        };
+        match place(&path) {
+            Some(Ok(p)) if p.role == Role::Entry => placed.push((key, path, p)),
+            _ => {
+                return Err(refuse(
+                    format!("`{old}` ({path}) is not an entry of a box"),
+                    "a supersession replaces a decision, an entry of kind `decision` in a box",
+                ))
+            }
+        }
+    }
+    let dirs: BTreeSet<String> = placed
+        .iter()
+        .map(|(_, _, p)| p.collection_dir.clone())
+        .chain(std::iter::once(new_dir.to_string()))
+        .collect();
+    let dirs: Vec<String> = dirs.into_iter().collect();
+    let set: DocSet = load_for_box(root, &dirs)?;
+    let mut resolved = Vec::new();
+    for (key, path, placement) in placed {
+        let doc = set.doc_of(&key).map_err(|_| {
+            refuse(
+                format!("`{key}` ({path}) could not be read as a document"),
+                "fix the file, then repeat the call",
+            )
+        })?;
+        let meta = doc.meta.as_ref().ok_or_else(|| {
+            refuse(
+                format!("`{key}` ({path}) does not read as an entry"),
+                format!(
+                    "run `codescout box {} check` to see what is wrong with it",
+                    placement.collection
+                ),
+            )
+        })?;
+        if meta.entry_kind != DECISION {
+            return Err(refuse(
+                format!(
+                    "`{key}` is an entry of kind `{}`, and only a decision can be superseded",
+                    meta.entry_kind
+                ),
+                "name a decision, an entry of kind `decision`",
+            ));
+        }
+        if !in_force(meta) {
+            return Err(refuse(
+                format!(
+                    "`{key}` has left force already: its status is `{}`",
+                    meta.status
+                ),
+                "name a decision in force; `codescout box <key> decisions` lists them",
+            ));
+        }
+        let collection = load_collection_dir(root, &placement.collection_dir).map_err(|e| {
+            refuse(
+                format!("the box of `{key}` cannot be loaded: {e}"),
+                "fix the box",
+            )
+        })?;
+        let schema = collection.schema();
+        let declared = Declared {
+            dir: placement.collection_dir.clone(),
+            entry_kinds: schema.entry_kinds.clone(),
+            statuses: schema
+                .statuses
+                .iter()
+                .map(|(word, class)| {
+                    let class = match class {
+                        StatusClass::Open => "open",
+                        StatusClass::Blocked => "blocked",
+                        StatusClass::Deferred => "deferred",
+                        StatusClass::Terminal => "terminal",
+                    };
+                    (word.clone(), class.to_string())
+                })
+                .collect(),
+        };
+        if let Some(why) = undeclared(placement.collection.as_str(), &declared, false) {
+            return Err(refuse(
+                format!("`{key}` cannot be superseded: {why}"),
+                "a box that holds decisions declares `superseded: terminal`",
+            ));
+        }
+        let id = crate::librarian::ids::artifact_id_from_abs(&root.join(&path));
+        door.call(json!({ "action": "get", "id": id }))
+            .await
+            .map_err(|e| without_a_catalog_row(placement.collection.as_str(), &path, e))?;
+        resolved.push(Old {
+            key: key.to_string(),
+            rel_path: path,
+            box_key: placement.collection.to_string(),
+            id,
+        });
+    }
+    Ok(resolved)
+}
+
+/// The repo-relative path of the file `abs` names.
+fn rel_of(root: &std::path::Path, abs: &str) -> String {
+    std::path::Path::new(abs)
+        .strip_prefix(root)
+        .map(crate::util::fs::to_forward_slash)
+        .unwrap_or_else(|_| abs.to_string())
+}
+
+/// The key of a created entry: the answer's `key`, else the stem of its file.
+fn key_of_created(created: &Value, rel: &str) -> String {
+    created["key"].as_str().map_or_else(
+        || {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            name.strip_suffix(".md").unwrap_or(name).to_string()
+        },
+        str::to_string,
+    )
+}
+
+/// The commands that close each of `olds` by hand, one per line.
+fn close_commands(olds: &[&Old]) -> String {
+    olds.iter()
+        .map(|o| format!("codescout box {} close {} superseded", o.box_key, o.key))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Files a decision in the box `box_key` that replaces each of `olds` (an entry key, in any box),
+/// and closes each as `superseded`.
+///
+/// Before any write: every old is resolved through the key index of the repository and checked
+/// ([`resolve_olds`]), the box `box_key` must declare the kind `decision` and `superseded:
+/// terminal`, and `anchors` (targets, as `--anchor` gives them) are hashed at `HEAD`
+/// ([`prepare`]). Then the entry is filed with one `**Supersedes:** [[<old>]]` line per old above
+/// its body, its anchors are written, and each old gets the status `superseded` and the section
+/// `## Closed` with `**Superseded by:** [[<new>]]`. Nothing is committed.
+///
+/// A failure after the entry is filed leaves a decision whose target may still be in force: the
+/// error names the new key, what was closed and the command that closes the rest. Answers
+/// `{"key", "rel_path", "anchors": <count>, "closed": [{"key", "rel_path", "collection"}]}`.
+pub(crate) async fn box_supersede(
+    door: &dyn DocDoor,
+    box_key: &str,
+    olds: &[&str],
+    entry: &NewBoxEntry<'_>,
+    anchors: &[String],
+) -> Result<Value> {
+    let root = door.root();
+    let mut distinct: Vec<&str> = Vec::new();
+    for old in olds {
+        if !distinct.contains(old) {
+            distinct.push(old);
+        }
+    }
+    if distinct.is_empty() {
+        return Err(refuse(
+            "`supersede` needs the key of the decision it replaces",
+            "codescout box <key> supersede <old>... --title T --text body -",
+        ));
+    }
+    if let Some(kind) = entry.kind.filter(|k| *k != DECISION) {
+        return Err(refuse(
+            format!("a supersession files a decision, and the kind `{kind}` is not one"),
+            "leave the kind out",
+        ));
+    }
+    let declared = box_declarations(door, box_key).await?;
+    if let Some(why) = undeclared(box_key, &declared, true) {
+        return Err(refuse(
+            format!("`supersede` cannot file a decision in box `{box_key}`: {why}"),
+            "a box that holds decisions declares the kind `decision` and `superseded: terminal`",
+        ));
+    }
+    let resolved = resolve_olds(door, &distinct, &declared.dir).await?;
+    let hashed = prepared(root, anchors, COMMIT_THE_TARGET)?;
+
+    let mut body = String::new();
+    for old in &resolved {
+        body.push_str(&format!("**Supersedes:** [[{}]]\n", old.key));
+    }
+    if !entry.body.trim().is_empty() {
+        body.push('\n');
+        body.push_str(entry.body.trim_start_matches('\n'));
+    }
+    let new = NewBoxEntry {
+        kind: Some(DECISION),
+        title: entry.title,
+        body: &body,
+        status: entry.status,
+        fields: entry.fields,
+    };
+    let created =
+        file_entry(door, box_key, &new)
+            .await
+            .map_err(|e| match e.downcast::<LiveDuplicate>() {
+                Ok(dup) => refuse(
+                    format!(
+                        "box `{box_key}` already has a live entry with the title `{}`: {}",
+                        dup.title,
+                        rel_of(root, &dup.path)
+                    ),
+                    "a superseding decision needs a title of its own: give one with --title",
+                ),
+                Err(e) => e,
+            })?;
+    // From here on a write was made.
+    let abs = created["abs_path"].as_str().unwrap_or_default();
+    let new_rel = rel_of(root, abs);
+    let new_key = key_of_created(&created, &new_rel);
+    let id = created["id"].as_str().unwrap_or_default();
+    let all: Vec<&Old> = resolved.iter().collect();
+    if !hashed.is_empty() {
+        door.set_anchors(id, &hashed).await.map_err(|e| {
+            refuse(
+                format!(
+                    "the new decision `{new_key}` ({new_rel}) is written, but its anchors are \
+                     not: {}; no decision it replaces is closed yet",
+                    reason_of(&e)
+                ),
+                format!(
+                    "write its anchors with `codescout box {box_key} reaffirm {new_key} --anchor \
+                     <target>`, then close each decision it replaces: {}",
+                    close_commands(&all)
+                ),
+            )
+        })?;
+    }
+    let reason = format!("**Superseded by:** [[{new_key}]]\n");
+    let mut closed = Vec::new();
+    for (i, old) in resolved.iter().enumerate() {
+        let done = rewrite_entry(
+            door,
+            &old.box_key,
+            &old.id,
+            &old.rel_path,
+            Some(SUPERSEDED),
+            |body| Ok(replace_section(body, &entry_section(body, "Closed"), &reason)?.content),
+        )
+        .await;
+        if let Err(e) = done {
+            let rest: Vec<&Old> = resolved[i..].iter().collect();
+            let closed_so_far = if closed.is_empty() {
+                "none".to_string()
+            } else {
+                resolved[..i]
+                    .iter()
+                    .map(|o| o.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(refuse(
+                format!(
+                    "the new decision `{new_key}` ({new_rel}) is written, but `{}` could not be \
+                     closed: {}; closed so far: {closed_so_far}",
+                    old.key,
+                    reason_of(&e)
+                ),
+                format!(
+                    "the new decision and the old one are both in force until each decision it \
+                     replaces is closed: {}",
+                    close_commands(&rest)
+                ),
+            ));
+        }
+        closed.push(json!({
+            "key": old.key,
+            "rel_path": old.rel_path,
+            "collection": old.box_key,
+        }));
+    }
+    Ok(json!({
+        "key": new_key,
+        "rel_path": new_rel,
+        "anchors": hashed.len(),
+        "closed": closed,
+    }))
+}
+
+/// The refusal for a decision whose stored `anchors` list does not read.
+fn corrupt_list(box_key: &str, key: &str) -> anyhow::Error {
+    refuse(
+        format!("the `anchors` list of `{key}` does not read, so there are no targets to re-hash"),
+        format!(
+            "replace the list with the anchors the decision should keep: codescout box \
+             {box_key} reaffirm {key} --anchor <target>"
+        ),
+    )
+}
+
+/// Records that the decision `subject` of the box `box_key` still holds. `subject` is the key of
+/// an entry, or its title. Refused, with nothing written: an entry that is not a decision, a
+/// decision that has left force, a corrupt stored `anchors` list when no `anchors` are given, and
+/// an anchor that cannot be hashed at `HEAD`.
+///
+/// `anchors` (targets, as `--anchor` gives them) replace the stored list, which also repairs one
+/// that does not read; without them the stored targets are hashed again. Then the status is
+/// confirmed through `doc(update)` with the status the decision has (a `confirmed` log item, and
+/// `status_since` today), and a `reason` is added as a dated paragraph at the end of the section
+/// `## Reaffirmed` (the section is created at the end of the body when it is missing). Nothing is
+/// committed.
+///
+/// The anchors are written first and the status second, so a failure of the status write leaves
+/// the anchors re-hashed; the same call again finishes the job. Answers `{"key", "rel_path",
+/// "status", "anchors": <count>}`.
+pub(crate) async fn box_reaffirm(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    anchors: Option<&[String]>,
+    reason: Option<&str>,
+) -> Result<Value> {
+    let root = door.root();
+    let at = locate_entry(door, box_key, subject).await?;
+    let text = read_door::for_project(root)
+        .text(&root.join(&at.rel_path))
+        .map_err(crate::librarian::read_door::ReadError::into_anyhow)?;
+    let meta = read_entry_ignoring_anchors(&text).map_err(|problems| {
+        refuse(
+            format!(
+                "`{}` does not read as an entry: {}",
+                at.key,
+                problems
+                    .iter()
+                    .map(|p| p.to_string().replace("; ", ", "))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            ),
+            format!("run `codescout box {box_key} check` to see what is wrong with it"),
+        )
+    })?;
+    if meta.entry_kind != DECISION {
+        return Err(refuse(
+            format!(
+                "`{}` is an entry of kind `{}`, and only a decision is reaffirmed",
+                at.key, meta.entry_kind
+            ),
+            "name a decision, an entry of kind `decision`",
+        ));
+    }
+    if !in_force(&meta) {
+        return Err(refuse(
+            format!(
+                "`{}` has left force: its status is `{}`, and only a decision in force is \
+                 reaffirmed",
+                at.key, meta.status
+            ),
+            format!(
+                "file a decision that replaces it with `codescout box {box_key} supersede` or \
+                 `add --kind decision`"
+            ),
+        ));
+    }
+    let given = anchors.unwrap_or(&[]);
+    let (targets, stored) = if given.is_empty() {
+        let stored = match frontmatter::parse(&text) {
+            Ok((Some(fm), _)) => parse_entry(&fm).map(|m| m.anchors).ok(),
+            _ => None,
+        };
+        let stored = stored.ok_or_else(|| corrupt_list(box_key, &at.key))?;
+        (stored.iter().map(|a| a.target.to_string()).collect(), true)
+    } else {
+        (given.to_vec(), false)
+    };
+    let hint = if stored {
+        format!(
+            "fix the target, or replace the stored anchors with those the decision should keep: \
+             codescout box {box_key} reaffirm {} --anchor <target>; a target is hashed from a \
+             file committed as it is",
+            at.key
+        )
+    } else {
+        COMMIT_THE_TARGET.to_string()
+    };
+    let hashed = prepared(root, &targets, hint)?;
+
+    if !hashed.is_empty() {
+        door.set_anchors(&at.id, &hashed).await.map_err(|e| {
+            let no_row = e
+                .downcast_ref::<RecoverableError>()
+                .is_some_and(|r| r.message.starts_with("no catalogued document has the id"));
+            if no_row {
+                refuse(
+                    format!(
+                        "the entry file {} of box `{box_key}` has no catalog row, so its anchors \
+                         cannot be written",
+                        at.rel_path
+                    ),
+                    "run librarian(action=\"reindex\") so the catalog reads the file, then repeat \
+                     the call",
+                )
+            } else {
+                e
+            }
+        })?;
+    }
+    let paragraph = reason.map(|r| format!("{}: {}", chrono::Utc::now().date_naive(), r.trim()));
+    rewrite_entry(
+        door,
+        box_key,
+        &at.id,
+        &at.rel_path,
+        Some(&meta.status),
+        |body| match &paragraph {
+            Some(p) => Ok(append_to_section(body, &entry_section(body, "Reaffirmed"), p)?.content),
+            None => Ok(body.to_string()),
+        },
+    )
+    .await
+    .map_err(|e| {
+        refuse(
+            format!(
+                "the anchors of `{}` are re-hashed, but its status was not confirmed: {}",
+                at.key,
+                reason_of(&e)
+            ),
+            format!(
+                "repeat the call: codescout box {box_key} reaffirm {}",
+                at.key
+            ),
+        )
+    })?;
+    Ok(json!({
+        "key": at.key,
+        "rel_path": at.rel_path,
+        "status": meta.status,
+        "anchors": hashed.len(),
+    }))
+}
+
+/// Files the decision `entry` in the box `box_key` with `anchors` (targets, as `--anchor` gives
+/// them), the `add` of a decision. Refused, with nothing written: an entry of another kind than
+/// `decision` (the kind a box that declares one entry kind gives is the one it declares), and an
+/// anchor that cannot be hashed at `HEAD`. Answers what [`file_entry`] answers, with the count of
+/// anchors written under `"anchors"`. The entry is not committed.
+///
+/// A failure of the anchor write leaves the entry filed without them: the error names its key and
+/// the command that writes them.
+pub(crate) async fn file_decision(
+    door: &dyn DocDoor,
+    box_key: &str,
+    entry: &NewBoxEntry<'_>,
+    anchors: &[String],
+) -> Result<Value> {
+    let declared = box_declarations(door, box_key).await?;
+    let kind = match (entry.kind, declared.entry_kinds.as_slice()) {
+        (Some(kind), _) => kind,
+        (None, [only]) => only.as_str(),
+        (None, _) => {
+            return Err(refuse(
+                format!(
+                    "`--anchor` is for a decision, and no kind was given: box `{box_key}` \
+                     declares {}",
+                    declared.entry_kinds.join(", ")
+                ),
+                "pass --kind decision",
+            ))
+        }
+    };
+    if kind != DECISION {
+        return Err(refuse(
+            format!("`--anchor` is only for an entry of kind `{DECISION}`, and this entry is of kind `{kind}`"),
+            "leave --anchor out, or file a decision with --kind decision",
+        ));
+    }
+    let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
+    let mut created = file_entry(door, box_key, entry).await?;
+    if !hashed.is_empty() {
+        let id = created["id"].as_str().unwrap_or_default().to_string();
+        let key = created["key"].as_str().unwrap_or_default().to_string();
+        door.set_anchors(&id, &hashed).await.map_err(|e| {
+            refuse(
+                format!(
+                    "the decision `{key}` is filed, but its anchors are not written: {}",
+                    reason_of(&e)
+                ),
+                format!(
+                    "write them with: codescout box {box_key} reaffirm {key} --anchor <target>"
+                ),
+            )
+        })?;
+    }
+    created["anchors"] = json!(hashed.len());
+    Ok(created)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::cli::boxes::door::LibrarianDoor;
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::current_project;
+    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+    use crate::librarian::lifecycle::timeline::load::{hash_in_worktree, load_all_decision_boxes};
+    use crate::librarian::lifecycle::timeline::{assess, supersedes_target_live, State};
+    use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
+    use crate::librarian::workspace::{Root, WorkspaceConfig};
+    use crate::memory::intent::boxes::box_add;
+
+    const LIB_RS: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
+    const ALPHA_TARGET: &str = "src/lib.rs#alpha";
+
+    /// A readme of a box that holds decisions (and findings, which are not).
+    fn readme(superseded: bool) -> String {
+        let superseded = if superseded {
+            ", superseded: terminal"
+        } else {
+            ""
+        };
+        format!(
+            "---\nkind: collection\ntitle: Box\nentry_kinds: [decision, finding]\n\
+             statuses: {{open: open, done: terminal, dropped: terminal{superseded}}}\n\
+             initial_status: open\n---\nA box.\n"
+        )
+    }
+
+    struct Checkout {
+        _tmp: TempDir,
+        root: PathBuf,
+        ctx: ToolContext,
+    }
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .arg("-C")
+        .arg(root)
+        .args(args);
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A git checkout of a tempdir with `src/lib.rs` committed, the boxes `a` and `b` (both declare
+    /// `decision` and `superseded: terminal`) and `n` (no `superseded`) on disk, and a librarian
+    /// context whose current project is the checkout.
+    fn checkout() -> Checkout {
+        let tmp = TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        git(&root, &["init", "-q"]);
+        put(&root, "src/lib.rs", LIB_RS);
+        for key in ["a", "b"] {
+            put(
+                &root,
+                &format!("docs/trackers/ledgers/{key}/readme.md"),
+                &readme(true),
+            );
+        }
+        put(&root, "docs/trackers/ledgers/n/readme.md", &readme(false));
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "state"]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .build();
+        Checkout {
+            _tmp: tmp,
+            root,
+            ctx,
+        }
+    }
+
+    fn put(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(root: &Path, rel: &str) -> String {
+        std::fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    fn commit_all(root: &Path) {
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "more"]);
+    }
+
+    /// Every file under `docs/` and `src/`, by path, with its bytes.
+    fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            let Ok(read) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in read.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(base, &path, out);
+                } else {
+                    let rel = path
+                        .strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    out.insert(rel, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for dir in ["docs", "src"] {
+            walk(root, &root.join(dir), &mut out);
+        }
+        out
+    }
+
+    /// Indexes the checkout into the catalog, as a reindex does, so a file written by hand has a row.
+    fn reindex(c: &Checkout) {
+        let cat = c.ctx.catalog.lock();
+        crate::librarian::indexer::index_repo_sync(
+            &cat,
+            &crate::librarian::classify::default_rules().unwrap(),
+            &c.root,
+            &globset::GlobSet::empty(),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+    }
+
+    /// Files a decision in box `key` through `box_add` and returns its key and repo-relative path.
+    async fn add_decision(door: &LibrarianDoor<'_>, key: &str, title: &str) -> (String, String) {
+        let added = box_add(door, key, "decision", title, "We chose it.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add {title}: {e:#}"));
+        let abs = added["entry"]["path"].as_str().unwrap();
+        let rel = abs
+            .strip_prefix(&format!("{}/", door.root().display()))
+            .unwrap();
+        (
+            added["entry"]["key"].as_str().unwrap().to_string(),
+            rel.to_string(),
+        )
+    }
+
+    fn new_entry<'a>(title: &'a str, body: &'a str) -> NewBoxEntry<'a> {
+        NewBoxEntry {
+            kind: None,
+            title,
+            body,
+            status: None,
+            fields: None,
+        }
+    }
+
+    fn refusal_text(e: &anyhow::Error) -> String {
+        match e.downcast_ref::<RecoverableError>() {
+            Some(r) => format!(
+                "{} {}",
+                r.message,
+                r.guidance.as_ref().map_or("", |g| g.text())
+            ),
+            None => format!("{e:#}"),
+        }
+    }
+
+    /// The frontmatter lines of an entry file, each with its line end.
+    fn frontmatter_of(text: &str) -> &str {
+        let end = text[3..].find("\n---\n").expect("a frontmatter") + 3;
+        &text[..=end]
+    }
+
+    /// The body of an entry file, without the blank lines that `doc` puts above it.
+    fn body_of(text: &str) -> &str {
+        text[text[3..].find("\n---\n").expect("a frontmatter") + 3 + 5..].trim_start_matches('\n')
+    }
+
+    fn today() -> String {
+        chrono::Utc::now().date_naive().to_string()
+    }
+
+    fn anchor_line(target: &str, source: &str) -> String {
+        let hash = hash_text(&target_text(source, &parse_target(target).unwrap()).unwrap());
+        format!("  - \"{target} sha256:{hash}\"\n")
+    }
+
+    /// A door that fails the `doc(update)` of one entry and passes everything else through.
+    struct FailUpdateOf<'d, 'c> {
+        inner: &'d LibrarianDoor<'c>,
+        id: String,
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for FailUpdateOf<'_, '_> {
+        async fn call(&self, input: Value) -> Result<Value> {
+            if input["action"] == "update" && input["id"] == self.id.as_str() {
+                return Err(refuse("the catalog is read-only today", "try later"));
+            }
+            self.inner.call(input).await
+        }
+
+        fn root(&self) -> &Path {
+            self.inner.root()
+        }
+
+        async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+            self.inner.set_anchors(id, anchors).await
+        }
+    }
+
+    #[tokio::test]
+    async fn supersede_across_two_boxes_writes_the_line_closes_the_old_and_commits_nothing() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (old, old_rel) = add_decision(&door, "a", "Use the old cache").await;
+        let head = git(&c.root, &["rev-parse", "HEAD"]);
+
+        let done = box_supersede(
+            &door,
+            "b",
+            &[old.as_str()],
+            &new_entry("Use the new cache", "Because it is faster.\n"),
+            &[ALPHA_TARGET.to_string()],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("supersede: {e:#}"));
+
+        let new = done["key"].as_str().unwrap();
+        let new_rel = done["rel_path"].as_str().unwrap();
+        assert!(new_rel.starts_with("docs/trackers/ledgers/b/"), "{done}");
+        assert_eq!(
+            done["closed"],
+            json!([{"key": old, "rel_path": old_rel, "collection": "a"}]),
+            "{done}"
+        );
+        assert_eq!(done["anchors"], json!(1), "{done}");
+        // The new entry: the line on top of its body, the anchor in its frontmatter.
+        let new_text = read(&c.root, new_rel);
+        assert!(
+            body_of(&new_text).starts_with(&format!(
+                "**Supersedes:** [[{old}]]\n\nBecause it is faster."
+            )),
+            "{new_text}"
+        );
+        assert!(
+            frontmatter_of(&new_text).contains(&format!("{ALPHA_TARGET} sha256:")),
+            "{new_text}"
+        );
+        // The old entry: superseded, the successor link in `## Closed`, a log item.
+        let old_text = read(&c.root, &old_rel);
+        assert!(
+            frontmatter_of(&old_text).contains("\nstatus: superseded\n"),
+            "{old_text}"
+        );
+        assert!(
+            body_of(&old_text).contains(&format!("## Closed\n\n**Superseded by:** [[{new}]]\n")),
+            "{old_text}"
+        );
+        assert!(
+            frontmatter_of(&old_text).contains("-> superseded"),
+            "{old_text}"
+        );
+        assert!(
+            body_of(&old_text).starts_with("We chose it."),
+            "the rest of the body stays: {old_text}"
+        );
+        // Nothing was committed or staged, and the reader sees the supersession whole.
+        assert_eq!(git(&c.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&c.root, &["diff", "--cached", "--name-only"]), "");
+        let set = load_all_decision_boxes(&c.root).unwrap();
+        let key = Key::parse(new).unwrap();
+        assert!(supersedes_target_live(&set, &key).is_empty());
+        let old_doc = set.doc_of(&Key::parse(&old).unwrap()).unwrap();
+        assert!(!in_force(old_doc.meta.as_ref().unwrap()));
+        assert_eq!(
+            crate::librarian::lifecycle::timeline::successor(old_doc),
+            Some(key)
+        );
+    }
+
+    #[tokio::test]
+    async fn supersede_within_one_box_and_of_a_decision_in_an_archived_stream() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        // One box: the old and the new decision are both in `a`.
+        let (old, old_rel) = add_decision(&door, "a", "Pick sqlite").await;
+        let done = box_supersede(
+            &door,
+            "a",
+            &[old.as_str()],
+            &new_entry("Pick duckdb", "Faster.\n"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("supersede in one box: {e:#}"));
+        assert_eq!(done["closed"][0]["collection"], json!("a"), "{done}");
+        assert!(read(&c.root, &old_rel).contains("\nstatus: superseded\n"));
+        assert!(read(&c.root, done["rel_path"].as_str().unwrap())
+            .contains(&format!("**Supersedes:** [[{old}]]")));
+
+        // An archived stream: its decision is in force, resolvable, and closable.
+        put(
+            &c.root,
+            "docs/trackers/streams/z/readme.md",
+            &readme(true).replace(
+                "initial_status: open\n",
+                "initial_status: open\nexit_when: the work is done\n",
+            ),
+        );
+        let (kept, _) = add_decision(&door, "z", "Keep the queue").await;
+        std::fs::create_dir_all(c.root.join("docs/trackers/streams/archive")).unwrap();
+        std::fs::rename(
+            c.root.join("docs/trackers/streams/z"),
+            c.root.join("docs/trackers/streams/archive/z"),
+        )
+        .unwrap();
+        reindex(&c);
+        let kept_rel = format!("docs/trackers/streams/archive/z/{kept}.md");
+        assert!(c.root.join(&kept_rel).exists());
+
+        let done = box_supersede(
+            &door,
+            "b",
+            &[kept.as_str()],
+            &new_entry("Drop the queue", "No more.\n"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("supersede of an archived decision: {e:#}"));
+
+        assert_eq!(done["closed"][0]["collection"], json!("z"), "{done}");
+        assert_eq!(done["closed"][0]["rel_path"], json!(kept_rel), "{done}");
+        let text = read(&c.root, &kept_rel);
+        assert!(
+            frontmatter_of(&text).contains("\nstatus: superseded\n"),
+            "{text}"
+        );
+        assert!(
+            body_of(&text).contains(&format!(
+                "## Closed\n\n**Superseded by:** [[{}]]",
+                done["key"].as_str().unwrap()
+            )),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn supersede_refuses_with_nothing_written() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (live, _) = add_decision(&door, "a", "Live decision").await;
+        let (gone, _) = add_decision(&door, "a", "Gone decision").await;
+        let (in_n, _) = add_decision(&door, "n", "Decision in a box without superseded").await;
+        let finding = box_add(&door, "a", "finding", "A finding", "Seen.\n", None)
+            .await
+            .unwrap();
+        let finding = finding["entry"]["key"].as_str().unwrap().to_string();
+        // `gone` leaves force through a first supersession.
+        box_supersede(
+            &door,
+            "a",
+            &[gone.as_str()],
+            &new_entry("Its successor", "x\n"),
+            &[],
+        )
+        .await
+        .unwrap();
+        // The same key in two boxes, and a key that names no file.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-01-01-twin.md",
+            "---\nentry_kind: decision\n---\n",
+        );
+        put(
+            &c.root,
+            "docs/trackers/ledgers/b/2026-01-01-twin.md",
+            "---\nentry_kind: decision\n---\n",
+        );
+        // An old with no catalog row: written by hand and not indexed.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-01-02-handmade.md",
+            "---\nentry_kind: decision\ntitle: Handmade\nstatus: open\nstatus_since: 2026-01-02\ncreated: 2026-01-02\n---\nBody.\n",
+        );
+        // An anchored file that differs from HEAD.
+        put(&c.root, "src/lib.rs", &LIB_RS.replace("1", "11"));
+
+        /// A refused call: its name, the box, the olds, the anchors and what the refusal says.
+        type Case<'a> = (&'a str, &'a str, Vec<&'a str>, Vec<String>, &'a str);
+        let cases: Vec<Case<'_>> = vec![
+            (
+                "an ambiguous key",
+                "b",
+                vec!["2026-01-01-twin"],
+                vec![],
+                "names 2 files",
+            ),
+            (
+                "a key that names nothing",
+                "b",
+                vec!["2026-01-01-nothing"],
+                vec![],
+                "no entry of this repository has the key",
+            ),
+            (
+                "a finding",
+                "b",
+                vec![finding.as_str()],
+                vec![],
+                "kind `finding`",
+            ),
+            (
+                "a decision that left force",
+                "b",
+                vec![gone.as_str()],
+                vec![],
+                "has left force already",
+            ),
+            (
+                "an old in a box without superseded",
+                "b",
+                vec![in_n.as_str()],
+                vec![],
+                "docs/trackers/ledgers/n/readme.md",
+            ),
+            (
+                "a new box without superseded",
+                "n",
+                vec![live.as_str()],
+                vec![],
+                "docs/trackers/ledgers/n/readme.md",
+            ),
+            (
+                "an old without a catalog row",
+                "b",
+                vec!["2026-01-02-handmade"],
+                vec![],
+                "no catalog row",
+            ),
+            (
+                "an anchor that differs from HEAD",
+                "b",
+                vec![live.as_str()],
+                vec![ALPHA_TARGET.to_string()],
+                "differs from HEAD",
+            ),
+            (
+                "no old",
+                "b",
+                vec![],
+                vec![],
+                "needs the key of the decision",
+            ),
+            (
+                "a second old that is refused",
+                "b",
+                vec![live.as_str(), gone.as_str()],
+                vec![],
+                "has left force already",
+            ),
+        ];
+        for (name, box_key, olds, anchors, says) in cases {
+            let before = snapshot(&c.root);
+            let err = box_supersede(
+                &door,
+                box_key,
+                &olds,
+                &new_entry("A new decision", "Because.\n"),
+                &anchors,
+            )
+            .await
+            .expect_err(name);
+            let text = refusal_text(&err);
+            assert!(text.contains(says), "{name}: {text}");
+            assert!(
+                !text.contains(c.root.to_str().unwrap()),
+                "{name}: no machine path: {text}"
+            );
+            assert_eq!(snapshot(&c.root), before, "{name}: nothing was written");
+        }
+        // The readme line is named for the box without `superseded: terminal`.
+        let err = box_supersede(&door, "b", &[in_n.as_str()], &new_entry("T", "b\n"), &[])
+            .await
+            .unwrap_err();
+        assert!(
+            refusal_text(&err).contains("`superseded: terminal` under `statuses:`"),
+            "{err:#}"
+        );
+    }
+
+    #[tokio::test]
+    async fn supersede_takes_two_olds_and_closes_both() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (one, one_rel) = add_decision(&door, "a", "First of two").await;
+        let (two, two_rel) = add_decision(&door, "b", "Second of two").await;
+
+        // A key given twice is closed once.
+        let done = box_supersede(
+            &door,
+            "b",
+            &[one.as_str(), two.as_str(), one.as_str()],
+            &new_entry("The merged decision", "Both are replaced.\n"),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("supersede two: {e:#}"));
+
+        let new = done["key"].as_str().unwrap();
+        assert_eq!(done["closed"].as_array().unwrap().len(), 2, "{done}");
+        let text = read(&c.root, done["rel_path"].as_str().unwrap());
+        assert!(
+            body_of(&text).starts_with(&format!(
+                "**Supersedes:** [[{one}]]\n**Supersedes:** [[{two}]]\n\n"
+            )),
+            "{text}"
+        );
+        for rel in [one_rel, two_rel] {
+            let old = read(&c.root, &rel);
+            assert!(
+                frontmatter_of(&old).contains("\nstatus: superseded\n"),
+                "{old}"
+            );
+            assert!(
+                body_of(&old).contains(&format!("**Superseded by:** [[{new}]]")),
+                "{old}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_close_that_fails_after_the_create_names_the_new_key_and_the_repair_command() {
+        let c = checkout();
+        let inner = LibrarianDoor::new(&c.ctx).unwrap();
+        let (first, first_rel) = add_decision(&inner, "a", "Closes fine").await;
+        let (second, second_rel) = add_decision(&inner, "b", "Fails to close").await;
+        let second_id = crate::librarian::ids::artifact_id_from_abs(&c.root.join(&second_rel));
+        let door = FailUpdateOf {
+            inner: &inner,
+            id: second_id,
+        };
+
+        let err = box_supersede(
+            &door,
+            "a",
+            &[first.as_str(), second.as_str()],
+            &new_entry("The replacement", "Both go.\n"),
+            &[],
+        )
+        .await
+        .expect_err("the second close fails");
+
+        let text = refusal_text(&err);
+        let new_rel = std::fs::read_dir(c.root.join("docs/trackers/ledgers/a"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.contains("the-replacement"))
+            .expect("the new decision is written");
+        let new_key = new_rel.trim_end_matches(".md");
+        assert!(text.contains(new_key), "names the new key: {text}");
+        assert!(
+            text.contains(&format!("codescout box b close {second} superseded")),
+            "names the repair command of the old that stayed: {text}"
+        );
+        assert!(
+            !text.contains(&format!("close {first} superseded")),
+            "the closed one is not repeated: {text}"
+        );
+        assert!(text.contains(&format!("closed so far: {first}")), "{text}");
+        assert!(read(&c.root, &first_rel).contains("\nstatus: superseded\n"));
+        assert!(
+            read(&c.root, &second_rel).contains("\nstatus: open\n"),
+            "the failed close wrote nothing"
+        );
+    }
+
+    /// A decision anchored on `alpha` through `file_decision`, in box `key`.
+    async fn anchored(door: &LibrarianDoor<'_>, key: &str, title: &str) -> (String, String) {
+        let created = file_decision(
+            door,
+            key,
+            &NewBoxEntry {
+                kind: Some("decision"),
+                ..new_entry(title, "We rely on alpha.\n")
+            },
+            &[ALPHA_TARGET.to_string()],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("file {title}: {e:#}"));
+        let rel = created["abs_path"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&format!("{}/", door.root().display()))
+            .unwrap()
+            .to_string();
+        (created["key"].as_str().unwrap().to_string(), rel)
+    }
+
+    fn state_of(c: &Checkout, key: &str) -> State {
+        let set = load_all_decision_boxes(&c.root).unwrap();
+        assess(&set, &Key::parse(key).unwrap(), &|t| {
+            hash_in_worktree(&c.root, t)
+        })
+    }
+
+    #[tokio::test]
+    async fn reaffirm_rehashes_reconfirms_and_clears_reason_1_and_2() {
+        let c = checkout();
+        // A base decision superseded on 2026-11-10, and a decision that rests on it, anchored on
+        // `alpha` as it was, written on 2026-11-01.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-11-02-base.md",
+            "---\nentry_kind: decision\ntitle: Base\nstatus: superseded\nstatus_since: 2026-11-10\ncreated: 2026-11-02\nclosed: 2026-11-10\nlog:\n  - \"2026-11-02 open created me\"\n  - \"2026-11-10 open -> superseded me\"\n---\nBase.\n",
+        );
+        put(
+            &c.root,
+            "docs/trackers/ledgers/a/2026-11-01-rests.md",
+            &format!(
+                "---\nentry_kind: decision\ntitle: Rests\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\nlog:\n  - \"2026-11-01 open created me\"\nanchors:\n{}---\n**Rests on:** [[2026-11-02-base]]\n",
+                anchor_line(ALPHA_TARGET, LIB_RS)
+            ),
+        );
+        // `alpha` changes and the change is committed: reason 1. The base ended later: reason 2.
+        put(
+            &c.root,
+            "src/lib.rs",
+            &LIB_RS.replace("    1\n", "    100\n"),
+        );
+        commit_all(&c.root);
+        reindex(&c);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let State::Suspect(reasons) = state_of(&c, "2026-11-01-rests") else {
+            panic!("the decision is suspect before it is reaffirmed");
+        };
+        let said: Vec<String> = reasons.iter().map(ToString::to_string).collect();
+        assert!(
+            said.iter()
+                .any(|r| r.contains("anchor src/lib.rs#alpha changed")),
+            "{said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|r| r.contains("rests on [[2026-11-02-base]]")),
+            "{said:?}"
+        );
+
+        let done = box_reaffirm(&door, "a", "2026-11-01-rests", None, None)
+            .await
+            .unwrap_or_else(|e| panic!("reaffirm: {e:#}"));
+
+        assert_eq!(done["status"], json!("open"), "{done}");
+        assert_eq!(done["anchors"], json!(1), "{done}");
+        let text = read(&c.root, "docs/trackers/ledgers/a/2026-11-01-rests.md");
+        assert!(
+            frontmatter_of(&text).contains(&format!("\nstatus_since: {}\n", today())),
+            "{text}"
+        );
+        assert!(
+            frontmatter_of(&text).contains(&format!("{} open confirmed", today())),
+            "a confirmed log item: {text}"
+        );
+        let new_hash = hash_text(
+            &target_text(
+                &read(&c.root, "src/lib.rs"),
+                &parse_target(ALPHA_TARGET).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            frontmatter_of(&text).contains(&new_hash),
+            "the anchor is hashed again: {text}"
+        );
+        assert!(
+            body_of(&text).starts_with("**Rests on:** [[2026-11-02-base]]"),
+            "the body is untouched: {text}"
+        );
+        assert_eq!(
+            state_of(&c, "2026-11-01-rests"),
+            State::Fresh,
+            "both reasons are cleared"
+        );
+    }
+
+    #[tokio::test]
+    async fn reaffirm_twice_on_one_day_succeeds() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (key, rel) = anchored(&door, "a", "Rely on alpha").await;
+        let first = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_or_else(|e| panic!("first: {e:#}"));
+        assert_eq!(first["anchors"], json!(1));
+
+        // Same day, same actor: the status step changes no frontmatter. The anchors changed, so the
+        // run still succeeds and writes them.
+        put(
+            &c.root,
+            "src/lib.rs",
+            &LIB_RS.replace("    1\n", "    100\n"),
+        );
+        commit_all(&c.root);
+        let second = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_or_else(|e| panic!("a second reaffirm on one day: {e:#}"));
+
+        assert_eq!(second["anchors"], json!(1), "{second}");
+        let text = read(&c.root, &rel);
+        let new_hash = hash_text(
+            &target_text(
+                &read(&c.root, "src/lib.rs"),
+                &parse_target(ALPHA_TARGET).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            frontmatter_of(&text).contains(&new_hash),
+            "the second run re-hashed: {text}"
+        );
+        assert_eq!(
+            frontmatter_of(&text).matches("open confirmed").count(),
+            1,
+            "an equal log item is not appended twice: {text}"
+        );
+        assert_eq!(state_of(&c, &key), State::Fresh);
+
+        // Nothing changed at all: the third run succeeds too, and the file is as it was.
+        let before = read(&c.root, &rel);
+        box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_or_else(|e| panic!("a third reaffirm that changes nothing: {e:#}"));
+        assert_eq!(read(&c.root, &rel), before);
+    }
+
+    #[tokio::test]
+    async fn reaffirm_refuses_a_superseded_decision() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (old, old_rel) = add_decision(&door, "a", "Soon replaced").await;
+        box_supersede(
+            &door,
+            "a",
+            &[old.as_str()],
+            &new_entry("The replacement", "x\n"),
+            &[],
+        )
+        .await
+        .unwrap();
+        let before = snapshot(&c.root);
+
+        let err = box_reaffirm(&door, "a", &old, None, Some("still good"))
+            .await
+            .expect_err("a decision that left force is not reaffirmed");
+
+        let text = refusal_text(&err);
+        assert!(
+            text.contains(&old) && text.contains("has left force") && text.contains("superseded"),
+            "{text}"
+        );
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
+        assert!(read(&c.root, &old_rel).contains("\nstatus: superseded\n"));
+    }
+
+    #[tokio::test]
+    async fn reaffirm_refuses_what_it_cannot_re_hash_and_names_the_repair() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (key, rel) = anchored(&door, "a", "Rely on alpha").await;
+        let repair = format!("codescout box a reaffirm {key} --anchor <target>");
+
+        // A stored target whose file differs from HEAD.
+        put(
+            &c.root,
+            "src/lib.rs",
+            &LIB_RS.replace("    1\n", "    100\n"),
+        );
+        let before = snapshot(&c.root);
+        let err = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_err();
+        let text = refusal_text(&err);
+        assert!(
+            text.contains(ALPHA_TARGET) && text.contains("differs from HEAD"),
+            "{text}"
+        );
+        assert!(text.contains(&repair), "{text}");
+        assert_eq!(snapshot(&c.root), before);
+
+        // A stored target whose file is gone.
+        std::fs::remove_file(c.root.join("src/lib.rs")).unwrap();
+        commit_all(&c.root);
+        let before = snapshot(&c.root);
+        let err = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_err();
+        let text = refusal_text(&err);
+        assert!(
+            text.contains(ALPHA_TARGET) && text.contains(&repair),
+            "{text}"
+        );
+        assert_eq!(snapshot(&c.root), before);
+
+        // A stored list that does not read: refused without `--anchor`, repaired with it.
+        let text = read(&c.root, &rel);
+        let corrupt: String = text
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("- src/lib.rs#alpha"))
+            .map(|line| {
+                if line == "anchors:\n" {
+                    "anchors: [\"not an anchor\"]\n"
+                } else {
+                    line
+                }
+            })
+            .collect();
+        assert!(
+            corrupt.contains("not an anchor") && !corrupt.contains("sha256"),
+            "{corrupt}"
+        );
+        put(&c.root, &rel, &corrupt);
+        reindex(&c);
+        put(&c.root, "src/lib.rs", LIB_RS);
+        commit_all(&c.root);
+        let before = snapshot(&c.root);
+        let err = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_err();
+        let said = refusal_text(&err);
+        assert!(
+            said.contains("does not read") && said.contains(&repair),
+            "{said}"
+        );
+        assert_eq!(snapshot(&c.root), before);
+        box_reaffirm(&door, "a", &key, Some(&[ALPHA_TARGET.to_string()]), None)
+            .await
+            .unwrap_or_else(|e| panic!("`--anchor` repairs the corrupt list: {e:#}"));
+        assert_eq!(state_of(&c, &key), State::Fresh);
+    }
+
+    #[tokio::test]
+    async fn reaffirm_with_anchors_replaces_the_list_and_a_reason_goes_under_reaffirmed() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (key, rel) = anchored(&door, "a", "Rely on alpha").await;
+
+        // The section is missing: it is added at the end of the body.
+        box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["src/lib.rs#beta".to_string()]),
+            Some("measured again\n"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e:#}"));
+        let text = read(&c.root, &rel);
+        assert!(
+            frontmatter_of(&text).contains("src/lib.rs#beta sha256:"),
+            "{text}"
+        );
+        assert!(
+            !frontmatter_of(&text).contains("src/lib.rs#alpha"),
+            "the list is replaced: {text}"
+        );
+        assert!(
+            body_of(&text).ends_with(&format!(
+                "We rely on alpha.\n\n## Reaffirmed\n\n{}: measured again\n",
+                today()
+            )),
+            "{text}"
+        );
+
+        // The section exists: the paragraph goes at the end of that section, not of the body.
+        let (other, other_rel) = {
+            let added = box_add(
+                &door,
+                "a",
+                "decision",
+                "Has a section",
+                "Why.\n\n## Reaffirmed\n\n2026-01-01: older\n\n## Notes\n\nn\n",
+                None,
+            )
+            .await
+            .unwrap();
+            let abs = added["entry"]["path"].as_str().unwrap();
+            let rel = abs.strip_prefix(&format!("{}/", c.root.display())).unwrap();
+            (
+                added["entry"]["key"].as_str().unwrap().to_string(),
+                rel.to_string(),
+            )
+        };
+        box_reaffirm(&door, "a", &other, None, Some("again"))
+            .await
+            .unwrap_or_else(|e| panic!("{e:#}"));
+        let text = read(&c.root, &other_rel);
+        assert_eq!(text.matches("## Reaffirmed").count(), 1, "{text}");
+        assert!(
+            body_of(&text).contains(&format!(
+                "## Reaffirmed\n\n2026-01-01: older\n\n{}: again\n\n## Notes\n\nn\n",
+                today()
+            )),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_with_anchor_is_refused_for_a_kind_other_than_decision() {
+        let c = checkout();
+        // A box that declares one entry kind, `finding`, so no kind needs to be given.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/f/readme.md",
+            "---\nkind: collection\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        );
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let before = snapshot(&c.root);
+
+        for (box_key, kind) in [("a", Some("finding")), ("f", None)] {
+            let entry = NewBoxEntry {
+                kind,
+                ..new_entry("A finding with an anchor", "Seen.\n")
+            };
+            let err = file_decision(&door, box_key, &entry, &[ALPHA_TARGET.to_string()])
+                .await
+                .expect_err("an anchor is for a decision");
+            let text = refusal_text(&err);
+            assert!(
+                text.contains("`finding`") && text.contains("`decision`"),
+                "{box_key}: {text}"
+            );
+            assert_eq!(snapshot(&c.root), before, "{box_key}: nothing was written");
+        }
+        // No kind given in a box of two kinds: refused, naming the kinds.
+        let err = file_decision(
+            &door,
+            "a",
+            &new_entry("No kind", "x\n"),
+            &[ALPHA_TARGET.to_string()],
+        )
+        .await
+        .unwrap_err();
+        assert!(refusal_text(&err).contains("decision, finding"), "{err:#}");
+        assert_eq!(snapshot(&c.root), before);
+
+        // A decision takes it, and the entry file holds the anchor.
+        let (key, rel) = anchored(&door, "a", "A decision with an anchor").await;
+        assert!(frontmatter_of(&read(&c.root, &rel)).contains(&format!("{ALPHA_TARGET} sha256:")));
+        assert_eq!(state_of(&c, &key), State::Fresh);
+    }
+}

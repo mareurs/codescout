@@ -816,7 +816,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 
 const CARD_START: &str = "box core: the verbs every box has";
 const CORE_LINE: &str =
-    "core: add check close decisions edit find help list now show timeline (codescout box help)\n";
+    "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -4080,4 +4080,359 @@ fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text
     assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(stdout.contains("no semantic index answered"), "{stdout}");
     assert!(!stdout.contains("linked worktree"), "{stdout}");
+}
+
+// ---- `supersede`, `reaffirm` and `add --anchor` ------------------------------------------------
+
+/// A repository with the boxes `a` and `b` (both hold decisions), `n` (no `superseded` status) and
+/// `f` (findings only), `src/lib.rs`, a local identity and no hooks, all committed.
+fn decision_repo() -> Fixture {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    put(&fx, "src/lib.rs", LIB_RS);
+    for key in ["a", "b"] {
+        put(
+            &fx,
+            &format!("docs/trackers/ledgers/{key}/readme.md"),
+            DECISION_BOX,
+        );
+    }
+    put(
+        &fx,
+        "docs/trackers/ledgers/n/readme.md",
+        "---\ntitle: N\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/f/readme.md",
+        "---\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    commit_all(&fx);
+    fx
+}
+
+/// Files a decision in box `key` with `args` after `add` and returns its key.
+fn add_a_decision(fx: &Fixture, key: &str, title: &str, extra: &[&str]) -> String {
+    let mut args = vec![
+        key, "add", "--kind", "decision", "--title", title, "--text", "body", "-",
+    ];
+    args.extend_from_slice(extra);
+    let out = boxed_stdin(fx, &args, "We decided.\n");
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    shown.lines().next().unwrap().to_string()
+}
+
+/// The files under `docs/` and `src/`, by path, with their bytes (`.codescout/` holds the usage
+/// database, which every run changes).
+fn tracked_snapshot(fx: &Fixture) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut all = snapshot(&fx.root.join("docs"));
+    all.extend(
+        snapshot(&fx.root.join("src"))
+            .into_iter()
+            .map(|(k, v)| (format!("src/{k}"), v)),
+    );
+    all
+}
+
+fn entry_text(fx: &Fixture, box_key: &str, key: &str) -> String {
+    std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/{box_key}/{key}.md")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line() {
+    let fx = decision_repo();
+    let old = add_a_decision(&fx, "a", "Old cache", &[]);
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "b",
+            "supersede",
+            &old,
+            "--title",
+            "New cache",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs#alpha",
+        ],
+        "It is faster.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 2, "{shown}");
+    let new = lines[0];
+    let (new_rel, old_rel) = (
+        format!("docs/trackers/ledgers/b/{new}.md"),
+        format!("docs/trackers/ledgers/a/{old}.md"),
+    );
+    assert_eq!(
+        lines[1],
+        format!(
+            "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): b: supersede {new}' -- {new_rel} {old_rel}"
+        ),
+        "{shown}"
+    );
+    // The new decision, the closed old one, and nothing committed.
+    let new_text = entry_text(&fx, "b", new);
+    assert!(
+        new_text.contains(&format!("\n**Supersedes:** [[{old}]]\n")),
+        "{new_text}"
+    );
+    assert!(new_text.contains("src/lib.rs#alpha sha256:"), "{new_text}");
+    let old_text = entry_text(&fx, "a", &old);
+    assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+    assert!(
+        old_text.contains(&format!("## Closed\n\n**Superseded by:** [[{new}]]\n")),
+        "{old_text}"
+    );
+    assert!(old_text.contains("-> superseded"), "{old_text}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The printed line is runnable and commits the two files alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): b: supersede {new}\n\n{old_rel}\n{new_rel}")
+    );
+    // The views follow: `a` hides the old decision, and the chain crosses the boxes.
+    let hidden = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(hidden.contains("1 hidden"), "{hidden}");
+    let chain = text(&boxed(&fx, &["a", "timeline", "--entry", &old]).stdout);
+    assert!(
+        chain.contains(&format!("[[{old}]] (a) superseded by [[{new}]] (b)")),
+        "{chain}"
+    );
+}
+
+#[test]
+fn core_supersede_refuses_with_nothing_written_and_exits_2() {
+    let fx = decision_repo();
+    let live = add_a_decision(&fx, "a", "Live one", &[]);
+    let in_n = add_a_decision(&fx, "n", "In a box without superseded", &[]);
+    commit_all(&fx);
+    // An anchored file that differs from HEAD.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("1", "11"));
+    let cases: [(&str, &[&str], &str); 4] = [
+        (
+            "no entry has the key",
+            &["b", "supersede", "2026-01-01-nothing", "--title", "T"],
+            "NOT DONE — no entry of this repository has the key `2026-01-01-nothing`",
+        ),
+        (
+            "a box that does not declare superseded",
+            &["b", "supersede", &in_n, "--title", "T"],
+            "NOT DONE — `{in_n}` cannot be superseded: box `n` does not declare the status `superseded`",
+        ),
+        (
+            "an anchor that differs from HEAD",
+            &["b", "supersede", &live, "--title", "T", "--anchor", "src/lib.rs#alpha"],
+            "NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD",
+        ),
+        (
+            "a box without superseded as the new box",
+            &["n", "supersede", &live, "--title", "T"],
+            "NOT DONE — `supersede` cannot file a decision in box `n`",
+        ),
+    ];
+    for (name, args, says) in cases {
+        let before = tracked_snapshot(&fx);
+        let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+        let out = boxed_stdin(&fx, args, "");
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{name}: {shown}");
+        assert!(
+            shown.starts_with(&says.replace("{in_n}", &in_n)),
+            "{name}: {shown}"
+        );
+        assert!(
+            !shown.contains(fx.root.to_str().unwrap()),
+            "{name}: {shown}"
+        );
+        assert_eq!(tracked_snapshot(&fx), before, "{name}: nothing was written");
+        assert_eq!(
+            git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+            status,
+            "{name}"
+        );
+    }
+    // The readme line to add is named.
+    let out = boxed_stdin(&fx, &["b", "supersede", &in_n, "--title", "T"], "");
+    assert!(
+        text(&out.stdout).contains("docs/trackers/ledgers/n/readme.md"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    // `alpha` changes and is committed: the decision is suspect.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    commit_all(&fx);
+    let before = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        before.contains("suspect") && before.contains("anchor src/lib.rs#alpha changed"),
+        "{before}"
+    );
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &["a", "reaffirm", &key, "--text", "reason", "-"],
+        "alpha still returns a number.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let rel = format!("docs/trackers/ledgers/a/{key}.md");
+    assert_eq!(
+        shown.lines().collect::<Vec<_>>(),
+        [
+            key.as_str(),
+            format!(
+                "git add -- {rel} && git commit -m 'docs(trackers): a: reaffirm {key}' -- {rel}"
+            )
+            .as_str()
+        ],
+        "{shown}"
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert!(entry.contains("open confirmed"), "{entry}");
+    assert!(entry.contains("## Reaffirmed\n\n"), "{entry}");
+    assert!(entry.contains("alpha still returns a number."), "{entry}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        after.contains("1 in force, 0 suspect") && after.contains("open, fresh:"),
+        "{after}"
+    );
+
+    // The same day again: the status step adds nothing, the anchors changed, and the run succeeds.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    200\n"));
+    commit_all(&fx);
+    let again = boxed(&fx, &["a", "reaffirm", &key]);
+    assert_eq!(
+        again.status.code(),
+        Some(0),
+        "{}{}",
+        text(&again.stdout),
+        text(&again.stderr)
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert_eq!(entry.matches("open confirmed").count(), 1, "{entry}");
+    let fresh = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(fresh.contains("fresh"), "{fresh}");
+
+    // A decision that left force is refused, with nothing written.
+    let old = add_a_decision(&fx, "a", "Soon replaced", &[]);
+    let done = boxed_stdin(
+        &fx,
+        &["a", "supersede", &old, "--title", "Its successor"],
+        "",
+    );
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stdout));
+    let before = tracked_snapshot(&fx);
+    let out = boxed(&fx, &["a", "reaffirm", &old]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with(&format!(
+            "NOT DONE — `{old}` has left force: its status is `superseded`"
+        )),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_reaffirm_names_the_repair_for_a_stored_target_it_cannot_hash() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed(&fx, &["a", "reaffirm", &key]);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("codescout box a reaffirm {key} --anchor <target>")),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision() {
+    let fx = decision_repo();
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "f",
+            "add",
+            "--title",
+            "Seen",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs",
+        ],
+        "Seen it.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`, and this entry is of kind `finding`"),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before, "nothing was written");
+    // A decision takes the anchor, and `help` teaches the verbs.
+    let key = add_a_decision(&fx, "a", "Pick", &["--anchor", "src/lib.rs"]);
+    assert!(entry_text(&fx, "a", &key).contains("src/lib.rs sha256:"));
+    let help = text(&boxed(&fx, &["help", "supersede"]).stdout);
+    assert!(
+        help.contains("codescout box <key> supersede <old>..."),
+        "{help}"
+    );
+    let help = text(&boxed(&fx, &["help", "reaffirm"]).stdout);
+    assert!(
+        help.contains("codescout box <key> reaffirm <entry>"),
+        "{help}"
+    );
 }

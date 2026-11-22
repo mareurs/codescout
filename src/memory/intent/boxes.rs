@@ -295,7 +295,7 @@ const NOT_ENTRIES: [&str; 3] = ["readme.md", "index.md", "statistics.md"];
 const HITS_PER_ARTIFACT: usize = 2;
 
 /// A refusal of the caller's input: `RecoverableError`, so the agent gets the hint and retries.
-fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
+pub(super) fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error {
     RecoverableError::with_hint(message, hint).into()
 }
 
@@ -887,8 +887,7 @@ fn nearest_titles(entries: &[Entry], wanted: &str) -> Vec<String> {
         .collect()
 }
 
-/// Reads the entry's body, applies `change` to it and writes the result back with `status` when
-/// one is given. A refusal of `change` names the entry and the box.
+/// [`rewrite_entry`] for an entry of an opened box.
 async fn rewrite(
     door: &dyn DocDoor,
     bx: &BoxInfo,
@@ -896,34 +895,46 @@ async fn rewrite(
     status: Option<&str>,
     change: impl FnOnce(&str) -> Result<String>,
 ) -> Result<()> {
+    rewrite_entry(door, &bx.key, &entry.id, &entry.path, status, change).await
+}
+
+/// Reads the body of the entry the catalog row `id` names, applies `change` to it and writes the
+/// result back with `status` when one is given. `path` and `box_key` only word the refusals: a
+/// refusal of `change` names the entry and the box. The decision verbs (`decisions.rs`) call it
+/// for an entry that a box key and a title cannot name (one in an archived stream folder).
+pub(super) async fn rewrite_entry(
+    door: &dyn DocDoor,
+    box_key: &str,
+    id: &str,
+    path: &str,
+    status: Option<&str>,
+    change: impl FnOnce(&str) -> Result<String>,
+) -> Result<()> {
     let got = door
-        .call(json!({ "action": "get", "id": entry.id, "full": true }))
+        .call(json!({ "action": "get", "id": id, "full": true }))
         .await
-        .map_err(|e| without_a_catalog_row(bx, entry, e))?;
+        .map_err(|e| without_a_catalog_row(box_key, path, e))?;
     // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
     if got.get("overflow").is_some_and(|o| !o.is_null()) {
         return Err(refuse(
             format!(
-                "the entry {} is longer than `doc` returns in one read, so it cannot be \
+                "the entry {path} is longer than `doc` returns in one read, so it cannot be \
                  rewritten here",
-                entry.path
             ),
             format!(
-                "change one section of it with doc(action=\"update\", id=\"{}\", \
+                "change one section of it with doc(action=\"update\", id=\"{id}\", \
                  patch={{body_edits:[{{heading:\"Now\", action:\"edit\", old_string:\"…\", \
                  new_string:\"…\"}}]}}) (any heading of the entry), or split the entry",
-                entry.id
             ),
         ));
     }
     let Some(body) = got["body"].as_str() else {
         return Err(anyhow::anyhow!(
-            "doc(get) returned no body for {}: {}",
-            entry.path,
+            "doc(get) returned no body for {path}: {}",
             got["body_error"]
         ));
     };
-    let scope = format!("entry `{}` of box `{}`", entry.path, bx.key);
+    let scope = format!("entry `{path}` of box `{box_key}`");
     let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
     let mut patch = json!({ "body": new_body });
     if let Some(status) = status {
@@ -933,7 +944,7 @@ async fn rewrite(
     // that overwrites a body it did not read; this body was read a moment ago and `change` touched
     // one section of it, so a smaller section can only shrink the entry by what the caller
     // replaced. The topic route writes without that guard for the same reason.
-    door.call(json!({ "action": "update", "id": entry.id, "patch": patch, "force": true }))
+    door.call(json!({ "action": "update", "id": id, "patch": patch, "force": true }))
         .await?;
     Ok(())
 }
@@ -941,7 +952,7 @@ async fn rewrite(
 /// The refusal of `doc(get)` for an entry the box folder holds but the catalog has no row for
 /// (`unknown artifact id`): it names the file, the box and the missing row, so the caller knows
 /// the catalog is behind the folder. Any other failure passes through unchanged.
-fn without_a_catalog_row(bx: &BoxInfo, entry: &Entry, e: anyhow::Error) -> anyhow::Error {
+pub(super) fn without_a_catalog_row(box_key: &str, path: &str, e: anyhow::Error) -> anyhow::Error {
     let no_row = e
         .downcast_ref::<RecoverableError>()
         .is_some_and(|r| r.message.starts_with("unknown artifact id "));
@@ -950,11 +961,89 @@ fn without_a_catalog_row(bx: &BoxInfo, entry: &Entry, e: anyhow::Error) -> anyho
     }
     refuse(
         format!(
-            "the entry file {} of box `{}` has no catalog row, so `doc` cannot rewrite it",
-            entry.path, bx.key
+            "the entry file {path} of box `{box_key}` has no catalog row, so `doc` cannot rewrite it"
         ),
         "run librarian(action=\"reindex\") so the catalog reads the file, then repeat the call",
     )
+}
+
+/// What the readme of a box declares, as a decision verb checks it before it writes.
+pub(super) struct Declared {
+    /// The folder of the box, repo-relative and `/`-separated, without a trailing separator.
+    pub(super) dir: String,
+    pub(super) entry_kinds: Vec<String>,
+    /// Status word to class (`open`, `blocked`, `deferred`, `terminal`).
+    pub(super) statuses: BTreeMap<String, String>,
+}
+
+/// The declarations of the live box `key`, or the refusal [`open_box`] gives for a key that
+/// opens no box or a box that cannot be read whole.
+pub(super) async fn box_declarations(door: &dyn DocDoor, key: &str) -> Result<Declared> {
+    let bx = open_box(door, key, Opening::Write).await?;
+    let dir = Path::new(&bx.dir)
+        .strip_prefix(door.root())
+        .map(crate::util::fs::to_forward_slash)
+        .unwrap_or_else(|_| bx.dir.clone());
+    Ok(Declared {
+        dir,
+        entry_kinds: bx.entry_kinds,
+        statuses: bx.statuses,
+    })
+}
+
+/// An entry of a box as a decision verb names it: the catalog id of its file, its key (the file
+/// stem) and its repo-relative path.
+pub(super) struct EntryRef {
+    pub(super) id: String,
+    pub(super) key: String,
+    pub(super) rel_path: String,
+}
+
+/// The entry of the live box `box_key` that `subject` names: the entry whose key is `subject`
+/// (live or terminal, not archived), else an entry file of the folder that does not parse as an
+/// entry and whose key is `subject` (so a decision whose `anchors` list is corrupt can still be
+/// repaired), else the entry whose normalised title is `subject` ([`find_entry`]).
+pub(super) async fn locate_entry(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+) -> Result<EntryRef> {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let root = door.root();
+    let stem_of = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.strip_suffix(".md").unwrap_or(name).to_string()
+    };
+    let rel_of = |abs: &str| {
+        Path::new(abs)
+            .strip_prefix(root)
+            .map(crate::util::fs::to_forward_slash)
+            .unwrap_or_else(|_| abs.to_string())
+    };
+    if let Some(e) = bx.entries.iter().find(|e| stem_of(&e.path) == subject) {
+        return Ok(EntryRef {
+            id: e.id.clone(),
+            key: stem_of(&e.path),
+            rel_path: rel_of(&e.path),
+        });
+    }
+    if let Some(rel) = bx
+        .unparsed
+        .iter()
+        .find(|p| !p.contains("/archive/") && stem_of(p) == subject)
+    {
+        return Ok(EntryRef {
+            id: crate::librarian::ids::artifact_id_from_abs(&root.join(rel)),
+            key: stem_of(rel),
+            rel_path: rel.clone(),
+        });
+    }
+    let e = find_entry(&bx, subject)?;
+    Ok(EntryRef {
+        id: e.id.clone(),
+        key: stem_of(&e.path),
+        rel_path: rel_of(&e.path),
+    })
 }
 
 /// The answer of a verb that changed an entry: not committed, as every box write through MCP.

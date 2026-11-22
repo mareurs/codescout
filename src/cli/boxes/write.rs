@@ -1,4 +1,7 @@
-//! The core verbs that write: `codescout box <key> add`, `now`, `edit` and `close`.
+//! The core verbs that write: `codescout box <key> add`, `now`, `edit`, `close`, `supersede` and
+//! `reaffirm`. The last two are the decision verbs: [`box_supersede`] and [`box_reaffirm`] run
+//! every check before the first write, commit nothing, and print one commit line that names every
+//! file written ([`commit_line`]); `add` also takes `--anchor TARGET` for a decision.
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
 //! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]), so both routes write one
@@ -51,6 +54,7 @@ use crate::memory::intent::boxes::{
     box_close_with, box_edit, box_now, file_entry, linked_worktree, normalise, DocDoor,
     LinkedWorktree, LiveDuplicate, NewBoxEntry,
 };
+use crate::memory::intent::decisions::{box_reaffirm, box_supersede, file_decision};
 use crate::tools::RecoverableError;
 use crate::util::text::shell_quote;
 
@@ -109,6 +113,8 @@ struct AddArgs {
     kind: Option<String>,
     status: Option<String>,
     texts: Vec<TextArg>,
+    /// Each `--anchor TARGET`, in the order given.
+    anchors: Vec<String>,
     encoded: bool,
     /// The first argument that is not a flag, when it starts with `{`.
     json: Option<String>,
@@ -183,6 +189,16 @@ fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
     })
 }
 
+/// The target after the `--anchor` at `args[i]`, or why it is refused.
+fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
+    match args.get(i + 1) {
+        Some(target) if !target.starts_with("--") && !target.trim().is_empty() => {
+            Ok(target.clone())
+        }
+        _ => Err("`--anchor` needs a target: --anchor path, --anchor path#symbol or --anchor doc.md#heading".to_string()),
+    }
+}
+
 /// The refusal of `--project` after the box key: it is a flag of `box`, before the key.
 fn project_flag(verb: &str) -> String {
     format!(
@@ -218,6 +234,10 @@ fn add_args(args: &[String]) -> Result<AddArgs, String> {
             "--text" => {
                 a.texts.push(text_arg(args, i)?);
                 i += 3;
+            }
+            "--anchor" => {
+                a.anchors.push(anchor_arg(args, i)?);
+                i += 2;
             }
             "--encoded" => {
                 a.encoded = true;
@@ -320,6 +340,8 @@ struct AddEntry {
     body: String,
     status: Option<String>,
     fields: Option<Value>,
+    /// The `--anchor` targets; only a decision takes them.
+    anchors: Vec<String>,
 }
 
 /// The entry of `obj`, or the refusal of what breaks the contract of `add`: the texts are those
@@ -377,13 +399,16 @@ fn entry_of(obj: &Map<String, Value>) -> Result<AddEntry, Refusal> {
         body,
         status,
         fields,
+        anchors: Vec::new(),
     })
 }
 
 /// The entry `args` and `stdin` describe, or the refusal of the input.
 fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
     let a = add_args(args)?;
-    entry_of(&input_of(&a.source(), stdin)?)
+    let mut entry = entry_of(&input_of(&a.source(), stdin)?)?;
+    entry.anchors = a.anchors;
+    Ok(entry)
 }
 
 /// The refusal of a box write whose checkout is a linked worktree, naming the main checkout.
@@ -477,7 +502,12 @@ async fn file(
         status: entry.status.as_deref(),
         fields: entry.fields.as_ref(),
     };
-    let created = match file_entry(door, key, &new).await {
+    let filed = if entry.anchors.is_empty() {
+        file_entry(door, key, &new).await
+    } else {
+        file_decision(door, key, &new, &entry.anchors).await
+    };
+    let created = match filed {
         Ok(created) => created,
         Err(e) => return refused(json, &refusal_of(e)),
     };
@@ -889,7 +919,14 @@ async fn rewrite(
     // The key and the path are the resolved entry's. The box functions refuse a box that cannot be
     // read whole, so an answer without a resolved entry is not expected; its path is the fallback.
     let (entry_key, rel) = located.unwrap_or_else(|| located_by(root, &answer));
-    changed(json, key, change.verb().name(), &entry_key, &rel)
+    changed(
+        json,
+        key,
+        change.verb().name(),
+        &entry_key,
+        &[rel.as_str()],
+        Value::Null,
+    )
 }
 
 /// The refusal of a `close` on the entry `row`, which is in a terminal status already.
@@ -921,16 +958,34 @@ fn located_by(root: &Path, answer: &Value) -> (String, String) {
 /// The answer of a `now`, `edit` or `close` that wrote: the key of the entry and the line to commit it
 /// ([`commit_line`]). The write is done, so a path or key that no one-line command can carry is
 /// said, not printed broken.
-fn changed(json: bool, key: &str, verb: &str, entry_key: &str, rel: &str) -> Outcome {
-    let commit = commit_line(key, verb, entry_key, rel);
+fn changed(
+    json: bool,
+    key: &str,
+    verb: &str,
+    entry_key: &str,
+    rels: &[&str],
+    extra: Value,
+) -> Outcome {
+    let commit = commit_line(key, verb, entry_key, rels);
+    let path = rels.first().copied().unwrap_or_default();
+    let with_extra = |mut v: Value| {
+        if let (Value::Object(map), Value::Object(more)) = (&mut v, &extra) {
+            map.extend(more.clone());
+        }
+        v
+    };
     let stdout = match (json, &commit) {
         (true, Ok(line)) => format!(
             "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": line})
+            with_extra(
+                json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": line})
+            )
         ),
         (true, Err(why)) => format!(
             "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "commit_not_printed": why})
+            with_extra(
+                json!({"done": true, "box": key, "key": entry_key, "path": path, "commit": null, "commit_not_printed": why})
+            )
         ),
         (false, Ok(line)) => format!("{entry_key}\n{line}\n"),
         (false, Err(why)) => format!("{entry_key}\nno commit line: {why}\n"),
@@ -1002,14 +1057,346 @@ pub async fn close(
     rewrite_run(root, key, RewriteVerb::Close, args, json, stdin).await
 }
 
-/// The line that commits a changed entry, as one line: `git add -- <path> && git commit -m <message>
-/// -- <path>`. The `add` is for an entry git does not track yet (a box whose readme does not say
-/// `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits that file
-/// alone, whatever else is staged. The verb prints the line and runs none of it. The message and the
-/// path hold user text (the key of the box, the file stem of the entry), so each goes through
-/// [`shell_quote`]; a text that cannot be one shell word on one line (a line break, a carriage
-/// return, a NUL) gives the reason there is no line.
-fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, String> {
+/// The arguments of `supersede` and `reaffirm`, before any input is read.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DecisionArgs {
+    /// `supersede`: the keys of the decisions it replaces. `reaffirm`: the one entry.
+    names: Vec<String>,
+    title: Option<String>,
+    anchors: Vec<String>,
+    texts: Vec<TextArg>,
+    encoded: bool,
+    /// `supersede` only: the argument that starts with `{`.
+    json: Option<String>,
+}
+
+/// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
+/// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
+/// flag given twice, a flag without its value, a flag the verb does not have, `--project` and any
+/// other argument are refused.
+fn decision_args(supersede: bool, args: &[String]) -> Result<DecisionArgs, String> {
+    let name = if supersede { "supersede" } else { "reaffirm" };
+    let mut a = DecisionArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "--title" if supersede => {
+                let value = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("`{arg}` needs a value"))?;
+                if a.title.is_some() {
+                    return Err(format!("`{arg}` is given twice; give it once"));
+                }
+                a.title = Some(value.clone());
+                i += 2;
+            }
+            "--text" => {
+                a.texts.push(text_arg(args, i)?);
+                i += 3;
+            }
+            "--anchor" => {
+                a.anchors.push(anchor_arg(args, i)?);
+                i += 2;
+            }
+            "--encoded" => {
+                a.encoded = true;
+                i += 1;
+            }
+            "--project" => return Err(project_flag(name)),
+            flag if flag.starts_with("--") => {
+                return Err(format!("`{flag}` is not a flag of `{name}`"));
+            }
+            _ if supersede && arg.trim_start().starts_with('{') && a.json.is_none() => {
+                a.json = Some(arg.to_string());
+                i += 1;
+            }
+            _ => {
+                a.names.push(arg.to_string());
+                i += 1;
+            }
+        }
+    }
+    if a.names.is_empty() {
+        return Err(if supersede {
+            "`supersede` needs the key of the decision it replaces: codescout box <key> supersede \
+             <old>... --title T --text body -"
+                .to_string()
+        } else {
+            "`reaffirm` needs an entry: codescout box <key> reaffirm <entry> …; <entry> is a key, a \
+             fragment of a key or a title"
+                .to_string()
+        });
+    }
+    if !supersede && a.names.len() > 1 {
+        return Err(format!(
+            "unexpected argument(s): {}",
+            a.names[1..].join(" ")
+        ));
+    }
+    Ok(a)
+}
+
+/// The decision `supersede` files, as its input gave it.
+#[derive(Debug, Clone, PartialEq)]
+struct Successor {
+    title: String,
+    body: String,
+    fields: Option<Value>,
+}
+
+/// The successor of `obj`: a `title`, an optional `body` (the `**Supersedes:**` lines stand above
+/// it, so a supersession may have none) and optional `fields`.
+fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
+    if let Some(other) = obj
+        .keys()
+        .find(|k| !matches!(k.as_str(), "title" | "body" | "fields"))
+    {
+        return Err(Refusal::new(format!(
+            "`{other}` is not a key of a supersession; the keys are: title, body, fields (the kind \
+             is `decision`, and `--anchor` gives the anchors)"
+        )));
+    }
+    let title = match obj.get("title") {
+        Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+        _ => {
+            return Err(Refusal::new(
+                "`title` is missing or empty; give the new decision a title: --title T",
+            ))
+        }
+    };
+    let body = match obj.get("body") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(_) => return Err(Refusal::new("`body` must be a string")),
+    };
+    let fields = match obj.get("fields") {
+        None | Some(Value::Null) => None,
+        Some(v @ Value::Object(_)) => Some(v.clone()),
+        Some(_) => return Err(Refusal::new("`fields` must be a JSON object")),
+    };
+    Ok(Successor {
+        title,
+        body,
+        fields,
+    })
+}
+
+/// The reason of `reaffirm`: the one key `--text reason -` gives, when it gives one.
+fn reason_of_args(a: &DecisionArgs, stdin: &mut dyn Read) -> Result<Option<String>, Refusal> {
+    let src = Source {
+        json: None,
+        flags: Vec::new(),
+        texts: &a.texts,
+        encoded: a.encoded,
+        json_on_stdin: false,
+        none_given: "",
+    };
+    let obj = input_of(&src, stdin)?;
+    if let Some(other) = obj.keys().find(|k| k.as_str() != "reason") {
+        return Err(Refusal::new(format!(
+            "`{other}` is not a field of `reaffirm`; the one field is reason: --text reason -"
+        )));
+    }
+    match obj.get("reason") {
+        None => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.clone())),
+        Some(_) => Err(Refusal::new(
+            "the reason is empty; give the text of the reason, or leave --text out",
+        )),
+    }
+}
+
+/// `codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [JSON]`
+/// in the checkout `root`: refuse a linked worktree, read the input, open the context, take the
+/// project write lock once for every door call and run [`supersede_through`]. The last parameter
+/// is the one of [`add`], which a failed commit step fills; `supersede` commits nothing.
+pub async fn supersede(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+    _reason: &mut String,
+) -> Result<Outcome> {
+    if let Some(wt) = linked_worktree(root) {
+        return Ok(refused(json, &worktree_refusal(key, "supersede", &wt)));
+    }
+    let parsed = decision_args(true, args)
+        .map_err(Refusal::from)
+        .and_then(|a| {
+            let src = Source {
+                json: a.json.as_deref(),
+                flags: vec![Flag::new("--title", "title", None, &a.title)],
+                texts: &a.texts,
+                encoded: a.encoded,
+                json_on_stdin: a.json.is_none() && a.title.is_none(),
+                none_given:
+                    "no decision was given: pass --title T (with --text body -), or one JSON \
+                         object as an argument or on stdin",
+            };
+            let successor = successor_of(&input_of(&src, stdin)?)?;
+            Ok((a.names, a.anchors, successor))
+        });
+    let (names, anchors, successor) = match parsed {
+        Ok(parsed) => parsed,
+        Err(r) => return Ok(refused(json, &r)),
+    };
+    let ctx = context_of(root).await?;
+    let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} supersede")).await?;
+    let door = LibrarianDoor::new(&ctx)?;
+    Ok(supersede_through(&door, key, &names, &anchors, &successor, json).await)
+}
+
+/// `supersede` through `door` ([`box_supersede`]). Nothing is committed: the answer is the key of
+/// the new decision and the one `git add … && git commit …` line that commits every file written,
+/// the new decision first and then each decision it closed.
+async fn supersede_through(
+    door: &dyn DocDoor,
+    key: &str,
+    olds: &[String],
+    anchors: &[String],
+    successor: &Successor,
+    json: bool,
+) -> Outcome {
+    let entry = NewBoxEntry {
+        kind: None,
+        title: &successor.title,
+        body: &successor.body,
+        status: None,
+        fields: successor.fields.as_ref(),
+    };
+    let olds: Vec<&str> = olds.iter().map(String::as_str).collect();
+    let done = match box_supersede(door, key, &olds, &entry, anchors).await {
+        Ok(done) => done,
+        Err(e) => return refused(json, &refusal_of(e)),
+    };
+    let new_key = done["key"].as_str().unwrap_or_default();
+    let new_rel = done["rel_path"].as_str().unwrap_or_default();
+    let closed = done["closed"].as_array().cloned().unwrap_or_default();
+    let rels: Vec<&str> = std::iter::once(new_rel)
+        .chain(closed.iter().filter_map(|c| c["rel_path"].as_str()))
+        .collect();
+    changed(
+        json,
+        key,
+        "supersede",
+        new_key,
+        &rels,
+        json!({"closed": closed, "anchors": done["anchors"]}),
+    )
+}
+
+/// `codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]` in the checkout
+/// `root`: refuse a linked worktree, read the input, open the context, take the project write lock
+/// once for every door call and run [`reaffirm_through`].
+pub async fn reaffirm(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+    _reason: &mut String,
+) -> Result<Outcome> {
+    if let Some(wt) = linked_worktree(root) {
+        return Ok(refused(json, &worktree_refusal(key, "reaffirm", &wt)));
+    }
+    let parsed = decision_args(false, args)
+        .map_err(Refusal::from)
+        .and_then(|a| {
+            let reason = reason_of_args(&a, stdin)?;
+            Ok((a.names[0].clone(), a.anchors, reason))
+        });
+    let (entry, anchors, reason) = match parsed {
+        Ok(parsed) => parsed,
+        Err(r) => return Ok(refused(json, &r)),
+    };
+    let ctx = context_of(root).await?;
+    let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} reaffirm")).await?;
+    let door = LibrarianDoor::new(&ctx)?;
+    Ok(reaffirm_through(&door, key, &entry, &anchors, reason.as_deref(), json).await)
+}
+
+/// The key that `reaffirm` hands the box function for `entry`: the entry as `show` names it
+/// ([`resolve`]), which must not be archived (a write changes the entries that are not in
+/// `archive/`). A decision whose `anchors` list does not read is not an entry to `resolve`, so a
+/// key (or one fragment of a key) of such a file names it too: that is how
+/// `reaffirm <entry> --anchor <target>` repairs the list. A box that cannot be read whole is left
+/// to the box function, which refuses it in its own words.
+fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refusal> {
+    let Ok(loaded) = load_collection_lenient(root, key) else {
+        return Ok(entry.to_string());
+    };
+    if !loaded.unread.is_empty() {
+        return Ok(entry.to_string());
+    }
+    let all = rows(&loaded);
+    match resolve(&all, entry, key) {
+        Ok(row) if row.node.archived => Err(Refusal::new(format!(
+            "the entry {} is archived; a write changes the entries that are not in archive/",
+            row.node.key
+        ))),
+        Ok(row) => Ok(row.node.key.to_string()),
+        Err(why) => {
+            let wanted = entry.trim().to_lowercase();
+            let stems: Vec<String> = super::read::unparsed_only(&loaded)
+                .into_iter()
+                .filter(|p| !p.contains("/archive/"))
+                .map(|p| {
+                    let name = p.rsplit('/').next().unwrap_or(p);
+                    name.strip_suffix(".md").unwrap_or(name).to_string()
+                })
+                .collect();
+            let exact: Vec<&String> = stems.iter().filter(|s| **s == wanted).collect();
+            let fits: Vec<&String> = stems.iter().filter(|s| s.contains(&wanted)).collect();
+            match (exact.as_slice(), fits.as_slice()) {
+                ([one], _) | ([], [one]) if !wanted.is_empty() => Ok((*one).clone()),
+                _ => Err(Refusal::new(why)),
+            }
+        }
+    }
+}
+
+/// `reaffirm` through `door` ([`box_reaffirm`]). Nothing is committed: the answer is the key of the
+/// entry and the one `git add … && git commit …` line to run.
+async fn reaffirm_through(
+    door: &dyn DocDoor,
+    key: &str,
+    entry: &str,
+    anchors: &[String],
+    reason: Option<&str>,
+    json: bool,
+) -> Outcome {
+    let subject = match reaffirm_subject(door.root(), key, entry) {
+        Ok(subject) => subject,
+        Err(r) => return refused(json, &r),
+    };
+    let done = match box_reaffirm(door, key, &subject, Some(anchors), reason).await {
+        Ok(done) => done,
+        Err(e) => return refused(json, &refusal_of(e)),
+    };
+    let entry_key = done["key"].as_str().unwrap_or_default();
+    let rel = done["rel_path"].as_str().unwrap_or_default();
+    changed(
+        json,
+        key,
+        "reaffirm",
+        entry_key,
+        &[rel],
+        json!({"anchors": done["anchors"]}),
+    )
+}
+
+/// The line that commits what a verb wrote, as one line: `git add -- <path>... && git commit -m
+/// <message> -- <path>...`. The `add` is for a file git does not track yet (a box whose readme does
+/// not say `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits
+/// those files alone, whatever else is staged. `rels` lists every file the verb wrote, the new
+/// entry first (`supersede` writes the new decision and each old one it closes, and commits none
+/// of them). The verb prints the line and runs none of it. The message and the paths hold user
+/// text (the key of the box, the file stem of the entry), so each goes through [`shell_quote`]; a
+/// text that cannot be one shell word on one line (a line break, a carriage return, a NUL) gives
+/// the reason there is no line.
+fn commit_line(key: &str, verb: &str, entry: &str, rels: &[&str]) -> Result<String, String> {
     let quoted = |what: &str, text: &str| {
         shell_quote(text).ok_or_else(|| {
             format!("the {what} holds a line break, a carriage return or a NUL, which no one-line command can carry; commit the entry by hand")
@@ -1019,9 +1406,13 @@ fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, 
         "box key or entry key",
         &format!("docs(trackers): {key}: {verb} {entry}"),
     )?;
-    let path = quoted("path of the entry", rel)?;
+    let paths = rels
+        .iter()
+        .map(|rel| quoted("path of the entry", rel))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(" ");
     Ok(format!(
-        "git add -- {path} && git commit -m {message} -- {path}"
+        "git add -- {paths} && git commit -m {message} -- {paths}"
     ))
 }
 
@@ -1029,6 +1420,7 @@ fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, 
 mod tests {
     use super::super::tests::Repo;
     use super::*;
+    use crate::librarian::lifecycle::anchor::Anchor;
     use std::path::PathBuf;
     use std::sync::Mutex;
 
@@ -1038,13 +1430,20 @@ mod tests {
     struct FakeDoor {
         root: PathBuf,
         calls: Mutex<Vec<Value>>,
+        /// The `(id, anchors rendered)` of each `set_anchors` call.
+        anchors: Mutex<Vec<(String, Vec<String>)>>,
     }
     impl FakeDoor {
         fn new(r: &Repo) -> FakeDoor {
             FakeDoor {
                 root: std::fs::canonicalize(r.path()).unwrap(),
                 calls: Mutex::new(Vec::new()),
+                anchors: Mutex::new(Vec::new()),
             }
+        }
+
+        fn anchors(&self) -> Vec<(String, Vec<String>)> {
+            self.anchors.lock().unwrap().clone()
         }
 
         fn calls(&self) -> Vec<Value> {
@@ -1151,6 +1550,29 @@ mod tests {
 
         fn root(&self) -> &Path {
             &self.root
+        }
+
+        /// Records the anchors it is given and answers as the command-line door does.
+        async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+            self.anchors
+                .lock()
+                .unwrap()
+                .push((id.to_string(), anchors.iter().map(Anchor::render).collect()));
+            Ok(json!({"id": id, "rel_path": "x", "anchors": anchors.len()}))
+        }
+    }
+
+    /// A door that keeps the trait's default `set_anchors`, which refuses: the memory route's.
+    struct NoAnchors(FakeDoor);
+
+    #[async_trait::async_trait]
+    impl DocDoor for NoAnchors {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.0.call(input).await
+        }
+
+        fn root(&self) -> &Path {
+            self.0.root()
         }
     }
 
@@ -2226,7 +2648,7 @@ mod tests {
     #[test]
     fn the_commit_line_is_one_line_that_adds_then_commits_the_one_path() {
         assert_eq!(
-            commit_line("k", "now", "2026-11-05-a", "docs/k/2026-11-05-a.md").unwrap(),
+            commit_line("k", "now", "2026-11-05-a", &["docs/k/2026-11-05-a.md"]).unwrap(),
             "git add -- docs/k/2026-11-05-a.md && git commit -m 'docs(trackers): k: now 2026-11-05-a' -- docs/k/2026-11-05-a.md"
         );
     }
@@ -2252,7 +2674,7 @@ mod tests {
         r.write(rel, "text\n");
         r.write("unrelated.txt", "a peer's file\n");
         git(r.path(), &["add", "unrelated.txt"]);
-        let line = commit_line(key, "now", entry, rel).unwrap();
+        let line = commit_line(key, "now", entry, &[rel]).unwrap();
         assert!(!line.contains('\n'), "{line:?}");
         let out = sh(r.path(), &line);
         assert!(
@@ -2291,11 +2713,11 @@ mod tests {
     #[test]
     fn a_line_break_in_a_key_gives_no_commit_line_and_the_answer_still_names_the_entry() {
         let (entry, rel) = ("e\nf", "docs/k/e\nf.md");
-        let out = changed(false, "k", "now", entry, rel);
+        let out = changed(false, "k", "now", entry, &[rel], Value::Null);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(out.stdout.starts_with("e\nf\nno commit line: "), "{out:?}");
         assert!(!out.stdout.contains("git "), "no broken line: {out:?}");
-        let out = changed(true, "k", "now", entry, rel);
+        let out = changed(true, "k", "now", entry, &[rel], Value::Null);
         let v: Value = serde_json::from_str(&out.stdout).unwrap();
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(v["commit"], Value::Null, "{v}");
@@ -2321,7 +2743,7 @@ mod tests {
             ("k\r", "e", "docs/e.md"),
             ("k", "e", "docs/e\0.md"),
         ] {
-            let why = commit_line(key, "now", entry, rel).unwrap_err();
+            let why = commit_line(key, "now", entry, &[rel]).unwrap_err();
             assert!(
                 why.contains("line break") && why.contains("by hand"),
                 "{why}"
@@ -2726,5 +3148,527 @@ mod tests {
         assert!(said.contains("retitle one of them"), "{said}");
         assert!(!said.contains("close all but one"), "{said}");
         assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was written");
+    }
+
+    // ---- `supersede`, `reaffirm` and `add --anchor` -----------------------------------------------
+
+    /// The box `k` with the kinds `decision` and `finding`, and `superseded` as a terminal status.
+    fn decision_box() -> Repo {
+        let r = Repo::new();
+        r.write(
+            "docs/trackers/ledgers/k/readme.md",
+            "---\ntitle: K\nentry_kinds: [decision, finding]\nstatuses: {open: open, done: terminal, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        r.write("src/a.rs", "pub fn a() {}\n");
+        r
+    }
+
+    /// A decision file of the box `k`, `anchors` being frontmatter lines (newline-terminated).
+    fn decision_entry(r: &Repo, name: &str, title: &str, anchors: &str, body: &str) -> String {
+        let rel = format!("docs/trackers/ledgers/k/{name}.md");
+        r.write(
+            &rel,
+            &format!(
+                "---\nentry_kind: decision\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n{anchors}---\n{body}"
+            ),
+        );
+        rel
+    }
+
+    fn a_rs_anchor() -> String {
+        let hash = crate::librarian::lifecycle::anchor::hash_text("pub fn a() {}\n");
+        format!("anchors:\n- \"src/a.rs sha256:{hash}\"\n")
+    }
+
+    fn files_of_box_k(r: &Repo) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn add_takes_anchor_flags_in_order_and_refuses_one_with_no_target() {
+        let a = add_args(&strings(&[
+            "--title",
+            "T",
+            "--anchor",
+            "src/a.rs#f",
+            "--anchor",
+            "docs/x.md#Head",
+        ]))
+        .unwrap();
+        assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
+        for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
+            let why = add_args(&strings(args)).unwrap_err();
+            assert!(why.contains("`--anchor` needs a target"), "{why}");
+        }
+        let entry = parse(
+            &strings(&[
+                "--title", "T", "--text", "body", "-", "--anchor", "src/a.rs",
+            ]),
+            &mut "b\n".as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(entry.anchors, ["src/a.rs"]);
+    }
+
+    #[tokio::test]
+    async fn add_with_an_anchor_is_refused_for_a_kind_other_than_decision_and_writes_nothing() {
+        let r = decision_box();
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let before = files_of_box_k(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Seen", "--kind", "finding", "--text", "body", "-", "--anchor",
+                "src/a.rs",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`")
+                && out.stdout.contains("kind `finding`"),
+            "{out:?}"
+        );
+        assert!(door.calls().is_empty(), "no door call: {:?}", door.calls());
+        assert_eq!(files_of_box_k(&r), before);
+    }
+
+    #[tokio::test]
+    async fn add_with_an_anchor_files_a_decision_and_hands_the_hashed_anchor_to_the_door() {
+        let r = decision_box();
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
+                "src/a.rs",
+            ],
+            "We pick a.\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let anchors = door.anchors();
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        assert!(
+            anchors[0].1[0].starts_with("src/a.rs sha256:") && anchors[0].1.len() == 1,
+            "{anchors:?}"
+        );
+        assert!(files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")));
+    }
+
+    #[tokio::test]
+    async fn a_door_that_keeps_the_default_set_anchors_refuses_and_names_the_filed_entry() {
+        let r = decision_box();
+        committed(&r);
+        let door = NoAnchors(FakeDoor::new(&r));
+        let mut notes = Vec::new();
+        let mut reason = String::new();
+        let entry = parse(
+            &strings(&[
+                "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
+                "src/a.rs",
+            ]),
+            &mut "We pick a.\n".as_bytes(),
+        )
+        .unwrap();
+
+        let out = file(&door, "k", &entry, false, &mut notes, &mut reason).await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("anchors are written by `codescout box` only"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains("is filed, but its anchors are not written"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("reaffirm"), "{out:?}");
+        assert!(
+            files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")),
+            "the entry is filed"
+        );
+    }
+
+    #[test]
+    fn supersede_and_reaffirm_arguments_are_read_as_their_usage_says() {
+        let a = decision_args(
+            true,
+            &strings(&[
+                "old-one", "old-two", "--title", "T", "--anchor", "src/a.rs", "--text", "body", "-",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(a.names, ["old-one", "old-two"]);
+        assert_eq!(a.title.as_deref(), Some("T"));
+        assert_eq!(a.anchors, ["src/a.rs"]);
+        let a = decision_args(true, &strings(&["old", "{\"title\": \"T\"}"])).unwrap();
+        assert_eq!(a.names, ["old"]);
+        assert_eq!(a.json.as_deref(), Some("{\"title\": \"T\"}"));
+        let a = decision_args(
+            false,
+            &strings(&["the-entry", "--anchor", "x", "--text", "reason", "-"]),
+        )
+        .unwrap();
+        assert_eq!(a.names, ["the-entry"]);
+
+        for (supersede, args, says) in [
+            (true, &[][..], "needs the key of the decision it replaces"),
+            (false, &[][..], "needs an entry"),
+            (false, &["a", "b"][..], "unexpected argument(s): b"),
+            (
+                false,
+                &["a", "--title", "T"][..],
+                "`--title` is not a flag of `reaffirm`",
+            ),
+            (
+                true,
+                &["a", "--old", "x"][..],
+                "`--old` is not a flag of `supersede`",
+            ),
+            (true, &["a", "--title"][..], "`--title` needs a value"),
+            (
+                true,
+                &["a", "--title", "T", "--title", "U"][..],
+                "given twice",
+            ),
+            (
+                false,
+                &["a", "--project", "p"][..],
+                "--project is not a flag of `reaffirm`",
+            ),
+        ] {
+            let why = decision_args(supersede, &strings(args)).unwrap_err();
+            assert!(why.contains(says), "{args:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn the_reason_of_reaffirm_is_the_one_text_field_reason() {
+        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        assert_eq!(
+            reason_of_args(&a, &mut "still holds\n".as_bytes())
+                .unwrap()
+                .as_deref(),
+            Some("still holds\n")
+        );
+        let a = decision_args(false, &strings(&["e"])).unwrap();
+        assert_eq!(reason_of_args(&a, &mut "".as_bytes()).unwrap(), None);
+        let a = decision_args(false, &strings(&["e", "--text", "why", "-"])).unwrap();
+        let r = reason_of_args(&a, &mut "x".as_bytes()).unwrap_err();
+        assert!(
+            r.reason.contains("`why` is not a field of `reaffirm`"),
+            "{r:?}"
+        );
+        let a = decision_args(false, &strings(&["e", "--text", "reason", "-"])).unwrap();
+        let r = reason_of_args(&a, &mut "  \n".as_bytes()).unwrap_err();
+        assert!(r.reason.contains("the reason is empty"), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn supersede_prints_the_key_and_one_commit_line_that_names_every_file_written() {
+        let r = decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let successor = Successor {
+            title: "New choice".to_string(),
+            body: "Because.\n".to_string(),
+            fields: None,
+        };
+
+        let out = supersede_through(
+            &door,
+            "k",
+            &[old.to_string()],
+            &["src/a.rs".to_string()],
+            &successor,
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{out:?}");
+        let new_key = lines[0];
+        let new_rel = format!("docs/trackers/ledgers/k/{new_key}.md");
+        assert!(new_key.ends_with("-new-choice"), "{out:?}");
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {old_rel}"
+            ),
+            "the new entry first, then the closed old one, and nothing else"
+        );
+        let created = door
+            .calls()
+            .into_iter()
+            .find(|c| c["action"] == "create")
+            .unwrap();
+        assert_eq!(
+            created["body"],
+            json!(format!("**Supersedes:** [[{old}]]\n\nBecause.\n"))
+        );
+        assert_eq!(door.anchors().len(), 1);
+        let old_text = file_text(&r, &old_rel);
+        assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+        assert!(
+            old_text.contains(&format!("## Closed\n\n**Superseded by:** [[{new_key}]]\n")),
+            "{old_text}"
+        );
+        assert_eq!(
+            git(r.path(), &["rev-parse", "HEAD"]),
+            head,
+            "nothing is committed"
+        );
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+
+        // `--json` carries the same facts.
+        let again = Successor {
+            title: "Newer choice".to_string(),
+            ..successor
+        };
+        let second = decision_entry(&r, "2026-11-02-second", "Second", "", "b\n");
+        let out = supersede_through(
+            &door,
+            "k",
+            &["2026-11-02-second".to_string()],
+            &[],
+            &again,
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(v["closed"][0]["rel_path"], json!(second), "{v}");
+        assert!(v["commit"].as_str().unwrap().contains(&second), "{v}");
+    }
+
+    #[tokio::test]
+    async fn supersede_that_is_refused_prints_not_done_and_writes_nothing() {
+        let r = decision_box();
+        let old_rel = decision_entry(&r, "2026-11-01-old-choice", "Old choice", "", "x\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let before = (files_of_box_k(&r), file_text(&r, &old_rel));
+        let successor = Successor {
+            title: "New".to_string(),
+            body: String::new(),
+            fields: None,
+        };
+
+        let out = supersede_through(
+            &door,
+            "k",
+            &["2026-11-01-nothing".to_string()],
+            &[],
+            &successor,
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — no entry of this repository has the key"),
+            "{out:?}"
+        );
+        assert_eq!((files_of_box_k(&r), file_text(&r, &old_rel)), before);
+        assert!(door
+            .calls()
+            .iter()
+            .all(|c| c["action"] != "create" && c["action"] != "update"));
+    }
+
+    #[tokio::test]
+    async fn reaffirm_prints_the_key_and_the_commit_line_and_adds_the_reason() {
+        let r = decision_box();
+        let rel = decision_entry(
+            &r,
+            "2026-11-01-keep-a",
+            "Keep a",
+            &a_rs_anchor(),
+            "We keep a.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        // A fragment of the key names the entry; no `--anchor` hashes the stored target again.
+        let out =
+            reaffirm_through(&door, "k", "keep-a", &[], Some("measured again\n"), false).await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "2026-11-01-keep-a\ngit add -- {rel} && git commit -m 'docs(trackers): k: reaffirm 2026-11-01-keep-a' -- {rel}\n"
+            )
+        );
+        let anchors = door.anchors();
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        assert!(
+            anchors[0].1[0].starts_with("src/a.rs sha256:"),
+            "{anchors:?}"
+        );
+        let text = file_text(&r, &rel);
+        assert!(
+            text.ends_with(&format!(
+                "We keep a.\n\n## Reaffirmed\n\n{}: measured again\n",
+                chrono::Utc::now().date_naive()
+            )),
+            "{text}"
+        );
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+
+        // An entry that does not exist, and an archived one, are refused before any write.
+        let out = reaffirm_through(&door, "k", "zzz-nothing", &[], None, false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with("NOT DONE — no entry matches"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_commit_line_names_every_path_it_is_given_and_quotes_each() {
+        assert_eq!(
+            commit_line("k", "supersede", "new", &["a/new.md", "b/old one.md"]).unwrap(),
+            "git add -- a/new.md 'b/old one.md' && git commit -m 'docs(trackers): k: supersede new' -- a/new.md 'b/old one.md'"
+        );
+        // Run it: the commit holds both files and not the file a peer had staged.
+        let r = Repo::new();
+        committed_empty(&r);
+        r.write("a/new.md", "n\n");
+        r.write("b/old one.md", "o\n");
+        r.write("unrelated.txt", "peer\n");
+        git(r.path(), &["add", "unrelated.txt"]);
+        let line = commit_line("k", "supersede", "new", &["a/new.md", "b/old one.md"]).unwrap();
+        let out = sh(r.path(), &line);
+        assert!(
+            out.status.success(),
+            "{line}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            "a/new.md\nb/old one.md"
+        );
+        assert_eq!(
+            git(r.path(), &["diff", "--cached", "--name-only"]),
+            "unrelated.txt"
+        );
+        // One path that cannot be carried gives no line at all.
+        assert!(commit_line("k", "supersede", "new", &["a/new.md", "b/o\nld.md"]).is_err());
+    }
+
+    #[tokio::test]
+    async fn reaffirm_reaches_a_decision_whose_anchors_list_does_not_read_so_that_anchor_repairs_it(
+    ) {
+        let r = decision_box();
+        let corrupt = "anchors: [\"not an anchor\"]\n";
+        let rel = decision_entry(&r, "2026-11-01-keep-a", "Keep a", corrupt, "We keep a.\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let before = file_text(&r, &rel);
+
+        // `resolve` does not know the file (it does not parse as an entry), and no `--anchor` has
+        // nothing to re-hash: the refusal names the repair, and nothing is written.
+        let out = reaffirm_through(&door, "k", "keep-a", &[], None, false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — the `anchors` list of `2026-11-01-keep-a` does not read")
+                && out
+                    .stdout
+                    .contains("codescout box k reaffirm 2026-11-01-keep-a --anchor <target>"),
+            "{out:?}"
+        );
+        assert_eq!(file_text(&r, &rel), before);
+        assert!(door.anchors().is_empty());
+
+        // With `--anchor` the decision is found by a fragment of its key and the list is replaced.
+        let out =
+            reaffirm_through(&door, "k", "keep-a", &["src/a.rs".to_string()], None, false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-11-01-keep-a\ngit add -- "),
+            "{out:?}"
+        );
+        let anchors = door.anchors();
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        assert!(
+            anchors[0].1[0].starts_with("src/a.rs sha256:"),
+            "{anchors:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn supersede_and_reaffirm_in_a_linked_worktree_are_refused_naming_the_main_checkout() {
+        let r = decision_box();
+        decision_entry(&r, "2026-11-01-keep-a", "Keep a", "", "We keep a.\n");
+        committed(&r);
+        let wt = r.path().join("wt");
+        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
+        let mut reason = String::new();
+
+        let out = supersede(
+            &wt,
+            "k",
+            &strings(&["2026-11-01-keep-a", "--title", "T"]),
+            false,
+            &mut "".as_bytes(),
+            &mut reason,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — `codescout box k supersede` writes a box entry"),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.contains(&format!("main checkout {main}")),
+            "{out:?}"
+        );
+
+        let out = reaffirm(
+            &wt,
+            "k",
+            &strings(&["2026-11-01-keep-a"]),
+            false,
+            &mut "".as_bytes(),
+            &mut reason,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .starts_with("NOT DONE — `codescout box k reaffirm` writes a box entry"),
+            "{out:?}"
+        );
     }
 }

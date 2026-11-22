@@ -1,9 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `show` and `timeline`
-//! are reserved names in every box: a script `.codescout/scripts/<key>/<name>.py` with one of them
-//! is never run as a verb. The one exception is `check.py`, which runs after the findings of the
-//! core `check`. This module holds the table of the eleven, which of them write ([`WRITES`]), the
+//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`,
+//! `supersede` and `timeline` are reserved names in every box: a script
+//! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
+//! is `check.py`, which runs after the findings of the core `check`. This module holds the table
+//! of the thirteen, which of them write ([`WRITES`]), the
 //! card that teaches them and the text of `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it
 //! first.
 
@@ -30,8 +31,8 @@ pub struct CoreVerb {
 pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "add",
-        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]",
-        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin)",
+        usage: "codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [--anchor TARGET]... [JSON]",
+        summary: "file one entry and print its key; a live entry with the same title refuses it, and a readme with commit: new-entries commits it; --text FIELD SOURCE sets a field from raw text (not JSON; - reads stdin); --anchor TARGET (path, path#symbol or doc.md#heading, a committed file) hashes what a decision rests on, for kind decision only",
     },
     CoreVerb {
         name: "check",
@@ -74,9 +75,19 @@ pub const CORE: &[CoreVerb] = &[
         summary: "replace the Now section of the entry with raw text (--text body -, not JSON), or add one; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
+        name: "reaffirm",
+        usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]",
+        summary: "record that the decision still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read); --text reason - adds a dated paragraph under Reaffirmed; a decision that left force refuses; commits nothing and prints the git commit line to run",
+    },
+    CoreVerb {
         name: "show",
         usage: "codescout box <key> show <entry> [--full] [--section H]",
         summary: "status and the Now section of one entry; <entry> is a key, or a fragment of a key or a title that fits one entry",
+    },
+    CoreVerb {
+        name: "supersede",
+        usage: "codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [JSON]",
+        summary: "file a decision that replaces each <old> (a decision key in any box, an archived stream included) and close each as superseded, citing the new one; every check runs before the first write; commits nothing and prints one git commit line that names every file written",
     },
     CoreVerb {
         name: "timeline",
@@ -87,7 +98,7 @@ pub const CORE: &[CoreVerb] = &[
 
 /// The core verbs that write. A write goes through the `doc` door, which is async, so it runs in
 /// the async path of `run` (`src/cli/boxes/mod.rs`), never in the sync `evaluate`.
-pub const WRITES: &[&str] = &["add", "close", "edit", "now"];
+pub const WRITES: &[&str] = &["add", "close", "edit", "now", "reaffirm", "supersede"];
 
 /// Whether `name` is a core verb that writes ([`WRITES`]).
 pub fn is_write(name: &str) -> bool {
@@ -118,8 +129,8 @@ pub const CARD: &str = concat!(
     "  edit <entry>  replace old by new [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  check         the box's findings\n",
-    "  help [verb]   this card, or one verb\n",
-    "  decisions timeline (codescout box help decisions)\n",
+    "  help [verb]   this card or one verb\n",
+    "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON arg/stdin, --text FIELD SOURCE (- = stdin), --encoded (program JSON).\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
@@ -281,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_eleven_verbs_sorted_and_add_close_edit_and_now_are_its_writes() {
+    fn the_core_is_thirteen_verbs_sorted_and_six_of_them_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
@@ -295,12 +306,17 @@ mod tests {
                 "help",
                 "list",
                 "now",
+                "reaffirm",
                 "show",
+                "supersede",
                 "timeline"
             ]
         );
         assert!(is_core("list") && is_core("add") && is_core("close") && !is_core("note"));
-        assert_eq!(WRITES, ["add", "close", "edit", "now"]);
+        assert_eq!(
+            WRITES,
+            ["add", "close", "edit", "now", "reaffirm", "supersede"]
+        );
         assert!(
             WRITES.iter().all(|w| is_core(w)),
             "every write is a core verb"
@@ -310,6 +326,8 @@ mod tests {
                 && is_write("now")
                 && is_write("edit")
                 && is_write("close")
+                && is_write("supersede")
+                && is_write("reaffirm")
                 && !is_write("list")
                 && !is_write("decisions")
                 && !is_write("timeline")
@@ -320,7 +338,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check close decisions edit find help list now show timeline (codescout box help)\n"
+            "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n"
         );
     }
 
