@@ -74,7 +74,7 @@ Quoted under Symptom.
 
 ### Where this was first recorded
 
-The `## Resume` of bug `75cf05ec401150d3` (`docs/issues/2026-11-17-event-also-mutates-and-superseded-by-take-only-hex-ids-and-fail-as-a-foreign-key-error.md`), now fixed, names these side doors as not checked.
+The `## Resume` of bug [[2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target]] (`docs/trackers/ledgers/bugs/2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target.md`), now fixed, names these side doors as not checked.
 
 ## Hypotheses tried
 
