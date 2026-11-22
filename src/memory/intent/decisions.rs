@@ -72,10 +72,12 @@ const COMMIT_THE_TARGET: &str =
     "an anchor names a file that is committed as it is: commit the file first, then repeat the call";
 
 /// Why the box `key`, which declares `declared`, cannot hold a superseded decision, or `None`.
-/// `new_box` also asks for the kind `decision`. The text names the line of the readme to add.
-fn undeclared(key: &str, declared: &Declared, new_box: bool) -> Option<String> {
+/// A box holds decisions when it declares the kind `decision` and `superseded: terminal`; the box of
+/// the new decision and the box of each old one are asked the same. The text names the line of the
+/// readme to add.
+fn undeclared(key: &str, declared: &Declared) -> Option<String> {
     let readme = format!("{}/readme.md", declared.dir);
-    if new_box && !declared.entry_kinds.iter().any(|k| k == DECISION) {
+    if !declared.entry_kinds.iter().any(|k| k == DECISION) {
         return Some(format!(
             "box `{key}` does not declare the entry kind `{DECISION}` (it declares: {}); add \
              `{DECISION}` to `entry_kinds:` in {readme}",
@@ -220,7 +222,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 })
                 .collect(),
         };
-        if let Some(why) = undeclared(placement.collection.as_str(), &declared, false) {
+        if let Some(why) = undeclared(placement.collection.as_str(), &declared) {
             return Err(refuse(
                 format!("`{key}` cannot be superseded: {why}"),
                 "a box that holds decisions declares `superseded: terminal`",
@@ -307,7 +309,7 @@ pub(crate) async fn box_supersede(
         ));
     }
     let declared = box_declarations(door, box_key).await?;
-    if let Some(why) = undeclared(box_key, &declared, true) {
+    if let Some(why) = undeclared(box_key, &declared) {
         return Err(refuse(
             format!("`supersede` cannot file a decision in box `{box_key}`: {why}"),
             "a box that holds decisions declares the kind `decision` and `superseded: terminal`",
@@ -1016,6 +1018,19 @@ mod tests {
         )
         .await
         .unwrap();
+        // A box that declares `superseded: terminal` but not the kind `decision`, holding a
+        // decision written by hand and indexed: `doc` could not close it, so it is refused up front.
+        put(
+            &c.root,
+            "docs/trackers/ledgers/k/readme.md",
+            &readme(true).replace("[decision, finding]", "[finding]"),
+        );
+        put(
+            &c.root,
+            "docs/trackers/ledgers/k/2026-01-03-stray.md",
+            "---\nentry_kind: decision\ntitle: Stray\nstatus: open\nstatus_since: 2026-01-03\ncreated: 2026-01-03\n---\nBody.\n",
+        );
+        reindex(&c);
         // The same key in two boxes, and a key that names no file.
         put(
             &c.root,
@@ -1075,6 +1090,13 @@ mod tests {
                 "docs/trackers/ledgers/n/readme.md",
             ),
             (
+                "an old in a box that does not declare the kind decision",
+                "b",
+                vec!["2026-01-03-stray"],
+                vec![],
+                "docs/trackers/ledgers/k/readme.md",
+            ),
+            (
                 "a new box without superseded",
                 "n",
                 vec![live.as_str()],
@@ -1129,6 +1151,21 @@ mod tests {
             );
             assert_eq!(snapshot(&c.root), before, "{name}: nothing was written");
         }
+        // The line to add is named for the old whose box lacks the kind.
+        let err = box_supersede(
+            &door,
+            "b",
+            &["2026-01-03-stray"],
+            &new_entry("T", "b\n"),
+            &[],
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            refusal_text(&err)
+                .contains("add `decision` to `entry_kinds:` in docs/trackers/ledgers/k/readme.md"),
+            "{err:#}"
+        );
         // The readme line is named for the box without `superseded: terminal`.
         let err = box_supersede(&door, "b", &[in_n.as_str()], &new_entry("T", "b\n"), &[])
             .await
