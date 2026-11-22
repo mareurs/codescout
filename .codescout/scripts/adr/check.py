@@ -39,8 +39,6 @@ import sys
 import codescout
 
 REFUSAL = "NOT DONE — "
-BOX_DIR = "docs/trackers/ledgers/adr"
-README = f"{BOX_DIR}/readme.md"
 DEFAULT_LINE_LIMIT = 500
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -53,7 +51,8 @@ EVIDENCE_SUFFIXES = (".jsonl",)
 EVIDENCE_FILES = ("CHANGELOG.md",)
 EVIDENCE_DATA_DIR = "docs/evals/data/"
 
-OLD_ADR = re.compile(r"docs/adrs/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md")
+# Any path that ends in `adrs/<date>-<slug>.md`: `docs/adrs/...` and relative links like `../adrs/...`.
+OLD_ADR = re.compile(r"(?<![\w-])(?:[\w./-]*/)?adrs/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md")
 DELETED_NOTE = re.compile(r"\s*\(deleted; git log --all -- (\S+?) finds it\)")
 LINE_LIMIT = re.compile(r"Anchor line limit: (\d+)\.")
 
@@ -79,6 +78,11 @@ Finding = collections.namedtuple("Finding", "code entry text note repair")
 
 class Refusal(Exception):
     """The check cannot run: it prints `NOT DONE — <reason>` and exits 2."""
+
+
+def _box_dir():
+    """The folder of this box, from the door."""
+    return codescout.box.dir().rstrip("/")
 
 
 def _finding(code, entry, text, note=False, repair=None):
@@ -165,7 +169,15 @@ def tracked_paths(root):
         raw = data[pos + fixed:pos + fixed + length]
         paths.append(raw.decode("utf-8", errors="replace").replace("\\", "/"))
         pos += (fixed + length + 8) & ~7
-    return paths
+    end = len(data) - 20
+    while pos + 8 <= end:
+        signature = data[pos:pos + 4]
+        if signature in (b"link", b"sdir"):
+            raise Refusal(
+                f"the git index has a `{signature.decode()}` extension (split or sparse index); it is not read"
+            )
+        pos += 8 + int.from_bytes(data[pos + 4:pos + 8], "big")
+    return list(dict.fromkeys(paths))
 
 
 # -- the entries -------------------------------------------------------------------------------
@@ -178,7 +190,7 @@ def key_of(doc):
 
 def entries(root):
     """Each entry of the box in full, the readme left out."""
-    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": BOX_DIR + "/"}})
+    rows = codescout.doc.find_iter(filter={"rel_path": {"contains": _box_dir() + "/"}})
     docs = [
         codescout.doc.get(id=row["id"], full=True)
         for row in rows
@@ -210,7 +222,8 @@ def _anchors(doc):
 
 
 def _has(doc, label):
-    return label in (doc.get("body") or "")
+    """True when a line of the body starts with `label`; the label in prose or backticks does not count."""
+    return re.search(r"(?m)^[ \t]*" + re.escape(label), doc.get("body") or "") is not None
 
 
 def is_evidence(path):
@@ -339,15 +352,16 @@ def _shared_findings(docs):
 
 
 def _scan_findings(docs, tracked, read, root):
+    box = _box_dir()
     ended = [key_of(d) for d in docs if d.get("status") in ENDED]
     cite = None
     if ended:
         names = "|".join(re.escape(k) for k in ended)
-        cite = re.compile(rf"\[\[({names})(?=[\]|#])|{re.escape(BOX_DIR)}/({names})\.md")
+        cite = re.compile(rf"\[\[({names})(?=[\]|#])|{re.escape(box)}/({names})\.md")
     found = []
     skip = set(NOT_CITATIONS)
     for path in sorted(tracked):
-        if is_evidence(path) or path.startswith(BOX_DIR + "/"):
+        if is_evidence(path) or path.startswith(box + "/"):
             continue
         text = read(os.path.join(root, path))
         if text is None or len(text) > MAX_BYTES:
@@ -357,7 +371,7 @@ def _scan_findings(docs, tracked, read, root):
                 found.append(_finding(
                     "F8", path, f"cites {key}, which is ended: point it at the successor or the convention",
                 ))
-        if path in skip or "docs/adrs/" not in text:
+        if path in skip or "adrs/" not in text:
             continue
         cited = []
         for match in OLD_ADR.finditer(text):
@@ -383,7 +397,7 @@ def findings(root, docs, tracked, read=_read_text):
     `read(absolute_path)` returns the text, or None for a missing, binary or non-UTF-8 file.
     Pure apart from `read`.
     """
-    limit = line_limit(read(os.path.join(root, README)) or "")
+    limit = line_limit(read(os.path.join(root, _box_dir(), "readme.md")) or "")
     return (
         _entry_findings(docs)
         + _anchor_findings(docs, tracked, read, root, limit)

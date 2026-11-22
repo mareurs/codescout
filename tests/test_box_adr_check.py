@@ -127,8 +127,8 @@ def test_parse_anchor_splits_at_the_last_hash_mark(verb):
     assert verb.parse_anchor(f"src/a b.rs#f sha256:{h}") == ("src/a b.rs#f", h)
 
 
-def build_index(version, entries):
-    """`entries` is a list of (path, extended) pairs."""
+def build_index(version, entries, extensions=b""):
+    """`entries` is a list of (path, extended) pairs; `extensions` goes before the checksum."""
     out = b"DIRC" + struct.pack(">II", version, len(entries))
     for path, extended in entries:
         raw = path.encode()
@@ -139,7 +139,7 @@ def build_index(version, entries):
         entry += raw
         entry += b"\0" * (((len(entry) + 8) & ~7) - len(entry))
         out += entry
-    return out + bytes(20)
+    return out + extensions + bytes(20)
 
 
 def write_index(git_dir, data):
@@ -456,3 +456,109 @@ def test_the_docstring_lists_the_findings(verb):
     text = "\n".join(rest)
     for n in range(1, 11):
         assert f"F{n}" in text
+
+
+# -- fix round 1 -------------------------------------------------------------------------------
+
+
+def test_f9_a_relative_link_is_a_citation(verb):
+    rel = "../adrs/2026-08-27-negative-results-name-their-scope.md"
+    found = run(verb, [], {"docs/research/x.md": f"[the ADR]({rel})\n"})
+    assert codes(found) == ["F9"] and rel in found[0].text
+    deep = "../../../adrs/2026-08-27-negative-results-name-their-scope.md"
+    assert codes(run(verb, [], {"docs/a/b/x.md": f"[the ADR]({deep})\n"})) == ["F9"]
+
+
+def test_f9_a_relative_link_with_its_deleted_note_is_accepted(verb):
+    rel = "../adrs/2026-08-27-negative-results-name-their-scope.md"
+    text = f"{rel} (deleted; git log --all -- {rel} finds it)\n"
+    assert run(verb, [], {"docs/research/x.md": text}) == []
+    wrong = f"{rel} (deleted; git log --all -- {OLD} finds it)\n"
+    assert codes(run(verb, [], {"docs/research/x.md": wrong})) == ["F9"]
+
+
+def test_f9_a_relative_link_beside_a_literal_path_is_still_found(verb):
+    rel = "../adrs/2026-01-01-other.md"
+    text = f"{OLD} (deleted; git log --all -- {OLD} finds it) and {rel}\n"
+    found = run(verb, [], {"docs/x.md": text})
+    assert codes(found) == ["F9"] and rel in found[0].text and OLD not in found[0].text
+
+
+def test_read_text_returns_a_utf_8_file(verb, tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_bytes("héllo\n".encode())
+    assert verb._read_text(str(f)) == "héllo\n"
+
+
+def test_read_text_skips_a_binary_file(verb, tmp_path):
+    f = tmp_path / "a.bin"
+    f.write_bytes(b"abc\0def")
+    assert verb._read_text(str(f)) is None
+
+
+def test_read_text_skips_latin_1_text(verb, tmp_path):
+    f = tmp_path / "a.txt"
+    f.write_bytes("caf\xe9 \xff\n".encode("latin-1"))
+    assert verb._read_text(str(f)) is None
+
+
+def test_read_text_skips_a_file_over_2_mb(verb, tmp_path):
+    f = tmp_path / "big.txt"
+    f.write_bytes(b"a" * (2 * 1024 * 1024 + 1))
+    assert verb._read_text(str(f)) is None
+
+
+def test_read_text_skips_a_missing_file(verb, tmp_path):
+    assert verb._read_text(str(tmp_path / "nope.txt")) is None
+
+
+def test_the_box_folder_comes_from_the_door(verb):
+    verb.fake.box.dir = lambda: "elsewhere/adr"
+    files = {"elsewhere/adr/e.md": f"source: {OLD}\n", f"{BOX_DIR}/e.md": f"source: {OLD}\n"}
+    found = run(verb, [], files)
+    assert [f.entry for f in found] == [f"{BOX_DIR}/e.md"]
+
+
+@pytest.mark.parametrize(
+    "label,code,kwargs",
+    [
+        ("**Scope:**", "F5", {}),
+        ("**Unanchored:**", "F2", {}),
+    ],
+)
+def test_a_label_inside_prose_does_not_count(verb, label, code, kwargs):
+    body = f"The line `{label}` is what a decision needs, and {label} here is prose.\n"
+    if code == "F2":
+        body = "**Scope:** x\n" + body
+    found = run(verb, [doc("2026-11-01-a", body=body)])
+    assert code in codes(found)
+
+
+def test_a_superseded_by_label_inside_prose_does_not_count(verb):
+    body = "Later the line `**Superseded by:**` will say it; **Superseded by:** is not here.\n"
+    found = run(verb, [doc("2026-11-01-old", status="superseded", body=body)])
+    assert codes(found) == ["F7"]
+
+
+def test_a_label_at_the_start_of_a_line_counts(verb):
+    body = "text\n  **Scope:** indented is fine\n**Unanchored:** why\n"
+    assert run(verb, [doc("2026-11-01-a", body=body)]) == []
+
+
+def test_tracked_paths_drops_a_repeated_path(verb, tmp_path):
+    write_index(tmp_path / ".git", build_index(2, [("a.txt", False), ("a.txt", False), ("b.txt", False)]))
+    assert verb.tracked_paths(str(tmp_path)) == ["a.txt", "b.txt"]
+
+
+@pytest.mark.parametrize("sig", [b"link", b"sdir"])
+def test_tracked_paths_refuses_a_link_or_sdir_extension(verb, tmp_path, sig):
+    ext = sig + struct.pack(">I", 4) + b"abcd"
+    write_index(tmp_path / ".git", build_index(2, [("a.txt", False)], ext))
+    with pytest.raises(verb.Refusal, match=sig.decode()):
+        verb.tracked_paths(str(tmp_path))
+
+
+def test_tracked_paths_accepts_other_extensions(verb, tmp_path):
+    ext = b"TREE" + struct.pack(">I", 4) + b"abcd"
+    write_index(tmp_path / ".git", build_index(2, [("a.txt", False)], ext))
+    assert verb.tracked_paths(str(tmp_path)) == ["a.txt"]
