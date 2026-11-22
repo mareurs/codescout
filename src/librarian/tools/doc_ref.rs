@@ -1,7 +1,9 @@
 //! A document key where `doc` takes a document id.
 //!
 //! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), take a 16-hex id, a
-//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`).
+//! bare key (`conventions`) or a key in the citation grammar (`[[conventions]]`). So do the two
+//! document ids inside an `event_create` event ([`nested_key_fields`]): each entry of
+//! `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id`.
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb only ever sees an id and a hex id is read exactly as it
 //! was. The key is resolved in the repository of the session's current project, from the old
 //! catalog's rows (`cite_text::document_id_of`); nothing here reads the derived index.
@@ -48,7 +50,7 @@ pub(crate) fn key_fields(action: &str) -> &'static [&'static str] {
 /// The catalog lock is held only inside the resolver and released before this returns: the verbs
 /// lock the catalog themselves and the mutex is not reentrant.
 pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()> {
-    let Some(fields) = args.as_object_mut() else {
+    let Some(fields) = args.as_object() else {
         return Ok(());
     };
     let action = fields
@@ -56,20 +58,54 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let mut resolved: Vec<(&str, String)> = Vec::new();
-    for &field in key_fields(&action) {
-        let Some(text) = fields.get(field).and_then(Value::as_str) else {
+    // (JSON Pointer to the field, the name a refusal gives it, the id it resolves to).
+    let mut resolved: Vec<(String, String)> = Vec::new();
+    let named = key_fields(&action)
+        .iter()
+        .map(|field| (format!("/{field}"), (*field).to_string()))
+        .chain(nested_key_fields(&action, args));
+    for (pointer, name) in named {
+        let Some(text) = args.pointer(&pointer).and_then(Value::as_str) else {
             continue;
         };
         if text.is_empty() {
             continue;
         }
-        resolved.push((field, resolve_one(ctx, field, text)?));
+        resolved.push((pointer, resolve_one(ctx, &name, text)?));
     }
-    for (field, id) in resolved {
-        fields.insert(field.to_string(), Value::String(id));
+    for (pointer, id) in resolved {
+        if let Some(slot) = args.pointer_mut(&pointer) {
+            *slot = Value::String(id);
+        }
     }
     Ok(())
+}
+
+/// The fields of `action` that name a document and sit inside an object argument, as
+/// `(JSON Pointer, name for a refusal)`, for the ones that are present as strings or as array
+/// entries. `event_create` has two: `event.also_mutates` (every entry) and, for a `superseded_by`
+/// event, `event.payload.target_artifact_id`. Both end in a foreign key of the catalog, so a key
+/// left in them failed there as a raw database error that named no field.
+fn nested_key_fields(action: &str, args: &Value) -> Vec<(String, String)> {
+    if action != "event_create" {
+        return Vec::new();
+    }
+    let mut fields = Vec::new();
+    if let Some(Value::Array(targets)) = args.pointer("/event/also_mutates") {
+        for index in 0..targets.len() {
+            fields.push((
+                format!("/event/also_mutates/{index}"),
+                format!("event.also_mutates[{index}]"),
+            ));
+        }
+    }
+    if args.pointer("/event/kind").and_then(Value::as_str) == Some("superseded_by") {
+        fields.push((
+            "/event/payload/target_artifact_id".to_string(),
+            "event.payload.target_artifact_id".to_string(),
+        ));
+    }
+    fields
 }
 
 /// The id `text` names, for the argument `field`.
@@ -793,6 +829,103 @@ mod tests {
                 "{text}: {listed}"
             );
         }
+    }
+    /// The id of the `mutates` edges that `event_id` wrote, from the catalog.
+    fn mutates_targets(ctx: &ToolContext, event_id: &str) -> Vec<String> {
+        let cat = ctx.catalog.lock();
+        crate::librarian::catalog::event_edges::outgoing(&cat, event_id)
+            .unwrap()
+            .into_iter()
+            .filter(|edge| edge.rel == "mutates")
+            .filter_map(|edge| edge.dst_artifact_id)
+            .collect()
+    }
+
+    /// `event.also_mutates` names documents, so it takes a key like `id` does. Before this, a key
+    /// reached the `event_edges` foreign key and failed there as a raw database error.
+    #[tokio::test]
+    async fn an_also_mutates_key_writes_the_same_edge_as_its_hex_id() {
+        let (_tmp, _root, ctx, src, dst) = two_docs().await;
+        for target in ["[[dst]]", "dst", dst.as_str()] {
+            let written = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "event_create", "id": src,
+                           "event": {"kind": "note", "payload": {"text": "m"},
+                                     "also_mutates": [target]}}),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("also_mutates={target:?} was refused: {e:#}"));
+            let event_id = written["event_id"].as_str().unwrap();
+            assert_eq!(
+                mutates_targets(&ctx, event_id),
+                std::slice::from_ref(&dst),
+                "{target}"
+            );
+        }
+    }
+
+    /// The `target_artifact_id` of a `superseded_by` event names a document too.
+    #[tokio::test]
+    async fn a_superseded_by_target_key_writes_the_same_link_as_its_hex_id() {
+        let (_tmp, root, ctx, src, _dst) = two_docs().await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": src,
+                       "event": {"kind": "superseded_by",
+                                 "payload": {"target_artifact_id": "[[dst]]"}}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("target_artifact_id=\"[[dst]]\" was refused: {e:#}"));
+        let links = link_rows(&ctx, &root);
+        assert!(
+            links.iter().any(|(s, d, _)| s == "src.md" && d == "dst.md"),
+            "no link src.md -> dst.md in {links:?}"
+        );
+    }
+    /// A key that names no document is refused by the field that holds it, as a recoverable
+    /// error, and the refused call records no event.
+    #[tokio::test]
+    async fn an_unknown_nested_key_is_refused_by_field_name_and_records_nothing() {
+        let (_tmp, _root, ctx, src, _dst) = two_docs().await;
+        let events_before = Artifact
+            .call(&ctx, json!({"action": "event_list", "id": src}))
+            .await
+            .unwrap()
+            .to_string();
+        for (event, field) in [
+            (
+                json!({"kind": "note", "payload": {"text": "m"},
+                       "also_mutates": ["dst", "no-such-key"]}),
+                "event.also_mutates[1]",
+            ),
+            (
+                json!({"kind": "superseded_by",
+                       "payload": {"target_artifact_id": "no-such-key"}}),
+                "event.payload.target_artifact_id",
+            ),
+        ] {
+            let refusal = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "event_create", "id": src, "event": event}),
+                )
+                .await
+                .expect_err("an unknown key must be refused")
+                .to_string();
+            assert!(refusal.contains(field), "{field}: {refusal}");
+            assert!(!refusal.contains("FOREIGN KEY"), "{field}: {refusal}");
+        }
+        let events_after = Artifact
+            .call(&ctx, json!({"action": "event_list", "id": src}))
+            .await
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            events_before, events_after,
+            "a refused call records nothing"
+        );
     }
 
     /// Everything a refused write must leave alone: the file, the artifact rows, the audit rows
