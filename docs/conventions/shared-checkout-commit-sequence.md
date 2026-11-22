@@ -286,7 +286,7 @@ your hunks, which is impossible where your lines and theirs overlap. That is a m
 
 ## A batched box commits itself
 
-A box whose readme says `commit: batched` is the exception to "commit at once". Its writes are recorded, and `codescout box flush` commits them at the end of the turn (the `Stop` hook runs it). Do not commit the files of such a box by hand, or the flush finds nothing left to commit; commit a path by hand only when the root view reports it as `stuck:`, as the reason says (`.codescout/harness.md`, "Commit, check").
+A box whose readme says `commit: batched` is the exception to "commit at once". Its writes are recorded, and `codescout box flush` commits them at the end of the turn (run it yourself where no `Stop` hook of the companion plugin does). Do not commit the files of such a box by hand, or the flush finds nothing left to commit; commit a path by hand only when the root view reports it as `stuck:`, as the reason says (`.codescout/harness.md`, "Commit, check").
 
 ## A session that cannot publish must not commit
 
