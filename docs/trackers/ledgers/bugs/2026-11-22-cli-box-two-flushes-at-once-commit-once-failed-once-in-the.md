@@ -17,4 +17,6 @@ status_since: 2026-11-22
 
 **Suspects (unverified):** the second process answering something other than `nothing to commit\n` when it takes the lock after the first (for example a sweep line), or a lock wait on a loaded machine. A busy lock is exit 1 by design, but 1.676 s is far below the default 5 s timeout.
 
+**Second occurrence (2026-11-22, branch fix/box-batched-supersede-20261122, head 543a7c3bf, which does not touch flush or the flush test):** `./scripts/gate.sh` failed this test in BOTH Rust lanes of one run (lean 1.974 s, default 3.789 s). The lanes ran at the same time, so the machine was loaded. The first gate run of the same head had passed it (12,932 of 12,932). Nine solo runs passed (0.36 s each). The failure block nextest printed holds `test two_flushes_at_once_commit_once ... FAILED` and an EMPTY stderr: no assertion text and no panic line. So the test ends without the message of any of its three assertions, or the process is killed.
+
 **To do:** rerun the lean lane in a loop with the assertion messages kept (`--no-capture` or the full failure block), then fix the test or the flush.
