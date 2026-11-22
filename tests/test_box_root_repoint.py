@@ -133,6 +133,27 @@ def test_a_document_named_in_skip_is_left_alone_and_reported(world, monkeypatch,
     assert "skipped" in out and "busy.md" in out and str(skipped) in out
 
 
+def test_a_row_named_by_rel_path_and_key_is_read_under_the_git_root(world, monkeypatch, capsys):
+    # On an opted-in checkout `find` names a document by its git-root-relative `rel_path` and its
+    # `key`, with no `abs_path` and no `id` (E4c-2). The project here is a subfolder of its git
+    # repository: the file is read under the git root, not under the project, and the update names
+    # the document by its key.
+    (world.dir / ".git").mkdir()
+    project = world.dir / "sub"
+    project.mkdir()
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(project))
+    path = world.dir / "docs" / "plan.md"
+    path.parent.mkdir()
+    path.write_text(f"---\nkind: plan\n---\nSee `{OLD}`.\n", encoding="utf-8")
+    world.rows.append({"key": "plan", "rel_path": "docs/plan.md"})
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0, out
+    assert "unreadable" not in out, out
+    [update] = world.updates
+    assert update["id"] == "plan"
+    assert update["patch"]["body"] == f"See `{NEW}`.\n"
+
+
 def test_skip_must_be_a_list_of_strings(world, monkeypatch, capsys):
     code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "skip": "busy.md"})
     assert code == 2 and out.startswith(REFUSAL)

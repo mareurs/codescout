@@ -507,6 +507,13 @@ fn read_checkout(fresh: &Fresh, plan: &CheckoutPlan, filters: &Filters) -> Resul
         names.put(&mut item);
         item.insert("kind".into(), json!(meta.kind));
         item.insert("status_at_as_of".into(), state.status.clone());
+        // The old path's field, for one item shape: the derived status is the cutoff blob's (or its
+        // entry log's), never the current row's, so this is `false` (`seeded_from_current_row` is
+        // empty on the derived path).
+        item.insert(
+            "status_from_current_row".into(),
+            json!(state.seeded_from_current_row.iter().any(|f| f == "status")),
+        );
         item.insert("freshness_at_as_of".into(), json!(state.freshness_at_as_of));
         item.insert(
             "freshness_now".into(),
@@ -1777,6 +1784,21 @@ mod tests {
         );
         assert_eq!(stale["freshness_changed"], true, "{v}");
         assert!(stale.get("present_now").is_none(), "present now: {v}");
+    }
+    // The derived item carries the old item's `status_from_current_row`, `false`: its status is the
+    // cutoff blob's, never the current row's, so both paths answer one item shape.
+    // mutation: leave `status_from_current_row` out of the derived item; give it `true`.
+    #[tokio::test]
+    async fn a_derived_item_says_its_status_is_not_from_the_current_row() {
+        let p = past();
+        let ctx = derived(&p);
+
+        let v = state(&ctx, json!({"commit": &p.c1[..10]})).await;
+        let items = v["artifacts"].as_array().unwrap();
+        assert!(!items.is_empty(), "{v}");
+        for item in items {
+            assert_eq!(item["status_from_current_row"], json!(false), "{item}");
+        }
     }
 
     // E4c2-R3, R7: a chain entry is the reference of the superseded document: its key when that

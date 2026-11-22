@@ -339,16 +339,32 @@ def words(title):
     return {w for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) >= 3 and w not in STOPWORDS}
 
 
+def git_root(start):
+    """The nearest folder at or above `start` that holds `.git` (a folder, or the file of a linked
+    worktree), as `lookup_git_root` finds it in the core; `start` itself when there is none."""
+    start = os.path.realpath(start) if start else start
+    cur = start
+    while cur:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return start
+
+
 def file_path(row, root):
-    """Where the row's file is: its `abs_path`, else its `rel_path` under the checkout root (the
-    derived read of an opted-in checkout names a file by `rel_path`, git-root-relative, and drops
-    `abs_path`); None when it names neither."""
+    """Where the row's file is: its `abs_path`, else its `rel_path` under the git root of `root`
+    (the derived read of an opted-in checkout names a file by `rel_path`, relative to the git root,
+    and drops `abs_path`; a project can be a subfolder of its repository); None when it names
+    neither."""
     path = row.get("abs_path")
     if isinstance(path, str) and path:
         return path
     rel = row.get("rel_path")
     if isinstance(rel, str) and rel and not row.get("repo"):
-        return os.path.join(root, rel) if root else rel
+        return os.path.join(git_root(root), rel) if root else rel
     return None
 
 

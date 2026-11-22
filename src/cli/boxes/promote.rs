@@ -1062,6 +1062,55 @@ mod tests {
         );
         assert!(v["commit"].as_str().unwrap().contains(&target_rel), "{v}");
     }
+    /// [`PromoteDoor`] answering `create` as the derived path of an opted-in checkout does (E4c-2):
+    /// `key` and the git-root-relative `rel_path`, with no `id` and no `abs_path`.
+    struct DerivedPromoteDoor(PromoteDoor);
+
+    #[async_trait::async_trait]
+    impl DocDoor for DerivedPromoteDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            let is_create = input["action"] == "create";
+            let answer = self.0.call(input).await?;
+            if !is_create {
+                return Ok(answer);
+            }
+            let abs = answer["abs_path"].as_str().unwrap();
+            let rel = Path::new(abs)
+                .strip_prefix(&self.0.root)
+                .map(crate::util::fs::to_forward_slash)
+                .unwrap();
+            Ok(json!({"key": answer["key"], "rel_path": rel, "collection": answer["collection"]}))
+        }
+
+        fn root(&self) -> &Path {
+            self.0.root()
+        }
+    }
+
+    /// On an opted-in checkout `doc(create)` names the target entry by `key` and `rel_path` only:
+    /// `promote` still names the target by its key and its path, in the label, the commit line and
+    /// the `--json` target.
+    // mutation: read the target's path from `created["abs_path"]` only (the path is empty).
+    #[tokio::test]
+    async fn promote_on_an_opted_in_checkout_names_the_target_the_answer_gives_by_rel_path() {
+        let r = boxes();
+        let door = DerivedPromoteDoor(PromoteDoor::new(&r));
+        let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        let target_key = "2026-11-22-cache-policy";
+        let target_rel = format!("docs/trackers/ledgers/t/{target_key}.md");
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(
+            v["target"],
+            json!({"box": "t", "key": target_key, "path": target_rel}),
+            "{v}"
+        );
+        assert!(v["commit"].as_str().unwrap().contains(&target_rel), "{v}");
+        assert!(
+            text_of(&r, SRC).contains(&format!("**Promoted to:** [[{target_key}]]")),
+            "the source names the target by its key"
+        );
+    }
 
     #[tokio::test]
     async fn a_failed_source_write_after_the_target_write_leaves_the_source_unchanged_and_names_the_orphan(

@@ -2056,6 +2056,10 @@ mod tests {
         fn root(&self) -> &Path {
             self.inner.root()
         }
+
+        async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+            self.inner.set_anchors(id, anchors).await
+        }
     }
 
     #[tokio::test]
@@ -3935,6 +3939,47 @@ mod tests {
         assert!(files_of_box_k(&r).iter().any(|n| n.ends_with("pick-a.md")));
     }
 
+    /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2): the
+    /// anchors of `add --kind decision --anchor` are written by the old catalog's id of the new
+    /// file, which `created_old_id` derives from its path.
+    // mutation: take the id for `set_anchors` from `created["id"]` only (it is empty).
+    #[tokio::test]
+    async fn add_with_an_anchor_on_an_opted_in_checkout_writes_the_anchors_by_the_old_id() {
+        let r = decision_box();
+        committed(&r);
+        let door = ScriptedDoor {
+            inner: FakeDoor::new(&r),
+            create: Create::Derived,
+        };
+
+        let (out, _) = add_through(
+            &door,
+            &[
+                "--title", "Pick a", "--kind", "decision", "--text", "body", "-", "--anchor",
+                "src/a.rs",
+            ],
+            "We pick a.\n",
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.trim().to_string();
+        let file = door
+            .inner
+            .root
+            .join(format!("docs/trackers/ledgers/k/{key}.md"));
+        assert!(file.is_file(), "{out:?}");
+        let anchors = door.inner.anchors();
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        assert_eq!(
+            anchors[0].0,
+            crate::librarian::ids::artifact_id_from_abs(&file),
+            "the anchors go to the new file's old id: {anchors:?}"
+        );
+        assert_eq!(anchors[0].1.len(), 1, "{anchors:?}");
+    }
+
     #[tokio::test]
     async fn a_door_that_keeps_the_default_set_anchors_refuses_and_names_the_filed_entry() {
         let r = decision_box();
@@ -4135,6 +4180,59 @@ mod tests {
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(v["closed"][0]["rel_path"], json!(second), "{v}");
         assert!(v["commit"].as_str().unwrap().contains(&second), "{v}");
+    }
+
+    /// On an opted-in checkout `doc(create)` answers with `key` and `rel_path` only (E4c-2):
+    /// `supersede` still names the new decision's path in its commit line, labels the old one
+    /// with its key, and writes the anchors by the new file's old id.
+    // mutation: read the new path from `created["abs_path"]` only (the commit line loses it), or
+    // the anchors' id from `created["id"]` only (it is empty).
+    #[tokio::test]
+    async fn supersede_on_an_opted_in_checkout_names_the_new_decision_the_answer_gives_by_rel_path()
+    {
+        let r = decision_box();
+        let old = "2026-11-01-old-choice";
+        let old_rel = decision_entry(&r, old, "Old choice", "", "We chose old.\n");
+        committed(&r);
+        let door = ScriptedDoor {
+            inner: FakeDoor::new(&r),
+            create: Create::Derived,
+        };
+        let successor = Successor {
+            title: "New choice".to_string(),
+            body: "Because.\n".to_string(),
+            fields: None,
+        };
+
+        let out = supersede_through(
+            &door,
+            "k",
+            &[old.to_string()],
+            &["src/a.rs".to_string()],
+            &successor,
+            false,
+        )
+        .await;
+
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let new_key = lines[0];
+        let new_rel = format!("docs/trackers/ledgers/k/{new_key}.md");
+        assert_eq!(
+            lines[1],
+            format!(
+                "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): k: supersede {new_key}' -- {new_rel} {old_rel}"
+            ),
+            "{out:?}"
+        );
+        let anchors = door.inner.anchors();
+        assert_eq!(anchors.len(), 1, "{anchors:?}");
+        assert_eq!(
+            anchors[0].0,
+            crate::librarian::ids::artifact_id_from_abs(&door.inner.root.join(&new_rel)),
+            "{anchors:?}"
+        );
+        assert!(file_text(&r, &old_rel).contains(&format!("**Superseded by:** [[{new_key}]]")));
     }
 
     #[tokio::test]

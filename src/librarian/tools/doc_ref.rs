@@ -2460,6 +2460,34 @@ mod tests {
             "id-conv"
         );
     }
+    /// `artifact_id` ([`id_aliases`]) takes `id`'s derived-read exemption: with the derived read
+    /// active, `event_list` and `state_at` leave it as given (`with_subject` resolves it over the
+    /// index), and without it the old catalog resolves it, as it resolves `id`.
+    // mutation: drop the `id_aliases(&action).contains(&field)` half of the exemption.
+    #[test]
+    fn artifact_id_is_left_as_given_only_when_the_derived_read_is_active() {
+        let (_tmp, root) = opted_in(&[("docs/conventions.md", "# C\n")]);
+        let rows = [("id-conv", abs(&root, "docs/conventions.md"))];
+        let derived = ctx_at(&root, &rows, true);
+        assert!(
+            derived_checkout(&derived).unwrap().is_some(),
+            "precondition: the context reads this checkout's derived index"
+        );
+        let old = ctx_at(&root, &rows, false);
+        for action in ["event_list", "state_at"] {
+            for text in ["conventions", "[[conventions]]", "nothing"] {
+                let out =
+                    resolved(&derived, json!({"action": action, "artifact_id": text})).unwrap();
+                assert_eq!(out["artifact_id"], text, "{action} {text:?}");
+            }
+            let out = resolved(
+                &old,
+                json!({"action": action, "artifact_id": "conventions"}),
+            )
+            .unwrap();
+            assert_eq!(out["artifact_id"], "id-conv", "{action}");
+        }
+    }
 
     /// E4b2-R3: every action of `DERIVED_READ_ACTIONS` takes its `id` as given when the call reads
     /// the derived index, where the old resolver refuses a key of a document it has no row for. An
