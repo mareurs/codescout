@@ -202,7 +202,13 @@ DOOR_ROWS = [
 
 def test_the_door_rows_are_a_section_of_their_own(world, tmp_path):
     result = measure(world, tmp_path, DOOR_ROWS)
-    assert result["door"] == {"calls": 2, "sessions": 2, "failed": 1, "actions": {"create": 1, "get": 1}}
+    assert result["door"] == {
+        "calls": 2,
+        "sessions": 2,
+        "failed": 1,
+        "no_session": 0,
+        "actions": {"create": 1, "get": 1},
+    }
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
     assert "**`doc` through MCP:** 3 calls from 2 root sessions." in body
     assert "**`doc` through the door (`codescout call doc` and the short form):** 2 calls from 2 root sessions, 1 failed." in body
@@ -220,7 +226,7 @@ def test_the_mcp_count_is_unchanged_by_door_rows(world, tmp_path):
 
 def test_a_database_with_no_door_rows_says_none(world, tmp_path):
     result = measure(world, tmp_path, [r for r in DOOR_ROWS if r[0] == "doc"])
-    assert result["door"] == {"calls": 0, "sessions": 0, "failed": 0, "actions": {}}
+    assert result["door"] == {"calls": 0, "sessions": 0, "failed": 0, "no_session": 0, "actions": {}}
     _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
     assert "**`doc` through the door (`codescout call doc` and the short form):** none." in body
 
@@ -322,7 +328,7 @@ def test_the_entry_counts_and_names_what_the_exclusion_removed(world, tmp_path):
 def test_the_entry_gives_the_rate_per_day_of_the_window(world, tmp_path):
     rows = [doc_row("get", "a", days_ago=1)] * 4 + [door_row("get", "b", days_ago=1)] * 2
     _, body = world.verb.render(measure(world, tmp_path, rows, days=2), 2, "usage.db", "cmd", NOW)
-    assert "**Rate per day:** `doc` through MCP 2.00, through the door 1.00 (window of 2.0 days)." in body
+    assert "**Rate per day:** `doc` through MCP 2.00, through the door 1.00 (the calls with a session id; window of 2.0 days)." in body
 
 
 def test_since_starts_the_window_at_a_date_and_excludes_sessions(world, tmp_path, capsys):
@@ -547,6 +553,25 @@ def test_it_counts_the_short_form_apart_from_the_json_form(world, tmp_path):
     assert result["door_input"]["short_form_calls"] == 2, "only a call that has a session id is an agent's"
     assert result["door_input"]["short_form_failed"] == 1
     assert result["door_input"]["short_form_no_session"] == 2, "the calls with no session id, failed ones included"
+
+
+def test_the_door_headline_names_the_calls_that_have_no_session_id(world, tmp_path):
+    result = measure(world, tmp_path, VERB_ROWS)
+    assert result["door"]["no_session"] == 2, "every door row with no session id, failed ones included"
+    _, body = world.verb.render(result, 14, "usage.db", "cmd", NOW)
+    assert "5 calls from 3 root sessions, 2 failed." in body, "the total is unchanged"
+    assert "Of the door calls, 2 have no session id (a hook, a script or a shell) and 3 come from agents." in body
+
+
+def test_a_window_whose_door_calls_all_have_a_session_id_prints_no_such_line(world, tmp_path):
+    _, body = world.verb.render(measure(world, tmp_path, DOOR_ROWS), 14, "usage.db", "cmd", NOW)
+    assert "have no session id" not in body
+
+
+def test_the_door_rate_per_day_counts_the_calls_that_have_a_session_id(world, tmp_path):
+    rows = [door_row("get", "s1", days_ago=1), door_row("get", None, days_ago=1), door_row("get", None, days_ago=1)]
+    _, body = world.verb.render(measure(world, tmp_path, rows, days=2), 2, "usage.db", "cmd", NOW)
+    assert "through the door 0.50 (the calls with a session id; window of 2.0 days)" in body
 
 
 def test_the_short_form_line_is_in_the_rendered_entry(world, tmp_path):

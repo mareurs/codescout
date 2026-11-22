@@ -154,8 +154,9 @@ def measure(conn, since, exclude=()):
         label: {"runs": data["runs"], "sessions": len(data["sessions"]), "mentions": data["mentions"]}
         for label, data in runs.items()
     }
-    door_calls, door_sessions, door_failed = conn.execute(
-        f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0) "
+    door_calls, door_sessions, door_failed, door_no_session = conn.execute(
+        f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0), "
+        "coalesce(sum(cc_session_id is null), 0) "
         f"from tool_calls where tool_name = ? and called_at >= ?{ex}",
         (DOOR_TOOL, since, *ex_params),
     ).fetchone()
@@ -167,7 +168,13 @@ def measure(conn, since, exclude=()):
             (DOOR_TOOL, since, *ex_params),
         ).fetchall()
     )
-    door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
+    door = {
+        "calls": door_calls,
+        "sessions": door_sessions,
+        "failed": door_failed,
+        "no_session": door_no_session,
+        "actions": door_actions,
+    }
     door_unparsed = conn.execute(
         "select count(*) from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json) "
         f"and json_extract(input_json, '$._door.unparsed') is not null{ex}",
@@ -279,6 +286,12 @@ def render(result, days, db_label, command_line, now):
             "",
         ]
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
+        if door["no_session"]:
+            lines += [
+                "",
+                f"Of the door calls, {door['no_session']} have no session id (a hook, a script or a shell) and "
+                f"{door['calls'] - door['no_session']} come from agents.",
+            ]
     else:
         lines += ["", "**`doc` through the door (`codescout call doc` and the short form):** none."]
     if door["calls"]:
@@ -315,7 +328,8 @@ def render(result, days, db_label, command_line, now):
         lines += [
             "",
             f"**Rate per day:** `doc` through MCP {doc_total / span:.2f}, through the door "
-            f"{door['calls'] / span:.2f} (window of {span:.1f} days).",
+            f"{(door['calls'] - door['no_session']) / span:.2f} (the calls with a session id; "
+            f"window of {span:.1f} days).",
         ]
     lines += [
         "",
