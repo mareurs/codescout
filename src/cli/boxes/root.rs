@@ -248,7 +248,8 @@ fn render_candidates(found: &[Candidate]) -> String {
         ));
     }
     text.push_str(
-        "to grow a box: codescout box new <template> <key> --title <title>, then codescout box promote <entry> --to <key> for each entry; to reject a topic: file a decision with not_a_box: <topic>\n",
+        "to grow a box: make it with codescout box new <template> <key> --title <title>, and add the line **Grown from:** [[runtime]] to its readme\n\
+         to reject a candidate: file a `decision` entry with `not_a_box: <topic>` and a `topics` value\n",
     );
     text
 }
@@ -556,5 +557,30 @@ mod tests {
                 ("beta".to_string(), 5)
             ]
         );
+    }
+
+    #[test]
+    fn the_candidates_hint_names_the_steps_that_exist() {
+        let found = [Candidate {
+            topic: "gate".to_string(),
+            open: 5,
+            entries: ["g-1", "g-2"].map(String::from).to_vec(),
+        }];
+        let text = render_candidates(&found);
+        assert!(
+            text.starts_with("box candidates (1):\n- gate: 5 open entries (g-1, g-2)\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("codescout box new <template> <key> --title <title>"),
+            "{text}"
+        );
+        assert!(text.contains("**Grown from:** [[runtime]]"), "{text}");
+        assert!(
+            text.contains("`decision` entry with `not_a_box: <topic>` and a `topics` value"),
+            "{text}"
+        );
+        assert!(!text.contains("promote"), "{text}");
+        assert!(render_candidates(&[]).is_empty());
     }
 }
