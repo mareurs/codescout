@@ -77,7 +77,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// Make `dir` and, once, a `.gitignore` of `*` in it, so git ignores the state of the box and the
 /// `.gitignore` itself. Unlike the vector-index stores, a failure is an error: a verb that writes
 /// its cursor into a folder git can see would dirty the tree the commit step reads.
-fn make_state_dir(dir: &Path) -> Result<()> {
+pub(super) fn make_state_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let marker = dir.join(".gitignore");
     if !marker.exists() {

@@ -32,6 +32,7 @@
 //! `check` adds `1` (findings) and passes through a non-zero `check.py` code. Running a verb adds
 //! `1` when the commit step failed (a hook refused, or the commit could not be identified).
 
+pub mod batch;
 pub mod check;
 pub mod commit;
 pub mod core;
