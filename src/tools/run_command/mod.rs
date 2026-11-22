@@ -348,9 +348,10 @@ impl Tool for RunCommand {
              A foreground `cmd | grep/head/tail…` (last stage a terminal filter, no `;`/`&&`/`||` \
              list after the first pipe) returns the filtered result plus `unfiltered_output`, a \
              handle to `cmd`'s stdout (up to 4 MiB); `exit_code` is the filter's and \
-             `producer_exit_code` is `cmd`'s. A pipe from an \
+             `producer_exit_code` is `cmd`'s. Under `CODESCOUT_GUARDS=strict`, a pipe from an \
              unbounded command into a trimmer that the capture cannot serve is refused, and so is \
-             every such pipe in the background: run it bare and query the `@cmd_*` buffer.\n\
+             every such pipe in the background: run it bare and query the `@cmd_*` buffer. The \
+             default mode runs such a pipe untouched.\n\
              \n\
              ## Key parameters\n\
              \n\
@@ -370,7 +371,8 @@ impl Tool for RunCommand {
              \n\
              Under `CODESCOUT_GUARDS=strict`, commands matching destructive patterns (rm -rf, dd, \
              mkfs, …) are blocked; the default `permissive` runs them. Patterns in \
-             `security.shell_dangerous_patterns` apply in both modes.\n\
+             `security.shell_dangerous_patterns` apply in both modes, but not under \
+             `profile = \"root\"`, which disables the whole check.\n\
              The rejection response contains an `@ack_*` handle — pass it as `acknowledge_risk` \
              to proceed after the user confirms.\n\
              \n\

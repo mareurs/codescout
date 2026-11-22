@@ -2028,6 +2028,42 @@ async fn permissive_guard_mode_keeps_the_commit_backtick_gate() {
         .expect_err("permissive must not lift the backtick gate");
 }
 
+/// The built-in dangerous-command patterns and the IL-3 pipe refusal hold only under
+/// `CODESCOUT_GUARDS=strict`; the `run_command` docs must say so, not describe either hold as
+/// unconditional.
+#[test]
+fn long_docs_name_strict_mode_as_the_home_of_the_dangerous_command_hold() {
+    let docs = RunCommand.long_docs().expect("run_command has long docs");
+    let section = docs
+        .split("## ")
+        .find(|s| s.starts_with("Dangerous commands"))
+        .expect("long docs keep a Dangerous commands section");
+    assert!(
+        section.contains("CODESCOUT_GUARDS=strict"),
+        "the Dangerous commands section must name the mode that holds them: {section}"
+    );
+
+    // Every sentence of the buffering section that says a pipe is refused must name the mode.
+    let buffering = docs
+        .split("## ")
+        .find(|s| s.starts_with("Output buffering"))
+        .expect("long docs keep an Output buffering section");
+    let refusals: Vec<&str> = buffering
+        .split(". ")
+        .filter(|s| s.contains("is refused"))
+        .collect();
+    assert!(
+        !refusals.is_empty(),
+        "the buffering section no longer states the pipe refusal"
+    );
+    for sentence in refusals {
+        assert!(
+            sentence.contains("CODESCOUT_GUARDS=strict"),
+            "a pipe refusal is stated without the mode that enables it: {sentence}"
+        );
+    }
+}
+
 /// Wiring, not logic — the logic is pinned in `path_security`'s `door_shell_hazard_*`
 /// tests. A door call whose heredoc is unquoted is refused before anything runs, and the
 /// hint shows the quoted form.

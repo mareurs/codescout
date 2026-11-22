@@ -1013,9 +1013,9 @@ pub fn refusal_predicate(err_family: &str) -> Option<&'static str> {
                  grep -c, sha256sum, git patch-id) allows the whole pipeline whatever follows it."
         }
         "il3_shell_on_source" => {
-            "IL-3 source condition: refused when a CONTENT reader \
+            "IL-3 source condition (CODESCOUT_GUARDS=strict): refused when a CONTENT reader \
              (cat/head/tail/sed/awk/less/more) names a source file INSIDE this project. \
-             `grep` is exempt — it has its own MCP tool and no longer routes through this gate. \
+             `grep` is exempt — it has its own MCP tool. \
              `wc` is allowed — it returns a count, not content. A path outside the project root \
              is allowed, because `symbols`/`read_file` resolve against the active project and \
              cannot serve it. `acknowledge_risk: true` bypasses."
@@ -4332,12 +4332,38 @@ mod redesign_invariants {
         // `grep` is exempt for a different reason (a first-class MCP equivalent
         // exists, unlike the metadata commands above) but the drift risk to the
         // guide prose — the "Two gates, same words" and "Read-mode for source
-        // code is blocked" paragraphs — is the same: catch it here rather than
-        // relying on someone to notice the prose went stale.
+        // code is blocked under strict" paragraphs — is the same: catch it
+        // here rather than relying on someone to notice the prose went stale.
         assert!(
             !crate::util::path_security::SOURCE_ACCESS_COMMANDS.contains(&"grep"),
             "`grep` is blocked again — update iron-laws-detail.md's grep-exemption \
          paragraphs in the same commit"
+        );
+    }
+    /// The source-file shell block is off in the default mode (`CODESCOUT_GUARDS` unset or
+    /// `permissive`) and on under `strict`. A surface that says "blocked" must name the mode,
+    /// or a model reads it as a fact about every session.
+    #[test]
+    fn the_source_file_shell_block_is_described_as_a_strict_mode_gate() {
+        let slice = build_server_instructions(None);
+        let line = slice
+            .lines()
+            .find(|l| l.contains("cat/sed/awk"))
+            .expect("Iron Law 3 names cat/sed/awk");
+        assert!(
+            !line.contains("blocked") || line.contains("CODESCOUT_GUARDS=strict"),
+            "the server-instructions line says the source block holds without naming the mode \
+             that enables it: {line}"
+        );
+
+        let guide = crate::prompts::topic_body("iron-laws-detail").expect("guide registered");
+        let paragraph = guide
+            .split("\n\n")
+            .find(|p| p.starts_with("**Read-mode for source code"))
+            .expect("the guide keeps its read-mode paragraph");
+        assert!(
+            paragraph.contains("CODESCOUT_GUARDS=strict"),
+            "the read-mode paragraph must say the refusal belongs to strict mode"
         );
     }
 

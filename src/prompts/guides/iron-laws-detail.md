@@ -171,7 +171,7 @@ whole pipeline, so a trimmer after it has nothing left to trim:
 
 **Two gates, same words — read both before concluding.** Everything
 above is the PIPE gate. `cat`, `awk` and `sed` are bounded LHS here
-and still refused on a *source file* by the read-mode gate below.
+and, under `CODESCOUT_GUARDS=strict`, still refused on a *source file* by the read-mode gate below.
 `grep` is exempt from the read-mode gate entirely (it has its own MCP
 tool, unlike `cat`/`sed`/`awk`), so a non-recursive `grep` on a source
 file only has this PIPE gate's rules to satisfy. A sentence about one
@@ -192,7 +192,9 @@ source-file extension. So `cat src/foo.rs` refuses with
 `git commit -m "fix tail-50 in output_buffer.rs"` passes: `git` is not
 a content reader, even though the message contains both `tail` and
 `.rs`. Route through the codescout `symbols` / `read_file` tools, or
-pass `acknowledge_risk: true` for genuine raw shell access.
+pass `acknowledge_risk: true` for genuine raw shell access. The `CODESCOUT_GUARDS`
+mode does not touch the commit-message backtick gate, the door shell-expansion
+gate or the `pgrep -f` gate: they apply in both modes.
 
 **`grep` is exempt from this gate, command-wide.** `grep` has a first-class
 MCP equivalent (`grep(pattern, path)`) doing the identical job, so shell

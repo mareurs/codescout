@@ -137,7 +137,7 @@ The `output_id` handle stays valid for the session (LRU, max 50 entries). Buffer
 
 #### Dangerous command — pending acknowledgement
 
-Commands matching dangerous patterns (e.g. `rm -rf`, `git reset --hard`) return a `pending_ack` handle instead of executing:
+In the default mode the built-in dangerous patterns are off. Under `CODESCOUT_GUARDS=strict`, commands matching them (e.g. `rm -rf`, `git reset --hard`) return a `pending_ack` handle instead of executing:
 
 ```json
 {

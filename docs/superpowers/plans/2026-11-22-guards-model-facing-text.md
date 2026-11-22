@@ -9,8 +9,8 @@
 **Facts verified by the controller on 2026-11-22 (re-read them; do not trust this paragraph):**
 
 - `GuardMode::from_env_value` (`src/util/path_security.rs`): unset, empty and `permissive` give `Permissive`; `strict` gives `Strict`; any other value gives `Strict` with a warning. The type's `Default` is `Strict` on purpose; the permissive default belongs to the edge (`ServerEnv::from_env`, `src/server.rs`).
-- The switch covers two gates: the built-in dangerous-command patterns (`rm -r`, `git reset --hard`, `dd if=` …) and the shell-access-to-source-files block (`cat src/x.rs` → `shell access to source files is blocked`, `src/tools/run_command/inner.rs`).
-- The switch does **not** cover the commit-message backtick gate, the `pgrep -f` wait-loop gate and the IL-3 pipe refusal. Those stay active in both modes.
+- The switch covers three gates since d8c29a25d (the plan was written against the base before it, where it covered two): the built-in dangerous-command patterns (`rm -r`, `git reset --hard`, `dd if=` …), the shell-access-to-source-files block (`cat src/x.rs` → `shell access to source files is blocked`, `src/tools/run_command/inner.rs`) and the IL-3 pipe refusal (`pipe_refusal`, call site in `src/tools/run_command/mod.rs`).
+- The switch does **not** cover the commit-message backtick gate, the door shell-expansion gate and the `pgrep -f` wait-loop gate. Those stay active in both modes. Patterns listed in `security.shell_dangerous_patterns` also hold in both modes, except under `profile = "root"`, where `is_dangerous_command` returns first.
 - Live check: `sed -n '1,2p' src/lib.rs` through `run_command` ran without a refusal in the default mode.
 
 ## Task 1: Correct the model-facing text
@@ -26,7 +26,7 @@
 **Requirements:**
 
 1. After the change, no model-facing text says the source-file block or the dangerous-command patterns are always on. Each says what holds in the default mode, and what holds under `CODESCOUT_GUARDS=strict`, in the fewest words the surface allows.
-2. Text that is true in both modes stays as it is. The IL-3 pipe refusal, the commit-message backtick gate and the `pgrep -f` gate are always on; no edit may make that false.
+2. Text that is true in both modes stays as it is. The commit-message backtick gate, the door shell-expansion gate and the `pgrep -f` gate are always on; no edit may make that false. The IL-3 pipe refusal is Strict-only since d8c29a25d.
 3. Agent-facing prompt text states the current situation only. It has no history ("no longer", "was removed", "formerly"). `src/prompts/README.md` holds the style guide, the slice cap and the rule for `ONBOARDING_VERSION`; read it first and follow it. Bump `ONBOARDING_VERSION` only if the README's rule says the edited surface needs it, and say which rule applies in the report.
 4. The four prompt surfaces rule: if an edit touches the Iron Laws, check that the surfaces that repeat them (the two `source.md` slices, `builders.rs`, `.codescout/system-prompt.md`) still agree.
 5. Do not change code behaviour. Do not touch the strict-mode refusal strings (`inner.rs`, `path_security.rs`); tests pin them.
