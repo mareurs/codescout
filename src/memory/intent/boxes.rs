@@ -242,10 +242,13 @@ async fn open_box(doc: &dyn Tool, ctx: &ToolContext, key: &str) -> Result<BoxInf
     let dir = abs_dir.clone().or_else(|| rel_dir.clone()).ok_or_else(|| {
         anyhow::anyhow!("doc(get) answered for box `{key}` without an abs_path or a rel_path")
     })?;
-    // A semantic `find` is answered from the old catalog, whose items carry `abs_path` and no
-    // `rel_path` (E5 owns it). When the readme is named by `rel_path` only (the derived path drops
-    // `abs_path`, E4c-2), the absolute folder those items are compared with is the repository
-    // root's `rel_dir`. `dir`, the folder shown, stays as the readme named it.
+    // A semantic `find` answered from the old catalog carries `abs_path` and no `rel_path`: that is
+    // every semantic `find` of a context without a derived vector store, and every one at scope
+    // `umbrella` or `all`. On an opted-in checkout with a derived vector store, a semantic `find`
+    // at scope `project` or `repo` reads the derived index (E5a-R6) and its items carry `rel_path`
+    // and no `abs_path`. When the readme is named by `rel_path` only (the derived path drops
+    // `abs_path`, E4c-2), the absolute folder old-catalog items are compared with is the
+    // repository root's `rel_dir`. `dir`, the folder shown, stays as the readme named it.
     let abs_dir = match (abs_dir, rel_dir.as_deref()) {
         (None, Some(rel)) => match ctx.agent.project_root().await {
             Some(root) => {
@@ -1882,8 +1885,9 @@ mod tests {
     }
 
     /// `doc` as the derived path answers, whose `get` head carries no `abs_path` (E4c2-R3), with a
-    /// semantic `find` answering from the old catalog (E5 owns it, so its items carry `abs_path`
-    /// and no `rel_path`): the same tool, with `abs_path` taken out of the result of a `get` only.
+    /// semantic `find` answering from the old catalog (this fixture's context has no derived
+    /// vector store, so its semantic items carry `abs_path` and no `rel_path`, E5a-R6): the same
+    /// tool, with `abs_path` taken out of the result of a `get` only.
     struct GetWithoutAbsPath(Arc<dyn Tool>);
 
     #[async_trait::async_trait]
@@ -1909,9 +1913,11 @@ mod tests {
         }
     }
 
-    /// E4c-2: a box query on the derived path. A semantic `find` is answered from the old catalog,
-    /// whose items carry `abs_path` and no `rel_path`, while the readme's `get` head on the derived
-    /// path carries `rel_path` and no `abs_path` (E4c2-R3). The entries are still found.
+    /// E4c-2: a box query on the derived path. This fixture's context has no derived vector store,
+    /// so a semantic `find` is answered from the old catalog, whose items carry `abs_path` and no
+    /// `rel_path` (with a derived store it would read the derived index at scope `project`,
+    /// E5a-R6), while the readme's `get` head on the derived path carries `rel_path` and no
+    /// `abs_path` (E4c2-R3). The entries are still found.
     // mutation: `open_box` leaves `abs_dir` empty when the readme has no `abs_path`.
     #[tokio::test]
     async fn box_query_on_the_derived_path_finds_its_entries() {

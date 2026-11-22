@@ -1,8 +1,10 @@
 //! `doc(find)` over the checkout's derived index (E4a Task 6, E4b-2 Task 8): a structured `find`
 //! at scope `project` or `repo` lists the checkout's committed files and working tree, with their
 //! keys, filtered as E4a-R19 rules and ordered as E4a-R9 rules, and `more_in_repo` is counted from
-//! the same index (E4b2-R11); `semantic`, the scopes `umbrella` and `all` and the other widening
-//! hints stay on the old catalog.
+//! the same index (E4b2-R11); the scopes `umbrella` and `all` and the other widening hints stay on
+//! the old catalog. A semantic `find` stays on the old catalog in these tests' contexts, which have
+//! no derived vector store: on an opted-in checkout with one, a semantic `find` at scope `project`
+//! or `repo` reads the derived index (E5a-R6, `find_semantic_derived`).
 //!
 //! Every test that reads the index builds a temp project that is its own opted-in git repository
 //! (`derived::testkit::opted_in`), so a derived read never touches the developer's checkout.

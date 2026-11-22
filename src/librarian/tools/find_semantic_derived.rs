@@ -17,7 +17,7 @@ use super::find::PageItem;
 use super::find_derived::{key_holders, match_checkout, page_item, subdirectory_prefix};
 use super::get_derived::read_fresh;
 use super::scope::Scope;
-use super::ToolContext;
+use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::find::{ChunkHit, K_CAP};
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, DocumentRow};
@@ -85,7 +85,8 @@ struct Matched {
 /// The coverage is counted over the whole checkout, which one `reindex` embeds: `chunks` the chunks
 /// with text to embed, `embedded` those of them with a marker of this store under the embedding
 /// service's model key (a service without a vector cache keys its markers by the empty key, as the
-/// derived `reindex` does). A sidecar that does not exist yet holds no marker and is not created.
+/// derived `reindex` does). The coverage read opens the sidecar only when it exists; with the
+/// sqlite-vec store the KNN has opened, and so created, it before.
 ///
 /// The store is the factory's for the checkout's canonical root, the root the derived `reindex`
 /// writes it under. Every index read, sidecar read and store call runs with no catalog lock held:
@@ -139,7 +140,10 @@ pub(super) async fn semantic_page(
     let mut matched: Option<Matched> = None;
 
     loop {
-        let candidates = store.knn(query, k).await?;
+        let candidates = store
+            .knn(query, k)
+            .await
+            .map_err(|e| dimension_refusal(e, scope, &store_id))?;
         let ids: Vec<String> = candidates.iter().map(|(id, _)| id.clone()).collect();
         let first = matched.is_none();
         let (store_id, model_key) = (store_id.clone(), model_key.clone());
@@ -259,8 +263,10 @@ pub(super) async fn semantic_page(
 fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRead> {
     let documents = query::documents(&fresh.conn)?;
     let live = query::embeddable_chunk_ids(&fresh.conn)?;
-    // Read only when it exists: a read does not create the sidecar, and one that is absent holds
-    // no marker. A link at its path exists, and `open_in` refuses it.
+    // `first_read` itself never creates the sidecar: one that does not exist holds no marker. It
+    // may exist by now all the same: with the sqlite-vec store the KNN before this read opened it
+    // through `open_in`, which creates the file, sets WAL and takes an IMMEDIATE transaction. A
+    // link at its path exists, and `open_in` refuses it.
     let markers = if vectors::vectors_in(&fresh.root).symlink_metadata().is_ok() {
         let conn = vectors::open_in(&fresh.root)?;
         vectors::markers(&conn, store_id, model_key)?
@@ -277,6 +283,57 @@ fn first_read(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<FirstRea
         embedded,
         chunks: live.len(),
     })
+}
+
+/// sqlite-vec's own wording when a query vector's width differs from its table's. It comes from
+/// the C library, so `a_store_of_another_dimension_is_a_recoverable_refusal_naming_reindex`
+/// produces the real error and fails if a library upgrade rewords it.
+const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
+
+/// `e`, a refusal of the store `store_id` to answer a query of another dimension than its vectors
+/// (the embedding model changed since the checkout was embedded), as a recoverable refusal that
+/// names the scope and the remedy, so it does not abort the caller's sibling calls. Any other
+/// error passes unchanged.
+///
+/// The remedy differs by backend. sqlite-vec: a derived `reindex` with `reembed=true` re-embeds
+/// every chunk under the current model, and its first write at the new dimension replaces the
+/// table (`reembed`, because a service without a vector cache keys its markers by the empty key,
+/// which a model change leaves equal). Qdrant (its "Vector dimension error: expected dim" wording):
+/// the store creates its collection once and never changes its dimension, so the collection is
+/// deleted first.
+fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::Error {
+    let text = format!("{e:#}");
+    let scope = match scope {
+        Scope::Project => "project",
+        Scope::Repo => "repo",
+        Scope::Umbrella => "umbrella",
+        Scope::All => "all",
+    };
+    let message = format!(
+        "this semantic search (scope `{scope}`) cannot be answered: the vectors in this \
+         checkout's derived vector store have another dimension than the embedding model now in \
+         use produces"
+    );
+    if text.contains(SQLITE_VEC_DIM_MISMATCH) {
+        LibrarianRecoverableError::with_hint(
+            message,
+            "run librarian(action=\"reindex\", scope=\"project\", reembed=true): it re-embeds \
+             every chunk under the current model and replaces the vectors of the old dimension. \
+             Then retry.",
+        )
+    } else if text.contains("Vector dimension") || text.contains("expected dim") {
+        LibrarianRecoverableError::with_hint(
+            message,
+            format!(
+                "a reindex cannot change the dimension of an existing Qdrant collection: delete \
+                 the collection `{store_id}`, then run librarian(action=\"reindex\", \
+                 scope=\"project\", reembed=true) to re-embed every chunk under the current \
+                 model. Then retry."
+            ),
+        )
+    } else {
+        e
+    }
 }
 
 #[cfg(test)]
@@ -419,6 +476,14 @@ mod tests {
         project: CurrentProject,
         store: Option<Arc<InMemoryDerivedStore>>,
     ) -> ToolContext {
+        derived_ctx_with(project, store.map(|s| s as Arc<dyn DerivedVectorStore>))
+    }
+
+    /// [`derived_ctx`] with any derived store.
+    fn derived_ctx_with(
+        project: CurrentProject,
+        store: Option<Arc<dyn DerivedVectorStore>>,
+    ) -> ToolContext {
         let mut b = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
             .with_root(Root {
                 name: "r".into(),
@@ -428,7 +493,6 @@ mod tests {
             .with_derived_reads()
             .with_embedding(Arc::new(EmbeddingService::new(Arc::new(AxisEmbedder))));
         if let Some(store) = store {
-            let store: Arc<dyn DerivedVectorStore> = store;
             b = b.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
         }
         b.build()
@@ -790,6 +854,109 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// At scope `project` a project that is a subdirectory of its git root keeps the documents under
+    /// that subdirectory only, though a document outside it holds the nearest chunk; at scope `repo`
+    /// every document of the checkout is in scope, nearest first.
+    // mutation: `Scope::Project => None` (no subdirectory prefix at scope `project`).
+    #[tokio::test]
+    async fn scope_project_keeps_the_projects_subdirectory_and_scope_repo_the_whole_checkout() {
+        let a = md("plan", "active", "A", "");
+        let n = md("spec", "active", "N", "");
+        let (tmp, root) = opted_in(&[("docs/a.md", &a), ("notes/n.md", &n)]);
+        let store = Arc::new(InMemoryDerivedStore::new());
+        let project = CurrentProject {
+            abs_path: root.join("docs"),
+            git_root: root.clone(),
+            main_root: None,
+            umbrella: None,
+        };
+        let ctx = derived_ctx(project, Some(store.clone()));
+        let fx = Fx {
+            _tmp: tmp,
+            root,
+            store,
+            ctx,
+        };
+        let ac = chunks_in(&fx.root, "docs/a.md");
+        let nc = chunks_in(&fx.root, "notes/n.md");
+        fx.stage(&[(&ac[0], near(0.4)), (&nc[0], near(0.1))], true)
+            .await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert_eq!(rel_paths(&v), ["docs/a.md"], "{v}");
+        let v = semantic(&fx.ctx, json!({"scope": "repo"})).await;
+        assert_eq!(rel_paths(&v), ["notes/n.md", "docs/a.md"], "{v}");
+    }
+
+    /// A store whose vectors have another dimension than the query (the embedding model changed) is
+    /// a recoverable refusal that names the scope and the reindex that re-embeds under the current
+    /// model, not a raw store error that would abort sibling calls. sqlite-vec's own refusal is the
+    /// one produced here.
+    // mutation: pass the store's error through unmapped.
+    #[tokio::test]
+    async fn a_store_of_another_dimension_is_a_recoverable_refusal_naming_reindex() {
+        let a = md("plan", "active", "A", "");
+        let (_tmp, root) = opted_in(&[("docs/a.md", &a)]);
+        let sqlite = Arc::new(crate::librarian::derived_vectors::SqliteVecDerivedStore::new(&root));
+        let c = chunks_of(&root);
+        sqlite
+            .upsert(&[DerivedVector {
+                chunk_id: &c[0].id,
+                rel_path: &c[0].rel_path,
+                vector: &[1.0, 0.0, 0.0, 0.0],
+            }])
+            .await
+            .unwrap();
+        let ctx = derived_ctx_with(plain(&root), Some(sqlite));
+
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "project"}))
+            .await
+            .expect_err("a query of another dimension cannot be answered");
+        let refusal = err
+            .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("not a recoverable refusal: {err:#}"));
+        let text = format!(
+            "{} {}",
+            refusal.message,
+            refusal.hint.clone().unwrap_or_default()
+        );
+        assert!(text.contains("scope `project`"), "names the scope: {text}");
+        assert!(
+            text.contains("reindex") && text.contains("reembed=true"),
+            "names the reindex that re-embeds: {text}"
+        );
+    }
+
+    /// The Qdrant arm of the dimension refusal, classified from Qdrant's wording (producing it needs a
+    /// live server, so the text is the one `semantic_search`'s classifier test pins); an unrelated store
+    /// error passes through unchanged.
+    // mutation: drop the Qdrant arm; map every store error to the dimension refusal.
+    #[test]
+    fn a_qdrant_dimension_refusal_names_the_collection_and_reindex() {
+        use crate::librarian::tools::LibrarianRecoverableError;
+        let e =
+            anyhow::anyhow!("search_points: Vector dimension error: expected dim: 768, got 384");
+        let e = super::dimension_refusal(e, super::Scope::Repo, "derived_chunks_x_1");
+        let r = e
+            .downcast_ref::<LibrarianRecoverableError>()
+            .unwrap_or_else(|| panic!("not a recoverable refusal: {e:#}"));
+        assert!(r.message.contains("scope `repo`"), "{}", r.message);
+        let hint = r.hint.clone().unwrap_or_default();
+        assert!(
+            hint.contains("derived_chunks_x_1") && hint.contains("reindex"),
+            "{hint}"
+        );
+        let other = super::dimension_refusal(
+            anyhow::anyhow!("connection refused"),
+            super::Scope::Project,
+            "s",
+        );
+        assert!(
+            other.downcast_ref::<LibrarianRecoverableError>().is_none(),
+            "{other:#}"
+        );
     }
 
     /// R6: at scope `umbrella` (and `all`, its alias) a semantic `find` stays on the old path in
