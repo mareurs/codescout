@@ -1407,6 +1407,48 @@ fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
     let check = boxed(&fx, &["my-stream", "check"]);
     assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
 }
+#[test]
+fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_entry() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "issues", "bugs", "--title", "Bugs"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let rel = "docs/trackers/ledgers/bugs/readme.md";
+    assert!(
+        shown.starts_with(&format!("created {rel} from template issues")),
+        "{shown}"
+    );
+    let readme = std::fs::read_to_string(fx.root.join(rel)).unwrap();
+    for needle in [
+        "title: Bugs",
+        "template: issues",
+        "zombie: open",
+        "superseded: terminal",
+        "# Bugs",
+        "## Entry template",
+    ] {
+        assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
+    }
+    assert!(!readme.contains("lifetime:") && !readme.contains("{title}"));
+    // A zombie entry, which is class `open`, needs no `revisit_by`.
+    let entry = "docs/trackers/ledgers/bugs/2026-11-22-a-zombie.md";
+    std::fs::write(
+        fx.root.join(entry),
+        "---\nkind: entry\nentry_kind: bug\ntitle: A zombie\nstatus: zombie\nstatus_since: 2026-11-22\ncreated: 2026-11-22\nlast_observed: 2026-11-20\n---\n\n**Summary:** not seen again.\n",
+    )
+    .unwrap();
+    let open = boxed(&fx, &["bugs"]);
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+    let list = boxed(&fx, &["bugs", "list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", text(&list.stdout));
+    assert!(
+        text(&list.stdout).contains("zombie"),
+        "{}",
+        text(&list.stdout)
+    );
+    let check = boxed(&fx, &["bugs", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
 
 #[test]
 fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
@@ -1434,7 +1476,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: worklog",
+            "no template named \"nope\"; the templates are: issues, worklog",
         ),
         (&["new", "worklog", "k"][..], "--title is required"),
         (
