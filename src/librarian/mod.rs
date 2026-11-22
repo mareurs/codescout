@@ -23,6 +23,9 @@ pub mod augmentation_sidecar;
 
 pub mod artifact_store;
 pub mod derived;
+pub mod derived_vectors;
+#[cfg(feature = "server-stack")]
+pub mod derived_vectors_qdrant;
 pub mod embed_text;
 pub mod embedding;
 pub mod entry_token;
@@ -547,12 +550,19 @@ pub async fn build_tool_context_with(
             }
         };
 
+    let artifact_store_present = artifact_store.is_some();
     Ok(tools::ToolContext {
         catalog,
         workspace: ws_arc,
         rules: std::sync::Arc::new(rules),
         embedding,
         artifact_store,
+        // `Some` exactly when `artifact_store` is. Nothing is opened or connected here: each
+        // checkout's backend is resolved, and its store reached, at `for_checkout`.
+        derived_vectors: artifact_store_present.then(|| {
+            std::sync::Arc::new(derived_vectors::ProductionDerivedVectors)
+                as std::sync::Arc<dyn derived_vectors::DerivedVectorsFactory>
+        }),
         current_project,
         lsp,
         temp_guard: tools::temp_write_guard::TempGuardEnv::from_env(),

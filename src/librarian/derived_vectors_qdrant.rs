@@ -1,0 +1,253 @@
+//! Qdrant backend of the derived vector store (E5a-R5): ONE collection per checkout root, named
+//! `{prefix}derived_{basename}_{hash}`, cosine, created lazily at the first upsert with that
+//! batch's dimension. Constructing the store neither connects nor creates anything.
+
+use anyhow::Context;
+use async_trait::async_trait;
+use qdrant_client::qdrant::{DeletePointsBuilder, PointId, PointStruct, PointsIdsList, Value};
+use std::collections::HashMap;
+
+use super::artifact_store::artifact_collection_name;
+use super::derived_vectors::{DerivedVector, DerivedVectorStore};
+use crate::retrieval::artifact::artifact_point_id;
+use crate::retrieval::qdrant::QdrantWrap;
+
+/// `prefix` is `config.collection("artifact_chunks_")`; the collection of the checkout at
+/// `project_root` is that, `derived_`, the sanitized basename and [`artifact_id_from_abs`] of the root.
+///
+/// [`artifact_id_from_abs`]: crate::librarian::ids::artifact_id_from_abs
+pub fn derived_collection_name(prefix: &str, project_root: &str) -> String {
+    artifact_collection_name(&format!("{prefix}derived_"), project_root)
+}
+
+/// The point of one chunk: id derived from the chunk id, payload `chunk_id`, `rel_path` and
+/// `project_id` (the checkout root), the vector under the name `dense`.
+pub fn derived_point(
+    project_id: &str,
+    chunk_id: &str,
+    rel_path: &str,
+    vector: &[f32],
+) -> PointStruct {
+    let mut payload: HashMap<String, Value> = HashMap::new();
+    payload.insert("chunk_id".into(), Value::from(chunk_id.to_string()));
+    payload.insert("rel_path".into(), Value::from(rel_path.to_string()));
+    payload.insert("project_id".into(), Value::from(project_id.to_string()));
+    let mut named: HashMap<String, qdrant_client::qdrant::Vector> = HashMap::new();
+    named.insert("dense".to_string(), vector.to_vec().into());
+    PointStruct::new(artifact_point_id(chunk_id), named, payload)
+}
+
+pub struct QdrantDerivedStore {
+    url: String,
+    project_id: String,
+    collection: String,
+    /// Connected at the first operation that needs the server.
+    qdrant: tokio::sync::OnceCell<QdrantWrap>,
+    /// Set once the collection is known to exist in this process.
+    ensured: tokio::sync::Mutex<bool>,
+}
+
+impl QdrantDerivedStore {
+    /// A store for the checkout at `project_root`. Touches no server.
+    pub fn new(url: &str, prefix: &str, project_root: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            project_id: project_root.to_string(),
+            collection: derived_collection_name(prefix, project_root),
+            qdrant: tokio::sync::OnceCell::new(),
+            ensured: tokio::sync::Mutex::new(false),
+        }
+    }
+
+    async fn client(&self) -> anyhow::Result<&QdrantWrap> {
+        self.qdrant
+            .get_or_try_init(|| QdrantWrap::connect(&self.url))
+            .await
+    }
+}
+
+#[async_trait]
+impl DerivedVectorStore for QdrantDerivedStore {
+    fn store_id(&self) -> String {
+        self.collection.clone()
+    }
+
+    /// Qdrant answers any `k`.
+    fn max_knn_k(&self) -> usize {
+        usize::MAX
+    }
+
+    async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+        let Some(first) = items.first() else {
+            return Ok(());
+        };
+        let dim = first.vector.len();
+        if dim == 0 {
+            anyhow::bail!(
+                "a derived vector has dimension 0 (the embedder returned an empty vector)"
+            );
+        }
+        if let Some(bad) = items.iter().find(|i| i.vector.len() != dim) {
+            anyhow::bail!(
+                "derived vectors of one batch differ in dimension: chunk {} has {}, expected {dim}",
+                bad.chunk_id,
+                bad.vector.len()
+            );
+        }
+        let qdrant = self.client().await?;
+        {
+            let mut ensured = self.ensured.lock().await;
+            if !*ensured {
+                qdrant
+                    .ensure_artifacts_collection(&self.collection, dim as u64)
+                    .await?;
+                *ensured = true;
+            }
+        }
+        let points = items
+            .iter()
+            .map(|i| derived_point(&self.project_id, i.chunk_id, i.rel_path, i.vector))
+            .collect();
+        qdrant
+            .artifact_upsert_points(&self.collection, points)
+            .await
+    }
+
+    async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+        if chunk_ids.is_empty() {
+            return Ok(());
+        }
+        let qdrant = self.client().await?;
+        if !qdrant.collection_exists(&self.collection).await? {
+            return Ok(());
+        }
+        let ids: Vec<PointId> = chunk_ids.iter().map(|c| artifact_point_id(c)).collect();
+        qdrant
+            .client
+            .delete_points(
+                DeletePointsBuilder::new(&self.collection)
+                    .points(PointsIdsList { ids })
+                    .wait(true),
+            )
+            .await
+            .context("delete_points(derived)")?;
+        Ok(())
+    }
+
+    async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+        if k == 0 {
+            return Ok(Vec::new());
+        }
+        let qdrant = self.client().await?;
+        if !qdrant.collection_exists(&self.collection).await? {
+            return Ok(Vec::new());
+        }
+        // Cosine distance (`1 - similarity`), lower is closer; see `artifact_knn_scored`.
+        qdrant
+            .artifact_knn_scored(&self.collection, None, query.to_vec(), k)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::derived_vectors::DerivedVectorStore;
+
+    // mutation: drop the `derived_` segment, the hash, or the prefix.
+    #[test]
+    fn the_collection_name_is_per_checkout_and_starts_with_the_prefix() {
+        let a = derived_collection_name("pfx_artifact_chunks_", "/home/u/work/foo");
+        let b = derived_collection_name("pfx_artifact_chunks_", "/home/u/archive/foo");
+        assert_ne!(a, b, "same basename, different checkout");
+        assert!(a.starts_with("pfx_artifact_chunks_derived_foo_"), "{a}");
+        assert!(
+            a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "{a}"
+        );
+        assert_eq!(
+            a,
+            derived_collection_name("pfx_artifact_chunks_", "/home/u/work/foo")
+        );
+        let hash =
+            crate::librarian::ids::artifact_id_from_abs(std::path::Path::new("/home/u/work/foo"));
+        assert!(a.ends_with(&format!("_{hash}")), "{a}");
+    }
+
+    // mutation: key the point on something other than the chunk id, or drop a payload key.
+    #[test]
+    fn a_point_carries_the_chunk_id_rel_path_and_project_id() {
+        let p = derived_point("/r", "c1", "docs/a.md", &[0.5, 0.5]);
+        assert_eq!(
+            p.id,
+            Some(crate::retrieval::artifact::artifact_point_id("c1"))
+        );
+        for (k, want) in [
+            ("chunk_id", "c1"),
+            ("rel_path", "docs/a.md"),
+            ("project_id", "/r"),
+        ] {
+            assert_eq!(
+                p.payload
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.as_str()),
+                Some(want),
+                "{k}"
+            );
+        }
+    }
+
+    // mutation: change the ids or the unbounded k.
+    #[test]
+    fn the_store_id_is_the_collection_and_knn_is_not_bounded() {
+        let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_artifact_chunks_", "/r");
+        assert_eq!(
+            store.store_id(),
+            derived_collection_name("pfx_artifact_chunks_", "/r")
+        );
+        assert_eq!(store.max_knn_k(), usize::MAX);
+    }
+
+    // mutation: connect in `new`. Port 1 refuses; construction must not try.
+    #[tokio::test]
+    async fn an_empty_batch_and_construction_do_not_connect() {
+        let store = QdrantDerivedStore::new("http://127.0.0.1:1", "pfx_", "/r");
+        store.upsert(&[]).await.unwrap();
+        store.remove(&[]).await.unwrap();
+    }
+
+    /// Needs a running Qdrant: `cargo test --features server-stack -- --ignored qdrant_derived`.
+    #[tokio::test]
+    #[ignore]
+    async fn qdrant_derived_store_round_trips_against_a_live_server() {
+        use crate::librarian::derived_vectors::DerivedVector;
+        let root = format!("/tmp/derived-vectors-live-{}", std::process::id());
+        let store = QdrantDerivedStore::new("http://localhost:6334", "test_", &root);
+        let items = [
+            DerivedVector {
+                chunk_id: "a",
+                rel_path: "x.md",
+                vector: &[1.0, 0.0],
+            },
+            DerivedVector {
+                chunk_id: "b",
+                rel_path: "x.md",
+                vector: &[0.0, 1.0],
+            },
+        ];
+        store.upsert(&items).await.expect("upsert");
+        let hits = store.knn(&[1.0, 0.0], 2).await.expect("knn");
+        assert_eq!(hits[0].0, "a");
+        store.remove(&["a".to_string()]).await.expect("remove");
+        let hits = store.knn(&[1.0, 0.0], 2).await.expect("knn");
+        assert_eq!(hits.len(), 1);
+        let wrap = crate::retrieval::qdrant::QdrantWrap::connect("http://localhost:6334")
+            .await
+            .unwrap();
+        wrap.client
+            .delete_collection(store.store_id())
+            .await
+            .unwrap();
+    }
+}

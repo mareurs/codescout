@@ -146,6 +146,7 @@ async fn assert_reindex_concurrency(set_to: Option<usize>, expected_peak: usize)
         ),
         embedding: Some(Arc::new(service)),
         artifact_store: Some(store.clone()),
+        derived_vectors: None,
         current_project: None,
         lsp: codescout::lsp::MockLspProvider::with_client(codescout::lsp::MockLspClient::default()),
         temp_guard: TempGuardEnv::from_env(),

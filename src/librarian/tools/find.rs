@@ -1612,6 +1612,7 @@ mod tests {
             artifact_store: Some(Arc::new(
                 crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&catalog)),
             )),
+            derived_vectors: None,
             current_project: None,
         }
     }

@@ -36,6 +36,7 @@ fn mk_ctx(tmp_root: std::path::PathBuf) -> ToolContext {
         rules: Arc::new(vec![]),
         embedding: None,
         artifact_store: None,
+        derived_vectors: None,
         current_project: None,
         // The four fields below postdate this file's last compilation (2026-05-16).
         // They are the out-of-crate construction seam: `TestToolContextBuilder` is

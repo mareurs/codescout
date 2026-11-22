@@ -723,6 +723,7 @@ impl LibrarianAdapter {
             rules: Arc::clone(&self.ctx.rules),
             embedding: self.ctx.embedding.clone(),
             artifact_store: self.ctx.artifact_store.clone(),
+            derived_vectors: self.ctx.derived_vectors.clone(),
             current_project,
             lsp: Arc::clone(&self.ctx.lsp),
             // Carried over rather than re-resolved: this rebuilds a per-call context from

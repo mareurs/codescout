@@ -33,6 +33,7 @@ fn mk_ctx(root: PathBuf) -> ToolContext {
         tool_timeout_secs: codescout::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
         embedding: None,
         artifact_store: None,
+        derived_vectors: None,
         current_project: Some(Arc::new(CurrentProject {
             abs_path: root.clone(),
             git_root: root,

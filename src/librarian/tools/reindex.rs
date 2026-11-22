@@ -3939,6 +3939,7 @@ mod tests {
             tool_timeout_secs: crate::config::project::DEFAULT_TOOL_TIMEOUT_SECS,
             embedding: None,
             artifact_store: None,
+            derived_vectors: None,
             current_project: Some(Arc::new(
                 crate::librarian::current_project::CurrentProject {
                     abs_path: root.join("p1"),

@@ -1,0 +1,639 @@
+//! The vector store of a checkout's derived index (E5a-R5, R10): the chunk vectors the embed pass
+//! of a derived build writes and the semantic read asks. One trait, two backends, chosen per
+//! checkout by [`ArtifactBackend::resolve`]: the sqlite-vec sidecar [`vectors::open_in`] opens,
+//! and one Qdrant collection per checkout ([`super::derived_vectors_qdrant`]).
+//!
+//! A distance is lower-is-closer on both, and is comparable within one response only: sqlite-vec
+//! answers L2, Qdrant cosine distance. The store holds no catalog lock; a caller must not hold one
+//! across a call into it either.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use rusqlite::{Connection, OptionalExtension};
+
+use super::artifact_store::ArtifactBackend;
+use super::derived::vectors;
+
+/// One chunk vector to store: the chunk it belongs to, the file of that chunk (a payload for
+/// backends that keep one), and the vector.
+pub struct DerivedVector<'a> {
+    pub chunk_id: &'a str,
+    pub rel_path: &'a str,
+    pub vector: &'a [f32],
+}
+
+#[async_trait]
+pub trait DerivedVectorStore: Send + Sync {
+    /// Names this store in the sidecar's markers, so a marker of one store is never read as another's.
+    fn store_id(&self) -> String;
+
+    /// The largest `k` [`knn`](Self::knn) answers. A caller asks for at most this many.
+    fn max_knn_k(&self) -> usize;
+
+    /// Insert or replace one vector per chunk id.
+    async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()>;
+
+    /// Drop the vectors of these chunk ids; an id with none is not an error.
+    async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()>;
+
+    /// The `k` nearest chunk ids to `query`, closest first, each with its distance (lower is closer).
+    async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>>;
+}
+
+/// Makes the [`DerivedVectorStore`] of one checkout. Building the factory touches no file and no
+/// server; the store it makes touches them at its first operation.
+pub trait DerivedVectorsFactory: Send + Sync {
+    fn for_checkout(&self, root: &Path) -> anyhow::Result<Arc<dyn DerivedVectorStore>>;
+}
+
+/// The factory of the MCP server: the backend of each checkout is [`ArtifactBackend::resolve`] of
+/// its root.
+pub struct ProductionDerivedVectors;
+
+impl ProductionDerivedVectors {
+    /// [`DerivedVectorsFactory::for_checkout`] with the backend stated, so a test need not read
+    /// the environment.
+    pub fn for_checkout_with(
+        &self,
+        backend: ArtifactBackend,
+        root: &Path,
+    ) -> anyhow::Result<Arc<dyn DerivedVectorStore>> {
+        match backend {
+            ArtifactBackend::SqliteVec => Ok(Arc::new(SqliteVecDerivedStore::new(root))),
+            #[cfg(feature = "server-stack")]
+            ArtifactBackend::Qdrant => {
+                let config = crate::retrieval::config::RetrievalConfig::from_env()?;
+                Ok(Arc::new(
+                    super::derived_vectors_qdrant::QdrantDerivedStore::new(
+                        &config.qdrant_url,
+                        &config.collection("artifact_chunks_"),
+                        &root.to_string_lossy(),
+                    ),
+                ))
+            }
+            #[cfg(not(feature = "server-stack"))]
+            ArtifactBackend::Qdrant => anyhow::bail!(
+                "this checkout's vector backend is `qdrant` but this build lacks the \
+                 `server-stack` feature; set `[librarian] vector_backend = \"sqlite-vec\"`"
+            ),
+        }
+    }
+}
+
+impl DerivedVectorsFactory for ProductionDerivedVectors {
+    fn for_checkout(&self, root: &Path) -> anyhow::Result<Arc<dyn DerivedVectorStore>> {
+        let backend = ArtifactBackend::resolve(Some(&root.to_string_lossy()));
+        self.for_checkout_with(backend, root)
+    }
+}
+
+/// The sqlite-vec store's id: the key of its markers in the sidecar.
+const SQLITE_STORE_ID: &str = "sqlite-vec";
+
+// cap-class: NOT_A_CAP — sqlite-vec 0.1.9 refuses a larger k (measured 2026-11-22)
+const SQLITE_VEC_MAX_K: usize = 4096;
+
+const VEC_TABLE: &str = "chunk_vec";
+
+/// The vectors in the sidecar's `chunk_vec` vec0 table, beside the markers. The sidecar is opened
+/// at the first operation, through the guarded [`vectors::open_in`], never at construction.
+pub struct SqliteVecDerivedStore {
+    root: PathBuf,
+    conn: parking_lot::Mutex<Option<Connection>>,
+}
+
+impl SqliteVecDerivedStore {
+    /// A store over the checkout at `root`. Touches nothing.
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            conn: parking_lot::Mutex::new(None),
+        }
+    }
+
+    fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let mut guard = self.conn.lock();
+        if guard.is_none() {
+            *guard = Some(vectors::open_in(&self.root)?);
+        }
+        match guard.as_mut() {
+            Some(conn) => f(conn),
+            None => unreachable!("the connection was opened above"),
+        }
+    }
+}
+
+/// The dimension `chunk_vec` was created with, from its own schema text; `None` when absent.
+fn table_dim(conn: &Connection) -> anyhow::Result<Option<usize>> {
+    let sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [VEC_TABLE],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(sql) = sql else {
+        return Ok(None);
+    };
+    let dim = sql
+        .split_once("FLOAT[")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .and_then(|(n, _)| n.parse::<usize>().ok());
+    match dim {
+        Some(d) => Ok(Some(d)),
+        None => anyhow::bail!("the vectors sidecar's {VEC_TABLE} table has no FLOAT[N] column"),
+    }
+}
+
+fn blob(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|f| f.to_le_bytes()).collect()
+}
+
+#[async_trait]
+impl DerivedVectorStore for SqliteVecDerivedStore {
+    fn store_id(&self) -> String {
+        SQLITE_STORE_ID.to_string()
+    }
+
+    fn max_knn_k(&self) -> usize {
+        SQLITE_VEC_MAX_K
+    }
+
+    async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+        let Some(first) = items.first() else {
+            return Ok(());
+        };
+        let dim = first.vector.len();
+        if dim == 0 {
+            anyhow::bail!(
+                "a derived vector has dimension 0 (the embedder returned an empty vector)"
+            );
+        }
+        if let Some(bad) = items.iter().find(|i| i.vector.len() != dim) {
+            anyhow::bail!(
+                "derived vectors of one batch differ in dimension: chunk {} has {}, expected {dim}",
+                bad.chunk_id,
+                bad.vector.len()
+            );
+        }
+        self.with_conn(|conn| {
+            let existing = table_dim(conn)?;
+            if existing.is_some_and(|d| d != dim) {
+                // Markers first: a crash after this leaves vectors without markers (re-embedded
+                // later), never markers vouching for vectors that are gone.
+                vectors::forget_model(conn, SQLITE_STORE_ID)?;
+            }
+            let tx = conn.transaction()?;
+            if existing.is_some_and(|d| d != dim) {
+                tx.execute_batch(&format!("DROP TABLE {VEC_TABLE}"))?;
+            }
+            if existing != Some(dim) {
+                tx.execute_batch(&format!(
+                    "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \
+                     embedding FLOAT[{dim}])"
+                ))?;
+            }
+            for item in items {
+                // vec0 does not honour INSERT OR REPLACE: delete the key first.
+                tx.execute(
+                    &format!("DELETE FROM {VEC_TABLE} WHERE chunk_id = ?1"),
+                    [item.chunk_id],
+                )?;
+                tx.execute(
+                    &format!("INSERT INTO {VEC_TABLE} (chunk_id, embedding) VALUES (?1, ?2)"),
+                    rusqlite::params![item.chunk_id, blob(item.vector)],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+        if chunk_ids.is_empty() {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            if table_dim(conn)?.is_none() {
+                return Ok(());
+            }
+            let tx = conn.transaction()?;
+            for id in chunk_ids {
+                tx.execute(
+                    &format!("DELETE FROM {VEC_TABLE} WHERE chunk_id = ?1"),
+                    [id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+        // vec0 refuses a k above its limit: bound it here too, for a caller that ignores
+        // `max_knn_k`. Ranking and smaller requests are unchanged.
+        let k = k.min(self.max_knn_k());
+        if k == 0 {
+            return Ok(Vec::new());
+        }
+        self.with_conn(|conn| {
+            if table_dim(conn)?.is_none() {
+                return Ok(Vec::new());
+            }
+            // vec0's default metric is L2: lower is closer.
+            let mut stmt = conn.prepare(&format!(
+                "SELECT chunk_id, distance FROM {VEC_TABLE} WHERE embedding MATCH vec_f32(?1) \
+                 ORDER BY distance LIMIT ?2"
+            ))?;
+            let hits = stmt
+                .query_map(rusqlite::params![blob(query), k as i64], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)? as f32))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(hits)
+        })
+    }
+}
+
+#[cfg(test)]
+pub mod test_support {
+    //! An in-memory [`DerivedVectorStore`] for tests of what calls one: exact L2, records every
+    //! call, and can be made to fail on its Nth upsert.
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct State {
+        vectors: BTreeMap<String, Vec<f32>>,
+        upserts: Vec<Vec<String>>,
+        removes: Vec<Vec<String>>,
+        knn_ks: Vec<usize>,
+    }
+
+    pub struct InMemoryDerivedStore {
+        state: parking_lot::Mutex<State>,
+        fail_on_upsert: Option<usize>,
+        max_k: usize,
+    }
+
+    impl Default for InMemoryDerivedStore {
+        fn default() -> Self {
+            Self {
+                state: parking_lot::Mutex::new(State::default()),
+                fail_on_upsert: None,
+                max_k: usize::MAX,
+            }
+        }
+    }
+
+    impl InMemoryDerivedStore {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// The `n`th upsert (counting from 1, failed calls included) returns an error and writes
+        /// nothing; every other one succeeds.
+        pub fn failing_on_upsert(n: usize) -> Self {
+            Self {
+                fail_on_upsert: Some(n),
+                ..Self::default()
+            }
+        }
+
+        pub fn with_max_knn_k(mut self, k: usize) -> Self {
+            self.max_k = k;
+            self
+        }
+
+        /// The chunk ids held, sorted.
+        pub fn chunk_ids(&self) -> Vec<String> {
+            self.state.lock().vectors.keys().cloned().collect()
+        }
+
+        /// The chunk ids of each upsert call, failed ones included.
+        pub fn upsert_batches(&self) -> Vec<Vec<String>> {
+            self.state.lock().upserts.clone()
+        }
+
+        /// The ids of each remove call.
+        pub fn removed(&self) -> Vec<Vec<String>> {
+            self.state.lock().removes.clone()
+        }
+
+        /// The `k` of each knn call, as asked.
+        pub fn knn_ks(&self) -> Vec<usize> {
+            self.state.lock().knn_ks.clone()
+        }
+    }
+
+    #[async_trait]
+    impl DerivedVectorStore for InMemoryDerivedStore {
+        fn store_id(&self) -> String {
+            "in-memory".to_string()
+        }
+
+        fn max_knn_k(&self) -> usize {
+            self.max_k
+        }
+
+        async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            let mut s = self.state.lock();
+            s.upserts
+                .push(items.iter().map(|i| i.chunk_id.to_string()).collect());
+            if self.fail_on_upsert == Some(s.upserts.len()) {
+                anyhow::bail!("injected failure on upsert {}", s.upserts.len());
+            }
+            for i in items {
+                s.vectors.insert(i.chunk_id.to_string(), i.vector.to_vec());
+            }
+            Ok(())
+        }
+
+        async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+            let mut s = self.state.lock();
+            s.removes.push(chunk_ids.to_vec());
+            for id in chunk_ids {
+                s.vectors.remove(id);
+            }
+            Ok(())
+        }
+
+        async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            let mut s = self.state.lock();
+            s.knn_ks.push(k);
+            let mut hits: Vec<(String, f32)> = s
+                .vectors
+                .iter()
+                .map(|(id, v)| {
+                    let d2: f32 = v.iter().zip(query).map(|(a, b)| (a - b) * (a - b)).sum();
+                    (id.clone(), d2.sqrt())
+                })
+                .collect();
+            hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+            hits.truncate(k);
+            Ok(hits)
+        }
+    }
+
+    /// A factory that hands every checkout the same store and records which roots asked.
+    pub struct InMemoryDerivedFactory {
+        store: Arc<dyn DerivedVectorStore>,
+        roots: parking_lot::Mutex<Vec<PathBuf>>,
+    }
+
+    impl InMemoryDerivedFactory {
+        pub fn new(store: Arc<dyn DerivedVectorStore>) -> Self {
+            Self {
+                store,
+                roots: parking_lot::Mutex::new(Vec::new()),
+            }
+        }
+
+        pub fn roots(&self) -> Vec<PathBuf> {
+            self.roots.lock().clone()
+        }
+    }
+
+    impl DerivedVectorsFactory for InMemoryDerivedFactory {
+        fn for_checkout(&self, root: &Path) -> anyhow::Result<Arc<dyn DerivedVectorStore>> {
+            self.roots.lock().push(root.to_path_buf());
+            Ok(Arc::clone(&self.store))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{InMemoryDerivedFactory, InMemoryDerivedStore};
+    use super::*;
+    use crate::librarian::derived::testkit::opted_in;
+    use crate::librarian::derived::vectors;
+
+    fn item<'a>(chunk_id: &'a str, vector: &'a [f32]) -> DerivedVector<'a> {
+        DerivedVector {
+            chunk_id,
+            rel_path: "docs/a.md",
+            vector,
+        }
+    }
+
+    fn ids(hits: &[(String, f32)]) -> Vec<&str> {
+        hits.iter().map(|(id, _)| id.as_str()).collect()
+    }
+
+    // mutation: order the knn by distance descending, or drop the ORDER BY.
+    #[tokio::test]
+    async fn knn_returns_the_nearest_chunk_first() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        store
+            .upsert(&[
+                item("far", &[0.0, 1.0]),
+                item("near", &[1.0, 0.1]),
+                item("mid", &[1.0, 1.0]),
+            ])
+            .await
+            .unwrap();
+        let hits = store.knn(&[1.0, 0.0], 3).await.unwrap();
+        assert_eq!(ids(&hits), vec!["near", "mid", "far"]);
+        assert!(
+            hits[0].1 <= hits[1].1 && hits[1].1 <= hits[2].1,
+            "lower is closer"
+        );
+    }
+
+    // mutation: INSERT without the DELETE first (vec0 refuses a duplicate key, or keeps both).
+    #[tokio::test]
+    async fn upsert_twice_keeps_one_vector_per_chunk() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        store.upsert(&[item("c", &[1.0, 0.0])]).await.unwrap();
+        store.upsert(&[item("c", &[0.0, 1.0])]).await.unwrap();
+        let hits = store.knn(&[0.0, 1.0], 10).await.unwrap();
+        assert_eq!(ids(&hits), vec!["c"]);
+        assert!(
+            hits[0].1 < 1e-6,
+            "the second vector replaced the first: {hits:?}"
+        );
+    }
+
+    // mutation: remove a different chunk, or none.
+    #[tokio::test]
+    async fn remove_drops_the_vectors() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        store
+            .upsert(&[
+                item("a", &[1.0, 0.0]),
+                item("b", &[0.0, 1.0]),
+                item("c", &[1.0, 1.0]),
+            ])
+            .await
+            .unwrap();
+        store
+            .remove(&["a".to_string(), "c".to_string(), "absent".to_string()])
+            .await
+            .unwrap();
+        let hits = store.knn(&[1.0, 0.0], 10).await.unwrap();
+        assert_eq!(ids(&hits), vec!["b"]);
+    }
+
+    // mutation: skip `forget_model` on a dimension change, or keep the old table.
+    #[tokio::test]
+    async fn a_new_dimension_recreates_the_table_and_forgets_the_markers() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        store.upsert(&[item("old", &[1.0, 0.0])]).await.unwrap();
+        let mut side = vectors::open_in(&root).unwrap();
+        let sid = store.store_id();
+        vectors::record(
+            &mut side,
+            &sid,
+            "m",
+            &[("old".to_string(), "h".to_string())],
+        )
+        .unwrap();
+        vectors::record(
+            &mut side,
+            "other-store",
+            "m",
+            &[("x".to_string(), "h".to_string())],
+        )
+        .unwrap();
+
+        store
+            .upsert(&[item("new", &[1.0, 0.0, 0.0])])
+            .await
+            .unwrap();
+
+        assert!(vectors::markers(&side, &sid, "m").unwrap().is_empty());
+        assert_eq!(
+            vectors::markers(&side, "other-store", "m").unwrap().len(),
+            1,
+            "another store's markers are untouched"
+        );
+        let hits = store.knn(&[1.0, 0.0, 0.0], 10).await.unwrap();
+        assert_eq!(ids(&hits), vec!["new"], "the old-dimension vector is gone");
+        // The same dimension again keeps what is there.
+        store
+            .upsert(&[item("new2", &[0.0, 1.0, 0.0])])
+            .await
+            .unwrap();
+        assert_eq!(store.knn(&[1.0, 0.0, 0.0], 10).await.unwrap().len(), 2);
+    }
+
+    // mutation: change the constant, or stop clamping `k` in `knn`.
+    #[tokio::test]
+    async fn k_above_4096_is_clamped_by_the_caller_contract() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        assert_eq!(store.max_knn_k(), 4096);
+        assert_eq!(store.store_id(), "sqlite-vec");
+        store.upsert(&[item("c", &[1.0, 0.0])]).await.unwrap();
+        // A direct caller that ignores the contract still gets an answer, not a vec0 error.
+        let hits = store.knn(&[1.0, 0.0], 100_000).await.unwrap();
+        assert_eq!(ids(&hits), vec!["c"]);
+    }
+
+    // mutation: accept a batch of mixed dimensions, or an empty vector.
+    #[tokio::test]
+    async fn a_batch_of_mixed_or_zero_dimension_is_refused_and_writes_nothing() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        assert!(store
+            .upsert(&[item("a", &[1.0, 0.0]), item("b", &[1.0])])
+            .await
+            .is_err());
+        assert!(store.upsert(&[item("a", &[])]).await.is_err());
+        assert!(store.upsert(&[]).await.is_ok(), "an empty batch is a no-op");
+        assert!(store.knn(&[1.0, 0.0], 10).await.unwrap().is_empty());
+    }
+
+    // mutation: open the sidecar in `new` or in `for_checkout`.
+    #[tokio::test]
+    async fn constructing_the_store_or_the_factory_touches_no_file() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let factory = ProductionDerivedVectors;
+        let _ = SqliteVecDerivedStore::new(&root);
+        let store = factory
+            .for_checkout_with(
+                crate::librarian::artifact_store::ArtifactBackend::SqliteVec,
+                &root,
+            )
+            .unwrap();
+        assert!(!vectors::vectors_in(&root).exists());
+        store.upsert(&[item("c", &[1.0])]).await.unwrap();
+        assert!(vectors::vectors_in(&root).exists());
+    }
+
+    // mutation: open the sidecar unguarded (`vectors::open`) instead of `open_in`.
+    #[tokio::test]
+    async fn the_sqlite_store_goes_through_the_guarded_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        crate::librarian::derived::testkit::committed_checkout(&root, &[("a.md", "# A\n")]);
+        // The checkout does not ignore the sidecar: the guard refuses.
+        let store = SqliteVecDerivedStore::new(&root);
+        let err = store
+            .upsert(&[item("c", &[1.0])])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not ignore"), "{err}");
+        assert!(!vectors::vectors_in(&root).exists());
+    }
+
+    // mutation: drop the builder's field copy in `build`.
+    #[tokio::test]
+    async fn the_test_builder_carries_the_factory_into_the_context() {
+        use crate::librarian::catalog::Catalog;
+        use crate::librarian::tools::TestToolContextBuilder;
+        let bare = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        assert!(bare.derived_vectors.is_none());
+        let factory = Arc::new(InMemoryDerivedFactory::new(Arc::new(
+            InMemoryDerivedStore::new(),
+        )));
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_derived_vectors(factory.clone())
+            .build();
+        ctx.derived_vectors
+            .as_ref()
+            .expect("the factory is set")
+            .for_checkout(Path::new("/r"))
+            .unwrap();
+        assert_eq!(factory.roots(), vec![PathBuf::from("/r")]);
+    }
+
+    // mutation: compare with the wrong sign, or drop the failure counter.
+    #[tokio::test]
+    async fn the_in_memory_double_is_exact_l2_and_records_and_fails_on_the_nth_upsert() {
+        let store = InMemoryDerivedStore::failing_on_upsert(2);
+        store
+            .upsert(&[item("a", &[0.0, 0.0]), item("b", &[3.0, 4.0])])
+            .await
+            .unwrap();
+        assert!(store.upsert(&[item("c", &[1.0, 1.0])]).await.is_err());
+        assert_eq!(store.chunk_ids(), vec!["a".to_string(), "b".to_string()]);
+        store.upsert(&[item("c", &[1.0, 1.0])]).await.unwrap();
+        let hits = store.knn(&[0.0, 0.0], 2).await.unwrap();
+        assert_eq!(ids(&hits), vec!["a", "c"]);
+        assert!((hits[1].1 - 2.0f32.sqrt()).abs() < 1e-6);
+        store.remove(&["a".to_string()]).await.unwrap();
+        assert_eq!(
+            store.upsert_batches().len(),
+            3,
+            "the failed call is recorded too"
+        );
+        assert_eq!(store.removed(), vec![vec!["a".to_string()]]);
+        assert_eq!(store.knn_ks(), vec![2]);
+        let factory = InMemoryDerivedFactory::new(std::sync::Arc::new(store));
+        let root = std::path::Path::new("/r");
+        factory.for_checkout(root).unwrap();
+        assert_eq!(factory.roots(), vec![root.to_path_buf()]);
+    }
+}

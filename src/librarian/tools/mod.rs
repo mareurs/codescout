@@ -91,6 +91,10 @@ pub struct ToolContext {
     /// hatch. `None` when no backend could be constructed (e.g. the configured
     /// Qdrant is unreachable); artifact semantic search is then unavailable.
     pub artifact_store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
+    /// The vector stores of the checkouts' derived indexes (E5a-R5): `Some` exactly when
+    /// `artifact_store` is. The backend of each checkout is resolved at `for_checkout`, and
+    /// nothing is opened or connected before a store's first operation.
+    pub derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     /// Resolved at server startup from the process cwd. `None` when the cwd
     /// lies outside every configured workspace root; tools then fall back to
     /// workspace-wide scope and surface a hint in their response.
@@ -207,6 +211,7 @@ pub(crate) struct TestToolContextBuilder {
     umbrellas: Vec<crate::librarian::workspace::Umbrella>,
     embedding: Option<Arc<crate::librarian::embedding::EmbeddingService>>,
     artifact_store: Option<Arc<dyn crate::librarian::artifact_store::ArtifactVectorStore>>,
+    derived_vectors: Option<Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>>,
     current_project: Option<Arc<crate::librarian::current_project::CurrentProject>>,
     /// `None` means "inherit the machine's", which is right for the ~100 tests that
     /// do not care. The temp-guard wiring tests set it, because inheriting is
@@ -226,6 +231,7 @@ impl TestToolContextBuilder {
             umbrellas: vec![],
             embedding: None,
             artifact_store: None,
+            derived_vectors: None,
             current_project: None,
             temp_guard: None,
             derived: DerivedSource::Absent,
@@ -312,6 +318,15 @@ impl TestToolContextBuilder {
         self.artifact_store = Some(store);
         self
     }
+    /// The derived-vector factory, set apart from `with_artifact_store`: a test that wants one
+    /// need not build the other.
+    pub(crate) fn with_derived_vectors(
+        mut self,
+        factory: Arc<dyn crate::librarian::derived_vectors::DerivedVectorsFactory>,
+    ) -> Self {
+        self.derived_vectors = Some(factory);
+        self
+    }
 
     pub(crate) fn build(self) -> ToolContext {
         ToolContext {
@@ -326,6 +341,7 @@ impl TestToolContextBuilder {
             rules: Arc::new(self.rules),
             embedding: self.embedding,
             artifact_store: self.artifact_store,
+            derived_vectors: self.derived_vectors,
             current_project: self.current_project,
             temp_guard: self
                 .temp_guard
