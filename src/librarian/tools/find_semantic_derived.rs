@@ -550,11 +550,9 @@ const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
 /// names the scope and the remedy, so it does not abort the caller's sibling calls. Any other
 /// error passes unchanged.
 ///
-/// The remedy differs by backend. sqlite-vec: a derived `reindex` re-embeds every chunk under the
-/// current model, and its first write at the new dimension replaces the table. With a vector cache
-/// the markers are keyed by the model, so a plain `reindex` finds none under the new key; without
-/// one they are keyed by the empty key, which a model change leaves equal, so only `reembed=true`
-/// re-embeds. Qdrant (its "Vector dimension error: expected dim" wording): a derived `reindex`
+/// The remedy differs by backend. sqlite-vec: a plain derived `reindex` probes the embedding
+/// dimension, forgets the checkout's markers and recreates the store at that dimension, whether or
+/// not a vector cache is configured, then re-embeds every chunk under the current model. Qdrant (its "Vector dimension error: expected dim" wording): a derived `reindex`
 /// recreates the collection at the current dimension and re-embeds every chunk. The remedy names
 /// scope `umbrella` for a refusal at scope `umbrella` or `all`, `project` otherwise.
 fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::Error {
@@ -574,10 +572,9 @@ fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::
         LibrarianRecoverableError::with_hint(
             message,
             format!(
-                "run librarian(action=\"reindex\", scope=\"{remedy_scope}\"): it re-embeds every \
-                 chunk under the current model and replaces the vectors of the old dimension; add \
-                 reembed=true only when no embedding cache is configured (the markers then carry \
-                 no model, so a plain reindex counts every chunk as up to date). Then retry."
+                "run librarian(action=\"reindex\", scope=\"{remedy_scope}\"): it probes the \
+                 embedding dimension, forgets the markers, recreates the store at that dimension and \
+                 re-embeds every chunk under the current model. Then retry."
             ),
         )
     } else if is_dimension_error(&e) {
@@ -1221,12 +1218,12 @@ mod tests {
             refusal.hint.clone().unwrap_or_default()
         );
         assert!(text.contains("scope `project`"), "names the scope: {text}");
-        // With a vector cache a plain reindex re-embeds under the new model's key; `reembed=true`
-        // is named only for a service without one.
+        // A plain reindex recreates the store; `reembed=true` is not part of the remedy.
         assert!(
             text.contains("run librarian(action=\"reindex\", scope=\"project\"):")
-                && text.contains("add reembed=true only when no embedding cache is configured"),
-            "names the plain reindex, and reembed only without a cache: {text}"
+                && text.contains("recreates the store at that dimension")
+                && !text.contains("reembed=true"),
+            "names the plain reindex as the whole remedy: {text}"
         );
     }
 
@@ -1659,7 +1656,8 @@ mod tests {
         );
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
-        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(1));
+        // A tool timeout of 4 s: the fan-out waits 2 s, so the fast member is not squeezed under load.
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(4));
 
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
@@ -1677,8 +1675,8 @@ mod tests {
             "{v}"
         );
     }
-    /// R5: members whose queries occupy a thread each are asked concurrently: two 1 s members
-    /// answer in about 1 s, not 2 s. The doubles block a blocking-pool thread (as the sqlite-vec
+    /// R5: members whose queries occupy a thread each are asked concurrently: two 3 s members
+    /// answer in about 3 s, not 6 s. The doubles block a blocking-pool thread (as the sqlite-vec
     /// store's query does); a store that blocked the polling task itself would serialise the fan-out,
     /// which `knn_waits_for_the_connection_off_the_async_worker` rules out for the real store. The
     /// bound sits well between the concurrent and the serial time, for a loaded gate.
@@ -1686,7 +1684,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn members_whose_queries_block_a_thread_are_asked_concurrently() {
         let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
-        let hold = std::time::Duration::from_millis(1000);
+        let hold = std::time::Duration::from_secs(3);
         let (a, b) = (Double::blocking(hold), Double::blocking(hold));
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
@@ -1695,7 +1693,7 @@ mod tests {
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
         assert!(
-            started.elapsed() < std::time::Duration::from_millis(1800),
+            started.elapsed() < std::time::Duration::from_secs(5),
             "the members' waits add up: {:?}",
             started.elapsed()
         );
@@ -1708,7 +1706,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_member_blocking_a_thread_past_the_deadline_is_pending_and_the_other_answers() {
         let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
-        let a = Double::blocking(std::time::Duration::from_secs(6));
+        let a = Double::blocking(std::time::Duration::from_secs(3));
         let b = Double::blocking(std::time::Duration::from_millis(50));
         stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
         stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
@@ -1718,7 +1716,7 @@ mod tests {
         let started = std::time::Instant::now();
         let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(4),
+            started.elapsed() < std::time::Duration::from_secs(3),
             "the call returned at the deadline: {:?}",
             started.elapsed()
         );

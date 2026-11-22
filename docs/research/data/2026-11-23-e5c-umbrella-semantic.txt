@@ -53,7 +53,7 @@ derived_embed: {"members":[{"checkout":"a","chunks":3025,"embedded":24,"from_cac
 "not_opted_in":["b"]}   (a's derived chunks were 3001 cache hits because the old phase had just filled the cache)
 
 ### reindex scope=umbrella, both opted in
-wall 0.70 s. derived_embed.members: a {chunks 3025, embedded 0, from_cache 0, up_to_date 3025}, b {chunks 3278, embedded 0,
+wall 0.70 s (the warm run: the stores were already filled by the runs above). derived_embed.members: a {chunks 3025, embedded 0, from_cache 0, up_to_date 3025}, b {chunks 3278, embedded 0,
 from_cache 3278, up_to_date 0}, not_opted_in [].
 rerun: 0.13 s, both members up_to_date (3025, 3278), embedded 0.
 `status` after (idle): running [], note says the derived embed publishes into the vectors sidecar which the call also read.
@@ -87,7 +87,8 @@ find, scope repo, limit 5, the same 10 queries (set A):
       p50 0.363  p90 0.418
   old catalog (the clone's .gitignore line removed by a commit; no semantic_coverage field):
       s: 0.207 0.206 0.130 0.137 0.158 0.143 0.172 0.219 0.164 0.145   p50 0.158  p90 0.207
-At this size the derived path was about 0.2 s slower than the old catalog at p50. Not traced: whether the time sits in the
+Order: the derived runs went before the old-catalog runs and the order was not reversed, so any warm-up of the embedder or the OS cache
+favours the old runs here. At this size the derived path was about 0.2 s slower than the old catalog at p50. Not traced: whether the time sits in the
 sqlite-vec KNN, the hydration from derived.db, or the fan-out machinery.
 
 ## Real umbrella, old path (read-only, the real catalog; same query set A, scope umbrella, codescout checkout as project)
@@ -105,6 +106,9 @@ calls, so this is a loaded-machine number, with a spread of 0.19 to 2.08 s.
 - The query embedding is inside every timing; the embedder is shared with other sessions on this machine. Set A queries were
   new to the derived run only if the embedder or a query cache does not memoise: set B shows the same gap with the order
   reversed, but no cache behaviour was inspected.
+- Repo scale: the derived find runs went before the old-catalog runs and the order was not reversed (the synthetic sets were
+  run in both orders); the 0.2 s gap at p50 is not separated from an order effect. The 0.70 s umbrella reindex is the warm
+  run, not a cold one.
 - The old and derived paths read different stores of the same documents, but the synthetic corpora are 300 markdown files, not
   the real members; member sizes, kinds (all "unknown"), structured filters and the fan-out over 5 real members were not
   measured. The real umbrella's derived path was unreachable (4 of 5 members have not opted in).

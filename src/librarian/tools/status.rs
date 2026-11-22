@@ -149,7 +149,7 @@ fn assemble(snap: reindex_progress::Snapshot, derived: Option<DerivedRows>, now:
              existed publishes nothing at all, and this call only sees the catalog it is \
              connected to. If a run is expected, ask the session that started it."
                 .to_string();
-        if opted_in {
+        if opted_in && derived_error.is_none() {
             note.push_str(
                 " This checkout has opted in to derived reads, so its derived embed publishes \
                  into the vectors sidecar, which this call also read; the sidecar of another \
@@ -404,6 +404,26 @@ mod tests {
         assert_eq!(running[0]["store"], "derived");
         assert_eq!(running[0]["done"], 7);
         writer.execute_batch("ROLLBACK").unwrap();
+    }
+
+    /// A sidecar that cannot be read does not fail `status`, is named in `derived_progress_error`,
+    /// and the note does not claim a read that failed.
+    // mutation: append the sidecar sentence to the note whatever the read did.
+    #[tokio::test]
+    async fn a_failed_sidecar_read_is_reported_and_the_note_does_not_claim_it() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[("a.md", "x\n")]);
+        let sidecar = crate::librarian::derived::vectors::vectors_in(&root);
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&sidecar);
+        std::fs::create_dir_all(&sidecar).unwrap();
+        let ctx = derived_ctx(&root, &[]);
+
+        let v = call(&ctx, json!({})).await.unwrap();
+        assert!(v["derived_progress_error"].is_string(), "{v:#}");
+        assert!(
+            !v["note"].as_str().unwrap().contains("vectors sidecar"),
+            "the note claims a read that failed: {v:#}"
+        );
     }
 
     #[tokio::test]

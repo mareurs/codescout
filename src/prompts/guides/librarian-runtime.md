@@ -49,7 +49,8 @@ vectors. `librarian(action="reindex")` fills them. The page carries
 At scope umbrella and all it reads every member's derived store when every member has
 opted in (`semantic_coverage_members` names each one's coverage); otherwise the whole call
 answers from the old catalog and says so. `reindex` at scope umbrella embeds each opted-in
-member, and a store whose embedding dimension changed is recreated by it. `status` shows
+member; when it can read a store's current embedding dimension it recreates a store whose
+dimension changed (otherwise it stops after the first refused batch, and a rerun retries). `status` shows
 derived progress as rows with `"store": "derived"`.
 
 ## `contains` vs `prefix` SQL semantics
