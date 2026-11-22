@@ -1,5 +1,5 @@
 ---
-id: '584fd4b14dce4330'
+id: 9404ecc5a7f6ccc6
 kind: bug
 status: fixed
 title: a verb Python stdout is block-buffered through codescout box, because the tee makes it a pipe, so a line without flush reaches the caller only at exit
@@ -9,7 +9,7 @@ closed: 2026-11-22
 opened: 2026-11-21
 owner: marius
 severity: low
-unverified: 'The full gate has not run on 8408d0413: the machine was out of swap and a gate sat 638 min in its first compile, so I stopped it. Only the cli_box suite ran (62 passed, --no-default-features); clippy and the other lanes are owed. Not measured at a terminal.'
+unverified: 'CLEARED 2026-11-22. Was: the full gate had not run on 8408d0413. It ran on 2026-11-22: FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0, Python 2279 passed and 7 skipped. Still not measured at a terminal.'
 ---
 
 # BUG: a verb Python stdout is block-buffered through codescout box, because the tee makes it a pipe, so a line without flush reaches the caller only at exit
@@ -54,7 +54,7 @@ The measurement above.
 Done in `8408d0413`: `run_verb_with` sets `PYTHONUNBUFFERED=1` on the child it starts (`src/cli/boxes/run_verb.rs`). `run_script` is not changed, because its stdout is not a pipe of its own. A descendant that the script starts inherits the variable; that only makes its stdout unbuffered.
 
 ## Tests added
-`a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends` in `tests/cli_box.rs`. The verb prints one line, then waits for a file that the test writes only after it has read that line, so the test has no clock dependence except a 10 s timeout. RED before the fix (10.27 s, "no line within 10 s while the verb was still running"), GREEN after (`cli_box`: 62 passed).
+`a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends` in `tests/cli_box.rs`. The verb prints one line, then waits for a file that the test writes only after it has read that line, so the test has no clock dependence except a 10 s timeout. RED before the fix (10.27 s, "no line within 10 s while the verb was still running"), GREEN after (`cli_box`: 62 passed). Gate on 2026-11-22, all lanes exit 0 (`FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0`, Python 2279 passed).
 
 ## Fix provenance
 
@@ -65,7 +65,7 @@ Done in `8408d0413`: `run_verb_with` sets `PYTHONUNBUFFERED=1` on the child it s
 A verb prints with `flush=True`, or runs with `python -u` semantics.
 
 ## Resume
-Run `./scripts/gate.sh` on a machine with free memory, then archive this file (`doc(action="move")`). The `unverified` field says why it is not archived.
+N/A — fixed and archived.
 
 ## References
 `src/cli/tee.rs`, `src/cli/boxes/run_verb.rs`, `src/cli/py/run.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md`.

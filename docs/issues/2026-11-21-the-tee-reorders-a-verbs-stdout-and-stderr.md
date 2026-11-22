@@ -16,7 +16,7 @@ severity: low
 `run_verb_with` pipes the verb's stdout and stderr and copies each through its own thread (`src/cli/tee.rs`). The two threads write to the caller independently. A verb that alternates the two streams, with a flush after each line, reaches a shared reader (`2>&1`) out of order.
 
 ## Class fit
-Classes checked: `cluster/value-correct-in-a-frame-its-name-does-not-state` fails because no name states a frame; `cluster/transient-shared-state-lies-to-readers` fails because the order is not shared state that changes; `cluster/guard-narrower-than-its-name` fails because no guard is involved. Candidate class for a second instance: a new class, "a layer inserted between a process and its reader changes a property the reader relied on (order, buffering, `isatty`)". The sibling file `2026-11-21-a-verbs-python-stdout-is-block-buffered-because-the-tee-makes-it-a-pipe.md` is the second instance.
+Classes checked: `cluster/value-correct-in-a-frame-its-name-does-not-state` fails because no name states a frame; `cluster/transient-shared-state-lies-to-readers` fails because the order is not shared state that changes; `cluster/guard-narrower-than-its-name` fails because no guard is involved. Candidate class for a second instance: a new class, "a layer inserted between a process and its reader changes a property the reader relied on (order, buffering, `isatty`)". The sibling file `docs/issues/archive/2026-11-21-a-verbs-python-stdout-is-block-buffered-because-the-tee-makes-it-a-pipe.md` (fixed in `8408d0413`) is the second instance.
 
 ## Symptom (Effect)
 Measured 2026-11-21 with the installed binary and a verb that writes `out<i>` to stdout and `err<i>` to stderr, in that order, for i in 0..299, flushing after each line:
