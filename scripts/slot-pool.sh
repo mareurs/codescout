@@ -29,7 +29,7 @@
 # the other checkout's compiled crate (bug 2026-10-16, E0432 on a module the source declares).
 #
 # A fifth bound is by time: `slot_tend` removes a FREE slot whose `.codescout-lessee` stamp is older
-# than CODESCOUT_SLOT_IDLE_DAYS (default 3, 0 = off), because a slot that stays under the ceiling
+# than CODESCOUT_SLOT_IDLE_MIN minutes (default 360, 0 = off), because a slot that stays under the ceiling
 # and below KEEP otherwise keeps its tree for ever once its lessee is gone (bug e7442516ad9fa057).
 # A slot with no stamp has an unknown age and is kept; the RAM tier has its own idle rule.
 #
@@ -50,11 +50,13 @@
 # the gate pool near 144G.
 SLOT_CEILING_MB_DEFAULT=49152
 
-# A free slot whose lessee stamp is older than this many days is removed (bug e7442516ad9fa057:
+# A free slot whose lessee stamp is older than this many minutes is removed (bug e7442516ad9fa057:
 # 22G sat idle for three days, because a size ceiling and a count never expire a small,
 # low-numbered slot). 0 turns the rule off. Measured against the stamp, not the tree: a tree is
-# rewritten by every build, the stamp only by a lease.
-SLOT_IDLE_DAYS_DEFAULT=3
+# rewritten by every build, the stamp only by a lease. The default is 6 hours: on 2026-11-22 three
+# disk slots held 129G on a root disk with 76G free, and a three-day limit never expired any of them.
+# CODESCOUT_SLOT_IDLE_DAYS (whole days) is still read; CODESCOUT_SLOT_IDLE_MIN wins when both are set.
+SLOT_IDLE_MIN_DEFAULT=360
 
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
 # full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
@@ -135,26 +137,27 @@ slot_lease() {
     SLOT_DIR="$pool/$prefix$SLOT"
 }
 
-# slot_stamp_older_than <stamp> <days> — true when <stamp> exists and was last written more than <days>
-# days ago. False for 0 days (the rule is off), for a missing stamp (age unknown) and for a bad number.
+# slot_stamp_older_than <stamp> <minutes> — true when <stamp> exists and was last written more than <minutes>
+# minutes ago. False for 0 minutes (the rule is off), for a missing stamp (age unknown) and for a bad number.
 slot_stamp_older_than() {
     case "$2" in ''|*[!0-9]*) return 1 ;; esac
     [ "$((10#$2))" -gt 0 ] || return 1
     [ -e "$1" ] || return 1
-    [ -n "$(find "$1" -maxdepth 0 -mmin "+$((10#$2 * 1440))" 2>/dev/null)" ]
+    [ -n "$(find "$1" -maxdepth 0 -mmin "+$((10#$2))" 2>/dev/null)" ]
 }
 
 # slot_tend <who> <pool> <prefix> <keep-var> <keep-default> <tree> <remove-fn>
 # Call it holding a lease. Empties <tree> when it has outgrown CODESCOUT_SLOT_CEILING_MB,
 # then hands every FREE slot numbered KEEP or higher to <remove-fn>, under that slot's
 # lock. KEEP is read from the variable named <keep-var>. Then removes a FREE slot whose
-# lessee stamp is older than CODESCOUT_SLOT_IDLE_DAYS (default 3, 0 = off). Returns 2, having removed
-# nothing, when either number is not a whole number: a typo such as `48G` would otherwise
+# lessee stamp is older than CODESCOUT_SLOT_IDLE_MIN minutes (default 360, 0 = off; the older
+# CODESCOUT_SLOT_IDLE_DAYS, in whole days, is used only when IDLE_MIN is unset). Returns 2, having removed
+# nothing, when any of these numbers is not a whole number: a typo such as `48G` would otherwise
 # switch the bound off without a word.
 slot_tend() {
     local who="$1" pool="$2" prefix="$3" keep_var="$4" keep="${!4:-$5}" tree="$6" remove="$7"
     local ceiling="${CODESCOUT_SLOT_CEILING_MB:-$SLOT_CEILING_MB_DEFAULT}" size lock n fd
-    local idle_days="${CODESCOUT_SLOT_IDLE_DAYS:-$SLOT_IDLE_DAYS_DEFAULT}" why stamp
+    local idle_min="$SLOT_IDLE_MIN_DEFAULT" why stamp
     case "$ceiling" in ''|*[!0-9]*)
         echo "$who: CODESCOUT_SLOT_CEILING_MB must be a whole number of MiB, got '$ceiling'" >&2
         return 2 ;;
@@ -163,10 +166,21 @@ slot_tend() {
         echo "$who: $keep_var must be a whole number of slots, got '$keep'" >&2
         return 2 ;;
     esac
-    case "$idle_days" in ''|*[!0-9]*)
-        echo "$who: CODESCOUT_SLOT_IDLE_DAYS must be a whole number of days (0 turns the rule off), got '$idle_days'" >&2
-        return 2 ;;
-    esac
+    # Both settings are checked when set, so a typo in the one that loses is not silent either.
+    if [ -n "${CODESCOUT_SLOT_IDLE_DAYS:-}" ]; then
+        case "$CODESCOUT_SLOT_IDLE_DAYS" in ''|*[!0-9]*)
+            echo "$who: CODESCOUT_SLOT_IDLE_DAYS must be a whole number of days (0 turns the rule off), got '$CODESCOUT_SLOT_IDLE_DAYS'" >&2
+            return 2 ;;
+        esac
+        idle_min=$((10#$CODESCOUT_SLOT_IDLE_DAYS * 1440))
+    fi
+    if [ -n "${CODESCOUT_SLOT_IDLE_MIN:-}" ]; then
+        case "$CODESCOUT_SLOT_IDLE_MIN" in ''|*[!0-9]*)
+            echo "$who: CODESCOUT_SLOT_IDLE_MIN must be a whole number of minutes (0 turns the rule off), got '$CODESCOUT_SLOT_IDLE_MIN'" >&2
+            return 2 ;;
+        esac
+        idle_min=$((10#$CODESCOUT_SLOT_IDLE_MIN))
+    fi
 
     size=$(du -sm "$tree" 2>/dev/null | cut -f1)
     if [ "${size:-0}" -gt "$ceiling" ]; then
@@ -183,7 +197,7 @@ slot_tend() {
         # lessee stamp is older than the idle limit. The lock decides the rest.
         stamp="$pool/$prefix$n/.codescout-lessee"
         if [ "$n" -ge "$keep" ] 2>/dev/null; then why=keep
-        elif slot_stamp_older_than "$stamp" "$idle_days"; then why=idle
+        elif slot_stamp_older_than "$stamp" "$idle_min"; then why=idle
         else continue
         fi
         exec {fd}>"$lock" || continue
@@ -195,8 +209,8 @@ slot_tend() {
                 "$remove" "$pool/$prefix$n"
             # The stamp is read again under the lock: a lease that finished between the first
             # read and the lock has restamped the slot, and that slot is not idle.
-            elif slot_stamp_older_than "$stamp" "$idle_days"; then
-                echo "$who: removing idle slot $prefix$n, its lessee stamp is older than $idle_days days (CODESCOUT_SLOT_IDLE_DAYS)" >&2
+            elif slot_stamp_older_than "$stamp" "$idle_min"; then
+                echo "$who: removing idle slot $prefix$n, its lessee stamp is older than $idle_min minutes (CODESCOUT_SLOT_IDLE_MIN)" >&2
                 "$remove" "$pool/$prefix$n"
             fi
         fi

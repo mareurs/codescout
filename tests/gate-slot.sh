@@ -307,7 +307,7 @@ eq "and runs no lane" "$([ -e "$WORK/seen-o" ] && echo ran || echo none)" "none"
 run_gate p sid-p CODESCOUT_GATE_POOL_KEEP=three; eq "a bad KEEP exits 2" "$?" "2"
 eq "and runs no lane" "$([ -e "$WORK/seen-p" ] && echo ran || echo none)" "none"
 
-echo "J2. a free slot idle past CODESCOUT_SLOT_IDLE_DAYS is removed; a held, fresh, unstamped or own slot is not"
+echo "J2. a free slot idle past CODESCOUT_SLOT_IDLE_MIN (or the older IDLE_DAYS) is removed; a held, fresh, unstamped or own slot is not"
 # A size ceiling and a count never expire a slot that stays small and low-numbered, so a slot
 # whose lessee had left (a deleted worktree) kept its tree for ever (bug e7442516ad9fa057, 22G
 # idle for three days). KEEP is raised past every slot here, so only the idle rule can act.
@@ -336,13 +336,27 @@ rm -f "$WORK/hold-j2h"
 POOL="$WORK/pool-j3"; j2_slot "$POOL/slot-0" '-10 days'; j2_slot "$POOL/slot-1" '-10 days'
 run_gate j2c sid-j2c CODESCOUT_SLOT_IDLE_DAYS=0 CODESCOUT_GATE_POOL_KEEP=9
 eq "IDLE_DAYS=0 turns the rule off" "$(state "$POOL/slot-1/marker")" "kept"
-POOL="$WORK/pool-j4"; j2_slot "$POOL/slot-0"; j2_slot "$POOL/slot-1" '-10 days'; j2_slot "$POOL/slot-2" '-2 days'
+POOL="$WORK/pool-j4"; j2_slot "$POOL/slot-0"; j2_slot "$POOL/slot-1" '-7 hours'; j2_slot "$POOL/slot-2" '-5 hours'
 run_gate j2d sid-j2d CODESCOUT_GATE_POOL_KEEP=9
-eq "with no setting the limit is 3 days: a 10-day stamp goes" "$(state "$POOL/slot-1")" "gone"
-eq "and a 2-day stamp stays" "$(state "$POOL/slot-2/marker")" "kept"
+eq "with no setting the limit is 6 hours: a 7-hour stamp goes" "$(state "$POOL/slot-1")" "gone"
+eq "and a 5-hour stamp stays" "$(state "$POOL/slot-2/marker")" "kept"
 POOL="$WORK/pool-j5"
 run_gate j2e sid-j2e CODESCOUT_SLOT_IDLE_DAYS=three; eq "a bad IDLE_DAYS exits 2" "$?" "2"
 eq "and runs no lane" "$([ -e "$WORK/seen-j2e" ] && echo ran || echo none)" "none"
+# CODESCOUT_SLOT_IDLE_MIN is the same rule in minutes, so a limit shorter than a day can be set.
+POOL="$WORK/pool-j6"; j2_slot "$POOL/slot-0"; j2_slot "$POOL/slot-1" '-7 hours'; j2_slot "$POOL/slot-2" '-5 hours'
+run_gate j2f sid-j2f CODESCOUT_SLOT_IDLE_MIN=360 CODESCOUT_GATE_POOL_KEEP=9
+eq "IDLE_MIN=360: a 7-hour stamp goes" "$(state "$POOL/slot-1")" "gone"
+eq "IDLE_MIN=360: a 5-hour stamp stays" "$(state "$POOL/slot-2/marker")" "kept"
+POOL="$WORK/pool-j7"; j2_slot "$POOL/slot-0"; j2_slot "$POOL/slot-1" '-2 hours'
+run_gate j2g sid-j2g CODESCOUT_SLOT_IDLE_MIN=60 CODESCOUT_SLOT_IDLE_DAYS=3 CODESCOUT_GATE_POOL_KEEP=9
+eq "IDLE_MIN wins over IDLE_DAYS: a 2-hour stamp goes at IDLE_MIN=60" "$(state "$POOL/slot-1")" "gone"
+POOL="$WORK/pool-j8"; j2_slot "$POOL/slot-0"; j2_slot "$POOL/slot-1" '-10 days'
+run_gate j2h sid-j2h CODESCOUT_SLOT_IDLE_MIN=0 CODESCOUT_SLOT_IDLE_DAYS=3 CODESCOUT_GATE_POOL_KEEP=9
+eq "IDLE_MIN=0 turns the rule off, whatever IDLE_DAYS says" "$(state "$POOL/slot-1/marker")" "kept"
+POOL="$WORK/pool-j9"
+run_gate j2i sid-j2i CODESCOUT_SLOT_IDLE_MIN=6h; eq "a bad IDLE_MIN exits 2" "$?" "2"
+eq "and runs no lane" "$([ -e "$WORK/seen-j2i" ] && echo ran || echo none)" "none"
 
 echo "K. with-slot.sh runs one command inside a leased slot"
 WITH="$(dirname "$GATE")/with-slot.sh"
