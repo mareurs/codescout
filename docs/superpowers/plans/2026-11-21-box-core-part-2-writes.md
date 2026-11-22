@@ -177,7 +177,7 @@ Input classes the spec implies and no single task would think of. The task that 
 
 ### Task 10: Integrate
 
-- [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push.
+- [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push. **Step 5: from the main checkout** (the core writes refuse a linked worktree), close the horizon idea `2026-11-18-one-shared-add-verb-for-every-box` as `adopted` with `codescout box horizon close 2026-11-18-one-shared-add-verb-for-every-box adopted --text reason -` (reason, dated: the box-core spec decides it and the core `add` implements it), run the printed commit line, and check `codescout box horizon check`.
 
 ## Decisions of the operator (2026-11-21)
 
