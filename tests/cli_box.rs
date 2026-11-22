@@ -68,7 +68,10 @@ fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[
         .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
         .env_remove("LIBRARIAN_EMBED_MODEL")
         .env_remove("LIBRARIAN_EMBED_URL")
-        .env_remove("LIBRARIAN_EMBED_API_KEY");
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_EMBEDDING_MODEL")
+        .env_remove("CODESCOUT_EMBEDDER_MODEL")
+        .env_remove("CODESCOUT_EMBED_MODEL");
     match session {
         Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
         None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
@@ -2927,4 +2930,114 @@ fn an_edit_and_a_close_run_and_their_refusals_are_recorded_as_call_box_rows_with
         }
     }
     assert!(reasons[1].contains("not a terminal one"), "{reasons:?}");
+}
+
+// ---- `find --meaning` ----------------------------------------------------------------------------
+
+/// The files of the project under `docs/`, with their bytes, in path order.
+fn docs_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![fx.root.join("docs")];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                dirs.push(e.path());
+            } else {
+                files.push((
+                    e.path().display().to_string(),
+                    std::fs::read(e.path()).unwrap(),
+                ));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+// mutation: make `find_by_meaning` take the project write lock; the refusal then names the holder.
+// mutation: leave `meaning_run` out of `run`; the synchronous refusal of `--meaning` prints.
+// mutation: skip `record_box_run` for a `--meaning` call; the second assertion on the rows is red.
+#[test]
+fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/2026-11-05-retries.md"),
+        "---\nentry_kind: f\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    )
+    .unwrap();
+    with_usage_db(&fx);
+    let docs = docs_files(&fx);
+    // A query reads and writes nothing, so a project write lock held by a peer does not stop it.
+    let lock = hold_the_lock(&fx, "codescout:sid-beta append_entry");
+    let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
+    drop(lock);
+    let stdout = text(&out.stdout);
+    // Nothing here has an embedding service or a semantic index: a refusal that says what was
+    // searched and that nothing was, never a bare "no results".
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
+    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    for scope in [
+        "nothing was searched",
+        "\"how do retries end\"",
+        "box l",
+        "docs/trackers/ledgers/l",
+        "semantic",
+        "no semantic index answered",
+        "codescout box l find <text>",
+    ] {
+        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+    }
+    assert!(
+        !stdout.contains("sid-beta"),
+        "the query took no write lock: {stdout}"
+    );
+    assert_eq!(docs_files(&fx), docs, "a query writes nothing");
+
+    // The folder path of `find` is the default and needs no index: the same box answers a text.
+    let out = boxed(&fx, &["l", "find", "retry"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains(
+            "2026-11-05-retries  open  Retries end late\n  L8: The retry budget runs out."
+        ),
+        "{stdout}"
+    );
+
+    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments, and
+    // the refusal keeps its text.
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": "l", "verb": "find", "args": ["--meaning", "how do retries end"]
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some(format!("exit code 2: {}", reason.lines().next().unwrap()).as_str()),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[1].outcome, "success", "{:?}", rows[1]);
+    assert_eq!(rows[1].input["verb"], "find", "{:?}", rows[1]);
+
+    // `--json`: one object with the same reason.
+    let out = boxed(&fx, &["l", "find", "--meaning", "q", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert_eq!(v["done"], false, "{v}");
+    assert!(
+        v["not_done"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was searched"),
+        "{v}"
+    );
 }

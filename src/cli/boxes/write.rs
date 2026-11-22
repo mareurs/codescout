@@ -404,7 +404,7 @@ fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
 }
 
 /// The context of `cli::open_ctx` for the project at `root`.
-async fn context_of(root: &Path) -> Result<crate::librarian::tools::ToolContext> {
+pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::ToolContext> {
     let opts = crate::cli::CommonOpts {
         project: Some(root.to_path_buf()),
         json: false,
