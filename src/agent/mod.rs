@@ -4992,6 +4992,8 @@ mod tests {
             ".codescout/usage.db",
             ".codescout/usage.db-wal",
             ".codescout/usage.db-shm",
+            ".codescout/write.lock",
+            ".codescout/write.lock.holder",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),
