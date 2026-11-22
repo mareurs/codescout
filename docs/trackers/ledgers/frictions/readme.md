@@ -97,7 +97,7 @@ lost work, or no recovery.
 ## Statuses
 
 - `inbox`: one observation, filed with `note`. The verb attached your session's failed calls; nothing is measured yet. It shows in the hot view.
-- `open`: promoted with `promote`. It has an `FR-N` and meets the rules above.
+- `open`: admitted with `admit`. It has an `FR-N` and meets the rules above.
 - `fixing`: someone works on the fix.
 - `fixed-verified`: fixed and re-measured (rule 4). Terminal.
 - `wontfix`: decided against; the entry says why. Terminal.
@@ -108,7 +108,7 @@ lost work, or no recovery.
 
 - `note`: files one `inbox` entry and attaches the failed calls of your root session from the last 30 minutes. `codescout box frictions note --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--no-evidence]`, or one JSON object on stdin. It prints the key, the evidence line and up to three entries or bugs that look like the same finding. The box commits the new entry.
 - `recent`: shows the failed calls of your session, grouped by tool and family, with the runs of failures that had no success between them and the rows an entry already cites. A failed run of a box verb (a `call:box` row, shown as `<key>/<verb>`) or of a `codescout py` script (a `call:py` row, shown by script) is one of the calls; its row holds `exit code N:` and at most 400 characters of the end of its output. `codescout box frictions recent [--since 'YYYY-MM-DD HH:MM:SS'] [--all-sessions]`. It writes nothing.
-- `promote`: moves an `inbox` entry to `open` with the next `FR-N`. `codescout box frictions promote <key>`. It refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with five `- ` lines. It prints the commit to run and does not commit.
+- `admit`: moves an `inbox` entry to `open` with the next `FR-N`. `codescout box frictions admit <key>`. It refuses until the body has `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with five `- ` lines. It prints the commit to run and does not commit.
 
 ## First mining pass — 2026-11-11
 
@@ -151,13 +151,13 @@ These gates fire often and the agent recovers on the next call. Do not rank them
 
 ## Watchlist — single observations and unproven cases
 
-Single observations, and cases that cannot yet tell a defect from a healthy one, are `inbox` entries of this collection. File one with `codescout box frictions note` (title, tool, and the failed calls of your session are attached). The 14 rows that stood here were moved there on 2026-11-21. `codescout box frictions` lists them in its hot view, and `codescout box frictions recent` shows the failed calls of the last hour. `codescout box frictions promote <key>` moves an entry to `open` with an `FR-N` once it meets the rules above.
+Single observations, and cases that cannot yet tell a defect from a healthy one, are `inbox` entries of this collection. File one with `codescout box frictions note` (title, tool, and the failed calls of your session are attached). The 14 rows that stood here were moved there on 2026-11-21. `codescout box frictions` lists them in its hot view, and `codescout box frictions recent` shows the failed calls of the last hour. `codescout box frictions admit <key>` moves an entry to `open` with an `FR-N` once it meets the rules above.
 
 ## Template for new entries
 
 **Observed:** what happened, in one or two sentences: the tool, the call, the result, and what you expected instead.
 
-**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions promote` refuses until all four are present.
+**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions admit` refuses until all four are present.
 
 **Window:** the UTC period of the data.
 

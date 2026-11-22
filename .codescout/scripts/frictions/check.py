@@ -19,22 +19,22 @@ import codescout
 
 # `python -P` keeps the script's folder off sys.path, so the shared code loads by path.
 _spec = importlib.util.spec_from_file_location(
-    "frictions_promote", Path(__file__).resolve().with_name("promote.py")
+    "frictions_admit", Path(__file__).resolve().with_name("admit.py")
 )
-promote = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(promote)
+admit = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(admit)
 
-REFUSAL = promote.REFUSAL
+REFUSAL = admit.REFUSAL
 NEEDS_FR = {"open", "fixing", "fixed-verified"}
 
 
 def field_of(doc):
     fr = (doc.get("extra") or {}).get("fr")
-    return fr if isinstance(fr, str) and promote.FR_TOKEN.fullmatch(fr) else None
+    return fr if isinstance(fr, str) and admit.FR_TOKEN.fullmatch(fr) else None
 
 
 def heading_of(doc):
-    match = promote.FR_HEADING.search(doc.get("body") or "")
+    match = admit.FR_HEADING.search(doc.get("body") or "")
     return match.group(1) if match else None
 
 
@@ -42,7 +42,7 @@ def findings(docs):
     found = []
     holders = {}
     for doc in docs:
-        key = promote.key_of(doc)
+        key = admit.key_of(doc)
         field, heading = field_of(doc), heading_of(doc)
         for token in {field, heading} - {None}:
             holders.setdefault(token, []).append(key)
@@ -59,7 +59,7 @@ def findings(docs):
 def main(argv=None):
     root = os.environ.get("CODESCOUT_PROJECT", "")
     try:
-        docs = [codescout.doc.get(id=r["id"], full=True) for r in promote.entry_rows(root)]
+        docs = [codescout.doc.get(id=r["id"], full=True) for r in admit.entry_rows(root)]
         found = findings(docs)
     except codescout.CodescoutError as e:
         print(f"{REFUSAL}codescout failed: {e}")

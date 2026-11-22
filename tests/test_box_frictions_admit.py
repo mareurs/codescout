@@ -1,4 +1,4 @@
-"""Tests for the `promote` verb of the `frictions` box.
+"""Tests for the `admit` verb of the `frictions` box.
 
 The verb is loaded by path, with a fake `codescout` module in `sys.modules`. The fake keeps the
 entries of the collection in a dict, applies each `update` to it, and can run a hook after an
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 VERB_PATH = (
-    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "frictions" / "promote.py"
+    Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "frictions" / "admit.py"
 )
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/frictions"
@@ -110,7 +110,7 @@ def world(monkeypatch):
     fake = FakeCodescout()
     monkeypatch.setitem(sys.modules, "codescout", fake)
     monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
-    spec = importlib.util.spec_from_file_location("frictions_promote_under_test", VERB_PATH)
+    spec = importlib.util.spec_from_file_location("frictions_admit_under_test", VERB_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     fake.verb = module
@@ -123,7 +123,7 @@ def run(world, monkeypatch, capsys, argv):
     return code, capsys.readouterr().out
 
 
-def test_promote_gives_the_next_fr_and_writes_the_heading(world, monkeypatch, capsys):
+def test_admit_gives_the_next_fr_and_writes_the_heading(world, monkeypatch, capsys):
     world.add("2026-11-10-a", fr="FR-1")
     world.add("2026-11-10-b", fr="FR-3", status="fixed-verified")
     world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="The tool says nothing")
@@ -154,7 +154,7 @@ def test_next_fr_reads_the_field_and_the_first_heading(world):
     assert world.verb.next_fr(entries) == "FR-10"
 
 
-def test_promote_refuses_a_body_without_the_evidence_parts_and_names_each_missing_part(
+def test_admit_refuses_a_body_without_the_evidence_parts_and_names_each_missing_part(
     world, monkeypatch, capsys
 ):
     world.add("2026-11-21-new", status="inbox", body="Just some text.\n")
@@ -208,7 +208,7 @@ def test_empty_bullets_do_not_count_as_recovery_lines(world):
 
 
 
-def test_promote_refuses_an_entry_that_is_not_inbox(world, monkeypatch, capsys):
+def test_admit_refuses_an_entry_that_is_not_inbox(world, monkeypatch, capsys):
     world.add("2026-11-10-a", status="open", fr="FR-1", body=GOOD_BODY)
     code, out = run(world, monkeypatch, capsys, ["2026-11-10-a"])
     assert code == 2
@@ -217,7 +217,7 @@ def test_promote_refuses_an_entry_that_is_not_inbox(world, monkeypatch, capsys):
     assert world.updates == []
 
 
-def test_promote_refuses_an_unknown_key(world, monkeypatch, capsys):
+def test_admit_refuses_an_unknown_key(world, monkeypatch, capsys):
     code, out = run(world, monkeypatch, capsys, ["2026-11-21-nothing"])
     assert (code, out.startswith(REFUSAL)) == (2, True)
 
@@ -264,7 +264,7 @@ def test_a_number_that_stays_taken_is_refused_after_three_tries(world, monkeypat
     assert len(world.updates) == 3
 
 
-def test_promote_prints_the_pathspec_commit_and_does_not_commit(world, monkeypatch, capsys):
+def test_admit_prints_the_pathspec_commit_and_does_not_commit(world, monkeypatch, capsys):
     world.add("2026-11-21-new", status="inbox", body=GOOD_BODY, title="The tool says nothing")
     code, out = run(world, monkeypatch, capsys, ["2026-11-21-new"])
     assert code == 0, out
@@ -278,5 +278,5 @@ def test_promote_prints_the_pathspec_commit_and_does_not_commit(world, monkeypat
 def test_the_module_docstring_first_line_is_the_box_description(world):
     first = world.verb.__doc__.splitlines()[0]
     assert first == (
-        "Promote an inbox friction to a verified entry with the next FR-N, and print the commit to run."
+        "Admit an inbox friction as a verified entry with the next FR-N, and print the commit to run."
     )

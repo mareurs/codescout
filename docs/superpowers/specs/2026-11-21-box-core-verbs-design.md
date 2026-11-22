@@ -88,7 +88,7 @@ Why: today the core exists three times, in three doors, and no box has all of it
 
 ### 2. Dispatch and names
 
-`run_a_verb` tries the core names first, then `.codescout/scripts/<key>/<verb>.py`. The core names are reserved: a script with a core name is not run, `codescout box <key>` lists it as shadowed, and `check` reports it. A box that needs more than the core gives its verb another name (`note`, `file`, `promote`).
+`run_a_verb` tries the core names first, then `.codescout/scripts/<key>/<verb>.py`. The core names are reserved: a script with a core name is not run, `codescout box <key>` lists it as shadowed, and `check` reports it. A box that needs more than the core gives its verb another name (`note`, `file`, `admit`).
 
 `<verb> --help` for a script verb prints the module docstring of the script. Today it prints the help of `box`.
 
@@ -112,7 +112,7 @@ EOF
 
 ### 5. Commit
 
-`add` commits the entry it created when the readme says `commit: new-entries`, by the step the script verbs use (`run_verb::run_and_commit`). `now`, `edit` and `close` change a tracked file; they print the one `git commit … -- <path>` line to run, as `promote` does today.
+`add` commits the entry it created when the readme says `commit: new-entries`, by the step the script verbs use (`run_verb::run_and_commit`). `now`, `edit` and `close` change a tracked file; they print the one `git commit … -- <path>` line to run, as `admit` does today.
 
 ### 6. Teaching
 
@@ -154,7 +154,7 @@ Each core verb run writes one row to `usage.db`, as the door does for `call:doc`
 
 The writer asked three questions and gave a recommendation for each. The operator answered "da, e ok" to the design and the recommendations, and added one sentence on the second question.
 
-1. **The box-specific verbs** (`frictions`: `note`, `recent`, `promote`, `check.py`; `residuals/measure-usage`; `albert-feedback/file`) stay in Python, as custom implementations.
+1. **The box-specific verbs** (`frictions`: `note`, `recent`, `admit`, `check.py`; `residuals/measure-usage`; `albert-feedback/file`) stay in Python, as custom implementations.
 2. **The second door.** The operator: "as intra direct in el sa il testez live" (I would go straight into it and test it live), and "o sa facem push dupa ce stabilizam sistemul" (we push after the system is stable). So the core lands on `experiments` as soon as it passes the gate and is used live from then on; no 14-day measurement comes first, and nothing is pushed until the operator says the system is stable. **The writer's reading, not the operator's words:** `memory(box=…)` leaves the MCP surface in the same wave that makes the core's writes live. Confirm this before that wave.
 3. **A commit for a changed entry** is not in this design: `now`, `edit` and `close` print the commit line.
 

@@ -1,6 +1,6 @@
-"""Promote an inbox friction to a verified entry with the next FR-N, and print the commit to run.
+"""Admit an inbox friction as a verified entry with the next FR-N, and print the commit to run.
 
-    codescout box frictions promote <key>
+    codescout box frictions admit <key>
 
 The entry must be `inbox` and its body must hold the four evidence parts of the readme's template:
 `**Query:**`, `**Window:**`, `**Corpus:**` and `**Recovery sample:**` with at least five `- ` lines
@@ -125,8 +125,8 @@ def numbered_docs(root):
     ]
 
 
-def promote(argv):
-    p = Parser(prog="codescout box frictions promote", add_help=False)
+def admit(argv):
+    p = Parser(prog="codescout box frictions admit", add_help=False)
     p.add_argument("key")
     args = p.parse_args(argv)
     root = os.environ.get("CODESCOUT_PROJECT", "")
@@ -139,12 +139,12 @@ def promote(argv):
     target = codescout.doc.get(id=target_row["id"], full=True)
     key = key_of(target_row)
     if target.get("status") != "inbox":
-        raise Refusal(f"{key} is {target.get('status')}, not inbox; only an inbox entry is promoted")
+        raise Refusal(f"{key} is {target.get('status')}, not inbox; only an inbox entry is admitted")
     gaps = missing_parts(target.get("body") or "")
     if gaps:
         raise Refusal(
             f"{key} lacks evidence: {', '.join(gaps)}. Add them (rule 1 and 2 of the readme) "
-            "and run promote again"
+            "and run admit again"
         )
 
     docs = numbered_docs(root)
@@ -170,7 +170,7 @@ def promote(argv):
         patch = {"extra": {"fr": fr}, "body": body}
 
     path = note.relative(target_row, root)
-    print(f"promoted {key} as {fr}")
+    print(f"admitted {key} as {fr}")
     print(f"path: {path}")
     print("commit it with:")
     print(f"git add -- {path}")
@@ -179,7 +179,7 @@ def promote(argv):
 
 def main(argv=None):
     try:
-        promote(sys.argv[1:] if argv is None else argv)
+        admit(sys.argv[1:] if argv is None else argv)
     except Refusal as e:
         print(f"{REFUSAL}{e}")
         return 2

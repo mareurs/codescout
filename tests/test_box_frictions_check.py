@@ -1,7 +1,7 @@
 """Tests for `check.py` of the `frictions` box: the findings of the collection itself.
 
 The script is loaded by path, with a fake `codescout` module in `sys.modules` that holds the entries
-of the collection in a dict, as `test_box_frictions_promote.py` does.
+of the collection in a dict, as `test_box_frictions_admit.py` does.
 """
 import importlib.util
 import io
