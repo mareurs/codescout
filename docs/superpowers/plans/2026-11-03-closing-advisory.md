@@ -108,7 +108,7 @@ Expected: compile error, `closing_advisory` / `fix_anchor_gap` / `CLOSING_SECTIO
 - `PatchId`: "This `{status}` bug declares a fix SHA but no patch-id, and a SHA alone orphans on the next rebase. Archiving it will be refused until it does."
 - pointer: `See get_guide("tracker-conventions") § {CLOSING_SECTION}.`
 
-Doc comment on `closing_advisory`: why it informs and does not refuse (operator decision 2026-11-03), and the bug path `docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md`.
+Doc comment on `closing_advisory`: why it informs and does not refuse (operator decision 2026-11-03), and the bug path `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.
 
 - [ ] **Step 4: Run the new tests and the guard's existing tests**
 
@@ -132,7 +132,7 @@ git commit -m "feat(librarian): closing_advisory shares the archive guard's fix-
 - Modify: `src/librarian/tools/update.rs` — `call` (`:539`), beside the archive guard (`:813`) and the response build (`:941`)
 - Test: `src/librarian/tools/update.rs` `mod tests` (`:1082`)
 - Modify: `src/prompts/guides/tracker-conventions.md` — end of `### Closing a bug — patch-id and fix provenance`
-- Modify (via `doc(update)`): `docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md`
+- Modify (via `doc(update)`): `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`
 
 **Interfaces:**
 - Consumes: `super::doctor::closing_advisory(kind: &str, new_status: &str, content: &str) -> Option<String>` from Task 1.

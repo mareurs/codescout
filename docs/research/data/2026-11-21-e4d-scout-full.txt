@@ -1,0 +1,462 @@
+# E4d scout: `doctor` file-grain checks, the old link scanner's retirement, `audit_doc_refs` hex lint
+
+Read at `eb56f1a32` (= local `integration/identity-e4-e8-20261117`, verified `git rev-parse`), detached worktree
+`/home/marius/work/claude/codescout/.worktrees/e4d-scout-20261121`. Written 2026-11-21. Read-only: no repository file was
+edited (`git status --porcelain` is empty). Side effects I must declare: codescout tool calls in the worktree left ignored
+files there — `target/` (rust-analyzer flycheck, 09:50), `.codescout/write.lock`, `.codescout/native-provenance-v1.{lock,counter}`
+(09:49-10:09). Clean them before the worktree is removed. Two `cargo test` runs used pool slots outside the worktree
+(`/var/cache/codescout-gate-ram/pool/slot-0`, `~/.cache/codescout-gate/slot-0`); each evicted another tree's compiled
+units, so the next build there is cold.
+
+Loaded: skill `codescout-companion:reconnaissance`, guides `librarian` and `tracker-conventions`, memory
+`artifact-identity-state`. Read: the spec, the E4a state doc (§ Duties), the E4c-2 state doc, the E4c-2 plan, the Plan E
+scout (`docs/research/2026-11-15-artifact-identity-plan-e-scout.md`, § E4). Session-log F/W entries were NOT written:
+the brief forbids repository edits. Candidates are listed at the end.
+
+Measurement instruments and their blind spots:
+- `scripts`-free hex count: my script `scratchpad/hexlint.py` (markdown-it CommonMark parse; the same globs and excludes
+  as `DEFAULT_AUDIT_GLOBS`/`DEFAULT_AUDIT_EXCLUDES`; comment extraction for code files is a line heuristic, not
+  tree-sitter). Validated against the real tool on three files (3 of 3 hex findings identical, same ids, same verdict).
+  The real tool cannot give the full number: `build_response` caps `findings` at 50 (`audit_doc_refs/mod.rs:1281`) and the
+  full list only reaches the tracker, which `emit_tracker=true` would write into the repository.
+- `doctor` ran through the live MCP server (a build of `experiments`, not of `eb56f1a32`). `doctor.rs` has no E4 commit
+  (`git log 3cf62ee44..HEAD -- src/librarian/tools/doctor.rs src/librarian/tools/doctor/` is empty), so the check code is
+  the same; the counts are the live machine catalog's, scoped to the main checkout.
+
+---
+
+## 1. `doctor`
+
+### What "file-grain" means
+
+The spec never uses the word (`grep grain` in the spec: 0 hits). The term comes from the Plan E scout, § E4 and its table:
+"`doctor` | 47 checks (`doctor.rs:401-448`) | `problem` (key collisions and similar) | about 20 checks test catalog-only facts
+(path forms, `row_behind_file`, frontmatter id, params drift, worktree rows, retired objects); the rest need file-grain data
+the derived index has or can get" (scout line 154) and "`doctor`'s file-grain checks read the derived index" (scout E4,
+line ~329). So: a **file-grain check** asks a question about a committed file's own content (frontmatter, entry headings,
+`**Valid:**` lines, fix anchors, citations), as opposed to a **row-grain** check that asks about a row of the old catalog
+(`artifact.abs_path` form, row vs file hash, worktree shadow rows, params, schema objects). The spec's only direct doctor
+duty: "`doctor` and a pre-commit check catch [a key collision] that arrives another way" (spec line 177).
+
+### Every check today (47, `declare_checks!` at `doctor.rs:401-448`)
+
+Every scan runs inside one old-catalog lock (`let cat = ctx.catalog.lock();`, `doctor.rs:956`) and every row-population
+scan enumerates from the OLD catalog's `artifact` table (grep of `FROM|JOIN` in `doctor.rs`, 48 production hits). Files are
+read through the read door (`doctor_scope.door().cache_reads()`, `doctor.rs:959`). No doctor code references the derived
+index (`grep derived_checkout|derived::|DerivedSource` under `src/librarian/tools/`: `doctor.rs`, `doctor/scope.rs` and
+`link_scan/` have 0 hits). **So no check is key-grain or derived-enumerated today.** Emitting function per check comes from the
+`Violation::new` call sites.
+
+| # | Check | Emitter | Population read from | Fact compared | Class | Live count (main checkout) |
+|---|---|---|---|---|---|---|
+| 1 | `abs_path_must_be_absolute` | `check_abs_path_must_be_absolute` via `scan_artifact_paths` | `SELECT id, abs_path, file_sha256 FROM artifact` (`:2909`) | row string | row-grain, catalog-only | 0 |
+| 2 | `backslash_in_abs_path` | `check_backslash` | same | row string | row, catalog-only | 0 |
+| 3 | `ads_colon_in_abs_path` | `check_ads_colon` | same | row string | row, catalog-only | 0 |
+| 4 | `dotdot_segment_in_abs_path` | `check_dotdot_segment` | same | row string | row, catalog-only | 0 |
+| 5 | `abs_path_outside_managed_roots` | `check_outside_managed_roots` | same | row vs roots | row, catalog-only | 0 shown (1,639 total, elided/scoped) |
+| 6 | `missing_file` | `check_missing_file` | same | row vs disk | row, catalog-only (a derived index has no row without a file) | 3 |
+| 7 | `row_behind_file` | `check_row_behind_file` | same | `file_sha256` vs file hash | row, catalog-only | 9 |
+| 8 | `frontmatter_id_mismatch` | `check_frontmatter_id_matches_catalog` | same | frontmatter `id:` vs row id | row, catalog-only (spec § Removed: the stamp and its mismatch checks go) | 10 |
+| 9 | `frontmatter_id_is_not_a_catalog_id` | same | same | same | row, catalog-only | 0 |
+| 10 | `frontmatter_status_mismatch` | `scan_frontmatter_status_mismatches` | `SELECT id, abs_path, status FROM artifact` (`:4128`) | row status vs file status | row, catalog-only | 0 |
+| 11 | `backslash_in_git_root` | `scan_commits_git_root` | `SELECT DISTINCT git_root FROM commits` (`:3584`) | row string | row, catalog-only | 0 |
+| 12 | `worktree_scoped_row` | `scan_worktree_scoped` | `artifact` (`:3729`) + `worktree_registration` | overlay rows | row, overlay (E7) | 2 |
+| 13 | `active_worktree_registration_root_missing` | `scan_active_registrations_with_missing_root` | `worktree_registration` (`:3535`) | overlay | row, overlay (E7), informational | 8 |
+| 14 | `retired_object_still_present` | `scan_retired_objects` | `schema_version`, `sqlite_master` (`:691-716`) | catalog schema | catalog-grain (E8), informational | 2 |
+| 15 | `snapshot_drift` | `scan_snapshot_drift` | `params_backed_ledgers` = `artifact_augmentation JOIN artifact WHERE entry_collection IS NOT NULL` (`:4208-4211`) | params rows vs body | params (E6) | 0 |
+| 16 | `params_behind_body` | `scan_params_behind_body` | same | body ids vs params ids | params (E6) | 1 |
+| 17 | `params_status_drift` | `scan_params_status_drift` | same | params status vs body status | params (E6) | 0 |
+| 18 | `rendered_region_drift` | `scan_rendered_region_drift` | `artifact_augmentation JOIN artifact` (`:833-835`) | params-rendered region vs body | params (E6) | 0 |
+| 19 | `ledger_defines_nothing` | `scan_undefined_entries` | `params_backed_ledgers` + `corpus_cited_tokens` | params ledger vs body | params (E6) | 0 |
+| 20 | `entry_without_definition` | `scan_undefined_entries` | same | cited and undefined params ids | params-led; the cited side is file-grain | 1 |
+| 21 | `augmentation_declared_but_absent` | `scan_augmentation_declared_but_absent` | `artifact LEFT JOIN artifact_augmentation WHERE g.artifact_id IS NULL` (`:7109-7112`) | frontmatter declaration vs catalog row | catalog-only (E6: augmentation rows stop being a store) | 0 |
+| 22 | `augmentation_declaration_unparseable` | same scan | same population | frontmatter parse | file-grain fact, catalog-driven population | 0 |
+| 23 | `sidecar_shape_drift` | `scan_sidecar_shape_drift` | `artifact JOIN artifact_augmentation` (`:7288-7291`) | sidecar vs row | catalog-only (E6) | 0 |
+| 24 | `sidecar_unparseable` | same | same | sidecar parse | file-grain fact, catalog-driven population | 0 |
+| 25 | `entry_defined_twice` | `scan_entry_defined_twice` | `artifact WHERE missing_since IS NULL` (`:4905`) | entry headings in one body | **file-grain** | 0 |
+| 26 | `entry_prefix_declared_twice` | `scan_entry_prefix_declared_twice` | same (`:4994`) | frontmatter `entry_prefix` across files | **file-grain** | 0 |
+| 27 | `cited_prefix_with_no_definer` | `scan_cited_prefix_with_no_definer` | `SELECT abs_path FROM artifact` (`:6030`) | citations vs definers (via `link_scan::extract`) | **file-grain** | 7 |
+| 28 | `premature_archive_citation` | `scan_premature_archive_citation` | same (`:6305`) | citation of an archive path | **file-grain** | 0 |
+| 29 | `entry_conditional_past_due` | `scan_conditional_past_due` | `artifact` with status (`:5111`) + `entry_indegree` | `**Valid:**` + exposure | **file-grain** | 8 |
+| 30 | `entry_dated_stale` | `scan_dated_stale` | same (`:5272`) | same | **file-grain** | 55 |
+| 31 | `entry_cited_from_outside_but_undeclared` | `scan_cited_but_undeclared` | same (`:5402`) | same | **file-grain** | 19 |
+| 32 | `validity_unparseable` | `scan_validity_unparseable` | same (`:5523`) | `**Valid:**` parse | **file-grain** | 0 |
+| 33 | `terminal_status_with_caveat` | `scan_terminal_status_with_caveat` | `artifact WHERE kind='bug' AND status IN (fixed,mitigated,wontfix)` (`:6884-6886`) | frontmatter `unverified:` | **file-grain** (population by catalog `kind`/`status`) | 276 |
+| 34 | `terminal_status_without_fix_anchor` | `scan_terminal_status_without_fix_anchor` | `artifact WHERE kind='bug' AND status IN (fixed,mitigated)` (`:7952-7954`) | `## Fix provenance` | **file-grain** | 117 |
+| 35 | `fix_anchor_missing_patch_id` | same | same | same | **file-grain** | 0 |
+| 36 | `non_terminal_status_with_fix_anchor` | `scan_non_terminal_status_with_fix_anchor` | `artifact WHERE kind='bug' AND status IN (open,taken,investigating)` (`:8156-8158`) | body fix anchor | **file-grain** | 0 |
+| 37 | `archived_fix_sha_unresolvable` | `scan_archived_fix_sha_unresolvable` | `artifact WHERE kind='bug'` (`:7774`) | declared SHA vs git | file-grain + git | 1 |
+| 38 | `open_bug_cited_from_source` | `scan_open_bug_cited_from_source_walking` | `artifact WHERE kind='bug' AND status IN (...)` (`:8477`) | source tree walk + git | file-grain + source tree | 2 |
+| 39 | `open_bug_under_live_edit` | same | same | uncommitted source edits | file-grain + working tree, informational | 0 |
+| 40 | `unterminated_fence` | `scan_unterminated_fence` | `SELECT id, abs_path FROM artifact` (`:8794`) | fence parse | **file-grain** | 1 |
+| 41 | `claim_without_claimant` | `scan_claim_liveness` | `artifact WHERE kind='bug' AND status='taken'` (`:8901-8903`) | frontmatter claimant | file-grain + session registries | 0 |
+| 42 | `claim_held_by_live_session` | same | same | registries | same, informational | 0 |
+| 43 | `claim_held_by_dead_session` | same | same | registries | same | 0 |
+| 44 | `claim_unresolvable_here` | same | same | registries | same, informational | 30 |
+| 45 | `declared_root_missing` | `scan_declared_project_roots` | `.codescout/workspace.toml` (no connection, `doctor.rs:937-940`) | config | config-grain | 0 |
+| 46 | `unregistered_worktree_dir` | `scan_unregistered_worktree_dirs` | filesystem `.worktrees/` vs `.git/worktrees` (`:941-945`) | filesystem | filesystem-grain | 15 |
+| 47 | `retired_vector_collection_present` | `scan_retired_vector_collections` | Qdrant daemon (`:946-948`) | backend | backend-grain, informational | 0 |
+
+Totals of the live run: 567 rows, 527 defects, 40 informational (`summary`).
+
+Two consumers of the old catalog's edge tables inside doctor, besides populations:
+- `DoctorScope::new` → `cross_root_cites` reads `SELECT src_id, dst_id FROM artifact_link WHERE rel = ?1` and
+  `SELECT src_slug, dst_ref FROM entry_cite WHERE rel = ?1` with `CITES_REL` from `link_scan::diff`
+  (`doctor/scope.rs:44`, `:530`, `:549`, `:569`). These are the link scanner's output. Live value:
+  `catalog_health.cross_root_cites_edges = 0`, so the relevance exemption it feeds is inert today (hint text `doctor.rs:1636-1655`).
+- The validity family's exposure (`entry_indegree`, `doctor.rs:4584`) deliberately does NOT read `entry_cite`
+  (doc comment `:4338-4345`): it re-extracts citations from every artifact file through `link_scan::extract`. So the
+  validity checks depend on `extract.rs`, not on the scanner's rows.
+
+### Which checks must change in E4d (my reading)
+
+- **Re-source the population** of the file-grain checks (25-44, 22, 24 as facts) from the derived `document` table on an
+  opted-in repository. Derived `document` has `rel_path, key, key_error, kind, status, ...` (`derived/schema.rs:99-114`),
+  enough to replace every `SELECT ... FROM artifact [WHERE kind='bug' AND status ...]`. The derived `entry` table holds
+  only `token, level, heading_line, end_line` (`schema.rs:115-122`), so `**Valid:**`, fix anchors and `unverified:` must still
+  be parsed from the file through the door (as today).
+- **Add the spec's key checks**: `duplicate_key` and `invalid_key` exist as derived `problem` kinds
+  (`derived/build.rs:1286-1295`, test rows at `:1780-1782`) and as `codescout key-gate` output, but doctor has no check for
+  them. Live `codescout key-gate --json` on this worktree: 26 `duplicate_key` + 17 `invalid_key`, 2,799 files in the key space.
+- **Leave alone** (they die with their store): 1-14 (row/overlay/schema: E6-E8), 15-21, 23 (params and augmentation rows:
+  E6). 45-47 read no catalog.
+
+### What doctor prints that is an `id` or `abs_path`
+
+- `Violation.artifact_id: Option<String>` (`doctor.rs:466`), a 16-hex id: set on 533 of 567 live rows (jq over the
+  result: every row of `claim_unresolvable_here`, `entry_*`, `terminal_status_*`, `frontmatter_id_mismatch`, `missing_file`,
+  `row_behind_file`, `params_behind_body`, `unterminated_fence`, `worktree_scoped_row`, `archived_fix_sha_unresolvable`,
+  `open_bug_cited_from_source`, `entry_without_definition`).
+- `Violation.path` is repo-relative for in-scope rows, absolute for `active_worktree_registration_root_missing` (8) and
+  `retired_object_still_present` (2, the catalog file path).
+- `detail` strings embed hex ids and absolute paths (example: `worktree_scoped_row` detail is JSON with `main_path` absolute and
+  `collision_with` hex; `frontmatter_id_mismatch` names two hex ids).
+- `catalog_health.outside_roots_by_project`, `outside_roots_scoped_by_project` and siblings are maps keyed by absolute roots
+  (live: 10 shown, 198 elided); `scope.abs_path`, `scope.git_root` absolute.
+- `catalog_health.slug_coverage` (8,447 / 4) reports a column the spec removes (`artifact.slug`).
+
+---
+
+## 2. The old link scanner
+
+### What it is
+
+`librarian(action="link_scan")` (`link_scan/mod.rs`, 2,553 lines; plus `extract.rs` 2,018, `resolve.rs` 1,194, `diff.rs` 165).
+It lists artifacts from the OLD catalog (`cat_find::find`, `mod.rs:363`), extracts prose citations, resolves them against
+that corpus, and with `write=true` materialises and prunes `artifact_link` rows with `rel='cites'` (`links::by_rel`,
+`mod.rs:804`) and `entry_cite` rows with `origin='scan'` (`entry_cite::prune_scan_rows`, `insert_with`, `mod.rs:837-846`).
+`write=false` (default) reports only. Its output in this repository's old catalog (read-only sqlite query):
+`artifact_link rel=cites` 3,730 rows; `entry_cite cites/scan` 3,362, `rests-on/scan` 208, `cites/write` 13 (the last is
+`append_entry`'s dual-write, not the scanner).
+
+### Every caller
+
+- Production: only the action router `"link_scan" => super::link_scan::call(ctx, args)` (`tools/librarian.rs:176`).
+  No reindex, hook or script calls it (grep of `link_scan::call`: `librarian.rs:176` plus tests in `append_entry.rs`,
+  `read_door_tests.rs:882`, `tests/link_scan.rs`).
+- Companion repository: `codescout-companion/skills/tracker-hygiene/SKILL.md:58`, `:103`, `:177`, `:389-393` (runs it in report
+  mode and `write=true` after any `doc(move)`; reads `counts.edges_missing`, `counts.dangling`);
+  `skills/reconnaissance/references/patterns-tracker.md:69`, `:87` (`write=False` / `write=True`);
+  `tests/recon_bootstrap_test.py:196` (`write=True, findings_limit=100`).
+- Agent-facing texts in this crate that tell an agent to run it: `rekey_prefix.rs:82-87` (response remedy),
+  `delete.rs:146`, `:174` (preview text), `link.rs:20` (hint "link_scan derives rel=\"cites\" from prose"), `librarian.md:200`,
+  `:296`, `tracker-conventions.md:271-277`, `:352`, `tracker_design.rs:556` (system prompt) and three archetype skeletons
+  (`:172`, `:260`, `:314`), the librarian tool description and schema (`librarian.rs:46`, `:75`, `:86`, `:121-124`, `:137`).
+
+### Every consumer of its output (the scan-origin rows)
+
+| Consumer | Read | Path | Owner stage |
+|---|---|---|---|
+| `doc(get)` with links, **also on the derived path** | `links::outgoing/incoming`, `entry_cite::outgoing/incoming/incoming_like` (`get.rs:421-462`); `get_derived.rs:6-8`: "the old catalog's facts (augmentation, links, entry links, observations ...) are read by the subject's old id" | old + derived | E4c-2 R1 assigned `get links` to E6 |
+| `librarian(context)` | `entry_cite::outgoing_from_entry/incoming` (`context.rs:322`, `:338`), `links::outgoing/incoming` (`:729-730`) | old | E5 (E4b-3 dropped; context deferred to E5) |
+| `doctor` scope relevance exemption | `artifact_link` + `entry_cite` cites (`doctor/scope.rs:530-569`) | old | E4d |
+| `doc(graph)` old path | `links::outgoing` (`graph.rs:250`, `old_graph`) | old only; derived `graph` reads `edge` (E4b-2) | E8 |
+| `doc(delete)` preview | counts links; filters out `origin='scan'` (`delete.rs:143-165`) | old | E6 |
+| `rekey_prefix` | moves and drops `entry_cite` rows (`catalog/rekey.rs:138`, `:632`, `:751-810`) | old | E6/E7 |
+| `derive-shadow` | `OLD_LINKS_SQL`, `OLD_CITES_SQL` (`derived/old_catalog.rs:58-60`) | comparison | E8 |
+| cutover | excludes cites: `LINKS_SQL ... WHERE rel NOT IN ('cites','worktree_of')`, `WRITE_CITES_SQL ... origin='write'` (`cutover/old_rows.rs:149-152`) | none | not a consumer |
+
+### What the derived index already provides
+
+- `edge` table: `src_rel_path, ord, line, kind, target_repo, target_key, target_token, dst_key, rel` (`derived/schema.rs:123-134`),
+  kinds `file, entry, local, unknown_key, key_collision, undefined_token, ambiguous_token, cross_repo, malformed`
+  (`derived/build.rs:1202-1215`). `doc(graph)` already reads it on the derived path (E4b-2).
+- It is built from the **closed grammar only** (`[[key]]`, `[[key:TOKEN]]`, bare local token). Legacy forms that the old
+  scanner turns into edges (16-hex ids, markdown path links, `<stem>:TOKEN`, cross-document bare tokens) are not edges in the
+  index and are not stored as lint either (no hex or path capture in `src/librarian/identity/`; only `KeyError::HexShaped`
+  for file names). Until cutover step 3 rewrites prose, the derived edge set is much smaller than the scanner's.
+- `extract.rs` is NOT scanner-private: `derived/build.rs:89`, `identity/index.rs:24`, `identity/grammar.rs`,
+  `cutover/{entries,plan,rewrite}.rs`, `statements.rs:199`, `context.rs:141`, `catalog/augmentation.rs:2833`,
+  `catalog/dual_write.rs:289`, `catalog/graft.rs:549`, `tracker_migration/records.rs:27` and doctor all import it.
+  `CITES_REL` (`link_scan/diff.rs:18`) is imported by `doctor/scope.rs:44`.
+
+### What "retirement" must leave working
+
+- `extract.rs` (all importers above) — relocate it out of `tools/link_scan/` or keep the module and delete only `mod.rs`'s
+  writer, `resolve.rs` and `diff.rs`.
+- The definition rule agents and skills rely on ("`link_scan` binds a token to `## <ID> — <title>`"): the rule lives in
+  `extract.rs` and stays true; only the name in texts changes.
+- `graph`: already derived. `entry_cite` rows written by `append_entry` (`origin='write'`) and `artifact_link` rows written by
+  `doc(link)`: not the scanner's, unaffected.
+- Citations as a report (`dangling`, `ambiguous`, `cross_repo` counts): the tracker-hygiene skill reads them; the derived `edge`
+  kinds can answer the same questions for grammar citations.
+
+### What breaks if the writer goes before E6/E8
+
+- `doc(get, links)` on the derived path keeps serving the old catalog's scan rows, now frozen: a new prose citation never
+  appears, a removed one never leaves, and a reindex pre-clean of a moved file drops its rows for good (the reason the scanner
+  exists, `link_scan/mod.rs:5-11`).
+- `librarian(context)` anchor neighbourhoods freeze the same way until E5.
+- `rekey_prefix` drops `origin='scan'` rows "for re-derivation by the next write-mode link_scan" (`catalog/rekey.rs:18-25`,
+  `:61`) and its response tells the agent to run it (`rekey_prefix.rs:87`): after retirement those edges are lost and the hint is
+  false.
+- `doc(delete)` preview text says scan rows "are re-derived by a write-mode link_scan" (`delete.rs:174`): false.
+- The tracker-hygiene skill's Phase 5 and the recon bootstrap test call `write=true`: they need a release of the companion
+  plugin in the same window, or they fail.
+- doctor's relevance exemption: no observable change today (0 cross-root edges), but its source must move to derived
+  `cross_repo` edges or be dropped.
+
+---
+
+## 3. `audit_doc_refs` and its hex lint
+
+### What it checks now
+
+- Scope: `DEFAULT_AUDIT_GLOBS` (`docs/**/*.md`, `CLAUDE.md`, `**/CLAUDE.md`, `**/README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`)
+  plus `DEFAULT_AUDIT_CODE_GLOBS` (16 source extensions, comment nodes only), minus `DEFAULT_AUDIT_EXCLUDES`
+  (`audit_doc_refs/mod.rs:409-505`). Kinds `FilePath, FileLine, FileSymbol, ModulePath, Link, ArtifactId` (`:11-31`).
+- Hex ids: a token that is exactly 16 lowercase hex (`parser.rs:276-280`) inside an inline code span or fenced block
+  (`parser.rs:44-81`), not in bare markdown prose; in code comments only backticked ones count (prose refs need a file
+  extension, `parser.rs:353-366`). A span labelled `patch-id` is skipped (`parser.rs:58`, `:233`); a multi-backtick span is
+  skipped (`is_markup_display`, `:578`).
+- Resolution: against the set `SELECT id FROM artifact` of the machine-global OLD catalog (`mod.rs:647-657`), unscoped on
+  purpose; an empty catalog disables the check (`live_ids_or_disabled`, `:553-558`); a self-citation passes
+  (`resolver.rs:153-155`, computed from `repo_root`, so a worktree's own ids differ). Dead → `Verdict::ArtifactMissing`,
+  default band **High** (`severity.rs:31`), dropped one band for fenced (`severity.rs:121-126`), archive and `docs/issues/`
+  (`:257-259`), never for "historical" (`:260-279`). Bucket `Broken` (`mod.rs:1264-1267`).
+- Gate: CI job `audit-doc-refs` runs `codescout audit-doc-refs --no-emit-tracker --fail-on high --json --project .` with an
+  EMPTY catalog (`.github/workflows/ci.yml:1025-1050`), so in CI the hex check is disabled today. The pre-commit hook
+  `scripts/pre-commit-dead-artifact-ids.sh:101-124` reruns it on staged markdown and refuses rows with
+  `ref_kind=="artifact_id" && verdict=="artifact_missing" && severity=="high"`; its remedy text teaches 16-hex ids
+  (`:131-136`: "Find the new id ... or recompute: sha256 of the file's current absolute path").
+
+### What the spec asks
+
+"A markdown link or a bare path to a catalogued document, and a 16-hex id, are not part of the grammar. `link_scan` reports
+them as lint with the grammar form to use; it never turns them into edges" (spec line 219-221), and § Tools that change meaning
+lists "`audit_doc_refs` with its own resolver" among consumers that "move with the read flip" (line 319). The Plan E scout: "
+`audit_doc_refs` reports hex ids as lint ... Deletes: ... `live_artifact_ids`" (scout E4).
+
+### Count on this repository today (estimate, method above)
+
+| Measure | Count |
+|---|---|
+| 16-hex tokens the audit would classify `artifact_id` (code spans, fences, backticked comments) | **2,521** in **709** files, 910 distinct |
+| of which resolve in today's old catalog | 2,055 (2,010 to a document of this repository, 45 to other repositories) |
+| of which are dead (would be `artifact_missing`) | 466 tokens, 242 distinct |
+| dead at High (gating) | 0 (301 dropped to Med by archive/issues; 165 fenced or comment) |
+| by position | 2,054 inline, 368 fenced, 99 code comments |
+
+Top classes (file location): `docs/issues/archive` 950, `docs/trackers` 542, `docs/issues` 300, `docs/superpowers` 295,
+`docs/research` 148, `src` code comments 92, `docs/trackers/archive` 51, `docs/evals` 27, `docs/plans` 21, `docs/TAXONOMY.md`
+20, `docs/conventions` 13, `docs/architecture` 12, `docs/plans/archive` 12, `docs/usage-reports` 12, `docs/adrs` 8.
+
+Context the lint does not see: `git grep -ohwE '[0-9a-f]{16}' -- '*.md'` gives 4,451 word-bounded 16-hex tokens in all tracked
+markdown (includes bare prose, excluded trees, patch-ids and frontmatter); 1,268 tracked markdown files carry a frontmatter
+`id: '<16-hex>'` stamp (`git grep -lE "^id: '?[0-9a-f]{16}'?$"`), which the markdown parser does not see as code and so is
+not counted above.
+
+---
+
+## 4. Interaction with E5-E8 (order constraints)
+
+1. **Doctor's catalog-only checks cannot leave in E4d.** Writes still dual-write until E6 (scout E6: "`doctor`'s
+   catalog-only checks go"), the overlay lives until E7, the catalog file until E8. E4d can only move file-grain checks.
+2. **Doctor file-grain re-sourcing needs no later stage**, but it changes two published properties: the population becomes one
+   checkout (the derived index is per checkout, schema `checkout` one row) instead of the machine-wide catalog filtered by
+   `DoctorScope::admit`; and the validity family's exposure metric is "GLOBAL/unscoped — Ruling 17" (`doctor.rs:1060-1065`).
+   Fan-out over umbrella checkouts exists for `find` since E4b-2 and can be reused.
+3. **Link scanner writer vs E5/E6:** retiring it freezes `get links` (derived path, E6 owner per E4c-2 R1) and `context`
+   (E5). Either E4d pulls `get links` onto derived `edge` rows (crossing into E6's list) or accepts frozen edges until E5/E6.
+   The derived index can only replace the scanner's edges after **cutover step 3** rewrites prose into grammar; before that the
+   derived edge set is the closed-grammar subset.
+4. **Hex lint vs the cutover:** cutover step 3 rewrites resolvable 16-hex ids (2,010 tokens point into this repository today)
+   and reports the rest (spec § Cutover). A lint that fires on every hex id is therefore loud before the window and small after
+   it. Its severity must not reach `High` before the window: CI checks out an opted-in tree (`.gitignore:89`
+   `/.codescout/derived.db*` on this branch) and runs `--fail-on high`; a catalog-free lint would be the first hex check that is
+   live in CI.
+5. **`live_artifact_ids` must leave by E8** (it reads `artifact`). E4d can replace it (lint, no resolution), or keep it on the
+   old path only.
+6. **E7** removes `doc(graft)`, `fix=rehome`, `reseat_worktree`; **E8** removes the remaining `fix=` modes and the doctor tests
+   that pin the check set (`every_declared_check_is_scope_gated_or_a_named_exemption` `doctor.rs:16836`,
+   `admits_relevance_exemption_allow_list_stays_exhaustive_over_check_all` `:16972`, `summary_total_partitions_by_check`
+   `:15049`). Any check E4d adds or splits must be added to those lists in the same commit.
+
+Order: E4d Task "hex lint" is independent; "doctor key checks" before "doctor file-grain re-source"; the scanner writer's
+retirement after doctor's scope stops reading `entry_cite`/`artifact_link`, and after the operator rules on `get links`.
+
+---
+
+## 5. Byte and surface limits (measured on `eb56f1a32`)
+
+| Limit | Test | Value | Margin |
+|---|---|---|---|
+| Advertised tool surface | `tool_surface_under_budget` (`server.rs:6664`), budget `TOOL_SURFACE_CHAR_BUDGET = 57_574` (`:6661`) | 53,844 (ran `tool_surface_report_lengths`); `librarian` row 10,178 (desc 1,765, schema 8,413); `doc` 16,023 | **3,730** |
+| p50 emission | `a_p50_session_stays_under_the_committed_emission_byte_ceiling` (`server.rs:19310`), `CEILING = 12_244` (`:19409`) | passes; the test prints no total; last recorded 12,235 (E4c-2 state doc) | **~9 B** (not re-measured) |
+| Doctor emission | `librarian_doctor_stays_under_its_committed_emission_byte_ceiling` (`server.rs:14157`), `DOCTOR_CEILING = 5_735` (`:14158`) | passes; draws § Reference and § doctor repairs | not printed |
+| Tracker archive move emission | `a_tracker_archive_move_stays_under_its_own_emission_byte_ceiling` (`server.rs:18801`), `CEILING = 7_188` | passes; ships the tracker-conventions sweep sections incl. "Why a green gate proves nothing" | not printed |
+| Declared section | `declared_sections_are_within_the_size_cap`, `MAX_DECLARED_SECTION_BYTES = 2500` (`guide_index.rs:273`) | librarian § "librarian(action=...) — Reference" 2,485 B by my split (the doctor-ceiling doc comment says 2,486 B, "14 B under its cap", `server.rs:14148`) | **~14 B** |
+| scripting guide | `scripting_guide_carries_its_required_content_within_its_size_cap` (`prompts/mod.rs:2165`), 2,000 B | 1,991 B (`wc -c`) | 9 B; E4d need not touch it (no doctor/link_scan text there) |
+| Write ceilings | `WRITE_CEILING_LINK = 1_315 + 128` (`guide_index.rs:304`) | tracker-conventions § "Cross-linking" (946 B, serves `doc.link`) names `link_scan` | unknown; any rewrite must be re-measured |
+
+Not affected: the p50 fixture's six shapes are `doc` create/get/update/append_entry/find/move, the move to
+`docs/specs/p50-fixture-moved.md` (`server.rs:19600`), which does not match `doc.move(path~docs/trackers/)`.
+Surface effect of retiring `link_scan` from the `librarian` enum: frees its enum entry and the `findings_offset`,
+`findings_limit` texts and the `link_scan` labels in `write`, `scope`, `limit` (`librarian.rs:75-137`). Tests that pin the
+action list or its read/write class: `adapter.rs:428`, `:1361`, `:1483`; `server.rs:10538`, `:12867`, `:12944-12945`,
+`:15302-15303`; `librarian.rs:292`, `:425`, `:540`; `prompts/mod.rs:762-765` (`TRACKER_LIBRARIAN_SHAPES_UNSERVED`).
+
+---
+
+## 6. Consumers outside the Rust crate
+
+| Consumer | Reads | Evidence |
+|---|---|---|
+| CI `audit-doc-refs` job | `audit-doc-refs ... --fail-on high --json` exit code | `.github/workflows/ci.yml:1025-1050` |
+| `scripts/pre-commit-dead-artifact-ids.sh` (+ `tests/pre-commit-dead-artifact-ids.sh`) | `findings[].ref_kind=="artifact_id"`, `verdict=="artifact_missing"`, `severity=="high"`; remedy teaches hex | `:101-136` |
+| `scripts/pre-commit-orphaned-citations.sh` | names `audit-doc-refs` in comments and output text only | `:24`, `:123` |
+| companion `skills/tracker-hygiene/SKILL.md` | `doctor` → `summary.by_check.augmentation_declared_but_absent`; `link_scan` → `counts.edges_missing`, `counts.dangling`, `write=true` after moves; `audit_doc_refs` high count | `:56-58`, `:103`, `:133-134`, `:177`, `:283-289`, `:389-393` |
+| companion `skills/reconnaissance/references/patterns-tracker.md` | `link_scan write=False/True` | `:69`, `:74`, `:87` |
+| companion `tests/recon_bootstrap_test.py` | `librarian link_scan write=True` | `:196` |
+| companion `tests/lib/test_skill_contract_calls.py` | asserts `librarian(action="doctor")` is a legal call | `:98` |
+| companion `skills/reconnaissance/SKILL.md`, `references/append-entry-anchoring.md` | name `link_scan` as the definition rule's owner (text only) | `SKILL.md:99`, `append-entry-anchoring.md:95-105` |
+| `scripts/probe_entry_attribution.py`, `probe-ledger-entry-loss.py`, `probe_librarian_scope.py`, `pre-commit-ledger-counts.py` | mirror `link_scan/extract.rs` rules or name the action in a table | `probe_entry_attribution.py:68`, `probe-ledger-entry-loss.py:60`, `probe_librarian_scope.py:95-106` |
+| `scripts/file-provenance.py` | NOT a doctor/audit/link_scan consumer: reads `catalog.db` `artifact` directly | `:130-170` |
+| companion hooks (`*.mjs`) | none read doctor, audit or link_scan output | grep over `claude-plugins` |
+
+---
+
+## 7. Hand-off statements the code at `eb56f1a32` contradicts
+
+1. **The retirement's cited cause is fixed.** Plan E scout: "Old link scanner. `tools/link_scan/` still drives the catalog's
+   edges; bug `fe65babc93a25084` says Plan E retires it" (scout ~:104-105) and "The old link scanner retires (bug
+   `fe65babc93a25084`)" (E4). The bug file is `status: fixed`, `closed: 2026-11-17`, fixed by `e48a7a28c`
+   (`docs/issues/2026-11-13-old-scanner-reads-...md` frontmatter and § Fix); its § Class fit still says "stays unchanged until
+   Plan E retires it". Retirement now rests on the spec only.
+2. **"About 20 checks test catalog-only facts; the rest need file-grain data the derived index has or can get"** (scout table).
+   Every population scan reads the old `artifact` table, including the "file-grain" ones; four families also need facts the
+   derived index will not hold: session registries (`scan_claim_liveness`), git objects (`archived_fix_sha_unresolvable`), the
+   source tree and working tree (`open_bug_*`), and `**Valid:**` lines (derived `entry` stores token and lines only,
+   `schema.rs:115-122`). The derived index supplies the population, not the facts.
+3. **Who owns doctor's ids.** E4c-2 plan R1 puts "`doctor`, `audit_log` ids (E8)" out of scope; the E4a duty for E4d
+   ("`doctor` file-grain checks", E4a state doc :57) does not say. If E4d re-sources populations from derived rows, the old id
+   is no longer at hand (it needs `old_id_for`) and G6 says output shows keys. Ownership is undecided.
+4. **Severity of a dead hex id.** `audit_doc_refs/mod.rs:84-94` (doc on `Verdict::ArtifactMissing`): "Deliberately lands in the
+   **`Med`** band". Code: `Missing | FileMissing | ArtifactMissing => High` (`severity.rs:31`; `:10-11` says it joined High on
+   2026-09-14). Guide `tracker-conventions.md:72-74` says audit_doc_refs "reports it at `Med` on purpose, so `--fail-on high`
+   passes": true only for fenced, archive and `docs/issues/` positions (`severity.rs:121-126`, `:257-259`).
+5. **Tool-surface rule in memory.** Memory `artifact-identity-state` § Rules that bite: "`TOOL_SURFACE_CHAR_BUDGET` is exactly
+   57_664 with zero headroom". Code: 57_574 (`server.rs:6661`), measured total 53,844, headroom 3,730.
+6. **Integration tip.** E4c-2 state doc: integration fast-forwarded to `d4645a3ce`, "`experiments` ... is not merged". Branch:
+   `eb56f1a32`, a merge of `experiments` at `e2aa6a29c` on top of `d4645a3ce` (8 commits later). `experiments` has moved again
+   (`31235eb6c`).
+7. **Doctor repairs section size.** `server.rs:14148` doc comment says § doctor repairs is 2,338 B; my split measures 1,872 B
+   (the section shrank; the comment did not follow). The Reference figure (2,486 B) still matches.
+8. **Spec duty with no stage.** Spec line 177: "`doctor` and a pre-commit check catch [a key collision]". The pre-commit half
+   exists (`codescout key-gate`, `src/cli/key_gate.rs`); doctor has no key check (`doctor.rs:401-448`), and no E4a/E4c-2
+   duty names it. E4d is the natural owner.
+
+Still open and consistent with the hand-offs (not contradictions): E4a deferred finding "`audit_doc_refs` returns Ok with a
+null `tracker_id` when its tracker write fails" — still true (`mod.rs:771-775` logs and returns `(None, None)`).
+
+---
+
+## 8. Questions only the operator can answer
+
+**O1. Does doctor output follow G6 in E4d?** Options: (a) on the derived path, file-grain rows name the document by `key` +
+`rel_path`, `id` only by `DocNames` rules; catalog-only rows keep `artifact_id` until they are deleted; (b) keep `artifact_id`
+everywhere until E8 (E4c-2 R1). Recommendation: (a). The re-sourced checks read derived rows, so the key is free and the hex
+id costs an extra lookup; (b) leaves the most-used doctor rows (276 + 117 bug-record rows) teaching hex.
+
+**O2. Doctor population scope on the derived path.** Options: (a) one checkout (the session's), Ruling 17's global exposure
+dropped to the checkout; (b) fan out over the umbrella's checkouts like `find` (E4b-2); (c) keep the old catalog population and
+only add derived key checks. Recommendation: (b) for `scope=umbrella|all`, (a) for `scope=project`; the exposure floor then
+counts citations across the umbrella's checkouts, which is closer to "global" than one checkout.
+
+**O3. What "retire the old link scanner" removes, and when.** Options: (a) remove the action now; (b) on the derived path,
+refuse `write=true` with a remedy and make the report read derived `edge` kinds (dangling = `unknown_key|undefined_token`,
+ambiguous = `ambiguous_token|key_collision`) plus the hex/path lint; old path unchanged; (c) leave it until E6. Recommendation:
+(b). It keeps the tracker-hygiene skill's report phase alive, stops new scan rows on opted-in repositories, and leaves `extract.rs`
+in place.
+
+**O4. `doc(get, links)` and `context` after the writer stops.** Options: (a) pull `get links` onto derived `edge` rows in E4d
+(moves one E6 item forward; `context` stays E5); (b) accept frozen old edges until E5/E6 and say so in the guides. Recommendation:
+(a) if O3 is (a) or (b); the derived `edge` table already holds `rel` and `dst_key`.
+
+**O5. Hex lint severity and reach.** Options: (a) a new verdict (`legacy_id` or similar) at `Low` for every 16-hex citation on
+the derived path, with the grammar form `[[key]]` in `notes` when the id resolves; keep `artifact_missing` at High on the old
+path; raise to Med/High after cutover step 3; (b) one verdict at High now. Recommendation: (a). (b) reds CI (`--fail-on high`,
+opted-in tree, no catalog) on 2,521 tokens before the window.
+
+**O6. The dead-artifact-ids pre-commit hook.** Options: (a) repurpose it to refuse a NEW 16-hex citation in staged markdown on an
+opted-in repository (after the window), and rewrite its remedy to teach `[[key]]`; (b) delete it with `live_artifact_ids`;
+(c) leave it on the old path. Recommendation: (a), staged with O5.
+
+**O7. Catalog-only doctor checks on an opted-in repository before E6.** Options: (a) keep running them against the old catalog
+(dual-write is still on); (b) skip them on the derived path. Recommendation: (a); they are the only instruments for the old
+catalog while it is still written.
+
+---
+
+## Proposed task split (5 tasks)
+
+**Task 1 — `audit_doc_refs` hex lint (independent).**
+Files: `src/librarian/tools/audit_doc_refs/{mod.rs,resolver.rs,severity.rs}` (new `Verdict`, `derived_checkout` switch,
+`notes` with the grammar form via the old row's `rel_path` → derived key), `scripts/pre-commit-dead-artifact-ids.sh` +
+`tests/pre-commit-dead-artifact-ids.sh` (O6), `src/prompts/guides/tracker-conventions.md` § "Why a green gate proves nothing"
+(fix the Med claim; re-run the archive-move ceiling). Also: surface `tracker_error` (`mod.rs:771-775`); fix the `mod.rs:84-94` doc.
+Tests: `a_hex_id_on_the_derived_path_is_lint_with_the_grammar_form`, `a_hex_id_is_lint_even_with_an_empty_catalog`
+(CI shape), `the_old_path_resolves_hex_ids_against_the_catalog_unchanged`, `a_failed_tracker_write_reports_tracker_error`;
+mutation: lint severity raised to High reds the CI-shape test.
+
+**Task 2 — doctor key checks from the derived index.**
+Files: `src/librarian/tools/doctor.rs` (`declare_checks!` + `duplicate_key`, `invalid_key`; a scan reading derived `problem`;
+`is_informational` / `admits_relevance_exemption` / `ROW_GRAIN_SCOPED_CHECKS` decisions), `src/cli/doctor.rs` if the human
+output lists checks. Tests: `doctor_reports_a_duplicate_key_from_the_derived_index`,
+`doctor_reports_a_hex_shaped_file_name_as_invalid_key`, `doctor_key_checks_are_absent_on_the_old_path`, plus the three
+check-set pins (`:15049`, `:16836`, `:16972`).
+
+**Task 3 — doctor file-grain checks enumerate derived documents.**
+Files: `doctor.rs` (one `Population` source: old `artifact` rows, or derived `document` rows `rel_path, key, kind, status`;
+scans 25-44 take it), `doctor/scope.rs` (admit by `rel_path` on the derived path; `cross_root_cites` from derived `cross_repo`
+edges), output names by O1. Tests: `file_grain_checks_find_the_same_rows_from_either_population` (fixture parity),
+`a_derived_doctor_row_names_the_document_by_key_and_rel_path` (if O1 a), `the_old_doctor_report_is_byte_identical_when_not_opted_in`,
+`a_bug_record_outside_the_catalog_is_still_checked_on_the_derived_path`; re-run `librarian_doctor_stays_under_its_committed_emission_byte_ceiling`.
+
+**Task 4 — retire the old link scanner's writer (after Task 3, per O3/O4).**
+Files: `src/librarian/tools/link_scan/mod.rs` (derived path: refuse `write=true`, report from derived `edge` kinds),
+`src/librarian/tools/librarian.rs` (schema texts), `get.rs`/`get_derived.rs` (if O4 a), agent texts `rekey_prefix.rs:82-87`,
+`delete.rs:146,174`, `link.rs:20`, `tracker_design.rs:556`; `extract.rs` stays. Tests: `link_scan_write_is_refused_on_the_derived_path_with_the_remedy`,
+`link_scan_report_on_the_derived_path_counts_dangling_from_edge_kinds`, `get_links_on_the_derived_path_come_from_the_index` (O4 a),
+the action-class pins listed in § 5; `tool_surface_report_lengths` re-run with a log entry if the constant moves.
+
+**Task 5 — guides, manual, companion, gate.**
+Files: `src/prompts/guides/librarian.md` (§ Reference ≤ 2,500 B: ~14 B margin; § doctor repairs), `tracker-conventions.md`
+(§ Cross-linking, § Citing an entry; re-measure `WRITE_CEILING_LINK`), manual pages, `../claude-plugins` (`tracker-hygiene/SKILL.md`,
+`patterns-tracker.md`, `tests/recon_bootstrap_test.py`; plugin version bump and four-profile cache at the operator's word),
+`scripts/probe_librarian_scope.py`. Tests: `declared_sections_are_within_the_size_cap`, the doctor and archive-move emission
+ceilings, `doc_tool_refs`, companion `tests/lib/test_skill_contract_calls.py`; full `CODESCOUT_GATE_TMPFS_BASE=/dev/shm ./scripts/gate.sh`.
+
+---
+
+## Recon notes (not written to the session log: the brief forbids repository edits)
+
+- F candidate (med): the Plan E scout cites a fixed bug as the scanner's retirement cause (§ 7 item 1).
+- F candidate (low): `ArtifactMissing` severity doc-vs-code drift in `mod.rs:84-94` and `tracker-conventions.md:72-74` (§ 7 item 4).
+- F candidate (low): memory `artifact-identity-state` budget rule stale (§ 7 item 5).
+- W candidate: measuring the hex population with a validated script instead of `emit_tracker=true` kept the repository untouched
+  (the tool caps findings at 50 and writes the full set only into a tracker).
+
+Ledger checked: bugs `fe65babc93a25084` (fixed), `9cc05c1207754967` (mitigated; its catalog row points at the removed
+`.worktrees/e4c2-contract-20261120/` path, surfaced by doctor as `missing_file`). The open-bug ledger was not queried
+beyond these.

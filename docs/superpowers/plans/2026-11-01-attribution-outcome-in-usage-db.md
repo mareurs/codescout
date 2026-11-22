@@ -2,6 +2,7 @@
 status: done
 done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): Tasks 1-4 shipped at 498b84bc4, 8cbbdb2d6; attribution_outcome rows accumulating in usage.db'
 ---
+
 # Record the red-attribution outcome in `usage.db` Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -118,7 +119,7 @@ done_evidence: '2026-11-04 audit (context-injection-session-log:F-19): Tasks 1-4
 ### Task 4: Record it in the bug file
 
 **Files:**
-- Modify: `docs/issues/2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-oversubscription-through-wall-clock-windows.md`
+- Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`
 
 - [ ] **Step 1:** With `doc(action="update", id="20927ccfe293c34e", patch={body_edits:[…]})`, add what was measured this session and what this change adds: the warm phase table (12.8 s; shell `write_targets` 5.81 s), the whole-call timings (2.8 to 5.4 s with a floor, 13.5 to 14.7 s without), the end-to-end sample (18.5 s on `a3c21e540`), the `usage.db` finding (0 hints since 2026-10-20 against 138 red runs with a diagnostic text, and why it cannot be read), and the commit SHA and patch-id of Task 3's commit. State what is not shown: the daily distribution, until the columns have data.
 - [ ] **Step 2:** Commit with the shared-checkout sequence: `docs(issues): 20927ccfe293c34e records the attribution outcome columns and the measurements behind them`.

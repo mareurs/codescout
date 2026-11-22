@@ -849,7 +849,7 @@ anchoring commit
 - `edit_file` with a `frontmatter` param on `docs/issues/2026-11-19-a-kept-ram-gate-lease-skips-slot-tend-...md`: refused, and the hint says `To change the FRONTMATTER: doc(action="update", id="1a6ad4aa9d098477", patch={status: "...", tags: [...]})`.
 - `read_file` on `docs/trackers/codescout-usage-frictions.md`: refused, and the hint says `Use artifact tools instead: ... doc(action="find", rel_path=...)`.
 - The auto-injected `get_guide('project-activation-bootstrap')`, Phase 0, uses `doc(action="find", kind="bug", ...)`.
-- `grep -c 'codescout call doc'` over `docs/TAXONOMY.md`, `src/prompts/*.md` and `docs/conventions/*.md` gave no hit (TAXONOMY holds 23 `doc(action` forms). The door is named only in bug files and research notes, for example `docs/issues/2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md`.
+- `grep -c 'codescout call doc'` over `docs/TAXONOMY.md`, `src/prompts/*.md` and `docs/conventions/*.md` gave no hit (TAXONOMY holds 23 `doc(action` forms). The door is named only in bug files and research notes, for example `docs/trackers/ledgers/bugs/2026-11-22-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md`.
 
 **Cost:** I told the operator that the frontmatter of bug `1a6ad4aa9d098477` could not be updated and left its `unverified` field stale, until the operator said that `codescout doc` exists. No hint offered `codescout call doc '{...}'`, `codescout call doc --schema` or `codescout doc --help`.
 

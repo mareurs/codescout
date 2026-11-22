@@ -1,0 +1,169 @@
+"""Tests for the root verb `repoint`: rewrite the citations of moved documents, in any box.
+
+The verb is loaded by path, with a fake `codescout` module in `sys.modules`: no test runs a real
+binary or touches the real catalog. The cited documents are real files in `tmp_path`, because the
+verb reads them; the fake door records every `doc.update`.
+"""
+import importlib.util
+import io
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+VERB_PATH = Path(__file__).resolve().parents[1] / ".codescout" / "scripts" / "repoint.py"
+HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
+REFUSAL = "NOT DONE — "
+
+OLD = "docs/issues/2026-11-19-a-bug.md"
+NEW = "docs/trackers/ledgers/bugs/2026-11-22-a-bug.md"
+MOVES = {OLD: NEW}
+
+
+class FakeCodescout(types.ModuleType):
+    class CodescoutError(Exception):
+        pass
+
+    def __init__(self):
+        super().__init__("codescout")
+        self.rows = []
+        self.updates = []
+        fake = self
+
+        class Doc:
+            def find_iter(self, *, page=200, **filters):
+                return iter(fake.rows)
+
+            def update(self, **args):
+                fake.updates.append(args)
+                return {"id": args["id"], "updated": True}
+
+        self.doc = Doc()
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    fake = FakeCodescout()
+    spec = importlib.util.spec_from_file_location("codescout_helper_under_test", HELPER_PATH)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    fake.read_input = helper.read_input
+    fake.InputError = helper.InputError
+    monkeypatch.setitem(sys.modules, "codescout", fake)
+    spec = importlib.util.spec_from_file_location("repoint_under_test", VERB_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake.verb = module
+    fake.dir = tmp_path
+    return fake
+
+
+def doc(world, name, body, front="kind: plan\nstatus: active\n"):
+    path = world.dir / name
+    path.write_text(f"---\n{front}---\n{body}", encoding="utf-8")
+    row = {"id": "id-" + name, "abs_path": str(path)}
+    world.rows.append(row)
+    return path
+
+
+def run(world, monkeypatch, capsys, payload):
+    monkeypatch.setattr(sys, "argv", ["repoint.py", json.dumps(payload)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    code = world.verb.main()
+    return code, capsys.readouterr().out
+
+
+def test_a_dry_run_reports_and_writes_nothing(world, monkeypatch, capsys):
+    doc(world, "plan.md", f"See `{OLD}`.\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES})
+    assert code == 0 and world.updates == []
+    assert "plan.md" in out and "dry run" in out
+
+
+def test_apply_rewrites_the_path_the_stem_and_the_id_in_the_body(world, monkeypatch, capsys):
+    path = doc(world, "plan.md", f"Path `{OLD}`, key [[2026-11-19-a-bug]], id 273ad508f18451e8, abs /r/{OLD}.\n")
+    code, out = run(
+        world, monkeypatch, capsys,
+        {"moves": MOVES, "ids": {"273ad508f18451e8": "c0db1c2d72f7e3ad"}, "apply": True},
+    )
+    assert code == 0
+    [update] = world.updates
+    assert update["id"] == "id-plan.md"
+    assert update["patch"]["body"] == (
+        f"Path `{NEW}`, key [[2026-11-22-a-bug]], id c0db1c2d72f7e3ad, abs /r/{NEW}.\n"
+    )
+
+
+def test_the_frontmatter_is_never_rewritten_and_is_reported(world, monkeypatch, capsys):
+    doc(world, "plan.md", "No citation here.\n", front=f"kind: plan\nrelated:\n- {OLD}\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and world.updates == []
+    assert "frontmatter" in out and "plan.md" in out
+
+
+def test_a_longer_name_that_contains_an_old_stem_is_left_alone(world, monkeypatch, capsys):
+    doc(world, "plan.md", "Other: [[2026-11-19-a-bug-with-a-longer-name]] and [[2026-11-19-a-bug]].\n")
+    run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert world.updates[0]["patch"]["body"] == (
+        "Other: [[2026-11-19-a-bug-with-a-longer-name]] and [[2026-11-22-a-bug]].\n"
+    )
+
+
+def test_a_rewrite_is_one_pass_so_a_to_b_and_b_to_c_do_not_chain(world, monkeypatch, capsys):
+    doc(world, "plan.md", "[[one]] and [[two]]\n")
+    run(world, monkeypatch, capsys, {"moves": {"docs/x/one.md": "docs/y/two.md", "docs/x/two.md": "docs/y/three.md"}, "apply": True})
+    assert world.updates[0]["patch"]["body"] == "[[two]] and [[three]]\n"
+
+
+def test_a_relative_link_to_an_old_stem_is_not_guessed_and_is_reported(world, monkeypatch, capsys):
+    doc(world, "plan.md", "[a bug](../issues/2026-11-19-a-bug.md)\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and world.updates == []
+    assert "not rewritten" in out and "plan.md" in out
+
+
+def test_a_document_named_in_skip_is_left_alone_and_reported(world, monkeypatch, capsys):
+    skipped = doc(world, "busy.md", f"See {OLD}\n")
+    doc(world, "plan.md", f"See {OLD}\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True, "skip": ["busy.md"]})
+    assert code == 0
+    assert [u["id"] for u in world.updates] == ["id-plan.md"]
+    assert "skipped" in out and "busy.md" in out and str(skipped) in out
+
+
+def test_skip_must_be_a_list_of_strings(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "skip": "busy.md"})
+    assert code == 2 and out.startswith(REFUSAL)
+
+
+def test_a_document_without_frontmatter_is_reported_and_never_sent_to_the_door(world, monkeypatch, capsys):
+    path = world.dir / "bare.md"
+    path.write_text(f"No frontmatter. See {OLD}\n", encoding="utf-8")
+    world.rows.append({"id": "id-bare", "abs_path": str(path)})
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and world.updates == []
+    assert "no frontmatter" in out and "bare.md" in out
+
+
+def test_a_document_that_cites_nothing_is_not_touched(world, monkeypatch, capsys):
+    doc(world, "plan.md", "Nothing moved is named here.\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and world.updates == [] and "nothing to repoint" in out
+
+
+def test_an_unreadable_file_is_reported_and_the_run_goes_on(world, monkeypatch, capsys):
+    world.rows.append({"id": "gone", "abs_path": str(world.dir / "gone.md")})
+    doc(world, "plan.md", f"See {OLD}\n")
+    code, out = run(world, monkeypatch, capsys, {"moves": MOVES, "apply": True})
+    assert code == 0 and len(world.updates) == 1 and "gone.md" in out
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"moves": {}}, {"moves": ["a"]}, {"moves": {"a": 1}}, {"moves": MOVES, "ids": ["x"]}, {"moves": MOVES, "apply": "yes"}],
+)
+def test_input_that_is_not_the_contract_is_refused(world, monkeypatch, capsys, payload):
+    code, out = run(world, monkeypatch, capsys, payload)
+    assert code == 2 and out.startswith(REFUSAL) and world.updates == []

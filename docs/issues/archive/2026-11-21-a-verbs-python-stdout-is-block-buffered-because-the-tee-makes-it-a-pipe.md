@@ -18,7 +18,7 @@ unverified: 'CLEARED 2026-11-22. Was: the full gate had not run on 8408d0413. It
 `run_verb_with` gives the child `codescout py` a pipe for stdout, and the script inherits it. (`run_script` pipes only stderr, so a direct `codescout py` at a terminal is not affected.) Python block-buffers stdout when it is not a terminal. A verb that prints progress with `print(...)` and no `flush=True` shows nothing until it ends or fills the buffer.
 
 ## Class fit
-Classes checked: `cluster/value-correct-in-a-frame-its-name-does-not-state` fails because no name states a frame; `cluster/instrument-omits-the-dimension-that-grows` fails because no instrument is involved; `cluster/lazy-warmup-bills-the-first-caller` fails because the delay is not a start-up cost. Candidate class for a second instance: the new class named in `2026-11-21-the-tee-reorders-a-verbs-stdout-and-stderr.md` ("a layer inserted between a process and its reader changes a property the reader relied on"). `isatty` seeing a pipe is a third instance, already recorded as a known cost in plan B.
+Classes checked: `cluster/value-correct-in-a-frame-its-name-does-not-state` fails because no name states a frame; `cluster/instrument-omits-the-dimension-that-grows` fails because no instrument is involved; `cluster/lazy-warmup-bills-the-first-caller` fails because the delay is not a start-up cost. Candidate class for a second instance: the new class named in `2026-11-22-through-codescout-box-a-verb-stdout-and-stderr-lines-arrive.md` ("a layer inserted between a process and its reader changes a property the reader relied on"). `isatty` seeing a pipe is a third instance, already recorded as a known cost in plan B.
 
 ## Symptom (Effect)
 Measured 2026-11-21 with the installed binary. The verb is:

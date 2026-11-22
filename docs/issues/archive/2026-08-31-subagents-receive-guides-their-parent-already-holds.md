@@ -243,7 +243,7 @@ PostToolUse hooks already exist and already manipulate this exact ledger file.
 
 ## Why it matters beyond the bytes
 
-Measured the same day (`docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`
+Measured the same day (`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 § *The DISTRIBUTION probe ran*), subagents engage **7.5%** of the `tracker-conventions`
 bytes they receive against main sessions' ~55%, and 38 of 87 engage none of it. So this is
 not merely repeated delivery — it is repeated delivery into the population least likely to

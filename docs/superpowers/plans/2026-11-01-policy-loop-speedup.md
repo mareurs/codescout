@@ -94,7 +94,7 @@
 ### Task 5: gate, commit, record
 
 **Files:**
-- Modify: `docs/issues/2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-oversubscription-through-wall-clock-windows.md` (through `doc(action="update", id="20927ccfe293c34e")`)
+- Modify: `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` (through `doc(action="update", id="20927ccfe293c34e")`)
 
 - [ ] **Step 1: Gate** in a clean worktree: apply the diff, copy the new test file, run `./scripts/gate.sh`. Expected: every lane exit 0.
 - [ ] **Step 2: Commit** the code and tests by pathspec, with the digests and times in the message, and the patch-id.

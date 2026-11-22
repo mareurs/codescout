@@ -1,0 +1,226 @@
+# E4d final whole-branch review: 35812a1c3..ef5d1936e
+
+Reviewer: Opus, read-only. I ran no cargo command and changed no tracked file. Skills loaded: `codescout-companion:reconnaissance`, `buddy:architecture-snow-lion`.
+
+What I read: `progress.md` (all of it), the plan (R1-R17, Global Constraints, Review Focus), spec lines 172-180, 215-223 and 314-322, and the Task 3c, 4 and 5 reports, reviews and re-reviews where a finding needed them. In the code at `ef5d1936e` I read `doctor/population.rs` (`plan_members`, `read_derived_checks`, `DocSource`, `key_violations`), `link_scan/derived_report.rs` (whole file), `link_scan/mod.rs` (the dispatch), `get.rs` and `get_derived.rs` (the links diff), `derived/query.rs` (the diff), `audit_doc_refs/{mod,resolver,merger}.rs` (the diff), `tools/mod.rs` (`derived_checkout`), `derived_read.rs` (`NodeNames`), `doc_ref.rs` (`old_ids`), `delete.rs`, `link.rs`, `librarian.rs`, `g6_sweep_tests.rs` (the diff), the guide diffs, `task-5-companion.patch`, `lifecycle/relations.rs` and `derived/build.rs:86`, `fanout.rs` (`checkout_name`, `fanout_budget`), `server.rs` (`tool_skips_server_timeout`) and every source-text test listed under "Gate-only tests". I skipped the body of commit `736c8ee49` (verified move-only).
+
+## Strengths
+
+- One opt-in predicate. `doctor`, `link_scan`, `get` and `audit_doc_refs` all decide "opted in" through `derived_checkout` (`tools/mod.rs:174`). Doctor's other members use the same `guard::opted_in` through `opt_in_state` (`population.rs`). No tool has its own reading of the `.gitignore` line.
+- One naming rule. `get` and `link_scan` name documents through `NodeNames::object` (`derived_read.rs:271`). Doctor names them through `DocNames` in `member_docs` and `key_violations`. Both apply `shared` and `needs_id`, so a document gets the same key, `rel_path` and hex-only-where-needed in every tool. The field names differ (`path`/`artifact_id` in doctor, `rel_path`/`id` elsewhere), and R3 chose that on purpose.
+- One dead-id verdict. `resolver::legacy_id_verdict` is the single rule both `audit_doc_refs` and `link_scan` use, and both read the same machine-wide id set (`live_artifact_ids`). The Task 4 fix took this route instead of a second copy.
+- R17 holds in doctor. `read_derived_checks` is awaited at `doctor.rs:1022`, before `ctx.catalog.lock()` at `:1027`. `old_ids` takes and drops its own short lock first.
+- Old-path protection is structural, not textual. `Violation.key` and `Violation.checkout` are `skip_serializing_if` (`doctor.rs:473-503`). `DerivedChecks::OldPath` keeps the derived checks out of `by_check`. `served` and `not_run` are added only on `Tried`.
+- The guide and companion text on `served` and `not_run` (P25) match `read_derived_checks`. `not_run` gets entries only for `report && (Pending|Failed)`. `old_catalog` members appear only in `served`.
+
+## Critical
+
+None.
+
+## Important
+
+**I1. `audit_doc_refs` tells the author to cite a document by a key that other documents also hold** (`audit_doc_refs/mod.rs:910`, `:935`). This is a cross-task seam between Task 1 and Task 4 that no deferred list carries.
+- What happens: `name_legacy_ids` takes `document_at(..).key` and writes "cite this document by its key, as [[{key}]]" into `notes` without asking whether the key is shared.
+- `link_scan` decides the same question the other way: `cite_as` is `[[key]]` only when `holders == 1` (`derived_report.rs:225`), else `null`.
+- The Task 4 implementer saw this ("`name_legacy_ids` does not check this, and that is noted only", task-4-report:280). It is in no t4m list.
+- Scenario: in this checkout 26 keys are held by more than one document (counted read-only from the `derived.db` of Nov 21, 19:13). A hex citation of one of those documents gets an `audit_doc_refs` note to write `[[readme]]`, say. An agent that follows it writes a citation the index records as `key_collision`. `link_scan` then reports it under `ambiguous`, and it names neither document. For the same citation, the two tools give different advice.
+- Fix: skip the note when `query::shared_keys` contains the key, as `NodeNames` and `cite_as` do. Add the test t4m13 asks for to both tools.
+
+**I2. The spec asks for a grammar form on every legacy-form hit, but `link_scan` gives one only for hex ids** (`derived_report.rs:241-249`; spec lines 219-221).
+- The spec says: "`link_scan` reports them as lint with the grammar form to use".
+- The Task 4 review raised this as part of I1. The fix added `cite_as` to `hex_id` items only.
+- Measured in task-4-report:183: 869 `path_link` items and 1,076 `stem_token` items carry no form, against 1,972 live hex items.
+- A `path_link` is already resolved to an index document by `link_names_a_document`, so its `[[key]]` costs one lookup in `key_at`.
+- Needs either the fix (at least for `path_link`) or a ruling that amends the spec line to "hex ids; the cutover rewrites the rest". Right now the branch does not match the spec text and nothing records why.
+
+**I3. The guide says code is literal on the derived path, but `legacy_forms` counts inline code** (`tracker-conventions.md:276` against `derived_report.rs:384`). This is a cross-task drift between Task 5's text and Task 4's code (t4m6).
+- The guide says: "With one, all code is literal and `<stem>:TOKEN` is lint."
+- `legacy_forms` runs `extract::citation_spans` over the whole file. The old extractor reads inline code (the same guide says so for the old path).
+- The only exclusion is "inside a grammar `[[...]]` span", and the grammar never parses inline code. So an example such as `` `[[target:F-1]]` `` becomes a `stem_token` item. The implementer confirmed this (ledger, Task 4 fix round: "M6 confirmed").
+- An inline-code 16-hex id also becomes `hex_id` or `dead_id`, and a dead one is counted in `counts.dangling`.
+- The companion patch now tells tracker-hygiene to rename by "`legacy_forms` items with `form: "stem_token"` … look for the stem in their `raw`". The false items reach that workflow.
+- Fix: drop spans inside inline code in `legacy_forms` (skip code ranges as the grammar does), so code and guide agree. Changing the guide instead would teach a rule the index does not follow.
+
+**I4. Production risk: `doctor(scope="repo")` has no bound on its total time, and its cost grows as worktrees opt in** (`population.rs:716-725`; `server.rs` `tool_skips_server_timeout` does not exempt doctor, so the 60 s server guard applies).
+- The fan-out deadline (`fanout_budget` = 30 s) is set at `:725`, after `plan_members` (`:716`). `plan_members` reads git once per member, one member at a time, on the async worker (t3cm4).
+- The 15 scans that run after the fan-out are not bounded either.
+- Measured in task-3c-report:220: 39.3 s with 4 refreshes and 15.2 s with 1. Of 36 members, 6 were `derived` and 30 `old_catalog`; the 30 were "worktrees whose commit predates the opt-in line".
+- Every rebase onto `experiments` turns one of those 30 into a derived member, which adds its documents (about 2,800 here) to every file-grain scan and its index read to the fan-out.
+- Scenario: past the 60 s guard the whole call returns a timeout and no report. R14 exists to prevent exactly that kind of whole-report refusal.
+- Not a merge blocker, because `scope=repo` is not the default and today's figure is under the guard. Before landing, file it with the measurement, and measure `scope=repo` with most checkouts opted in before the cutover. Fix options: run `plan_members` in one `spawn_blocking`, concurrently (t3cm4), and start the deadline before planning; or cap the derived members and name the rest `pending`.
+
+## Minor
+
+- **m1. In a linked worktree, `audit_doc_refs` and `link_scan` give different answers for one id** (`resolver.rs` `resolve_legacy_id`; `derived_report.rs` `legacy_forms`).
+  - `audit_doc_refs` hashes the worktree path for the own-id test. `link_scan` uses `old_ids`, which hashes the main checkout's path when the worktree has no row.
+  - `rel_paths_of_ids` gets `[git_root]` from `audit_doc_refs` but `[git_root, main_root]` from `link_scan`.
+  - Result: a worktree file quoting its own main-path id is skipped by `link_scan` and is a Low `legacy_id` in `audit_doc_refs`. A live id gets `cite_as: [[key]]` from `link_scan` and only the plain remedy from `audit_doc_refs`. Both are non-gating.
+  - Fix: one own-id function and one root set, from `doc_ref::old_ids`, used by both tools.
+- **m2. `link_scan` takes the catalog lock while it holds an open derived connection** (`derived_report.rs:216`). It happens inside the `read_fresh` closure, after the refresh, on the blocking thread.
+  - That order is the reverse of the one R17 documents.
+  - No deadlock today: I found no path that holds the catalog mutex while it waits on `derived.db`, and WAL readers do not block.
+  - Fix: return `live_ids` from the closure and resolve `rel_of` after it, or add a comment that states the order.
+- **m3. The repository is named differently by doctor and `link_scan` when no `repo.toml` is committed** (`derived_report.rs:250` against `fanout.rs:201`).
+  - `link_scan` puts `query::checkout_name(conn)` into `scope.repo`, which is the literal `repo` for an unconfirmed name.
+  - Doctor's `served` and `checkout` use `fanout::checkout_name`, which falls back to the directory name.
+- **m4. `LINKS_NOTE` reads as if `doc(link)` links never show** (`get_derived.rs:73`). It lists "catalog-only links (doc(link): supersedes, …)" as not shown.
+  - `doc(link)` now writes a relation line into the file (`link.rs` `plan_relation_line` → `splice_relation`), and the index then shows the link. The G6 fixture asserts `/get/links/outgoing/1/rel = supersedes`.
+  - Better wording: "links recorded in the catalog alone (by `doc(link)` before it wrote relation lines, or where it skipped the line)". The fixed byte budget for this string is not measured.
+- **m5. Architecture: the legacy-id concept now lives in two tool modules.**
+  - `link_scan/derived_report.rs` imports four things from `audit_doc_refs` (`resolver::legacy_id_verdict`, `Verdict`, `live_artifact_ids`, `rel_paths_of_ids`) plus `doc_ref::old_ids`. The concept has two users and m1 shows they have already drifted, so pulling it into a module is justified.
+  - The module would be `librarian/identity/legacy_id.rs`, holding the verdict, the live-id source, the own-id rule, `rel_paths_of_ids` and the note text.
+  - The change it absorbs is E8: when `catalog.db` goes, the live-id source changes in one place.
+  - Not for this branch. Confidence: medium.
+- **m6. The old path's `link_scan` answer changes for one input** (t5m5, `librarian.rs:291-294`). `ignored_params_hint` is static, so a stray `path` on a repository that has not opted in now gets the longer text. The text is true on both paths. Accept it and note it as an exception to Global Constraint 1, or route the clause on `derived_checkout`.
+- **m7. `delete.rs:158` reads git (`opted_in`) while it holds the catalog lock** (t4m1). `file_git_state` already did git I/O under the same lock before this branch. Low traffic (about 15 calls in 30 days).
+
+## Must-fix minors (ranked)
+
+1. **I1 + t4m13.** `audit_doc_refs` suggests a shared `[[key]]`. Fix it and add the shared-key test to both tools. It is a false remedy an agent will act on.
+2. **t3cm3.** `doc_of_old_id` ignores `doc.member` (`population.rs:276`, used at `doctor.rs:7247`).
+   - In a worktree session the worktree copy and the main copy have the same old id (both `hash(main/rel)` unless the worktree has a row). `find` returns the session's copy first.
+   - So a main-checkout `terminal_status_with_caveat` row is judged against the worktree's status of the home.
+   - That is a wrong row in the session type this repository runs most. The fix is one line: pass `doc.member`, as `status_of_key` does.
+3. **t4m6, upgraded by I3.** Inline code is counted in `legacy_forms`, against the guide.
+4. **t5m11 (N2) together with O3.** Two `tracker-conventions.md` sentences are false on the derived path: `:266` ("one naming a file lacking the entry is dangling") and `:239` ("An undefined-but-cited id is dangling").
+   - On the derived path a `<stem>:TOKEN` is a `stem_token` item and is never dangling.
+   - An undefined bare token is no finding at all.
+   - An agent will rely on `dangling` to catch these and will be told nothing. The sections serve `doc.update_entry`, which has a 15 B margin (4,217 of 4,232), so the fix must replace words rather than add them.
+5. **t5m4 (M4).** The zero-case hint's remedy (`doctor.rs:1730-1735`) cannot raise the count at `scope=umbrella`, where every member is inside the scope. That is the trap the comment at `:1709-1724` warns about. Say "a checkout outside this scope (at `scope=project`, an umbrella sibling)".
+6. **t4m11.** The `**Rests on:**` test for dead ids is `line.contains(..)` (`derived_report.rs:414`), a third rule.
+   - The index builds its `rests_on` edges with `lifecycle::relations::relation_labels` and `rel_of_label` (`derived/build.rs:86`).
+   - `counts.rests_on_unresolvable` adds the two rules into one number.
+   - The fix reuses the builder's function: `relation_labels(&text).get(&line).map(|l| rel_of_label(l)) == Some("rests_on")`. That removes the third copy.
+   - No effect in this repository today. It is in the list because the fix is a few lines and the count must follow one rule.
+
+## Can wait
+
+- **t1m1:** P9 ruled it, and the hook passes open on a repository git cannot read. File a test with E8.
+- **t1m3:** the `tracker_error` text has not been checked against every `upsert_tracker` error source. It appears on a failure only.
+- **t1m4:** compiler-forced.
+- **t2m3:** test gaps in `key_violations` (unknown kinds, the `Ok(_)` arm of `key_of`). The reader orders and decodes correctly.
+- **t2m5:** stale. The G6 sweep covers one derived doctor row now.
+- **t2m6:** measured in 3c (key rows 70 KB at project).
+- **t2m1, t2m2, t2m4, t3am1, t3am4:** already fixed at HEAD. The comment at `doctor.rs:1023-1026` is now correct, and the adapter reads `not_run`.
+- **t3am2, t3am3, t3am5:** fixture quality and log wording.
+- **t3bm3, t3bm5:** misattribution in the exposure note, no regression.
+- **t3bm4, t3cm12, t3cm13:** see P20.
+- **t3bm6, t3bm7, t3bm8, t3bm9:** polish (t3bm7 is now guarded by `run_file_grain_scans_runs_every_file_grain_scan_of_call`).
+- **t3bm10, t3bm11:** fixed (`windows_comparable_bytes`).
+- **t3cm1:** done in the Task 5 text (P18/P25).
+- **t3cm2:** see P19.
+- **t3cm4:** see I4. Fix it with I4's follow-up, not in this wave.
+- **t3cm5:** `served_summary` line length.
+- **t3cm6, t3cm15, t3cm16:** test gaps on branches that fail closed or that today's corpus does not reach.
+- **t3cm7:** done, except the M4 wording, which is must-fix item 5.
+- **t3cm8:** agreed, no cap.
+- **t3cm9:** needs a repository with two member checkouts besides the session's own. Negligible today.
+- **t3cm10:** process.
+- **t3cm11:** add with the next G6 change.
+- **t3cm14:** latent, and the old path does the same.
+- **t3cm17:** fails closed.
+- **t4m1:** see m7.
+- **t4m2, t4m3, t4m4, t4m12:** done in Task 5. I verified the HINT text at `derived_report.rs:61`.
+- **t4m5:** no derived `link_scan` row in the G6 sweep. `NodeNames` makes the output G6-safe by construction today, so the risk is a later regression. Recommended in the fix wave, because that wave touches `derived_report.rs` anyway.
+- **t4m7:** the companion patch rewrites the `counts.dangling` lines.
+- **t4m8:** the `get` incoming links have no cap. The largest in-degree today is 11 (read-only count over `derived.db`). It becomes real when the cutover turns 1,972 live hex ids into `[[key]]`. Owe a ceiling before the cutover, not now.
+- **t4m9, t4m10:** test order and coverage.
+- **t5m2:** pinning tests check that words co-occur. Strengthen them where the fix wave touches the text.
+- **t5m3:** the dropped "run after large refactors" advice. About 26 B, and no false statement.
+- **t5m5:** see m6.
+- **t5m6:** stale line in claude-plugins. File it there.
+- **t5m7, t5m8, t5m9:** text precision.
+- **t5m10 (N1):** `not_run` omits pending or failed siblings that are read only for exposure. No wrong conclusion follows about which checks ran.
+- **t5m12 (N3):** false only for a key collision that arrives without `doc(create)`. I did not verify here whether `create` refuses a colliding key. Drop "only" when the patch is next touched.
+- **O1:** the retired-call-forms scan is blind to `librarian/tools/mod.rs`. Pre-existing; see "Gate-only tests".
+- **O2:** stale comment.
+
+## P19 recommendation (each shared document reported twice at `scope=project` in a worktree session)
+
+Keep it for this merge, and decide before the cutover.
+- **Why keep it now:** R4 asks for "plus the main checkout". The old path already doubles the rows (baseline). Every main-checkout row carries `checkout: "<repo> (main checkout)"`, so a consumer can filter. Apart from t3cm3 (must-fix item 2) no figure is wrong.
+- **What it costs:** the measured doubling is 58+58 `entry_dated_stale`, 10+10 `entry_conditional_past_due`, 14+14 `entry_cited_from_outside_but_undeclared`, 474 `terminal_status_with_caveat` rows in all, and 140 key rows (70 per checkout, 69,706 B) (task-3c-report). The report is 985 KB.
+- **The consumer impact the guides do not name:** tracker-hygiene compares `by_check` across sweeps. A sweep run in a worktree session counts about twice what a main-checkout session counts, and the companion patch warns about `not_run`, not about this.
+- **Recommendation for the derived path at `scope=project`:** keep the main checkout in the exposure corpus and in `served`. Report its documents only where the worktree has no document at the same `rel_path`, or where the blob differs. That removes the doubling and keeps the rows R4 exists for: documents the branch deleted, moved or changed.
+- **Cost:** a filter in `member_docs` or in `DocSource::documents` for the main member, plus one test.
+- **Confidence:** medium. The rule changes `by_check` between sessions, so it needs the operator's word.
+
+## P20 recommendation (files outside a checkout's key space are not checked on the derived path)
+
+Adopt "no key, no check" as the rule, and do not fall back to the catalog for these files. But name what was not checked: today the silence is unscoped.
+- **Evidence for the rule:**
+  - The comments in `.codescout/key-space.toml` (lines 45-55) give the reason for each exclusion. `docs/trackers/albert-feedback` holds "material a reporter sent … kept as received … The findings themselves are keyed entries in `docs/trackers/ledgers/albert-feedback/`". `.codescout/memories` and `.buddy` are stores keyed elsewhere.
+  - The 17 `entry_cited_from_outside_but_undeclared` rows that vanished (task-3c-albert-investigation) describe that received material, which nobody should edit.
+  - A catalog fallback would bring back a per-file mixed population. Such rows have no key, so they could name the document only by hex or absolute path, against G6.
+- **Evidence that the silence needs a name:**
+  - ADR `2026-08-27-negative-results-name-their-scope` asks a negative to state its scope.
+  - Only the manual says it (`artifact-cutover.md:572`). No agent-facing guide does, and no field of the report does.
+- **Recommendation:**
+  - Add a per-checkout count of files the key space excludes, for example `served[].outside_key_space: N`. The `skipped` table records them with reason `outside_key_space` (`derived/diff.rs:1297`), so this is one query.
+  - Add one guide sentence.
+  - This fits a follow-up, not this wave, unless the bytes are found.
+- **Confidence:** medium-high on the rule; medium on the field shape.
+
+## Gate-only tests (tests that read source text)
+
+All of these ran in the gate on `b116cc307`. Only the schema-read test failed there. `ef5d1936e` changed text and moved two module declarations. The question is whether each test still sees the code it needs, because a blind one stays green.
+
+| Test | How it cuts or reads | Still sees the code? |
+|---|---|---|
+| `server::schema_reads_tests::every_schema_property_of_every_tool_is_read_by_its_call` (`served_text` cuts at the first `#[cfg(test)] … mod`) | `audit_doc_refs/mod.rs:1585`, `link_scan/mod.rs:1047` (production ends at `:1045`), `tools/mod.rs:950` (the re-review verified that everything after it is test code), `doctor.rs:9345`, `doctor/scope.rs:728`, `derived_read.rs:286`, `resolver.rs:1110`. `population.rs` and `derived_report.rs` have no test module and are read whole. | Yes, after `ef5d1936e`. |
+| `prompts` retired-call-forms scan (`prompts/mod.rs:3465`, stops at the first line containing `#[cfg(test)]`, item or module) | `get_derived.rs:290` (a `#[cfg(test)]` statement inside `read_fresh`, pre-existing; this branch's additions sit above it). `tools/mod.rs:8` (pre-existing, so the whole file is blind; this branch added `windows_comparable_bytes` and `trim_trailing_separators` there, and neither holds a retired call). New files: no `#[cfg(test)]`, read whole. | Yes for every file this branch added to. `tools/mod.rs` was blind before the branch (O1). |
+| `doctor.rs` `row_checks_scoped_by_project_covers_every_admitting_check` (`doctor.rs:16934`, cuts `doctor.rs` at its first `#[cfg(test)]`, scrapes `scope.admit(_doc)?("…"` in `doctor.rs` only) | Every `admit_doc` call site is still in `doctor.rs` (none in `population.rs`). | Yes. A scan moved into `population.rs` later would blind it silently. |
+| `doctor/derived_tests.rs:1815` `run_file_grain_scans_runs_every_file_grain_scan_of_call` (`include_str!("../doctor.rs")`, production half) | All 15 `scan_*` stayed in `doctor.rs`. | Yes. Same latent blindness as above. |
+| `src/cli/doctor.rs:249` `scanner_param_names` (first `struct Args {` in `doctor.rs`) | `Args` stayed in `doctor.rs`. | Yes. |
+| `read_door.rs:1432` `no_librarian_production_read_bypasses_the_read_door` (walks `src/librarian`, treats files declared by `#[cfg(test)] mod x;` as tests) | `derived_tests.rs`, `umbrella_tests.rs`, `legacy_id_tests.rs` and `derived_report_tests.rs` are treated as tests. `population.rs` and `derived_report.rs` are scanned and do no raw read (grep: `derived_report` reads through `ReadDoor::text`). | Yes. |
+| `tests/result_caps.rs` `resolve_cited_test` (by test name over tracked `src/`) | The moved tests are declared once each. `result_caps` showed 71 passing in each task. | Yes. |
+| Whole-file walkers (`scope.rs:766`, `engines/mod.rs:626`, `util.rs:716`) | They do not cut. | Unaffected. |
+
+Recommendation: close the class with one guard. A test that fails when a `#[cfg(test)] mod …;` declaration sits above non-test items, in any file a source-text test cuts. Two tests cut at different patterns (`#[cfg(test)]` anywhere, and `#[cfg(test)] mod`), and one guard covers both.
+
+## E5-E8 (architecture)
+
+The branch makes E5 easier and E8 mostly mechanical.
+- **E5 (`librarian(context)` edges).** `query::edges_to`, `EdgeRecord.line` and `token`, and `NodeNames` are shared at the query layer, so context can read derived edges without going through `get`. Only `get_derived::links_of` is private, and it is small.
+- **E6 (params and augmentation, checks 15-24).** Not made harder. They still run on the old catalog. `DocSource` is file-grain only, and E6 needs its own population.
+- **E7 (overlay).** Mostly touches `doc_ref::old_ids` (the worktree map). Doctor and `link_scan` read old ids only through it, which is one seam.
+- **E8.** Three costs:
+  1. Every file-grain scan now has two spellings of one selection: the SQL half and the `keep` predicate of `DocSource::documents`. E8 deletes the SQL halves. Until then the 3b parity test is the guard against drift.
+  2. R15's list of `extract.rs` importers is incomplete. `derived_report.rs` uses `extract::citation_spans` and `CitationKind` permanently, because legacy forms stay lint after the cutover. The move to `librarian/identity/` must carry those two names.
+  3. The live/dead split and `cite_as` read `catalog.db` (`live_artifact_ids`, `rel_paths_of_ids`). When the catalog goes, `legacy_id_verdict(.., None)` degrades correctly (everything is `legacy_id`), but `cite_as` becomes null everywhere. A 16-hex id is `sha256(abs_path)[..16]`, so hashing each index document's path (main root plus `rel_path`, the `OldIds` rule) gives the same mapping without the catalog. Doing that in a `legacy_id` module (m5) also fixes m1.
+- **Confidence:** medium-high on E5 and E8, and medium on E6 and E7, which I did not trace in detail.
+
+## Production risk
+
+- **`doctor` at `scope=project`, warm:** 6.2-7.1 s against a 6.0-6.1 s baseline, about +10-15%. No documented budget.
+- **`doctor` at `scope=project`, cold:** 16-20 s, from two concurrent refreshes of about 9.6 s each. That is inside the 30 s fan-out budget and the 60 s guard.
+- **`doctor` at `scope=repo`:** see I4. This is the one figure near a ceiling, and it gets worse as worktrees opt in.
+- **Report size:** 985 KB at project and 2.7 MB at repo. Both are buffered, against a pool limit of 128 MiB. `DOCTOR_CEILING` prices guide blocks only (5,692 of 5,735 B), so the report size is not budgeted. That is unchanged from base.
+- **`link_scan` (derived):** 1.2 s and 29 KB, against 155 KB on the old path. Better. It reads all 2,806 files on every call, with no cache. Fine at 1.2 s.
+- **`get` with links:** 5.5 KB against 2 KB. Today's largest in-degree is 11. See t4m8 for the post-cutover ceiling.
+- **Byte margins the fix wave will hit:**
+  - `doc.update_entry`: 4,217 of 4,232 (15 B). Must-fix item 4 lands there.
+  - doctor repairs: 2,486 of 2,500 (14 B).
+  - `DOCTOR_CEILING`: 5,692 of 5,735.
+  - `doc.link`: 1,421 of 1,443.
+  - `librarian` description: 1,793 of 1,800.
+  - The text fixes must replace words, not add them, and must be re-measured.
+- **The companion patch is not applied (P22).** Until it is applied and released (R11), tracker-hygiene on an opted-in repository calls `link_scan(write=true)` and gets a refusal, and it reads fields that are no longer there. That is a release-ordering risk, not a code defect. R11 already requires the companion release before any E4d binary runs.
+
+## Declined to judge
+
+- Whether `doc(create)` refuses a key collision (it bears on t5m12): not verified, outside this branch's diff.
+- Doctor checks 1-24 and 45-47 on the derived path: R9 keeps them on the old catalog; I did not re-verify each scan.
+- The bodies of the Windows path-comparison functions on a real Windows host: reviewed in 3b and 3c; I did not re-derive them.
+- The companion patch beyond what `served`, `not_run` and the bare-token rule touch: the Task 5 re-review checked that `git apply --check` passes.
+- The outcome of the gate running on `ef5d1936e` (`@bg_00000009`): it was still running and I did not read it.
+
+## Assessment
+
+**Ready after fixes.**
+
+The cross-task seams hold where it matters most. There is one opt-in predicate, one naming rule, one dead-id verdict, R17 lock order in doctor, and old-path bytes protected by construction. The failure modes differ between tools on purpose (only doctor degrades, per R14).
+
+Two cross-task drifts give an agent a false picture of the derived path: the shared-key remedy in `audit_doc_refs` (I1) and inline code counted against the guide's rule (I3). One deferred minor gives a wrong row in worktree sessions (t3cm3). Three text statements are false on the derived path (t5m11/O3, t5m4) or count by a third rule (t4m11). All six are small.
+
+I2 (per-hit grammar form) needs a fix or a ruling that amends the spec. I4 needs to be filed with its measurement before landing, but it does not block. After one fix wave, a scoped re-review and the final gate, the branch is ready.

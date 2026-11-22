@@ -93,7 +93,7 @@ git commit -m "feat(guides): progressive-disclosure ships the sections for the o
 ### Task 2: Gate, measure, record
 
 **Files:**
-- Modify: `docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md` (via `doc(update, body_edits)`), `docs/superpowers/specs/2026-11-09-progressive-disclosure-split-by-tool-design.md` (status line)
+- Modify: `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md` (via `doc(update, body_edits)`), `docs/superpowers/specs/2026-11-09-progressive-disclosure-split-by-tool-design.md` (status line)
 
 - [ ] **Step 1: Run the gate**
 

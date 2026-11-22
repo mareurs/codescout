@@ -181,13 +181,20 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
 
 /// The templates the binary ships.
 pub fn builtin() -> Vec<Template> {
+    let issues = parse(
+        "issues",
+        include_str!("templates/issues.md"),
+        Origin::Builtin,
+    )
+    .expect("the built-in issues template parses");
     let worklog = parse(
         "worklog",
         include_str!("templates/worklog.md"),
         Origin::Builtin,
     )
     .expect("the built-in worklog template parses");
-    vec![worklog]
+    // Alphabetical: `load` sorts by name, and tests compare its list with this one.
+    vec![issues, worklog]
 }
 
 /// The built-in templates and the `*.md` files directly in `<root>/.codescout/templates`, sorted
@@ -313,13 +320,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_builtin_set_is_worklog_and_it_parses() {
+    fn the_builtin_set_is_issues_and_worklog_and_each_parses() {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["worklog"]
+            ["issues", "worklog"]
         );
-        let w = &all[0];
+        let w = &all[1];
         assert_eq!(
             (w.lifetime, w.singleton, w.origin),
             (Lifetime::Stream, false, Origin::Builtin)
@@ -328,10 +335,89 @@ mod tests {
         assert!(!w.extra.contains_key("lifetime") && !w.extra.contains_key("summary"));
         assert!(w.body.starts_with("# {title}"));
     }
+    /// A built-in template by name: `load` sorts by name, so `builtin()` is alphabetical and an
+    /// index would name a different template each time one is added.
+    fn builtin_named(name: &str) -> Template {
+        builtin()
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("no built-in template named {name}"))
+    }
+
+    #[test]
+    fn the_issues_template_is_a_ledger_of_bugs_with_the_fields_of_the_spec() {
+        let t = builtin_named("issues");
+        assert_eq!(
+            (t.lifetime, t.singleton, t.origin),
+            (Lifetime::Ledger, false, Origin::Builtin)
+        );
+        assert!(t.extra.contains_key("statuses") && t.extra.contains_key("fields"));
+        assert!(!t.extra.contains_key("exit_when"));
+        assert!(!t.extra.contains_key("lifetime") && !t.extra.contains_key("summary"));
+        assert!(t.body.starts_with("# {title}"));
+        let fields = t.extra["fields"].as_object().expect("fields is a map");
+        let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "claimed_by",
+                "last_observed",
+                "no_fix_commit",
+                "related",
+                "severity",
+                "unverified"
+            ]
+        );
+        assert_eq!(
+            t.extra["fields"]["severity"]["values"],
+            serde_json::json!(["low", "medium", "high"])
+        );
+    }
+
+    #[test]
+    fn the_issues_statuses_are_four_open_and_four_terminal() {
+        let t = builtin_named("issues");
+        assert_eq!(
+            t.extra["statuses"],
+            serde_json::json!({
+                "open": "open", "taken": "open", "investigating": "open", "zombie": "open",
+                "fixed": "terminal", "mitigated": "terminal", "wontfix": "terminal",
+                "superseded": "terminal"
+            })
+        );
+    }
+
+    #[test]
+    fn the_issues_entry_template_is_read_by_the_lifecycle_reader_and_has_no_class_fit() {
+        let t = builtin_named("issues");
+        let skeleton = crate::librarian::lifecycle::write::entry_template(&t.body)
+            .expect("the readme has an entry template");
+        assert!(skeleton.starts_with("**Summary:**"), "{skeleton}");
+        for label in [
+            "**Symptom:**",
+            "**Reproduction:**",
+            "**Root cause:**",
+            "**Evidence:**",
+            "**Fix:**",
+            "**Tests added:**",
+            "**Resume:**",
+        ] {
+            assert!(skeleton.contains(label), "{label} missing from {skeleton}");
+        }
+        assert!(!skeleton.contains("Class fit"), "{skeleton}");
+        assert!(!t.body.contains("Class fit") && !t.body.contains("cluster/"));
+    }
+
+    #[test]
+    fn the_issues_readme_body_is_at_most_2000_bytes() {
+        let t = builtin_named("issues");
+        assert!(t.body.len() <= 2000, "{} bytes", t.body.len());
+    }
 
     #[test]
     fn the_worklog_statuses_are_one_open_and_three_terminal() {
-        let w = &builtin()[0];
+        let w = &builtin_named("worklog");
         assert_eq!(
             w.extra["statuses"],
             serde_json::json!({"open": "open", "done": "terminal", "promoted": "terminal", "dropped": "terminal"})
@@ -340,7 +426,7 @@ mod tests {
 
     #[test]
     fn the_worklog_entry_template_is_read_by_the_lifecycle_reader() {
-        let w = &builtin()[0];
+        let w = &builtin_named("worklog");
         let t = crate::librarian::lifecycle::write::entry_template(&w.body).unwrap();
         assert!(
             t.starts_with("**What happened:**") && t.contains("**Worth keeping:**"),
@@ -434,7 +520,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["notes", "worklog"]
+            ["issues", "notes", "worklog"]
         );
         let w = loaded
             .templates
@@ -472,7 +558,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["notes"]
+            ["issues", "notes"]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog.md");

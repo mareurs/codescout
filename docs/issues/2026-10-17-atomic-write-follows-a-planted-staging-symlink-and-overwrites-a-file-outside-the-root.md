@@ -229,7 +229,7 @@ None needed after the fix. Before it: do not open a repository that ships `*.tmp
 Fixed on the branch; awaiting review and merge. Windows (`CREATE_NEW` refusing a planted reparse point)
 was not run: only `cargo test` on Linux. Related findings from the review, filed and NOT fixed:
 `2026-10-17-attribution-helper-runs-python-from-a-predictable-shared-temp-directory.md`. The zombie
-`2026-08-14-atomic-write-rename-not-detected-by-file-watchers.md` cites `atomic_write`'s old shape and line range;
+`2026-11-22-atomic-write-s-temp-file-then-rename-pattern-is-not-detected.md` cites `atomic_write`'s old shape and line range;
 it carries a one-line note, status unchanged. After it reaches `experiments`, archive this file
 (`doc(action="move")`), keeping the SHAs and patch-ids above. Not run: an end-to-end plant against
 `edit_file`, `edit_markdown`, a memory write. `edit_file`, `edit_markdown`, anchors and `.gitignore` writes

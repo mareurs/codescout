@@ -10,7 +10,7 @@ closed: 2026-10-24
 opened: 2026-10-17
 owner: marius
 related:
-- docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+- docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 - docs/adrs/2026-08-31-write-responses-name-the-path-they-wrote.md
 severity: medium
 unverified: No real `merge_worktree` run of a shadow produced by this path, and a destination already forked and then superseded was not tested. When the destination is a main file that is untracked or was added after the worktree branched, the link now fails with 'artifact file not found on disk' AFTER the shadow rows are forked (before this change it 'succeeded' by writing the main file); that is filed as docs/issues/2026-10-24-a-worktree-supersedes-of-a-main-file-the-worktree-lacks-fails-after-forking-shadow-rows.md.

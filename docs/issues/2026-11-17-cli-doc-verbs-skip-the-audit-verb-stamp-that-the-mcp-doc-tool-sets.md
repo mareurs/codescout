@@ -55,7 +55,7 @@ N/A. Found while writing a design, not while debugging.
 
 Candidate 1, as built: each CLI write verb (`create`, `update`, `move`, `link`, and `event create`, which had the same gap) goes through a `*_call` seam in `src/cli/doc.rs` and `src/cli/doc_event.rs`. The seam calls `stamp_audit_verb(ctx, "<action>")` (`doc.<action>`, the string `Artifact::call` stamps) after the write lock and before the tool function. `doc augment` already stamped (`src/cli/doc_augment.rs:128`) and is unchanged.
 
-Not part of this fix: the same unstamped write in `codescout audit-doc-refs` and `codescout doctor --fix` (bug `dc9264faa2ac6fc7`), and the CLI skipping `name_the_target` and key resolution (see `unverified`).
+Not part of this fix: the same unstamped write in `codescout audit-doc-refs` and `codescout doctor --fix` (bug `35ab0f823d8b8d60`), and the CLI skipping `name_the_target` and key resolution (see `unverified`).
 
 ## Fix provenance
 
@@ -82,7 +82,7 @@ None needed for correctness. A reader of the audit log can tell a CLI write by i
 
 ## Resume
 
-N/A. Fixed. Open follow-ups are separate bugs: `dc9264faa2ac6fc7` (`audit-doc-refs`, `doctor --fix`).
+N/A. Fixed. Open follow-ups are separate bugs: `35ab0f823d8b8d60` (`audit-doc-refs`, `doctor --fix`).
 
 ## References
 

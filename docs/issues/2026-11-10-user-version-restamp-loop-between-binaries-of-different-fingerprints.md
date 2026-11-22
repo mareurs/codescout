@@ -9,7 +9,7 @@ tags:
 - cluster/unclassified
 closed: 2026-11-11
 opened: 2026-11-10
-unverified: Timings are from a copy of the live usage.db with pages evicted by posix_fadvise, not from a live flip between binaries under contention. The number of flips is unchanged. Whether the cheaper flips remove the dropped rows that coincided with the slow statements (bug f38c0205eaef0829) was not measured.
+unverified: Timings are from a copy of the live usage.db with pages evicted by posix_fadvise, not from a live flip between binaries under contention. The number of flips is unchanged. Whether the cheaper flips remove the dropped rows that coincided with the slow statements (bug e7d3378f19e93a7a) was not measured.
 ---
 
 # BUG: binaries of different err_family fingerprints share one usage.db and re-run the backfill on every flip
@@ -38,7 +38,7 @@ The gate compares a stored value for equality with a value that every writer com
 2026-11-10 11:14:46.189  78238    510500039  backfill  1474  from=1877607761 to=676504337 update_scan_ms=1387
 ```
 
-Each line is one run on a file whose stamp was not the current build's fingerprint. Durations run from 359 ms to 6359 ms. The 6359 ms run (pid 1752622, 21:38:44) comes six seconds after a dropped row from the same pid at 21:38:38 (bug f38c0205eaef0829).
+Each line is one run on a file whose stamp was not the current build's fingerprint. Durations run from 359 ms to 6359 ms. The 6359 ms run (pid 1752622, 21:38:44) comes six seconds after a dropped row from the same pid at 21:38:38 (bug e7d3378f19e93a7a).
 
 ## Reproduction
 Not yet reproducible on demand. Best lead: start two `codescout start` processes on builds whose `ERR_FAMILIES` differ against one project, call any tool on each in turn, and read `PRAGMA user_version` between calls. Each call after a flip should log one `backfill` line. Not run.
@@ -51,13 +51,13 @@ Mechanism, read from `src/usage/db.rs:1193-1235` this session: `backfill_legacy_
 
 Mechanism, inferred and not proven: when binary A stamps its value and binary B (another fingerprint) opens the file afterwards, B finds a value that is not its own and re-runs the backfill. The pair of lines for pid 1694535 fits this: at 11:02:49 and again at 11:03:24 the process read `from=1877607761` after it had stamped 676504337, so another binary wrote 1877607761 in between. Old binaries write no lock-hold log, so their flips leave no line.
 
-Measured 2026-11-10: `PRAGMA user_version` sampled once a minute for 61 minutes on 2026-11-09 gave 52 samples `676504337`, 2 samples `1965217055` and 7 samples `1877607761` (bug f38c0205eaef0829, hypothesis 10). Three fingerprints were alive at once. `676504337` is the fingerprint of the checked-out code on 2026-11-09.
+Measured 2026-11-10: `PRAGMA user_version` sampled once a minute for 61 minutes on 2026-11-09 gave 52 samples `676504337`, 2 samples `1965217055` and 7 samples `1877607761` (bug e7d3378f19e93a7a, hypothesis 10). Three fingerprints were alive at once. `676504337` is the fingerprint of the checked-out code on 2026-11-09.
 
 Same-process repetition: pid 2829334 ran three backfills within 22 ms at 11:04:50 and pid 4185695 two within 1 ms at 20:53:04. A process opens the database on every row write, so concurrent writes in one process each pay the gate.
 
 ## Evidence
 - `.codescout/usage-lock-holds.log`, the twelve `backfill` lines above (`grep` for the tab-separated kind `backfill`).
-- `PRAGMA user_version` samples: `docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md`, hypothesis 10.
+- `PRAGMA user_version` samples: `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md`, hypothesis 10.
 - `src/usage/db.rs:1169-1172` and `src/usage/db.rs:1193-1235`.
 
 ## Hypotheses tried
@@ -95,7 +95,7 @@ Run every server on the same build, so the stamp is written once. Restart the se
 Cost mitigated 2026-11-11 (see Fix); the stamp still flips between builds. Still open, measure not fix: on the next day of work, read `usage-lock-holds.log` for `backfill` lines, count them per day and per pid, and compare with the number of distinct builds in `usage-dropped-rows.log` and `usage-lock-holds.log`. Then pick a candidate above. Cite `src/usage/db.rs` for the gate.
 
 ## References
-- `docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md` (bug f38c0205eaef0829): the dropped rows that coincide with slow statements on this file.
+- `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md` (bug e7d3378f19e93a7a): the dropped rows that coincide with slow statements on this file.
 - `docs/issues/archive/2026-08-16-backfill-gate-not-derived-from-the-taxonomy.md`: the fix that introduced the fingerprint gate and the "one pass" claim.
 
 

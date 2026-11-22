@@ -452,7 +452,10 @@ mod tests {
         args.iter().map(|s| s.to_string()).collect()
     }
     fn worklog() -> Template {
-        templates::builtin().remove(0)
+        templates::builtin()
+            .into_iter()
+            .find(|t| t.name == "worklog")
+            .expect("the built-in worklog template")
     }
     fn args_of(key: Option<&str>, title: &str) -> NewArgs {
         NewArgs {
@@ -521,6 +524,20 @@ mod tests {
         assert_eq!(v["extra"]["exit_when"], "every entry is terminal");
         assert!(v["extra"].get("lifetime").is_none() && v["extra"].get("summary").is_none());
         assert!(v["body"].as_str().unwrap().starts_with("# My stream\n"));
+    }
+    #[test]
+    fn door_input_of_issues_makes_the_bugs_box_path() {
+        let issues = templates::builtin()
+            .into_iter()
+            .find(|t| t.name == "issues")
+            .expect("the built-in issues template");
+        let (key, v) = door_input(&issues, &args_of(Some("bugs"), "Bugs")).unwrap();
+        assert_eq!(key, "bugs");
+        assert_eq!(v["kind"], "collection");
+        assert_eq!(v["rel_path"], "docs/trackers/ledgers/bugs/readme.md");
+        assert_eq!(v["extra"]["template"], "issues");
+        assert!(v["extra"].get("exit_when").is_none());
+        assert!(v["body"].as_str().unwrap().starts_with("# Bugs\n"));
     }
 
     #[test]
@@ -742,7 +759,11 @@ mod tests {
             "{text:?}"
         );
         assert!(!text.contains('\u{1b}'), "{text:?}");
-        assert_eq!(text.lines().count(), 3, "{text:?}");
+        assert_eq!(
+            text.lines().count(),
+            templates::builtin().len() + 2,
+            "{text:?}"
+        );
         let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
         assert_eq!(json["broken"][0]["file"], file);
     }

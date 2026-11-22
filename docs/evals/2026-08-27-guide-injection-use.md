@@ -1,6 +1,6 @@
 # Eval — is auto-injected guide text actually used? (2026-08-27)
 
-Companion to [`../issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`](../issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md),
+Companion to [`../trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`](../trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md),
 whose `## Not yet done` section asked for exactly this probe. Headline results live
 there under *§ Measured — USE, 2026-08-27*; this file records the **method**, so
 the numbers can be challenged or re-run rather than merely believed.

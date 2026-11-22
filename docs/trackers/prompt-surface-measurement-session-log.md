@@ -197,7 +197,7 @@ re-inserted later wearing an old date. No codescout row is stamped 08-22/23/24,
 which a restore would have stamped all at once; a 2026-07-12 backup holds 53
 augmentations against today's 70; no codescout `worktree_registration` has ever
 existed; and no restore was ever performed. Independently,
-`docs/issues/2026-08-25-sdd-ledger-and-catalog-rows-vanished.md` records
+`docs/trackers/ledgers/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md` records
 `f2ecdd76a6189efb` alive with all 26 `T-N` rows on 2026-08-25 — two days after
 the supposed loss.
 
@@ -753,7 +753,7 @@ craft-shaped, not project-shaped, and applies to any agent-authored file outside
 **Status:** validated — single datapoint, loss fully recovered and verified (all `R-1`..`R-24`
 present, heading map intact).
 
-**Rests on:** `docs/issues/2026-08-25-sdd-ledger-and-catalog-rows-vanished.md`, which
+**Rests on:** `docs/trackers/ledgers/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md`, which
 records the loss itself and the catalog half of the repair.
 
 ## F-10 — Task 3's native-tool veto keys on a per-arm env var the runner cannot set
@@ -2745,7 +2745,7 @@ specialist-graph refactor shipping in `claude-plugins`.
 
 **When:** Writing the summary report of the surface, after reading only
 `## Root cause` and `## Proposal` of
-`docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`
+`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 (`7579b32b1cd2362f`).
 
 **Expected:** That my live measurement was fresh corroborating evidence worth
@@ -3476,7 +3476,7 @@ characters of returned text — ~95% of billed output never delivered.
 **Got (conclusion, WRONG):** *"The API returns the signature, not the reasoning."*
 I declared the blind spot irreducible and wrote that into
 `llm-proxy:docs/issues/archive/2026-08-27-streaming-langfuse-output-drops-thinking-and-tool-use-blocks.md`,
-codescout's `docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`
+codescout's `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 and `docs/evals/2026-08-27-guide-injection-use.md`.
 
 **Reality:** Two request-side causes, either sufficient alone, both in our own

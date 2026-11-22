@@ -18306,7 +18306,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Status:** promoted-to-bug-tracker
 
-**Evidence:** [Exact responses](ecc-integration/evidence/2026-11-10-bfs-identity-dogfood/navigation-range-counterexample.json); bug `4e7ec7bfc047ac7b`, [open record](../issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md). Forced bounded current-byte reads were used when labels contradicted source. The edit_code tool separately repaired/validated ranges; resulting diffs and compiler results were checked. Cache ownership/root cause remains unestablished; this is outside the current graph fix.
+**Evidence:** [Exact responses](ecc-integration/evidence/2026-11-10-bfs-identity-dogfood/navigation-range-counterexample.json); bug `4e7ec7bfc047ac7b`, [open record](ledgers/bugs/2026-11-22-symbols-returns-stale-ranges-and-mismatched-bodies-after.md). Forced bounded current-byte reads were used when labels contradicted source. The edit_code tool separately repaired/validated ranges; resulting diffs and compiler results were checked. Cache ownership/root cause remains unestablished; this is outside the current graph fix.
 
 ## F-233 — A source-path diff was reported as the whole peer delta
 
@@ -18583,7 +18583,7 @@ Also seen, not a gap: background children run in their own process group (`proce
 
 **Lesson:** A decision record that names a cost should carry its measurement. The time to the first answer is cheap to measure and was measurable before recommending.
 
-**Status:** promoted-to-bug-tracker: `docs/issues/2026-11-18-a-linked-worktrees-language-server-answers-first-after-23-s-and-compiles-the-workspace-into-a-fresh-target.md` (`47e51f455165c4ed`).
+**Status:** promoted-to-bug-tracker: `docs/trackers/ledgers/bugs/2026-11-22-the-language-server-a-linked-worktree-gets-answers-its-first.md` (`47e51f455165c4ed`).
 
 ## W-161 — Drive the old and the new binary through one MCP client against a scratch repo
 

@@ -1676,8 +1676,10 @@ mod tests {
         let r = Repo::new();
         let v = parse(&call(&r, Some("new"), None, &[], false, true));
         assert_eq!(v["shown"], true);
-        assert_eq!(v["templates"][0]["name"], "worklog");
+        assert_eq!(v["templates"][0]["name"], "issues");
+        assert_eq!(v["templates"][1]["name"], "worklog");
         assert_eq!(v["templates"][0]["origin"], "builtin");
+        assert_eq!(v["templates"][1]["origin"], "builtin");
         assert_eq!(v["broken"], serde_json::json!([]));
     }
 

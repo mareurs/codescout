@@ -504,7 +504,7 @@ for the operator: it is a measurement to commission, not a defect to repair.
 
 **Valid:** dated 2026-08-29
 
-`docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`. 63% of the
+`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`. 63% of the
 guide corpus auto-injected in one session, and three guides cite sections the API cannot serve.
 Also tracked as `resume-get-guide-section-grain-phases-2-3:GG-7`, which sequences it behind GG-1
 and GG-2. Check that queue before starting; this row exists so the bug is not invisible to a
@@ -544,7 +544,7 @@ actual work here, and this bug is the reference case for the former.
 
 **Valid:** dated 2026-08-29
 
-`docs/issues/2026-08-25-sdd-ledger-and-catalog-rows-vanished.md`. Data-loss class. The catalog is
+`docs/trackers/ledgers/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md`. Data-loss class. The catalog is
 gitignored, so a vanished row is unrecoverable rather than merely stale — which is what makes a
 root cause worth more than a re-create. Phase 1 on that basis alone.
 

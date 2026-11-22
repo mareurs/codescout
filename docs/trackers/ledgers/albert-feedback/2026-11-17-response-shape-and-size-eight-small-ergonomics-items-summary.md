@@ -27,7 +27,7 @@ Source: Albert's batch `albert-feedback-2026-11-part2`, finding A-017, reported 
 
 **Repro:** Each 1/1, except item 7 (2/3 sessions).
 
-**Re-check 2026-11-17 (server build `325a43f86`):** items 1 (references summary), 3 (memory recall), 4 (memory read of a missing topic: now names a nearest topic but still lists all 75) and 7 (collection create re-injects the flat-tracker guide) reproduce. Item 5 changed: `doc(get, id="abcd")` now says that no document has the key and names the 16-hex id. Items 2, 6 and 8 were not re-run. The four that reproduce are filed as `docs/issues/2026-11-17-response-shape-batch-references-summary-memory-recall-and-collection-create-guide.md`.
+**Re-check 2026-11-17 (server build `325a43f86`):** items 1 (references summary), 3 (memory recall), 4 (memory read of a missing topic: now names a nearest topic but still lists all 75) and 7 (collection create re-injects the flat-tracker guide) reproduce. Item 5 changed: `doc(get, id="abcd")` now says that no document has the key and names the 16-hex id. Items 2, 6 and 8 were not re-run. The four that reproduce are filed as `docs/trackers/ledgers/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md`.
 
 **Cost:** Each costs a retry, a grep to cross-check, or about 5 KB of context.
 
