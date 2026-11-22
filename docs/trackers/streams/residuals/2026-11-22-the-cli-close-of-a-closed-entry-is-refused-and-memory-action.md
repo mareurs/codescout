@@ -15,7 +15,7 @@ status_since: 2026-11-22
 
 Either answer, with its cost:
 
-- The refusal moves into `box_close_with`: both routes refuse a re-close, the spec holds, and the two tests flip; the non-exhaustive `matches!(change, Change::Close { .. })` in the CLI goes. A close of an entry with a wrong status then needs `edit`.
+- The refusal moves into `box_close_with`: both routes refuse a re-close, the spec holds, and the two tests flip; the non-exhaustive `matches!(change, Change::Close { .. })` in the CLI goes. The `## Closed` text of the first close is never replaced.
 - The CLI re-closes too: the CLI loses its guard against a double close that overwrites the `## Closed` text of the first close.
 
 The final reviewer leans to the first. Also: the MCP list names the counts it leaves out `not_listed`, and the CLI `--json` names them `hidden`; one name would serve both routes.
