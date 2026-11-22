@@ -102,7 +102,7 @@ pub(crate) fn clipped_to(text: &str, max: usize) -> String {
 }
 /// The files of `node().unparsed` that `loaded.unread` does not name: an unread file is in both
 /// lists, and the read verbs say it once, with its reason, as unread.
-fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
+pub(crate) fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
     loaded
         .node()
         .unparsed
@@ -112,7 +112,7 @@ fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
 }
 
 /// The `unread` array of a `--json` answer: `{path, reason}` per file.
-pub(super) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
+pub(crate) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
     unread
         .iter()
         .map(|u| json!({"path": u.rel_path, "reason": u.reason}))

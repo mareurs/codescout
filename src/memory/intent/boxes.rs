@@ -26,7 +26,9 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
+use crate::librarian::lifecycle::collection::{
+    load_collection, load_collection_lenient, CollectionLoadError, Unread,
+};
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
 use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
@@ -62,7 +64,7 @@ pub(crate) async fn box_add(
     content: &str,
     fields: Option<&Value>,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Write).await?;
     let wanted = normalise(subject);
     if let Some(existing) = live_entries(door, &bx, None)
         .await?
@@ -96,7 +98,8 @@ pub(crate) async fn box_add(
     let created = door
         .call(input)
         .await
-        .map_err(|e| naming_the_declared(&bx, e))?;
+        .map_err(|e| naming_the_declared(&bx, e))
+        .map_err(|e| naming_the_key_holder(&bx, e))?;
     let path = created["abs_path"].as_str().unwrap_or_default();
     Ok(json!({
         "box": box_key,
@@ -121,6 +124,24 @@ struct BoxInfo {
     /// The entries of the folder that are not archived, live and terminal, in the order
     /// `cli::boxes::read::rows` gives them (newest `created` first).
     entries: Vec<Entry>,
+    /// How many archived entries the folder holds.
+    archived: usize,
+    /// The entry files that do not parse (and were read), repo-relative, in path order.
+    unparsed: Vec<String>,
+    /// The entry files that could not be read. Always empty for a box opened to write, which
+    /// refuses such a file instead.
+    unread: Vec<Unread>,
+}
+
+/// What a box is opened for, which picks the loader: a read verb shows what it can read and names
+/// the rest, a write verb must see every title (the duplicate and ambiguity checks), so one file
+/// it cannot read refuses it.
+#[derive(Clone, Copy)]
+enum Opening {
+    /// `list` and a query: [`load_collection_lenient`].
+    Read,
+    /// `add`, `edit`, `now`, `close`: [`load_collection`].
+    Write,
 }
 
 /// One entry of a box: from the box folder (`open_box`), or as `doc(find)` lists it (a box query).
@@ -165,19 +186,26 @@ pub(crate) fn normalise(title: &str) -> String {
         .join(" ")
 }
 
-/// Reads the box `key` from its folder under the door's root, with [`load_collection`]: the box
-/// folder, the entry kinds, fields and status words (with their classes) the readme declares, and
-/// the entries the folder holds. The catalog is not asked, so a readme or an entry file it has no
-/// row for is seen.
-async fn open_box(door: &dyn DocDoor, key: &str) -> Result<BoxInfo> {
-    let loaded = match load_collection(door.root(), key) {
+/// Reads the box `key` from its folder under the door's root: the box folder, the entry kinds,
+/// fields and status words (with their classes) the readme declares, and the entries the folder
+/// holds. The catalog is not asked, so a readme or an entry file it has no row for is seen.
+/// `opening` picks the loader: [`load_collection_lenient`] to read, which names an entry file it
+/// cannot read in `unread`, and [`load_collection`] to write, which refuses the box for it.
+async fn open_box(door: &dyn DocDoor, key: &str, opening: Opening) -> Result<BoxInfo> {
+    let loaded = match opening {
+        Opening::Read => load_collection_lenient(door.root(), key),
+        Opening::Write => load_collection(door.root(), key),
+    };
+    let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(CollectionLoadError::NotFound(_)) => return Err(no_box(door, key).await),
         Err(e) => return Err(load_refusal(&e, None)),
     };
     let schema = loaded.schema();
     let dir = crate::util::fs::to_forward_slash(&door.root().join(&loaded.dir));
-    let entries = crate::cli::boxes::read::rows(&loaded)
+    let rows = crate::cli::boxes::read::rows(&loaded);
+    let archived = rows.iter().filter(|row| row.node.archived).count();
+    let entries = rows
         .into_iter()
         .filter(|row| !row.node.archived)
         .map(|row| {
@@ -206,6 +234,12 @@ async fn open_box(door: &dyn DocDoor, key: &str) -> Result<BoxInfo> {
         fields: schema.fields.keys().cloned().collect(),
         statuses,
         entries,
+        archived,
+        unparsed: crate::cli::boxes::read::unparsed_only(&loaded)
+            .into_iter()
+            .cloned()
+            .collect(),
+        unread: loaded.unread.clone(),
     })
 }
 
@@ -269,11 +303,53 @@ fn naming_the_declared(bx: &BoxInfo, mut e: anyhow::Error) -> anyhow::Error {
     e
 }
 
+/// Says why `doc(create)` refused with `path exists: <rel_path>` when the file at that path is a
+/// terminal (closed) entry of the box: a closed entry does not block its title (the duplicate check
+/// counts live entries), but its key is the one a new entry of the same title and day would take.
+/// Any other refusal passes through unchanged.
+fn naming_the_key_holder(bx: &BoxInfo, e: anyhow::Error) -> anyhow::Error {
+    let Some(refusal) = e.downcast_ref::<RecoverableError>() else {
+        return e;
+    };
+    let Some(rest) = refusal.message.strip_prefix("path exists: ") else {
+        return e;
+    };
+    let rel = rest.split_once("; ").map_or(rest, |(rel, _)| rel);
+    let Some(holder) = bx
+        .entries
+        .iter()
+        .find(|entry| !entry.live && entry.path.ends_with(&format!("/{rel}")))
+    else {
+        return e;
+    };
+    let reopen: Vec<&str> = bx
+        .statuses
+        .iter()
+        .filter(|(_, class)| class.as_str() != "terminal")
+        .map(|(word, _)| word.as_str())
+        .collect();
+    refuse(
+        format!(
+            "box `{}` has a closed entry at {} (`{}`, status `{}`) that holds the key the new \
+             entry would take",
+            bx.key, holder.path, holder.title, holder.status
+        ),
+        format!(
+            "give the new entry another title, or reopen that entry with \
+             doc(action=\"update\", id=\"{}\", patch={{status:\"…\"}}) and a status that is not \
+             terminal ({})",
+            holder.id,
+            reopen.join(", ")
+        ),
+    )
+}
+
 /// The live entries of the box. Without `semantic`, every live entry the box folder held when
 /// [`open_box`] read it, live as `cli::boxes::read::rows` has it (not archived, status class not
 /// `terminal`), with `false`: the folder is read whole, so no entry was left unseen. With
 /// `semantic`, one page of `doc(find, semantic=…)` restricted to the box folder, as `doc` returns it
-/// by default (archived rows are hidden): the rows directly in the box folder, without the readme,
+/// by default (archived rows are hidden, terminal ones are not, and each is `live` by its status's
+/// class): the rows directly in the box folder, without the readme,
 /// index or statistics, each entry once, in rank order. The page has room for `limit` entries plus
 /// one, so the caller can tell that more match, and the flag is true when `doc` filled the page, so
 /// rows past it were not seen (rows that are not entries, such as files in a nested folder, can use
@@ -328,7 +404,10 @@ async fn live_entries(
                 title: item["title"].as_str().unwrap_or_default().to_string(),
                 status: item["status"].as_str().unwrap_or_default().to_string(),
                 path: path.to_string(),
-                live: true,
+                live: bx
+                    .statuses
+                    .get(item["status"].as_str().unwrap_or_default())
+                    .is_none_or(|class| class != "terminal"),
             });
         }
     }
@@ -344,7 +423,7 @@ pub(crate) async fn box_edit(
     old_string: &str,
     new_string: &str,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
     rewrite(door, &bx, &entry, None, |body| {
         edit_in_entry(body, old_string, new_string)
@@ -384,7 +463,7 @@ pub(crate) async fn box_now(
     subject: &str,
     content: &str,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Write).await?;
     let entry = find_entry(&bx, subject)?;
     rewrite(door, &bx, &entry, None, |body| {
         Ok(replace_section(body, &entry_section(body, "Now"), content)?.content)
@@ -437,7 +516,7 @@ pub(crate) async fn box_close(
     status: &str,
     content: &str,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Write).await?;
     let terminal: Vec<&str> = bx
         .statuses
         .iter()
@@ -468,22 +547,38 @@ pub(crate) async fn box_close(
     Ok(answer)
 }
 
-/// Lists the live entries of the box: title, status, path and id of each.
+/// Lists the live entries of the box: title, status, path and id of each. An empty listing's note
+/// names what the box holds that is not listed: the terminal (closed) and archived entries, the
+/// entry files that do not parse, the files that could not be read.
 pub(crate) async fn box_list(door: &dyn DocDoor, box_key: &str) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Read).await?;
     let (entries, _) = live_entries(door, &bx, None).await?;
-    Ok(listing(
-        &bx,
-        &entries,
-        format!(
-            "box `{}` has no live entry in {} (archived entries are not listed)",
-            bx.key, bx.dir
-        ),
-    ))
+    let terminal = bx.entries.iter().filter(|e| !e.live).count();
+    let mut note = format!(
+        "box `{}` has no live entry in {}; not listed: {terminal} terminal and {} archived entries",
+        bx.key, bx.dir, bx.archived
+    );
+    if !bx.unparsed.is_empty() {
+        let n = bx.unparsed.len();
+        let files = if n == 1 { "file does" } else { "files do" };
+        note.push_str(&format!(
+            "; {n} {files} not parse (`unparsed`): codescout box {} check",
+            bx.key
+        ));
+    }
+    if !bx.unread.is_empty() {
+        let n = bx.unread.len();
+        let files = if n == 1 { "file" } else { "files" };
+        note.push_str(&format!("; {n} {files} not read (`unread`)"));
+    }
+    Ok(listing(&bx, &entries, note))
 }
 
 /// The answer of a listing or a query: the box, its folder, the entries. An empty answer carries
 /// `note`, which names the scope that was examined, so a zero is not read as an absence elsewhere.
+/// Entry files of the folder that do not parse are named in `unparsed`, and files that could not
+/// be read in `unread` (`{path, reason}`, as `codescout box <key> list --json` has them), each key
+/// only when it names one.
 fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
     let mut answer = json!({
         "box": bx.key,
@@ -497,21 +592,28 @@ fn listing(bx: &BoxInfo, entries: &[Entry], empty_note: String) -> Value {
     if entries.is_empty() {
         answer["note"] = json!(empty_note);
     }
+    if !bx.unparsed.is_empty() {
+        answer["unparsed"] = json!(bx.unparsed);
+    }
+    if !bx.unread.is_empty() {
+        answer["unread"] = json!(crate::cli::boxes::read::unread_json(&bx.unread));
+    }
     answer
 }
 
 /// Searches the box by meaning: `doc(find, semantic=query)` restricted to the box folder, at most
-/// `limit` live entries. Entries of other boxes are never returned. `has_more` says whether more
-/// entries may match than `limit` let through: one entry past `limit` came back, or `doc` filled
-/// its page, so rows past it were not seen. `more_hint` then says what to do: a larger `limit`
-/// below the top one, a narrower `query` at the top (see [`more_hint`]).
+/// `limit` entries that are not archived, terminal (closed) ones included: a query asks for
+/// meaning, not state, and each row carries its status. Entries of other boxes are never returned.
+/// `has_more` says whether more entries may match than `limit` let through: one entry past `limit`
+/// came back, or `doc` filled its page, so rows past it were not seen. `more_hint` then says what
+/// to do: a larger `limit` below the top one, a narrower `query` at the top (see [`more_hint`]).
 pub(crate) async fn box_query(
     door: &dyn DocDoor,
     box_key: &str,
     query: &str,
     limit: usize,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key).await?;
+    let bx = open_box(door, box_key, Opening::Read).await?;
     let (mut entries, page_full) = live_entries(door, &bx, Some((query, limit))).await?;
     let has_more = entries.len() > limit || page_full;
     entries.truncate(limit);
@@ -519,7 +621,7 @@ pub(crate) async fn box_query(
         &bx,
         &entries,
         format!(
-            "no live entry of box `{}` (folder {}) came back for `{query}`; \
+            "no entry of box `{}` (folder {}) came back for `{query}`; archived entries and \
              entries of other boxes are not searched",
             bx.key, bx.dir
         ),
@@ -531,6 +633,7 @@ pub(crate) async fn box_query(
     }
     Ok(answer)
 }
+
 /// The largest `limit` whose page of `doc(find)` rows has room for that many entries at their most
 /// hits: past it, the rows a box query asks of `doc(find)` exceed `doc(find)`'s own cap, so
 /// `doc(find)` returns the same capped page. A larger `limit` can still show more entries of that
@@ -653,7 +756,8 @@ async fn rewrite(
 ) -> Result<()> {
     let got = door
         .call(json!({ "action": "get", "id": entry.id, "full": true }))
-        .await?;
+        .await
+        .map_err(|e| without_a_catalog_row(bx, entry, e))?;
     // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
     if got.get("overflow").is_some_and(|o| !o.is_null()) {
         return Err(refuse(
@@ -690,6 +794,25 @@ async fn rewrite(
     door.call(json!({ "action": "update", "id": entry.id, "patch": patch, "force": true }))
         .await?;
     Ok(())
+}
+
+/// The refusal of `doc(get)` for an entry the box folder holds but the catalog has no row for
+/// (`unknown artifact id`): it names the file, the box and the missing row, so the caller knows
+/// the catalog is behind the folder. Any other failure passes through unchanged.
+fn without_a_catalog_row(bx: &BoxInfo, entry: &Entry, e: anyhow::Error) -> anyhow::Error {
+    let no_row = e
+        .downcast_ref::<RecoverableError>()
+        .is_some_and(|r| r.message.starts_with("unknown artifact id "));
+    if !no_row {
+        return e;
+    }
+    refuse(
+        format!(
+            "the entry file {} of box `{}` has no catalog row, so `doc` cannot rewrite it",
+            entry.path, bx.key
+        ),
+        "run librarian(action=\"reindex\") so the catalog reads the file, then repeat the call",
+    )
 }
 
 /// The answer of a verb that changed an entry: not committed, as every box write through MCP.
@@ -1631,7 +1754,7 @@ mod tests {
             "the catalog must have no row for the key: {lookup:?}"
         );
 
-        let bx = open_box(&door(&fx).await, "probe")
+        let bx = open_box(&door(&fx).await, "probe", Opening::Write)
             .await
             .unwrap_or_else(|e| panic!("open_box of a box on disk: {e:#}"));
 
@@ -1668,7 +1791,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("making a spec: {e:#}"));
 
-        let err = match open_box(&door(&fx).await, "plain").await {
+        let err = match open_box(&door(&fx).await, "plain", Opening::Write).await {
             Ok(bx) => panic!("a spec opened as box {}", bx.dir),
             Err(e) => e,
         };
@@ -1692,7 +1815,7 @@ mod tests {
     async fn open_box_of_a_key_nothing_has_names_the_folders_it_searched() {
         let fx = fixture().await;
 
-        let err = match open_box(&door(&fx).await, "nothing").await {
+        let err = match open_box(&door(&fx).await, "nothing", Opening::Write).await {
             Ok(bx) => panic!("an unknown key opened as box {}", bx.dir),
             Err(e) => e,
         };
@@ -1751,7 +1874,7 @@ mod tests {
         let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
         assert_no_catalog_row(&fx, &path).await;
         let door = door(&fx).await;
-        let bx = open_box(&door, "probe").await.unwrap();
+        let bx = open_box(&door, "probe", Opening::Write).await.unwrap();
 
         let entry = find_entry(&bx, "written BY hand")
             .unwrap_or_else(|e| panic!("find_entry of an entry file on disk: {e:#}"));
@@ -1866,5 +1989,180 @@ mod tests {
             read(&live)
         );
         assert_eq!(read(&closed), closed_text, "the closed entry is untouched");
+    }
+
+    /// An entry file of the box `key` whose bytes are not UTF-8, so no loader can read it.
+    fn write_unreadable_entry(fx: &Fixture, key: &str) -> String {
+        let rel = format!("docs/trackers/ledgers/{key}/2026-11-20-unreadable.md");
+        std::fs::write(fx.root.join(&rel), [0xff, 0xfe, 0x00]).unwrap();
+        rel
+    }
+
+    #[tokio::test]
+    async fn the_read_verbs_read_a_box_with_an_unreadable_entry_file_and_name_it() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        embed_all(&fx).await;
+        let bad = write_unreadable_entry(&fx, "notes");
+
+        let listed = box_list(&door(&fx).await, "notes")
+            .await
+            .unwrap_or_else(|e| panic!("list of a box with an unreadable file: {e:#}"));
+        assert_eq!(titles(&listed), ["Alpha one"], "{listed}");
+        assert_eq!(
+            listed["unread"][0]["path"],
+            json!(bad),
+            "the listing names it: {listed}"
+        );
+        assert!(listed["unread"][0]["reason"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty()));
+
+        let found = box_query(&door(&fx).await, "notes", "alpha", 5)
+            .await
+            .unwrap_or_else(|e| panic!("query of a box with an unreadable file: {e:#}"));
+        assert_eq!(titles(&found), ["Alpha one"], "{found}");
+
+        // A write must see every title, so it still refuses the box.
+        let err = err_text(box_now(&door(&fx).await, "notes", "Alpha one", "x").await);
+        assert!(
+            err.contains(&bad),
+            "the write names the file it cannot read: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_listing_names_the_closed_archived_and_unparsed_entries_it_hides() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        add(&fx, "notes", "Closed one", "a\n").await;
+        box_close(&door(&fx).await, "notes", "Closed one", "done", "shipped")
+            .await
+            .unwrap();
+        let dir = fx.root.join("docs/trackers/ledgers/notes");
+        std::fs::create_dir_all(dir.join("archive")).unwrap();
+        std::fs::write(
+            dir.join("archive/2026-10-01-old.md"),
+            "---\nentry_kind: finding\ntitle: Old\nstatus: done\nstatus_since: 2026-10-01\n\
+             created: 2026-10-01\nclosed: 2026-10-01\n---\nold\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("2026-11-20-broken.md"),
+            "---\ntitle: Broken\n---\nno kind\n",
+        )
+        .unwrap();
+
+        let answer = box_list(&door(&fx).await, "notes").await.unwrap();
+
+        assert_eq!(answer["count"], json!(0), "{answer}");
+        let note = answer["note"].as_str().unwrap();
+        assert!(
+            note.contains("1 terminal") && note.contains("1 archived"),
+            "the note counts the closed and the archived entries it hides: {note}"
+        );
+        assert!(
+            note.contains("1 file does not parse"),
+            "the note counts the entry file that does not parse: {note}"
+        );
+        assert_eq!(
+            answer["unparsed"],
+            json!(["docs/trackers/ledgers/notes/2026-11-20-broken.md"]),
+            "{answer}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_query_by_meaning_returns_a_closed_entry_with_its_status_and_claims_no_liveness() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        make_box(&fx, "quiet").await;
+        add(&fx, "notes", "Alpha one", "alpha\n").await;
+        box_close(&door(&fx).await, "notes", "Alpha one", "done", "shipped")
+            .await
+            .unwrap();
+        embed_all(&fx).await;
+
+        let answer = box_query(&door(&fx).await, "notes", "alpha", 5)
+            .await
+            .unwrap();
+        assert_eq!(titles(&answer), ["Alpha one"], "{answer}");
+        assert_eq!(answer["entries"][0]["status"], json!("done"), "{answer}");
+
+        let empty = box_query(&door(&fx).await, "quiet", "alpha", 5)
+            .await
+            .unwrap();
+        let note = empty["note"].as_str().unwrap();
+        assert!(
+            !note.contains("live"),
+            "a query returns closed entries too, so its zero does not say `live`: {note}"
+        );
+        assert!(
+            note.contains("archived"),
+            "the zero names what it does not search: {note}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_of_a_title_a_closed_entry_of_today_holds_names_that_entry() {
+        let fx = fixture().await;
+        make_box(&fx, "notes").await;
+        let closed = path_of(&add(&fx, "notes", "Cache policy", "old\n").await);
+        box_close(&door(&fx).await, "notes", "Cache policy", "done", "shipped")
+            .await
+            .unwrap();
+
+        let err = box_add(
+            &door(&fx).await,
+            "notes",
+            "finding",
+            "Cache policy",
+            "new\n",
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert!(
+            refusal.message.contains(&closed) && refusal.message.contains("closed"),
+            "the refusal names the closed entry that holds the key: {refusal:?}"
+        );
+        let hint = refusal.hint().unwrap_or_default();
+        assert!(
+            hint.contains("another title") && hint.contains("reopen"),
+            "the hint says to change the title or reopen the entry: {refusal:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_on_an_entry_file_with_no_catalog_row_names_the_catalog() {
+        let fx = fixture().await;
+        write_box_on_disk(&fx, "probe");
+        let path = write_entry_on_disk(&fx, "probe", "2026-11-20-by-hand", "Written by hand");
+        assert_no_catalog_row(&fx, &path).await;
+        let before = read(&path);
+
+        let err = box_now(&door(&fx).await, "probe", "Written by hand", "x")
+            .await
+            .unwrap_err();
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal, not a failure: {err:#}"));
+        assert!(
+            refusal.message.contains(&path)
+                && refusal.message.contains("probe")
+                && refusal.message.contains("no catalog row"),
+            "the refusal names the file, the box and the missing row: {refusal:?}"
+        );
+        assert!(
+            refusal.hint().is_some_and(|h| h.contains("reindex")),
+            "{refusal:?}"
+        );
+        assert_eq!(read(&path), before, "nothing was written");
     }
 }
