@@ -961,13 +961,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // its derived index when the call reads that index and has a derived vector store and an
     // embedder. Every other semantic call (scope `umbrella` or `all`, a context without all three)
     // stays on the old catalog, unchanged. A checkout whose store lacks vectors answers from what it
-    // has, with its coverage: never from the old catalog. Decided before any catalog lock is taken.
+    // has, with its coverage: never from the old catalog. A checkout whose opt-in git cannot read
+    // takes the old path too, as one that has not opted in. Decided before any catalog lock is
+    // taken.
     let derived_semantic = if semantic_vec.is_some()
         && matches!(effective_scope, Scope::Project | Scope::Repo)
         && ctx.derived_vectors.is_some()
         && ctx.embedding.is_some()
     {
-        super::derived_checkout(ctx)?
+        super::derived_checkout_for_semantic(ctx)
     } else {
         None
     };
@@ -1050,6 +1052,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let semantic_coverage = derived_semantic_page
         .as_ref()
         .map(|page| (page.embedded, page.chunks));
+    let derived_store_empty = derived_semantic_page
+        .as_ref()
+        .is_some_and(|page| page.store_empty);
 
     // Semantic path runs the async store-backed coordinator (it manages its own
     // catalog locking); the sync `find` below handles the non-semantic case.
@@ -1534,18 +1539,39 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         response["catalog"] = cat_val;
     }
     // E5a-R6: a derived semantic page carries the coverage of the checkout's store, and names the
-    // remedy when the store lacks vectors for some chunks: those chunks cannot be on any page, so
-    // a short or empty page is not the checkout's whole answer (negative results name their scope,
-    // ADR 2026-08-27). Silent when every chunk is embedded.
+    // remedy when the store lacks vectors for some chunks under the current model: those chunks
+    // are left out of the page or ranked by an earlier model's vector, so a short or empty page is
+    // not the checkout's whole answer (negative results name their scope, ADR 2026-08-27). Silent
+    // when every chunk is embedded.
     if let Some((embedded, chunks)) = semantic_coverage {
         response["semantic_coverage"] = json!({"embedded": embedded, "chunks": chunks});
         if embedded < chunks {
             response["hints"]["semantic_coverage_hint"] = json!(format!(
                 "{embedded} of the {chunks} chunks of this checkout's derived index have a \
-                 vector in its vector store under this embedding model; the other {} cannot \
-                 appear in a semantic search, so this page ranks the embedded chunks only. Run \
-                 librarian(action=\"reindex\", scope=\"project\") to embed them.",
+                 vector made by the current embedding model in its vector store; the other {} \
+                 have none, so this page either leaves them out or ranks them by a vector an \
+                 earlier embedding model made. Run librarian(action=\"reindex\", \
+                 scope=\"project\") to embed them under the current model.",
                 chunks - embedded
+            ));
+        }
+        // A store that answers no candidate while the markers record embedded chunks has lost
+        // its vectors (a wiped volume, a deleted collection): the empty page is the store's, not
+        // the corpus's, and a plain reindex trusts the markers and embeds nothing. Silent when
+        // the store answered or when no chunk is marked (the coverage hint speaks there).
+        if derived_store_empty && embedded > 0 {
+            let scope = if effective_scope == Scope::Repo {
+                "repo"
+            } else {
+                "project"
+            };
+            response["hints"]["semantic_store_empty_hint"] = json!(format!(
+                "this checkout's derived vector store returned no vector for this semantic \
+                 search (scope `{scope}`), though its markers record {embedded} of the {chunks} \
+                 chunks as embedded under the current embedding model: the page is empty because \
+                 the store holds no vectors, not because no document matches. A plain reindex \
+                 trusts the markers and embeds nothing; run librarian(action=\"reindex\", \
+                 scope=\"project\", reembed=true) to re-embed every chunk into the store."
             ));
         }
     }

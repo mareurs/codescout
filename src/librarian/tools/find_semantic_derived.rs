@@ -47,6 +47,9 @@ pub(super) struct DerivedSemanticPage {
     pub embedded: usize,
     /// The chunks of the checkout with text to embed: what a derived `reindex` embeds.
     pub chunks: usize,
+    /// The store's KNN returned no candidate at all: the store holds no vector, whatever the
+    /// markers say.
+    pub store_empty: bool,
 }
 
 /// What the first read of the index gives the loop: the documents, the coverage counts.
@@ -71,8 +74,10 @@ struct Matched {
 ///
 /// The loop is [`semantic_find`]'s: `k` starts at `max((limit + offset) · 5 · max_per_doc, 200)`,
 /// clamped by the store's `max_knn_k`, and doubles per widening up to [`K_CAP`] (or the store's
-/// clamp) until the page holds `limit + offset` hits, the store returns fewer than `k`, or `k` is at
-/// the clamp. KNN order is the ranking. A candidate whose chunk id has no `chunk` row is counted in
+/// clamp) until the page holds `limit + offset` hits, the store returns fewer than `k`, `k` is at
+/// the clamp, or the filter matches no document of the scope (then the first pass ends it, with the
+/// page exhausted). A store that returns no candidate at all ends it at once, with `store_empty`.
+/// KNN order is the ranking. A candidate whose chunk id has no `chunk` row is counted in
 /// `unresolved` and never shown; a chunk of a document the filter or the scope leaves out is
 /// skipped; of the rest each document keeps its `max_per_doc` closest chunks and the others are
 /// counted in `cap_suppressed`. The filter is applied before the cap, so `cap_suppressed` counts
@@ -192,11 +197,15 @@ pub(super) async fn semantic_page(
                 unresolved,
                 embedded: m.embedded,
                 chunks: m.chunks,
+                store_empty: false,
             };
         // An empty store says nothing about the corpus, as the old path's empty KNN does not: the
         // coverage beside the page says why it is empty.
         if candidates.is_empty() {
-            return Ok(page(Vec::new(), false, false, 0, 0));
+            return Ok(DerivedSemanticPage {
+                store_empty: true,
+                ..page(Vec::new(), false, false, 0, 0)
+            });
         }
 
         let mut by_id: HashMap<String, (String, ChunkHit)> = chunks
@@ -227,7 +236,10 @@ pub(super) async fn semantic_page(
         let enough = hits.len() >= target;
         let store_exhausted = candidates.len() < k;
         let capped = k >= k_cap;
-        if enough || store_exhausted || capped {
+        // The filter was evaluated over every document of the index in the first read: when it
+        // matched none, no wider KNN can fill the page.
+        let none_match = m.by_path.is_empty();
+        if enough || store_exhausted || capped || none_match {
             let items = hits
                 .into_iter()
                 .skip(offset)
@@ -245,7 +257,7 @@ pub(super) async fn semantic_page(
             return Ok(page(
                 items,
                 !enough,
-                !enough && capped && !store_exhausted,
+                !enough && capped && !store_exhausted && !none_match,
                 cap_suppressed,
                 unresolved,
             ));
@@ -291,12 +303,12 @@ const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
 /// names the scope and the remedy, so it does not abort the caller's sibling calls. Any other
 /// error passes unchanged.
 ///
-/// The remedy differs by backend. sqlite-vec: a derived `reindex` with `reembed=true` re-embeds
-/// every chunk under the current model, and its first write at the new dimension replaces the
-/// table (`reembed`, because a service without a vector cache keys its markers by the empty key,
-/// which a model change leaves equal). Qdrant (its "Vector dimension error: expected dim" wording):
-/// the store creates its collection once and never changes its dimension, so the collection is
-/// deleted first.
+/// The remedy differs by backend. sqlite-vec: a derived `reindex` re-embeds every chunk under the
+/// current model, and its first write at the new dimension replaces the table. With a vector cache
+/// the markers are keyed by the model, so a plain `reindex` finds none under the new key; without
+/// one they are keyed by the empty key, which a model change leaves equal, so only `reembed=true`
+/// re-embeds. Qdrant (its "Vector dimension error: expected dim" wording): the store creates its
+/// collection once and never changes its dimension, so the collection is deleted first.
 fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::Error {
     let text = format!("{e:#}");
     let scope = match scope {
@@ -313,9 +325,10 @@ fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::
     if text.contains(SQLITE_VEC_DIM_MISMATCH) {
         LibrarianRecoverableError::with_hint(
             message,
-            "run librarian(action=\"reindex\", scope=\"project\", reembed=true): it re-embeds \
-             every chunk under the current model and replaces the vectors of the old dimension. \
-             Then retry.",
+            "run librarian(action=\"reindex\", scope=\"project\"): it re-embeds every chunk \
+             under the current model and replaces the vectors of the old dimension; add \
+             reembed=true only when no embedding cache is configured (the markers then carry no \
+             model, so a plain reindex counts every chunk as up to date). Then retry.",
         )
     } else if text.contains("Vector dimension") || text.contains("expected dim") {
         LibrarianRecoverableError::with_hint(
@@ -785,6 +798,12 @@ mod tests {
             hint.contains(&format!("0 of the {total} chunks")),
             "both counts: {hint}"
         );
+        // After a model change of the same dimension the store still ranks the earlier model's
+        // vectors: the hint must not say the chunks cannot appear.
+        assert!(
+            !hint.contains("cannot appear") && hint.contains("earlier embedding model"),
+            "says what is true of a chunk without a current vector: {hint}"
+        );
         assert!(
             v["hints"].get("semantic_exhausted").is_none(),
             "an empty store is not an exhausted corpus: {v}"
@@ -919,9 +938,12 @@ mod tests {
             refusal.hint.clone().unwrap_or_default()
         );
         assert!(text.contains("scope `project`"), "names the scope: {text}");
+        // With a vector cache a plain reindex re-embeds under the new model's key; `reembed=true`
+        // is named only for a service without one.
         assert!(
-            text.contains("reindex") && text.contains("reembed=true"),
-            "names the reindex that re-embeds: {text}"
+            text.contains("run librarian(action=\"reindex\", scope=\"project\"):")
+                && text.contains("add reembed=true only when no embedding cache is configured"),
+            "names the plain reindex, and reembed only without a cache: {text}"
         );
     }
 
@@ -1099,6 +1121,140 @@ mod tests {
         assert_eq!(
             old_path_answer(&plain_root, true, Some(store.clone())).await,
             base
+        );
+        assert!(
+            store.knn_ks().is_empty(),
+            "the derived store is never asked"
+        );
+    }
+    /// A store that answers no candidate at all while the markers say chunks are embedded (the
+    /// store was emptied: a Qdrant volume wiped, a collection deleted) says so beside the empty
+    /// page, names the scope and both counts, and names the `reembed=true` reindex: a plain one
+    /// trusts the markers and embeds nothing. A store that holds the vectors gives no such hint,
+    /// and neither does a checkout with no markers (the coverage hint speaks there).
+    // mutation: drop the hint; fire it on every empty page; fire it when `embedded` is 0.
+    #[tokio::test]
+    async fn an_emptied_store_with_surviving_markers_names_the_reembed_reindex() {
+        let b = md("spec", "active", "B", "");
+        let fx = fx(&[("docs/a.md", LEDGER), ("docs/b.md", &b)]);
+        let total = embeddable(&fx.root);
+        let live: Vec<(String, String)> = chunks_of(&fx.root)
+            .iter()
+            .filter(|c| !c.content.trim().is_empty())
+            .map(|c| (c.id.clone(), "hash".to_string()))
+            .collect();
+        assert_eq!(live.len(), total, "precondition");
+
+        // No markers, no vectors: the coverage hint speaks, this one does not.
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert!(v["hints"].get("semantic_store_empty_hint").is_none(), "{v}");
+
+        // Every chunk marked, the store empty.
+        let mut conn = vectors::open_in(&fx.root).unwrap();
+        vectors::record(&mut conn, IN_MEMORY, NO_MODEL, &live).unwrap();
+        drop(conn);
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert!(items(&v).is_empty(), "{v}");
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({"embedded": total, "chunks": total}),
+            "{v}"
+        );
+        let hint = v["hints"]["semantic_store_empty_hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no store-empty hint: {v}"));
+        assert!(hint.contains("scope `project`"), "names the scope: {hint}");
+        assert!(
+            hint.contains(&format!("{total} of the {total} chunks")),
+            "both counts: {hint}"
+        );
+        assert!(
+            hint.contains("librarian(action=\"reindex\", scope=\"project\", reembed=true)"),
+            "names the reembed reindex: {hint}"
+        );
+
+        // The same markers with the vectors in the store: no hint.
+        let chunks = chunks_of(&fx.root);
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = chunks
+            .iter()
+            .filter(|c| !c.content.trim().is_empty())
+            .map(|c| (c, near(0.2)))
+            .collect();
+        fx.stage(&staged, true).await;
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert!(!items(&v).is_empty(), "{v}");
+        assert!(v["hints"].get("semantic_store_empty_hint").is_none(), "{v}");
+    }
+
+    /// A filter that matches no document of the checkout answers at once: an empty page after one
+    /// KNN, with the coverage beside it and the page called exhausted (no matching document
+    /// exists), not a KNN widened toward its cap with an index read per round.
+    // mutation: remove the early return on an empty match (the KNN widens: two calls here).
+    #[tokio::test]
+    async fn a_filter_that_matches_no_document_answers_after_one_knn() {
+        let mut spec = String::from("---\nkind: spec\nstatus: active\ntitle: S\n---\n# S\n\n");
+        for n in 1..=250 {
+            spec.push_str(&format!("## S-{n} — section {n}\n\nalpha {n}\n\n"));
+        }
+        let fx = fx(&[("docs/s.md", &spec)]);
+        let s = chunks_in(&fx.root, "docs/s.md");
+        assert!(
+            s.len() > 200,
+            "precondition: more chunks than the first KNN asks for: {}",
+            s.len()
+        );
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = s
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c, near(0.1 + i as f32 * 0.001)))
+            .collect();
+        fx.stage(&staged, true).await;
+
+        let v = semantic(
+            &fx.ctx,
+            json!({"scope": "project", "kind": "adr", "limit": 1}),
+        )
+        .await;
+        assert!(items(&v).is_empty(), "{v}");
+        assert_eq!(fx.store.knn_ks(), [200], "one KNN, no widening");
+        assert!(v["semantic_coverage"].is_object(), "{v}");
+        assert_eq!(v["hints"]["semantic_exhausted"], true, "{v}");
+        assert!(v["hints"].get("semantic_starved").is_none(), "{v}");
+    }
+
+    /// A checkout whose repository git cannot open (its config does not parse) answers a semantic
+    /// `find` on the old path, byte for byte as a context that never reads derived: the opt-in
+    /// cannot be read, so the call is not derived, and it is not refused.
+    // mutation: propagate the `derived_checkout` error (`?`) on the semantic path again.
+    #[tokio::test]
+    async fn a_checkout_git_cannot_open_answers_semantic_find_on_the_old_path() {
+        let a = md("plan", "active", "A", "");
+        let (_t, root) = opted_in(&[("docs/a.md", &a)]);
+        std::fs::write(
+            root.join(".git/config"),
+            "[core\n\trepositoryformatversion = x\n",
+        )
+        .unwrap();
+        let store = Arc::new(InMemoryDerivedStore::new());
+        assert!(
+            crate::librarian::tools::derived_checkout(&derived_ctx(
+                plain(&root),
+                Some(store.clone())
+            ))
+            .is_err(),
+            "precondition: the opt-in cannot be read"
+        );
+
+        let base = old_path_answer(&root, false, None).await;
+        assert_eq!(
+            base["count"], 1,
+            "precondition: the old path answers: {base}"
+        );
+        let wired = old_path_answer(&root, true, Some(store.clone())).await;
+        assert!(wired.get("semantic_coverage").is_none(), "{wired}");
+        assert_eq!(
+            serde_json::to_string(&wired).unwrap(),
+            serde_json::to_string(&base).unwrap()
         );
         assert!(
             store.knn_ks().is_empty(),
