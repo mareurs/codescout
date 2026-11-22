@@ -272,6 +272,7 @@ fn render_candidates(found: &[Candidate]) -> String {
     }
     text.push_str(
         "to grow a box: make it with codescout box new <template> <key> --title <title>, and add the line **Grown from:** [[runtime]] to its readme\n\
+         to move an entry into it: codescout box promote <entry> --to <key>\n\
          to reject a candidate: file a `decision` entry with `not_a_box: <topic>` and a `topics` value\n",
     );
     text
@@ -630,7 +631,10 @@ mod tests {
             text.contains("`decision` entry with `not_a_box: <topic>` and a `topics` value"),
             "{text}"
         );
-        assert!(!text.contains("promote"), "{text}");
+        assert!(
+            text.contains("codescout box promote <entry> --to <key>"),
+            "{text}"
+        );
         assert!(render_candidates(&[]).is_empty());
     }
 }
