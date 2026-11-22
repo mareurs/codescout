@@ -32,7 +32,7 @@ fn files_mentioning(root: &std::path::Path, stem: &str, exclude: &str) -> Option
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C")
         .arg(root)
-        .args(["grep", "--untracked", "-l", "-F", "-e", stem]);
+        .args(["grep", "--untracked", "-l", "-z", "-F", "-e", stem]);
     for var in crate::util::git_env::GIT_REDIRECTING_ENV {
         cmd.env_remove(var);
     }
@@ -55,9 +55,12 @@ fn files_mentioning(root: &std::path::Path, stem: &str, exclude: &str) -> Option
     if !out.status.success() && out.status.code() != Some(1) {
         return None;
     }
+    // `-z`: one NUL ends each name, and git quotes none. Without it a path with a non-ASCII byte
+    // comes back as `"docs/notes-\303\251/bar.md"`, a name that is no file. A name is taken as
+    // git wrote it, spaces included, so it is not trimmed.
     let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim().to_string())
+        .split('\0')
+        .map(str::to_string)
         .filter(|l| !l.is_empty() && l != exclude)
         .collect();
     files.sort();
@@ -4275,6 +4278,55 @@ mod tests {
         files_mentioning_ignores_exported(
             "exported_git_common_dir_does_not_change_files_mentioning",
             "GIT_COMMON_DIR",
+        );
+    }
+
+    /// Git quotes a path that holds a non-ASCII byte unless it is asked for `-z`: a file under
+    /// `docs/notes-é/` came back as `"docs/notes-\303\251/bar.md"`, quotation marks and octal escapes
+    /// included, and was reported as a name that is no file. Run in a child with git's own config
+    /// ignored, because a `core.quotepath=false` of the machine would hide the defect.
+    // mutation: leave `-z` out of the call; split the output on newlines; compare `exclude` with a
+    // trimmed name.
+    #[cfg(unix)]
+    #[test]
+    fn files_mentioning_names_a_file_under_a_non_ascii_directory_by_its_real_path() {
+        crate::platform::test_child::run(
+            module_path!(),
+            "files_mentioning_names_a_file_under_a_non_ascii_directory_by_its_real_path",
+            &[
+                ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+                ("GIT_CONFIG_NOSYSTEM", Some("1")),
+                ("LC_ALL", Some("C")),
+            ],
+            || {
+                let repo = tempfile::tempdir().unwrap();
+                fixture_git(repo.path(), &["init", "-q"]);
+                for rel in ["docs/notes-é/bar.md", "docs/é-untracked.md", "plain.md"] {
+                    let path = repo.path().join(rel);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, "cites the-stem\n").unwrap();
+                }
+                fixture_git(repo.path(), &["add", "docs/notes-é/bar.md", "plain.md"]);
+                fixture_git(repo.path(), &["commit", "-q", "-m", "one"]);
+
+                assert_eq!(
+                    super::files_mentioning(repo.path(), "the-stem", ""),
+                    Some(vec![
+                        "docs/notes-é/bar.md".to_string(),
+                        "docs/é-untracked.md".to_string(),
+                        "plain.md".to_string(),
+                    ]),
+                    "a non-ASCII path must come back as the file's own name"
+                );
+                // The file being moved is left out by its real name too.
+                assert_eq!(
+                    super::files_mentioning(repo.path(), "the-stem", "docs/notes-é/bar.md"),
+                    Some(vec![
+                        "docs/é-untracked.md".to_string(),
+                        "plain.md".to_string(),
+                    ]),
+                );
+            },
         );
     }
 }
