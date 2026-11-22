@@ -60,7 +60,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "list",
         usage: "codescout box <key> list [--status S] [--all] [--tag T]",
-        summary: "live entries: key, status, title; --tag T keeps the entries that carry the tag T (a tag is made by giving it to an entry)",
+        summary: "live entries: key, status, title; --tag T keeps the entries that carry the tag T in their frontmatter `tags`; a box's own verb or `codescout doc update` sets tags",
     },
     CoreVerb {
         name: "now",
@@ -309,10 +309,9 @@ mod tests {
             assert!(text.contains("carry the tag T"), "{verb}: {text}");
         }
         let text = help_text(dir.path(), Some("k"), Some("list")).unwrap();
-        assert!(
-            text.contains("a tag is made by giving it to an entry"),
-            "{text}"
-        );
+        assert!(text.contains("frontmatter `tags`"), "{text}");
+        assert!(text.contains("`codescout doc update`"), "{text}");
+        assert!(!text.contains("giving it to an entry"), "{text}");
     }
 
     #[test]
