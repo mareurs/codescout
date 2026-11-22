@@ -44,11 +44,13 @@ None beyond the review.
 
 ## Fix
 
-Not started. Either add the frontmatter's line count to the line number the box layer reports, or say "line N of the entry body" in the message. For the `# Now` case, refuse with a remedy a box verb can follow, or let the verb read the section named in a way that does not collide with the title.
+Part 1 (the line numbers) is fixed in `fad3f46e9`: `rewrite_entry` (`src/memory/intent/boxes.rs`) puts `(line 1 of its body is line N of the file)` in the scope prefix, N read from the entry file (the body `doc(get)` returned, found after the frontmatter), so a blank line below the closing `---`, or none, is counted as the file has it. When the file cannot be read or does not hold the body, the scope makes no claim about lines. The decision verbs share `rewrite_entry`, so their refusals say it too.
+
+Part 2 (an entry whose body has a `# Now` heading) is not examined and not fixed. Either refuse with a remedy a box verb can follow, or let the verb read the section named in a way that does not collide with the title.
 
 ## Tests added
 
-None. The bug is open.
+Part 1: `a_box_refusal_that_names_a_line_says_where_line_1_of_the_body_is_in_the_file` in `src/tools/memory/tests/intent.rs`, for a file with a blank line below the frontmatter and one without; it failed first on the missing sentence (the refusal named body line 7 and file line 7 was a blank line, the fence is on file line 18) and passes now. 532 `memory` tests pass. Part 2: none.
 
 ## Workarounds
 
