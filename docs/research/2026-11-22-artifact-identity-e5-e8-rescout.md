@@ -86,3 +86,5 @@ Nothing of E5 has moved. E4a to E4d moved structured reads only.
 ## Decisions
 
 - **2026-11-22, question 1, operator: (a).** After the old catalog, the vectors live in a vector table in each checkout's `derived.db`, refilled from the machine-level C3 cache. E5a builds that table; no machine-level vector store is added.
+
+- **2026-11-22, question 1 revised, operator: B.** Measured: this checkout has 53,105 derived chunks and searches through Qdrant (server-build default, `CODESCOUT_QDRANT_URL` set). A sqlite-vec full scan at that size (0.1.9, 768 dims) took p50 79.5 ms at k=200 and 165.4 ms at k=1000, linear in size. So: a sqlite-vec user gets the vector table in `derived.db`; a Qdrant user gets a Qdrant collection keyed by derived chunk id. Measuring Qdrant again, and maybe dropping it, is the horizon experiment [[2026-11-22-measure-the-qdrant-vector-path-against-sqlite-vec-and-decide]].
