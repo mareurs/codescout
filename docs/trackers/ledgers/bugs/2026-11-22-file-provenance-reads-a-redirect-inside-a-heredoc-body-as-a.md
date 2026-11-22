@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: file-provenance reads a redirect inside a heredoc body as a write, so a document body that shows echo x > src/main.rs names src/main.rs as a target
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-22 open -> fixed codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
 severity: medium
 status_since: 2026-11-22
 unverified: 'Not established: how often a real body holds such text (one of 4 short-form creates read shows junk targets); whether a Rust file was ever formatted on this evidence.'
@@ -27,8 +29,17 @@ returns `['src/main.rs', 'docs/p.md']`. In the real corpus, the create of `docs/
 
 **Evidence:** the Symptom output, from this checkout on 2026-11-22. The archived bug of 2026-09-15 on a relocating verb that is not a command fixed the same class for `mv`; no test or bug found names the redirect pattern in a heredoc body.
 
-**Fix:** not made. Keep a write-pattern match only where `_in_shell_syntax(cmd, match.start())` is true.
+**Fix:** `scripts/write_targets.py`: `_is_command_text` guards the write patterns in `static_targets` and the relocators in `relocation_targets`. A match counts only where `_in_shell_syntax` says it is shell syntax. A write inside a quoted `bash -c` string now reads as UNKNOWN, on purpose.
 
-**Tests added:** none.
+**Tests added:** `tests/test_write_targets_command_text.py` (35 cases, each for `Bash` and `run_command`). Mutation: turning off the guard of `relocation_targets` reddens 2 cases, turning off the guard of the write patterns reddens 19.
 
-**Resume:** write the failing test with the Symptom command, apply `_in_shell_syntax` to each pattern match, then run the gate.
+**Resume:** none; fixed.
+
+## Fix provenance
+
+- **SHA:** 7098a55ef (experiments)
+- **patch-id:** 0afde3fce608
+
+## Closed
+
+Fixed in `7098a55ef`. The Python lane of `gate.sh` passed (2455 passed). The full gate was red on a peer's test, `cli::boxes::check::tests::tags_that_differ_only_in_spelling_are_a_finding` (commit `54e979c32`), and `fmt-mine` refused for ownership; neither touches this change. Known loss, by design: a write inside a quoted `bash -c` string reads as UNKNOWN, and one test holds that.
