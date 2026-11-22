@@ -68,21 +68,24 @@ pub enum SecurityProfile {
 
 /// How hard the `run_command` speed-bump gates push back on a command.
 ///
-/// Covers two gates: the built-in dangerous-command patterns (`rm -r`, `git reset --hard`,
-/// `dd if=` …) and the shell-access-to-source-files block. Neither is a security boundary
-/// in the sandbox sense: each answers with a refusal the caller clears by retrying with
-/// `acknowledge_risk`, and a model that works well pays one extra call for every hit.
+/// Covers three gates: the built-in dangerous-command patterns (`rm -r`, `git reset --hard`,
+/// `dd if=` …), the shell-access-to-source-files block and the IL-3 pipe refusal. None is a
+/// security boundary in the sandbox sense: the first two answer with a refusal the caller clears by
+/// retrying with `acknowledge_risk`, the third by running the command bare, and a model that works
+/// well pays one extra call for every hit.
 ///
 /// The variable is read ONCE, at the edge (`ServerEnv::from_env`), and handed inward as data.
 /// `Default` is `Strict` on purpose: it is what a struct built without the edge — every test
 /// config, `PathSecurityConfig::default()` — means. The permissive default belongs to the
 /// edge, not to the type, so no code path reaches `Permissive` by forgetting to say anything.
 ///
-/// Not covered, deliberately: the commit-message backtick gate, the `pgrep -f` wait-loop gate
-/// and the pipe refusal. Each stops a command that does not do what its author meant.
+/// Not covered, deliberately: the commit-message backtick gate and the `pgrep -f` wait-loop gate.
+/// Each stops a command that does not do what its author meant. (The pipe refusal joined the
+/// covered gates by operator ruling of 2026-11-22.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GuardMode {
-    /// Skip the built-in dangerous-command patterns and the source-file shell block.
+    /// Skip the built-in dangerous-command patterns, the source-file shell block and the IL-3 pipe
+    /// refusal.
     Permissive,
     /// Refuse and ask for acknowledgement, as every release before this switch did.
     #[default]
@@ -123,7 +126,7 @@ impl GuardMode {
 pub struct PathSecurityConfig {
     /// Security profile: `Default` (sandboxed) or `Root` (unrestricted).
     pub profile: SecurityProfile,
-    /// How hard the dangerous-command and source-file shell gates push back. See [`GuardMode`].
+    /// How hard the dangerous-command, source-file shell and IL-3 pipe gates push back. See [`GuardMode`].
     pub guard_mode: GuardMode,
     /// Additional directories where writes are allowed (beyond project root).
     pub extra_write_roots: Vec<PathBuf>,

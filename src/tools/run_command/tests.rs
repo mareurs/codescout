@@ -1949,8 +1949,9 @@ async fn run_command_commit_backtick_gate_honours_acknowledge_risk() {
     assert!(ok.is_ok(), "acknowledge_risk must bypass the gate: {ok:?}");
 }
 
-/// `Permissive` clears the two friction gates at the tool boundary — the built-in dangerous
-/// patterns (step 2) and the shell-access-to-source block (step 2.5) — and clears nothing else.
+/// `Permissive` clears the three friction gates at the tool boundary — the built-in dangerous
+/// patterns (step 2), the shell-access-to-source block (step 2.5) and the IL-3 pipe refusal — and
+/// clears nothing else.
 /// Each half is paired with its `Strict` control, so a gate that never fired cannot pass this.
 #[cfg(unix)]
 #[tokio::test]
@@ -1984,8 +1985,34 @@ async fn permissive_guard_mode_lets_dangerous_and_source_reading_commands_throug
         .expect("permissive lets the shell read it");
     assert!(read.to_string().contains("fn main"), "{read:?}");
 }
+/// IL-3 (`pipe_refusal`) is the third gate under the switch (operator ruling 2026-11-22):
+/// `Permissive` runs a pipe whose capture cannot be spliced, `Strict` refuses it. The command is
+/// harmless; the refusal is the detector's, so the `Strict` half is the control that shows the gate
+/// fires on it.
+#[cfg(unix)]
+#[tokio::test]
+async fn permissive_guard_mode_lets_a_pipe_the_capture_cannot_serve_run() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, strict_ctx) = project_ctx().await;
+    let (_dir2, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
 
-/// The switch is scoped to the two friction gates. A commit message the shell would
+    // `cat` is no terminal filter, and the detector fires on the `cargo` producer.
+    let pipe = "cargo --version | grep cargo | cat";
+    let err = RunCommand
+        .call(json!({ "command": pipe }), &strict_ctx)
+        .await
+        .expect_err("control: strict refuses a pipe the capture cannot serve");
+    assert!(err.to_string().contains("IL3 violation"), "{err}");
+
+    let ran = RunCommand
+        .call(json!({ "command": pipe }), &ctx)
+        .await
+        .expect("permissive runs it");
+    assert!(ran.to_string().contains("cargo"), "{ran:?}");
+}
+
+/// The switch is scoped to the three friction gates. A commit message the shell would
 /// substitute is a command that does not do what its author wrote, in either mode.
 #[tokio::test]
 async fn permissive_guard_mode_keeps_the_commit_backtick_gate() {

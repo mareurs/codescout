@@ -368,7 +368,9 @@ impl Tool for RunCommand {
              \n\
              ## Dangerous commands\n\
              \n\
-             Commands matching destructive patterns (rm -rf, dd, mkfs, …) are blocked.\n\
+             Under `CODESCOUT_GUARDS=strict`, commands matching destructive patterns (rm -rf, dd, \
+             mkfs, …) are blocked; the default `permissive` runs them. Patterns in \
+             `security.shell_dangerous_patterns` apply in both modes.\n\
              The rejection response contains an `@ack_*` handle — pass it as `acknowledge_risk` \
              to proceed after the user confirms.\n\
              \n\
@@ -494,8 +496,12 @@ impl Tool for RunCommand {
             // splice the shell does not parse. Such a command would run with no capture, so what
             // its trimmer drops would be lost. Every other foreground pipe is run through a
             // capture that keeps the first command's stream, up to 4 MiB (`unfiltered_output`).
-            if let Some(hint) = pipe_refusal(command, run_in_background) {
-                return Err(super::RecoverableError::new(hint).into());
+            // `Permissive` skips this gate like the two friction gates (operator ruling
+            // 2026-11-22): the pipe then runs untouched, and what its trimmer drops is lost.
+            if security.guard_mode == crate::util::path_security::GuardMode::Strict {
+                if let Some(hint) = pipe_refusal(command, run_in_background) {
+                    return Err(super::RecoverableError::new(hint).into());
+                }
             }
             let (resolved_command, temp_files, buffer_only, refreshed_handles) =
                 ctx.output_buffer.resolve_refs(command)?;

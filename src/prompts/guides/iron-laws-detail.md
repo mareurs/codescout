@@ -128,9 +128,11 @@ reason. A replayed filter that did not finish in time gives
 `filter_exit_code` / `filter_stderr`.
 A timed-out filtered call can take up to `timeout_secs` + 5 s.
 
-**Gate fires when** the command's left side is an unbounded producer
+**Gate fires when** `CODESCOUT_GUARDS=strict` is set and the command's left side is an unbounded producer
 (`cargo`, `npm`, `pytest`, `git`, `rg`, `fd`, `grep -r`, bare
-`find`) piped to a trimmer AND the capture cannot be spliced in.
+`find`) piped to a trimmer AND the capture cannot be spliced in. The default,
+`permissive`, skips this gate: such a pipe then runs untouched, and what its trimmer
+drops is lost.
 That is the case when, for example, the last stage is not a terminal
 filter; a `;`, `&&`, `||` or newline list, a comment, a heredoc, `$(`
 or a backtick follows the first top-level pipe (`cmd | tail -20;
@@ -181,8 +183,8 @@ Windows `find` is ambiguous — cmd.exe ships its own `find` (a
 string filter) that shadows the Unix `find`, and `find "x"` with
 no file argument reads stdin and hangs the command.
 
-**Read-mode for source code is blocked — content readers, not every
-command.** Two predicates must BOTH hold within one compound segment:
+**Read-mode for source code is blocked under `CODESCOUT_GUARDS=strict` — content readers, not every
+command.** The default, `permissive`, lets the shell read source. Two predicates must BOTH hold within one compound segment:
 its *first token* is a content-reading command — `cat`, `head`,
 `tail`, `sed`, `awk`, `less`, `more` — **and** the segment names a
 source-file extension. So `cat src/foo.rs` refuses with

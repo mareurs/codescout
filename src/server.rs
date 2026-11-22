@@ -58,7 +58,7 @@ pub struct ServerEnv {
     /// `CODESCOUT_PROBE` — registers the oversized-description probe tool.
     pub probe: bool,
     /// `CODESCOUT_GUARDS` — strictness of the `run_command` speed-bump gates (built-in
-    /// dangerous-command patterns, source-file shell block). `from_env` resolves unset to
+    /// dangerous-command patterns, source-file shell block, IL-3 pipe refusal). `from_env` resolves unset to
     /// `Permissive`; `Default` is `Strict`, so every test environment keeps the gates until
     /// it says otherwise.
     pub guard_mode: crate::util::path_security::GuardMode,
