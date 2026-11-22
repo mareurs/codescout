@@ -40,6 +40,41 @@ pub trait DerivedVectorStore: Send + Sync {
 
     /// The `k` nearest chunk ids to `query`, closest first, each with its distance (lower is closer).
     async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>>;
+
+    /// The vector size the store holds, or `None` when it holds none yet (no table, no
+    /// collection) or cannot tell. A caller compares it with the embedder's before writing.
+    async fn dimension(&self) -> anyhow::Result<Option<usize>>;
+
+    /// Drop every vector the store holds and make it empty at `dim`. The caller forgets the
+    /// store's markers in the sidecar first, so a crash between the two leaves vectors without
+    /// markers (a re-embed), never markers without vectors.
+    async fn recreate(&self, dim: usize) -> anyhow::Result<()>;
+
+    /// What [`knn`](Self::knn)'s distance measures. Distances of two metrics are not comparable.
+    fn metric(&self) -> DistanceMetric;
+}
+
+/// The distance a [`DerivedVectorStore`] answers; lower is closer on both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistanceMetric {
+    /// Euclidean distance (sqlite-vec's vec0 default).
+    L2,
+    /// Cosine distance, `1 - similarity` (Qdrant).
+    Cosine,
+}
+
+/// Whether `e` is a store refusing a vector for its size: the shape of the message of sqlite-vec
+/// ("Dimension mismatch for inserted vector ... Expected 4 dimensions but received 8"), of Qdrant
+/// ("Wrong input: Vector dimension error: expected dim: 4, got 8") and of the batch check of
+/// these stores ("derived vectors of one batch differ in dimension"). The whole error chain is
+/// read. A message of another shape is not recognised, and the caller treats it as any failure.
+pub fn is_dimension_error(e: &anyhow::Error) -> bool {
+    let msg = format!("{e:#}").to_lowercase();
+    msg.contains("dimension")
+        && (msg.contains("mismatch")
+            || msg.contains("expected")
+            || msg.contains("differ")
+            || msg.contains("wrong"))
 }
 
 /// Makes the [`DerivedVectorStore`] of one checkout. Building the factory touches no file and no
@@ -262,6 +297,31 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
             Ok(hits)
         })
     }
+    async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+        self.with_conn(|conn| table_dim(conn))
+    }
+
+    async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+        if dim == 0 {
+            anyhow::bail!("cannot recreate the vector table at dimension 0");
+        }
+        self.with_conn(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            // As `upsert` does on a new dimension: no marker outlives the vectors it vouched for.
+            tx.execute("DELETE FROM marker WHERE store_id = ?1", [SQLITE_STORE_ID])?;
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS {VEC_TABLE}"))?;
+            tx.execute_batch(&format!(
+                "CREATE VIRTUAL TABLE {VEC_TABLE} USING vec0(chunk_id TEXT PRIMARY KEY, \
+                 embedding FLOAT[{dim}])"
+            ))?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    fn metric(&self) -> DistanceMetric {
+        DistanceMetric::L2
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +337,10 @@ pub mod test_support {
         upserts: Vec<Vec<String>>,
         removes: Vec<Vec<String>>,
         knn_ks: Vec<usize>,
+        /// The size the store reports; set by `with_dimension` and by a landed upsert.
+        dimension: Option<usize>,
+        /// The `dim` of each `recreate` call.
+        recreates: Vec<usize>,
     }
 
     pub struct InMemoryDerivedStore {
@@ -312,6 +376,16 @@ pub mod test_support {
         pub fn with_max_knn_k(mut self, k: usize) -> Self {
             self.max_k = k;
             self
+        }
+        /// A store that already holds vectors of size `dim` (as far as `dimension` tells).
+        pub fn with_dimension(self, dim: usize) -> Self {
+            self.state.lock().dimension = Some(dim);
+            self
+        }
+
+        /// The `dim` of each `recreate` call.
+        pub fn recreated(&self) -> Vec<usize> {
+            self.state.lock().recreates.clone()
         }
 
         /// The chunk ids held, sorted.
@@ -354,6 +428,7 @@ pub mod test_support {
             }
             for i in items {
                 s.vectors.insert(i.chunk_id.to_string(), i.vector.to_vec());
+                s.dimension = Some(i.vector.len());
             }
             Ok(())
         }
@@ -381,6 +456,21 @@ pub mod test_support {
             hits.sort_by(|a, b| a.1.total_cmp(&b.1));
             hits.truncate(k);
             Ok(hits)
+        }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            Ok(self.state.lock().dimension)
+        }
+
+        async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+            let mut s = self.state.lock();
+            s.recreates.push(dim);
+            s.vectors.clear();
+            s.dimension = Some(dim);
+            Ok(())
+        }
+
+        fn metric(&self) -> DistanceMetric {
+            DistanceMetric::L2
         }
     }
 
@@ -647,6 +737,62 @@ mod tests {
             .for_checkout(Path::new("/r"))
             .unwrap();
         assert_eq!(factory.roots(), vec![PathBuf::from("/r")]);
+    }
+
+    // mutation: read the dimension from the wrong table, or have `recreate` keep the old table.
+    #[tokio::test]
+    async fn sqlite_dimension_reads_the_table_and_recreate_drops_it() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        assert_eq!(store.dimension().await.unwrap(), None, "no table yet");
+        store.upsert(&[item("c", &[1.0, 0.0])]).await.unwrap();
+        assert_eq!(store.dimension().await.unwrap(), Some(2));
+        store.recreate(3).await.unwrap();
+        assert_eq!(store.dimension().await.unwrap(), Some(3));
+        assert!(
+            store.knn(&[1.0, 0.0, 0.0], 10).await.unwrap().is_empty(),
+            "the recreated table is empty"
+        );
+        // And it takes vectors of the new size.
+        store.upsert(&[item("d", &[1.0, 0.0, 0.0])]).await.unwrap();
+        assert_eq!(ids(&store.knn(&[1.0, 0.0, 0.0], 10).await.unwrap()), ["d"]);
+    }
+
+    // mutation: answer the same metric for both backends.
+    #[cfg(feature = "server-stack")]
+    #[test]
+    fn metrics_are_l2_for_sqlite_and_cosine_for_qdrant() {
+        let sqlite = SqliteVecDerivedStore::new(Path::new("/r"));
+        assert_eq!(sqlite.metric(), DistanceMetric::L2);
+        // Constructed, never connected: port 1 refuses.
+        let qdrant = super::super::derived_vectors_qdrant::QdrantDerivedStore::new(
+            "http://127.0.0.1:1",
+            "pfx_",
+            "/r",
+        );
+        assert_eq!(qdrant.metric(), DistanceMetric::Cosine);
+    }
+
+    // mutation: drop one of the message shapes, or match every error that says "dimension".
+    #[test]
+    fn a_dimension_error_is_recognised_by_the_stores_message_shapes() {
+        for msg in [
+            "Dimension mismatch for inserted vector for the \"embedding\" column. Expected 4 dimensions but received 8.",
+            "status: InvalidArgument, message: \"Wrong input: Vector dimension error: expected dim: 4, got 8\"",
+            "derived vectors of one batch differ in dimension: chunk c has 3, expected 2",
+        ] {
+            assert!(is_dimension_error(&anyhow::anyhow!("{msg}")), "{msg}");
+        }
+        assert!(is_dimension_error(
+            &anyhow::anyhow!("Wrong input: Vector dimension error: expected dim: 4, got 8")
+                .context("upsert(derived)")
+        ));
+        for msg in [
+            "connection refused",
+            "a derived vector has dimension 0 (the embedder returned an empty vector)",
+        ] {
+            assert!(!is_dimension_error(&anyhow::anyhow!("{msg}")), "{msg}");
+        }
     }
 
     // mutation: compare with the wrong sign, or drop the failure counter.

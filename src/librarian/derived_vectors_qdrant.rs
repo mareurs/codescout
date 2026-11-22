@@ -9,7 +9,7 @@ use qdrant_client::qdrant::{DeletePointsBuilder, PointId, PointStruct, PointsIds
 use std::collections::HashMap;
 
 use super::artifact_store::artifact_collection_name;
-use super::derived_vectors::{DerivedVector, DerivedVectorStore};
+use super::derived_vectors::{DerivedVector, DerivedVectorStore, DistanceMetric};
 use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
 
@@ -156,6 +156,43 @@ impl DerivedVectorStore for QdrantDerivedStore {
             .artifact_knn_scored(&self.collection, None, query.to_vec(), k)
             .await
     }
+    /// The `dense` size of the collection; `None` when it is absent or the server could not
+    /// tell (fail-open: the upsert then fails loudly and the caller stops after one batch).
+    async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+        let qdrant = self.client().await?;
+        Ok(qdrant
+            .collection_dense_size(&self.collection)
+            .await?
+            .map(|d| d as usize))
+    }
+
+    /// Delete the collection and create it empty at `dim`. Only this checkout's collection is
+    /// touched: the derived collection is per checkout.
+    async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+        if dim == 0 {
+            anyhow::bail!("cannot recreate the derived collection at dimension 0");
+        }
+        let qdrant = self.client().await?;
+        let mut ensured = self.ensured.lock().await;
+        // Held across both calls, so no upsert of this store sees the gap.
+        *ensured = false;
+        if qdrant.collection_exists(&self.collection).await? {
+            qdrant
+                .client
+                .delete_collection(self.collection.clone())
+                .await
+                .context("delete_collection(derived)")?;
+        }
+        qdrant
+            .ensure_artifacts_collection(&self.collection, dim as u64)
+            .await?;
+        *ensured = true;
+        Ok(())
+    }
+
+    fn metric(&self) -> DistanceMetric {
+        DistanceMetric::Cosine
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +310,25 @@ mod tests {
         store.remove(&["a".to_string()]).await.expect("remove");
         let hits = store.knn(&[1.0, 0.0], 2).await.expect("knn");
         assert_eq!(hits.len(), 1);
+        // The probe and the recreate: a collection of size 2 reports 2, and `recreate(3)` leaves
+        // it empty at 3.
+        assert_eq!(store.dimension().await.expect("dimension"), Some(2));
+        store.recreate(3).await.expect("recreate");
+        assert_eq!(store.dimension().await.expect("dimension"), Some(3));
+        assert!(store
+            .knn(&[1.0, 0.0, 0.0], 2)
+            .await
+            .expect("knn")
+            .is_empty());
+        store
+            .upsert(&[DerivedVector {
+                chunk_id: "c",
+                rel_path: "x.md",
+                vector: &[0.0, 0.0, 1.0],
+            }])
+            .await
+            .expect("upsert at the new size");
+        assert_eq!(store.knn(&[0.0, 0.0, 1.0], 2).await.expect("knn")[0].0, "c");
         let wrap = crate::retrieval::qdrant::QdrantWrap::connect("http://localhost:6334")
             .await
             .unwrap();

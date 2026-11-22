@@ -16,7 +16,7 @@ use crate::librarian::catalog::chunk::embed_input_hash;
 use crate::librarian::current_project::CurrentProject;
 use crate::librarian::derived::query::{self, ChunkForEmbed};
 use crate::librarian::derived::vectors;
-use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
+use crate::librarian::derived_vectors::{is_dimension_error, DerivedVector, DerivedVectorStore};
 use crate::librarian::embedding::{CachedEmbed, EmbeddingService};
 use crate::librarian::reindex_progress::{self, ReindexProgress};
 
@@ -155,6 +155,9 @@ fn embed_items(
 /// run embeds them again (from the cache when the cache holds them). It is not retried item by
 /// item: a store that refuses a batch is reported, and the rerun finishes the rest. A marker that
 /// cannot be recorded is an error too, and costs only a re-embed next run.
+///
+/// Returns whether the store refused the batch for its vector size ([`is_dimension_error`]): every
+/// later batch would be refused the same way, so the caller stops there.
 async fn flush_batch(
     store: &dyn DerivedVectorStore,
     sidecar: &mut Connection,
@@ -162,9 +165,9 @@ async fn flush_batch(
     model_key: &str,
     unwritten: &mut Vec<(&Item, Vec<f32>, bool)>,
     report: &mut DerivedEmbedReport,
-) {
+) -> bool {
     if unwritten.is_empty() {
-        return;
+        return false;
     }
     let upserted = {
         let batch: Vec<DerivedVector<'_>> = unwritten
@@ -177,6 +180,7 @@ async fn flush_batch(
             .collect();
         store.upsert(&batch).await
     };
+    let mut dimension_refused = false;
     match upserted {
         Ok(()) => {
             for (_, _, from_cache) in unwritten.iter() {
@@ -204,9 +208,61 @@ async fn flush_batch(
                     .errors
                     .push(format!("{}: upsert failed: {e}", item.chunk_id));
             }
+            dimension_refused = is_dimension_error(&e);
         }
     }
     unwritten.clear();
+    dimension_refused
+}
+
+/// Make the store hold vectors of the size the embedder makes (R6): compare
+/// [`DerivedVectorStore::dimension`] with the embedder's, and on a mismatch forget the store's
+/// markers in the sidecar FIRST, then [`recreate`](DerivedVectorStore::recreate) it. A crash
+/// between the two leaves vectors without markers, which re-embed: the safe direction.
+///
+/// Nothing happens when the embedder does not know its width yet (0), when the store holds
+/// nothing (`None`), or when they agree. A probe that fails is named in `report.errors` and the
+/// phase goes on: the upsert then decides, and the dimension stop in the loop caps the cost at one
+/// batch. An `Err` means the mismatch was found and the store could not be brought to the
+/// embedder's size.
+async fn recover_dimension(
+    store: &dyn DerivedVectorStore,
+    sidecar: &mut Connection,
+    store_id: &str,
+    svc: &EmbeddingService,
+    report: &mut DerivedEmbedReport,
+) -> anyhow::Result<()> {
+    let want = svc.embedder.dimensions();
+    if want == 0 {
+        return Ok(());
+    }
+    let have = match store.dimension().await {
+        Ok(have) => have,
+        Err(e) => {
+            report
+                .errors
+                .push(format!("the store's vector size could not be read: {e}"));
+            return Ok(());
+        }
+    };
+    let Some(have) = have.filter(|have| *have != want) else {
+        return Ok(());
+    };
+    let unrecoverable = |step: &str, e: anyhow::Error| {
+        anyhow::Error::from(crate::tools::RecoverableError::with_hint(
+            format!(
+                "the derived vector store holds {have}-wide vectors and the embedder makes \
+                 {want}-wide ones, and it could not be recreated ({step}: {e})"
+            ),
+            "Fix the cause and run reindex again; the store is recreated at the embedder's size.",
+        ))
+    };
+    vectors::forget_model(sidecar, store_id).map_err(|e| unrecoverable("forgetting markers", e))?;
+    store
+        .recreate(want)
+        .await
+        .map_err(|e| unrecoverable("recreating the store", e))?;
+    Ok(())
 }
 
 /// Embed the derived chunks of `project`'s checkout into its vector store.
@@ -252,15 +308,16 @@ pub async fn run(
     let store_id = store.store_id();
     let model_key = svc.model_key().map_or("", |k| k.as_str()).to_owned();
     let mut sidecar = vectors::open_in(&root)?;
+    let mut report = DerivedEmbedReport {
+        chunks: items.len(),
+        ..DerivedEmbedReport::default()
+    };
+    recover_dimension(store.as_ref(), &mut sidecar, &store_id, svc, &mut report).await?;
     let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
     // Every chunk this store may hold a vector for, under any model: the markers are keyed by
     // `(chunk_id, store_id)`, so a chunk that died under an older model has a marker only here.
     let marked_any_model = vectors::marked_ids(&sidecar, &store_id)?;
 
-    let mut report = DerivedEmbedReport {
-        chunks: items.len(),
-        ..DerivedEmbedReport::default()
-    };
     // `reembed=true` ignores every marker, as in the old phase: the escape for a marker that lies.
     let todo: Vec<&Item> = items
         .iter()
@@ -307,6 +364,7 @@ pub async fn run(
         })
         .buffer_unordered(svc.concurrency());
     futures::pin_mut!(embeddings);
+    let mut stopped_on_dimension = false;
     while let Some((item, embedded)) = embeddings.next().await {
         let CachedEmbed {
             vector, from_cache, ..
@@ -315,7 +373,7 @@ pub async fn run(
             Ok(vector) => {
                 unwritten.push((item, vector, from_cache));
                 if unwritten.len() >= UPSERT_BATCH {
-                    flush_batch(
+                    let refused = flush_batch(
                         store.as_ref(),
                         &mut sidecar,
                         &store_id,
@@ -326,6 +384,10 @@ pub async fn run(
                     .await;
                     // One cache transaction beside each store batch, as the old phase does.
                     let _ = svc.flush_cache();
+                    if refused {
+                        stopped_on_dimension = true;
+                        break;
+                    }
                 }
             }
             Err(e) => report
@@ -340,8 +402,16 @@ pub async fn run(
             publish_progress(ctx, &progress_row(done, now));
         }
     }
-    // The last, partial batch.
-    flush_batch(
+    if stopped_on_dimension {
+        report.errors.push(format!(
+            "the store refused a batch for its vector size (the embedder makes {}-wide vectors): \
+             stopped after one batch, so no marker was recorded for the rest; rerun reindex to \
+             recreate the store at the embedder's size",
+            svc.embedder.dimensions()
+        ));
+    }
+    // The last, partial batch (empty after a stop).
+    let _ = flush_batch(
         store.as_ref(),
         &mut sidecar,
         &store_id,
@@ -1135,6 +1205,15 @@ mod tests {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             self.inner.knn(query, k).await
         }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            self.inner.dimension().await
+        }
+        async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+            self.inner.recreate(dim).await
+        }
+        fn metric(&self) -> crate::librarian::derived_vectors::DistanceMetric {
+            self.inner.metric()
+        }
     }
 
     #[tokio::test]
@@ -1306,6 +1385,15 @@ mod tests {
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             self.inner.knn(query, k).await
         }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            self.inner.dimension().await
+        }
+        async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+            self.inner.recreate(dim).await
+        }
+        fn metric(&self) -> crate::librarian::derived_vectors::DistanceMetric {
+            self.inner.metric()
+        }
     }
 
     #[tokio::test]
@@ -1363,5 +1451,217 @@ mod tests {
             after["running"].as_array().unwrap().is_empty(),
             "the row is cleared when the phase ends: {after}"
         );
+    }
+
+    /// A phase over a checkout of `entries` ledger entries, embedding at `dim`, into `store`.
+    struct DimFx {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+        ctx: ToolContext,
+    }
+
+    fn dim_fx(store: Arc<dyn DerivedVectorStore>, dim: usize, entries: usize) -> DimFx {
+        let ledger = ledger(entries);
+        let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let emb = CountingEmbedder::new(dim);
+        let cache = Arc::new(VectorCache::in_memory());
+        let ctx = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store),
+            Catalog::open_in_memory().unwrap(),
+        );
+        DimFx {
+            _tmp: tmp,
+            root,
+            ctx,
+        }
+    }
+
+    impl DimFx {
+        async fn run(&self) -> Value {
+            let v = super::super::reindex::call(&self.ctx, project_args())
+                .await
+                .unwrap();
+            v.get("derived_embed")
+                .cloned()
+                .unwrap_or_else(|| panic!("no derived_embed field: {v}"))
+        }
+
+        fn model_key(&self) -> String {
+            self.ctx
+                .embedding
+                .as_ref()
+                .unwrap()
+                .model_key()
+                .unwrap()
+                .as_str()
+                .to_owned()
+        }
+
+        /// Markers under the store id, as a store left by an older, narrower model holds them.
+        fn seed_markers(&self, store_id: &str, ids: &[&str]) {
+            let mut conn = vectors::open_in(&self.root).unwrap();
+            let rows: Vec<(String, String)> = ids
+                .iter()
+                .map(|id| (id.to_string(), "stale-hash".to_string()))
+                .collect();
+            vectors::record(&mut conn, store_id, &self.model_key(), &rows).unwrap();
+        }
+    }
+
+    /// An [`InMemoryDerivedStore`] that counts, inside `recreate`, the markers its sidecar still
+    /// holds: the order forget-then-recreate, observed from the store's side.
+    struct Probing {
+        inner: InMemoryDerivedStore,
+        root: std::sync::OnceLock<PathBuf>,
+        markers_seen_in_recreate: parking_lot::Mutex<Vec<usize>>,
+    }
+
+    #[async_trait::async_trait]
+    impl DerivedVectorStore for Probing {
+        fn store_id(&self) -> String {
+            self.inner.store_id()
+        }
+        fn max_knn_k(&self) -> usize {
+            self.inner.max_knn_k()
+        }
+        async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            self.inner.upsert(items).await
+        }
+        async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+            self.inner.remove(chunk_ids).await
+        }
+        async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            self.inner.knn(query, k).await
+        }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            self.inner.dimension().await
+        }
+        async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+            let held = all_markers_of(self.root.get().unwrap(), &self.inner.store_id()).len();
+            self.markers_seen_in_recreate.lock().push(held);
+            self.inner.recreate(dim).await
+        }
+        fn metric(&self) -> crate::librarian::derived_vectors::DistanceMetric {
+            self.inner.metric()
+        }
+    }
+
+    // mutation: recreate before forgetting the markers, skip the recreate, or recreate at the
+    // store's own size.
+    #[tokio::test]
+    async fn a_dimension_change_forgets_the_markers_then_recreates_and_lands_every_chunk() {
+        let store = Arc::new(Probing {
+            inner: InMemoryDerivedStore::new().with_dimension(4),
+            root: std::sync::OnceLock::new(),
+            markers_seen_in_recreate: parking_lot::Mutex::new(Vec::new()),
+        });
+        let fx = dim_fx(store.clone(), 8, 2);
+        // The store watches the sidecar of the checkout the phase runs over.
+        store.root.set(fx.root.clone()).unwrap();
+        fx.seed_markers(IN_MEMORY, &["old-1", "old-2"]);
+        assert_eq!(all_markers_of(&fx.root, IN_MEMORY).len(), 2, "precondition");
+
+        let d = fx.run().await;
+
+        assert_eq!(
+            store.inner.recreated(),
+            vec![8],
+            "recreated once, at the embedder's size: {d}"
+        );
+        assert_eq!(
+            *store.markers_seen_in_recreate.lock(),
+            vec![0],
+            "the markers were forgotten before the store was recreated"
+        );
+        assert!(errors(&d).is_empty(), "{d}");
+        assert!(n(&d, "chunks") > 0, "{d}");
+        assert_eq!(
+            n(&d, "embedded"),
+            n(&d, "chunks"),
+            "every chunk landed: {d}"
+        );
+        assert_eq!(
+            all_markers_of(&fx.root, IN_MEMORY),
+            live_of(&fx.root),
+            "a marker for each live chunk, none for the old ones"
+        );
+    }
+
+    /// A store whose probe cannot tell its size and that refuses every upsert for it.
+    struct Refusing {
+        upserts: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl DerivedVectorStore for Refusing {
+        fn store_id(&self) -> String {
+            IN_MEMORY.to_string()
+        }
+        fn max_knn_k(&self) -> usize {
+            usize::MAX
+        }
+        async fn upsert(&self, _items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            self.upserts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            anyhow::bail!("Wrong input: Vector dimension error: expected dim: 4, got 8")
+        }
+        async fn remove(&self, _chunk_ids: &[String]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn knn(&self, _query: &[f32], _k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            Ok(Vec::new())
+        }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            Ok(None)
+        }
+        async fn recreate(&self, _dim: usize) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn metric(&self) -> crate::librarian::derived_vectors::DistanceMetric {
+            crate::librarian::derived_vectors::DistanceMetric::Cosine
+        }
+    }
+
+    // mutation: keep flushing after a dimension error, or drop the dimension from the report.
+    #[tokio::test]
+    async fn a_dimension_error_the_probe_missed_stops_the_loop_after_one_batch() {
+        let store = Arc::new(Refusing {
+            upserts: std::sync::atomic::AtomicUsize::new(0),
+        });
+        // More chunks than two batches: a loop that went on would upsert again.
+        let fx = dim_fx(store.clone(), 8, 140);
+        let d = fx.run().await;
+        assert!(
+            live_of(&fx.root).len() > 2 * UPSERT_BATCH,
+            "precondition: more than two batches"
+        );
+        assert_eq!(
+            store.upserts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{d}"
+        );
+        let errs = errors(&d);
+        assert!(
+            errs.iter().any(|e| e.to_lowercase().contains("dimension")),
+            "the errors name the dimension: {d}"
+        );
+        assert!(
+            all_markers_of(&fx.root, IN_MEMORY).is_empty(),
+            "no marker for a batch that did not land"
+        );
+        assert_eq!(n(&d, "embedded"), 0, "{d}");
+    }
+
+    // mutation: recreate whenever the store reports a size.
+    #[tokio::test]
+    async fn a_matching_dimension_does_not_recreate() {
+        let store = Arc::new(InMemoryDerivedStore::new().with_dimension(8));
+        let fx = dim_fx(store.clone(), 8, 2);
+        let d = fx.run().await;
+        assert!(store.recreated().is_empty(), "{d}");
+        assert!(errors(&d).is_empty(), "{d}");
+        assert_eq!(n(&d, "embedded"), n(&d, "chunks"), "{d}");
     }
 }

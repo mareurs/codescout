@@ -484,7 +484,9 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
 /// impossible to encounter) still resolves instead of silently returning
 /// `None`.
 #[cfg(feature = "server-stack")]
-fn dense_vector_size(info: &qdrant_client::qdrant::GetCollectionInfoResponse) -> Option<u64> {
+pub(crate) fn dense_vector_size(
+    info: &qdrant_client::qdrant::GetCollectionInfoResponse,
+) -> Option<u64> {
     use qdrant_client::qdrant::vectors_config::Config;
     let vectors_config = info
         .result
