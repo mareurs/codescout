@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: '`memory(action="delete")` answers ok for a topic only the project''s secondary layout holds, leaves the file and the listing, and may delete the topic''s searchable copy'
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
 unverified: 'Not established: the probe of 2026-11-19 was a temporary test that was removed after it ran, and it was not re-run when this file was written (the evidence is that run, read from the task report, plus the code read again today); the deletion of the topic''s semantic point is read from the code (`mod.rs:1414-1430`) and was never run, so it is not known that a search by meaning stops finding the topic; whether the dashboard delete path has the same blind spot; whether a worktree session with a secondary-only topic behaves the same. No fix exists, so there is no regression test.'
@@ -77,3 +79,7 @@ Add the check to the `delete` arm before the semantic-point deletion, with a red
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/trackers/capability-proposals.md` `CAP-14`
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+
+## Closed
+
+Fixed by efe4ddfe3 (patch-id 3e1d05b33702e0e949bbddd02b6c2b97b1dee829), on experiments, not pushed. The delete arm of `memory` now calls `intent::held_only_by_the_other_layout` before it touches the file, the listing or the semantic copy, and refuses a topic that only the other layout holds. Test `delete_of_a_topic_only_the_other_layout_holds_is_refused_and_removes_nothing` was red before the fix. A mutation probe that removes the check turns it red again. The probe was proven applied with cmp. The full gate was not green on this branch because of the open flake in `two_flushes_at_once_commit_once` (see its bug entry), which is independent of this change.
