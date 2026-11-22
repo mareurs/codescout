@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: mitigated
 title: '`doc(find)` returns a page shorter than its limit after dropping rows, and the box listing reads a short page as the last one'
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> mitigated codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
-unverified: 'Not established: everything in Symptom is read from the code and was not run (no short page was produced); whether a stale refused row exists in any real catalog (the code comment names a window before a reindex clears it); whether the `box_query` page can be full of main twins in a worktree session (box writes are refused there, reads are allowed); the claim that the loop in (c) does not end follows from the clamp and the `items.len() < PAGE` condition, not from a run. No fix exists, so there is no regression test.'
+unverified: 'RESOLVED: the semantic-path drop of a worktree twin was reproduced by a test and is now counted and named. Not established: the read-door drop was not exercised by a test (only the code path is shared); box_query was tested through page_full, not end to end with a real dropped row; the page is still not refilled, so a caller that needs full pages still gets short ones; the offset clamp of the original report (more than 100,200 rows) was not looked at.'
 ---
 
 ## Summary
@@ -50,15 +52,20 @@ None beyond reading. Source: whole-branch review of `feat/memory-intent-core-202
 
 ## Fix
 
-Not started. State on 2026-11-22 at `50cb31aec`, read from the code and not run: symptoms (a) and (c) no longer apply to the box verbs, because `live_entries` (`src/memory/intent/boxes.rs`) reads the box folder whole when no `semantic` is given, and no loop in `src` stops on `items.len() < PAGE` any more; the twins of a worktree session are left out in SQL on the non-semantic path (`9cfcb2e7d`, `355f8b0a1`). What remains is the semantic path: `semantic_find` fills the page, then `find.rs` drops the main twins (`rows.retain(!shadowed…)`) and the rows the read door refuses (`listing_refusal`), and `starvation` is computed before the drop, so no hint says the page lost rows; `box_query` then reads `items.len() >= room` after the drop as the page-full test, and can answer `has_more: false` while more entries match. It needs a semantic query in a worktree session (twins on the page) or a refused row on the page. A smaller fix than the two layers below: `doc(find)` counts the rows it drops after the fill and says so in a hint (for example `dropped_after_page`, as `cap_suppressed` does), and `box_query` takes `has_more` from `items.len() + dropped >= room`. The hint changes the agent-facing surface of `doc(find)`, whose budget tests may ask for room. The original design follows. Two layers. In `doc(find)`: apply the refusal and the twin exclusion before the page is cut (in SQL or by refilling the page), or report the number of rows dropped after the cut (`dropped_after_page`) so that a caller can tell. In the box verbs: do not stop a listing on `items.len() < PAGE`; stop when `doc(find)` says the page was the last (a count, or a `has_more`), and refuse or say when the offset clamp bites. The related bug `docs/trackers/ledgers/bugs/2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is.md` is the same page-length blindness on the semantic path.
+Mitigated in 09bd67b53: `doc(find)` counts the rows it drops after the page is filled (the main twin of a worktree shadow, a row the read door refuses) and says so in `hints.dropped_after_page` with a hint (silent at zero), on both paths; `box_query` takes the page-full test from `items + dropped_after_page >= room` (`page_full` in `src/memory/intent/boxes.rs`). The page is not refilled and the filters are not moved before the cut, so the page is still shorter than `limit`; it now says why. Earlier state, 2026-11-22 at `50cb31aec`, read from the code and not run: symptoms (a) and (c) no longer apply to the box verbs, because `live_entries` (`src/memory/intent/boxes.rs`) reads the box folder whole when no `semantic` is given, and no loop in `src` stops on `items.len() < PAGE` any more; the twins of a worktree session are left out in SQL on the non-semantic path (`9cfcb2e7d`, `355f8b0a1`). What remains is the semantic path: `semantic_find` fills the page, then `find.rs` drops the main twins (`rows.retain(!shadowed…)`) and the rows the read door refuses (`listing_refusal`), and `starvation` is computed before the drop, so no hint says the page lost rows; `box_query` then reads `items.len() >= room` after the drop as the page-full test, and can answer `has_more: false` while more entries match. It needs a semantic query in a worktree session (twins on the page) or a refused row on the page. A smaller fix than the two layers below: `doc(find)` counts the rows it drops after the fill and says so in a hint (for example `dropped_after_page`, as `cap_suppressed` does), and `box_query` takes `has_more` from `items.len() + dropped >= room`. The hint changes the agent-facing surface of `doc(find)`, whose budget tests may ask for room. The original design follows. Two layers. In `doc(find)`: apply the refusal and the twin exclusion before the page is cut (in SQL or by refilling the page), or report the number of rows dropped after the cut (`dropped_after_page`) so that a caller can tell. In the box verbs: do not stop a listing on `items.len() < PAGE`; stop when `doc(find)` says the page was the last (a count, or a `has_more`), and refuse or say when the offset clamp bites. The related bug `docs/trackers/ledgers/bugs/2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is.md` is the same page-length blindness on the semantic path.
 
 ## Tests added
 
-None. The bug is open.
+`a_semantic_page_that_dropped_a_row_after_it_was_filled_says_how_many` and `a_semantic_page_that_dropped_nothing_carries_no_dropped_after_page` in `src/librarian/tools/find.rs` (a worktree session, a main twin and its shadow both ranked; the first red before the change, on the missing hint), `a_page_that_lost_rows_after_it_was_filled_counts_as_full` in `src/memory/intent/boxes.rs` (red before, on the old page-full test). Three mutations (hint removed, dropped rows ignored by `page_full`, count forced to zero) were each killed. The whole lean lib suite passed (12040). Not tested: a row the read door refuses as the dropped row; `box_query` end to end with a dropped row.
 
 ## Workarounds
 
 For a box that looks short, list with the non-semantic `doc(find)` and a `rel_path` filter and a `limit` below 200, or read the folder with `tree`. In a worktree session, use a pinned call to the main checkout for box reads.
+
+## Fix provenance
+
+- **SHA:** 09bd67b53 (experiments)
+- **patch-id:** 650c6f1256b0ada574fa527af9fe8f79c86c91f2
 
 ## Resume
 
@@ -71,3 +78,7 @@ Only the semantic path remains (see Fix). Write one test in `src/librarian/tools
 - `docs/issues/2026-11-17-find-more-in-scope-undercounts-by-the-main-twins-before-the-offset-in-a-worktree-session.md` (the same overlay arithmetic for the hint counts)
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+
+## Closed
+
+Mitigated in 09bd67b53: the page now says how many rows it dropped after filling; the page is not refilled.
