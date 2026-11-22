@@ -89,7 +89,11 @@ and the `## Making a box` section of `.codescout/harness.md` states it too.
   `the_same_stem_outside_the_excluded_subtree_is_still_refused`,
   `without_a_key_space_file_a_template_stem_still_holds_its_key`,
   `a_malformed_key_space_file_is_refused_by_name`. Mutation: removing the `is_outside` filter fails
-  the first two.
+  the first two. On 2026-11-22 the fourth was replaced by
+  `a_malformed_key_space_file_with_no_holder_does_not_stop_a_create` and
+  `a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create`: an unreadable
+  key-space file now counts as an empty key space (operator ruling, residual
+  `a-malformed-key-space-toml-in-the-working-tree-refuses-every`).
 - `tests/cli_box.rs`: `a_repository_singleton_template_makes_its_one_ledger` (no longer ignored;
   also runs the key gate over the made repository), and
   `a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy`.

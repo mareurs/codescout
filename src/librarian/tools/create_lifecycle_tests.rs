@@ -838,15 +838,38 @@ async fn without_a_key_space_file_a_template_stem_still_holds_its_key() {
     assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
 }
 
-/// A key-space file that does not parse is refused by name, as the gate refuses it.
+/// A key-space file that does not parse is read as an empty key space (operator ruling
+/// 2026-11-22): every path then counts, so the door is only stricter than the gate. With no other
+/// document holding the key, the create goes through, so a half-edited file of a peer does not
+/// stop every create in a shared checkout.
 #[tokio::test]
-async fn a_malformed_key_space_file_is_refused_by_name() {
+async fn a_malformed_key_space_file_with_no_holder_does_not_stop_a_create() {
     let tmp = checkout(&[(KEY_SPACE, "exclude = [\n")]);
+    let ctx = mk_ctx(tmp.path());
+
+    call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+
+    assert!(tmp.path().join(NEW_README).is_file());
+}
+
+/// With the same malformed file, a path the valid file would exclude counts as a holder, so the
+/// door refuses. The refusal names the holder and the file that could not be read.
+#[tokio::test]
+async fn a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create() {
+    let tmp = checkout(&[
+        (KEY_SPACE, "exclude = [\n"),
+        (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
+    ]);
     let ctx = mk_ctx(tmp.path());
 
     let text = refusal(&ctx, new_ledger(ledger_schema())).await;
 
-    assert!(text.contains(KEY_SPACE), "{text}");
+    assert!(text.contains(TEMPLATE_FILE), "names the holder: {text}");
+    assert!(
+        text.contains(KEY_SPACE),
+        "names the unreadable file: {text}"
+    );
+    assert_one_remedy(&text);
     assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
 }
 
