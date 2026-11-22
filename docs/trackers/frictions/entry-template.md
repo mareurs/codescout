@@ -1,0 +1,40 @@
+---
+kind: tracker
+status: active
+title: "Frictions — entry template and vocabularies"
+tags:
+  - frictions
+  - template
+---
+
+# Frictions — entry template and vocabularies
+
+This tracker holds the template of a friction entry and the vocabularies of its fields. The rules for entries and the verbs are in [the frictions ledger](../ledgers/frictions/readme.md). This file has no entry prefix, so you can edit it directly.
+
+## Vocabularies
+
+**Kind:** `wrong-guidance` · `misleading-output` · `gate-too-strict` · `gate-too-loose` ·
+`param-confusion` · `missing-capability` · `silent-failure` · `discoverability` ·
+`hint-ineffective` · `latency` · `other`.
+
+**Status:** `open` (measured, not yet fixed) · `fixing` (a fix is in flight, name the branch) ·
+`fixed-verified` (fix shipped and a re-measurement shows the flatline) · `wontfix` (decision
+recorded in the entry) · `not-a-friction` (re-measurement showed healthy recovery).
+
+**Severity** (anchored on recovery cost, not on volume): `low` — recovers in one call;
+`med` — needs two or more calls, or routes around the tool; `high` — silent wrong result,
+lost work, or no recovery.
+
+## Template for new entries
+
+**Observed:** what happened, in one or two sentences: the tool, the call, the result, and what you expected instead.
+
+**Query:** the SQL or script that produced each number (rule 1 of "Rules for entries"). An `inbox` entry may leave this label and the next three out. `codescout box frictions promote` refuses until all four are present.
+
+**Window:** the UTC period of the data.
+
+**Corpus:** which rows, and how many. `usage.db` records MCP calls only, so every rate is partial.
+
+**Recovery sample:** at least five rows, and what the next calls were (rule 2 of "Rules for entries"): fixed on the next call, needed two or more calls, routed around, or abandoned. One `- ` line per row, at least five lines:
+
+- row <id>: <what the next calls were>
