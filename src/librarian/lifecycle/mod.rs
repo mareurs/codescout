@@ -16,5 +16,6 @@ pub mod schema;
 pub mod table;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod timeline;
 pub mod tree;
 pub mod write;

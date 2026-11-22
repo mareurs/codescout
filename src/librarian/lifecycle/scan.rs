@@ -57,7 +57,7 @@ pub struct LifecycleReport {
 ///   parsed): with either, `ls-files` lists only the files under `docs/trackers`.
 /// - `GIT_GLOB_PATHSPECS`: `ls-files` lists no Markdown file in a subfolder outside
 ///   `docs/trackers`.
-fn git(root: &Path) -> Command {
+pub(super) fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
     for var in GIT_REDIRECTING_ENV.iter().chain(&PATHSPEC_ENV) {
