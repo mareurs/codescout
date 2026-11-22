@@ -144,7 +144,7 @@ def test_a_door_write_counts_as_a_write_and_a_door_read_does_not(wt):
 # its JSON spelling, so the scan must read the same targets from it. Each pair is the short command
 # and the door input it stands for; the test compares the two spellings, so a change to how the JSON
 # form is read moves both.
-# Issue: docs/issues/2026-11-22-file-provenance-does-not-read-the-doc-short-form.md
+# Issue: docs/issues/archive/2026-11-22-file-provenance-does-not-read-the-doc-short-form.md
 CREATE = {"action": "create", "rel_path": "docs/n.md"}
 UPDATE_BY_ID = {"action": "update", "id": "fixture-artifact-id"}
 SHORT_PAIRS = [

@@ -1,13 +1,15 @@
 ---
-id: '02f10a93623a71be'
+id: df1e243c099a015e
 kind: bug
-status: open
+status: fixed
 title: 'file-provenance does not read the doc short form: a codescout doc create or update leaves no write target'
 tags:
 - cluster/selector-narrower-than-its-population
+closed: 2026-11-22
 opened: 2026-11-22
 owner: marius
 severity: low
+unverified: 'fmt-mine.sh was not run on a file written only through the short form, before or after the fix, so the claim in Evidence that it refuses such a file rests on reading lines 89-91 of it. No end-to-end scan isolated the short form: the file tested also had a JSON-form write.'
 ---
 
 # BUG: file-provenance does not read the doc short form: a codescout doc create or update leaves no write target
@@ -59,11 +61,11 @@ N/A
 
 ## Fix
 
-Planned: `write_targets.door_calls` also returns one door-shaped object for each `codescout doc create|update|move|link` in the shell syntax of a command, so `static_targets` and `catalog_targets` need no change. Create gives `{"action":"create","rel_path":…}`, update gives `{"action":"update","id":…}`, move gives `{"action":"move","id":…,"new_rel_path":…}`, link gives `{"action":"link","src_id":…,"dst_id":…}`. Every shape that is not certain stays UNKNOWN, as for the JSON form: `--project`, `--repo` on create, `$` or a backtick in a field that names a target, an unknown flag, a missing id or path.
+Done in 9cb404de6: `write_targets.door_calls` also returns one door-shaped object for each `codescout doc create|update|move|link` in the shell syntax of a command, so `static_targets` and `catalog_targets` need no change. Create gives `{"action":"create","rel_path":…}`, update gives `{"action":"update","id":…}`, move gives `{"action":"move","id":…,"new_rel_path":…}`, link gives `{"action":"link","src_id":…,"dst_id":…}`. Every shape that is not certain stays UNKNOWN, as for the JSON form: `--project`, `--repo` on create, `$` or a backtick in a field that names a target, an unknown flag, a missing id or path.
 
 ## Tests added
 
-Pending: parametrized cases in `tests/test_door_write_targets.py`, red first.
+`tests/test_door_write_targets.py`: 12 short commands, each with the targets of its JSON form (25 cases red first, 155 green); 17 shapes that attribute nothing; the write/read split; shell tools only. Mutation: with the literal-target check removed, 2 tests failed. A mutation of the `--project` refusal survives, and it is an equivalent one: the value of the flag becomes an extra positional argument, which the rule against extra positionals refuses.
 
 ## Workarounds
 
@@ -71,7 +73,12 @@ Use `codescout call doc '<json>'` for a write whose file a session must format w
 
 ## Resume
 
-Write the cases, see them red, extend `door_calls`, run `tests/test_door_write_targets.py` and the rest of the Python lane.
+None. Gate on experiments, 2026-11-22: FMT, CLIPPY, LEAN and DEFAULT exit 0, Python light lane 2342 passed.
+
+## Fix provenance
+
+- **SHA:** `9cb404de6` (`experiments`)
+- **patch-id:** `92d8b432b897`
 
 ## References
 
