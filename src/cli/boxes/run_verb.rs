@@ -29,11 +29,17 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use super::commit::{commit_new_entries, CommitOutcome};
+use super::commit::CommitOutcome;
 use super::names::{plain_name, script, verbs, STATE_DIR};
+use super::record::{
+    record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
+};
+use super::write::worktree_refusal_text;
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::schema::CommitMode;
+use crate::memory::intent::boxes::linked_worktree;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
 #[derive(Debug, PartialEq, Eq)]
@@ -315,24 +321,36 @@ fn launch(
 /// `reason` is set to the one line [`reason_of`] makes of the end of the verb's output when the verb
 /// exited non-zero, and to the words of the commit step when the verb exited 0 and the step failed;
 /// otherwise it is left as it was.
-pub fn run_and_commit(
+pub(super) fn run_and_commit(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
+    rec: &Recorder,
     reason: &mut String,
 ) -> Result<i32> {
-    run_and_commit_to(exe, root, key, verb, args, &mut std::io::stderr(), reason)
+    run_and_commit_to(
+        exe,
+        root,
+        key,
+        verb,
+        args,
+        rec,
+        &mut std::io::stderr(),
+        reason,
+    )
 }
 
 /// [`run_and_commit`] printing what the commit step did to `out`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_and_commit_to(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
+    rec: &Recorder,
     out: &mut dyn std::io::Write,
     reason: &mut String,
 ) -> Result<i32> {
@@ -346,6 +364,19 @@ pub(super) fn run_and_commit_to(
             .find(|c| c.dir == loaded.dir)?;
         Some((loaded.dir.clone(), node.schema.clone()))
     });
+    // A batched box records its files for a flush that commits on this checkout's `HEAD`: from a
+    // linked worktree the entries would not be reachable from the next call, so a verb that
+    // creates them is refused before it runs, as a core write is.
+    if schema
+        .as_ref()
+        .is_some_and(|(_, s)| s.commit == CommitMode::Batched)
+    {
+        if let Some(wt) = linked_worktree(root) {
+            return Err(anyhow::Error::new(NotDone(worktree_refusal_text(
+                key, verb, &wt,
+            ))));
+        }
+    }
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
         *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
@@ -358,9 +389,33 @@ pub(super) fn run_and_commit_to(
     // From here the verb has run and may have created files: whatever goes wrong is reported with
     // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. A
     // failed commit step hands its reason to the row: the text on `out` is for the person.
-    let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
-    *reason = commit_reason(&result);
-    Ok(conclude(result, &ran, out))
+    let landing = Landing {
+        root,
+        dir: &dir,
+        schema: &schema,
+        key,
+        verb,
+        rec,
+        // The verb ran unlocked (its own door calls take the lock); the records are written under it.
+        lock: Lock::Take,
+    };
+    match record_or_commit(&landing, Writes::Created(&ran)) {
+        Step::Commit(result) => {
+            *reason = commit_reason(&result);
+            Ok(conclude(result, &ran, out))
+        }
+        Step::Pending => {
+            let _ = writeln!(out, "{PENDING}");
+            Ok(ran.code)
+        }
+        // The files are written: a record that failed is said with the lines that commit them,
+        // never a `NOT DONE`.
+        Step::NotRecorded(why) => {
+            say_not_recorded(out, key, verb, &why, &ran.created);
+            Ok(ran.code)
+        }
+        Step::Line => Ok(ran.code),
+    }
 }
 
 /// A verb that exited non-zero is never committed. When it created files first, say so: they stay
@@ -819,7 +874,16 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 3);
         assert_eq!(
-            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            run_and_commit(
+                &exe,
+                r.path(),
+                "l",
+                "file",
+                &[],
+                &Recorder::none(),
+                &mut String::new()
+            )
+            .unwrap(),
             3
         );
     }
@@ -860,6 +924,7 @@ mod tests {
             "l",
             "file",
             &[],
+            &Recorder::none(),
             &mut out,
             &mut String::new(),
         )
@@ -880,7 +945,16 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 0);
         assert_eq!(
-            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            run_and_commit(
+                &exe,
+                r.path(),
+                "l",
+                "file",
+                &[],
+                &Recorder::none(),
+                &mut String::new()
+            )
+            .unwrap(),
             0
         );
     }
@@ -895,6 +969,7 @@ mod tests {
             "l",
             "nope",
             &[],
+            &Recorder::none(),
             &mut String::new(),
         ));
         assert!(reason.contains("\"nope\""), "{reason}");
@@ -949,5 +1024,170 @@ mod tests {
 
     fn not_done_code(r: Result<i32>) -> String {
         r.unwrap_err().downcast::<NotDone>().unwrap().0
+    }
+    // ---- a batched box records the files a script verb created ---------------------------------
+
+    use super::super::batch::{self, Blob};
+    use super::super::commit::tests::{readme_line, repo_with_readme, T};
+
+    const NEW_A: &str = "docs/trackers/ledgers/l/new-a.md";
+    const NEW_B: &str = "docs/trackers/ledgers/l/new-b.md";
+
+    /// A stand-in for the `codescout` binary that really writes `files` (repo-relative) in the
+    /// project it is given, reports each as created and exits with `code`. It lives in `dir`.
+    fn stub_writing(dir: &Path, files: &[&str], code: i32) -> std::path::PathBuf {
+        let path = dir.join("stub-writing.sh");
+        let mut text = String::from("#!/bin/sh\n");
+        for f in files {
+            // `$3` is the project: the argv is `py --project <root> <script>`.
+            text.push_str(&format!(
+                "printf 'made\\n' > \"$3/{f}\"\necho {f} >> \"$CODESCOUT_BOX_CREATED\"\n"
+            ));
+        }
+        text.push_str(&format!("exit {code}\n"));
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// A git repository with the box `l` (`commit: batched`) and its verb `file`.
+    fn batched_repo() -> T {
+        let t = repo_with_readme(&readme_line("commit: batched\n"));
+        t.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        t
+    }
+
+    fn session(sid: &str) -> Recorder {
+        Recorder::new(Some(sid.to_string()), None)
+    }
+
+    /// `run_and_commit_to` in `t` as the session `rec`; the exit code and what went to `out`.
+    fn run_in(
+        exe: &Path,
+        root: &Path,
+        rec: &Recorder,
+        reason: &mut String,
+    ) -> Result<(i32, String)> {
+        let mut out = Vec::new();
+        let code = run_and_commit_to(exe, root, "l", "file", &[], rec, &mut out, reason)?;
+        Ok((code, String::from_utf8(out).unwrap()))
+    }
+
+    // mutation: `run_and_commit_to` commits a batched box's files, or records none.
+    #[test]
+    fn run_and_commit_records_the_files_a_script_verb_created_in_a_batched_box() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A, NEW_B], 0);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            out,
+            "pending: committed at the end of the turn (codescout box flush)\n"
+        );
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), head, "no commit");
+        let set = batch::read_records(t.repo.path()).unwrap();
+        let recs: Vec<_> = set.by_session.get("s1").cloned().unwrap_or_default();
+        let paths: Vec<&str> = recs.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, [NEW_A, NEW_B]);
+        for r in &recs {
+            assert_eq!((r.verb.as_str(), r.box_key.as_str()), ("file", "l"));
+            assert_eq!(r.pre, Blob::Absent);
+            assert_eq!(r.post, Blob::Id(t.g(&["hash-object", &r.path])), "{r:?}");
+        }
+    }
+
+    // mutation: a script verb of a batched box with no session id records instead of committing.
+    #[test]
+    fn a_script_verb_of_a_batched_box_without_a_session_id_commits_at_once() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let (code, out) =
+            run_in(&exe, t.repo.path(), &Recorder::none(), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(out.starts_with("committed "), "{out}");
+        assert!(!out.contains("batched"), "{out}");
+        assert_eq!(t.g(&["rev-parse", "HEAD~1"]), head);
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: the filter of `commit::refusal` is skipped for a recorded file.
+    #[test]
+    fn a_file_the_commit_step_would_refuse_is_not_recorded() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        // The verb reports a file that was there before it ran.
+        t.write(NEW_A, "mine\n");
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.starts_with(&format!(
+                "not committed: {NEW_A} existed before the verb ran\n  {NEW_A}\n"
+            )),
+            "{out}"
+        );
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    #[test]
+    fn a_script_verb_that_creates_nothing_records_nothing() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[], 0);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!((code, out.as_str()), (0, ""));
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    #[test]
+    fn a_failing_script_verb_records_nothing() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 3);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 3);
+        assert!(out.contains("not committed: the verb exited 3"), "{out}");
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: the worktree check is skipped, or runs after the verb.
+    #[test]
+    fn a_script_verb_of_a_batched_box_is_refused_in_a_linked_worktree() {
+        let t = batched_repo();
+        let wt = t.repo.path().join("wt");
+        t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let main =
+            crate::util::fs::to_forward_slash(&std::fs::canonicalize(t.repo.path()).unwrap());
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        // The worktree holds the readme but not the untracked verb: the refusal comes first.
+        let reason =
+            not_done(run_in(&exe, &wt, &session("s1"), &mut String::new()).map(|_| unreachable!()));
+        assert!(
+            reason.contains(&format!("linked worktree of the main checkout {main}:")),
+            "{reason}"
+        );
+        // The stub writes `NEW_A` when it runs: absent here, present in the control run below.
+        assert!(!wt.join(NEW_A).exists(), "the verb did not run");
+        // A box that is not batched keeps running in a worktree (as it did before).
+        let plain = repo_with_readme(&readme_line(""));
+        plain.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        let pwt = plain.repo.path().join("wt");
+        plain.g(&["worktree", "add", "-q", pwt.to_str().unwrap()]);
+        let pwt = std::fs::canonicalize(&pwt).unwrap();
+        std::fs::create_dir_all(pwt.join(".codescout/scripts/l")).unwrap();
+        std::fs::write(
+            pwt.join(".codescout/scripts/l/file.py"),
+            "\"\"\"File.\"\"\"\n",
+        )
+        .unwrap();
+        let (code, out) = run_in(&exe, &pwt, &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(pwt.join(NEW_A).is_file(), "the control run ran the verb");
     }
 }

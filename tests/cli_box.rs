@@ -530,6 +530,11 @@ fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entr
 /// The ledger `l` with a verb that files one entry, `commit: new-entries` in its readme, and a
 /// local identity and hooks folder so no machine configuration is read.
 fn committing_box(fx: &Fixture) {
+    committing_box_as(fx, "new-entries");
+}
+
+/// [`committing_box`] with `commit: <mode>` in the readme.
+fn committing_box_as(fx: &Fixture, mode: &str) {
     box_with_verb(
         fx,
         "mk",
@@ -542,7 +547,7 @@ fn committing_box(fx: &Fixture) {
         &readme,
         text.replace(
             "initial_status: open\n",
-            "initial_status: open\ncommit: new-entries\n",
+            &format!("initial_status: open\ncommit: {mode}\n"),
         ),
     )
     .unwrap();
@@ -556,6 +561,71 @@ fn committing_box(fx: &Fixture) {
     );
     git(&fx.root, &["add", "docs/trackers/ledgers/l/readme.md"]);
     git(&fx.root, &["commit", "-q", "-m", "commit on"]);
+}
+
+/// The script verb of a batched box (`frictions note` is one) files its entry through
+/// `codescout.doc.create`: the entry is recorded, nothing is committed, and `box flush` commits it.
+#[test]
+fn frictions_note_style_verb_records_and_flush_commits() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed_in(&fx, Some("s-batch"), &["l", "mk"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert!(
+        text(&out.stderr)
+            .contains("pending: committed at the end of the turn (codescout box flush)"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        !text(&out.stderr).contains("batched"),
+        "the refusal text of the commit step does not reach the person: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit yet");
+    let record = std::fs::read_to_string(fx.root.join(".codescout/state/batched/s-batch.jsonl"))
+        .expect("a record file for the session");
+    assert_eq!(record.lines().count(), 1, "{record}");
+    assert!(
+        record.contains("\"verb\":\"mk\"") && record.contains("-first.md"),
+        "{record}"
+    );
+    assert!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+            .starts_with("?? docs/trackers/ledgers/l/"),
+        "the entry is in the working tree, untracked"
+    );
+
+    let out = boxed_in(&fx, Some("s-batch"), &["flush"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.lines().count() == 1
+            && files.starts_with("docs/trackers/ledgers/l/")
+            && files.ends_with("-first.md"),
+        "{files}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    assert!(
+        !fx.root
+            .join(".codescout/state/batched/s-batch.jsonl")
+            .exists(),
+        "the flush removed the committed record"
+    );
 }
 
 #[test]

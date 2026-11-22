@@ -20,7 +20,9 @@
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is
 //! closed already being refused. All take `--text FIELD SOURCE` and `--encoded` as `add` does. None
 //! commits: the answer is the key and the one `git add -- <path> && git commit -m … -- <path>` line
-//! to run ([`commit_line`]).
+//! to run ([`commit_line`]). In a box that says `commit: batched`, `add`, `now`, `edit` and `close` of
+//! a session record the write instead ([`record_or_commit`]) and the answer is the key and
+//! [`PENDING`]; `codescout box flush` commits it.
 //!
 //! Input: `--title T`, `--kind K`, `--status S`, `--text <field> <source>` (repeatable, `-` is
 //! stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
@@ -40,9 +42,13 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
-use super::commit::commit_new_entries;
+use super::batch;
 use super::door::LibrarianDoor;
 use super::read::{resolve, rows, Row};
+use super::record::{
+    changed_files, commit_line, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step,
+    Writes, PENDING,
+};
 use super::run_verb::{commit_reason, conclude, files_in, VerbRun};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::cli::text_fields::{
@@ -50,13 +56,13 @@ use crate::cli::text_fields::{
     TextArg,
 };
 use crate::librarian::lifecycle::collection::{load_collection, load_collection_lenient};
+use crate::librarian::lifecycle::schema::CommitMode;
 use crate::memory::intent::boxes::{
     box_close_with, box_edit, box_now, file_entry, linked_worktree, normalise, DocDoor,
     LinkedWorktree, LiveDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{box_reaffirm, box_supersede, file_decision};
 use crate::tools::RecoverableError;
-use crate::util::text::shell_quote;
 
 /// A refusal of a write: the reason (one line) and what to do, which may span lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -427,6 +433,14 @@ fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
         )),
     }
 }
+/// [`worktree_refusal`] as the text of one `NOT DONE`: the reason, then the hint on the next line.
+pub(super) fn worktree_refusal_text(key: &str, verb: &str, wt: &LinkedWorktree) -> String {
+    let r = worktree_refusal(key, verb, wt);
+    match r.hint {
+        Some(hint) => format!("{}\n{hint}", r.reason),
+        None => r.reason,
+    }
+}
 
 /// The context of `cli::open_ctx` for the project at `root`.
 pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::ToolContext> {
@@ -436,6 +450,19 @@ pub(super) async fn context_of(root: &Path) -> Result<crate::librarian::tools::T
         no_color: true,
     };
     crate::cli::open_ctx(&opts).await
+}
+/// The answer of a `now`, `edit` or `close` that wrote and recorded: the key of the entry and the
+/// pending line (`--json`: `"commit": null` and `"pending": true`).
+fn pending_answer(json: bool, key: &str, entry_key: &str, rel: &str) -> Outcome {
+    let stdout = if json {
+        format!(
+            "{}\n",
+            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "pending": true})
+        )
+    } else {
+        format!("{entry_key}\n{PENDING}\n")
+    };
+    Outcome { code: 0, stdout }
 }
 
 /// `codescout box <key> add <args>` in the checkout `root`, through the librarian door: refuse a
@@ -450,6 +477,7 @@ pub async fn add(
     json: bool,
     stdin: &mut dyn Read,
     reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
     if let Some(wt) = linked_worktree(root) {
         return Ok(refused(json, &worktree_refusal(key, "add", &wt)));
@@ -461,7 +489,16 @@ pub async fn add(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} add")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(file(&door, key, &entry, json, &mut std::io::stderr(), reason).await)
+    Ok(file(
+        &door,
+        key,
+        &entry,
+        json,
+        &mut std::io::stderr(),
+        reason,
+        rec,
+    )
+    .await)
 }
 
 /// File `entry` in the box `key` through `door` ([`file_entry`]), then commit it when the readme
@@ -474,6 +511,7 @@ async fn file(
     json: bool,
     notes: &mut dyn Write,
     reason: &mut String,
+    rec: &Recorder,
 ) -> Outcome {
     let root = door.root();
     // Read before the entry is filed, as a script verb's run does: the files of the box folder
@@ -523,6 +561,7 @@ async fn file(
         },
         str::to_string,
     );
+    let mut pending = false;
     let code = match plan {
         Some((dir, schema, before)) => {
             let run = VerbRun {
@@ -532,19 +571,45 @@ async fn file(
                 stdout_tail: String::new(),
                 stderr_tail: String::new(),
             };
-            let result = commit_new_entries(root, &dir, &schema, key, "add", &run);
-            *reason = commit_reason(&result);
-            conclude(result, &run, notes)
+            let landing = Landing {
+                root,
+                dir: &dir,
+                schema: &schema,
+                key,
+                verb: "add",
+                rec,
+                lock: Lock::Held,
+            };
+            match record_or_commit(&landing, Writes::Created(&run)) {
+                Step::Commit(result) => {
+                    *reason = commit_reason(&result);
+                    conclude(result, &run, notes)
+                }
+                Step::Pending => {
+                    pending = true;
+                    0
+                }
+                // The entry is filed: a record that failed is said, never a `NOT DONE`.
+                Step::NotRecorded(why) => {
+                    say_not_recorded(notes, key, "add", &why, std::slice::from_ref(&rel));
+                    0
+                }
+                Step::Line => 0,
+            }
         }
         None => 0,
     };
-    let stdout = if json {
-        format!(
+    let stdout = match (json, pending) {
+        (true, false) => format!(
             "{}\n",
             json!({"done": true, "box": key, "key": entry_key, "path": rel})
-        )
-    } else {
-        format!("{entry_key}\n")
+        ),
+        (true, true) => format!(
+            "{}\n",
+            json!({"done": true, "box": key, "key": entry_key, "path": rel, "pending": true})
+        ),
+        (false, false) => format!("{entry_key}\n"),
+        (false, true) => format!("{entry_key}\n{PENDING}\n"),
     };
     Outcome { code, stdout }
 }
@@ -883,9 +948,11 @@ async fn rewrite(
     entry: &str,
     change: &Change,
     json: bool,
+    rec: &Recorder,
+    notes: &mut dyn Write,
 ) -> Outcome {
     let root = door.root();
-    let (subject, located) = match load_collection_lenient(root, key) {
+    let (subject, located, plan) = match load_collection_lenient(root, key) {
         Ok(loaded) if loaded.unread.is_empty() => {
             let all = rows(&loaded);
             let row = match resolve(&all, entry, key) {
@@ -895,12 +962,25 @@ async fn rewrite(
             if let Some(r) = lands_elsewhere(&all, row) {
                 return refused(json, &r);
             }
+            // A batched box records the write, so the blob the file holds now is read before the
+            // door changes it.
+            let plan = loaded
+                .tree
+                .collections
+                .iter()
+                .find(|c| c.dir == loaded.dir)
+                .map(|node| {
+                    let pre = (node.schema.commit == CommitMode::Batched)
+                        .then(|| batch::blob_of(root, &row.node.rel_path));
+                    (loaded.dir.clone(), node.schema.clone(), pre)
+                });
             (
                 row.node.meta.title.clone(),
                 Some((row.node.key.to_string(), row.node.rel_path.clone())),
+                plan,
             )
         }
-        _ => (entry.to_string(), None),
+        _ => (entry.to_string(), None, None),
     };
     let done = match change {
         Change::Now { text } => box_now(door, key, &subject, text).await,
@@ -916,14 +996,40 @@ async fn rewrite(
     // The key and the path are the resolved entry's. The box functions refuse a box that cannot be
     // read whole, so an answer without a resolved entry is not expected; its path is the fallback.
     let (entry_key, rel) = located.unwrap_or_else(|| located_by(root, &answer));
-    changed(
-        json,
-        key,
-        change.verb().name(),
-        &entry_key,
-        &[rel.as_str()],
-        Value::Null,
-    )
+    let verb = change.verb().name();
+    let step = match plan {
+        Some((dir, schema, pre)) => {
+            let landing = Landing {
+                root,
+                dir: &dir,
+                schema: &schema,
+                key,
+                verb,
+                rec,
+                lock: Lock::Held,
+            };
+            match pre {
+                None => record_or_commit(&landing, Writes::Changed(&[])),
+                Some(Ok(pre)) => {
+                    let files = changed_files(root, &rel, pre);
+                    record_or_commit(&landing, Writes::Changed(&files))
+                }
+                Some(Err(e)) => Step::NotRecorded(format!("{e:#}")),
+            }
+        }
+        None => Step::Line,
+    };
+    match step {
+        Step::Pending => pending_answer(json, key, &entry_key, &rel),
+        Step::NotRecorded(why) => {
+            say_not_recorded(notes, key, verb, &why, std::slice::from_ref(&rel));
+            changed(json, key, verb, &entry_key, &[rel.as_str()], Value::Null)
+        }
+        // `Commit` is for new files: a changed entry is never committed here.
+        Step::Line | Step::Commit(_) => {
+            changed(json, key, verb, &entry_key, &[rel.as_str()], Value::Null)
+        }
+    }
 }
 
 /// The key and the repo-relative path of the entry that a box function's `answer` names.
@@ -986,6 +1092,7 @@ async fn rewrite_run(
     args: &[String],
     json: bool,
     stdin: &mut dyn Read,
+    rec: &Recorder,
 ) -> Result<Outcome> {
     let name = verb.name();
     if let Some(wt) = linked_worktree(root) {
@@ -998,7 +1105,16 @@ async fn rewrite_run(
     let ctx = context_of(root).await?;
     let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} {name}")).await?;
     let door = LibrarianDoor::new(&ctx)?;
-    Ok(rewrite(&door, key, &entry, &change, json).await)
+    Ok(rewrite(
+        &door,
+        key,
+        &entry,
+        &change,
+        json,
+        rec,
+        &mut std::io::stderr(),
+    )
+    .await)
 }
 
 /// `codescout box <key> now <entry> …`: replace the `## Now` section of the entry, or add it. The
@@ -1010,8 +1126,9 @@ pub async fn now(
     json: bool,
     stdin: &mut dyn Read,
     _reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
-    rewrite_run(root, key, RewriteVerb::Now, args, json, stdin).await
+    rewrite_run(root, key, RewriteVerb::Now, args, json, stdin, rec).await
 }
 
 /// `codescout box <key> edit <entry> …`: replace the one occurrence of `old` in the entry.
@@ -1022,8 +1139,9 @@ pub async fn edit(
     json: bool,
     stdin: &mut dyn Read,
     _reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
-    rewrite_run(root, key, RewriteVerb::Edit, args, json, stdin).await
+    rewrite_run(root, key, RewriteVerb::Edit, args, json, stdin, rec).await
 }
 
 /// `codescout box <key> close <entry> <status> [--text reason SRC]`: move the entry to a terminal
@@ -1036,8 +1154,9 @@ pub async fn close(
     json: bool,
     stdin: &mut dyn Read,
     _reason: &mut String,
+    rec: &Recorder,
 ) -> Result<Outcome> {
-    rewrite_run(root, key, RewriteVerb::Close, args, json, stdin).await
+    rewrite_run(root, key, RewriteVerb::Close, args, json, stdin, rec).await
 }
 
 /// The arguments of `supersede` and `reaffirm`, before any input is read.
@@ -1377,53 +1496,15 @@ async fn reaffirm_through(
     )
 }
 
-/// The line that commits what a verb wrote, as one line: `git add -- <path>... && git commit -m
-/// <message> -- <path>...`. The `add` is for a file git does not track yet (a box whose readme does
-/// not say `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits
-/// those files alone, whatever else is staged. `rels` lists every file the verb wrote, the new
-/// entry first (`supersede` writes the new decision and each old one it closes, and commits none
-/// of them); the other verbs write one. The verb prints the line and runs none of it. The message
-/// and the paths hold user text (the key of the box, the file stem of the entry), so each goes
-/// through [`shell_quote`], which single-quotes a word that has a character outside
-/// `[A-Za-z0-9_@%+=:,./-]`; a text that cannot be one shell word on one line (a line break, a
-/// carriage return, a NUL) gives the reason there is no line.
-///
-/// Each path is a pathspec as git reads it: a file name with glob characters (`e[x].md`) also
-/// matches the files the glob names. An entry key is a slug (`^[a-z0-9]+(-[a-z0-9]+)*$`), so the file
-/// of an entry made by a verb holds none; a file named by hand with glob characters is committed by
-/// hand. The line stays the plain form because the repository's own commit guards read it as typed:
-/// `scripts/post-index-change-stage-log.sh` compares the paths of the `git add` command line with the
-/// staged path as strings, so a `:(literal)` prefix leaves the staged path with no owner, and the
-/// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
-/// hooks, where `pre-commit-dead-artifact-ids.sh` and `pre-commit-orphaned-citations.sh` list the
-/// staged files with the glob `-- '*.md'` and find none.
-fn commit_line(key: &str, verb: &str, entry: &str, rels: &[&str]) -> Result<String, String> {
-    let quoted = |what: &str, text: &str| {
-        shell_quote(text).ok_or_else(|| {
-            format!("the {what} holds a line break, a carriage return or a NUL, which no one-line command can carry; commit the entry by hand")
-        })
-    };
-    let message = quoted(
-        "box key or entry key",
-        &format!("docs(trackers): {key}: {verb} {entry}"),
-    )?;
-    let paths = rels
-        .iter()
-        .map(|rel| quoted("path of the entry", rel))
-        .collect::<Result<Vec<_>, _>>()?
-        .join(" ");
-    Ok(format!(
-        "git add -- {paths} && git commit -m {message} -- {paths}"
-    ))
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::batch::{self, BatchRecord, Blob};
     use super::super::tests::Repo;
     use super::*;
     use crate::librarian::lifecycle::anchor::Anchor;
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::time::Duration;
 
     /// A door that records each input and answers `create` by writing the entry file, as `doc`
     /// does, with the key `<n>-<title words>`, and `get` and `update` of an entry file by reading
@@ -1433,6 +1514,8 @@ mod tests {
         calls: Mutex<Vec<Value>>,
         /// The `(id, anchors rendered)` of each `set_anchors` call.
         anchors: Mutex<Vec<(String, Vec<String>)>>,
+        /// Whether an update to the status `done` moves the file into `archive/`.
+        archives: bool,
     }
     impl FakeDoor {
         fn new(r: &Repo) -> FakeDoor {
@@ -1440,6 +1523,14 @@ mod tests {
                 root: std::fs::canonicalize(r.path()).unwrap(),
                 calls: Mutex::new(Vec::new()),
                 anchors: Mutex::new(Vec::new()),
+                archives: false,
+            }
+        }
+        /// A door that archives an entry closed as `done`.
+        fn archiving(r: &Repo) -> FakeDoor {
+            FakeDoor {
+                archives: true,
+                ..FakeDoor::new(r)
             }
         }
 
@@ -1505,6 +1596,11 @@ mod tests {
             }
             let body = input["patch"]["body"].as_str().unwrap();
             std::fs::write(&path, format!("{head}{body}")).unwrap();
+            if self.archives && input["patch"]["status"].as_str() == Some("done") {
+                let to = self.root.join("docs/trackers/ledgers/k/archive");
+                std::fs::create_dir_all(&to).unwrap();
+                std::fs::rename(&path, to.join(path.file_name().unwrap())).unwrap();
+            }
             Ok(json!({"id": id}))
         }
     }
@@ -1616,10 +1712,21 @@ mod tests {
         stdin: &str,
         json: bool,
     ) -> (Outcome, String) {
+        add_as(door, &Recorder::none(), args, stdin, json).await
+    }
+
+    /// [`add_through`] for the session of `rec`.
+    async fn add_as(
+        door: &dyn DocDoor,
+        rec: &Recorder,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> (Outcome, String) {
         let mut notes = Vec::new();
         let mut reason = String::new();
         let out = match parse(&strings(args), &mut stdin.as_bytes()) {
-            Ok(entry) => file(door, "k", &entry, json, &mut notes, &mut reason).await,
+            Ok(entry) => file(door, "k", &entry, json, &mut notes, &mut reason, rec).await,
             Err(r) => refused(json, &r),
         };
         (out, String::from_utf8(notes).unwrap())
@@ -2059,6 +2166,7 @@ mod tests {
             false,
             &mut "b\n".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
@@ -2131,6 +2239,383 @@ mod tests {
             .join("docs/trackers/ledgers/k/2026-11-21-cache-policy.md")
             .is_file());
     }
+    // ---- a batched box records its writes instead of committing them ----------------------------
+
+    const BATCHED_README: &str = "---\ntitle: K\nentry_kinds: [finding]\nstatuses: {open: open, blocked: blocked, done: terminal}\ninitial_status: open\ncommit: batched\n---\nThe readme body.\n";
+
+    /// The box `k` with `commit: batched` and no entry, all committed.
+    fn batched_box() -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_README);
+        committed(&r);
+        r
+    }
+
+    /// [`batched_box`] with the live entry `2026-11-05-cache-policy` (`body`), all committed.
+    fn batched_box_with_cache(body: &str) -> Repo {
+        let r = box_k(&["finding"], false);
+        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_README);
+        entry_with(
+            &r,
+            "2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            body,
+        );
+        committed(&r);
+        r
+    }
+
+    /// The recorder of a session with the id `sid` and no registry.
+    fn rec(sid: &str) -> Recorder {
+        Recorder::new(Some(sid.to_string()), None)
+    }
+
+    /// Every record of the repository of `door`, oldest first.
+    fn records(door: &FakeDoor) -> Vec<BatchRecord> {
+        let set = batch::read_records(door.root()).unwrap();
+        assert!(set.torn.is_empty(), "{:?}", set.torn);
+        let mut all: Vec<BatchRecord> = set.by_session.into_values().flatten().collect();
+        all.sort_by(|a, b| a.at.cmp(&b.at));
+        all
+    }
+
+    /// The blob that git makes of the working file `rel`.
+    fn blob(r: &Repo, rel: &str) -> Blob {
+        Blob::Id(git(r.path(), &["hash-object", rel]))
+    }
+
+    /// The blob that `HEAD` holds at `rel`.
+    fn head_blob_of(r: &Repo, rel: &str) -> Blob {
+        Blob::Id(git(r.path(), &["rev-parse", &format!("HEAD:{rel}")]))
+    }
+
+    const NEW_ENTRY: &str = "docs/trackers/ledgers/k/2026-11-21-cache-policy.md";
+
+    // mutation: `record_or_commit` commits a batched add, or writes no record.
+    #[tokio::test]
+    async fn a_batched_add_writes_records_and_makes_no_commit() {
+        let r = batched_box();
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_as(
+            &door,
+            &rec("s1"),
+            &["--title", "Cache policy", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(out.stdout, format!("2026-11-21-cache-policy\n{PENDING}\n"));
+        assert_eq!(notes, "");
+        let recs = records(&door);
+        assert_eq!(recs.len(), 1, "{recs:?}");
+        let one = &recs[0];
+        assert_eq!(
+            (
+                one.box_key.as_str(),
+                one.path.as_str(),
+                one.verb.as_str(),
+                one.session.as_str(),
+                one.pid
+            ),
+            ("k", NEW_ENTRY, "add", "s1", None)
+        );
+        assert_eq!(one.pre, Blob::Absent);
+        assert_eq!(one.post, blob(&r, NEW_ENTRY));
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+        // `--json`: the answer says pending, and has no `commit` key.
+        let (out, _) = add_as(
+            &door,
+            &rec("s1"),
+            &["--title", "Other", "--text", "body", "-"],
+            "b\n",
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["pending"], true, "{v}");
+        assert!(v.get("commit").is_none(), "{v}");
+        assert_eq!(records(&door).len(), 2);
+    }
+
+    // mutation: `now` or `close` of a batched box prints the commit line or records no pre-image.
+    #[tokio::test]
+    async fn now_and_close_of_a_batched_entry_record_pre_and_post() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let before = head_blob_of(&r, CACHE);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "--text", "body", "-"],
+            "fresh state\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(
+            out.stdout,
+            format!("2026-11-05-cache-policy\n{PENDING}\n"),
+            "the pending line replaces the commit line"
+        );
+        let after_now = blob(&r, CACHE);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "close",
+            &["cache", "done", "--text", "reason", "-"],
+            "shipped\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(out.stdout, format!("2026-11-05-cache-policy\n{PENDING}\n"));
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "{recs:?}");
+        assert_eq!(
+            (recs[0].verb.as_str(), recs[0].path.as_str()),
+            ("now", CACHE)
+        );
+        assert_eq!(recs[0].pre, before);
+        assert_eq!(recs[0].post, after_now);
+        assert_ne!(recs[0].pre, recs[0].post);
+        assert_eq!(recs[1].verb, "close");
+        assert_eq!(recs[1].pre, recs[0].post, "the chain links");
+        assert_eq!(recs[1].post, blob(&r, CACHE));
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+        // `--json`: `"commit": null` and `"pending": true`.
+        let (out, _) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "edit",
+            &["cache", "--old", "shipped", "--new", "shipped in 1.2"],
+            "",
+            true,
+        )
+        .await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
+                "commit": null, "pending": true,
+            })
+        );
+        assert_eq!(records(&door).len(), 3);
+    }
+
+    // mutation: `changed_files` records the old path only.
+    #[tokio::test]
+    async fn close_into_archive_records_the_old_path_removed_and_the_new_path_created() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        let before = head_blob_of(&r, CACHE);
+        let door = FakeDoor::archiving(&r);
+        let (out, notes) =
+            rewrite_as(&door, &rec("s1"), "close", &["cache", "done"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert!(out.stdout.ends_with(&format!("{PENDING}\n")), "{out:?}");
+        let archived = "docs/trackers/ledgers/k/archive/2026-11-05-cache-policy.md";
+        assert!(!r.path().join(CACHE).exists() && r.path().join(archived).is_file());
+        let recs = records(&door);
+        assert_eq!(recs.len(), 2, "{recs:?}");
+        assert_eq!(recs[0].path, CACHE);
+        assert_eq!((&recs[0].pre, &recs[0].post), (&before, &Blob::Absent));
+        assert_eq!(recs[1].path, archived);
+        assert_eq!(
+            (&recs[1].pre, &recs[1].post),
+            (&Blob::Absent, &blob(&r, archived))
+        );
+        assert!(recs.iter().all(|x| x.verb == "close" && x.session == "s1"));
+    }
+    // mutation: `changed_files` builds the archive path from the folder of the entry, not by the rule.
+    #[tokio::test]
+    async fn close_of_an_entry_in_a_grouping_folder_records_the_archive_path_of_the_naming_rule() {
+        use crate::librarian::lifecycle::{layout::place, naming::archive_rel_path};
+        let r = box_k(&["finding"], false);
+        r.write("docs/trackers/ledgers/k/readme.md", BATCHED_README);
+        entry_with(
+            &r,
+            "2026/2026-11-05-cache-policy",
+            "Cache policy",
+            "open",
+            false,
+            GOAL_AND_NOW,
+        );
+        committed(&r);
+        let old = "docs/trackers/ledgers/k/2026/2026-11-05-cache-policy.md";
+        let door = FakeDoor::archiving(&r);
+        let (out, notes) =
+            rewrite_as(&door, &rec("s1"), "close", &["cache", "done"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        // Grouping subfolders flatten into the collection's `archive/`.
+        let want = archive_rel_path(old, &place(old).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            want,
+            "docs/trackers/ledgers/k/archive/2026-11-05-cache-policy.md"
+        );
+        assert!(r.path().join(&want).is_file() && !r.path().join(old).exists());
+        let recs = records(&door);
+        let paths: Vec<&str> = recs.iter().map(|x| x.path.as_str()).collect();
+        assert_eq!(paths, [old, want.as_str()], "{recs:?}");
+        assert_eq!(recs[1].pre, Blob::Absent);
+        assert_eq!(recs[1].post, blob(&r, &want));
+    }
+
+    // mutation: a batched box without a session id records, or does not commit the new entry.
+    #[tokio::test]
+    async fn a_batched_box_without_a_session_id_commits_add_at_once_and_prints_the_line_for_now() {
+        let r = batched_box();
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &["--title", "Cache policy", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?} {notes}");
+        assert_eq!(out.stdout, "2026-11-21-cache-policy\n");
+        assert!(notes.starts_with("committed "), "{notes}");
+        assert!(
+            !notes.contains("batched") && !out.stdout.contains("pending"),
+            "{notes}"
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD~1"]), head);
+        assert_eq!(
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"]),
+            NEW_ENTRY
+        );
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+
+        // `now` of an existing entry: the commit line, no record.
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let out = rewrite_through(&door, "now", &["cache", "{\"text\": \"x\"}"], "", false).await;
+        assert_eq!(
+                out.stdout,
+                format!(
+                    "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
+                )
+            );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: the veto is not read before a record is written.
+    #[tokio::test]
+    async fn the_box_commit_veto_records_nothing_and_prints_the_commit_line() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        git(r.path(), &["config", "codescout.boxCommit", "false"]);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "{\"text\": \"x\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(
+                out.stdout,
+                format!(
+                    "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
+                )
+            );
+        assert_eq!(notes, "");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_as(
+            &door,
+            &rec("s1"),
+            &["--title", "Retry budget", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, "2026-11-21-retry-budget\n");
+        assert!(
+            notes.starts_with(
+                "not committed: git config codescout.boxCommit forbids it in this checkout\n"
+            ),
+            "{notes}"
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head);
+        assert!(!door.root().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: a failed record turns a written entry into a refusal or an error exit.
+    #[tokio::test]
+    async fn a_failed_record_is_said_on_stderr_and_the_written_entry_stays_a_success() {
+        let r = batched_box_with_cache(GOAL_AND_NOW);
+        // A file where the record folder's parent should be: the record cannot be written.
+        r.write(".codescout/state", "not a folder\n");
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_as(
+            &door,
+            &rec("s1"),
+            &["--title", "Retry budget", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, "2026-11-21-retry-budget\n");
+        let filed = "docs/trackers/ledgers/k/2026-11-21-retry-budget.md";
+        let line = commit_line("k", "add", "2026-11-21-retry-budget", &[filed]).unwrap();
+        assert!(notes.starts_with("not recorded: "), "{notes}");
+        assert!(
+            notes.ends_with(&format!("commit by hand: {line}\n")),
+            "{notes}"
+        );
+        assert!(door.root().join(filed).is_file(), "the entry stays");
+        let (out, notes) = rewrite_as(
+            &door,
+            &rec("s1"),
+            "now",
+            &["cache", "{\"text\": \"x\"}"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-11-05-cache-policy\ngit add"),
+            "{out:?}"
+        );
+        assert!(notes.starts_with("not recorded: "), "{notes}");
+    }
+
+    // mutation: `add` takes a lock other than the one a flush takes.
+    #[tokio::test]
+    async fn the_lock_a_core_write_holds_is_the_lock_a_flush_takes() {
+        let r = batched_box();
+        let root = std::fs::canonicalize(r.path()).unwrap();
+        let ctx = context_of(&root).await.unwrap();
+        let _held = crate::cli::write_lock::take(&ctx, "box k add")
+            .await
+            .unwrap();
+        let refused =
+            crate::cli::write_lock::take_at(&root, Duration::from_millis(300), "box flush").await;
+        let msg = match refused {
+            Ok(_) => panic!("the flush took the lock a writer holds"),
+            Err(e) => format!("{e:#}"),
+        };
+        assert!(
+            msg.contains("codescout-cli box k add"),
+            "the refusal names the holder: {msg}"
+        );
+    }
+
     const GOAL_AND_NOW: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
     const CACHE: &str = "docs/trackers/ledgers/k/2026-11-05-cache-policy.md";
 
@@ -2174,14 +2659,30 @@ mod tests {
         stdin: &str,
         json: bool,
     ) -> Outcome {
+        rewrite_as(door, &Recorder::none(), verb, args, stdin, json)
+            .await
+            .0
+    }
+
+    /// [`rewrite_through`] for the session of `rec`, with what went to stderr.
+    async fn rewrite_as(
+        door: &FakeDoor,
+        rec: &Recorder,
+        verb: &str,
+        args: &[&str],
+        stdin: &str,
+        json: bool,
+    ) -> (Outcome, String) {
         let verb = [RewriteVerb::Now, RewriteVerb::Edit, RewriteVerb::Close]
             .into_iter()
             .find(|v| v.name() == verb)
             .expect("a verb that changes an entry");
-        match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
-            Ok((entry, change)) => rewrite(door, "k", &entry, &change, json).await,
+        let mut notes = Vec::new();
+        let out = match rewrite_args(verb, &strings(args), &mut stdin.as_bytes()) {
+            Ok((entry, change)) => rewrite(door, "k", &entry, &change, json, rec, &mut notes).await,
             Err(r) => refused(json, &r),
-        }
+        };
+        (out, String::from_utf8(notes).unwrap())
     }
     /// What `now` on `entry` says on stdout.
     async fn now_says(door: &FakeDoor, entry: &str) -> String {
@@ -2606,6 +3107,7 @@ mod tests {
             false,
             &mut "b\n".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
@@ -2634,6 +3136,7 @@ mod tests {
             false,
             &mut "".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
@@ -3019,6 +3522,7 @@ mod tests {
             false,
             &mut "because\n".as_bytes(),
             &mut reason,
+            &Recorder::none(),
         )
         .await
         .unwrap();
@@ -3373,7 +3877,16 @@ mod tests {
         )
         .unwrap();
 
-        let out = file(&door, "k", &entry, false, &mut notes, &mut reason).await;
+        let out = file(
+            &door,
+            "k",
+            &entry,
+            false,
+            &mut notes,
+            &mut reason,
+            &Recorder::none(),
+        )
+        .await;
 
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");

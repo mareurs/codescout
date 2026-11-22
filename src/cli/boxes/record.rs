@@ -1,0 +1,351 @@
+//! What a write of a box does with its files, decided from `(schema.commit, session id, boxCommit
+//! veto)`: commit now, print the commit line, or record the write for `codescout box flush`
+//! ([`record_or_commit`]). The core writes (`write.rs`) and the script verbs (`run_verb.rs`) both
+//! call it, and neither imports the other for it.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use anyhow::Result;
+
+use super::batch::{self, BatchRecord, Blob};
+use super::commit::{
+    box_commit_vetoed, commit_new_entries, created_paths, new_entry_paths, CommitOutcome, Git,
+    VETO_REASON,
+};
+use super::flush::{liveness_of, Liveness};
+use super::run_verb::VerbRun;
+use crate::librarian::lifecycle::layout::place;
+use crate::librarian::lifecycle::naming::archive_rel_path;
+use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
+use crate::librarian::session_registry::{default_profile_dirs, RealProcProbe, SessionRegistry};
+use crate::util::text::shell_quote;
+
+/// What a write of a batched box prints in place of the commit line: the commit comes with
+/// `codescout box flush`, at the end of the turn.
+pub(super) const PENDING: &str = "pending: committed at the end of the turn (codescout box flush)";
+
+/// Whose write it is: the session whose chain a record joins, and the home directory whose
+/// `.claude*/sessions` folders say which process owns the session.
+#[derive(Debug, Clone, Default)]
+pub struct Recorder {
+    session: Option<String>,
+    home: Option<PathBuf>,
+}
+
+impl Recorder {
+    pub(super) fn new(session: Option<String>, home: Option<PathBuf>) -> Recorder {
+        Recorder {
+            session: session.filter(|s| !s.is_empty()),
+            home,
+        }
+    }
+
+    /// The recorder of `session` on this machine.
+    pub(super) fn of(session: &super::Session) -> Recorder {
+        Recorder::new(session.id.clone(), crate::platform::home_dir())
+    }
+
+    /// A write with no session: a batched box commits a new entry at once and records nothing.
+    #[cfg(test)]
+    pub(super) fn none() -> Recorder {
+        Recorder::default()
+    }
+
+    /// The pid of the Claude Code process that owns the session, when the registry knows it. A
+    /// registry that cannot be read is no pid: it never fails a write.
+    fn pid(&self) -> Option<i64> {
+        let (sid, home) = (self.session.as_deref()?, self.home.as_deref()?);
+        let registry = SessionRegistry::load(&default_profile_dirs(home));
+        match liveness_of(&registry.resolve(sid, &RealProcProbe)) {
+            Liveness::Live { pid } => Some(pid),
+            Liveness::Dead | Liveness::Unknown => None,
+        }
+    }
+}
+
+/// Whether the caller of [`record_or_commit`] holds the project write lock already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lock {
+    /// The caller holds it (`add`, `now`, `edit` and `close` take it once for the whole verb).
+    Held,
+    /// The caller holds none (a script verb runs unlocked, because its own door calls take the
+    /// lock): the records are written under it.
+    Take,
+}
+
+/// The box a write landed in, as [`record_or_commit`] needs it.
+pub(super) struct Landing<'a> {
+    /// The git root.
+    pub root: &'a Path,
+    /// The box folder, repo-relative.
+    pub dir: &'a str,
+    /// The schema read before the write.
+    pub schema: &'a CollectionSchema,
+    pub key: &'a str,
+    /// The verb that wrote: the verb of the record and of the commit message.
+    pub verb: &'a str,
+    pub rec: &'a Recorder,
+    pub lock: Lock,
+}
+
+/// What a verb wrote.
+pub(super) enum Writes<'a> {
+    /// New entry files a run created.
+    Created(&'a VerbRun),
+    /// Entries that existed: each path with the blob it held before the write.
+    Changed(&'a [(String, Blob)]),
+}
+
+/// What [`record_or_commit`] did.
+pub(super) enum Step {
+    /// The commit step ran, or declined: the caller words it ([`conclude`]).
+    Commit(Result<CommitOutcome>),
+    /// The write is recorded: print [`PENDING`].
+    Pending,
+    /// Nothing is committed or recorded: print the commit line.
+    Line,
+    /// The write is done and the record is not: why. The caller says it on stderr with the
+    /// command that commits the files by hand.
+    NotRecorded(String),
+}
+
+/// What a write of the box `l` does with its files, decided from `(schema.commit, session id,
+/// boxCommit veto)`:
+///
+/// - not a batched box: new files are committed now (`commit: new-entries`, the step of
+///   [`commit_new_entries`]), a changed entry is left to the commit line;
+/// - batched and vetoed (`git config codescout.boxCommit false`): nothing is recorded and nothing
+///   committed, new files say so as the commit step does, a changed entry gets the commit line;
+/// - batched with no session id: new files are committed now as `new-entries` would, a changed
+///   entry gets the commit line (nobody would commit it later);
+/// - batched with a session id: one record per path ([`batch::record_write`]), under the write
+///   lock, with the blob before the write and the blob now. New files are the ones
+///   [`commit_refusal`] accepts, all or none, exactly what the commit step would take.
+pub(super) fn record_or_commit(l: &Landing<'_>, writes: Writes<'_>) -> Step {
+    if l.schema.commit != CommitMode::Batched {
+        return match writes {
+            Writes::Created(run) => Step::Commit(commit_new_entries(
+                l.root, l.dir, l.schema, l.key, l.verb, run,
+            )),
+            Writes::Changed(_) => Step::Line,
+        };
+    }
+    match box_commit_vetoed(&Git::new(l.root)) {
+        Ok(false) => {}
+        Ok(true) => {
+            return match writes {
+                Writes::Created(run) => Step::Commit(Ok(CommitOutcome::NotCommitted {
+                    reason: VETO_REASON.into(),
+                    paths: created_paths(run),
+                })),
+                Writes::Changed(_) => Step::Line,
+            }
+        }
+        Err(e) => {
+            return Step::NotRecorded(format!(
+                "git config codescout.boxCommit could not be read: {e:#}"
+            ))
+        }
+    }
+    let Some(session) = l.rec.session.as_deref() else {
+        return match writes {
+            Writes::Created(run) => {
+                let mut now = l.schema.clone();
+                now.commit = CommitMode::NewEntries;
+                Step::Commit(commit_new_entries(l.root, l.dir, &now, l.key, l.verb, run))
+            }
+            Writes::Changed(_) => Step::Line,
+        };
+    };
+    let items: Vec<(String, Blob)> = match writes {
+        Writes::Changed(items) => items.to_vec(),
+        Writes::Created(run) => match new_entry_paths(l.root, l.dir, run) {
+            Ok(paths) => paths.into_iter().map(|p| (p, Blob::Absent)).collect(),
+            Err((reason, paths)) => {
+                return Step::Commit(Ok(CommitOutcome::NotCommitted { reason, paths }));
+            }
+        },
+    };
+    if items.is_empty() {
+        return Step::NotRecorded("no file to record".into());
+    }
+    match record_all(l, session, &items) {
+        Ok(()) => Step::Pending,
+        Err(e) => Step::NotRecorded(format!("{e:#}")),
+    }
+}
+
+/// One record for each of `items` (a path and the blob it held before the write), with the blob
+/// each holds now, under the write lock.
+fn record_all(l: &Landing<'_>, session: &str, items: &[(String, Blob)]) -> Result<()> {
+    let pid = l.rec.pid();
+    let write = || -> Result<()> {
+        for (path, pre) in items {
+            batch::record_write(
+                l.root,
+                &BatchRecord {
+                    box_key: l.key.to_string(),
+                    path: path.clone(),
+                    verb: l.verb.to_string(),
+                    pre: pre.clone(),
+                    post: batch::blob_of(l.root, path)?,
+                    session: session.to_string(),
+                    pid,
+                    at: batch::record_time(SystemTime::now()),
+                },
+            )?;
+        }
+        Ok(())
+    };
+    match l.lock {
+        Lock::Held => write(),
+        Lock::Take => under_write_lock(l.root, &format!("box {} {}", l.key, l.verb), write),
+    }
+}
+
+/// Run `f` holding the lock `flush` takes (`take_at` on the git root). The caller is sync and may
+/// sit inside a runtime, so the lock is taken on a thread of its own.
+fn under_write_lock<T: Send>(
+    root: &Path,
+    command: &str,
+    f: impl FnOnce() -> Result<T> + Send,
+) -> Result<T> {
+    let config = crate::config::project::ProjectConfig::load_or_default(root)?;
+    let timeout = Duration::from_secs(config.security.write_lock_timeout_secs);
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async {
+                let _lock = crate::cli::write_lock::take_at(root, timeout, command).await?;
+                f()
+            })
+        })
+        .join()
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "the thread that takes the write lock panicked"
+            ))
+        })
+    })
+}
+
+/// The files that a changed entry `rel` leaves in the box: the file with the blob it held before,
+/// and, when it is gone and `archive/` beside it holds a file of its name, that file (new, so
+/// `Absent` before).
+pub(super) fn changed_files(root: &Path, rel: &str, pre: Blob) -> Vec<(String, Blob)> {
+    let gone = pre != Blob::Absent && !root.join(rel).exists();
+    let mut files = vec![(rel.to_string(), pre)];
+    if gone {
+        // The place the box rule archives an entry to (`archive/` of its tracker folder, grouping
+        // subfolders flattened); a path that is no tracker entry has none.
+        let moved = place(rel)
+            .and_then(Result::ok)
+            .and_then(|placement| archive_rel_path(rel, &placement));
+        if let Some(moved) = moved.filter(|m| root.join(m).is_file()) {
+            files.push((moved, Blob::Absent));
+        }
+    }
+    files
+}
+
+/// Say on `notes` that the write is done and its record is not, with the line that commits each of
+/// `paths` by hand.
+pub(super) fn say_not_recorded(
+    notes: &mut dyn Write,
+    key: &str,
+    verb: &str,
+    why: &str,
+    paths: &[String],
+) {
+    let _ = writeln!(notes, "not recorded: {why}");
+    for rel in paths {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        let entry = name.strip_suffix(".md").unwrap_or(name);
+        match commit_line(key, verb, entry, &[rel.as_str()]) {
+            Ok(line) => {
+                let _ = writeln!(notes, "commit by hand: {line}");
+            }
+            Err(why) => {
+                let _ = writeln!(notes, "no commit line for {rel}: {why}");
+            }
+        }
+    }
+}
+
+/// The line that commits what a verb wrote, as one line: `git add -- <path>... && git commit -m
+/// <message> -- <path>...`. The `add` is for a file git does not track yet (a box whose readme does
+/// not say `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits
+/// those files alone, whatever else is staged. `rels` lists every file the verb wrote, the new
+/// entry first (`supersede` writes the new decision and each old one it closes, and commits none
+/// of them); the other verbs write one. The verb prints the line and runs none of it. The message
+/// and the paths hold user text (the key of the box, the file stem of the entry), so each goes
+/// through [`shell_quote`], which single-quotes a word that has a character outside
+/// `[A-Za-z0-9_@%+=:,./-]`; a text that cannot be one shell word on one line (a line break, a
+/// carriage return, a NUL) gives the reason there is no line.
+///
+/// Each path is a pathspec as git reads it: a file name with glob characters (`e[x].md`) also
+/// matches the files the glob names. An entry key is a slug (`^[a-z0-9]+(-[a-z0-9]+)*$`), so the file
+/// of an entry made by a verb holds none; a file named by hand with glob characters is committed by
+/// hand. The line stays the plain form because the repository's own commit guards read it as typed:
+/// `scripts/post-index-change-stage-log.sh` compares the paths of the `git add` command line with the
+/// staged path as strings, so a `:(literal)` prefix leaves the staged path with no owner, and the
+/// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
+/// hooks, where `pre-commit-dead-artifact-ids.sh` and `pre-commit-orphaned-citations.sh` list the
+/// staged files with the glob `-- '*.md'` and find none.
+pub(super) fn commit_line(key: &str, verb: &str, entry: &str, rels: &[&str]) -> Result<String, String> {
+    let quoted = |what: &str, text: &str| {
+        shell_quote(text).ok_or_else(|| {
+            format!("the {what} holds a line break, a carriage return or a NUL, which no one-line command can carry; commit the entry by hand")
+        })
+    };
+    let message = quoted(
+        "box key or entry key",
+        &format!("docs(trackers): {key}: {verb} {entry}"),
+    )?;
+    let paths = rels
+        .iter()
+        .map(|rel| quoted("path of the entry", rel))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(" ");
+    Ok(format!(
+        "git add -- {paths} && git commit -m {message} -- {paths}"
+    ))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::librarian::session_registry::ProcProbe;
+
+    // mutation: `pid` reads no registry, or maps `Live` to `None`.
+    #[test]
+    fn a_live_session_of_the_registry_gives_its_pid_and_any_other_gives_none() {
+        let home = tempfile::tempdir().unwrap();
+        let sessions = home.path().join(".claude/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        // The registry row of this very process: its socket exists and its start time matches.
+        let socket = home.path().join("messaging.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let pid = i64::from(std::process::id());
+        let start = RealProcProbe.starttime(pid).expect("/proc/<pid>/stat");
+        std::fs::write(
+            sessions.join(format!("{pid}.json")),
+            serde_json::json!({
+                "pid": pid, "sessionId": "sid-live", "cwd": "/r",
+                "procStart": start, "messagingSocketPath": socket,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rec = |sid: &str| Recorder::new(Some(sid.into()), Some(home.path().to_path_buf()));
+        assert_eq!(rec("sid-live").pid(), Some(pid));
+        assert_eq!(rec("sid-unknown").pid(), None);
+        // No home, no session: no pid, and no failure.
+        assert_eq!(Recorder::new(Some("sid-live".into()), None).pid(), None);
+        assert_eq!(Recorder::new(None, Some(home.path().into())).pid(), None);
+    }
+}

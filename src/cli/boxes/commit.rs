@@ -135,6 +135,16 @@ fn said(out: &Output) -> String {
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     text.trim().to_string()
 }
+/// Why the veto of [`box_commit_vetoed`] stops a commit.
+pub(super) const VETO_REASON: &str = "git config codescout.boxCommit forbids it in this checkout";
+
+/// Whether `git config codescout.boxCommit` is `false`, `no`, `off` or `0`: the checkout forbids
+/// every box commit, and a batched box records nothing either.
+pub(super) fn box_commit_vetoed(git: &Git) -> Result<bool> {
+    let veto = git.run(&["config", "--get", "codescout.boxCommit"], None)?;
+    let value = String::from_utf8_lossy(&veto.stdout).trim().to_lowercase();
+    Ok(matches!(value.as_str(), "false" | "no" | "off" | "0"))
+}
 
 /// Why `path` cannot be committed as a new entry of the box folder `dir`, or `None`.
 fn refusal(root: &Path, dir: &str, path: &str, before: &BTreeSet<String>) -> Option<String> {
@@ -315,6 +325,38 @@ fn land(git: &Git, base: &str, nonce: &str) -> Landed {
     }
 }
 
+/// The files `run` created, each once, in order.
+pub(super) fn created_paths(run: &VerbRun) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for p in &run.created {
+        if !paths.contains(p) {
+            paths.push(p.clone());
+        }
+    }
+    paths
+}
+
+/// The files `run` created that a commit or a record may take as new entries of the box folder
+/// `dir`: every one of [`created_paths`], or, when there is none or one fails [`refusal`], the
+/// reason and those paths. The one rule that the commit step and a batched box's records share.
+pub(super) fn new_entry_paths(
+    root: &Path,
+    dir: &str,
+    run: &VerbRun,
+) -> Result<Vec<String>, (String, Vec<String>)> {
+    let paths = created_paths(run);
+    if paths.is_empty() {
+        return Err(("the verb created no file".into(), paths));
+    }
+    if let Some(why) = paths
+        .iter()
+        .find_map(|p| refusal(root, dir, p, &run.before))
+    {
+        return Err((why, paths));
+    }
+    Ok(paths)
+}
+
 /// Commit the files `run` created, when every condition of spec § 6 holds. `dir` is the box folder
 /// (repo-relative). See the module doc.
 pub fn commit_new_entries(
@@ -336,12 +378,7 @@ fn commit_with(
     verb: &str,
     run: &VerbRun,
 ) -> Result<CommitOutcome> {
-    let mut paths: Vec<String> = Vec::new();
-    for p in &run.created {
-        if !paths.contains(p) {
-            paths.push(p.clone());
-        }
-    }
+    let paths = created_paths(run);
     let no = |reason: String, paths: &[String]| {
         Ok(CommitOutcome::NotCommitted {
             reason,
@@ -364,21 +401,12 @@ fn commit_with(
             );
         }
     }
-    let veto = git.run(&["config", "--get", "codescout.boxCommit"], None)?;
-    let value = String::from_utf8_lossy(&veto.stdout).trim().to_lowercase();
-    if matches!(value.as_str(), "false" | "no" | "off" | "0") {
-        return no(
-            "git config codescout.boxCommit forbids it in this checkout".into(),
-            &paths,
-        );
+    if box_commit_vetoed(git)? {
+        return no(VETO_REASON.into(), &paths);
     }
-    if paths.is_empty() {
-        return no("the verb created no file".into(), &paths);
-    }
-    for p in &paths {
-        if let Some(why) = refusal(git.root, dir, p, &run.before) {
-            return no(why, &paths);
-        }
+    // Empty, or refused by `refusal`: nothing is committed, and the reason names every path.
+    if let Err((why, _)) = new_entry_paths(git.root, dir, run) {
+        return no(why, &paths);
     }
     // The commit this one is built on. Everything below reads it, never `HEAD` again: a peer's
     // commit during this function must not be mistaken for the base.

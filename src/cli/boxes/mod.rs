@@ -43,6 +43,7 @@ mod names;
 pub mod new;
 pub mod open;
 pub mod read;
+pub mod record;
 pub mod run_verb;
 pub mod templates;
 pub mod timeline;
@@ -118,6 +119,7 @@ fn show(
     exe: Result<&Path, &str>,
     json: bool,
     reason: &mut String,
+    session: &Session,
 ) -> Result<Outcome> {
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
@@ -153,7 +155,7 @@ fn show(
         (Some(key), None) if args.help => help(json, root, Some(key), None),
         (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason),
+        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, session),
         // A root verb: `effective_args` moved the name of `.codescout/scripts/<verb>.py` into `verb`
         // and left the key empty, so a verb with no box key is a verb of the root.
         (None, Some(verb)) => run_a_root_verb(args, root, verb, exe, json, reason),
@@ -202,6 +204,7 @@ fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Resul
 /// the outcome carries its exit code and no text; a refusal is a `NOT DONE` outcome. `json` is the
 /// call's `--json` ([`wants_json`]). When the verb ran and exited non-zero, `reason` is set to the
 /// one line its usage row keeps ([`run_verb::run_and_commit`]); a refusal's reason is in its text.
+#[allow(clippy::too_many_arguments)]
 fn run_a_verb(
     args: &BoxArgs,
     root: &Path,
@@ -210,6 +213,7 @@ fn run_a_verb(
     exe: Result<&Path, &str>,
     json: bool,
     reason: &mut String,
+    session: &Session,
 ) -> Result<Outcome> {
     if asks_for_help(args) {
         return help(json, root, Some(key), Some(verb));
@@ -246,7 +250,8 @@ fn run_a_verb(
         Ok(exe) => exe,
         Err(why) => return Ok(not_done(json, &format!("no codescout binary: {why}"))),
     };
-    match run_verb::run_and_commit(exe, root, key, verb, &args.args, reason) {
+    let rec = record::Recorder::of(session);
+    match run_verb::run_and_commit(exe, root, key, verb, &args.args, &rec, reason) {
         Ok(code) => Ok(Outcome {
             code,
             stdout: String::new(),
@@ -525,7 +530,7 @@ fn evaluate_run(
     }
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let out = show(args, &root, today, exe, json, &mut ran_reason)
+            let out = show(args, &root, today, exe, json, &mut ran_reason, session)
                 .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
             (out, Some(root))
         }
@@ -583,7 +588,7 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let mut ran_reason = String::new();
     let (out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let out = write(args, &root, json, &mut ran_reason)
+            let out = write(args, &root, json, &mut ran_reason, session)
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             (out, Some(root))
@@ -641,12 +646,19 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
 
 /// Run the write verb of `args` in `root` with this process's stdin. A terminal stdin is read as
 /// empty, so a call that sends nothing is refused instead of waiting for typing.
-async fn write(args: &BoxArgs, root: &Path, json: bool, reason: &mut String) -> Result<Outcome> {
+async fn write(
+    args: &BoxArgs,
+    root: &Path,
+    json: bool,
+    reason: &mut String,
+    session: &Session,
+) -> Result<Outcome> {
     use std::io::IsTerminal;
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
     let (rest, _) = read::without_json(&args.args, json);
+    let rec = record::Recorder::of(session);
     let stdin = std::io::stdin();
     let mut empty = std::io::empty();
     let mut locked;
@@ -657,10 +669,10 @@ async fn write(args: &BoxArgs, root: &Path, json: bool, reason: &mut String) -> 
         &mut locked
     };
     match verb {
-        "add" => write::add(root, key, &rest, json, input, reason).await,
-        "now" => write::now(root, key, &rest, json, input, reason).await,
-        "edit" => write::edit(root, key, &rest, json, input, reason).await,
-        "close" => write::close(root, key, &rest, json, input, reason).await,
+        "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
+        "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
+        "edit" => write::edit(root, key, &rest, json, input, reason, &rec).await,
+        "close" => write::close(root, key, &rest, json, input, reason, &rec).await,
         "supersede" => write::supersede(root, key, &rest, json, input, reason).await,
         "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
