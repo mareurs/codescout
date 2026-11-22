@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: usage.db never learns how a background run_command job ended, so a failed build or test run in the background is in no friction rate
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
-unverified: whether a later call that names the @bg_N handle carries the job exit in its result, and whether any usage.db row records it; neither was run
+unverified: 'CLEARED: no later call that names the handle is needed. The supervisor reports the job end itself (src/usage/job_ends.rs), and no usage.db statement wrote an exit before this fix (the search for UPDATE tool_calls found two unrelated ones).'
 ---
 
 ## Summary
@@ -55,18 +57,21 @@ The probe output above, the lines of `inner.rs`, `job_record.rs` and `usage/mod.
 
 ## Hypotheses tried
 
-1. **Hypothesis:** the exit of a background job reaches `usage.db` through the call that later reads the handle. **Test:** read `result_facts`. **Verdict:** open. It takes the top-level `exit_code` of that call's own result, which for a `tail @bg_N` call would be the exit of `tail`, not of the job. Not run: the shape of a status response after the job ended was not read (while running it carries `jobs: [{handle, state, command}]` and no `exit_code`).
+1. **Hypothesis:** the exit of a background job reaches `usage.db` through the call that later reads the handle. **Test:** read `result_facts` and the status response. **Verdict:** not the route. `result_facts` takes the top-level `exit_code` of that later call's own result, which for `tail @bg_N` is the exit of `tail`; and a job nobody asks about afterwards would stay unrecorded. The fix does not use it.
+2. **Hypothesis:** an `UPDATE` of the start row by the supervisor is enough. **Test:** read the order of the two writes. **Verdict:** refuted: `sh -c 'exit 7'` ends in milliseconds, before the recorder has inserted the row, so the `UPDATE` would find no row. The fix lets the writer that comes second do the update.
 
 ## Fix
 
-Not started. Two candidates, none chosen:
-
-- The supervisor writes the exit to `usage.db` when the job ends: a second row of its own, or an update of the start row. The update needs the row id, or a key that both rows share (`tool_use_id` is a column), and the supervisor needs a handle to the usage recorder, which it does not hold today.
-- The first call that names the handle after the end records the job's exit from the job state in its result. It misses a job nobody asks about afterwards, which is the case the wake hook covers.
+Committed in `2b9612324`. New module `src/usage/job_ends.rs`: one map, under one lock, keyed by the job record path that the start result names as `record`. The recorder (`write_content`) hands it the row id after it inserts the row of a background start (`result_facts` reads `command_job` from the result when `output_id` starts with `@bg_`). The supervisor task in `spawn_background_command` hands it the job's exit code when `child.wait()` returns, after `set_job_state`. Whichever writer comes second writes `command_exit` into the row, only where it is NULL; the supervisor opens the database as the door does (`open_db_door`), so a project without a `usage.db` gets none. A job killed by a signal has no exit code and writes nothing. The map holds at most 256 keys, oldest dropped first. A job that ends after the server has stopped is not recorded, and its row keeps `command_exit` NULL ("not recorded", never "passed").
 
 ## Tests added
 
-N/A. No fix yet.
+- `usage::job_ends::tests`: an end that comes first is applied when the row arrives; a row that comes first is applied when the end arrives; a job without an exit code writes nothing in either order; keys do not cross; the map forgets its oldest key past the cap; the exit is written only into a row that has none.
+- `usage::content_tests::a_background_starts_row_gets_the_exit_whichever_comes_first`: the recorder's half, both orders, through `record_content`.
+- `usage::content_tests::result_facts_names_the_job_a_background_start_began`.
+- `tools::run_command::tests::a_background_job_reports_its_end_to_the_usage_recorder_under_its_record_key`: the supervisor's half, with a real background job.
+
+Four mutants each turned at least one test red: the supervisor's report removed, the recorder's hand-over removed, `AND command_exit IS NULL` removed, the end-first branch emptied. The full `--lib` suite passed (11,844), `clippy --lib -D warnings` was clean. Not run: a live check on a rebuilt server, and `./scripts/gate.sh`.
 
 ## Workarounds
 
@@ -75,10 +80,15 @@ N/A. No fix yet.
 
 ## Resume
 
-Decide between the two candidates under Fix. For the first one, read `inner.rs` around line 203 and find how the server writes a row (`record_call` in `src/usage/door.rs` is the door's lean writer); then extend the test at `src/usage/mod.rs:922`, which today pins the absence. Re-run `scripts/friction-probe.py --days 8` and check that `background start` in `no_exit_by_cause` shrinks.
+Nothing open in the code. When a server runs build `2b9612324`, run `scripts/friction-probe.py --days 1` and check that `background start` in `no_exit_by_cause` shrinks and that a failed background `gate.sh` shows in the failure rate.
 
 ## References
 
 - `docs/trackers/ledgers/frictions/2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md` — `FR-2`, the measurement problem this gap limits.
 - `scripts/friction-probe.py` — `command_failures`, which names the cause of each row with no exit (commit `e1d1d49af`).
 - `docs/trackers/ledgers/bugs/2026-11-22-memory-action-reviewed-re-hashes-every-anchor-of-a-topic-and.md` — another record that reads `ok` without having checked.
+
+## Fix provenance
+
+- **SHA:** `2b9612324ad46fe7b530a35de350f5816df890a0` (`experiments`)
+- **patch-id:** `46171494e64c84058a6f9f76b3526f0d0c9d1129`
