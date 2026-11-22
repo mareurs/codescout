@@ -16,3 +16,7 @@ status_since: 2026-11-21
 **Came from.** The final review of box templates (Opus, finding 6, confidence high).
 
 **What would close it.** A finding of the root `check` for a box whose key is in `RESERVED_KEYS`, and optionally a refusal of those keys in the door's key rule. `scratch` stays reachable until build step 3 gives it a meaning.
+
+## Now
+
+2026-11-22: `check` reports a box keyed `help` or `new` through `findings()`/`check_box()` only (box core part 2, `src/cli/boxes/check.rs`); the binary answers `codescout box help` and `codescout box new` before it looks up a box, so no CLI path shows the finding. The entry stays open until the root view (`open_root`, `src/cli/boxes/open.rs`) or a root check marks such a box.
