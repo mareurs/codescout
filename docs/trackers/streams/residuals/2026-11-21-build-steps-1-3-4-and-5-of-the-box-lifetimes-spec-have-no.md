@@ -11,7 +11,7 @@ source: docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-desi
 status_since: 2026-11-21
 ---
 
-**Open. Step 1 now has a plan (2026-11-22): `docs/superpowers/plans/2026-11-22-box-promote-and-end.md` (`3ed332604`), five tasks, four rulings, to run after box core part 2. Not reviewed by the operator; steps 3, 4 and 5 still have none.** Build step 2 of the spec (templates and `codescout box new`) is on `experiments` (`8b2c903ca`). The other steps have no plan:
+**Open. Step 1 is built (2026-11-22, `e4c389e4e..19b9e87bb` on `experiments`, not pushed; its Outcome is in the plan; open after it: the catalog re-key in `end` and the same-day key collision, two entries of this box). Steps 3, 4 and 5 still have no plan. Step 1 had a plan (2026-11-22): `docs/superpowers/plans/2026-11-22-box-promote-and-end.md` (`3ed332604`), five tasks, four rulings, to run after box core part 2. Not reviewed by the operator; steps 3, 4 and 5 still have none.** Build step 2 of the spec (templates and `codescout box new`) is on `experiments` (`8b2c903ca`). The other steps have no plan:
 
 1. **`promote` and `end`, the three terminal statuses (`done`, `promoted`, `dropped`), and the rename of the frictions verb `promote.py` to `admit`.** This needs box core part 2 (the verbs `add`, `now`, `edit`, `close` in the binary). Part 2 waited for door-text. Door-text is on `experiments` (`72b0156ab`), and only the part 1 plan and its residuals plan exist, so the part 2 plan can be written now.
 3. **The scratch box**: a box that lives for one session, outside git, and only promoted content enters git. See the open entry on the temp-write guard before it starts.
