@@ -3023,7 +3023,7 @@ fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
         assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
         assert!(
             shown.starts_with(&format!(
-                "NOT DONE — the key \"{key}\" is reserved (help, new, scratch, decisions, timeline)"
+                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
             )),
             "{shown}"
         );
@@ -5138,7 +5138,7 @@ fn flush_is_a_reserved_key() {
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
         shown.starts_with(
-            "NOT DONE — the key \"flush\" is reserved (batched, flush, help, new, scratch)"
+            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
         ),
         "{shown}"
     );
