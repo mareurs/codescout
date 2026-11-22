@@ -976,8 +976,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         };
     // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
     // its derived index when the call reads that index and has a derived vector store and an
-    // embedder. Every other semantic call (scope `umbrella` or `all`, a context without all three)
-    // stays on the old catalog, unchanged. A checkout whose store lacks vectors answers from what it
+    // embedder. A semantic call at scope `umbrella` or `all` reads the members' stores
+    // (`semantic_members`, below), and every other one (a context without all three) stays on the
+    // old catalog, unchanged. A checkout whose store lacks vectors answers from what it
     // has, with its coverage: never from the old catalog. A checkout whose opt-in git cannot read
     // takes the old path too, as one that has not opted in. Decided before any catalog lock is
     // taken.
@@ -995,8 +996,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // one of them has opted in. One that has not (no git, an unborn `HEAD`, no committed ignore
     // line) sends the whole call to the old catalog, which the response says, naming those
     // members: pages never mix stores.
-    let (derived_members, not_opted_in) =
-        if a.semantic.is_none() && matches!(effective_scope, Scope::Umbrella | Scope::All) {
+    // E5c-R1: a semantic call reads them too, through the members' vector stores, when the context
+    // has a derived vector store and an embedder; the same rule sends it to the old catalog when a
+    // member has not opted in.
+    let umbrella_semantic =
+        semantic_vec.is_some() && ctx.derived_vectors.is_some() && ctx.embedding.is_some();
+    let (opted_in_members, not_opted_in) =
+        if matches!(effective_scope, Scope::Umbrella | Scope::All)
+            && (a.semantic.is_none() || umbrella_semantic)
+        {
             match super::scope::derived_members(ctx, effective_scope)? {
                 Some(members) if members.not_opted_in.is_empty() => (Some(members), None),
                 Some(members) => (None, Some((members.not_opted_in, members.no_git))),
@@ -1005,6 +1013,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         } else {
             (None, None)
         };
+    let (derived_members, semantic_members) = if a.semantic.is_some() {
+        (None, opted_in_members)
+    } else {
+        (opted_in_members, None)
+    };
     let archived = match &unhidden_filter {
         Some(unhidden) => super::find_derived::ArchivedCount::Hidden(unhidden.as_ref()),
         None => super::find_derived::ArchivedCount::NotHidden,
@@ -1050,8 +1063,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // The derived semantic page (E5a-R6): filtered by `base`, as the derived structured page is, and
     // capped at the same two chunks per document as the old path below (BL-72).
-    let derived_semantic_page = match (&semantic_vec, derived_semantic) {
-        (Some(vec), Some(project)) => Some(
+    let mut member_coverage: Vec<super::find_semantic_derived::MemberCoverage> = Vec::new();
+    let derived_semantic_page = match (&semantic_vec, derived_semantic, &semantic_members) {
+        (Some(vec), Some(project), _) => Some(
             super::find_semantic_derived::semantic_page(
                 ctx,
                 project,
@@ -1064,8 +1078,27 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             )
             .await?,
         ),
+        (Some(vec), None, Some(members)) => {
+            let (page, notes, coverage) = super::find_semantic_derived::semantic_page_scoped(
+                ctx,
+                members,
+                vec,
+                base.as_ref(),
+                2,
+                limit,
+                offset,
+            )
+            .await?;
+            fanout_notes = Some(notes);
+            member_coverage = coverage;
+            Some(page)
+        }
         _ => None,
     };
+    let semantic_scoped = semantic_members.is_some();
+    let mixed_metrics = derived_semantic_page
+        .as_ref()
+        .is_some_and(|page| page.mixed_metrics);
     let semantic_coverage = derived_semantic_page
         .as_ref()
         .map(|page| (page.embedded, page.chunks));
@@ -1075,7 +1108,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // Semantic path runs the async store-backed coordinator (it manages its own
     // catalog locking); the sync `find` below handles the non-semantic case.
-    let semantic_page = if let Some(vec) = semantic_vec.filter(|_| derived_semantic.is_none()) {
+    let semantic_page = if let Some(vec) =
+        semantic_vec.filter(|_| derived_semantic.is_none() && !semantic_scoped)
+    {
         let store = ctx.artifact_store.as_ref().ok_or_else(|| {
             LibrarianRecoverableError::new(
                 "artifact semantic search backend unavailable — the configured Qdrant is \
@@ -1566,13 +1601,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // when every chunk is embedded.
     if let Some((embedded, chunks)) = semantic_coverage {
         response["semantic_coverage"] = json!({"embedded": embedded, "chunks": chunks});
+        if semantic_scoped {
+            response["semantic_coverage_members"] = json!(member_coverage
+                .iter()
+                .map(
+                    |c| json!({"checkout": c.checkout, "embedded": c.embedded, "chunks": c.chunks})
+                )
+                .collect::<Vec<_>>());
+        }
+        let (whose, remedy_scope) = if semantic_scoped {
+            ("the answering member checkouts'", "umbrella")
+        } else {
+            ("this checkout's", "project")
+        };
         if embedded < chunks {
             response["hints"]["semantic_coverage_hint"] = json!(format!(
-                "{embedded} of the {chunks} chunks of this checkout's derived index have a \
+                "{embedded} of the {chunks} chunks of {whose} derived index have a \
                  vector made by the current embedding model in its vector store; the other {} \
                  have none, so this page either leaves them out or ranks them by a vector an \
                  earlier embedding model made. Run librarian(action=\"reindex\", \
-                 scope=\"project\") to embed them under the current model.",
+                 scope=\"{remedy_scope}\") to embed them under the current model.",
                 chunks - embedded
             ));
         }
@@ -1581,19 +1629,28 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         // the corpus's, and a plain reindex trusts the markers and embeds nothing. Silent when
         // the store answered or when no chunk is marked (the coverage hint speaks there).
         if derived_store_empty && embedded > 0 {
-            let scope = if effective_scope == Scope::Repo {
-                "repo"
-            } else {
-                "project"
+            let scope = match effective_scope {
+                Scope::Repo => "repo",
+                Scope::Umbrella | Scope::All => "umbrella",
+                _ => "project",
             };
             response["hints"]["semantic_store_empty_hint"] = json!(format!(
-                "this checkout's derived vector store returned no vector for this semantic \
+                "{whose} derived vector store returned no vector for this semantic \
                  search (scope `{scope}`), though its markers record {embedded} of the {chunks} \
                  chunks as embedded under the current embedding model: the page is empty because \
                  the store holds no vectors, not because no document matches. A plain reindex \
                  trusts the markers and embeds nothing; run librarian(action=\"reindex\", \
-                 scope=\"project\", reembed=true) to re-embed every chunk into the store."
+                 scope=\"{remedy_scope}\", reembed=true) to re-embed every chunk into the store."
             ));
+        }
+        if mixed_metrics {
+            response["hints"]["semantic_mixed_metrics_hint"] = json!(
+                "the member checkouts of this scope keep their vectors in stores that measure \
+                 distance differently, so the `distance` of one member's item cannot be compared \
+                 with another's: this page lists the members' items by rank, the closest of each \
+                 member first, then the second of each, and not by distance. Within one \
+                 `repo` the order is by distance."
+            );
         }
     }
     // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
@@ -1605,7 +1662,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // E4b2-R10: a member left out of the page by the deadline or a failure makes the answer
     // partial, and the hints name those members and the scope the counts cover (negative results
     // name their scope, ADR 2026-08-27). Silent when every member answered.
-    if let Some(partial) = fanout_notes.as_ref().and_then(|n| n.partial_hints()) {
+    if let Some(partial) = fanout_notes.as_ref().and_then(|n| {
+        if semantic_scoped {
+            n.partial_hints_covering(
+                "`count`, the items, `semantic_coverage` and `semantic_coverage_members`",
+            )
+        } else {
+            n.partial_hints()
+        }
+    }) {
         super::find_derived::mark_partial(&mut response, partial);
     }
     // `augmented=true` matched nothing, but the catalog DOES hold augmentations —

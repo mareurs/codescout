@@ -4,9 +4,11 @@
 //! derived index ([`super::derived_checkout`]) and has a derived vector store and an embedding
 //! service is answered here: the KNN of the checkout's own store, hydrated from its index, filtered
 //! by the derived structured page's evaluation, and named as the derived structured page names its
-//! items. Scopes `umbrella` and `all`, and every context without all three, stay on the old
-//! catalog's semantic path. A checkout whose store holds vectors for some of its chunks or none
-//! answers with what it has; `find` puts the store's coverage beside the page.
+//! items. At scopes `umbrella` and `all`, when every member checkout has opted in, each member's
+//! store answers and the pages merge ([`semantic_page_scoped`], E5c-R1, R5); a context without all
+//! three, or an umbrella with a member that has not opted in, stays on the old catalog's semantic
+//! path. A checkout whose store holds vectors for some of its chunks or none answers with what it
+//! has; `find` puts the store's coverage beside the page.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,15 +16,19 @@ use anyhow::Result;
 
 use super::doc_ref::old_ids;
 use super::find::PageItem;
-use super::find_derived::{key_holders, match_checkout, page_item, subdirectory_prefix};
+use super::find_derived::{
+    key_holders, match_checkout, page_item, subdirectory_prefix, FanoutNotes,
+};
 use super::get_derived::read_fresh;
-use super::scope::Scope;
+use super::scope::{Members, Scope};
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::catalog::find::{ChunkHit, K_CAP};
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::fanout::{checkout_name, failure_text, fanout_budget};
 use crate::librarian::derived::query::{self, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::derived::vectors;
+use crate::librarian::derived_vectors::{is_dimension_error, DistanceMetric};
 use crate::librarian::filter::{self, FilterNode};
 
 /// One page of a semantic `find` over the derived index, with what the KNN behind it did and how
@@ -51,6 +57,13 @@ pub(super) struct DerivedSemanticPage {
     /// The store's KNN returned no candidate at all: the store holds no vector, whatever the
     /// markers say.
     pub store_empty: bool,
+    /// The distance the page's items carry. On a page of members with different metrics (see
+    /// `mixed_metrics`) the metric of the first answering member, which no distance of the page
+    /// compares with the others'.
+    pub metric: DistanceMetric,
+    /// The page merges members whose stores answer different metrics: it is ordered by rank within
+    /// each member, interleaved, never by distance (E5c-R1).
+    pub mixed_metrics: bool,
 }
 
 /// What the first read of the index gives the loop: the documents, the coverage counts.
@@ -69,9 +82,247 @@ struct Matched {
 }
 
 /// A semantic page of `project`'s checkout in `scope` ([`Scope::Project`] or [`Scope::Repo`],
-/// E5a-R6): the KNN of the checkout's [`DerivedVectorStore`] for `query`, hydrated from its derived
+/// E5a-R6): [`semantic_page_under`] the project's subdirectory at `project`, the whole checkout at
+/// `repo`. Scopes `umbrella` and `all` read several checkouts: [`semantic_page_scoped`].
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn semantic_page(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    scope: Scope,
+    query: &[f32],
+    filter: Option<&FilterNode>,
+    max_per_doc: usize,
+    limit: usize,
+    offset: usize,
+) -> Result<DerivedSemanticPage> {
+    let prefixes = match scope {
+        Scope::Project => vec![subdirectory_prefix(project)?.unwrap_or_default()],
+        Scope::Repo => vec![String::new()],
+        Scope::Umbrella | Scope::All => {
+            anyhow::bail!(
+                "internal: the derived semantic page reads one checkout, at scope project or repo"
+            )
+        }
+    };
+    semantic_page_under(
+        ctx,
+        project,
+        scope,
+        &prefixes,
+        query,
+        filter,
+        max_per_doc,
+        limit,
+        offset,
+    )
+    .await
+}
+
+/// How much of one member checkout a scoped semantic page covers: the chunks of its derived index
+/// with text to embed (`chunks`) and those of them with a marker of its store under the embedding
+/// service's model key (`embedded`). Only a member that answered has one.
+pub(super) struct MemberCoverage {
+    /// The member's name ([`checkout_name`]), never a path.
+    pub checkout: String,
+    pub embedded: usize,
+    pub chunks: usize,
+}
+
+/// A semantic page over the member checkouts of `members` (scope `umbrella`, which `all` aliases),
+/// every one of which has opted in (E5c-R1, R5).
+///
+/// Each member answers [`semantic_page_under`] its prefixes for `limit + offset` items at offset 0,
+/// all concurrently against one deadline ([`fanout_budget`] of the project's tool timeout). A
+/// member that errs, a dimension refusal included, is named in [`FanoutNotes::failed`], and one not
+/// done at the deadline in [`FanoutNotes::pending`]; both are left out of the page and of the
+/// coverage. Only when every member errs does the call return the first member's error.
+///
+/// The answering members' items merge by distance, ascending (ties: the member's name, then
+/// `rel_path`) when their stores report one metric. Stores of different metrics answer distances
+/// that do not compare, so the page then interleaves the members' items by rank, first of each
+/// member in member order, then second, and says it (`mixed_metrics`). `offset` and `limit` cut
+/// that order. Each item names its member by `repo`; `foreign` marks every member but the
+/// session's own checkout. The page's counts (coverage, `cap_suppressed`, `unresolved`) are the
+/// sums over the answering members.
+///
+/// No catalog lock is held across any read or store call ([`semantic_page_under`]).
+pub(super) async fn semantic_page_scoped(
+    ctx: &ToolContext,
+    members: &Members,
+    query: &[f32],
+    filter: Option<&FilterNode>,
+    max_per_doc: usize,
+    limit: usize,
+    offset: usize,
+) -> Result<(DerivedSemanticPage, FanoutNotes, Vec<MemberCoverage>)> {
+    if let Some(f) = filter {
+        filter::check_allowed(f, &["key"])?;
+    }
+    let current = ctx.current_project.as_deref();
+    let deadline = tokio::time::Instant::now() + fanout_budget(ctx.tool_timeout_secs);
+    let want = limit + offset;
+    let runs = members.checkouts.iter().map(|member| async move {
+        let own = current.filter(|cp| cp.git_root == member.git_root);
+        let project = match own {
+            Some(cp) => cp.clone(),
+            None => CurrentProject {
+                abs_path: member.git_root.clone(),
+                git_root: member.git_root.clone(),
+                main_root: None,
+                umbrella: None,
+            },
+        };
+        let outcome = tokio::time::timeout_at(
+            deadline,
+            semantic_page_under(
+                ctx,
+                &project,
+                Scope::Umbrella,
+                &member.prefixes,
+                query,
+                filter,
+                max_per_doc,
+                want,
+                0,
+            ),
+        )
+        .await;
+        (own.is_some(), outcome)
+    });
+    let outcomes = futures::future::join_all(runs).await;
+
+    let mut notes = FanoutNotes {
+        pending: Vec::new(),
+        failed: Vec::new(),
+        members: members.checkouts.len(),
+    };
+    let mut first_error: Option<anyhow::Error> = None;
+    let mut answered: Vec<(String, DerivedSemanticPage)> = Vec::new();
+    for (member, (own, outcome)) in members.checkouts.iter().zip(outcomes) {
+        let name = checkout_name(&member.git_root);
+        match outcome {
+            Err(_elapsed) => notes.pending.push(name),
+            Ok(Err(e)) => {
+                notes
+                    .failed
+                    .push((name, failure_text(&e, &member.git_root)));
+                first_error.get_or_insert(e);
+            }
+            Ok(Ok(mut page)) => {
+                for item in &mut page.items {
+                    if let Some(derived) = item.derived.as_mut() {
+                        derived.repo = Some(name.clone());
+                        derived.foreign = !own;
+                    }
+                }
+                answered.push((name, page));
+            }
+        }
+    }
+    if answered.is_empty() && notes.failed.len() == members.checkouts.len() {
+        if let Some(e) = first_error {
+            return Err(e);
+        }
+    }
+
+    let metric = answered
+        .first()
+        .map_or(DistanceMetric::L2, |(_, page)| page.metric);
+    let mixed_metrics = answered.iter().any(|(_, page)| page.metric != metric);
+    let coverage: Vec<MemberCoverage> = answered
+        .iter()
+        .map(|(name, page)| MemberCoverage {
+            checkout: name.clone(),
+            embedded: page.embedded,
+            chunks: page.chunks,
+        })
+        .collect();
+    let widenings = answered.iter().map(|(_, p)| p.widenings).max().unwrap_or(0);
+    let candidates_capped_any = answered.iter().any(|(_, p)| p.candidates_capped);
+    let cap_suppressed = answered.iter().map(|(_, p)| p.cap_suppressed).sum();
+    let unresolved = answered.iter().map(|(_, p)| p.unresolved).sum();
+    let embedded = coverage.iter().map(|c| c.embedded).sum();
+    let chunks = coverage.iter().map(|c| c.chunks).sum();
+    let store_empty = !answered.is_empty() && answered.iter().all(|(_, p)| p.store_empty);
+
+    let names: Vec<String> = answered.iter().map(|(name, _)| name.clone()).collect();
+    let per_member: Vec<Vec<PageItem>> = answered.into_iter().map(|(_, p)| p.items).collect();
+    let merged: Vec<PageItem> = if mixed_metrics {
+        interleave_by_rank(per_member)
+    } else {
+        merge_by_distance(&names, per_member)
+    };
+    // Each member was asked for `limit + offset` items: a merged order shorter than that holds
+    // every item every member has.
+    let exhausted = merged.len() < want;
+    let items = merged.into_iter().skip(offset).take(limit).collect();
+    Ok((
+        DerivedSemanticPage {
+            items,
+            widenings,
+            exhausted,
+            candidates_capped: exhausted && candidates_capped_any,
+            cap_suppressed,
+            unresolved,
+            embedded,
+            chunks,
+            store_empty,
+            metric,
+            mixed_metrics,
+        },
+        notes,
+        coverage,
+    ))
+}
+
+/// The members' items in one order by distance, ascending; ties by the member's name, then
+/// `rel_path`. Each member's items are already in its own distance order. `names[i]` names the
+/// member of `per_member[i]`.
+fn merge_by_distance(names: &[String], per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
+    let mut all: Vec<(usize, PageItem)> = per_member
+        .into_iter()
+        .enumerate()
+        .flat_map(|(at, items)| items.into_iter().map(move |item| (at, item)))
+        .collect();
+    let rel_path = |item: &PageItem| item.derived.as_ref().map(|d| d.rel_path.clone());
+    all.sort_by(|(at_a, a), (at_b, b)| {
+        let (da, db) = (
+            a.distance.unwrap_or(f32::MAX),
+            b.distance.unwrap_or(f32::MAX),
+        );
+        da.total_cmp(&db)
+            .then_with(|| names[*at_a].cmp(&names[*at_b]))
+            .then_with(|| rel_path(a).cmp(&rel_path(b)))
+    });
+    all.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The members' items by rank: the first of each member in member order, then the second of each,
+/// and so on. Used when their distances do not compare.
+fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
+    let mut queues: Vec<std::collections::VecDeque<PageItem>> =
+        per_member.into_iter().map(Into::into).collect();
+    let mut out = Vec::new();
+    loop {
+        let before = out.len();
+        for queue in &mut queues {
+            out.extend(queue.pop_front());
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// A semantic page of `project`'s checkout, restricted to the documents under `prefixes` (E5a-R6):
+/// the KNN of the checkout's [`DerivedVectorStore`] for `query`, hydrated from its derived
 /// index and filtered as the structured derived page filters ([`match_checkout`] over `filter`,
-/// `find`'s `base`, refused as [`filter::check_allowed`] refuses it with `key` accepted).
+/// `find`'s `base`, refused as [`filter::check_allowed`] refuses it with `key` accepted). `""` among
+/// `prefixes` takes the whole checkout; a member of an umbrella gives its [`Member::prefixes`].
+/// `scope` only words a refusal ([`dimension_refusal`]). The items name no `repo` and are the
+/// session's own: [`semantic_page_scoped`] names them for a member.
+///
+/// [`Member::prefixes`]: super::scope::Member::prefixes
 ///
 /// The loop is [`semantic_find`]'s: `k` starts at `max((limit + offset) · 5 · max_per_doc, 200)`,
 /// clamped by the store's `max_knn_k`, and doubles per widening up to [`K_CAP`] (or the store's
@@ -98,10 +349,11 @@ struct Matched {
 /// [`DerivedVectorStore`]: crate::librarian::derived_vectors::DerivedVectorStore
 /// [`semantic_find`]: crate::librarian::catalog::find::semantic_find
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn semantic_page(
+pub(super) async fn semantic_page_under(
     ctx: &ToolContext,
     project: &CurrentProject,
     scope: Scope,
+    prefixes: &[String],
     query: &[f32],
     filter: Option<&FilterNode>,
     max_per_doc: usize,
@@ -111,15 +363,6 @@ pub(super) async fn semantic_page(
     if let Some(f) = filter {
         filter::check_allowed(f, &["key"])?;
     }
-    let under = match scope {
-        Scope::Project => subdirectory_prefix(project)?,
-        Scope::Repo => None,
-        Scope::Umbrella | Scope::All => {
-            anyhow::bail!(
-                "internal: the derived semantic page reads one checkout, at scope project or repo"
-            )
-        }
-    };
     let factory = ctx
         .derived_vectors
         .as_ref()
@@ -133,6 +376,7 @@ pub(super) async fn semantic_page(
         .map_err(|_| anyhow::anyhow!("the checkout root cannot be resolved"))?;
     let store = factory.for_checkout(&root)?;
     let store_id = store.store_id();
+    let metric = store.metric();
 
     let target = limit + offset;
     let mut k = (target * 5 * max_per_doc.max(1)).max(200);
@@ -167,9 +411,9 @@ pub(super) async fn semantic_page(
                 &project.git_root,
                 &ids,
                 |rel_path| {
-                    under
-                        .as_deref()
-                        .is_none_or(|prefix| rel_path.starts_with(prefix))
+                    prefixes
+                        .iter()
+                        .any(|prefix| rel_path.starts_with(prefix.as_str()))
                 },
                 filter,
                 None,
@@ -199,6 +443,8 @@ pub(super) async fn semantic_page(
                 embedded: m.embedded,
                 chunks: m.chunks,
                 store_empty: false,
+                metric,
+                mixed_metrics: false,
             };
         // An empty store says nothing about the corpus, as the old path's empty KNN does not: the
         // coverage beside the page says why it is empty.
@@ -308,15 +554,16 @@ const SQLITE_VEC_DIM_MISMATCH: &str = "Dimension mismatch for query vector";
 /// current model, and its first write at the new dimension replaces the table. With a vector cache
 /// the markers are keyed by the model, so a plain `reindex` finds none under the new key; without
 /// one they are keyed by the empty key, which a model change leaves equal, so only `reembed=true`
-/// re-embeds. Qdrant (its "Vector dimension error: expected dim" wording): the store creates its
-/// collection once and never changes its dimension, so the collection is deleted first.
+/// re-embeds. Qdrant (its "Vector dimension error: expected dim" wording): a derived `reindex`
+/// recreates the collection at the current dimension and re-embeds every chunk. The remedy names
+/// scope `umbrella` for a refusal at scope `umbrella` or `all`, `project` otherwise.
 fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::Error {
     let text = format!("{e:#}");
-    let scope = match scope {
-        Scope::Project => "project",
-        Scope::Repo => "repo",
-        Scope::Umbrella => "umbrella",
-        Scope::All => "all",
+    let (scope, remedy_scope) = match scope {
+        Scope::Project => ("project", "project"),
+        Scope::Repo => ("repo", "project"),
+        Scope::Umbrella => ("umbrella", "umbrella"),
+        Scope::All => ("all", "umbrella"),
     };
     let message = format!(
         "this semantic search (scope `{scope}`) cannot be answered: the vectors in this \
@@ -326,19 +573,20 @@ fn dimension_refusal(e: anyhow::Error, scope: Scope, store_id: &str) -> anyhow::
     if text.contains(SQLITE_VEC_DIM_MISMATCH) {
         LibrarianRecoverableError::with_hint(
             message,
-            "run librarian(action=\"reindex\", scope=\"project\"): it re-embeds every chunk \
-             under the current model and replaces the vectors of the old dimension; add \
-             reembed=true only when no embedding cache is configured (the markers then carry no \
-             model, so a plain reindex counts every chunk as up to date). Then retry.",
+            format!(
+                "run librarian(action=\"reindex\", scope=\"{remedy_scope}\"): it re-embeds every \
+                 chunk under the current model and replaces the vectors of the old dimension; add \
+                 reembed=true only when no embedding cache is configured (the markers then carry \
+                 no model, so a plain reindex counts every chunk as up to date). Then retry."
+            ),
         )
-    } else if text.contains("Vector dimension") || text.contains("expected dim") {
+    } else if is_dimension_error(&e) {
         LibrarianRecoverableError::with_hint(
             message,
             format!(
-                "a reindex cannot change the dimension of an existing Qdrant collection: delete \
-                 the collection `{store_id}`, then run librarian(action=\"reindex\", \
-                 scope=\"project\", reembed=true) to re-embed every chunk under the current \
-                 model. Then retry."
+                "run librarian(action=\"reindex\", scope=\"{remedy_scope}\"): it recreates the \
+                 collection `{store_id}` at the current model's dimension and re-embeds every \
+                 chunk. Then retry."
             ),
         )
     } else {
@@ -369,7 +617,9 @@ mod tests {
     use crate::librarian::derived_vectors::test_support::{
         InMemoryDerivedFactory, InMemoryDerivedStore,
     };
-    use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
+    use crate::librarian::derived_vectors::{
+        DerivedVector, DerivedVectorStore, DerivedVectorsFactory, DistanceMetric,
+    };
     use crate::librarian::embedding::EmbeddingService;
     use crate::librarian::tools::find_derived::find_derived_tests::{
         base_of, in_umbrella, md, member,
@@ -1010,59 +1260,420 @@ mod tests {
         );
     }
 
-    /// R6: at scope `umbrella` (and `all`, its alias) a semantic `find` stays on the old path in
-    /// E5a, though the session's checkout has a derived store with vectors: the store is never
-    /// asked and the answer carries no coverage.
-    // mutation: route every scope to the derived path; route `umbrella` but not `all`.
-    #[tokio::test]
-    async fn umbrella_scope_semantic_stays_on_the_old_path() {
+    /// A store of the test's making: an [`InMemoryDerivedStore`] that reports `metric`, may sleep
+    /// before it answers and may refuse every query.
+    struct Double {
+        inner: InMemoryDerivedStore,
+        metric: DistanceMetric,
+        delay: Option<std::time::Duration>,
+        fail: Option<&'static str>,
+    }
+
+    impl Double {
+        fn with(
+            metric: DistanceMetric,
+            delay: Option<std::time::Duration>,
+            fail: Option<&'static str>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                inner: InMemoryDerivedStore::new(),
+                metric,
+                delay,
+                fail,
+            })
+        }
+        fn l2() -> Arc<Self> {
+            Self::with(DistanceMetric::L2, None, None)
+        }
+        fn cosine() -> Arc<Self> {
+            Self::with(DistanceMetric::Cosine, None, None)
+        }
+        fn slow(delay: std::time::Duration) -> Arc<Self> {
+            Self::with(DistanceMetric::L2, Some(delay), None)
+        }
+        fn failing(message: &'static str) -> Arc<Self> {
+            Self::with(DistanceMetric::L2, None, Some(message))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DerivedVectorStore for Double {
+        fn store_id(&self) -> String {
+            self.inner.store_id()
+        }
+        fn max_knn_k(&self) -> usize {
+            self.inner.max_knn_k()
+        }
+        async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            self.inner.upsert(items).await
+        }
+        async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+            self.inner.remove(chunk_ids).await
+        }
+        async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            if let Some(delay) = self.delay {
+                tokio::time::sleep(delay).await;
+            }
+            if let Some(message) = self.fail {
+                anyhow::bail!("{message}");
+            }
+            self.inner.knn(query, k).await
+        }
+        async fn dimension(&self) -> anyhow::Result<Option<usize>> {
+            self.inner.dimension().await
+        }
+        async fn recreate(&self, dim: usize) -> anyhow::Result<()> {
+            self.inner.recreate(dim).await
+        }
+        fn metric(&self) -> DistanceMetric {
+            self.metric
+        }
+    }
+
+    /// A factory that gives each member checkout its own store.
+    struct PerRoot(Vec<(PathBuf, Arc<dyn DerivedVectorStore>)>);
+
+    impl DerivedVectorsFactory for PerRoot {
+        fn for_checkout(&self, root: &Path) -> anyhow::Result<Arc<dyn DerivedVectorStore>> {
+            self.0
+                .iter()
+                .find(|(r, _)| r == root)
+                .map(|(_, store)| Arc::clone(store))
+                .ok_or_else(|| anyhow::anyhow!("the test holds no store for a checkout"))
+        }
+    }
+
+    /// Opted-in members `dirs` (each named by its directory) of one umbrella, each with the
+    /// documents `docs/<dir>1.md` to `docs/<dir><docs>.md`.
+    fn umbrella(dirs: &[&str], docs: usize) -> (tempfile::TempDir, Vec<PathBuf>) {
         let tmp = tempfile::tempdir().unwrap();
         let base = base_of(&tmp);
-        let a = md("plan", "active", "A", "");
-        let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", &a)]);
-        let beta = member(&base, "beta", "beta", &[("docs/b.md", &a)]);
-        let store = Arc::new(InMemoryDerivedStore::new());
-        let chunks = chunks_of(&alpha);
-        let staged: Vec<DerivedVector<'_>> = chunks
+        let roots = dirs
+            .iter()
+            .map(|dir| {
+                let files: Vec<(String, String)> = (1..=docs)
+                    .map(|n| (format!("docs/{dir}{n}.md"), md("plan", "active", "A", "")))
+                    .collect();
+                let files: Vec<(&str, &str)> = files
+                    .iter()
+                    .map(|(p, t)| (p.as_str(), t.as_str()))
+                    .collect();
+                member(&base, dir, dir, &files)
+            })
+            .collect();
+        (tmp, roots)
+    }
+
+    /// Put the chunks of `rel` into `store` at distance `d` from the query, and mark them embedded.
+    async fn stage_at(store: &Arc<Double>, root: &Path, rel: &str, d: f32) {
+        let v = near(d);
+        let chunks = chunks_in(root, rel);
+        let items: Vec<DerivedVector<'_>> = chunks
             .iter()
             .map(|c| DerivedVector {
                 chunk_id: &c.id,
                 rel_path: &c.rel_path,
-                vector: &[1.0],
+                vector: &v,
             })
             .collect();
-        store.upsert(&staged).await.unwrap();
-        let dyn_store: Arc<dyn DerivedVectorStore> = store.clone();
-        let mut ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+        store.upsert(&items).await.unwrap();
+        let rows: Vec<(String, String)> = chunks
+            .iter()
+            .map(|c| (c.id.clone(), "hash".to_string()))
+            .collect();
+        let mut conn = vectors::open_in(root).unwrap();
+        vectors::record(&mut conn, IN_MEMORY, NO_MODEL, &rows).unwrap();
+    }
+
+    /// A context of the umbrella `u` over `roots`, the session in the first. `stores`, when given,
+    /// are the members' derived stores in member order; `old` adds the old catalog of
+    /// [`old_catalog`] and its sqlite-vec store; `derived` makes the context read derived.
+    fn umbrella_ctx_over(
+        roots: &[PathBuf],
+        stores: Option<Vec<Arc<dyn DerivedVectorStore>>>,
+        derived: bool,
+        old: bool,
+        tool_timeout_secs: Option<u64>,
+    ) -> ToolContext {
+        let catalog = if old {
+            old_catalog(&roots[0])
+        } else {
+            Catalog::open_in_memory().unwrap()
+        };
+        let mut b = TestToolContextBuilder::new(catalog)
             .with_umbrellas(vec![Umbrella {
                 name: "u".into(),
-                members: vec![alpha.clone(), beta.clone()],
+                members: roots.to_vec(),
             }])
-            .with_root(Root {
-                name: "m0".into(),
-                path: alpha.clone(),
-            })
-            .with_root(Root {
-                name: "m1".into(),
-                path: beta.clone(),
-            })
-            .with_current_project(Arc::new(in_umbrella(&alpha)))
-            .with_derived_reads()
-            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(AxisEmbedder))))
-            .with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(dyn_store)))
-            .build();
-        ctx.artifact_store = Some(Arc::new(
-            crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(&ctx.catalog)),
-        ));
+            .with_current_project(Arc::new(in_umbrella(&roots[0])))
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(AxisEmbedder))));
+        for (n, root) in roots.iter().enumerate() {
+            b = b.with_root(Root {
+                name: format!("m{n}"),
+                path: root.clone(),
+            });
+        }
+        if derived {
+            b = b.with_derived_reads();
+        }
+        if let Some(stores) = stores {
+            let pairs = roots.iter().cloned().zip(stores).collect();
+            b = b.with_derived_vectors(Arc::new(PerRoot(pairs)));
+        }
+        if let Some(secs) = tool_timeout_secs {
+            b = b.with_tool_timeout_secs(secs);
+        }
+        let mut ctx = b.build();
+        if old {
+            ctx.artifact_store = Some(Arc::new(
+                crate::librarian::artifact_store::SqliteVecArtifactStore::new(Arc::clone(
+                    &ctx.catalog,
+                )),
+            ));
+        }
+        ctx
+    }
+
+    fn as_stores(doubles: &[&Arc<Double>]) -> Vec<Arc<dyn DerivedVectorStore>> {
+        doubles
+            .iter()
+            .map(|d| Arc::clone(d) as Arc<dyn DerivedVectorStore>)
+            .collect()
+    }
+
+    fn repos(v: &Value) -> Vec<String> {
+        items(v)
+            .iter()
+            .map(|i| i["repo"].as_str().unwrap_or("-").to_string())
+            .collect()
+    }
+
+    /// E5c R1: at scope `umbrella` (and `all`, its alias) a semantic `find` reads every member's
+    /// store: the items of both members, ordered by distance, each naming its member by `repo`,
+    /// with the coverage summed and listed per member.
+    // mutation: route every scope to the old path; read the session's own store only; order by
+    // member instead of distance; sum the coverage over one member only.
+    #[tokio::test]
+    async fn umbrella_scope_semantic_reads_every_members_store() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let (a, b) = (Double::l2(), Double::l2());
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+        let (ea, eb) = (embeddable(&roots[0]), embeddable(&roots[1]));
 
         for scope in ["umbrella", "all"] {
             let v = semantic(&ctx, json!({"scope": scope})).await;
-            assert!(v.get("semantic_coverage").is_none(), "{scope}: {v}");
+            assert_eq!(
+                rel_paths(&v),
+                ["docs/beta1.md", "docs/alpha1.md"],
+                "{scope}: {v}"
+            );
+            assert_eq!(repos(&v), ["beta", "alpha"], "{scope}: {v}");
+            let d: Vec<f64> = items(&v).iter().map(distance).collect();
+            assert!(close(d[0], 0.1) && close(d[1], 0.2), "{scope}: {d:?}");
+            assert_eq!(
+                v["semantic_coverage"],
+                json!({"embedded": ea + eb, "chunks": ea + eb}),
+                "{scope}: {v}"
+            );
+            assert_eq!(
+                v["semantic_coverage_members"],
+                json!([
+                    {"checkout": "alpha", "embedded": ea, "chunks": ea},
+                    {"checkout": "beta", "embedded": eb, "chunks": eb},
+                ]),
+                "{scope}: {v}"
+            );
+            assert!(v.get("partial").is_none(), "{scope}: {v}");
+            assert!(
+                items(&v).iter().all(|i| i.get("abs_path").is_none()),
+                "{scope}: items name documents by key and rel_path"
+            );
         }
-        assert!(
-            store.knn_ks().is_empty(),
-            "the derived store is never asked at a scope wider than repo"
+    }
+
+    /// E4b2-R9: one member that has not opted in sends the whole umbrella call to the old catalog,
+    /// marked as the structured page is marked, and no member's store is asked.
+    // mutation: read the opted-in members and skip the other; drop the old-catalog mark.
+    #[tokio::test]
+    async fn a_member_that_has_not_opted_in_sends_the_umbrella_to_the_old_path() {
+        use crate::librarian::tools::find_derived::find_derived_tests::member_not_opted_in;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = base_of(&tmp);
+        let a = md("plan", "active", "A", "");
+        let alpha = member(&base, "alpha", "alpha", &[("docs/a.md", &a)]);
+        let beta = member_not_opted_in(&base, "beta", "beta");
+        let roots = vec![alpha.clone(), beta];
+        let (sa, sb) = (Double::l2(), Double::l2());
+        stage_at(&sa, &alpha, "docs/a.md", 0.1).await;
+
+        let wired = umbrella_ctx_over(&roots, Some(as_stores(&[&sa, &sb])), true, true, None);
+        let base_ctx = umbrella_ctx_over(&roots, None, false, true, None);
+        let got = semantic(&wired, json!({"scope": "umbrella"})).await;
+        let mut expected = semantic(&base_ctx, json!({"scope": "umbrella"})).await;
+        expected["hints"]["scope_store"] = json!("old_catalog");
+        expected["hints"]["not_opted_in"] = json!(["beta"]);
+        assert_eq!(got, expected);
+        assert!(got.get("semantic_coverage").is_none(), "{got}");
+        assert!(sa.inner.knn_ks().is_empty(), "no member store is asked");
+    }
+
+    /// Review Focus 1: a member whose store holds another model's dimension is named in the
+    /// fan-out's `checkouts_failed` with a message naming `reindex`; the others answer.
+    // mutation: fail the page on a member's refusal; leave the member unnamed.
+    #[tokio::test]
+    async fn a_member_with_a_stale_dimension_is_named_and_the_others_answer() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let stale =
+            Arc::new(crate::librarian::derived_vectors::SqliteVecDerivedStore::new(&roots[0]));
+        let c = chunks_of(&roots[0]);
+        stale
+            .upsert(&[DerivedVector {
+                chunk_id: &c[0].id,
+                rel_path: &c[0].rel_path,
+                vector: &[1.0, 0.0, 0.0, 0.0],
+            }])
+            .await
+            .unwrap();
+        let b = Double::l2();
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        let ctx = umbrella_ctx_over(
+            &roots,
+            Some(vec![stale as Arc<dyn DerivedVectorStore>, b]),
+            true,
+            false,
+            None,
         );
+
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        assert_eq!(rel_paths(&v), ["docs/beta1.md"], "{v}");
+        assert_eq!(v["partial"], json!(true), "{v}");
+        let failed = v["hints"]["checkouts_failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1, "{v}");
+        assert_eq!(failed[0]["repo"], json!("alpha"), "{v}");
+        let message = failed[0]["message"].as_str().unwrap();
+        assert!(message.contains("reindex"), "names the remedy: {message}");
+        assert!(
+            !message.contains(roots[0].to_str().unwrap()),
+            "names no path: {message}"
+        );
+        let eb = embeddable(&roots[1]);
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({"embedded": eb, "chunks": eb}),
+            "the failed member is left out of the coverage: {v}"
+        );
+    }
+
+    /// Review Focus 4 (R1): members whose stores report different metrics are interleaved by rank,
+    /// never merged by distance, and the page says so; members of one metric merge by distance.
+    // mutation: merge by distance whatever the metrics; interleave without the hint; flag a
+    // single-metric umbrella as mixed.
+    #[tokio::test]
+    async fn members_with_different_metrics_are_interleaved_and_say_so() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 2);
+        for (a, mixed) in [(Double::cosine(), true), (Double::l2(), false)] {
+            let b = Double::l2();
+            stage_at(&a, &roots[0], "docs/alpha1.md", 0.1).await;
+            stage_at(&a, &roots[0], "docs/alpha2.md", 0.2).await;
+            stage_at(&b, &roots[1], "docs/beta1.md", 0.3).await;
+            stage_at(&b, &roots[1], "docs/beta2.md", 0.4).await;
+            let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+            let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+            if mixed {
+                assert_eq!(
+                    rel_paths(&v),
+                    [
+                        "docs/alpha1.md",
+                        "docs/beta1.md",
+                        "docs/alpha2.md",
+                        "docs/beta2.md"
+                    ],
+                    "interleaved by rank: {v}"
+                );
+                assert!(v["hints"]["semantic_mixed_metrics_hint"].is_string(), "{v}");
+            } else {
+                assert_eq!(
+                    rel_paths(&v),
+                    [
+                        "docs/alpha1.md",
+                        "docs/alpha2.md",
+                        "docs/beta1.md",
+                        "docs/beta2.md"
+                    ],
+                    "merged by distance: {v}"
+                );
+                assert!(
+                    v["hints"].get("semantic_mixed_metrics_hint").is_none(),
+                    "{v}"
+                );
+            }
+        }
+    }
+
+    /// R1: `offset` and `limit` cut the merged order, not each member's.
+    // mutation: apply `offset` to each member's page; cut before merging.
+    #[tokio::test]
+    async fn offset_and_limit_cut_the_merged_order() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta", "gamma"], 1);
+        let (a, b, g) = (Double::l2(), Double::l2(), Double::l2());
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        stage_at(&g, &roots[2], "docs/gamma1.md", 0.3).await;
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b, &g])), true, false, None);
+
+        let v = semantic(&ctx, json!({"scope": "umbrella", "limit": 2, "offset": 1})).await;
+        assert_eq!(rel_paths(&v), ["docs/alpha1.md", "docs/gamma1.md"], "{v}");
+    }
+
+    /// R5: a member not done at the deadline is `checkouts_pending` and left out; the others answer.
+    // mutation: wait for every member; drop the deadline.
+    #[tokio::test]
+    async fn a_member_past_the_deadline_is_pending_and_left_out() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let (a, b) = (
+            Double::slow(std::time::Duration::from_secs(20)),
+            Double::l2(),
+        );
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(1));
+
+        let started = std::time::Instant::now();
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "one deadline bounds the fan-out"
+        );
+        assert_eq!(rel_paths(&v), ["docs/beta1.md"], "{v}");
+        assert_eq!(v["partial"], json!(true), "{v}");
+        assert_eq!(v["hints"]["checkouts_pending"], json!(["alpha"]), "{v}");
+        let eb = embeddable(&roots[1]);
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({"embedded": eb, "chunks": eb}),
+            "{v}"
+        );
+    }
+
+    /// R5: only when every member fails does the call fail, with the first member's error.
+    // mutation: return the last member's error; answer an empty page.
+    #[tokio::test]
+    async fn every_member_failing_returns_the_first_error() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let (a, b) = (
+            Double::failing("alpha store down"),
+            Double::failing("beta store down"),
+        );
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, None);
+
+        let err = super::super::find::call(&ctx, json!({"semantic": "alpha", "scope": "umbrella"}))
+            .await
+            .expect_err("every member failed");
+        let text = format!("{err:#}");
+        assert!(text.contains("alpha store down"), "{text}");
+        assert!(!text.contains("beta store down"), "{text}");
     }
 
     /// The old catalog of a byte-identical comparison: the document `docs/a.md` of `root`, chunked
