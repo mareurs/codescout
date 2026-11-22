@@ -1085,7 +1085,9 @@ impl Tool for Memory {
              half of it is refused unless `force=true`; add or edit change one section.\n\
              - `delete`: removes a topic.\n\
              - `reviewed`: re-hashes a topic's code anchors without changing its text, clearing \
-             its staleness: the topic was reviewed and is still accurate.\n\
+             its staleness: the topic was reviewed and is still accurate. It answers `ok` when no \
+             anchored file had changed, and otherwise `rehashed_changed`, the anchored paths it \
+             recorded as reviewed, so you can see every file it accepted.\n\
              \n\
              ## Linked worktrees\n\
              \n\
@@ -1586,20 +1588,36 @@ impl Tool for Memory {
                     .into());
                 }
 
-                let dropped =
+                let refreshed =
                     crate::memory::anchors::refresh_hashes(&root, &memories_dir, topic)?;
-                if dropped.is_empty() {
+                if refreshed.dropped_machine_local.is_empty() && refreshed.changed.is_empty() {
                     return Ok(json!("ok"));
                 }
-                // Silent when there is nothing to say; when the anchor set shrank,
-                // nothing else would tell the caller why.
-                Ok(json!({
-                    "status": "ok",
-                    "dropped_machine_local": dropped,
-                    "hint": "These paths are gitignored, so their hashes could not travel \
-                             with this sidecar and made the memory stale by construction. \
-                             They are no longer anchored.",
-                }))
+                // Silent when there is nothing to say. Two things are worth saying. The anchor
+                // set shrank: nothing else would tell the caller why. Some anchored files
+                // differed from their stored hash: the call recorded them as reviewed, and a
+                // caller who changed one file would otherwise accept the others' drift unseen.
+                let mut answer = json!({ "status": "ok" });
+                let mut hints: Vec<&str> = Vec::new();
+                if !refreshed.dropped_machine_local.is_empty() {
+                    answer["dropped_machine_local"] = json!(refreshed.dropped_machine_local);
+                    hints.push(
+                        "These paths are gitignored, so their hashes could not travel with this \
+                         sidecar and made the memory stale by construction. They are no longer \
+                         anchored.",
+                    );
+                }
+                if !refreshed.changed.is_empty() {
+                    answer["rehashed_changed"] = json!(refreshed.changed);
+                    hints.push(
+                        "rehashed_changed lists the anchored paths whose file differed from the \
+                         stored hash. They are now recorded as reviewed. If you did not check \
+                         the memory against each of them, it has not been checked against that \
+                         change.",
+                    );
+                }
+                answer["hint"] = json!(hints.join(" "));
+                Ok(answer)
             }
             _ => Err(RecoverableError::with_hint(
                 format!(

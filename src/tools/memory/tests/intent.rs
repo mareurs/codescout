@@ -177,7 +177,12 @@ async fn reviewed_clears_staleness_as_refresh_anchors_does() {
         .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
         .await
         .unwrap();
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
+    assert_eq!(
+        result["rehashed_changed"],
+        json!(["src/a.rs"]),
+        "the changed anchor is named: {result}"
+    );
     let af = crate::memory::anchors::read_anchor_file(&sidecar).unwrap();
     assert!(
         crate::memory::anchors::check_path_staleness(dir.path(), &af)
@@ -189,6 +194,60 @@ async fn reviewed_clears_staleness_as_refresh_anchors_does() {
         "References `src/a.rs`.",
         "reviewed leaves the text as it is"
     );
+}
+/// The bug's case: two anchored paths both drifted, and `reviewed` names both. Before, it answered
+/// `"ok"`, so a caller who had changed one file also accepted the other without being told.
+#[tokio::test]
+async fn reviewed_names_every_anchored_path_whose_hash_had_changed() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a1").unwrap();
+    std::fs::write(dir.path().join("src/b.rs"), "b1").unwrap();
+    Memory
+        .call(
+            json!({ "action": "write", "topic": "t",
+                    "content": "References `src/a.rs` and `src/b.rs`." }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a2").unwrap();
+    std::fs::write(dir.path().join("src/b.rs"), "b2").unwrap();
+
+    let result = Memory
+        .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result["rehashed_changed"],
+        json!(["src/a.rs", "src/b.rs"]),
+        "{result}"
+    );
+    assert!(result["hint"].as_str().is_some(), "{result}");
+}
+
+/// With nothing changed since the last review the answer stays the plain `"ok"`: the response is
+/// silent when it has nothing to say.
+#[tokio::test]
+async fn reviewed_on_a_topic_with_no_changed_anchor_answers_plain_ok() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a1").unwrap();
+    Memory
+        .call(
+            json!({ "action": "write", "topic": "t", "content": "References `src/a.rs`." }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let result = Memory
+        .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(result, json!("ok"));
 }
 
 #[tokio::test]

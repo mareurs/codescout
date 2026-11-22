@@ -2951,7 +2951,9 @@ async fn refresh_anchors_clears_staleness() {
         )
         .await
         .unwrap();
-    assert_eq!(result, json!("ok"));
+    // The file was changed above, so the answer names it.
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(result["rehashed_changed"], json!(["src/a.rs"]), "{result}");
 
     // Verify fresh
     let af =
