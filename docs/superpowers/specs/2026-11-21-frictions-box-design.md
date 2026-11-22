@@ -1,7 +1,7 @@
 ---
 id: '99e350847a96cc16'
 kind: spec
-status: draft
+status: active
 title: 'Frictions box: one box for every tool friction, an inbox tier and a verified tier: design'
 tags:
 - frictions
@@ -52,7 +52,7 @@ Why: decisions such as "which `doc` action comes back to the MCP list" need evid
 
 - **G1.** One box, `frictions`, a lifecycle ledger at `docs/trackers/ledgers/frictions/`. It is the only place where a tool friction is written.
 - **G2. Inbox tier.** `codescout box frictions note` files one entry in one call from a title and a tool name. The verb adds the evidence itself: the last failed rows of the caller's session in `usage.db`, and up to three possible duplicates among the frictions and the open bugs.
-- **G3. Verified tier.** `codescout box frictions promote <key>` moves an entry from `inbox` to `open` when the body meets the evidence rules of the ledger (the query or script, the window in UTC, the corpus, and at least five sampled rows with their recovery). The key does not change. The entry gets the next `FR-N`.
+- **G3. Verified tier.** `codescout box frictions admit <key>` moves an entry from `inbox` to `open` when the body meets the evidence rules of the ledger (the query or script, the window in UTC, the corpus, and at least five sampled rows with their recovery). The key does not change. The entry gets the next `FR-N`.
 - **G4. Read while working.** `codescout box frictions recent` prints the failed calls and the S-A runs of the caller's session, or of a window, and marks the rows that an entry already cites. It files nothing.
 - **G5. Every surface logs.** A box verb run and a `codescout py` run each write one `tool_calls` row, with the exit code and, when it failed, the error text. A new verb or script is then logged with no work of its own, as a new MCP tool is today.
 - **G6.** `FR-N` citations still resolve after the migration.
@@ -89,7 +89,7 @@ These make the work a failure even if it runs.
 The approved mapping, with these additions to its schema:
 
 - Status `inbox` (class `open`), the status `note` sets. Status `duplicate` (class `terminal`); the entry names the entry it duplicates.
-- Field `fr` (scalar): the `FR-N` token of a verified entry. The 16 migrated entries keep theirs; `promote` gives the next one.
+- Field `fr` (scalar): the `FR-N` token of a verified entry. The 16 migrated entries keep theirs; `admit` gives the next one.
 - Field `session` (scalar): the session id that filed the note.
 - The hot view shows `inbox` and `open` entries.
 
@@ -98,7 +98,7 @@ The 16 evidence files and `statistics.md` stay in `docs/trackers/frictions/` for
 ### 2. The verbs (`.codescout/scripts/frictions/`)
 
 - **`note`.** Input: JSON on stdin, or arguments, with `title` and `tool` required and `body`, `friction_kind` (default `other`) and `severity` optional. It reads `CLAUDE_CODE_SESSION_ID`, then opens `usage.db` read-only and takes the last 5 rows of that root session (the part of `cc_session_id` before `/`) from the last 30 minutes whose outcome is not a success. It appends them under `## Evidence (auto)` with their id, tool, `err_family`, `called_at` and a cut `error_msg`. It scrubs, searches for duplicates as `albert-feedback file` does, files the entry with status `inbox`, and prints the key, the candidates and the number of rows attached. With no session id or no rows it still files, and says so.
-- **`promote <key>`.** It checks that the body has the parts the ledger rules ask for, sets `open`, and sets `fr` to one more than the highest `fr` in the collection. A refusal names each missing part.
+- **`admit <key>`.** It checks that the body has the parts the ledger rules ask for, sets `open`, and sets `fr` to one more than the highest `fr` in the collection. A refusal names each missing part.
 - **`recent [--since <UTC>] [--all-sessions]`.** Read-only. It groups the failed rows by tool and `err_family`, lists the S-A runs, and marks a row that an entry already cites.
 - **`check`** (the reserved one, through `check.py`): the collection's own findings, plus `fr` values that are not unique.
 
@@ -130,7 +130,7 @@ The box readme teaches the box. One line in `.codescout/system-prompt.md` names 
 
 1. Fix bug `84b8087754e20965` (now, D8).
 2. The usage rows for box verbs and `codescout py` (does not wait for the migration).
-3. `note`, `recent` and `promote`, built and tested against a fixture collection.
+3. `note`, `recent` and `admit`, built and tested against a fixture collection.
 4. After the identity cutover: move the `ecc-integration` files out, run `apply` with the mapping and the schema additions, run `check`, commit.
 5. Install the verbs in the real collection; fix the evidence-file links; repoint `docs/TAXONOMY.md` row 130 and the other citations.
 6. The `reconnaissance` skill change.
@@ -139,7 +139,7 @@ The box readme teaches the box. One line in `.codescout/system-prompt.md` names 
 
 - `note` attaches only rows of its own root session; scrubs the title, the body and the attached error text; refuses a missing `tool`; lists candidates; creates one commit through the box.
 - The usage row: one row per verb run; no second `py` row; a failed row write leaves the verb's exit code unchanged; each reader that counts MCP calls leaves the new prefixes out.
-- `promote` refuses a body without the evidence parts, and two promotions cannot get the same `fr`.
+- `admit` refuses a body without the evidence parts, and two promotions cannot get the same `fr`.
 - The guards are checked with `./scripts/mutation-probe.sh`.
 
 ## Left to the builder
@@ -167,9 +167,9 @@ The box readme teaches the box. One line in `.codescout/system-prompt.md` names 
 
 A fresh reviewer (Opus) read this design as a builder and checked its claims in the code. What it found, and what I settled:
 
-- **`FR-N` must be in the heading, not only in `fr`.** A token resolves only from a heading `FR-N — …` (`src/librarian/tools/link_scan/extract.rs:319-321`). **My call:** `promote` rewrites the entry's first heading to `FR-N — <title>` and sets `fr`. `codescout.doc` has no compare-and-set, so two promotions at the same moment could pick the same number (the same race as `docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md`). **My call:** `promote` reads the collection again after its write and takes the next number if another entry holds the same one; `check` reports a duplicate `fr`. The testing requirement becomes: two sequential promotions get different numbers, and `check` reports a duplicate.
+- **`FR-N` must be in the heading, not only in `fr`.** A token resolves only from a heading `FR-N — …` (`src/librarian/tools/link_scan/extract.rs:319-321`). **My call:** `admit` rewrites the entry's first heading to `FR-N — <title>` and sets `fr`. `codescout.doc` has no compare-and-set, so two promotions at the same moment could pick the same number (the same race as `docs/issues/2026-11-14-lifecycle-create-checks-key-uniqueness-then-writes-so-parallel-creates-can-share-a-key.md`). **My call:** `admit` reads the collection again after its write and takes the next number if another entry holds the same one; `check` reports a duplicate `fr`. The testing requirement becomes: two sequential promotions get different numbers, and `check` reports a duplicate.
 - **A second filing path exists.** `memory(action="add", box=<key>)` creates an entry in any box with the readme's `initial_status` (`src/tools/memory/intent.rs:319-341`, `src/memory/intent/boxes.rs:36-80`). **My call:** `initial_status` becomes `inbox`, so that path lands in the inbox too; it is not refused (a per-box refusal needs Rust). The readme teaches `note`, which adds the evidence. Revisit if inbox entries without evidence become common.
-- **The box commits only created files** (`_record_created`, `src/cli/py/codescout.py:128-141`). An entry that `promote` updates would stay uncommitted in the shared checkout. **My call:** the helper module also records the files of `doc.update` results made by a verb, and the box commit step commits them. This is a change to the box contract; `.codescout/harness.md` "Commit, check" changes with it.
+- **The box commits only created files** (`_record_created`, `src/cli/py/codescout.py:128-141`). An entry that `admit` updates would stay uncommitted in the shared checkout. **My call:** the helper module also records the files of `doc.update` results made by a verb, and the box commit step commits them. This is a change to the box contract; `.codescout/harness.md` "Commit, check" changes with it.
 - **`duplicate` needs a verb.** **My call:** an entry becomes a duplicate through the existing `memory(action="close", box="frictions", status="duplicate")`, with the reason naming the other key. No new verb.
 - **The Watchlist.** The mapping puts it in the readme as text, so `note` and `recent` cannot see its items. **My call:** after the migration, each Watchlist item is filed as an `inbox` entry (D5 says the Watchlist moves in), and the readme keeps only the Healthy section.
 - **S-A runs group by the root session** (the part of `cc_session_id` before `/`). Door rows carry `session_id = door-<pid>` (`src/usage/door.rs:139`), so grouping by `session_id` would cut every run to one row. In the last 7 days all 53,697 MCP rows and all 111 `call:doc` rows had a `cc_session_id`.
@@ -178,3 +178,16 @@ A fresh reviewer (Opus) read this design as a builder and checked its claims in 
 - **A row after a `py` run is possible:** `run_script` waits for the child and returns its code (`src/cli/py/run.rs:193-220`). `run_verb_with` lets the verb write to the terminal's stderr (`src/cli/boxes/run_verb.rs:126-185`), so capturing the end of stderr changes that function (left to the builder).
 
 **Open, for the operator:** whether this project builds a cutover limited to the friction files, or waits for the whole-repository cutover.
+
+
+## Amendments after approval (2026-11-21)
+
+The operator approved this design on 2026-11-21. What changed since it was written:
+
+- **The migration ran** (step 4 of § 8): `669c76ebc` wrote `docs/trackers/ledgers/frictions/` (readme and `FR-1` to `FR-16`, `check` clean) and deleted `frictions.md`; `e40d64b46` repointed the links and the `FR-N` row of `docs/TAXONOMY.md`. The cutover refusal of 07:42Z did not recur on a snapshot of 08:17Z, so no scoped `cutover export` was built (the cause stays unexplained). `apply` read the old catalog from a fresh snapshot (`LIBRARIAN_DB`), because the clients of live sessions restart a stopped server within 4 to 10 seconds. The untracked `ecc-integration` files went to `~/.local/share/codescout-archive/ecc-integration-untracked-20261121/` (D9).
+- **Retracted: "the box commits updated entries".** The box commit step is built for new files only: `refusal` (`src/cli/boxes/commit.rs:89`) refuses a path that existed before the verb ran, and `commit_with` refuses one already in `HEAD`. Changing that is a change of the `commit: new-entries` contract, out of scope here. `admit` (and `memory(action="close")` for `duplicate`) therefore leave the entry uncommitted, and `admit` prints the path and the pathspec commit to run, as a `doc(update)` on a box entry needs today.
+- **Two constraints found in planning.** A verb may not use `subprocess` (`tests/test_box_verbs_write_only_through_the_door.py`), so `note` finds the main checkout's `usage.db` by reading the `.git` file of a linked worktree, not by running git. `codescout py` starts Python with `-P`, so a verb cannot `import` a sibling module, and a `_common.py` would be listed as a verb (`plain_name` accepts it); `recent.py` loads the helpers of `note.py` by path with `importlib`.
+- **Plans.** This design splits into four plans: A, the box (schema, verbs, Watchlist, teaching): `docs/superpowers/plans/2026-11-21-frictions-box-inbox.md`; B, the usage row for box verbs and `codescout py` (§ 3): `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md`, which names the rows `call:box` and `call:py` (key, verb and script in `input_json`) in place of `box:<key>/<verb>` and `py:<script>`, because box core part 1 already writes `call:box` for the core verbs and every reader of `tool_calls` already leaves the `call:` prefix out; C, the `reconnaissance` skill (§ 5, in `claude-plugins`); D, the `albert-feedback` reader (§ 6): `docs/superpowers/plans/2026-11-21-frictions-box-albert-feedback.md`.
+- **Plan B, as built.** A script verb run through `codescout box` writes one `call:box` row (`input_json` `{"key","verb","args"}`), a run of `codescout py` by hand writes one `call:py` row (`{"script","args"}`), and the `py` a box starts writes none. Each argument is cut at 1,000 characters. A failed run has `error_msg` `exit code N: <reason>`; the reason is at most 400 characters, a `NOT DONE` line of stdout or else the last three non-empty stderr lines. To read the end of the output, both streams of the script now pass through a tee (every byte is written before the runner exits, even to a slow reader), so the script sees pipes and not the caller's streams. A verb that exits 0 and fails its commit step is `exit code 1: not committed: <what the step said>`, and a `check` that reports findings is a success row. A `call:py` row has no stdout tail, so the `NOT DONE` rule is for box rows only. The frictions box leaves its own rows out of `recent` and `note`. The blind spots are in `docs/PROBES.md`.
+- **Plan C, as built** (`claude-plugins` commit `13f29b4`, no written plan). The `reconnaissance` skill routes a gap before it writes one: plan drift takes an `F-N` in the session log, a win a `W-N`, and a tool friction (a codescout tool, a hook or a box verb that cost calls) goes to `codescout box frictions note --title "<one line>" --tool <tool name>`, with no `F-N`. The detail (the evidence the verb attaches, the duplicates it lists, the fallback to an `F-N` in a project with no `frictions` box) is in `references/tool-friction-routing.md`. The skill core has a size cap (`tests/test-recon-skill-split.sh`) and `HEAD` was 36 bytes under it, so two Phase 3 paragraphs now point at `references/append-entry-anchoring.md` instead of repeating it. The installed copies of the plugin do not carry the change until the commit reaches the marketplace remote; a profile that loads the plugin from the source folder has it at once.
+- **Plan D, as built** (`f1f4f2a58`, `f8d90ed65`, `c6aedb29a`). The `albert-feedback` reader (`.codescout/scripts/albert-feedback/file.py`) searches `docs/trackers/ledgers/frictions/` alone and names a friction candidate by its entry key (`[[<entry key>]]`). The ledger rules and the `known` entries cite a friction by that key and a bug by its `docs/issues/` path; a `known` entry cites no file of the old folder `docs/trackers/frictions/`. Entries that are not `known` keep their history. A friction marked `duplicate` or `not-a-friction` is still listed as a candidate, because `candidates()` reads no status.

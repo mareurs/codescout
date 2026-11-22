@@ -21,6 +21,8 @@ pub mod doc_refresh;
 pub mod hot_view;
 pub mod key_gate;
 pub mod py;
+pub mod tee;
+mod text_fields;
 pub mod trackers;
 
 pub mod doctor;
@@ -43,6 +45,13 @@ pub struct CommonOpts {
     /// Force no color (also implicit when stdout is not a TTY).
     #[arg(long = "no-color")]
     pub no_color: bool,
+}
+
+/// Whether the short-form doc verbs (`get`, `find`, `create`, `update`) print JSON: when `--json`
+/// is given, or when stdout is not a terminal (a script, a pipe or an agent reads it). A person at
+/// a terminal gets the table.
+pub fn short_form_json(json_flag: bool, stdout_is_terminal: bool) -> bool {
+    json_flag || !stdout_is_terminal
 }
 
 impl CommonOpts {

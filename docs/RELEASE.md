@@ -356,19 +356,21 @@ nothing does the same for the manual. Until a gate exists, this step is the
 substitute.
 ## Integrating a Branch into a Moving `experiments`
 
-`experiments` moves while a branch is gated: it moved between the gate and the fast-forward in 5 of 6 integrations (memory `research/python-script-runner-state-20261117`) and in both integrations that followed (2026-11-20 to 2026-11-21). Merging into `experiments` needs the operator's word, and nothing is pushed. After that word, in this order:
+`experiments` moves while a branch is gated: it moved between the gate and the fast-forward in 5 of 6 integrations (memory `research/python-script-runner-state-20261117`) and in both integrations that followed (2026-11-20 to 2026-11-21). A linked worktree commits on the targeted tests only (§ Commit Discipline), so this section is the one place where its branch meets the gate. Merging into `experiments` needs the operator's word, and nothing is pushed. After that word, in this order:
 
-1. Read the tip again: `git rev-parse experiments`. If it is the commit the branch was gated on, go to step 4.
-2. Read the delta's file list: `git diff --stat <gated commit> experiments`.
-3. If the delta touches code (`src`, `scripts`, `tests`, `crates`, `.codescout/scripts`, `.claude/skills`, `Cargo.toml`, `Cargo.lock`), run the gate again: about 9 to 11 minutes. If it touches only documents, a test can still read one: `b63b83109` changed only `docs/TAXONOMY.md`, and its stale row had turned `every_taxonomy_append_entry_recipe_is_one_the_code_accepts` red on `experiments`. For each changed document, grep its path in `src` and `tests`. Run the tests that name it, or the gate when you cannot name them. A new bug file or memory that no test names needs no run: say in the report that you checked.
-4. Rebase the branch onto `experiments`, then `git cherry -v experiments <branch>`: every line must start with `+`.
-5. Run `git merge --ff-only <branch>` in the main checkout straight away, so the tip cannot move again between the check and the merge. `--ff-only` refuses when it did.
-6. Remove the worktree and the branch without `--force`: `git worktree remove`, then `git branch -d`.
+1. Rebase the branch onto `experiments`, then `git cherry -v experiments <branch>`: every line must start with `+`. Note the tip you rebased onto: `git rev-parse experiments`.
+2. Run the gate on the rebased branch, in the worktree: about 9 to 11 minutes. A gate run before the rebase says nothing about the tip you are about to merge into.
+3. Read the tip again: `git rev-parse experiments`. If it is the tip from step 1, go to step 6.
+4. Read the delta's file list: `git diff --stat <tip from step 1> experiments`.
+5. If the delta touches code (`src`, `scripts`, `tests`, `crates`, `.codescout/scripts`, `.claude/skills`, `Cargo.toml`, `Cargo.lock`), rebase onto the new tip and go back to step 2. If it touches only documents, a test can still read one: `b63b83109` changed only `docs/TAXONOMY.md`, and its stale row had turned `every_taxonomy_append_entry_recipe_is_one_the_code_accepts` red on `experiments`. For each changed document, grep its path in `src` and `tests`. Run the tests that name it, or the gate when you cannot name them. A new bug file or memory that no test names needs no run: say in the report that you checked. Then rebase onto the new tip and repeat the `git cherry` check from step 1.
+6. Run `git merge --ff-only <branch>` in the main checkout straight away, so the tip cannot move again between the check and the merge. `--ff-only` refuses when it did.
+7. Remove the worktree and the branch without `--force`: `git worktree remove`, then `git branch -d`.
 
 ## Commit Discipline
 
 - **Commit your own finished work at once, and do not ask.** The checkout has one index, shared by every session: a file left staged or uncommitted can be swept into a peer's commit, and a sweep costs more than a small commit. Operator instruction 2026-11-20.
 - **"Finished" means one verified unit**, not one edit: the unit's own checks pass (the targeted tests, or the gate for a change to code) and it is not a half-way attempt. Commit each unit as it finishes. Do not hold several units back to batch them, and do not commit intermediate attempts of a fix still being iterated.
+- **In a linked worktree, the unit's own checks are the targeted tests (`scripts/with-slot.sh cargo test …`), and the gate runs once, at integration** (§ Integrating a Branch into a Moving `experiments`). Operator decision 2026-11-21, for now: one gate run takes 9 to 11 minutes. What this gives up, and why the integration gate stays, is in [`conventions/gate-ordering.md`](conventions/gate-ordering.md) § *A linked worktree gates once, at integration*. No rate of reds at the integration gate was measured before the change, so there is no baseline to revert on. Record one before you argue either way.
 - **Memory, tracker and doc edits are units too.** Commit them when written, by pathspec, as for code.
 - **Commit only your own paths**, by the sequence in `docs/conventions/shared-checkout-commit-sequence.md`. This rule is about when to commit, not what: it never licenses a broad `git add`.
 - **Push only when asked.** A push publishes every commit on the branch, including those a peer was withholding (`docs/issues/2026-09-06-a-push-publishes-commits-their-author-was-withholding.md`). Accumulate local commits; when asked, push by refspec.

@@ -1331,3 +1331,893 @@ fn a_door_call_leaves_the_wal_in_place() {
     assert!(len > 0, "{} is missing or empty", wal.display());
     assert_eq!(usage_rows(&fx).len(), 1);
 }
+
+// ---- `--text` and `--encoded`: a field filled raw from stdin or a file, and the control guard ----
+
+/// `codescout <args> --project <fixture project>` with `stdin` piped to the child.
+fn door_with(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
+    use std::io::Write;
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let mut all: Vec<&str> = args.to_vec();
+    all.extend(["--project", &dir]);
+    let mut child = codescout(fx, &all)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let bytes = stdin.to_vec();
+    // A thread writes, so a child that exits without reading cannot block the test.
+    let writer = std::thread::spawn(move || {
+        let _ = pipe.write_all(&bytes);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    out
+}
+
+/// The text of `rel` in the fixture project.
+fn project_file(fx: &Fixture, rel: &str) -> String {
+    std::fs::read_to_string(fx.project.path().join(rel)).unwrap()
+}
+
+/// The body of a stored document: the text after its front matter block (`---` … `---`) and the
+/// blank line that separates the two. A document without front matter is its own body.
+fn body_of(stored: &str) -> &str {
+    let Some(rest) = stored.strip_prefix("---\n") else {
+        return stored;
+    };
+    let Some((_, after)) = rest.split_once("\n---\n") else {
+        return stored;
+    };
+    after.strip_prefix('\n').unwrap_or(after)
+}
+
+// mutation: apply the text through a shell-side expansion (an unquoted heredoc). The taught form,
+// run by a shell, as an agent runs it.
+#[cfg(unix)]
+#[test]
+fn the_taught_create_form_writes_a_hostile_body_byte_for_byte_through_a_shell() {
+    let fx = fixture(5);
+    let body =
+        "Run `ls` and echo $HOME.\nHe said \"hi\" and it's C:\\temp\\new\n\tindented with a TAB";
+    let script = format!(
+        "\"$BIN\" call doc \
+         '{{\"action\":\"create\",\"kind\":\"spec\",\"title\":\"Shell\",\"rel_path\":\"docs/shell.md\"}}' \
+         --project \"$PROJ\" --text body - <<'EOF'\n{body}\nEOF\n"
+    );
+    let template = codescout(&fx, &[]);
+    let mut shell = Command::new("sh");
+    shell.args(["-c", &script]);
+    for (key, value) in template.get_envs() {
+        match value {
+            Some(v) => shell.env(key, v),
+            None => shell.env_remove(key),
+        };
+    }
+    let out = shell
+        .env("BIN", env!("CARGO_BIN_EXE_codescout"))
+        .env("PROJ", fx.project.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let on_disk = project_file(&fx, "docs/shell.md");
+    // The store ends a body with exactly one newline.
+    assert_eq!(
+        body_of(&on_disk),
+        format!("{body}\n"),
+        "the artifact body is the typed body, ended by the one newline the store adds: {on_disk:?}"
+    );
+}
+
+// mutation: read the input from stdin only when no `--text` source is a file, or refuse a file
+// source beside a stdin input.
+#[test]
+fn a_stdin_input_takes_a_file_text_source() {
+    let fx = fixture(5);
+    let sources = tempfile::tempdir().unwrap();
+    let source = sources.path().join("body.md");
+    let body = "from a file: `x` $Y \\ \t end\n";
+    std::fs::write(&source, body).unwrap();
+    let out = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            "-",
+            "--text",
+            "body",
+            source.to_str().unwrap(),
+        ],
+        br#"{"action":"create","kind":"spec","title":"F","rel_path":"docs/f.md"}"#,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let on_disk = project_file(&fx, "docs/f.md");
+    assert_eq!(body_of(&on_disk), body, "{on_disk:?}");
+}
+
+// mutation: apply the text through a JSON string round trip that re-escapes it.
+#[test]
+fn a_body_from_stdin_is_written_byte_for_byte() {
+    let fx = fixture(5);
+    let id = create_spec(&fx, "docs/raw.md", "Raw");
+    let body = "Run `ls` in C:\\temp\\new and $HOME.\nIt's \"fine\".\n\tindented\n";
+    let out = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            &json!({"action": "update", "id": id, "patch": {}}).to_string(),
+            "--text",
+            "/patch/body",
+            "-",
+        ],
+        body.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let on_disk = project_file(&fx, "docs/raw.md");
+    assert_eq!(
+        body_of(&on_disk),
+        body,
+        "the body is on disk exactly as read: {on_disk:?}"
+    );
+}
+
+// mutation: apply only the first `--text`, or fill both pointers from the first source.
+#[test]
+fn two_body_edits_from_two_files_land_in_one_call() {
+    let fx = fixture(5);
+    let created = door(
+        &fx,
+        &json!({"action": "create", "kind": "spec", "title": "Two", "rel_path": "docs/two.md",
+                "body": "## A\n\nold a\n\n## B\n\nold b\n"}),
+    );
+    assert_eq!(created.status.code(), Some(0), "{}", printed(&created));
+    let id = printed(&created)["id"].as_str().unwrap().to_owned();
+    let sources = tempfile::tempdir().unwrap();
+    let (a, b) = (sources.path().join("a.md"), sources.path().join("b.md"));
+    std::fs::write(&a, "new a with C:\\temp\n").unwrap();
+    std::fs::write(&b, "new b\twith a tab\n").unwrap();
+    let input = json!({"action": "update", "id": id, "patch": {"body_edits": [
+        {"heading": "## A", "action": "replace"},
+        {"heading": "## B", "action": "replace"}]}})
+    .to_string();
+    let out = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            &input,
+            "--text",
+            "/patch/body_edits/0/content",
+            a.to_str().unwrap(),
+            "--text",
+            "/patch/body_edits/1/content",
+            b.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let on_disk = project_file(&fx, "docs/two.md");
+    assert!(on_disk.contains("new a with C:\\temp\n"), "{on_disk:?}");
+    assert!(on_disk.contains("new b\twith a tab\n"), "{on_disk:?}");
+    assert!(
+        !on_disk.contains("old a") && !on_disk.contains("old b"),
+        "{on_disk:?}"
+    );
+}
+
+/// A `create` input whose body holds the two characters `\` `t`: JSON that decodes to a TAB.
+const MIS_ESCAPED: &str =
+    r#"{"action":"create","kind":"spec","title":"T","rel_path":"docs/e.md","body":"C:\temp"}"#;
+
+// mutation: skip the guard, or build the refusal without the pointer or the escape name.
+#[test]
+fn a_mis_escaped_backslash_is_refused_and_names_the_field() {
+    let fx = fixture(5);
+    let out = door_with(&fx, &["call", "doc", "-"], MIS_ESCAPED.as_bytes());
+    assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+    let v = printed(&out);
+    let error = v["error"].as_str().unwrap();
+    assert!(error.contains("`/body`"), "the field is named: {v}");
+    assert!(error.contains("\\t"), "the escape is named: {v}");
+    let hint = v["hint"].as_str().unwrap();
+    assert!(
+        hint.lines().next().unwrap().contains("--text body -"),
+        "the first hint line shows the form: {v}"
+    );
+    assert!(
+        !fx.project.path().join("docs/e.md").exists(),
+        "a refused call writes nothing"
+    );
+}
+
+// mutation: ignore `--encoded` in `call_tool`.
+#[test]
+fn encoded_input_passes_a_real_tab() {
+    let fx = fixture(5);
+    let out = door_with(
+        &fx,
+        &["call", "doc", "-", "--encoded"],
+        MIS_ESCAPED.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    assert!(project_file(&fx, "docs/e.md").contains("C:\temp"));
+}
+
+// The refusal comes before the input is parsed: stdin holds text that is not JSON, so a door that
+// parsed it first would answer "not valid JSON" instead.
+#[test]
+fn text_on_stdin_while_the_input_is_stdin_is_refused_before_reading() {
+    let fx = fixture(5);
+    let out = door_with(
+        &fx,
+        &["call", "doc", "-", "--text", "body", "-"],
+        b"{not json",
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+    let error = printed(&out)["error"].as_str().unwrap().to_owned();
+    assert!(error.contains("both read stdin"), "{error}");
+    assert!(error.contains("--text body -"), "{error}");
+    assert!(
+        !error.contains("not valid JSON"),
+        "the refusal came before the input was read: {error}"
+    );
+}
+
+// mutation: apply `--text` after `normalize_params`, or let `normalize_params` drop one of the two
+// keys in silence.
+#[test]
+fn an_alias_key_from_text_reaches_its_field() {
+    let fx = fixture(5);
+    let by_text = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            r#"{"action":"find"}"#,
+            "--text",
+            "query",
+            "-",
+        ],
+        b"zzz",
+    );
+    let by_semantic = door(&fx, &json!({"action": "find", "semantic": "zzz"}));
+    assert_eq!(
+        by_text.status.code(),
+        by_semantic.status.code(),
+        "text: {} / semantic: {}",
+        printed(&by_text),
+        printed(&by_semantic)
+    );
+    assert_eq!(printed(&by_text), printed(&by_semantic));
+
+    let both = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            r#"{"action":"find","semantic":"a"}"#,
+            "--text",
+            "query",
+            "-",
+        ],
+        b"b",
+    );
+    assert_eq!(both.status.code(), Some(1), "{}", printed(&both));
+    let error = printed(&both)["error"].as_str().unwrap().to_owned();
+    assert!(
+        error.contains("`query`") && error.contains("`semantic`"),
+        "both keys are named: {error}"
+    );
+}
+
+// mutation: refuse an empty source as "no text", or skip the apply for it.
+#[test]
+fn an_empty_stdin_gives_an_empty_field() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            &json!({"action": "create", "kind": "spec", "title": "E",
+                    "rel_path": "docs/empty.md"})
+            .to_string(),
+            "--text",
+            "body",
+            "-",
+        ],
+        b"",
+    );
+    // An empty body is a body: the tool's own answer, not a door refusal naming `--text`.
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    assert!(fx.project.path().join("docs/empty.md").is_file());
+    let rows = usage_rows(&fx);
+    let recorded: Value = serde_json::from_str(&rows[0].3).unwrap();
+    assert_eq!(
+        recorded["body"], "",
+        "the tool saw an empty `body`: {rows:?}"
+    );
+    assert_eq!(recorded["_door"]["text"], json!(["/body"]), "{rows:?}");
+}
+
+// mutation: look at the sources only as they are read (the second would be read and then refused),
+// or compare the raw field text instead of the normalized pointer.
+#[test]
+fn a_field_given_twice_is_refused_naming_both_sources_before_any_is_read() {
+    let fx = fixture(5);
+    for (first, second) in [("body", "body"), ("body", "/body")] {
+        let out = door_with(
+            &fx,
+            &[
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                first,
+                "/no/such/first.md",
+                "--text",
+                second,
+                "/no/such/second.md",
+            ],
+            b"",
+        );
+        assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+        let error = printed(&out)["error"].as_str().unwrap().to_owned();
+        assert!(
+            error.contains("/no/such/first.md") && error.contains("/no/such/second.md"),
+            "{first} {second}: both sources are named: {error}"
+        );
+        assert!(
+            !error.contains("cannot read"),
+            "{first} {second}: refused before reading: {error}"
+        );
+    }
+}
+
+// mutation: leave a refusal out of the `record_call` path.
+#[test]
+fn input_stage_failures_leave_a_usage_row() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let sources = tempfile::tempdir().unwrap();
+    let missing = sources.path().join("absent.md");
+    let missing = missing.to_str().unwrap();
+    let cases: Vec<(&str, Vec<&str>, &[u8])> = vec![
+        ("parse", vec!["call", "doc", "{not json"], b""),
+        ("guard", vec!["call", "doc", "-"], MIS_ESCAPED.as_bytes()),
+        (
+            "pointer miss",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "/nope/x",
+                "-",
+            ],
+            b"t",
+        ),
+        (
+            "source read",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "q",
+                missing,
+            ],
+            b"",
+        ),
+        (
+            "duplicate",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "q",
+                missing,
+                "--text",
+                "/q",
+                missing,
+            ],
+            b"",
+        ),
+        (
+            "alias collision",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find","semantic":"a"}"#,
+                "--text",
+                "query",
+                "-",
+            ],
+            b"b",
+        ),
+    ];
+    for (n, (name, args, stdin)) in cases.iter().enumerate() {
+        let out = door_with(&fx, args, stdin);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", printed(&out));
+        let rows = usage_rows(&fx);
+        assert_eq!(rows.len(), n + 1, "{name}: one more row: {rows:?}");
+        let (tool, outcome, _, input_json) = rows.last().unwrap();
+        assert_eq!(tool, "call:doc", "{name}");
+        assert_ne!(outcome, "success", "{name}: {rows:?}");
+        if *name == "parse" {
+            let v: Value = serde_json::from_str(input_json).unwrap();
+            assert_eq!(
+                v,
+                json!({"_door": {"unparsed": "{not json"}}),
+                "{name}: {input_json}"
+            );
+        }
+    }
+}
+
+// mutation: record the input before `--text` is applied, or leave `_door` out.
+#[test]
+fn a_text_call_records_its_fields_and_encoded() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = door_with(
+        &fx,
+        &[
+            "call",
+            "doc",
+            &json!({"action": "create", "kind": "spec", "title": "Rec",
+                    "rel_path": "docs/rec.md"})
+            .to_string(),
+            "--text",
+            "body",
+            "-",
+        ],
+        b"recorded body\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let out = door_with(
+        &fx,
+        &["call", "doc", r#"{"action":"find"}"#, "--encoded"],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let out = door(&fx, &json!({"action": "find"}));
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let recorded: Vec<Value> = rows
+        .iter()
+        .map(|r| serde_json::from_str(&r.3).unwrap())
+        .collect();
+    assert_eq!(
+        recorded[0]["_door"],
+        json!({"text": ["/body"], "encoded": false}),
+        "{}",
+        rows[0].3
+    );
+    assert_eq!(
+        recorded[0]["body"], "recorded body\n",
+        "the effective input"
+    );
+    assert_eq!(
+        recorded[1]["_door"],
+        json!({"text": [], "encoded": true}),
+        "{}",
+        rows[1].3
+    );
+    assert!(
+        recorded[2].get("_door").is_none(),
+        "a plain call records no `_door`: {}",
+        rows[2].3
+    );
+}
+
+// mutation: record `filled` (the pointers reached so far) instead of the requested ones, or leave
+// `_door` out of a refusal's row.
+#[test]
+fn a_refused_text_call_records_the_requested_pointers() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let sources = tempfile::tempdir().unwrap();
+    let source = sources.path().join("t.md");
+    std::fs::write(&source, "t").unwrap();
+    let source = source.to_str().unwrap();
+    let missing = sources.path().join("absent.md");
+    let missing = missing.to_str().unwrap();
+    // (name, args, stdin, the `_door` its row holds)
+    let cases: Vec<(&str, Vec<&str>, &[u8], Value)> = vec![
+        (
+            "guard",
+            vec!["call", "doc", "-", "--text", "q", source],
+            MIS_ESCAPED.as_bytes(),
+            json!({"text": ["/q"], "encoded": false}),
+        ),
+        (
+            "pointer miss",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "/nope/x",
+                "-",
+            ],
+            b"t",
+            json!({"text": ["/nope/x"], "encoded": false}),
+        ),
+        (
+            "source read",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "q",
+                missing,
+            ],
+            b"",
+            json!({"text": ["/q"], "encoded": false}),
+        ),
+        (
+            "duplicate",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find"}"#,
+                "--text",
+                "q",
+                missing,
+                "--text",
+                "/q",
+                missing,
+            ],
+            b"",
+            json!({"text": ["/q", "/q"], "encoded": false}),
+        ),
+        (
+            "alias collision",
+            vec![
+                "call",
+                "doc",
+                r#"{"action":"find","semantic":"a"}"#,
+                "--text",
+                "query",
+                "-",
+            ],
+            b"b",
+            json!({"text": ["/query"], "encoded": false}),
+        ),
+        (
+            "invalid field",
+            vec!["call", "doc", r#"{"action":"find"}"#, "--text", "a~", "-"],
+            b"b",
+            json!({"text": ["a~"], "encoded": false}),
+        ),
+    ];
+    for (n, (name, args, stdin, door_key)) in cases.iter().enumerate() {
+        let out = door_with(&fx, args, stdin);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", printed(&out));
+        let rows = usage_rows(&fx);
+        assert_eq!(rows.len(), n + 1, "{name}: {rows:?}");
+        let recorded: Value = serde_json::from_str(&rows.last().unwrap().3).unwrap();
+        assert_eq!(recorded["_door"], *door_key, "{name}: {rows:?}");
+    }
+}
+
+// mutation: leave `parse_error_hint` out of the parse failure.
+#[test]
+fn invalid_json_at_a_backslash_carries_the_text_hint() {
+    let fx = fixture(5);
+    let out = door_raw(&fx, r#"{"action":"find","q":"C:\Users"}"#);
+    assert_eq!(out.status.code(), Some(1), "{}", printed(&out));
+    let v = printed(&out);
+    assert!(
+        v["error"].as_str().unwrap().contains("not valid JSON"),
+        "{v}"
+    );
+    assert!(v["hint"].as_str().unwrap().contains("--text"), "{v}");
+}
+// ---- the short form: `codescout doc get|find|create|update` run through the door's recorded path ----
+
+/// `codescout doc <verb args> --project <fixture project>`, stdin from `stdin`.
+fn short(fx: &Fixture, args: &[&str], stdin: &[u8]) -> Output {
+    let mut all = vec!["doc"];
+    all.extend_from_slice(args);
+    door_with(fx, &all, stdin)
+}
+
+/// The `_door` object of the recorded input of row `n` (oldest first).
+fn recorded_door(rows: &[(String, String, Option<String>, String)], n: usize) -> Value {
+    let recorded: Value = serde_json::from_str(&rows[n].3).unwrap();
+    recorded["_door"].clone()
+}
+
+// mutation: make `run_get` call `get::call` below the door again (no row, no guide).
+// mutation: make `short_form_json` ignore a pipe (table when `--json` is absent): the `get`
+// answer has a table shape, so it would print a table here and the parse in `printed` fails.
+#[test]
+fn short_form_get_equals_the_door_answer() {
+    let fx = fixture(5);
+    let id = create_spec(&fx, "docs/g.md", "G");
+    let short_out = short(&fx, &["get", &id, "--full"], b"");
+    assert_eq!(
+        short_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&short_out.stderr)
+    );
+    let door_out = door(&fx, &json!({"action": "get", "id": id, "full": true}));
+    // Stdout is a pipe here, so the short form printed JSON without `--json`.
+    assert_eq!(printed(&short_out), printed(&door_out));
+}
+
+// Pins that the `find` verb prints the door's answer. It does NOT pin the pipe-means-JSON rule:
+// a find answer carries `catalog.total`, not a top-level `total`, so `infer_shape` never returns
+// `FindResult` and `write_value` falls back to JSON either way. That the verb goes through the
+// recorded path is pinned by `short_form_rows_name_their_form`, the pipe rule by
+// `short_form_get_equals_the_door_answer` and the unit test `short_form_json_table`.
+#[test]
+fn short_form_find_equals_the_door_answer() {
+    let fx = fixture(5);
+    create_spec(&fx, "docs/f.md", "F");
+    let short_out = short(&fx, &["find", "--kind", "spec"], b"");
+    assert_eq!(
+        short_out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&short_out.stderr)
+    );
+    let door_out = door(
+        &fx,
+        &json!({"action": "find", "filter": {"kind": {"eq": "spec"}}, "scope": "project",
+                "include_archived": false, "limit": 50, "offset": 0}),
+    );
+    let (a, b) = (printed(&short_out), printed(&door_out));
+    assert!(a["items"].as_array().is_some_and(|i| i.len() == 1), "{a}");
+    assert_eq!(a, b);
+}
+
+// Review Focus 1.
+// mutation: trim or re-encode the body in `build_create_tool_args`, or in the door path.
+#[test]
+fn short_form_body_from_stdin_keeps_the_bytes() {
+    let fx = fixture(5);
+    let first = "a `b` $c\r\nend";
+    let second = "x `y` $z\r\nlast";
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/b.md",
+            "--body",
+            "-",
+        ],
+        first.as_bytes(),
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    let read = || {
+        let got = door(&fx, &json!({"action": "get", "id": id, "full": true}));
+        printed(&got)["body"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(read(), format!("{first}\n"));
+    let out = short(&fx, &["update", &id, "--body", "-"], second.as_bytes());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(read(), format!("{second}\n"));
+}
+
+// mutation: leave `via` out of the verbs' call to `run_recorded`, or pass `Some` text/encoded.
+#[test]
+fn short_form_rows_name_their_form() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/r.md",
+            "--body",
+            "-",
+        ],
+        b"body",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", printed(&out));
+    let id = printed(&out)["id"].as_str().unwrap().to_owned();
+    for args in [
+        vec!["get", id.as_str()],
+        vec!["find", "--kind", "spec"],
+        vec!["update", id.as_str(), "--title", "t2"],
+    ] {
+        let out = short(&fx, &args, b"");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for (n, (name, outcome, _, _)) in rows.iter().enumerate() {
+        assert_eq!(name, "call:doc", "{rows:?}");
+        assert_eq!(outcome, "success", "{rows:?}");
+        assert_eq!(
+            recorded_door(&rows, n),
+            json!({"text": [], "encoded": false, "via": "doc-verb"}),
+            "row {n}: {rows:?}"
+        );
+    }
+    let actions: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            let v: Value = serde_json::from_str(&r.3).unwrap();
+            v["action"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(actions, ["create", "get", "find", "update"]);
+}
+
+// Review Focus 2.
+// mutation: record into the cwd's project instead of the one the context resolved.
+#[test]
+fn short_form_row_lands_in_the_named_project() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let out = codescout(&fx, &["doc", "find", "--kind", "spec", "--project", &dir])
+        .current_dir(elsewhere.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert!(
+        !elsewhere.path().join(".codescout").exists(),
+        "the cwd took no state"
+    );
+}
+
+// Review Focus 3.
+// mutation: print the failure body on stdout, or skip the row for an `Err`.
+#[test]
+fn short_form_failure_leaves_a_failed_row() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(&fx, &["get", "nosuchid"], b"");
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!out.stderr.is_empty(), "the error is on stderr");
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+}
+// mutation: print the key refusal on stdout, or skip the row for an `Err` of the key resolution.
+#[test]
+fn short_form_get_with_a_non_hex_missing_id_is_refused_as_a_key() {
+    let fx = fixture(5);
+    with_usage_db(&fx);
+    let out = short(&fx, &["get", "definitely-not-a-real-id"], b"");
+    assert_ne!(out.status.code(), Some(0));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("has the key `definitely-not-a-real-id`"),
+        "the key refusal: {stderr}"
+    );
+    assert!(
+        stderr.contains("librarian(action=\"reindex\")"),
+        "names the reindex repair: {stderr}"
+    );
+    let rows = usage_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "call:doc");
+    assert_ne!(rows[0].1, "success", "{rows:?}");
+    assert_eq!(recorded_door(&rows, 0)["via"], "doc-verb", "{rows:?}");
+}
+
+// Review Focus 4.
+// mutation: skip `attach_door_guide` for the verbs, or write no ledger.
+#[test]
+fn short_form_first_call_carries_the_guide() {
+    let fx = fixture(5);
+    let id = create_spec(&fx, "docs/guide.md", "Guide");
+    let dir = fx.project.path().to_str().unwrap().to_owned();
+    let call = || {
+        let out = codescout(&fx, &["doc", "get", &id, "--project", &dir])
+            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        printed(&out)
+    };
+    let first = call();
+    assert!(
+        first["_guide"]
+            .as_str()
+            .is_some_and(|g| !g.trim().is_empty()),
+        "the first call carries a guide: {first}"
+    );
+    assert!(first.get("id").is_some(), "the answer is still there");
+    let second = call();
+    assert!(
+        second.get("_guide").is_none(),
+        "the second does not: {second}"
+    );
+}
+
+// mutation: make `run_create` call `create::call` directly again; the stamp is lost.
+#[test]
+fn short_form_create_stamps_doc_create() {
+    let fx = fixture(5);
+    let out = short(
+        &fx,
+        &[
+            "create",
+            "--kind",
+            "spec",
+            "--title",
+            "t",
+            "--rel-path",
+            "docs/s.md",
+            "--body",
+            "b",
+        ],
+        b"",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (verb, _) = newest_artifact_audit(&fx);
+    assert_eq!(verb.as_deref(), Some("doc.create"));
+}

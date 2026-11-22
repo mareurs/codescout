@@ -66,11 +66,68 @@ pub enum SecurityProfile {
     Root,
 }
 
+/// How hard the `run_command` speed-bump gates push back on a command.
+///
+/// Covers three gates: the built-in dangerous-command patterns (`rm -r`, `git reset --hard`,
+/// `dd if=` …), the shell-access-to-source-files block and the IL-3 pipe refusal. None is a
+/// security boundary in the sandbox sense: the first two answer with a refusal the caller clears by
+/// retrying with `acknowledge_risk`, the third by running the command bare, and a model that works
+/// well pays one extra call for every hit.
+///
+/// The variable is read ONCE, at the edge (`ServerEnv::from_env`), and handed inward as data.
+/// `Default` is `Strict` on purpose: it is what a struct built without the edge — every test
+/// config, `PathSecurityConfig::default()` — means. The permissive default belongs to the
+/// edge, not to the type, so no code path reaches `Permissive` by forgetting to say anything.
+///
+/// Not covered, deliberately: the commit-message backtick gate and the `pgrep -f` wait-loop gate.
+/// Each stops a command that does not do what its author meant. (The pipe refusal joined the
+/// covered gates by operator ruling of 2026-11-22.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GuardMode {
+    /// Skip the built-in dangerous-command patterns, the source-file shell block and the IL-3 pipe
+    /// refusal.
+    Permissive,
+    /// Refuse and ask for acknowledgement, as every release before this switch did.
+    #[default]
+    Strict,
+}
+
+impl GuardMode {
+    /// The environment variable that selects the mode.
+    pub const ENV_VAR: &'static str = "CODESCOUT_GUARDS";
+
+    /// Resolve the raw value of [`Self::ENV_VAR`]. A pure function so tests need no `set_var`.
+    ///
+    /// Unset, empty and `permissive` mean `Permissive`. `strict` means `Strict`. Any other
+    /// value is `Strict`: someone who typed a value meant to ask for something, and a typo
+    /// must fail toward the gate, never away from it.
+    pub fn from_env_value(raw: Option<&str>) -> Self {
+        match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("permissive") => Self::Permissive,
+            Some("strict") => Self::Strict,
+            Some(other) => {
+                tracing::warn!(
+                    "{}={other:?} is not 'permissive' or 'strict'; using strict",
+                    Self::ENV_VAR
+                );
+                Self::Strict
+            }
+        }
+    }
+
+    /// Read the process environment. Call at the edge only.
+    pub fn from_process_env() -> Self {
+        Self::from_env_value(std::env::var(Self::ENV_VAR).ok().as_deref())
+    }
+}
+
 /// Security configuration for path validation.
 #[derive(Debug, Clone)]
 pub struct PathSecurityConfig {
     /// Security profile: `Default` (sandboxed) or `Root` (unrestricted).
     pub profile: SecurityProfile,
+    /// How hard the dangerous-command, source-file shell and IL-3 pipe gates push back. See [`GuardMode`].
+    pub guard_mode: GuardMode,
     /// Additional directories where writes are allowed (beyond project root).
     pub extra_write_roots: Vec<PathBuf>,
     /// Shell command mode: "unrestricted", "warn" (default), "disabled"
@@ -159,6 +216,7 @@ impl Default for PathSecurityConfig {
     fn default() -> Self {
         Self {
             profile: SecurityProfile::Default,
+            guard_mode: GuardMode::Strict,
             extra_write_roots: Vec::new(),
             shell_command_mode: "warn".into(),
             file_write_enabled: true,
@@ -1618,7 +1676,9 @@ pub fn is_dangerous_command(command: &str, config: &PathSecurityConfig) -> Optio
         }
     };
 
-    // Check built-in dangerous patterns (cached).
+    // Check built-in dangerous patterns (cached). `Permissive` skips them; the patterns a
+    // project lists in `security.shell_dangerous_patterns` below are its own explicit choice
+    // and stay in force in both modes.
     static DANGEROUS_REGEXES: std::sync::OnceLock<Vec<(Regex, &'static str)>> =
         std::sync::OnceLock::new();
     let cached = DANGEROUS_REGEXES.get_or_init(|| {
@@ -1627,9 +1687,11 @@ pub fn is_dangerous_command(command: &str, config: &PathSecurityConfig) -> Optio
             .filter_map(|(pattern, desc)| Regex::new(pattern).ok().map(|re| (re, *desc)))
             .collect()
     });
-    for (re, description) in cached.iter() {
-        if haystacks.iter().any(|h| re.is_match(h)) {
-            return Some(format!("{description}{}", locate(re)));
+    if config.guard_mode == GuardMode::Strict {
+        for (re, description) in cached.iter() {
+            if haystacks.iter().any(|h| re.is_match(h)) {
+                return Some(format!("{description}{}", locate(re)));
+            }
         }
     }
 
@@ -1888,6 +1950,225 @@ pub fn commit_message_backtick_hazard(command: &str) -> Option<String> {
     }
     None
 }
+
+/// What the shell would expand in a `codescout call` / `codescout box` / `codescout doc
+/// create|update` command before codescout reads its text. See [`door_shell_hazard`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoorShellHazard {
+    /// A heredoc whose delimiter is bare (`<<EOF`, `<<-EOF`): the shell runs backticks
+    /// and expands `$` in its body.
+    UnquotedHeredoc { delimiter: String },
+    /// A double-quoted JSON argument (a double-quoted word starting with `{`) holding an
+    /// unescaped backtick or `$`. `excerpt` is the first 40 characters of the word.
+    DoubleQuotedJson { excerpt: String },
+    /// A double-quoted word that directly follows `--body` (`--body "…"` or `--body="…"`) in a
+    /// `codescout doc create|update` command, holding an unescaped backtick or `$`. `excerpt`
+    /// is the first 40 characters of the word.
+    DoubleQuotedBody { excerpt: String },
+}
+
+/// Whether byte `pos` of `s` sits inside a quoted span, by the quote rules the door scan uses:
+/// single quotes take every character literally, double quotes open and close outside single
+/// quotes, and a backslash outside single quotes escapes the next character.
+fn is_quoted_at(s: &str, pos: usize) -> bool {
+    let (mut in_single, mut in_double) = (false, false);
+    let mut i = 0;
+    while i < pos && i < s.len() {
+        let Some(c) = s[i..].chars().next() else {
+            break;
+        };
+        i += c.len_utf8();
+        match c {
+            '\\' if !in_single => {
+                if let Some(next) = s[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+    }
+    in_single || in_double
+}
+
+/// Which door invocations a command (heredoc bodies stripped) runs at an unquoted position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoorInvocations {
+    /// `codescout call …` or `codescout box …`.
+    pub call_or_box: bool,
+    /// `codescout doc create …` or `codescout doc update …`.
+    pub doc_verb: bool,
+}
+
+/// The door invocations in `s`, a command with its heredoc bodies already stripped.
+fn door_invocations_in(s: &str) -> DoorInvocations {
+    static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let invocation = DOOR_INVOCATION.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:call|box|(doc\s+(?:create|update)))\b")
+            .expect("DOOR_INVOCATION regex compiles")
+    });
+    let mut found = DoorInvocations {
+        call_or_box: false,
+        doc_verb: false,
+    };
+    for cap in invocation.captures_iter(s) {
+        let Some(word) = cap.get(1) else { continue };
+        if is_quoted_at(s, word.start()) {
+            continue;
+        }
+        if cap.get(2).is_some() {
+            found.doc_verb = true;
+        } else {
+            found.call_or_box = true;
+        }
+    }
+    found
+}
+
+/// Which door invocations `command` runs at an unquoted position. `run_command` uses it to
+/// pick the hint for the verb the agent ran.
+pub fn door_invocations(command: &str) -> DoorInvocations {
+    door_invocations_in(strip_heredoc_bodies(command).as_ref())
+}
+
+/// True when `s[..quote]` ends in `--body ` or `--body=` (the flag as a whole word), so the
+/// double quote at `quote` opens the body word.
+fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
+    let before = &s[..quote];
+    let flag = if let Some(eq) = before.strip_suffix('=') {
+        eq
+    } else {
+        let trimmed = before.trim_end();
+        if trimmed.len() == before.len() {
+            return false;
+        }
+        trimmed
+    };
+    flag.strip_suffix("--body")
+        .is_some_and(|head| head.chars().next_back().is_none_or(char::is_whitespace))
+}
+
+/// The shell expansion hazard in a `codescout call` / `codescout box` / `codescout doc
+/// create|update` command, or `None` when there is none.
+///
+/// `run_command` hands its input to `sh -c`. The door verbs take a markdown body, and
+/// markdown carries backticks and `$`. Put that body in an unquoted heredoc, a double-quoted
+/// JSON argument or a double-quoted `--body` and the shell runs the backticks and expands the
+/// `$` before codescout reads a byte, with no report. Same shape and same reason as
+/// [`commit_message_backtick_hazard`], so the scan is built the same way.
+///
+/// **Checked** (only when the command, heredoc bodies stripped, runs `codescout call`,
+/// `codescout box`, `codescout doc create` or `codescout doc update` at an unquoted position,
+/// with or without a path prefix; the words inside an `echo "see codescout box docs"` are not
+/// an invocation):
+///
+/// - An unquoted `<<` / `<<-` whose delimiter is bare: [`DoorShellHazard::UnquotedHeredoc`].
+///   `<<'EOF'`, `<<"EOF"` and `<<\EOF` are safe and pass; `<<<` takes no body.
+/// - A double-quoted word that starts with `{` and holds an unescaped backtick or `$`, in a
+///   `codescout call` / `codescout box` command: [`DoorShellHazard::DoubleQuotedJson`]. A doc
+///   verb takes no JSON argument word, so this check does not run for `codescout doc …`.
+/// - For `codescout doc create|update`, a double-quoted word that directly follows `--body`
+///   (`--body "…"` or `--body="…"`) and holds an unescaped backtick or `$`:
+///   [`DoorShellHazard::DoubleQuotedBody`]. `--body -` (stdin) and `--body '…'` pass.
+///
+/// **Not checked:** any other argument (`--project "$PWD"` or `--title "$X"` may expand on
+/// purpose), `codescout doc get|find|…`, and anything inside single quotes, an apostrophe in a
+/// single-quoted body included. Heredoc bodies are stripped first, so a command that merely
+/// *mentions* `codescout call` in a message body is not a door call. Heredoc detection reuses
+/// [`heredoc_opener`], the one pattern [`strip_heredoc_bodies`] uses, so the two cannot
+/// disagree about what opens a body.
+pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
+    let stripped = strip_heredoc_bodies(command);
+    let s: &str = stripped.as_ref();
+
+    let found = door_invocations_in(s);
+    if !found.call_or_box && !found.doc_verb {
+        return None;
+    }
+
+    let opener = heredoc_opener();
+    let mut in_single = false;
+    let mut in_double = false;
+    // `Some(start)` while inside a double-quoted word that starts with `{`.
+    let mut json_word: Option<usize> = None;
+    // `Some(start)` while inside a double-quoted word that follows `--body` (doc verbs only).
+    let mut body_word: Option<usize> = None;
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(c) = rest.chars().next() else { break };
+        let step = c.len_utf8();
+        match c {
+            // Inside single quotes a backslash is literal; everywhere else it escapes
+            // the next character.
+            '\\' if !in_single => {
+                i += step;
+                if let Some(next) = s[i..].chars().next() {
+                    i += next.len_utf8();
+                }
+                continue;
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => {
+                in_double = !in_double;
+                json_word = if in_double && found.call_or_box && s[i + step..].starts_with('{') {
+                    Some(i + step)
+                } else {
+                    None
+                };
+                body_word = if in_double && found.doc_verb && quote_follows_body_flag(s, i) {
+                    Some(i + step)
+                } else {
+                    None
+                };
+            }
+            '<' if !in_single && !in_double && rest.starts_with("<<") => {
+                if rest.starts_with("<<<") {
+                    i += 3;
+                    continue;
+                }
+                if let Some(cap) = opener
+                    .captures(rest)
+                    .filter(|m| m.get(0).is_some_and(|whole| whole.start() == 0))
+                {
+                    if let Some(bare) = cap.get(3) {
+                        return Some(DoorShellHazard::UnquotedHeredoc {
+                            delimiter: bare.as_str().to_string(),
+                        });
+                    }
+                    // A quoted delimiter: skip the opener whole so its quotes do not
+                    // toggle the quote state.
+                    i += cap.get(0).map_or(2, |whole| whole.end());
+                    continue;
+                }
+                i += 2;
+                continue;
+            }
+            '`' | '$' if in_double => {
+                // The body word is the more specific diagnosis: it wins over the JSON wording.
+                if let Some(start) = body_word {
+                    return Some(DoorShellHazard::DoubleQuotedBody {
+                        excerpt: s[start..]
+                            .chars()
+                            .take_while(|&ch| ch != '"')
+                            .take(40)
+                            .collect(),
+                    });
+                }
+                if let Some(start) = json_word {
+                    return Some(DoorShellHazard::DoubleQuotedJson {
+                        excerpt: s[start..].chars().take(40).collect(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        i += step;
+    }
+    None
+}
+
 /// The `pgrep -f` clause of a wait loop that can never end, or `None`.
 ///
 /// `run_command` hands its input to `sh -c`, so the shell's own command line carries the whole
@@ -4633,6 +4914,90 @@ mod tests {
         assert!(is_dangerous_command("git push origin main", &config).is_none());
         assert!(is_dangerous_command("rm temp.txt", &config).is_none());
         assert!(is_dangerous_command("npm run build", &config).is_none());
+    }
+
+    #[test]
+    fn guard_mode_env_value_is_permissive_when_unset_and_fails_toward_strict() {
+        for permissive in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("permissive"),
+            Some("PERMISSIVE"),
+        ] {
+            assert_eq!(
+                GuardMode::from_env_value(permissive),
+                GuardMode::Permissive,
+                "{permissive:?}"
+            );
+        }
+        // A typo or an unknown word asks for SOMETHING; it must not silently mean "off".
+        for strict in [
+            Some("strict"),
+            Some(" Strict "),
+            Some("STRICT"),
+            Some("strcit"),
+            Some("0"),
+            Some("off"),
+        ] {
+            assert_eq!(
+                GuardMode::from_env_value(strict),
+                GuardMode::Strict,
+                "{strict:?}"
+            );
+        }
+    }
+
+    /// The permissive default belongs to the edge (`ServerEnv::from_env`), not to the type: a
+    /// config built without the edge — every test, `Default::default()` — keeps the gates.
+    #[test]
+    fn a_config_built_without_the_edge_is_strict() {
+        assert_eq!(GuardMode::default(), GuardMode::Strict);
+        assert_eq!(PathSecurityConfig::default().guard_mode, GuardMode::Strict);
+    }
+
+    #[test]
+    fn permissive_skips_every_builtin_dangerous_pattern_and_strict_keeps_them() {
+        let strict = PathSecurityConfig::default();
+        let permissive = PathSecurityConfig {
+            guard_mode: GuardMode::Permissive,
+            ..Default::default()
+        };
+        for command in [
+            "rm -rf /tmp/foo",
+            "git push --force origin main",
+            "git reset --hard",
+            "git branch -D feature",
+            "git checkout -- .",
+            "git clean -fd",
+            "psql -c 'DROP TABLE t'",
+            "chmod 777 script.sh",
+            "kill -9 1234",
+            "mkfs.ext4 /dev/sdz",
+            "dd if=/dev/zero of=/tmp/x",
+        ] {
+            assert!(
+                is_dangerous_command(command, &strict).is_some(),
+                "strict must flag: {command}"
+            );
+            assert!(
+                is_dangerous_command(command, &permissive).is_none(),
+                "permissive must not flag: {command}"
+            );
+        }
+    }
+
+    /// A pattern the project listed in `security.shell_dangerous_patterns` is its own explicit
+    /// choice, so the switch that drops the BUILT-IN list must not drop it.
+    #[test]
+    fn permissive_still_enforces_a_pattern_the_project_listed() {
+        let config = PathSecurityConfig {
+            guard_mode: GuardMode::Permissive,
+            shell_dangerous_patterns: vec![r"terraform\s+destroy".into()],
+            ..Default::default()
+        };
+        assert!(is_dangerous_command("terraform destroy", &config).is_some());
+        assert!(is_dangerous_command("rm -rf /tmp/foo", &config).is_none());
     }
 
     /// The discriminating cases for matching raw-OR-normalized. Every command here
@@ -9441,6 +9806,170 @@ EOF"#;
     // Every fixture below is a shape taken from `.codescout/usage.db` (9,790
     // `run_command` calls), not invented. The gate's whole difficulty is that the
     // dangerous shape and the safe one differ only in quoting.
+
+    /// `door_shell_hazard` over every shape the design names. Each row is one decision: a
+    /// quoted or escaped delimiter and single-quoted JSON are safe, a bare delimiter and a
+    /// double-quoted JSON argument with a backtick or `$` are not, and only a command that
+    /// really runs `codescout call` / `codescout box` is examined.
+    #[test]
+    fn door_shell_hazard_table() {
+        use DoorShellHazard::*;
+        let heredoc = |d: &str| {
+            Some(UnquotedHeredoc {
+                delimiter: d.to_string(),
+            })
+        };
+        let rows: Vec<(&str, Option<DoorShellHazard>)> = vec![
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<'EOF'\nC:\\temp `x` $HOME\nEOF",
+                None,
+            ),
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nbody\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<-END\nbody\nEND",
+                heredoc("END"),
+            ),
+            ("cat <<EOF | codescout call doc -\n{}\nEOF", heredoc("EOF")),
+            (
+                "cat > d.md <<EOF\nx\nEOF\ncodescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body d.md",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"body\\\":\\\"run `ls`\\\"}\"",
+                Some(DoubleQuotedJson {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"body\\\":\\\"$HOME\\\"}\"",
+                Some(DoubleQuotedJson {
+                    excerpt: String::new(),
+                }),
+            ),
+            ("codescout call doc '{\"action\":\"find\"}' --project \"$PWD\"", None),
+            (
+                "codescout box horizon add '{\"title\":\"x\"}' --text body - <<EOF\nb\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "./target/debug/codescout call doc - <<EOF\n{}\nEOF",
+                heredoc("EOF"),
+            ),
+            ("codescout call doc '{\"body\":\"write <<EOF here\"}'", None),
+            (
+                "git commit -F - <<EOF\nmentions codescout call doc\nEOF",
+                None,
+            ),
+            ("cat <<EOF > notes.md\nx\nEOF", None),
+            ("codescout call doc <<\\EOF\n{}\nEOF", None),
+            ("codescout call doc '{}' <<< x", None),
+            ("codescout call doc - <<\"EOF\"\n{}\nEOF", None),
+            (
+                "echo \"see codescout box docs\"; cat <<EOF >f\nx\nEOF",
+                None,
+            ),
+            // `codescout doc create|update`: the short form of the door.
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body - <<'EOF'\nb `x` $y\nEOF",
+                None,
+            ),
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body - <<EOF\nb `x` $y\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "./target/debug/codescout doc update ID --body - <<EOF\nb\nEOF",
+                heredoc("EOF"),
+            ),
+            (
+                "codescout doc update ID --body \"run `ls`\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout doc update ID --body=\"$HOME\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            ("codescout doc update ID --body 'run `ls`'", None),
+            ("codescout doc update ID --body \"plain text\"", None),
+            ("codescout doc update ID --title \"$X\" --body -", None),
+            ("codescout doc get ID --heading \"## A `x`\"", None),
+            ("codescout doc find --semantic \"a `b`\"", None),
+            ("codescout doc get ID <<EOF\nx\nEOF", None),
+            ("echo \"run codescout doc create\"", None),
+            ("codescout call doc '{}' --body \"$HOME\"", None),
+            // Only call/box judge a double-quoted JSON word; a doc verb's other
+            // arguments stay unexamined, and a `{`-led body is judged as a body.
+            ("codescout doc update ID --patch-params \"{\\\"a\\\":\\\"$V\\\"}\"", None),
+            ("codescout doc update ID --title \"{$X}\"", None),
+            (
+                "codescout doc update ID --body \"{$x}\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            (
+                "codescout doc create --kind spec --title t --rel-path docs/x.md --body \"a `x`\"",
+                Some(DoubleQuotedBody {
+                    excerpt: String::new(),
+                }),
+            ),
+            ];
+        let mut wrong = Vec::new();
+        for (cmd, want) in rows {
+            let got = door_shell_hazard(cmd);
+            // The excerpt text is pinned separately; the table pins the variant.
+            let same = match (&got, &want) {
+                (Some(DoubleQuotedJson { .. }), Some(DoubleQuotedJson { .. })) => true,
+                (Some(DoubleQuotedBody { .. }), Some(DoubleQuotedBody { .. })) => true,
+                (g, w) => g == w,
+            };
+            if !same {
+                wrong.push(format!("command {cmd:?}: expected {want:?}, got {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The excerpt names the start of the JSON argument, capped at 40 characters, so the
+    /// refusal can show the agent which argument the shell would expand.
+    #[test]
+    fn door_shell_hazard_excerpt_is_the_json_argument_capped_at_forty_chars() {
+        let cmd =
+            "codescout call doc \"{\\\"body\\\":\\\"a long markdown body with `code` in it\\\"}\"";
+        match door_shell_hazard(cmd) {
+            Some(DoorShellHazard::DoubleQuotedJson { excerpt }) => {
+                assert_eq!(excerpt.chars().count(), 40, "{excerpt:?}");
+                assert!(excerpt.starts_with("{\\\"body\\\""), "{excerpt:?}");
+            }
+            other => panic!("expected DoubleQuotedJson, got {other:?}"),
+        }
+    }
+    /// The excerpt of a `--body` hazard is the start of the body word, capped at 40 characters
+    /// and cut at the closing quote.
+    #[test]
+    fn door_shell_hazard_body_excerpt_is_the_body_word_capped_at_forty_chars() {
+        let long = "codescout doc update ID --body=\"a long markdown body with `code` in it, more text\" --json";
+        match door_shell_hazard(long) {
+            Some(DoorShellHazard::DoubleQuotedBody { excerpt }) => {
+                assert_eq!(excerpt.chars().count(), 40, "{excerpt:?}");
+                assert!(excerpt.starts_with("a long markdown body"), "{excerpt:?}");
+            }
+            other => panic!("expected DoubleQuotedBody, got {other:?}"),
+        }
+        match door_shell_hazard("codescout doc update ID --body \"run `ls`\" --json") {
+            Some(DoorShellHazard::DoubleQuotedBody { excerpt }) => {
+                assert_eq!(excerpt, "run `ls`");
+            }
+            other => panic!("expected DoubleQuotedBody, got {other:?}"),
+        }
+    }
 
     /// The confirmed instance. `da5176d5`'s committed message permanently reads
     /// `per memory  §` because this exact shape ran `conventions` as a command,

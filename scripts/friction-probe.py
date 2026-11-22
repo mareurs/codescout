@@ -335,6 +335,22 @@ def command_failures(db: Path, days: int | None):
                 "SUM(command_timed_out = 1), "
                 "SUM((command_exit IS NOT NULL AND command_exit <> 0) OR command_timed_out = 1) "
                 f"FROM tool_calls WHERE {where}", params).fetchone()
+        # A success row with no exit is "not recorded", and the recorder is not always the cause: a
+        # background start has no exit yet, and a `pending_ack` refusal ran no command. The first
+        # branch comes first because a row of a server without the columns cannot say anything.
+        causes = None
+        if columns is not None and {"input_json", "output_json", "client_name", "output_bytes"} <= cols:
+            causes = dict(conn.execute(
+                "SELECT CASE "
+                "WHEN client_name IS NULL AND output_bytes IS NULL THEN 'server without the columns (older build)' "
+                "WHEN CASE WHEN json_valid(input_json) THEN json_extract(input_json, '$.run_in_background') END = 1 "
+                "THEN 'background start' "
+                "WHEN output_json LIKE '%pending_ack%' THEN 'pending_ack refusal' "
+                "WHEN COALESCE(input_json, '') = '' OR COALESCE(output_json, '') = '' "
+                "THEN 'input or output not recorded' "
+                "ELSE 'other' END AS why, COUNT(*) "
+                f"FROM tool_calls WHERE {where} AND command_exit IS NULL AND command_timed_out IS NULL "
+                "GROUP BY why", params).fetchall())
     finally:
         conn.close()
 
@@ -365,6 +381,8 @@ def command_failures(db: Path, days: int | None):
             "timed_out": timed_out, "failed": failed,
             "pct_of_recorded": round(100.0 * failed / recorded, 1) if recorded else None,
         }
+    if causes is not None:
+        out["no_exit_by_cause"] = causes
     return out
 
 
@@ -718,6 +736,12 @@ def main() -> int:
                   f"without --debug): recorded {fc['recorded']} of {fc['success_rows']}   "
                   f"failed: {fc['failed']} ({fc['pct_of_recorded']}%)   "
                   f"non-zero exit: {fc['nonzero_exit']}   timed out: {fc['timed_out']}")
+        causes = cf.get("no_exit_by_cause")
+        if causes:
+            print("  rows with no exit, by cause: " + ", ".join(
+                f"{why} {n}" for why, n in sorted(causes.items(), key=lambda kv: -kv[1])))
+            print("  a background start has no exit and nothing records the job's end: a build or a "
+                  "test run that fails in the background is in none of these counts.")
 
     bc = r["by_client"]
     print("\n=== calls by MCP client (FR-3; `<null>` = no client recorded) ===")

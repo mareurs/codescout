@@ -10,16 +10,31 @@ Every call runs one `codescout` subprocess and returns the tool's JSON unchanged
 `stderr` and `body` (the whole JSON object the binary printed, or None). Run the script with
 `codescout py`, which sets `CODESCOUT_BIN` and `CODESCOUT_PROJECT`; the module raises
 `CodescoutError` without them.
+
+A verb that takes one JSON object reads it with `read_input()`:
+
+    data, rest = codescout.read_input()
+
+The object comes from the first argument when that starts with `{`, else from stdin. `--text
+<field> <source>` (repeatable) fills one string field from stdin (`-`) or a file, so the text never
+passes through JSON escaping; `--encoded` says an encoder wrote the JSON. A refusal raises
+`InputError`.
 """
 import json
 import os
+import re
 import subprocess
+import sys
 
-__all__ = ["CodescoutError", "call", "run", "hot_view", "doc", "box"]
+__all__ = ["CodescoutError", "InputError", "call", "read_input", "run", "hot_view", "doc", "box"]
 
 _MAX_PAGE = 500
 _MAX_OFFSET = 100000
 _SEMANTIC_ARGUMENTS = ("semantic", "query", "q")
+_CONTEXT_RADIUS = 20
+_KEYS_SHOWN = 10
+# An RFC 6901 array index: ASCII digits, no leading zero except `0` itself.
+_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*", re.ASCII)
 
 
 class CodescoutError(Exception):
@@ -33,6 +48,13 @@ class CodescoutError(Exception):
         self.hint = hint
         self.stderr = stderr
         self.body = body
+
+
+class InputError(CodescoutError):
+    """`read_input` refused the input: the JSON, a `--text` argument or a `--text` source."""
+
+    def __init__(self, error, *, hint=None):
+        super().__init__(error, exit_code=2, hint=hint)
 
 
 def _environment(name):
@@ -91,7 +113,7 @@ def call(tool, **args):
     """Run `codescout call <tool>` with `args` as the JSON input; return the parsed result."""
     binary = _environment("CODESCOUT_BIN")
     project = _environment("CODESCOUT_PROJECT")
-    proc = _execute([binary, "call", tool, "-", "--project", project], json.dumps(args))
+    proc = _execute([binary, "call", tool, "-", "--project", project, "--encoded"], json.dumps(args))
     if proc.returncode != 0:
         raise _failure(proc)
     is_json, value = _parsed(proc.stdout)
@@ -123,6 +145,369 @@ def hot_view(key):
         if is_json and isinstance(value, dict):
             return value
     raise _failure(proc)
+
+
+def _text_hint(field):
+    return (
+        f"Send the text raw instead: give the JSON without `{field}`, and add `--text {field} -` "
+        "with the text on stdin (a heredoc: <<'EOF' … EOF)"
+    )
+
+
+def _no_constant(name):
+    raise ValueError(f"`{name}` is not JSON")
+
+
+def _is_tty(stream):
+    isatty = getattr(stream, "isatty", None)
+    try:
+        return bool(isatty()) if callable(isatty) else False
+    except (ValueError, OSError):
+        return False
+
+
+def _split_arguments(argv):
+    """Take the `--text <field> <source>` pairs and `--encoded` out of `argv`.
+
+    Returns `(texts, encoded, rest)`: the pairs in order, whether `--encoded` was given, and every
+    other argument in order.
+    """
+    texts, encoded, rest = [], False, []
+    i = 0
+    while i < len(argv):
+        argument = argv[i]
+        if argument == "--text":
+            if i + 2 >= len(argv):
+                raise InputError(
+                    "`--text` takes two values, a field and a source: `--text body -` reads "
+                    "stdin, `--text body notes.md` reads a file"
+                )
+            texts.append((argv[i + 1], argv[i + 2]))
+            i += 3
+        elif argument == "--encoded":
+            encoded = True
+            i += 1
+        else:
+            rest.append(argument)
+            i += 1
+    return texts, encoded, rest
+
+
+def _escape_segment(segment):
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _unescape_segment(segment):
+    out = []
+    chars = iter(segment)
+    for c in chars:
+        if c != "~":
+            out.append(c)
+            continue
+        following = next(chars, None)
+        if following == "0":
+            out.append("~")
+        elif following == "1":
+            out.append("/")
+        elif following is None:
+            raise ValueError(
+                f"`{segment}` ends in a bare `~`; a JSON Pointer writes `~0` for `~` and `~1` for `/`"
+            )
+        else:
+            raise ValueError(
+                f"`~{following}` in `{segment}` is not an escape; a JSON Pointer writes `~0` for "
+                "`~` and `~1` for `/`"
+            )
+    return "".join(out)
+
+
+def _parse_field(field):
+    """The key path a `--text` field names: a bare top-level key or an RFC 6901 JSON Pointer."""
+    if field == "":
+        raise InputError(
+            "the `--text` field is empty; name a top-level key (`body`) or a JSON Pointer "
+            "(`/patch/body_edits/0/content`)"
+        )
+    if field.startswith("/"):
+        try:
+            return [_unescape_segment(s) for s in field[1:].split("/")]
+        except ValueError as e:
+            raise InputError(f"`--text {field}`: {e}") from None
+    if "/" in field or "~" in field:
+        raise InputError(
+            f"the `--text` field `{field}` holds a `/` or a `~` but does not start with `/`; a "
+            "bare key holds neither. Write it as a JSON Pointer: start with `/`, and write `~1` "
+            "for a `/` and `~0` for a `~` inside a key."
+        )
+    return [field]
+
+
+def _pointer_of(segments):
+    return "".join("/" + _escape_segment(s) for s in segments)
+
+
+def _shown(pointer):
+    return "the input" if pointer == "" else f"`{pointer}`"
+
+
+def _holds_keys(mapping):
+    if not mapping:
+        return "holds no keys"
+    keys = [f"`{k}`" for k in list(mapping)[:_KEYS_SHOWN]]
+    if len(mapping) > _KEYS_SHOWN:
+        keys.append("…")
+    return "holds the keys " + ", ".join(keys)
+
+
+def _describe(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, list):
+        return "an array"
+    return "an object"
+
+
+def _apply_text(data, field, text, source):
+    """Put `text` at `field` in `data`; return the normalized JSON Pointer filled.
+
+    `field` is a bare top-level key or a JSON Pointer. Every segment but the last must exist; the
+    last must be a new key of an existing object. Nothing is created on the way, and a refusal
+    leaves `data` untouched. `source` names where `text` came from.
+    """
+    segments = _parse_field(field)
+    pointer = _pointer_of(segments)
+    *parents, last = segments
+    current = data
+    here = ""
+    for segment in parents:
+        if isinstance(current, dict):
+            if segment not in current:
+                raise InputError(
+                    f"`--text {field}`: segment `{segment}` does not exist: {_shown(here)} "
+                    f"{_holds_keys(current)}"
+                )
+            current = current[segment]
+        elif isinstance(current, list):
+            length = len(current)
+            if not _ARRAY_INDEX.fullmatch(segment):
+                raise InputError(
+                    f"`--text {field}`: segment `{segment}` is not an index: {_shown(here)} is an "
+                    f"array of {length} item(s)"
+                )
+            if len(segment) > 18 or int(segment) >= length:
+                raise InputError(
+                    f"`--text {field}`: segment `{segment}` is past the end: {_shown(here)} is an "
+                    f"array of {length} item(s)"
+                )
+            current = current[int(segment)]
+        else:
+            raise InputError(
+                f"`--text {field}`: segment `{segment}` cannot be followed: {_shown(here)} holds "
+                f"{_describe(current)}, not an object or an array"
+            )
+        here += "/" + _escape_segment(segment)
+    if isinstance(current, dict):
+        if last in current:
+            raise InputError(
+                f"`--text {field}`: `{pointer}` already holds a value, from the JSON input or an "
+                f"earlier `--text`; the source `{source}` would be a second source for it. Give "
+                "the text once."
+            )
+        current[last] = text
+        return pointer
+    if isinstance(current, list):
+        raise InputError(
+            f"`--text {field}`: {_shown(here)} holds an array of {len(current)} item(s), and the "
+            f"last segment must be a key of an object. Name the item first: `{here}/0/{last}`."
+        )
+    raise InputError(
+        f"`--text {field}`: {_shown(here)} holds {_describe(current)}, and the last segment must "
+        "be a key of an object."
+    )
+
+
+def _escape_name(c):
+    names = {"\t": "\\t", "\b": "\\b", "\f": "\\f", "\r": "\\r", "\n": "\\n"}
+    return names.get(c) or f"\\u{ord(c):04x}"
+
+
+def _written(text):
+    """`text` with each control character written as its JSON escape."""
+    return "".join(_escape_name(c) if ord(c) < 0x20 else c for c in text)
+
+
+def _hit_in(text, pointer):
+    for at, c in enumerate(text):
+        if ord(c) < 0x20 and c != "\n":
+            around = text[max(0, at - _CONTEXT_RADIUS) : at + 1 + _CONTEXT_RADIUS]
+            return pointer, _escape_name(c), _written(around)
+    return None
+
+
+def _control_escape(value, pointer=""):
+    """The first string or key in `value` that holds a control character other than newline.
+
+    Returns `(pointer, escape, context)` or None. Walks object keys and string values, arrays by
+    index; a key's own `~` and `/` and control characters are written escaped in the pointer.
+    """
+    if isinstance(value, str):
+        return _hit_in(value, pointer)
+    if isinstance(value, list):
+        for i, item in enumerate(value):
+            hit = _control_escape(item, f"{pointer}/{i}")
+            if hit is not None:
+                return hit
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            at_key = f"{pointer}/{_written(_escape_segment(key))}"
+            hit = _hit_in(key, at_key) or _control_escape(item, at_key)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _guard_error(hit):
+    pointer, escape, context = hit
+    error = (
+        f"{_shown(pointer)} holds a {escape} decoded from an escape in the JSON text, probably a "
+        f"`\\` sequence such as `C:\\temp` written by hand: …{context}…"
+    )
+    inner = pointer[1:] if pointer.startswith("/") else None
+    if inner is None:
+        field = "body"
+    elif "/" not in inner and "~" not in inner:
+        field = inner
+    else:
+        field = pointer
+    hint = _text_hint(field) + "\nIf this JSON came from jq or json.dumps, add --encoded."
+    return InputError(error, hint=hint)
+
+
+def _read_stream(stream, label):
+    """Read a stream whole and decode it as UTF-8, bytes exactly (no newline translation)."""
+    try:
+        raw = getattr(stream, "buffer", stream).read()
+    except (ValueError, OSError) as e:
+        raise InputError(f"cannot read {label}: {e}") from None
+    if isinstance(raw, bytes):
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise InputError(
+                f"{label} is not valid UTF-8 (first invalid byte at offset {e.start})"
+            ) from None
+    return raw
+
+
+def _read_source(source, stdin):
+    if source == "-":
+        return _read_stream(stdin, "stdin (`-`)")
+    try:
+        with open(source, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise InputError(f"cannot read the `--text` source `{source}`: {e}") from None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise InputError(
+            f"`{source}` is not valid UTF-8 (first invalid byte at offset {e.start}); `--text` "
+            "takes UTF-8 text"
+        ) from None
+
+
+def _check_stdin_use(json_from_stdin, texts):
+    """Refuse a second reader of stdin, by name, before anything is read."""
+    on_stdin = [field for field, source in texts if source == "-"]
+    if json_from_stdin and on_stdin:
+        raise InputError(
+            f"`--text {on_stdin[0]} -` and the JSON input both read stdin, and stdin is read "
+            "once. Give the JSON as the first argument (it starts with `{`), or the text as a file."
+        )
+    if len(on_stdin) > 1:
+        raise InputError(
+            f"`--text {on_stdin[0]} -` and `--text {on_stdin[1]} -` both read stdin, and stdin is "
+            "read once. Give one of them as a file."
+        )
+
+
+def _backslash_hint(raw, error):
+    """The `--text` hint for a parse error that sits at a backslash (`C:\\Users`, `\\d`), else None."""
+    at = getattr(error, "pos", None)
+    if at is None:
+        return None
+    if raw[at : at + 1] == "\\" or (at > 0 and raw[at - 1 : at] == "\\"):
+        return _text_hint("body")
+    return None
+
+
+def _parse_object(raw, origin):
+    try:
+        value = json.loads(raw, parse_constant=_no_constant)
+    except ValueError as e:
+        hint = _backslash_hint(raw, e)
+        if origin == "stdin":
+            raise InputError(
+                f"the input on stdin is not JSON ({e}); send one JSON object", hint=hint
+            ) from None
+        raise InputError(
+            f"the first argument starts with `{{` but is not JSON ({e}); give one JSON object, "
+            "or send the JSON on stdin",
+            hint=hint,
+        ) from None
+    if not isinstance(value, dict):
+        raise InputError("the input must be one JSON object")
+    return value
+
+
+def read_input(argv=None, stdin=None, *, json_argument=True):
+    """Return `(input, rest)`: the verb's JSON object and the arguments this function did not take.
+
+    The JSON object is the first argument when it starts with `{` (and `json_argument` is true), else
+    stdin; a first argument that starts with `{` and is not one JSON object is refused. A verb whose
+    own text argument may start with `{` passes `json_argument=False`. A terminal stdin with no JSON
+    argument gives `{}`. Unless `--encoded` is given, the JSON is refused when a string holds a
+    control character (other than newline) that an escape decoded to: the usual cause is `C:\\temp`
+    written by hand. Then each `--text <field> <source>` puts the text of `-` (stdin) or a file
+    into one string field, at a top-level key or a JSON Pointer, exactly as the door's `--text`
+    does; the text is not guarded. Raises `InputError` on any refusal.
+
+    `argv` defaults to `sys.argv[1:]` and `stdin` to `sys.stdin`.
+    """
+    argv = list(sys.argv[1:] if argv is None else argv)
+    stdin = sys.stdin if stdin is None else stdin
+    texts, encoded, rest = _split_arguments(argv)
+    seen = {}
+    for field, _source in texts:
+        pointer = _pointer_of(_parse_field(field))
+        if pointer in seen:
+            raise InputError(
+                f"`--text {field}` and `--text {seen[pointer]}` both fill `{pointer}`; give the "
+                "text once"
+            )
+        seen[pointer] = field
+    argument = rest.pop(0) if json_argument and rest and rest[0].lstrip().startswith("{") else None
+    terminal = argument is None and _is_tty(stdin)
+    _check_stdin_use(argument is None and not terminal, texts)
+    if argument is not None:
+        data = _parse_object(argument, "argument")
+    elif terminal:
+        data = {}
+    else:
+        data = _parse_object(_read_stream(stdin, "stdin"), "stdin")
+    if not encoded:
+        hit = _control_escape(data)
+        if hit is not None:
+            raise _guard_error(hit)
+    for field, source in texts:
+        _apply_text(data, field, _read_source(source, stdin), source)
+    return data, rest
 
 
 def _record_created(result):

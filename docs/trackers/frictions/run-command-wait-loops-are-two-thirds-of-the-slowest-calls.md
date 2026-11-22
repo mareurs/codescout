@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `run_command` wait loops are two thirds of the slowest calls
 
-Ledger entry: FR-14 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner.
+Ledger entry: FR-14 in [2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls.md](../ledgers/frictions/2026-11-10-wait-loops-are-two-thirds-of-the-slowest-run-command-calls.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `runcommand` miner.
 
 ## Latency, all `run_command` rows with a latency
 

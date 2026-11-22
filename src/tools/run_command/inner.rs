@@ -637,7 +637,7 @@ pub(crate) async fn run_command_inner(
     // inline-or-summary gate below (`LateKeys`), not added after it.
     notes: &CallNotes,
 ) -> anyhow::Result<Value> {
-    use crate::util::path_security::is_dangerous_command;
+    use crate::util::path_security::{is_dangerous_command, GuardMode};
 
     // --- Step 2: Dangerous command gate ---
     // Order: (a) acknowledge_risk bypass → (b) pending_ack two-round-trip fallback.
@@ -660,7 +660,8 @@ pub(crate) async fn run_command_inner(
     }
 
     // --- Step 2.5: Source file access block ---
-    if !buffer_only && !acknowledge_risk {
+    // `Permissive` skips it, like the built-in dangerous patterns at step 2.
+    if !buffer_only && !acknowledge_risk && security.guard_mode == GuardMode::Strict {
         if let Some(hint) =
             crate::util::path_security::check_source_file_access(resolved_command, root)
         {
@@ -693,6 +694,57 @@ pub(crate) async fn run_command_inner(
                  acknowledge_risk=true if the substitution is genuinely intended.",
             )
             .into());
+        }
+    }
+
+    // --- Step 2.6b: Door shell-expansion gate ---
+    // A `codescout call` / `codescout box` text field, and the `--body` of `codescout doc
+    // create|update`, is markdown, and markdown carries
+    // backticks and `$`. In an unquoted heredoc or a double-quoted JSON argument or --body the shell
+    // expands them before codescout reads the text, with no report. Same placement and
+    // same condition as step 2.6, for the same reason. (Numbered 2.6b because step 2.7
+    // below is the pgrep wait-loop gate.)
+    if !buffer_only && !acknowledge_risk {
+        if let Some(hazard) = crate::util::path_security::door_shell_hazard(resolved_command) {
+            use crate::util::path_security::DoorShellHazard;
+            let invoked = crate::util::path_security::door_invocations(resolved_command);
+            let doc_only = invoked.doc_verb && !invoked.call_or_box;
+            let error = match hazard {
+                DoorShellHazard::UnquotedHeredoc { delimiter } => format!(
+                    "the heredoc `<<{delimiter}` is unquoted, so the shell runs backticks and \
+                     expands `$` in its body before codescout reads it"
+                ),
+                DoorShellHazard::DoubleQuotedJson { excerpt } => format!(
+                    "the JSON argument is in double quotes, so the shell runs backticks and \
+                     expands `$` in it before codescout reads it: {excerpt}"
+                ),
+                DoorShellHazard::DoubleQuotedBody { excerpt } => format!(
+                    "the --body text is in double quotes, so the shell runs backticks and \
+                     expands `$` in it before codescout reads it: {excerpt}"
+                ),
+            };
+            let call_hint = "Put the body after the command with a quoted delimiter, and keep the JSON in \
+                 single quotes:\n  \
+                 codescout call doc '{\"action\":\"create\",\"kind\":\"…\",\"title\":\"…\",\"rel_path\":\"docs/…\"}' --text body - <<'EOF'\n  \
+                 <markdown>\n  EOF\n\
+                 An update that overwrites a whole body:\n  \
+                 codescout call doc '{\"action\":\"update\",\"id\":\"…\",\"patch\":{}}' --text /patch/body - <<'EOF'\n";
+            let doc_hint =
+                "Pass the body on stdin with --body - and a quoted delimiter (or put a literal \
+                 body in single quotes):\n  \
+                 codescout doc update <id> --body - <<'EOF'\n  \
+                 <markdown>\n  EOF\n  \
+                 codescout doc create --kind … --title … --rel-path docs/… --body - <<'EOF'\n";
+            let hint = if doc_only {
+                format!("{doc_hint}Pass acknowledge_risk=true if the expansion is intended.")
+            } else if invoked.doc_verb {
+                format!(
+                    "{call_hint}{doc_hint}Pass acknowledge_risk=true if the expansion is intended."
+                )
+            } else {
+                format!("{call_hint}Pass acknowledge_risk=true if the expansion is intended.")
+            };
+            return Err(RecoverableError::with_hint(error, hint).into());
         }
     }
 

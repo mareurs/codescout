@@ -147,6 +147,10 @@ pub struct Agent {
     /// real 5 s. Test-gated so the production struct is unchanged.
     #[cfg(test)]
     pub(crate) activation_window_override: Arc<std::sync::Mutex<Option<std::time::Duration>>>,
+    /// Process-level strictness of the `run_command` speed-bump gates, set once from
+    /// `ServerEnv` by `Agent::with_guard_mode`. Every config this agent hands out carries it.
+    /// `Strict` until told otherwise, so an agent built without the edge behaves as before.
+    guard_mode: crate::util::path_security::GuardMode,
 }
 
 pub struct AgentInner {
@@ -1136,6 +1140,7 @@ impl Agent {
             semantic_memory: Arc::new(tokio::sync::OnceCell::new()),
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
+            guard_mode: crate::util::path_security::GuardMode::default(),
             memory_embedders_by_config: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(test)]
             memory_pin_log: Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -1148,6 +1153,17 @@ impl Agent {
             #[cfg(test)]
             activation_window_override: Arc::new(std::sync::Mutex::new(None)),
         })
+    }
+
+    /// Set the process-level [`GuardMode`](crate::util::path_security::GuardMode) this agent
+    /// stamps on every security config it hands out.
+    ///
+    /// Call before the agent is cloned into a server or a tool context: the mode is a plain
+    /// field, so a clone made earlier keeps the value it was made with.
+    #[must_use]
+    pub fn with_guard_mode(mut self, mode: crate::util::path_security::GuardMode) -> Self {
+        self.guard_mode = mode;
+        self
     }
 
     /// Activate a project by path, replacing the current workspace as the
@@ -1402,6 +1418,19 @@ impl Agent {
     }
 
     async fn security_config_for_call(
+        &self,
+        workspace_override: Option<&Path>,
+        write_consent: bool,
+    ) -> crate::util::path_security::PathSecurityConfig {
+        let mut config = self
+            .security_config_for_call_unstamped(workspace_override, write_consent)
+            .await;
+        config.guard_mode = self.guard_mode;
+        config
+    }
+
+    /// [`Self::security_config_for_call`] before the process-level `GuardMode` is stamped on.
+    async fn security_config_for_call_unstamped(
         &self,
         workspace_override: Option<&Path>,
         write_consent: bool,
@@ -2515,6 +2544,13 @@ impl Agent {
     /// correctly refuses — degraded, not permissive; and `max_index_bytes` is a
     /// resource bound rather than a gate.
     pub async fn security_config(&self) -> crate::util::path_security::PathSecurityConfig {
+        let mut config = self.security_config_unstamped().await;
+        config.guard_mode = self.guard_mode;
+        config
+    }
+
+    /// [`Self::security_config`] before the process-level `GuardMode` is stamped on.
+    async fn security_config_unstamped(&self) -> crate::util::path_security::PathSecurityConfig {
         // Fast path: derive and check staleness under one read lock. The check is a
         // single `stat` — no read, no parse — which is what makes it affordable on
         // the path every tool call takes.
@@ -4956,6 +4992,8 @@ mod tests {
             ".codescout/usage.db",
             ".codescout/usage.db-wal",
             ".codescout/usage.db-shm",
+            ".codescout/write.lock",
+            ".codescout/write.lock.holder",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),

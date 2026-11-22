@@ -154,8 +154,9 @@ def measure(conn, since, exclude=()):
         label: {"runs": data["runs"], "sessions": len(data["sessions"]), "mentions": data["mentions"]}
         for label, data in runs.items()
     }
-    door_calls, door_sessions, door_failed = conn.execute(
-        f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0) "
+    door_calls, door_sessions, door_failed, door_no_session = conn.execute(
+        f"select count(*), count(distinct {ROOT_SESSION}), coalesce(sum(outcome != 'success'), 0), "
+        "coalesce(sum(cc_session_id is null), 0) "
         f"from tool_calls where tool_name = ? and called_at >= ?{ex}",
         (DOOR_TOOL, since, *ex_params),
     ).fetchone()
@@ -167,7 +168,47 @@ def measure(conn, since, exclude=()):
             (DOOR_TOOL, since, *ex_params),
         ).fetchall()
     )
-    door = {"calls": door_calls, "sessions": door_sessions, "failed": door_failed, "actions": door_actions}
+    door = {
+        "calls": door_calls,
+        "sessions": door_sessions,
+        "failed": door_failed,
+        "no_session": door_no_session,
+        "actions": door_actions,
+    }
+    door_unparsed = conn.execute(
+        "select count(*) from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json) "
+        f"and json_extract(input_json, '$._door.unparsed') is not null{ex}",
+        (DOOR_TOOL, since, *ex_params),
+    ).fetchone()[0]
+    text_present = "coalesce(json_array_length(json_extract(input_json, '$._door.text')), 0) > 0"
+    short_form = "json_extract(input_json, '$._door.via') = 'doc-verb'"
+    # A short-form call with no session id was made by a hook, a script or a shell, not by an agent
+    # (the Stop hook's `doc find` writes one at every Stop), so it must not count as agent use.
+    agent_short_form = f"({short_form} and cc_session_id is not null)"
+    door_input = dict(
+        zip(
+            (
+                "text_calls",
+                "text_failed",
+                "encoded_calls",
+                "guard_refusals",
+                "short_form_calls",
+                "short_form_failed",
+                "short_form_no_session",
+            ),
+            conn.execute(
+                f"select coalesce(sum({text_present}), 0), "
+                f"coalesce(sum({text_present} and outcome != 'success'), 0), "
+                "coalesce(sum(json_extract(input_json, '$._door.encoded') = 1), 0), "
+                "coalesce(sum(error_msg like '%decoded from an escape%'), 0), "
+                f"coalesce(sum({agent_short_form}), 0), "
+                f"coalesce(sum({agent_short_form} and outcome != 'success'), 0), "
+                f"coalesce(sum({short_form} and cc_session_id is null), 0) "
+                f"from tool_calls where tool_name = ? and called_at >= ? and json_valid(input_json){ex}",
+                (DOOR_TOOL, since, *ex_params),
+            ).fetchone(),
+        )
+    )
     other_door_calls = conn.execute(
         f"select count(*) from tool_calls where called_at >= ? and {DOOR_ROW} and tool_name != ?{ex}",
         (since, DOOR_TOOL, *ex_params),
@@ -191,6 +232,8 @@ def measure(conn, since, exclude=()):
         "doc_actions": doc_actions,
         "doc_sessions": doc_sessions,
         "door": door,
+        "door_unparsed": door_unparsed,
+        "door_input": door_input,
         "other_door_calls": other_door_calls,
         "excluded": {"sessions": excluded_sessions, "rows": excluded_rows},
         "run_command": tools.get("run_command", 0),
@@ -238,13 +281,42 @@ def render(result, days, db_label, command_line, now):
     if door["calls"]:
         lines += [
             "",
-            f"**`doc` through the door (`codescout call doc`):** {door['calls']} calls from "
+            f"**`doc` through the door (`codescout call doc` and the short form):** {door['calls']} calls from "
             f"{door['sessions']} root sessions, {door['failed']} failed. By `action`:",
             "",
         ]
         lines += [f"- {name}: {count}" for name, count in door["actions"].items()]
+        if door["no_session"]:
+            lines += [
+                "",
+                f"Of the door calls, {door['no_session']} have no session id (a hook, a script or a shell) and "
+                f"{door['calls'] - door['no_session']} come from agents.",
+            ]
     else:
-        lines += ["", "**`doc` through the door (`codescout call doc`):** none."]
+        lines += ["", "**`doc` through the door (`codescout call doc` and the short form):** none."]
+    if door["calls"]:
+        door_input = result["door_input"]
+        lines += [
+            "",
+            "**Door calls by input form:**",
+            "",
+            f"- with `--text`: {door_input['text_calls']} ({door_input['text_failed']} failed)",
+            f"- with `--encoded`: {door_input['encoded_calls']}",
+            f"- refused by the control-character guard: {door_input['guard_refusals']}",
+            f"- of which by the short form (`codescout doc get|find|create|update`): {door_input['short_form_calls']} "
+            f"({door_input['short_form_failed']} failed)",
+            f"- short-form calls with no session id (a hook, a script or a shell; not counted above): "
+            f"{door_input['short_form_no_session']}",
+            "",
+            "A short-form verb that fails before it reaches the door (the `--semantic` embedder check, an "
+            "invalid `--extra`, a stdin error) writes no row, so the short form's failed count is a floor.",
+        ]
+    if result.get("door_unparsed"):
+        lines += [
+            "",
+            f"**Door calls whose input was not JSON:** {result['door_unparsed']} (failed calls of the input "
+            "stage, counted in `failed` above; they are not tool errors and have no `action`).",
+        ]
     if result["other_door_calls"]:
         lines += [
             "",
@@ -256,7 +328,8 @@ def render(result, days, db_label, command_line, now):
         lines += [
             "",
             f"**Rate per day:** `doc` through MCP {doc_total / span:.2f}, through the door "
-            f"{door['calls'] / span:.2f} (window of {span:.1f} days).",
+            f"{(door['calls'] - door['no_session']) / span:.2f} (the calls with a session id; "
+            f"window of {span:.1f} days).",
         ]
     lines += [
         "",
@@ -284,8 +357,11 @@ def render(result, days, db_label, command_line, now):
         "a count, not a proof for each row. The counts overlap: a command with two phrases is in both.",
         "- A row whose `input_json` is missing or is not valid JSON has no `action` and is counted "
         "as `(no action)`.",
-        "- The door records a call that reaches the tool. A call refused before the tool (an unknown tool, "
-        "input that is not an object, no project) and a run that never starts are not rows. The window "
+        "- The door records a call from the parse of its input onward. An input that is not JSON, a control "
+        "character decoded from an escape, and a `--text` source that cannot be read are failed rows; a row "
+        "whose input was not JSON has no `action` and is counted as `(no action)`. A call refused before the tool "
+        "without a row (an unknown tool, input that is not an object, a `workspace` key, no project) and a run "
+        "that never starts are not rows. The window "
         "counts and the tool list above are MCP calls only; the door rows are in their own section. "
         "A binary built before the door recorded usage writes no door row, so \"none\" there may be "
         "\"not recorded\".",

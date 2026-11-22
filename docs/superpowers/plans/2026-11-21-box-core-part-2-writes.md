@@ -1,0 +1,198 @@
+# Box Core Part 2: the Write Verbs Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** `codescout box <key> add|now|edit|close` run in the binary for every box, with no script and no Python; `find --meaning`, the `codescout.box.*` Python helpers, the readme budget and the teaching pass follow, and the two `add.py` copies are removed.
+
+**Architecture:** the four write verbs join the `CORE` table of `src/cli/boxes/core.rs`, so the dispatcher, the card, the help, the reserved names and the usage rows (`usage_input` asks `core::is_core`) already treat them as core. The pure logic of `src/memory/intent/boxes.rs` (`normalise`, `edit_in_entry`, `entry_section`, the close rule) and its door calls run from both doors through one small trait, `DocDoor`, which replaces the `(&dyn Tool, &ToolContext)` pair those functions take today. Reads and the duplicate check come from the folder (`load_collection`, `read::rows`, `read::resolve`); only the write goes through `doc`.
+
+**Tech Stack:** Rust (`clap`, `serde_json`, `tokio`), `src/cli/boxes/`, `src/cli/text_fields.rs`, `src/cli/py/codescout.py`, pytest for the Python helper, `tests/cli_box.rs` for the real binary.
+
+**Spec:** `docs/superpowers/specs/2026-11-21-box-core-verbs-design.md` (approved 2026-11-21). Part 1 is `docs/superpowers/plans/2026-11-21-box-core-part-1-reads-and-card.md`; this plan is its sections 1 (write verbs, `find --meaning`), 3, 4 (writes), 5, 7 (helpers), 8 and 9 (write rows), and steps 3, 4 and 5 of its order. Door-text (`72b0156ab`) is on `experiments`, so `src/cli/text_fields.rs` is final enough to use.
+
+**Out of scope:** `promote`, `end` and the terminal statuses (build step 1 of the lifetimes spec); the scratch box; moving `frictions`, `residuals/measure-usage` or `albert-feedback` verbs to Rust; removing `memory(box=…)` from MCP (see Decisions for the operator).
+
+## Recon (read 2026-11-21 at `experiments` `3bfe02cf3`)
+
+Two places where the spec and the code disagree. The code wins.
+
+1. **Spec § 4 does not typecheck.** It says the write verbs call the functions of `src/memory/intent/boxes.rs` "on a context from `cli::open_ctx`". Those functions take `crate::tools::{Tool, ToolContext}` (the server's pair, with an `Agent`). `cli::open_ctx` returns `crate::librarian::tools::ToolContext`, and the door's tool is `crate::librarian::tools::Tool`. They use `ctx` only to pass it on to `doc.call(input, ctx)` (lines 77, 145, 261). So the seam is one trait, Task 1.
+2. **`open_box` and `live_entries` go through the catalog** (`doc get`, `doc find`). The 2026-11-21 refusal of `memory(box="frictions")` came from that. Reads of the CLI already use the folder. Whether `doc create` with `collection: <key>` also resolves the key through the catalog is **not verified**; Task 1 Step 1 checks it first, because if it does, a file-based `open_box` only moves the failure.
+
+Already done by part 1, so not in this plan: the shadowed-verb finding of `check` (`Findings.shadowed`), the reserved core names, `--help` of a script verb, the core card and the `call:box` rows of the read verbs.
+
+## Global Constraints
+
+- The core card is at most 800 bytes (`the_card_is_at_most_800_bytes_and_names_every_core_verb`); part 2 adds its lines inside that number.
+- A `check` finding for a readme body above 2,000 bytes.
+- A refusal prints `NOT DONE — <reason>` and exits 2.
+- Core names are reserved: a script with a core name is never run.
+- `add` commits the entry it created when the readme says `commit: new-entries`, through `commit::commit_new_entries`. `now`, `edit` and `close` do not commit: each prints the one `git commit … -- <path>` line to run.
+- Each core verb run writes one `call:box` row (`usage_input` in `src/cli/boxes/mod.rs`) with the box key, the verb, the outcome and the error text of a refusal.
+- `<entry>` is a key, a fragment of a key, or a title that fits exactly one live entry (`read::resolve`).
+- Agent-facing text states the current situation only: no "no longer", "formerly", "was" (`src/prompts/README.md` rule 9).
+- A negative result names its scope (`docs/adrs/2026-08-27-negative-results-name-their-scope.md`).
+- Run in a linked worktree `feat/box-core-part-2-<date>`: targeted tests per commit (`scripts/with-slot.sh cargo test <filter>`), the gate once at integration on the branch rebased onto `experiments` (`docs/RELEASE.md`). Nothing is pushed.
+
+## Review Focus
+
+Input classes the spec implies and no single task would think of. The task that owns each carries its test.
+
+1. A write from a linked worktree, or with `--project` pointing at one: `doc` resolves the box to the main checkout and forks the file into the worktree. `refuse_box_write_in_a_worktree` (`src/tools/memory/intent.rs:407`) refuses it on the memory route; the CLI route must too. (Task 2, 3, 4)
+2. The JSON that `residuals add` and `horizon add` take today (`entry_kind`, `title`, `body`, `status`, `fields`): every caller of `codescout box residuals add < entry.json` must work unchanged on the core `add`. (Task 2)
+3. A new title that matches an archived or terminal entry: the core `add` files it (only live entries refuse); the refusal for a live match names the existing entry. (Task 2)
+4. `now` on an entry with no `## Now` section adds one; `edit` with `old` found 0 times or more than once refuses and says how many. (Task 3)
+5. A box whose catalog row is missing or points at a moved file (the failure of 2026-11-21): the four writes either work or refuse with a text that says the catalog is the cause. (Task 1)
+6. A body with a control character or invalid UTF-8 through `--text`: refused by the grammar of `text_fields`, not written. (Task 2)
+
+---
+
+### Task 1: One door for both routes, and a file-based `open_box`
+
+**Files:**
+- Modify: `src/memory/intent/boxes.rs` (the `box_*` functions and their tests), `src/tools/memory/intent.rs` (`box_verb`)
+- Create: `src/cli/boxes/door.rs`
+- Test: `src/memory/intent/boxes.rs` tests, `src/cli/boxes/door.rs` tests
+
+**Interfaces:**
+- Produces: `pub trait DocDoor: Send + Sync { async fn call(&self, input: Value) -> Result<Value>; fn root(&self) -> &Path; }` in `src/memory/intent/boxes.rs`. Every `box_*` function takes `door: &dyn DocDoor` in place of `doc: &dyn Tool, ctx: &ToolContext`. Same names, same other parameters, same results.
+- Produces: `AdapterDoor` (memory route: wraps `Arc<dyn crate::tools::Tool>` and `&ToolContext`) in `src/tools/memory/intent.rs`; `LibrarianDoor` (CLI route: wraps the librarian `doc` tool and `librarian::tools::ToolContext` from `cli::open_ctx`) in `src/cli/boxes/door.rs`.
+- Produces: `open_box(door, key) -> Result<BoxInfo>` reads the readme file with `load_collection(door.root(), key)`, not `doc get`.
+
+- [ ] **Step 1: Scout, then write the finding into `## Outcome`.** Read `cli::call::run_recorded_in` and `run_tool` (`src/cli/call.rs` 396-480) and `new.rs:321` (the in-process door `new` uses). Run one `doc create` with `collection: <key>` against a repository whose catalog has no row for the key (a fresh `LIBRARIAN_DB`). Record: does `create` need the row? Does the CLI route take the write lock itself (`run_tool` does) or must `LibrarianDoor` do it once per verb? Decide `LibrarianDoor::call` records a `call:doc` row or not; the recommendation is no row, because the `call:box` row of the verb is the record.
+- [ ] **Step 2: Write the failing test** `open_box_reads_the_readme_when_the_catalog_has_no_row_for_the_key` in `src/memory/intent/boxes.rs`: a fixture box on disk, a catalog with the key missing; `open_box` returns the box's `entry_kinds`, `fields`, `statuses` and `dir`. A second test, `open_box_of_a_key_that_is_no_box_names_the_kinds_it_found`, keeps the existing refusal text.
+- [ ] **Step 3: Run it to see it fail.** `scripts/with-slot.sh cargo test --lib -- memory::intent::boxes::` — FAIL (`open_box` still calls `doc get`).
+- [ ] **Step 4: Introduce `DocDoor`; port `box_add`, `box_edit`, `box_now`, `box_close`, `box_list`, `box_query`, `live_entries`, `find_entry`, `open_box`** to it. Mechanical for the call sites; the tests build the door from the fixture's `doc` and `ctx` with one helper, so no test body changes. `open_box` builds `BoxInfo` from `LoadedCollection` (`dir`, `schema()`), keeping the `BoxInfo` fields.
+- [ ] **Step 5: Implement `AdapterDoor` and `LibrarianDoor`;** `box_verb` builds the first. `LibrarianDoor::root()` is the project root the CLI resolved.
+- [ ] **Step 6: Run the box tests of both routes.** `scripts/with-slot.sh cargo test --lib -- memory::intent::boxes:: tools::memory::` — PASS, and no test body outside the new helper changed.
+- [ ] **Step 7: Commit** `refactor(box): the box functions run on one DocDoor, and open_box reads the readme file`.
+
+### Task 2: Core `add`
+
+**Files:**
+- Create: `src/cli/boxes/write.rs` (the write verbs; Task 3 and 4 extend it)
+- Modify: `src/cli/boxes/core.rs` (`CORE`, `CARD`), `src/cli/boxes/mod.rs` (`run_a_verb`: `add` arm, which today answers `not built`), `src/cli/boxes/names.rs` if the script guard lists core names by hand
+- Test: `src/cli/boxes/write.rs` tests; `tests/cli_box.rs` (real binary)
+
+**Interfaces:**
+- Consumes: `DocDoor`, `LibrarianDoor` (Task 1); `read::{rows, resolve}`; `text_fields::{check_stdin_use, read_source, apply_text, find_control_escape, guard_refusal, TextArg}`; `commit::commit_new_entries(root, dir, schema, key, verb, run: &VerbRun)`.
+- Produces: `pub fn add(root: &Path, key: &str, args: &[String], json: bool, stdin: &mut dyn Read) -> Result<Outcome>` in `write.rs`.
+- Input grammar: `--title T`, `--kind K`, `--status S`, `--text <field> <source>`, `--encoded`, or one JSON object as the first argument or on stdin. The object accepts `entry_kind` or `kind`, `title`, `body`, `status`, `fields` (sent as `extra` to `doc create`). `kind` may be left out when the box declares exactly one entry kind.
+
+- [ ] **Step 1: Write the failing tests** in `write.rs` (temp repo as `Repo` in `mod.rs` tests, a fake door that records its input):
+  - `add_files_one_entry_and_prints_its_key` — `--title "Cache policy" --kind finding --text body -` with stdin `b\n`: the door got `{"action":"create","collection":"k","kind":"finding","title":"Cache policy","body":"b\n"}`; stdout is the key; exit 0.
+  - `add_takes_the_json_that_the_residuals_add_script_takes` — `{"entry_kind":"residual","title":"T","body":"b","status":"open","fields":{"direction":"box"}}` gives `extra` `{"direction":"box"}` and `status` `open`. (Review Focus 2)
+  - `add_refuses_a_live_entry_with_the_same_normalised_title_and_names_it` — `  cache   POLICY` against `Cache policy!`; no door call; stdout starts `NOT DONE — `; exit 2.
+  - `add_files_a_title_that_only_an_archived_or_terminal_entry_has`. (Review Focus 3)
+  - `add_without_a_kind_in_a_box_with_two_kinds_lists_them`; `add_without_a_kind_in_a_box_with_one_kind_uses_it`.
+  - `add_refuses_a_control_character_in_a_text_source_and_writes_nothing`. (Review Focus 6)
+  - `add_in_a_linked_worktree_is_refused_naming_the_main_checkout`. (Review Focus 1)
+  - `add_commits_the_new_entry_when_the_readme_says_commit_new_entries_and_only_then`.
+  - `a_core_write_is_recorded_as_a_call_box_row_with_its_verb` — through the dispatcher (`record_box_run`): the row's `input.verb` is `add`, the key is the box's, and a refusal puts its reason in the row. Task 3 and 4 add the same assertion for `now`, `edit` and `close`.
+- [ ] **Step 2: Run them to see them fail.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL (no module).
+- [ ] **Step 3: Implement `add`** in `write.rs`. The duplicate check runs over `read::rows(&loaded)` with `normalise`, live rows only. Reuse the worktree test of `refuse_box_write_in_a_worktree` through a function both routes call; move it next to `DocDoor` rather than copying it. The write lock is taken once per verb run, as Step 1 of Task 1 decided.
+- [ ] **Step 4: Add `add` to `CORE`** with usage `codescout box <key> add [--title T] [--kind K] [--status S] [--text FIELD SOURCE] [JSON]` and one summary line. Add the input forms and the meaning of exit 2 to `CARD`; the 800-byte test must stay green. Replace the `not built` arm of `run_a_verb` for `add`.
+- [ ] **Step 5: Write the real-binary test** `core_add_files_an_entry_in_residuals_and_commits_it` in `tests/cli_box.rs`: a scratch repository with a `commit: new-entries` readme, one `add` run, one commit that holds only the new file.
+- [ ] **Step 6: Run `cli::boxes::` and `cli_box`.** PASS. Commit `feat(box): codescout box <key> add files an entry in the binary`.
+
+### Task 3: Core `now` and `edit`
+
+**Files:**
+- Modify: `src/cli/boxes/write.rs`, `src/cli/boxes/core.rs`, `src/cli/boxes/mod.rs`
+- Test: `src/cli/boxes/write.rs` tests; `tests/cli_box.rs`
+
+**Interfaces:**
+- Consumes: `box_now(door, box_key, subject, content)`, `box_edit(door, box_key, subject, old, new)` (Task 1 signatures); `read::resolve`.
+- Produces: `pub fn now(...)`, `pub fn edit(...)` in `write.rs`, same parameter shape as `add`. `now <entry> --text body -` or `{"text": "..."}`; `edit <entry> --old T --new T`, or the JSON `{"old":…,"new":…}`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `now_replaces_the_now_section_and_prints_the_commit_line` — the printed line is `git commit … -- <path>`, one line, with the entry's repo-relative path; the file changed; nothing is staged.
+  - `now_adds_the_section_to_an_entry_that_has_none`. (Review Focus 4)
+  - `edit_replaces_one_occurrence`; `edit_with_old_found_zero_times_refuses_and_says_so`; `edit_with_old_found_twice_refuses_and_says_how_many`. (Review Focus 4)
+  - `now_and_edit_name_the_candidates_when_the_entry_fits_two_live_entries` (the `read::resolve` tie text passes through).
+  - `now_in_a_linked_worktree_is_refused`. (Review Focus 1)
+- [ ] **Step 2: Run to see FAIL.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL.
+- [ ] **Step 3: Implement `now` and `edit`** over `resolve` and `box_now`/`box_edit`. The commit line prints through the same function `promote` uses today (read `.codescout/scripts/frictions/promote.py` for its exact text; do not invent a new form).
+- [ ] **Step 4: Add both to `CORE`; add their lines to `CARD`.** 800-byte test stays green.
+- [ ] **Step 5: Run, then commit** `feat(box): core now and edit`.
+
+### Task 4: Core `close`
+
+**Files:** as Task 3.
+
+**Interfaces:**
+- Consumes: `box_close(door, box_key, subject, status, content)`. It accepts only a status the readme declares `terminal`.
+- Produces: `pub fn close(...)` in `write.rs`; `close <entry> <status> [--text reason -]`.
+
+- [ ] **Step 1: Write the failing tests:** `close_moves_an_entry_to_a_terminal_status_with_the_reason_and_prints_the_commit_line`; `close_refuses_a_status_the_box_does_not_declare_terminal_and_lists_the_terminal_ones`; `close_of_an_entry_already_terminal_refuses_and_names_its_status`; `close_in_a_linked_worktree_is_refused`.
+- [ ] **Step 2: Run to see FAIL.** **Step 3: Implement.** **Step 4: `CORE` and `CARD`.** **Step 5: Run, commit** `feat(box): core close`.
+
+### Task 5: `find --meaning`
+
+**Files:** Modify `src/cli/boxes/read.rs` (`FindArgs`, `find_args`, `find_in`), `src/cli/boxes/core.rs` (usage of `find`). Test: `read.rs` tests.
+
+**Interfaces:**
+- Consumes: `live_entries(door, bx, Some((query, limit)))`, which asks `doc find` with `semantic` (Task 1 port).
+- Produces: `--meaning` on `find`: the entries the semantic index ranks, one line each (key, status, title).
+
+- [ ] **Step 1: Write the failing tests:** `find_meaning_ranks_through_the_door_and_prints_key_status_title`; `find_meaning_without_a_librarian_says_what_was_searched_and_that_nothing_was` (names its scope: the box, `semantic`, no index); `find_without_meaning_never_calls_the_door` (a door that panics).
+- [ ] **Step 2: Run to see FAIL. Step 3: Implement** (the folder path of part 1 stays the default). **Step 4: Run, commit** `feat(box): find --meaning asks the semantic index`.
+
+### Task 6: `codescout.box.add|now|edit|close` for Python verbs
+
+**Files:** Modify `src/cli/py/codescout.py`; Test: the pytest file that holds the existing `codescout.box.dir`/`key` tests (find it with `grep -rn "box.key" tests/`).
+
+**Interfaces:**
+- Produces: `codescout.box.add(**fields) -> str` (the new key), `now(entry, text)`, `edit(entry, old, new)`, `close(entry, status, text=None)`. Each runs `codescout box <key> <verb>` with the input on stdin, returns the key or raises `codescout.CodescoutError` with the `NOT DONE` reason.
+
+- [ ] **Step 1: Write the failing tests** (a stub `codescout` binary, as the existing helper tests do): one per function, plus `add_raises_with_the_not_done_reason_on_exit_2`.
+- [ ] **Step 2: Run** `python3 -m pytest <file> -q` — FAIL. **Step 3: Implement.** **Step 4: Run — PASS. Commit** `feat(box): codescout.box.add, now, edit and close run the core`.
+
+### Task 7: Remove the two `add.py` copies
+
+**Files:** Delete `.codescout/scripts/residuals/add.py`, `.codescout/scripts/horizon/add.py`, `tests/test_box_residuals_add.py`, `tests/test_box_horizon_add.py`. Modify the readmes of `residuals` and `horizon` (the `add` line of Verbs), and every doc that cites the files (find them with `grep -rn "scripts/residuals/add.py\|scripts/horizon/add.py" docs src tests`).
+
+- [ ] **Step 1: Map each case of the two test files to a Task 2 test** in a table in `## Outcome`. A case with no core twin gets a core test first; do not delete a case that has none.
+- [ ] **Step 2: Run the real binary on both boxes:** file one entry in a scratch copy of each box. The residuals box declares `commit: new-entries`; confirm the commit holds one file.
+- [ ] **Step 3: Delete the files, fix the citations, run `audit_doc_refs`** (`librarian(action="audit_doc_refs")`) — no new stale reference.
+- [ ] **Step 4: Run `cli::boxes::`, `cli_box`, Python tests. Commit** `refactor(box): residuals and horizon file entries with the core add`.
+
+### Task 8: The teaching pass
+
+**Files:** Modify the readmes of the six boxes (`albert-feedback`, `context-migration`, `frictions`, `horizon`, `residuals`, `work-streams`), `.codescout/harness.md`, `.codescout/system-prompt.md`, `src/prompts/` sources only if one names the core (check `src/prompts/README.md` first; bump `ONBOARDING_VERSION` only for the slices it names).
+
+- [ ] **Step 1: Measure first.** Print the body size of each readme (bytes after the frontmatter). Part 1 recorded `frictions` at 11.4 KB.
+- [ ] **Step 2: Per readme, remove what the core says** (the verb list, the input forms, the declarations the open view prints) and keep rules and own verbs. Coordinate: `frictions` and `albert-feedback` text belongs to session `764cde1f`; send a notice before editing those two and edit them last.
+- [ ] **Step 3: Name the core in `harness.md` and `system-prompt.md`.** Run the three prompt gates part 1 ran (`prompt_surfaces_reference_only_real_tools`, `reader_docs_contain_no_retired_call_forms`, `claude_md_stays_within_its_byte_budget`).
+- [ ] **Step 4: Verify.** `codescout box <key>` for each box; the first 1,900 bytes hold the core, the schema and the own verbs (as part 1 measured). Commit per box group.
+
+### Task 9: The readme budget finding of `check`
+
+**Files:** Modify `src/cli/boxes/check.rs` (`Findings`, `findings`, `render_text`); Test: `check.rs` tests.
+
+**Interfaces:** `Findings` gains `readme_over_budget: Option<usize>` (the body bytes) printed as a finding, with the limit 2,000 as a `const README_BODY_BUDGET: usize = 2000;`. It goes **after** Task 8, so no box is red when it lands.
+
+- [ ] **Step 1: Write the failing tests:** `a_readme_body_of_2001_bytes_is_a_finding`; `a_readme_body_of_2000_bytes_is_clean`; `the_finding_is_in_json_and_names_the_size`.
+- [ ] **Step 2: Run FAIL. Step 3: Implement. Step 4: Run `codescout box <key> check` on all six boxes — exit 0.** If one stays above 2,000 bytes, it is a finding for its owner; do not raise the limit here. Commit `feat(box): check reports a readme body above 2,000 bytes`.
+
+### Task 10: Integrate
+
+- [ ] **Step 1: Rebase the branch onto `experiments`** (`docs/RELEASE.md` § Integrating a Branch into a Moving `experiments`). **Step 2: `./scripts/gate.sh` once.** **Step 3: Live run** of the four verbs on a scratch box, then on a real one the operator names; write what ran, what differed and what stays open in `## Outcome`. **Step 4: `git merge --ff-only`;** do not push.
+
+## Decisions of the operator (2026-11-21)
+
+1. **`memory(box=…)` stays on MCP.** This plan does not remove it, and the wave that makes the core writes live does not either.
+2. **One implementation for both routes** (Task 1, `DocDoor`).
+3. **The budget finding is a finding** (exit 1), ordered after the diet (Task 9 after Task 8).
+4. **Execution: subagent-driven**, in a linked worktree; the final whole-branch review runs on Opus.
+
+## Not verified
+
+- Whether `doc create` needs the catalog row of the key (Task 1, Step 1).
+- Whether the write lock belongs to `LibrarianDoor::call` or to the verb (Task 1, Step 1).
+- The exact text of `promote`'s commit line (Task 3, Step 3 reads it).
+- The pytest file that holds the `codescout.box` helper tests (Task 6 finds it).
+
+## Outcome
+
+(Filled at the end of Task 10.)

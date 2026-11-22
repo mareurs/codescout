@@ -348,9 +348,10 @@ impl Tool for RunCommand {
              A foreground `cmd | grep/head/tail…` (last stage a terminal filter, no `;`/`&&`/`||` \
              list after the first pipe) returns the filtered result plus `unfiltered_output`, a \
              handle to `cmd`'s stdout (up to 4 MiB); `exit_code` is the filter's and \
-             `producer_exit_code` is `cmd`'s. A pipe from an \
+             `producer_exit_code` is `cmd`'s. Under `CODESCOUT_GUARDS=strict`, a pipe from an \
              unbounded command into a trimmer that the capture cannot serve is refused, and so is \
-             every such pipe in the background: run it bare and query the `@cmd_*` buffer.\n\
+             every such pipe in the background: run it bare and query the `@cmd_*` buffer. The \
+             default mode runs such a pipe untouched.\n\
              \n\
              ## Key parameters\n\
              \n\
@@ -368,7 +369,10 @@ impl Tool for RunCommand {
              \n\
              ## Dangerous commands\n\
              \n\
-             Commands matching destructive patterns (rm -rf, dd, mkfs, …) are blocked.\n\
+             Under `CODESCOUT_GUARDS=strict`, commands matching destructive patterns (rm -rf, dd, \
+             mkfs, …) are blocked; the default `permissive` runs them. Patterns in \
+             `security.shell_dangerous_patterns` apply in both modes, but not under \
+             `profile = \"root\"`, which disables the whole check.\n\
              The rejection response contains an `@ack_*` handle — pass it as `acknowledge_risk` \
              to proceed after the user confirms.\n\
              \n\
@@ -494,8 +498,12 @@ impl Tool for RunCommand {
             // splice the shell does not parse. Such a command would run with no capture, so what
             // its trimmer drops would be lost. Every other foreground pipe is run through a
             // capture that keeps the first command's stream, up to 4 MiB (`unfiltered_output`).
-            if let Some(hint) = pipe_refusal(command, run_in_background) {
-                return Err(super::RecoverableError::new(hint).into());
+            // `Permissive` skips this gate like the two friction gates (operator ruling
+            // 2026-11-22): the pipe then runs untouched, and what its trimmer drops is lost.
+            if security.guard_mode == crate::util::path_security::GuardMode::Strict {
+                if let Some(hint) = pipe_refusal(command, run_in_background) {
+                    return Err(super::RecoverableError::new(hint).into());
+                }
             }
             let (resolved_command, temp_files, buffer_only, refreshed_handles) =
                 ctx.output_buffer.resolve_refs(command)?;

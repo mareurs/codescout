@@ -43,14 +43,19 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// database and the log files the door leaves beside it (`codescout call` does not checkpoint at
 /// close, so `usage.db-wal` and `usage.db-shm` stay on disk after a call; seen untracked in a
 /// scratch repository on 2026-11-20, residual
-/// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`). Spelled like
+/// `2026-11-19-a-door-call-leaves-usage-db-wal-and-usage-db-shm-beside-the`), and the write lock
+/// with its holder record (the server and every CLI command that writes create them; seen
+/// untracked after a `codescout box new` in a scratch repository on 2026-11-21, residual
+/// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`). Spelled like
 /// `private-memories/` (no leading slash): each entry holds a slash, so git anchors it to the
 /// project root either way.
-const IGNORED_AT_ACTIVATION: [&str; 4] = [
+const IGNORED_AT_ACTIVATION: [&str; 6] = [
     ".codescout/private-memories/",
     ".codescout/usage.db",
     ".codescout/usage.db-wal",
     ".codescout/usage.db-shm",
+    ".codescout/write.lock",
+    ".codescout/write.lock.holder",
 ];
 
 /// Per-project memory store.
@@ -590,6 +595,24 @@ mod tests {
         }
     }
 
+    /// The write lock and its holder record are runtime files that the server and every CLI
+    /// command that writes create under `.codescout/`; a project the server activates ignores them,
+    /// so `git add -A` after a `codescout box new` does not commit them (residual
+    /// `2026-11-21-a-make-in-a-fresh-repository-leaves-codescout-write-lock-and`).
+    #[test]
+    fn activation_ignores_the_write_lock_and_its_holder_record() {
+        let dir = tempdir().unwrap();
+        MemoryStore::open_private(dir.path()).unwrap();
+        let content = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+        for name in [".codescout/write.lock", ".codescout/write.lock.holder"] {
+            assert_eq!(
+                content.lines().filter(|l| l.trim() == name).count(),
+                1,
+                "{name} must be ignored once: {content:?}"
+            );
+        }
+    }
+
     #[test]
     fn usage_db_ignore_does_not_duplicate_and_keeps_other_lines() {
         let dir = tempdir().unwrap();
@@ -607,7 +630,7 @@ mod tests {
     #[test]
     fn usage_db_ignore_accepts_a_line_spelled_with_a_leading_slash() {
         let dir = tempdir().unwrap();
-        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n";
+        let own = "/.codescout/private-memories/\n/.codescout/usage.db\n/.codescout/usage.db-wal\n/.codescout/usage.db-shm\n/.codescout/write.lock\n/.codescout/write.lock.holder\n";
         std::fs::write(dir.path().join(".gitignore"), own).unwrap();
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
@@ -656,7 +679,7 @@ mod tests {
         MemoryStore::open_private(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n"
+            "target/\n.codescout/private-memories/\n.codescout/usage.db\n.codescout/usage.db-wal\n.codescout/usage.db-shm\n.codescout/write.lock\n.codescout/write.lock.holder\n"
         );
     }
 

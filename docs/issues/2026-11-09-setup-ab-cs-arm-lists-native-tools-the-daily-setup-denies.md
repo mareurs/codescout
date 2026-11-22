@@ -56,7 +56,7 @@ None.
 
 ## Resume
 
-Add the profile parameter to `arms.py` and a test in `test_arms.py` that the cs arm's `--tools` has no Bash, Edit or Write under the new profile.
+The code is done: profile `v2` (`8a44c4eca`, `acf72c2d6`) is in `tools/setup-ab-eval/arms.py` and its tests pass (`python3 -m unittest test_arms test_run test_freeze_screen` in that directory, 2026-11-22: 217 run, 1 skipped, 0 failed). What is left is not code. (1) A registered screen has to run with profile `v2`: the Fix section says none had on 2026-11-09, and a later one was not looked for. (2) The owner has to decide whether the daily setup's deny list is the right reference for the cs arm. Keep this record open until (1) has run; the owner of the setup-ab work asked for that.
 
 ## References
 

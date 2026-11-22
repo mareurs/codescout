@@ -280,6 +280,48 @@ class CommandFailureTests(unittest.TestCase):
         self.assertEqual(r["from_columns"], {
             "success_rows": 4, "recorded": 3, "nonzero_exit": 1, "timed_out": 1,
             "failed": 2, "pct_of_recorded": 66.7})
+        # This schema has no input_json, client_name or output_bytes: no cause can be named.
+        self.assertNotIn("no_exit_by_cause", r)
+    def test_a_success_row_with_no_exit_is_given_a_cause(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "usage.db"
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+        plain = '{"command":"cargo test"}'
+        background = '{"command":"sleep 1","run_in_background":true}'
+        ack = '[{"type":"text","text":"{\\"pending_ack\\":\\"@ack_x\\"}"}]'
+        ok = '[{"type":"text","text":"{}"}]'
+        with sqlite3.connect(db) as conn:
+            conn.execute("""CREATE TABLE tool_calls (
+                id INTEGER PRIMARY KEY, tool_name TEXT, called_at TEXT, outcome TEXT,
+                err_family TEXT, error_msg TEXT, session_id TEXT, cc_session_id TEXT,
+                codescout_sha TEXT, codescout_dirty INTEGER, input_json TEXT, output_json TEXT,
+                command_exit INTEGER, command_timed_out INTEGER, client_name TEXT,
+                output_bytes INTEGER)""")
+            # (tool, outcome, input, output, exit, timed_out, client, bytes)
+            rows = [
+                ("run_command", "success", plain, ok, 0, None, "claude-code", 10),        # has an exit
+                ("run_command", "success", background, ok, None, None, "claude-code", 10),  # start
+                ("run_command", "success", plain, ack, None, None, "claude-code", 10),      # refusal
+                ("run_command", "success", plain, ok, None, None, None, None),              # older build
+                ("run_command", "success", plain, None, None, None, "claude-code", 10),     # no output
+                ("run_command", "error", plain, ok, None, None, "claude-code", 10),         # not a success row
+                ("grep", "success", plain, ok, None, None, "claude-code", 10),              # another tool
+            ]
+            for i, (tool, outcome, inp, out, code, timed_out, client, nbytes) in enumerate(rows, 1):
+                conn.execute(
+                    "INSERT INTO tool_calls VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (i, tool, now.isoformat(" "), outcome, None, None, "A", "c", "b", 0,
+                     inp, out, code, timed_out, client, nbytes))
+        r = self.failures(db)
+        self.assertEqual(r["no_exit_by_cause"], {
+            "background start": 1,
+            "pending_ack refusal": 1,
+            "server without the columns (older build)": 1,
+            "input or output not recorded": 1,
+        })
+
+
     def by_client(self, db):
         result = subprocess.run(
             [sys.executable, "-I", str(PROBE), "--db", str(db), "--json"],

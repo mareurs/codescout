@@ -326,6 +326,9 @@ impl SecuritySection {
     pub fn to_path_security_config(&self) -> crate::util::path_security::PathSecurityConfig {
         crate::util::path_security::PathSecurityConfig {
             profile: self.profile,
+            // The mode is a process-level choice made at the edge (`ServerEnv`), not a
+            // property of `project.toml`; `Agent` stamps it on after this derivation.
+            guard_mode: crate::util::path_security::GuardMode::Strict,
             extra_write_roots: self
                 .extra_write_roots
                 .iter()

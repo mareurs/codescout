@@ -207,11 +207,17 @@ pub fn mark_unverified_shell(root: &Path) -> io::Result<()> {
 }
 
 pub fn canonical_checkout(directory: &Path) -> io::Result<PathBuf> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
+    // The environment of this process without the variables that redirect git, which the caller
+    // may export: the root is the checkout of `directory`, not what a variable names
+    // (bug 08ee16941a0b5db2).
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(directory)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()?;
+        .args(["rev-parse", "--show-toplevel"]);
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+        cmd.env_remove(var);
+    }
+    let output = cmd.output()?;
     if !output.status.success() {
         return Err(io::Error::other(
             "native provenance fencing requires a Git checkout",

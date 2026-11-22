@@ -20,6 +20,7 @@ VERB_PATH = (
     / "albert-feedback"
     / "file.py"
 )
+HELPER_PATH = Path(__file__).resolve().parents[1] / "src" / "cli" / "py" / "codescout.py"
 ROOT = "/home/dev/checkout"
 BOX_DIR = "docs/trackers/ledgers/albert-feedback"
 REFUSAL = "NOT DONE — "
@@ -83,6 +84,12 @@ class FakeCodescout(types.ModuleType):
 @pytest.fixture
 def world(monkeypatch):
     fake = FakeCodescout()
+    # The input reading is the real helper's: the verb must read its input the way a box verb does.
+    spec = importlib.util.spec_from_file_location("codescout_helper_under_test", HELPER_PATH)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    fake.read_input = helper.read_input
+    fake.InputError = helper.InputError
     monkeypatch.setitem(sys.modules, "codescout", fake)
     monkeypatch.setenv("CODESCOUT_PROJECT", ROOT)
     spec = importlib.util.spec_from_file_location("albert_feedback_file_under_test", VERB_PATH)
@@ -103,8 +110,9 @@ def good(**over):
     return payload
 
 
-def run(world, monkeypatch, capsys, payload):
+def run(world, monkeypatch, capsys, payload, args=()):
     text = payload if isinstance(payload, str) else json.dumps(payload)
+    monkeypatch.setattr(sys, "argv", ["file.py", *args])
     monkeypatch.setattr(sys, "stdin", io.StringIO(text))
     code = world.verb.main()
     out = capsys.readouterr().out
@@ -244,6 +252,7 @@ def test_the_search_asks_for_open_bugs_and_the_frictions_without_a_semantic_filt
     assert len(bug) == 1
     assert set(bug[0]["filter"]["status"]["in"]) == {"open", "taken", "investigating"}
     assert any("docs/trackers/ledgers/frictions" in json.dumps(f) for f in world.finds)
+    assert not any("docs/trackers/frictions/" in json.dumps(f) for f in world.finds)
 
 
 def test_the_status_is_passed_through_and_never_chosen(world, monkeypatch, capsys):
@@ -448,11 +457,47 @@ def test_an_unreadable_stdin_is_a_refusal_not_a_traceback(world, monkeypatch, ca
         def read(self):
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
+    monkeypatch.setattr(sys, "argv", ["file.py"])
     monkeypatch.setattr(sys, "stdin", Broken())
     code = world.verb.main()
     out = capsys.readouterr().out
     assert code == 2
     assert out.startswith(REFUSAL)
+
+
+MARKDOWN = "**Did:** a tab\there, a regex \\d+\\n\\t, and a CRLF\r\nline, with é.\n"
+
+
+def test_albert_feedback_file_takes_the_body_raw_from_stdin_with_text(world, monkeypatch, capsys):
+    head = json.dumps({k: v for k, v in good().items() if k != "body"})
+    monkeypatch.setattr(sys, "argv", ["file.py", head, "--text", "body", "-"])
+    raw = io.BytesIO(MARKDOWN.encode("utf-8"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw, encoding="utf-8"))
+    code = world.verb.main()
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert out.splitlines()[0] == "2026-11-18-a-finding"
+    assert world.creates[0]["body"].encode("utf-8") == MARKDOWN.encode("utf-8")
+
+
+def test_albert_feedback_file_refuses_a_mis_escaped_body(world, monkeypatch, capsys):
+    text = (
+        '{"entry_kind": "bug", "title": "t", "body": "see C:\\temp\\new", '
+        '"fields": {"severity": "low", "surface": "s", "build": "b"}}'
+    )
+    code, out = run(world, monkeypatch, capsys, text)
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL)
+    assert "/body" in out and "--text body -" in out
+    assert world.creates == []
+
+
+def test_albert_feedback_file_refuses_an_unexpected_argument(world, monkeypatch, capsys):
+    head = json.dumps(good())
+    code, out = run(world, monkeypatch, capsys, "", args=(head, "--encode"))
+    assert code == 2
+    assert out.splitlines()[0].startswith(REFUSAL + "unexpected argument(s): --encode")
+    assert world.creates == []
 
 
 def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsys):
@@ -463,18 +508,15 @@ def test_the_readme_row_among_the_frictions_is_ignored(world, monkeypatch, capsy
     assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
 
 
-def test_a_friction_still_in_the_old_folder_is_a_candidate(world, monkeypatch, capsys):
-    # Until the frictions migration runs, the records live in docs/trackers/frictions/, and a
-    # search of the migration target alone finds none of them (bug 84b8087754e20965).
+def test_an_evidence_file_in_the_old_folder_is_not_a_candidate(world, monkeypatch, capsys):
+    # The migration ran: docs/trackers/frictions/ holds evidence files, not entries, and the
+    # entries are in the collection. A hit on an evidence file would list a friction twice.
     world.friction_rows = [
         row("Evidence — edit tool drops the final newline", path="docs/trackers/frictions/edit-newline.md", rid="f"),
     ]
     code, out = run(world, monkeypatch, capsys, good())
     assert code == 0, out
-    assert out.splitlines()[1:] == [
-        "candidates:",
-        "- docs/trackers/frictions/edit-newline.md: Evidence — edit tool drops the final newline",
-    ]
+    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
 
 
 def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, capsys):
@@ -485,17 +527,18 @@ def test_a_friction_in_the_migrated_folder_is_a_candidate(world, monkeypatch, ca
     assert code == 0, out
     assert out.splitlines()[1:] == [
         "candidates:",
-        "- docs/trackers/ledgers/frictions/2026-11-11-f.md: Edit tool drops the final newline",
+        "- [[2026-11-11-f]]: Edit tool drops the final newline",
     ]
-
-
-def test_the_old_ledger_and_its_statistics_are_not_candidates(world, monkeypatch, capsys):
-    # The old folder holds the ledger itself and a statistics page beside the evidence files;
-    # neither is one friction.
-    world.friction_rows = [
-        row("Edit tool drops the final newline ledger", path="docs/trackers/frictions/frictions.md", rid="l"),
-        row("Edit tool drops the final newline statistics", path="docs/trackers/frictions/statistics.md", rid="s"),
+def test_a_bug_candidate_is_still_named_by_its_path(world, monkeypatch, capsys):
+    # The readme rule: a bug is cited by its file, a friction by its entry key.
+    world.bug_rows = [
+        row("Edit tool drops the final newline", path="docs/issues/2026-11-01-x.md", rid="b"),
     ]
     code, out = run(world, monkeypatch, capsys, good())
     assert code == 0, out
-    assert out.splitlines() == ["2026-11-18-a-finding", "candidates: none"]
+    assert out.splitlines()[1:] == [
+        "candidates:",
+        "- docs/issues/2026-11-01-x.md: Edit tool drops the final newline",
+    ]
+
+

@@ -273,11 +273,84 @@ def _door_object(rest: str):
         return None
     if not isinstance(obj, dict):
         return None
+    return obj if _targets_are_literal(obj) else None
+
+
+def _targets_are_literal(obj: dict) -> bool:
+    """False when a field that names a target holds `$` or a backtick: the shell may have rewritten
+    it before codescout read it (a double-quoted argument, an unquoted heredoc)."""
     for key in _DOOR_TARGET_FIELDS:
         value = obj.get(key)
         if isinstance(value, str) and ("$" in value or "`" in value):
+            return False
+    return True
+
+
+# The short form of the door: `codescout doc create|update|move|link <flags>` is the same write as
+# `codescout call doc '{"action": ...}'`, so it is read into the same door input and every later
+# step (`static_targets`, `catalog_targets`, `writes_through_the_door`) treats the two alike. The
+# flags that take a value are listed with the door field each fills (None: it names no target), and
+# the switches that take none. A flag not listed is UNKNOWN, and so are the shapes the JSON form
+# refuses: `--project`, `--repo` (a root other than the call's cwd), `$` or a backtick in a field
+# that names a target, a verb with no id or no path. A body in an unquoted heredoc is not one of
+# them: the body is not a target field. `get` and `find` are reads and are not matched.
+_SHORT_DOOR = re.compile(r"(?:^|[;&|(\n])\s*codescout\s+doc\s+(create|update|move|link)(?=\s)")
+_SHORT_VALUE_FLAGS = {
+    "create": {"--rel-path": "rel_path", "--kind": None, "--title": None, "--status": None,
+               "--owners": None, "--tags": None, "--topic": None, "--body": None,
+               "--augment-prompt": None, "--augment-params": None, "--time-scope": None,
+               "--extra": None},
+    "update": {"--title": None, "--status": None, "--owners": None, "--tags": None, "--topic": None,
+               "--body": None, "--patch-params": None, "--time-scope": None, "--extra": None},
+    "move": {"--new-rel-path": "new_rel_path"},
+    "link": {"--src": "src_id", "--dst": "dst_id", "--rel": None},
+}
+_SHORT_SWITCHES = {"create": set(), "update": {"--commit-refresh", "--force"}, "move": set(),
+                   "link": set()}
+_SHORT_COMMON_SWITCHES = {"--json", "--no-color"}
+# The fields a verb must carry for its write to name a document, and whether it takes an id.
+_SHORT_REQUIRED = {"create": ("rel_path",), "update": (), "move": ("new_rel_path",),
+                   "link": ("src_id", "dst_id")}
+_SHORT_TAKES_ID = {"create": False, "update": True, "move": True, "link": False}
+
+
+def _short_form_object(verb: str, rest: str):
+    """The door input of the short-form call of `verb` whose text after the verb is `rest`, or None."""
+    values, switches = _SHORT_VALUE_FLAGS[verb], _SHORT_SWITCHES[verb] | _SHORT_COMMON_SWITCHES
+    obj: dict = {"action": verb}
+    positionals: list[str] = []
+    try:
+        lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = iter(lex)
+        for tok in tokens:
+            if all(c in lex.punctuation_chars for c in tok):
+                break                      # the end of this command
+            if tok.startswith("--"):
+                flag, equals, inline = tok.partition("=")
+                if flag in values:
+                    value = inline if equals else next(tokens, None)
+                    if value is None or all(c in lex.punctuation_chars for c in value):
+                        return None        # a flag with no value
+                    if values[flag]:
+                        obj[values[flag]] = value
+                elif flag not in switches or equals:
+                    return None            # `--project`, `--repo`, or a flag this scan does not know
+            elif tok.startswith("-") and tok != "-":
+                return None
+            else:
+                positionals.append(tok)
+    except ValueError:                     # an unclosed quote
+        return None
+    if _SHORT_TAKES_ID[verb]:
+        if len(positionals) != 1:
             return None
-    return obj
+        obj["id"] = positionals[0]
+    elif positionals:
+        return None
+    if any(key not in obj for key in _SHORT_REQUIRED[verb]):
+        return None
+    return obj if _targets_are_literal(obj) else None
 
 
 _HEREDOC_START = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_]\w*)\2")
@@ -362,9 +435,11 @@ def door_calls(name: str, inp: object) -> list[dict]:
     cmd = inp.get("command")
     if not isinstance(cmd, str):
         return []
-    found = (_door_object(cmd[m.end():]) for m in _DOOR.finditer(cmd)
-             if _in_shell_syntax(cmd, cmd.index("codescout", m.start())))
-    return [obj for obj in found if obj is not None]
+    found = [(m.start(), _door_object(cmd[m.end():])) for m in _DOOR.finditer(cmd)
+             if _in_shell_syntax(cmd, cmd.index("codescout", m.start()))]
+    found += [(m.start(), _short_form_object(m.group(1), cmd[m.end():])) for m in _SHORT_DOOR.finditer(cmd)
+              if _in_shell_syntax(cmd, cmd.index("codescout", m.start()))]
+    return [obj for _, obj in sorted(found, key=lambda pair: pair[0]) if obj is not None]
 
 
 def writes_through_the_door(name: str, inp: object) -> bool:

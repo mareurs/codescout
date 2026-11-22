@@ -11,7 +11,7 @@ tags:
 
 # Evidence — the LSP-backed tools are used in a minority of edit sessions
 
-Ledger entry: FR-4 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 462 sessions. Method: the `usage.db` analyst (scripts `q1.py` to `q7.py` in the session scratchpad), using rows with `id <= 298319` so its own queries are excluded.
+Ledger entry: FR-4 in [2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions.md](../ledgers/frictions/2026-11-10-the-lsp-backed-tools-are-used-in-a-minority-of-edit-sessions.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 462 sessions. Method: the `usage.db` analyst (scripts `q1.py` to `q7.py` in the session scratchpad), using rows with `id <= 298319` so its own queries are excluded.
 
 ## Adoption
 

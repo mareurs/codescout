@@ -19,6 +19,7 @@ use super::create::{
 };
 use super::{LibrarianRecoverableError, ToolContext};
 use crate::librarian::identity::key::{key_of, Key, KeyError};
+use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 use crate::librarian::lifecycle::collection::{collection_readme, load_collection};
 use crate::librarian::lifecycle::layout::{place, Placement, PlacementError, Role};
 use crate::librarian::lifecycle::scan::list_checkout_paths;
@@ -169,7 +170,10 @@ impl KeyOwner {
 
 /// Refuse a document whose key some other document of the checkout already has (keys are
 /// repository-wide), or whose path is taken. Compares the keys of the paths git lists (tracked
-/// and untracked, not ignored) and reads no file. `rel_path` and `key` are the candidate's.
+/// and untracked, not ignored) that lie inside the key space (`.codescout/key-space.toml` names
+/// the subtrees outside it, which have no key). A key-space file that cannot be read counts as an
+/// empty one, so every path counts and the create is only stopped by a real holder. Reads no
+/// document. `rel_path` and `key` are the candidate's.
 fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<()> {
     let paths = list_checkout_paths(root).map_err(|e| {
         refuse(format!(
@@ -184,15 +188,38 @@ fn check_key(root: &Path, rel_path: &str, key: &Key, owner: KeyOwner) -> Result<
             owner.remedy_for_taken_path()
         )));
     }
+    // A path outside the key space has no key: the one rule the key gate and the derived index
+    // read (`.codescout/key-space.toml`), read the same way so the door and the gate agree. It is
+    // read once per call. A taken path above stays a refusal wherever it is.
+    // A file that does not read is an empty key space, so every path counts: the door is then only
+    // stricter than the gate (it can count more holders, never fewer), and a peer's half-edited
+    // file does not stop every create of a shared checkout. The reason is told only when a
+    // holder stops the create (operator ruling 2026-11-22).
+    let (space, unreadable) = match key_space::load(root) {
+        Ok(space) => (space, None),
+        Err(e) => (
+            key_space::KeySpace::empty(),
+            Some(format!("{e:#}").replace("; ", ", ")),
+        ),
+    };
     let holders: Vec<&str> = paths
         .iter()
+        .filter(|p| !space.is_outside(p))
         .filter(|p| key_of(p).is_ok_and(|k| &k == key))
         .map(String::as_str)
         .collect();
     if !holders.is_empty() {
+        let unread = unreadable
+            .map(|why| {
+                format!(
+                    ", and {KEY_SPACE_FILE_REL} could not be read ({why}), so every path \
+                     counted, which may include the holder: fix that file"
+                )
+            })
+            .unwrap_or_default();
         return Err(refuse(format!(
             "the new {} {rel_path} has the key {:?}, which {} already has (keys are \
-             repository-wide); {}",
+             repository-wide{unread}); {}",
             owner.noun(),
             key.as_str(),
             holders.join(", "),

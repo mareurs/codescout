@@ -14,8 +14,10 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::{root_and_rel_path, unrooted_placement, LibrarianRecoverableError, ToolContext};
-use crate::librarian::lifecycle::collection::{load_collection_dir, CollectionLoadError};
-use crate::librarian::lifecycle::layout::{place, Role};
+use crate::librarian::lifecycle::collection::{
+    load_collection_dir, load_collection_lenient, CollectionLoadError,
+};
+use crate::librarian::lifecycle::layout::{place, Placement, Role};
 use crate::librarian::lifecycle::schema::TABLE_COLUMNS;
 use crate::librarian::lifecycle::table::{render_markdown, rows, EntryRow};
 
@@ -44,7 +46,7 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
         _ => return Ok(None),
     };
     let loaded = load_collection_dir(&root, &placement.collection_dir)
-        .map_err(|e| load_refusal(&e, &rel_path, &root))?;
+        .map_err(|e| load_refusal(&e, &placement, &rel_path, &root))?;
     let entries = rows(&loaded.tree, &loaded.key, true).ok_or_else(|| {
         anyhow::anyhow!(
             "load_collection_dir returned a tree without its collection {}",
@@ -66,8 +68,19 @@ pub(super) fn readme_table(ctx: &ToolContext, full: &Path) -> Result<Option<Read
 /// The refusal for a collection that does not load, as `<problem>; <remedy>`. The table needs the
 /// readme in the session's checkout, so a missing one names that checkout and the call that still
 /// reads the catalogued file (`full=true`, which builds no table); a broken one names the same
-/// call as the way to read what to fix. `TreeProblem` texts carry no `; ` of their own.
-fn load_refusal(e: &CollectionLoadError, rel_path: &str, root: &Path) -> anyhow::Error {
+/// call as the way to read what to fix. An entry file that cannot be read refuses the table on
+/// purpose (a program that reads rows never gets a partial population without knowing); for a
+/// live collection that the box verbs can read, the remedy names `box <key> list`, which reads
+/// the rest and names the file. The guard loads by key, as the verb does
+/// (`load_collection_lenient`), so a key that the verb refuses (two live folders hold a readme
+/// for it, or an unreadable readme or folder) gets the plain text, as does an archived collection,
+/// which is no box. `TreeProblem` texts carry no `; ` of their own.
+fn load_refusal(
+    e: &CollectionLoadError,
+    placement: &Placement,
+    rel_path: &str,
+    root: &Path,
+) -> anyhow::Error {
     let text = match e {
         CollectionLoadError::NotACollectionDir(_) => format!(
             "{rel_path} has no readme in this session's checkout {}, so no entry table can be \
@@ -76,6 +89,17 @@ fn load_refusal(e: &CollectionLoadError, rel_path: &str, root: &Path) -> anyhow:
         ),
         CollectionLoadError::Broken(_) => {
             format!("{e}, reading the readme with full=true and no entry_filter")
+        }
+        CollectionLoadError::Unreadable(problem)
+            if !placement.archived
+                && load_collection_lenient(root, placement.collection.as_str()).is_ok() =>
+        {
+            format!(
+                "{problem}; `codescout box {} list` reads the rest of the collection and names \
+                 the file, or fix the file so that it can be read, a regular file inside the \
+                 repository",
+                placement.collection
+            )
         }
         other => other.to_string(),
     };

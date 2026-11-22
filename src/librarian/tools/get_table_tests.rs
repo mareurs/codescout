@@ -609,6 +609,94 @@ async fn a_readme_gone_from_disk_names_full_true() {
     assert!(out["body_error"].is_string(), "{out}");
 }
 
+/// An entry file with the bytes `\xff\xfe` (not UTF-8), written below `root`.
+fn write_non_utf8(root: &Path, rel: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, [0xff, 0xfe]).unwrap();
+}
+
+/// The refusal text of `doc get` on the readme at `readme` of a project that holds the ledger
+/// readme and the non-UTF-8 file `bad`.
+async fn refusal_with_unreadable_file(readme: &str, bad: &str) -> String {
+    let tmp = project(&[(readme, LEDGER)]);
+    write_non_utf8(tmp.path(), bad);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), readme, "collection");
+    let err = get(&ctx, json!({"id": id})).await.unwrap_err();
+    format!("{err:#}")
+}
+
+/// `doc get` loads the collection strictly: one entry file that cannot be read refuses the
+/// table. For a live collection the refusal names the file and the box verb that reads the rest.
+#[tokio::test]
+async fn an_unreadable_entry_file_of_a_live_collection_names_box_list() {
+    let bad = "docs/trackers/ledgers/d/2026-11-03-c.md";
+    let text = refusal_with_unreadable_file(README, bad).await;
+
+    assert!(
+        text.starts_with(&format!("{bad}: ")),
+        "names the file: {text}"
+    );
+    assert!(text.contains("`codescout box d list`"), "{text}");
+    assert!(!text.contains("| Entry |"), "{text}");
+    assert_one_remedy(&text);
+}
+
+/// An archived collection is no box (`box <key>` loads live collections), so the refusal carries
+/// no box remedy.
+#[tokio::test]
+async fn an_unreadable_entry_file_of_an_archived_collection_names_no_box_remedy() {
+    let readme = "docs/trackers/ledgers/archive/old/readme.md";
+    let bad = "docs/trackers/ledgers/archive/old/2026-11-03-c.md";
+    let text = refusal_with_unreadable_file(readme, bad).await;
+
+    assert!(
+        text.starts_with(&format!("{bad}: ")),
+        "names the file: {text}"
+    );
+    assert!(!text.contains("codescout box"), "{text}");
+    assert_one_remedy(&text);
+}
+
+/// The box verbs tolerate an unreadable entry file and refuse an unreadable folder index, so for
+/// a nested readme that cannot be read the box remedy would fail: the refusal carries none.
+#[tokio::test]
+async fn an_unreadable_nested_readme_names_no_box_remedy() {
+    let bad = "docs/trackers/ledgers/d/sub/readme.md";
+    let text = refusal_with_unreadable_file(README, bad).await;
+
+    assert!(
+        text.starts_with(&format!("{bad}: ")),
+        "names the file: {text}"
+    );
+    assert!(!text.contains("codescout box"), "{text}");
+    assert_one_remedy(&text);
+}
+
+/// `box <key>` resolves the key over the live lifecycle folders and refuses a key that two of them
+/// hold, so with `ledgers/d` and `streams/d` the box remedy would fail: the refusal carries none.
+#[tokio::test]
+async fn an_unreadable_entry_file_of_a_key_in_two_live_folders_names_no_box_remedy() {
+    let bad = "docs/trackers/ledgers/d/2026-11-03-c.md";
+    let tmp = project(&[
+        (README, LEDGER),
+        ("docs/trackers/streams/d/readme.md", LEDGER),
+    ]);
+    write_non_utf8(tmp.path(), bad);
+    let ctx = mk_ctx(tmp.path());
+    let id = seed(&ctx, tmp.path(), README, "collection");
+
+    let text = format!("{:#}", get(&ctx, json!({"id": id})).await.unwrap_err());
+
+    assert!(
+        text.starts_with(&format!("{bad}: ")),
+        "names the file: {text}"
+    );
+    assert!(!text.contains("codescout box"), "{text}");
+    assert_one_remedy(&text);
+}
+
 /// An entry whose frontmatter does not parse is missing from the table and the rows; the
 /// response names it, so the count is not taken for complete.
 #[tokio::test]

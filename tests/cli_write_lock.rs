@@ -77,7 +77,7 @@ fn hold_the_lock(project: &Path, holder: &str) -> std::fs::File {
     lock
 }
 
-// mutation: remove the `take` call from `cli::doc::run_create`; the child then exits 0 and
+// mutation: remove the `write_lock::take` call from `cli::call::run_tool`; the child then exits 0 and
 // `docs/t.md` exists.
 #[test]
 fn cli_doc_create_waits_for_the_project_lock_and_names_its_holder() {
@@ -120,7 +120,7 @@ fn cli_doc_create_waits_for_the_project_lock_and_names_its_holder() {
     drop(lock);
 }
 
-// mutation: remove the `take` call from `cli::doc::run_update`; step 3 then sees the child
+// mutation: remove the `write_lock::take` call from `cli::call::run_tool`; step 3 then sees the child
 // exited, or `status: done` already on disk.
 #[test]
 fn a_cli_update_waits_for_the_lock_and_keeps_the_other_writers_bytes() {

@@ -17,8 +17,14 @@ This is the profile used when no `profile` key is present.
   [Built-in Read Deny List](security.md#built-in-read-deny-list).
 - **Writes restricted** to the project root and the system temp directory.
   Additional directories can be added via `extra_write_roots`.
-- **Dangerous shell commands** (e.g. `rm -rf`, `dd`, `mkfs`) require
-  `acknowledge_risk: true` in `run_command`.
+- **Dangerous shell commands** (e.g. `rm -rf`, `dd`, `mkfs`) and shell access to source
+  files (`cat`, `sed`, `awk` on code) require `acknowledge_risk: true` in `run_command`
+  when `CODESCOUT_GUARDS=strict`. In that mode `run_command` also refuses an unbounded
+  pipe whose capture cannot be spliced in (`IL3 violation`); `acknowledge_risk` does not
+  lift that one, so run the command bare. With the variable unset, or set to `permissive`,
+  all three gates are skipped. Patterns listed in `security.shell_dangerous_patterns`, the
+  commit-message backtick gate, the door shell-expansion gate and the `pgrep -f` wait-loop gate apply in both modes. Any
+  other value of `CODESCOUT_GUARDS` means `strict`.
 
 ### `root` (unrestricted)
 
@@ -29,8 +35,9 @@ For system-administration projects that legitimately need full filesystem access
 - **Dangerous command check bypassed** — `run_command` executes without a
   speed bump.
 
-Source-file shell access guidance (prefer `read_file`/`symbols` over `cat`)
-remains active in both profiles. It improves tool output quality, not security.
+Source-file shell access guidance (prefer `read_file`/`symbols` over `cat`) does
+not depend on the profile: under `CODESCOUT_GUARDS=strict` it applies in both,
+and in the default mode it is off. It improves tool output quality, not security.
 
 ## Configuration
 
@@ -54,8 +61,8 @@ Only switch to `root` if your project genuinely needs it:
   would prevent the tool from functioning.
 
 For regular application development, keep `profile = "default"`. The sandbox
-prevents accidental reads of SSH keys or credential files and catches
-destructive shell commands before they run.
+prevents accidental reads of SSH keys or credential files, and under
+`CODESCOUT_GUARDS=strict` catches destructive shell commands before they run.
 
 ## Limitations
 

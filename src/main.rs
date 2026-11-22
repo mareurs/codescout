@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 
 #[cfg(unix)]
 #[global_allocator]
@@ -213,16 +213,29 @@ enum Commands {
     /// parses as an object with `"shown": false` (`--json`). Used by session-start hooks.
     HotView(codescout::cli::hot_view::HotViewArgs),
 
-    /// Open a box: the repository's root box, or the box of one collection. Prints the index or
-    /// the readme, the hot view, the verbs (`.codescout/scripts/<key>/<verb>.py`, listed from the
-    /// file names and the first docstring line) and, for the root, the state of the checkout.
-    /// Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
+    /// Open a box: the repository's root box, or the box of one collection. A view starts with the
+    /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
+    /// then what the box declares, its own verbs (`.codescout/scripts/<key>/<verb>.py`, listed from
+    /// the file names and the first docstring line), the hot view and the readme. The root view
+    /// has instead the index, the state of the checkout (branch, head, dirty paths, codescout
+    /// version, Python environment, OS), the collections with their lifecycle and hot count, the
+    /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
+    /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
-    /// `codescout box <key> <verb> [args]` runs a verb, always through `codescout py`; its exit code
-    /// passes through, 70 is the runner's failure. `codescout box <key> check` prints the findings,
-    /// then runs `check.py` (exit 1 findings). A verb's new files are committed when the readme says
+    /// `codescout box <key> <verb> [args]`: the binary answers `check`, `find`, `help`, `list` and
+    /// `show` itself, in every box, with no Python, except that `check` then runs the box's
+    /// `check.py` when it has one. A `find.py`, `help.py`, `list.py` or `show.py` never runs.
+    /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
+    /// docstring line of `check.py`. Any other verb runs the script
+    /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
+    /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
+    /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
     /// `commit: new-entries`; `git config codescout.boxCommit false` forbids it in a checkout. Exit
     /// 1 when the commit step failed.
+    ///
+    /// `codescout box new` lists the templates (built in, or a file `.codescout/templates/<name>.md`
+    /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
+    /// prints the commit line. `codescout box new -h` prints its usage.
     ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.
@@ -434,8 +447,24 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
     Ok((k.to_string(), v.to_string()))
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// The process entry. The runtime is built here, and not by `#[tokio::main]`, so that its shutdown
+/// can be bounded: the MCP server reads stdin on a blocking thread, which cannot be cancelled, and a
+/// runtime that is dropped waits for it for ever while the client keeps the pipe open. After a
+/// handled SIGTERM or SIGINT the server had finished its shutdown and then never exited, so a client
+/// that waits for a graceful exit waited for ever (docs/trackers/codescout-usage-frictions.md U-63).
+/// Two seconds is long enough for tasks that are about to finish and short enough not to be noticed.
+fn main() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to build the tokio runtime")?;
+    let result = runtime.block_on(run_main());
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+    result
+}
+
+// The body of the process, run by `main` above inside its runtime.
+async fn run_main() -> Result<()> {
     // Logging init happens before CLI parsing so startup errors are captured, so it reads the raw
     // arguments. `--debug` and `--diagnostic` are defined by `start` alone, and only its
     // arguments are read; another subcommand's free-form arguments (a script's, a JSON
@@ -699,6 +728,16 @@ async fn main() -> Result<()> {
             codescout::cli::hot_view::run(args).await?;
         }
         Commands::Box(args) => {
+            // `box` takes `--help` itself (it asks a verb's help), so the help of `box` is
+            // printed here, from the `box` command with the notes on its variant.
+            if args.help && args.key.is_none() && !args.json {
+                let mut cmd = Cli::command();
+                cmd.build();
+                if let Some(box_cmd) = cmd.find_subcommand_mut("box") {
+                    println!("{}", box_cmd.render_long_help());
+                    return Ok(());
+                }
+            }
             codescout::cli::boxes::run(args).await?;
         }
         Commands::Call(args) => {

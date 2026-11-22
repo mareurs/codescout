@@ -1,15 +1,16 @@
 ---
 id: '1a6ad4aa9d098477'
 kind: bug
-status: open
+status: mitigated
 title: 'BUG: a kept RAM-tier gate lease skips slot_tend, so no size ceiling bounds the slot, and the pool filled to 100% mid-run (the DEFAULT lane died of ENOSPC)'
 owners:
 - marius
 tags:
 - cluster/unclassified
+closed: 2026-11-22
 opened: 2026-11-19
 severity: medium
-unverified: 'Not established: what produced the 13 build variants per test crate (only the four live fingerprints of one test, worktree_write_scope, were read; the other 59 are assumed from the uniform count of 13); the free space at the moment of the lease (the gate does not print it); whether another session hit the same ENOSPC; whether the 35G slot was built with CARGO_PROFILE_DEV_DEBUG=line-tables-only (the kept-lease build settings set it only when the caller has not).'
+unverified: 'The ceiling has never run on the real pool. Its tests use fake pools (tests/gate-slot.sh case AA), and the full gate after the commit ran on the disk tier (the RAM tier was refused: 8207M free, 14335M needed), so the pool log has no `ceiling` event yet. The default 20480 MiB comes from 21 gate.sh runs in the log (11.3 GB cold, 8 to 9.4 GB growth after a source change). A slot just under it can still grow about 9.4 GB in one run and end near 30 GB, and the admission need for such a slot stays 4096 MB, so the root cause (the need is wrong for a gate run after a source change) is not addressed. Not examined: several warm slots growing at once. Not established: which slots held the 43.3 GB at the ENOSPC of 2026-11-20 (the pool log did not exist then). The zram logical size (44 GiB, real ratio about 3 against the 2.2 the pool rule assumes) is machine configuration and is unchanged.'
 ---
 
 # BUG: a kept RAM-tier gate lease skips slot_tend, so no size ceiling bounds the slot, and the pool filled to 100% mid-run
@@ -77,7 +78,16 @@ The pins are swept by age (6 hours, `tests/cli_doc.rs`) and are not the bulk.
 
 ## Fix
 
-Instrumentation shipped 2026-11-21 in `e006248e0` (the pool log, see Tests added); the fix itself is not chosen. Options, none designed or measured. Each costs a cold build of about 20 minutes when it empties a warm slot.
+Instrumentation shipped 2026-11-21 in `e006248e0` (the pool log, see Tests added). Mitigation 2026-11-22 in `dbe3edcf4`: a new key `CODESCOUT_GATE_RAM_CEILING_MB` (default 20480 MiB) and `ram_slot_ceiling` in `scripts/slot-pool.sh`. An unnamed RAM lease empties its own slot when the slot is over the ceiling, before the pool rule reads the slot's size, and the run builds cold. A named `--slot ram-N` is never emptied. The pool log gets a `ceiling` event.
+
+Measured from the pool log (860 end events, 2026-11-21 to 22) before the choice:
+
+- Two near-full runs ran alone. 07:24: admitted with 8801 MB free and a need of 4096, grew 8.7 GB, 166 MB left. 08:42 (the ENOSPC): admitted with 5787 MB free, slot-0 at 30056 MiB, grew 5.78 GB, 0 MB left. So the cause is not concurrency; the need of 4096 MB is below the growth.
+- Growth of a gate.sh run on a warm slot is bimodal: median 542 MB, p90 11221 MB, max 11294 MB. The large runs follow a source change, which re-links every integration test while cargo keeps the old executables.
+- Rejected: raising `GROWTH_MB`. Replayed over the 412 admitted leases of the log, a need of 11520 would refuse 350 of them, 332 of those small `with-slot.sh` runs.
+- Chosen: the ceiling. Arithmetic on the logged sizes: both near-full slots (20707 and 30056 MiB) were over 20480, so both would have been emptied before the run. A cold RAM gate run took about 653 s against 457 to 534 s warm, so the cost is about 2.5 minutes (the 20 minutes of the first draft is the disk figure).
+
+Not done: a need per caller (gate.sh against with-slot.sh) in the pool rule, and removing the outputs of hashes with no live fingerprint.
 
 - Apply a size ceiling to a kept RAM lease, set below the pool size divided by the slot count, not the disk default.
 - Recalibrate `COLD_MB` and `GROWTH_MB` to a full gate run of today.
@@ -86,7 +96,14 @@ Instrumentation shipped 2026-11-21 in `e006248e0` (the pool log, see Tests added
 
 ## Tests added
 
-For the pool log only, not for the fix: `tests/test_gate_pool_log.py` (27 cases; the lock case was checked red by removing `os.closerange`) and case Y of `tests/gate-slot.sh` (Y1 was red, 15 of 20 short leases left the lock held, until the watcher closed the lock fd in the child; the suite is then 539 passed, 0 failed). No test pins the RAM ceiling. The bug is open. A red test would lease a RAM slot over the RAM ceiling in the fake pools of `tests/gate-slot.sh` and expect it to be emptied.
+For the ceiling (`dbe3edcf4`): case AA of `tests/gate-slot.sh`, 11 checks. Five failed before the change (contents kept, no message, a bad value ignored, no default) and all pass after: the suite is 574 passed, 0 failed (569 passed before). AA2 and AA4 guard existing behaviour (a slot under the ceiling and a named slot are left alone) and passed before the change. The full gate after the commit was green (FMT CLIPPY LEAN DEFAULT 0, 12289 and 12387 tests) but ran on the disk tier, so it does not exercise the ceiling.
+
+For the pool log only, not for the ceiling: `tests/test_gate_pool_log.py` (27 cases; the lock case was checked red by removing `os.closerange`) and case Y of `tests/gate-slot.sh` (Y1 was red, 15 of 20 short leases left the lock held, until the watcher closed the lock fd in the child; the suite is then 539 passed, 0 failed). Case AA (above) pins the RAM ceiling in the fake pools of `tests/gate-slot.sh`: a slot over it is emptied, and the run builds cold.
+
+## Fix provenance
+
+- **SHA:** `dbe3edcf4` (`experiments`)
+- **patch-id:** `c0bd611957f8870455d9c913fecac5b47baacba9`
 
 ## Workarounds
 
@@ -94,7 +111,7 @@ For the pool log only, not for the fix: `tests/test_gate_pool_log.py` (27 cases;
 
 ## Resume
 
-Read the pool log after some days of ordinary use: `grep event=end ~/.local/state/codescout/gate-pool.log`, sorted by `growth_mb`, with `new_variants` and `cmd` on the same line, then the `admit` lines before any ENOSPC. That says which lane or command grows a slot and whether the admission test was wrong or the build outgrew it. Then choose among the options under Fix. Two numbers already point the same way and need no log: a cold full tree is 11057 MB against `COLD_MB` 10240, and the logical size of the zram (44 GiB) binds before its RAM cap (20 GiB) at the real ratio of about 3. The second is machine configuration, not repo code.
+First check the ceiling on the real pool: `grep event=ceiling ~/.local/state/codescout/gate-pool.log` after some days, and the `min_free_mb` of the `gate.sh` end events with `tier=ram` (a value near 0 means the admission need is still wrong for a slot under the ceiling; then give gate.sh its own need, since a flat 11520 refuses 85% of leases). Then, as before, read the pool log after some days of ordinary use: `grep event=end ~/.local/state/codescout/gate-pool.log`, sorted by `growth_mb`, with `new_variants` and `cmd` on the same line, then the `admit` lines before any ENOSPC. That says which lane or command grows a slot and whether the admission test was wrong or the build outgrew it. Then choose among the options under Fix. Two numbers already point the same way and need no log: a cold full tree is 11057 MB against `COLD_MB` 10240, and the logical size of the zram (44 GiB) binds before its RAM cap (20 GiB) at the real ratio of about 3. The second is machine configuration, not repo code.
 
 ## References
 

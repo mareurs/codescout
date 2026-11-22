@@ -1948,6 +1948,250 @@ async fn run_command_commit_backtick_gate_honours_acknowledge_risk() {
         .await;
     assert!(ok.is_ok(), "acknowledge_risk must bypass the gate: {ok:?}");
 }
+
+/// `Permissive` clears the three friction gates at the tool boundary — the built-in dangerous
+/// patterns (step 2), the shell-access-to-source block (step 2.5) and the IL-3 pipe refusal — and
+/// clears nothing else.
+/// Each half is paired with its `Strict` control, so a gate that never fired cannot pass this.
+#[cfg(unix)]
+#[tokio::test]
+async fn permissive_guard_mode_lets_dangerous_and_source_reading_commands_through() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, strict_ctx) = project_ctx().await;
+    let (_dir2, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
+
+    let rm = "rm -rf /tmp/codescout_guard_mode_nonexistent";
+    let held = RunCommand
+        .call(json!({ "command": rm }), &strict_ctx)
+        .await
+        .expect("strict holds the command for acknowledgement");
+    assert!(held.get("pending_ack").is_some(), "control: {held:?}");
+    let ran = RunCommand
+        .call(json!({ "command": rm }), &ctx)
+        .await
+        .expect("permissive runs it");
+    assert!(ran.get("pending_ack").is_none(), "{ran:?}");
+
+    // `project_ctx` writes `main.rs` into the project root.
+    let err = RunCommand
+        .call(json!({ "command": "cat main.rs" }), &strict_ctx)
+        .await
+        .expect_err("control: strict blocks shell access to a source file");
+    assert!(err.to_string().contains("blocked"), "{err}");
+    let read = RunCommand
+        .call(json!({ "command": "cat main.rs" }), &ctx)
+        .await
+        .expect("permissive lets the shell read it");
+    assert!(read.to_string().contains("fn main"), "{read:?}");
+}
+/// IL-3 (`pipe_refusal`) is the third gate under the switch (operator ruling 2026-11-22):
+/// `Permissive` runs a pipe whose capture cannot be spliced, `Strict` refuses it. The command is
+/// harmless; the refusal is the detector's, so the `Strict` half is the control that shows the gate
+/// fires on it.
+#[cfg(unix)]
+#[tokio::test]
+async fn permissive_guard_mode_lets_a_pipe_the_capture_cannot_serve_run() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, strict_ctx) = project_ctx().await;
+    let (_dir2, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
+
+    // `cat` is no terminal filter, and the detector fires on the `cargo` producer.
+    let pipe = "cargo --version | grep cargo | cat";
+    let err = RunCommand
+        .call(json!({ "command": pipe }), &strict_ctx)
+        .await
+        .expect_err("control: strict refuses a pipe the capture cannot serve");
+    assert!(err.to_string().contains("IL3 violation"), "{err}");
+
+    let ran = RunCommand
+        .call(json!({ "command": pipe }), &ctx)
+        .await
+        .expect("permissive runs it");
+    assert!(ran.to_string().contains("cargo"), "{ran:?}");
+}
+
+/// The switch is scoped to the three friction gates. A commit message the shell would
+/// substitute is a command that does not do what its author wrote, in either mode.
+#[tokio::test]
+async fn permissive_guard_mode_keeps_the_commit_backtick_gate() {
+    use crate::util::path_security::GuardMode;
+    let (_dir, mut ctx) = project_ctx().await;
+    ctx.agent = ctx.agent.with_guard_mode(GuardMode::Permissive);
+    RunCommand
+        .call(
+            json!({"command": r#"git commit -m "per memory `conventions` here""#}),
+            &ctx,
+        )
+        .await
+        .expect_err("permissive must not lift the backtick gate");
+}
+
+/// The built-in dangerous-command patterns and the IL-3 pipe refusal hold only under
+/// `CODESCOUT_GUARDS=strict`; the `run_command` docs must say so, not describe either hold as
+/// unconditional.
+#[test]
+fn long_docs_name_strict_mode_as_the_home_of_the_dangerous_command_hold() {
+    let docs = RunCommand.long_docs().expect("run_command has long docs");
+    let section = docs
+        .split("## ")
+        .find(|s| s.starts_with("Dangerous commands"))
+        .expect("long docs keep a Dangerous commands section");
+    assert!(
+        section.contains("CODESCOUT_GUARDS=strict"),
+        "the Dangerous commands section must name the mode that holds them: {section}"
+    );
+
+    // Every sentence of the buffering section that says a pipe is refused must name the mode.
+    let buffering = docs
+        .split("## ")
+        .find(|s| s.starts_with("Output buffering"))
+        .expect("long docs keep an Output buffering section");
+    let refusals: Vec<&str> = buffering
+        .split(". ")
+        .filter(|s| s.contains("is refused"))
+        .collect();
+    assert!(
+        !refusals.is_empty(),
+        "the buffering section no longer states the pipe refusal"
+    );
+    for sentence in refusals {
+        assert!(
+            sentence.contains("CODESCOUT_GUARDS=strict"),
+            "a pipe refusal is stated without the mode that enables it: {sentence}"
+        );
+    }
+}
+
+/// Wiring, not logic — the logic is pinned in `path_security`'s `door_shell_hazard_*`
+/// tests. A door call whose heredoc is unquoted is refused before anything runs, and the
+/// hint shows the quoted form.
+#[tokio::test]
+async fn run_command_refuses_a_door_call_with_an_unquoted_heredoc() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("an unquoted heredoc on a door call must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("is unquoted"), "got: {msg}");
+    let hint = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        hint.contains("--text body - <<'EOF'"),
+        "the refusal must show the quoted form: {hint}"
+    );
+    assert!(
+        hint.contains("\"rel_path\":\"docs/…\""),
+        "the taught create form carries the `rel_path` the tool requires: {hint}"
+    );
+}
+
+/// Paired control: the same door call with a quoted delimiter is not refused by this gate.
+/// It fails later (the binary path does not exist), which is what makes it inert.
+#[tokio::test]
+async fn run_command_runs_a_door_call_with_a_quoted_heredoc_past_the_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<'EOF'\nrun `ls` and $HOME\nEOF";
+    let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+}
+
+/// `acknowledge_risk=true` lifts this gate like the others: the unquoted heredoc is not refused.
+/// The binary path does not exist, so the command fails after the gate and runs nothing of the
+/// door.
+#[tokio::test]
+async fn acknowledge_risk_lifts_the_door_shell_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let refused = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("without the acknowledgement the gate refuses");
+    assert!(
+        refused.to_string().contains("is unquoted"),
+        "got: {refused}"
+    );
+    let outcome = RunCommand
+        .call(json!({"command": cmd, "acknowledge_risk": true}), &ctx)
+        .await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+}
+/// The short form of the door: a `codescout doc update` with an unquoted heredoc is refused
+/// before anything runs, and the hint names `--body -` and a quoted delimiter. A double-quoted
+/// `--body` with a backtick is refused too; `acknowledge_risk=true` lifts the gate (the binary
+/// path does not exist, so the command then fails at the executor, past this gate).
+#[tokio::test]
+async fn run_command_refuses_a_doc_verb_with_an_unquoted_heredoc_and_names_body_dash() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout doc update ID --body - <<EOF\nrun `ls` and $HOME\nEOF";
+    let err = RunCommand
+        .call(json!({"command": cmd}), &ctx)
+        .await
+        .expect_err("an unquoted heredoc on a doc verb must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("is unquoted"), "got: {msg}");
+    let hint = err
+        .downcast_ref::<crate::tools::RecoverableError>()
+        .and_then(|e| e.hint())
+        .unwrap_or_default()
+        .to_string();
+    assert!(hint.contains("--body - <<'EOF'"), "hint: {hint}");
+    assert!(hint.contains("quoted delimiter"), "hint: {hint}");
+    assert!(
+        !hint.contains("codescout call doc"),
+        "a doc-verb refusal does not teach the call form: {hint}"
+    );
+
+    let outcome = RunCommand
+        .call(json!({"command": cmd, "acknowledge_risk": true}), &ctx)
+        .await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
+
+    let quoted = "./no-such-dir/codescout doc update ID --body \"run `ls`\"";
+    let err = RunCommand
+        .call(json!({"command": quoted}), &ctx)
+        .await
+        .expect_err("a double-quoted --body with a backtick must be refused");
+    assert!(
+        err.to_string().contains("--body text is in double quotes"),
+        "got: {err}"
+    );
+}
+
+/// Paired control: the same doc verb with a quoted delimiter is not refused by this gate.
+#[tokio::test]
+async fn run_command_runs_a_doc_verb_with_a_quoted_heredoc_past_the_gate() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "./no-such-dir/codescout doc update ID --body - <<'EOF'\nrun `ls` and $HOME\nEOF";
+    let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        !text.contains("is unquoted") && !text.contains("is in double quotes"),
+        "got: {text}"
+    );
+}
+
 /// FR-14: the wait-loop gate refuses before anything is spawned, names the pid route, and
 /// keeps `acknowledge_risk` as the escape. Both calls are inert: `false &&` stops the loop
 /// from ever running, while the shape is still what the gate reads.

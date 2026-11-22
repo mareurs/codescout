@@ -112,6 +112,15 @@ if [ -n "${GIT_INDEX_FILE:-}" ]; then
 fi
 log="$git_dir/session-stage-log"
 tmp="$log.$$"
+# ONE RECORDER RUN AT A TIME. Each run reads the log, builds a replacement and `mv`s it over, so two
+# overlapping runs lose a row: the later `mv` installs a file built from a log that did not yet hold the
+# earlier run's rows (23 of 60 adds, no lock, three observers in a loop). The lock is held to exit
+# (fd 9 closes with the process). The wait is bounded and never fails: a git command must not hang on
+# a stuck holder, and a run that cannot lock goes on as before. Without `flock` there is no lock.
+# docs/trackers/codescout-usage-frictions.md U-61
+if command -v flock >/dev/null 2>&1 && exec 9> "$log.lock" 2>/dev/null; then
+    flock -w 5 9 2>/dev/null || true
+fi
 _identity_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 # A hook must never fail the user's git command because identity could not be resolved: a missing
 # helper, a missing python3, an invalid session id, or publish_identity exiting non-zero
@@ -645,6 +654,18 @@ else
     claim_route="not-staging"
 fi
 : > "$tmp" || exit 0
+# WHEN THIS RUN BEGAN READING THE INDEX, and when the index was last written, both in microseconds.
+# A row records the first, and a staging op's run compares a `not-staging` row against the second:
+# an observer (an index write whose parent is not a staging verb) that ran AFTER this op's own write
+# saw this op's blobs and logged them `-` first, which is the stager's row to take back; one that ran
+# BEFORE it logged a pair some earlier, unseen actor put there, which is not. Index mtime can lag the
+# true write by a kernel tick, so a row is replaced only when its time is at or after the mtime.
+# docs/trackers/codescout-usage-frictions.md U-61
+seen_us="${EPOCHREALTIME:-$(date +%s.%6N)}"
+seen_us="${seen_us/./}"
+idx_us="$(stat -c %.9Y "${GIT_INDEX_FILE:-$git_dir/index}" 2>/dev/null)"
+idx_us="${idx_us/./}"
+idx_us="${idx_us%???}"
 # `--raw` gives ":<srcmode> <dstmode> <srcsha> <dstsha> <status>\t<path>"; field 4 of
 # the first tab-separated column is the staged (post-image) blob.
 #
@@ -668,13 +689,20 @@ while IFS=$'\t' read -r blob path; do
     [ -n "$path" ] || continue
     owner=""
     route=""
+    prior_us=""
+    stamp="$seen_us"
     if [ -s "$log" ]; then
         # $4 is empty on a row written before route recording; awk still emits the tab,
         # so `read` yields an empty route rather than folding the two fields together.
         # $5 is the retention marker (below) and is empty on a continuously-staged row.
         prior="$(awk -F'\t' -v b="$blob" -v p="$path" \
-            '$2 == b && $3 == p { print $1 "\t" $4 "\t" $5; exit }' "$log")"
-        IFS=$'\t' read -r owner route held <<< "$prior"
+            '$2 == b && $3 == p { print $1 "\t" ($4 == "" ? "-" : $4) "\t" ($5 == "" ? "-" : $5) "\t" ($6 == "" ? "-" : $6); exit }' "$log")"
+        # Empty fields travel as `-`: `read` folds the consecutive tabs of an empty field and would
+        # hand the time to `held`. `$owner` is never empty in a row, so it needs no stand-in.
+        IFS=$'\t' read -r owner route held prior_us <<< "$prior"
+        [ "$route" = "-" ] && route=""
+        [ "$held" = "-" ] && held=""
+        [ "$prior_us" = "-" ] && prior_us=""
         # A RETAINED row describes a pair that LEFT the index and has come back, so it is
         # a claim about the past. If this staging op explicitly NAMED the path, that op is
         # what is putting the pair back and the claim below should win. Restricted to
@@ -685,11 +713,23 @@ while IFS=$'\t' read -r blob path; do
             owner=""
             route=""
         fi
+        # An observer's row is the stager's to take back when the observer ran after this op's own
+        # write (see `seen_us` above). Only an unowned, non-retained `not-staging` row carrying a
+        # time qualifies, and only for a path this op NAMED: a blanket add names nothing, and a row
+        # with no time (written before rows had one) has nothing to compare.
+        if [ "$owner" = "-" ] && [ "$route" = "not-staging" ] && [ -z "$held" ] &&
+           [ "$claimant" != "-" ] && names_path "$path" &&
+           [ -n "$idx_us" ] && [ -n "$prior_us" ] && [ "$prior_us" -ge "$idx_us" ] 2>/dev/null; then
+            owner=""
+            route=""
+            prior_us=""
+        fi
     fi
     if [ -n "$owner" ]; then
         # Carried over from an existing row: preserve the route that row recorded, and
         # label a pre-route row as such instead of guessing a branch for it.
         [ -n "$route" ] || route="pre-route"
+        stamp="$prior_us"
     elif [ "$claimant" != "-" ] && names_path "$path"; then
         # Naming a path is the stager's act, but whose CONTENT it is can be answered from the
         # write record. `named-foreign` carries the OTHER writer as owner, so the guard's
@@ -723,7 +763,14 @@ while IFS=$'\t' read -r blob path; do
         # reads as the observable that is true of it, never as a wrong specific answer.
         route="${claim_route:-pre-staged}"
     fi
-    printf '%s\t%s\t%s\t%s\n' "$owner" "$blob" "$path" "$route" >> "$tmp"
+    # Column 5 is the retention marker (empty here, set by the carry-forward below); column 6 is when the
+    # run that wrote the row began reading the index. A carried-over row keeps the time it had, and a row
+    # that never had one stays in its old four-column form.
+    if [ -n "$stamp" ]; then
+        printf '%s\t%s\t%s\t%s\t\t%s\n' "$owner" "$blob" "$path" "$route" "$stamp" >> "$tmp"
+    else
+        printf '%s\t%s\t%s\t%s\n' "$owner" "$blob" "$path" "$route" >> "$tmp"
+    fi
 done < <(git diff --cached --raw --no-renames 2>/dev/null |
     awk -F'\t' '{ split($1, a, " "); print a[4] "\t" $2 }')
 # LOST STAGE: an owned pair that left the index and did not reach HEAD, by a git command

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use crate::librarian::tools::derived_read::reference_of;
 use crate::memory::intent::in_scope;
 use crate::memory::intent::text::replace_section;
-use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting};
+use crate::tools::file_summary::{parse_all_headings, strip_inline_formatting, HeadingInfo};
 use crate::tools::{RecoverableError, Tool, ToolContext};
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and
@@ -192,8 +192,9 @@ fn refuse(message: impl Into<String>, hint: impl Into<String>) -> anyhow::Error 
 }
 
 /// A title as the duplicate check compares it: lowercase, punctuation removed, whitespace
-/// collapsed (the rule of `.codescout/scripts/residuals/add.py:normalise`).
-fn normalise(title: &str) -> String {
+/// collapsed (the rule of `.codescout/scripts/residuals/add.py:normalise`). The read verbs of a
+/// box (`cli::boxes::read`) name an entry by a title with the same rule.
+pub(crate) fn normalise(title: &str) -> String {
     title
         .to_lowercase()
         .chars()
@@ -457,20 +458,32 @@ pub(crate) async fn box_now(
 /// verb fixes the name, so the caller cannot spell its level: when headings of that name exist at
 /// levels from `##` down, the name spelled at the shallowest of them (`### Now`); when none does,
 /// the bare name, so the section is created at the entry's section level.
-fn entry_section(body: &str, name: &str) -> String {
+pub(crate) fn entry_section(body: &str, name: &str) -> String {
+    entry_section_heading(body, name).map_or_else(
+        || name.to_string(),
+        |heading| format!("{} {name}", "#".repeat(heading.level)),
+    )
+}
+
+/// The heading of `body` that [`entry_section`] spells for `name`, as the entry has it: the first,
+/// in document order, of the shallowest headings from `##` down whose text is `name` once case and
+/// inline formatting are set aside. `None` when the entry has no such heading.
+pub(crate) fn entry_section_heading(body: &str, name: &str) -> Option<HeadingInfo> {
     let wanted = name.to_lowercase();
-    parse_all_headings(body)
-        .iter()
-        .filter(|h| {
-            h.level >= 2
-                && strip_inline_formatting(h.text.trim_start_matches('#')).to_lowercase() == wanted
-        })
-        .map(|h| h.level)
-        .min()
-        .map_or_else(
-            || name.to_string(),
-            |level| format!("{} {name}", "#".repeat(level)),
-        )
+    let mut found: Option<HeadingInfo> = None;
+    for heading in parse_all_headings(body) {
+        let named = heading.level >= 2
+            && strip_inline_formatting(heading.text.trim_start_matches('#')).to_lowercase()
+                == wanted;
+        if named
+            && found
+                .as_ref()
+                .is_none_or(|first| heading.level < first.level)
+        {
+            found = Some(heading);
+        }
+    }
+    found
 }
 
 /// Closes the live entry titled `subject`: writes `content` as its `## Closed` section (replacing

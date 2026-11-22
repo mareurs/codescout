@@ -78,6 +78,14 @@ In `tests/test_box_albert_feedback_file.py`:
 
 `./scripts/gate.sh` green on the shared checkout with the fix in the working tree (FMT, CLIPPY, LEAN, DEFAULT and PYTHON_LIGHT exit 0; 47 tests in the file).
 
+## Superseded 2026-11-21 (the old-folder search)
+
+The frictions migration ran. After it, `docs/trackers/frictions/` still found 17 rows: the 16 evidence files and `statistics.md`. So `OLD_FRICTIONS_DIR` did not become empty. A hit there would list a friction twice, beside its entry in the collection. The fix above is therefore replaced: `candidates` searches `FRICTIONS_DIR` alone, and `OLD_FRICTIONS_DIR` and the extra `NOT_ENTRIES` names are removed.
+
+- **SHA:** `f1f4f2a58` (`experiments`)
+- **patch-id:** `7eecbf698521`
+- **Tests:** `test_a_friction_still_in_the_old_folder_is_a_candidate` became `test_an_evidence_file_in_the_old_folder_is_not_a_candidate`. `test_the_old_ledger_and_its_statistics_are_not_candidates` was deleted, because the ledger is gone and the folder is no longer searched.
+
 ## Workarounds
 
 Search `docs/trackers/frictions/` by hand before filing a friction through the verb.

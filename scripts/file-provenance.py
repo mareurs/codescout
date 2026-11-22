@@ -79,6 +79,12 @@ MINE SHARED PEER UNKNOWN CLEAN. scripts/fmt-mine.sh partitions on that column.
 USAGE
     ./scripts/file-provenance.py <path> [<path>...]
     ./scripts/file-provenance.py $(git diff --name-only)
+
+OPTIONS
+    --since <iso-time>    window floor: count writes at or after it (default: the path's last commit)
+    --all                 no window floor: count every write on record
+    --context <file>      absolute path of a session-context JSON; without it the environment names the session
+    -h, --help            print this text and exit 0
 """
 from __future__ import annotations
 
@@ -1222,6 +1228,19 @@ def short_principal(principal: str) -> str:
     return f"{harness}:{native[:8]}"
 
 
+def gap_lines(gaps) -> list[str]:
+    """One line per distinct reason, in first-seen order, with its count when it repeats.
+
+    A history can hold a gap per recorded call: one machine gave 139,046 gap lines made of 14
+    reasons (docs/trackers/codescout-usage-frictions.md U-60). The reader needs each reason and
+    how often it occurred, not each occurrence."""
+    counts: dict[str, int] = {}
+    for gap in gaps:
+        counts[gap.reason] = counts.get(gap.reason, 0) + 1
+    return [f"          coverage gap: {json.dumps(reason)}" + (f" ({n} occurrences)" if n > 1 else "")
+            for reason, n in counts.items()]
+
+
 def main(argv: list[str]) -> int:
     since = None
     unbounded = False
@@ -1230,6 +1249,9 @@ def main(argv: list[str]) -> int:
     i = 0
     while i < len(argv):
         a = argv[i]
+        if a in ("-h", "--help"):
+            print("USAGE" + __doc__.strip().split("USAGE")[-1].rstrip())
+            return 0
         if a == "--context":
             if context_path is not None or i + 1 >= len(argv):
                 print("context usage: --context <absolute-json-path>", file=sys.stderr)
@@ -1315,8 +1337,8 @@ def main(argv: list[str]) -> int:
         if not who_set:
             unknown += 1
             print(f"UNKNOWN   {rel}")
-            for gap in gaps:
-                print(f"          coverage gap: {json.dumps(gap.reason)}")
+            for line in gap_lines(gaps):
+                print(line)
             # The window, printed here for the same reason `hidden` was lifted above the
             # branch: this is the one verdict whose entire meaning IS the window, and the
             # only one that was not naming it. `if floor` is the correct guard unchanged --
@@ -1406,8 +1428,8 @@ def main(argv: list[str]) -> int:
             verdict = "UNKNOWN"
             unknown += 1
         print(f"{verdict:9} {rel}")
-        for gap in gaps:
-            print(f"          coverage gap: {json.dumps(gap.reason)}")
+        for line in gap_lines(gaps):
+            print(line)
         if floor:
             print(f"          window: writes at or after {floor}")
         if absorbed_note:

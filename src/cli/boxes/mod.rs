@@ -5,9 +5,20 @@
 //! repository itself: its index is `.codescout/harness.md` and its verbs sit directly in
 //! `.codescout/scripts/`.
 //!
-//! Opening a collection's box lists the verbs from the file names and the first docstring line and
-//! starts no Python. The root view runs `py status`, which starts the interpreter when the
-//! environment is current.
+//! Opening a collection's box prints what the box declares and lists its own verbs from the file
+//! names and the first docstring line, and starts no Python. The root view runs `py status`, which
+//! starts the interpreter when the environment is current. Every view starts with the one line of
+//! the core, and the first box call of a session with the core card in its place.
+//!
+//! The core is `check`, `find`, `help`, `list` and `show`: the binary answers them before it looks
+//! for a script, and the names are reserved in every box. A script with a core name is never run,
+//! except `check.py`, which runs after the core `check`; the open view lists the others as
+//! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
+//! new`) and `scratch` (the folder scratch boxes live under) are reserved: no box has them.
+//!
+//! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
+//! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
+//! box from one and prints the commit line. The box owns its readme from then on.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
@@ -16,9 +27,13 @@
 
 pub mod check;
 pub mod commit;
+pub mod core;
 mod names;
+pub mod new;
 pub mod open;
+pub mod read;
 pub mod run_verb;
+pub mod templates;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
@@ -30,15 +45,17 @@ use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::librarian::current_project::lookup_git_root;
 use crate::util::self_exe::self_exe;
 
+pub use self::core::Session;
 pub use names::{plain_name, verbs, Verb};
 pub use open::ROOT_INDEX;
 
 #[derive(Debug, Args)]
+#[command(disable_help_flag = true)]
 pub struct BoxArgs {
     /// The box key (a collection key such as `frictions`). Without one, the root box opens.
     pub key: Option<String>,
-    /// The verb to run in the box; `check` is the box's own check, not a verb: it reports the
-    /// collection's findings, then runs `check.py` if the box has one.
+    /// The verb to run in the box. The core verbs `check`, `find`, `help`, `list` and `show` are
+    /// the box's own commands, answered by the binary before any script is looked for.
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -50,6 +67,10 @@ pub struct BoxArgs {
     /// Emit one JSON object on stdout instead of text.
     #[arg(long)]
     pub json: bool,
+    /// Print help: for `box` itself, or, after a verb, the help of that verb (`codescout box
+    /// <key> <verb> --help`). A `--help` after the verb's first argument belongs to the verb.
+    #[arg(long, short = 'h', action = clap::ArgAction::SetTrue)]
+    pub help: bool,
 }
 
 /// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
@@ -62,78 +83,496 @@ fn not_done(json: bool, reason: &str) -> Outcome {
     Outcome { code: 2, stdout }
 }
 
-fn show(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) -> Result<Outcome> {
+/// The git root the call works in: `--project` (or `.`) taken from `cwd`, then the git root at or
+/// above it. The one place a call resolves its root, so a row of the usage log names the same one.
+fn project_root(args: &BoxArgs, cwd: &Path) -> Result<PathBuf> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
         .with_context(|| format!("cannot resolve {}", start.display()))?;
-    let root = lookup_git_root(&start)
-        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))?;
+    lookup_git_root(&start)
+        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))
+}
+
+fn show(
+    args: &BoxArgs,
+    root: &Path,
+    today: NaiveDate,
+    exe: Result<&Path, &str>,
+    json: bool,
+    reason: &mut String,
+) -> Result<Outcome> {
     match (args.key.as_deref(), args.verb.as_deref()) {
-        (None, None) => open::open_root(&root, exe, today, args.json),
-        (Some(key), None) => open::open_box(&root, key, today, args.json),
+        // `codescout box --help`: the help of `box` itself.
+        (None, None) if args.help => Ok(box_help(json)),
+        (None, None) => open::open_root(root, exe, today, json),
+        // `help` is a reserved key: `codescout box help [verb]`.
+        (Some("help"), verb) => help(json, root, None, verb),
+        // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
+        // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
+        (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
+        (Some("new"), None) => Ok(new::list(root, json)),
+        // A make is async and runs in `run` (`make_run`), never here: `evaluate` is not async.
+        (Some("new"), Some(_)) => Ok(not_done(
+            json,
+            "a make runs in `run`, not in `evaluate`: nothing is made here",
+        )),
+        // `codescout box <key> --help` shows the card, as `codescout box <key> help` does.
+        (Some(key), None) if args.help => help(json, root, Some(key), None),
+        (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
-        (Some(key), Some(verb)) => run_a_verb(args, &root, key, verb, exe),
-        (None, Some(_)) => Ok(not_done(args.json, "a verb needs a box key")),
+        (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason),
+        (None, Some(_)) => Ok(not_done(json, "a verb needs a box key")),
     }
 }
 
-/// Run the verb `verb` of the box `key`. The verb's own output goes straight to the terminal, so
-/// the outcome carries its exit code and no text; a refusal is a `NOT DONE` outcome.
+/// The help of `box` itself, from its arguments. The binary prints the longer text of the `box`
+/// command (with its notes on safety) before it calls here, so this one is the fallback of a
+/// caller that has no such command.
+fn box_help(json: bool) -> Outcome {
+    let mut cmd = BoxArgs::augment_args(clap::Command::new("box"));
+    let text = cmd.render_long_help().to_string();
+    Outcome {
+        code: 0,
+        stdout: help_stdout(json, text),
+    }
+}
+
+/// `text` as the stdout of a shown help: the text, or one JSON object `{"shown":true,"help":…}`.
+fn help_stdout(json: bool, text: String) -> String {
+    if json {
+        format!("{}\n", json!({"shown": true, "help": text}))
+    } else if text.ends_with('\n') {
+        text
+    } else {
+        format!("{text}\n")
+    }
+}
+
+/// The help of the core, or of one verb of the box `key` (`None`: the root box). An unknown verb
+/// is a `NOT DONE` refusal that names the verbs the box has.
+fn help(json: bool, root: &Path, key: Option<&str>, verb: Option<&str>) -> Result<Outcome> {
+    match core::help_text(root, key, verb) {
+        Ok(text) => Ok(Outcome {
+            code: 0,
+            stdout: help_stdout(json, text),
+        }),
+        Err(e) => match e.downcast::<run_verb::NotDone>() {
+            Ok(refused) => Ok(not_done(json, &refused.0)),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+/// Run the verb `verb` of the box `key`. The verb's own output goes to the terminal unchanged, so
+/// the outcome carries its exit code and no text; a refusal is a `NOT DONE` outcome. `json` is the
+/// call's `--json` ([`wants_json`]). When the verb ran and exited non-zero, `reason` is set to the
+/// one line its usage row keeps ([`run_verb::run_and_commit`]); a refusal's reason is in its text.
 fn run_a_verb(
     args: &BoxArgs,
     root: &Path,
     key: &str,
     verb: &str,
     exe: Result<&Path, &str>,
+    json: bool,
+    reason: &mut String,
 ) -> Result<Outcome> {
-    // `check` is the box's own command, never an ordinary verb: it reports first, and never commits.
-    if verb == "check" {
-        return check::check_box(
-            exe,
-            root,
-            key,
-            args.json,
-            &args.args,
-            &mut std::io::stdout(),
-        );
+    if asks_for_help(args) {
+        return help(json, root, Some(key), Some(verb));
+    }
+    // The core is asked before a script, so a script with a core name is never run as a verb; the
+    // exception is `check.py`, which runs after the findings of the core `check`. `check` is the
+    // box's own command: it reports first, and never commits.
+    match verb {
+        "check" => {
+            return check::check_box(exe, root, key, json, &args.args, &mut std::io::stdout())
+        }
+        "help" => {
+            let (rest, _) = read::without_json(&args.args, json);
+            return help(json, root, Some(key), rest.first().map(String::as_str));
+        }
+        "list" => return read::list(root, key, &args.args, json),
+        "show" => return read::show(root, key, &args.args, json),
+        "find" => return read::find(root, key, &args.args, json),
+        // Every other core name is asked of the table, not of a literal list: a verb added to
+        // `CORE` never reaches the script path.
+        name if core::is_core(name) => return Ok(not_done(json, "not built")),
+        _ => {}
     }
     let exe = match exe {
         Ok(exe) => exe,
-        Err(why) => return Ok(not_done(args.json, &format!("no codescout binary: {why}"))),
+        Err(why) => return Ok(not_done(json, &format!("no codescout binary: {why}"))),
     };
-    match run_verb::run_and_commit(exe, root, key, verb, &args.args) {
+    match run_verb::run_and_commit(exe, root, key, verb, &args.args, reason) {
         Ok(code) => Ok(Outcome {
             code,
             stdout: String::new(),
         }),
         Err(e) => match e.downcast::<run_verb::NotDone>() {
-            Ok(refused) => Ok(not_done(args.json, &refused.0)),
-            Err(e) => Ok(not_done(args.json, &one_line(&e))),
+            Ok(refused) => Ok(not_done(json, &refused.0)),
+            Err(e) => Ok(not_done(json, &one_line(&e))),
         },
     }
 }
 
-/// Decide the outcome of `args`, resolving `--project` against `cwd` and judging staleness against
-/// `today`. `exe` is the `codescout` binary the `py status` line asks (`Err` carries why there is
-/// none). It returns no error: whatever stops it becomes a `NOT SHOWN` outcome with code 2.
-pub fn evaluate(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) -> Outcome {
-    show(args, cwd, today, exe).unwrap_or_else(|e| not_shown(args.json, &one_line(&e)))
+/// Whether the call asks for the help of its verb: `--help` the parser took before the verb's
+/// arguments began, or `--help` or `-h` among the arguments of a core verb (which takes no such
+/// text). Among the arguments of a script verb `--help` stays the script's own.
+fn asks_for_help(args: &BoxArgs) -> bool {
+    args.help
+        || args.verb.as_deref().is_some_and(core::is_core)
+            && args.args.iter().any(|a| a == "--help" || a == "-h")
 }
 
-/// Evaluate with the current directory, today's date and this binary, print, and exit with the
-/// code when it is not `0`.
+/// The `--json` of the call. The parser leaves a `--json` that follows a verb's first argument
+/// among the arguments: for a core verb, and for any verb after the reserved keys `help` and `new`,
+/// those arguments are the binary's, so it counts. A script verb's arguments are the script's own.
+fn wants_json(args: &BoxArgs) -> bool {
+    let binarys_own = is_root_command(args) || args.verb.as_deref().is_some_and(core::is_core);
+    args.json || binarys_own && args.args.iter().any(|a| a == "--json")
+}
+
+/// Whether the key of the call is `help` or `new`: the binary's own commands, which take no box.
+/// Everything that follows such a key is the binary's, so a `--json` among it counts.
+fn is_root_command(args: &BoxArgs) -> bool {
+    matches!(args.key.as_deref(), Some("help" | "new"))
+}
+
+/// Whether the call asks for the help of `codescout box new`: the key is `new` and a `--help` the
+/// parser took, or a `--help` or `-h` among the arguments after it. `new` is reserved at the key
+/// position only, so this is `false` for a box's verb `new`. Every spelling is one request: the
+/// answer is the usage, the row of the usage log is `help` of `new`, and nothing is made.
+fn new_asks_for_help(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("new")
+        && (args.help || args.args.iter().any(|a| a == "--help" || a == "-h"))
+}
+
+/// How a call prints its answer, which decides where the core card goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The root view or the view of a box: the core line or the card is its first item.
+    View,
+    /// A script verb: it writes to the terminal while it runs, and its output is its own.
+    Script,
+    /// `check`: in text mode it writes its report to the terminal while it runs.
+    Check,
+    /// Any other answer: the binary prints it whole.
+    Whole,
+}
+
+fn answer_of(args: &BoxArgs) -> Answer {
+    if is_root_command(args) || asks_for_help(args) {
+        return Answer::Whole;
+    }
+    match args.verb.as_deref() {
+        None => Answer::View,
+        Some("check") => Answer::Check,
+        Some(verb) if core::is_core(verb) => Answer::Whole,
+        Some(_) => Answer::Script,
+    }
+}
+
+/// `out` with the core in front: a shown view starts with the card when `card` (the first box call
+/// of the session) and with the core line otherwise, and under `--json` carries `"core"` and
+/// `"core_card"`. Any other answer gets the card only when `card`: first on stdout, or as a
+/// `"core_card"` key of a JSON object. A script's output is never changed, and an answer that is
+/// the card already does not get it twice. In text mode a `Script` or `Check` answer had the card
+/// printed before it ran.
+fn with_core(out: Outcome, answer: Answer, card: bool, json: bool) -> Outcome {
+    let card_text = format!("{}\n", core::CARD);
+    if answer == Answer::View && out.code == 0 {
+        let stdout = if json {
+            let names: Vec<&str> = core::CORE.iter().map(|v| v.name).collect();
+            with_keys(
+                &out.stdout,
+                &[
+                    ("core", json!(names)),
+                    (
+                        "core_card",
+                        if card { json!(core::CARD) } else { json!(null) },
+                    ),
+                ],
+            )
+        } else if card {
+            format!("{card_text}{}", out.stdout)
+        } else {
+            format!("{}{}", core::core_line(), out.stdout)
+        };
+        return Outcome { stdout, ..out };
+    }
+    if !card || answer == Answer::Script {
+        return out;
+    }
+    let stdout = if json {
+        let has_card = serde_json::from_str::<serde_json::Value>(&out.stdout).is_ok_and(|v| {
+            v.as_object()
+                .is_some_and(|o| o.values().any(|x| x == core::CARD))
+        });
+        if has_card {
+            out.stdout
+        } else {
+            with_keys(&out.stdout, &[("core_card", json!(core::CARD))])
+        }
+    } else if answer == Answer::Check || out.stdout.starts_with(core::CARD) {
+        out.stdout
+    } else {
+        format!("{card_text}{}", out.stdout)
+    };
+    Outcome { stdout, ..out }
+}
+
+/// `stdout`, one JSON object and a newline, with `keys` added. Any other text stays as it is.
+fn with_keys(stdout: &str, keys: &[(&str, serde_json::Value)]) -> String {
+    match serde_json::from_str::<serde_json::Value>(stdout) {
+        Ok(serde_json::Value::Object(mut map)) => {
+            for (k, v) in keys {
+                map.insert((*k).to_string(), v.clone());
+            }
+            format!("{}\n", serde_json::Value::Object(map))
+        }
+        _ => stdout.to_string(),
+    }
+}
+
+/// Decide the outcome of `args` outside any session: the card is never printed unasked, and every
+/// view starts with the core line. See [`evaluate_in`].
+pub fn evaluate(args: &BoxArgs, cwd: &Path, today: NaiveDate, exe: Result<&Path, &str>) -> Outcome {
+    evaluate_in(args, cwd, today, exe, &Session::none())
+}
+
+/// Decide the outcome of `args` in `session`, resolving `--project` against `cwd` and judging
+/// staleness against `today`. `exe` is the `codescout` binary the `py status` line asks (`Err`
+/// carries why there is none). The first box call of the session puts the core card first
+/// ([`with_core`]); a script verb and `check` write while they run, so in text mode their card is
+/// printed here, before they start. It returns no error: whatever stops it becomes a `NOT SHOWN`
+/// outcome with code 2.
+pub fn evaluate_in(
+    args: &BoxArgs,
+    cwd: &Path,
+    today: NaiveDate,
+    exe: Result<&Path, &str>,
+    session: &Session,
+) -> Outcome {
+    evaluate_run(args, cwd, today, exe, session).outcome
+}
+
+/// What [`evaluate_run`] decided, and what the usage row of the run needs to know about it.
+struct Evaluated {
+    /// What the call prints and exits with.
+    outcome: Outcome,
+    /// The git root the call worked in; `None` when it could not be resolved.
+    root: Option<PathBuf>,
+    /// The one-line reason of a refusal (`NOT DONE` or `NOT SHOWN`), else empty. Taken before the
+    /// card is put in front, so the card is never part of it.
+    reason: String,
+}
+
+/// [`evaluate_in`], and the root and the refusal reason the call used.
+fn evaluate_run(
+    args: &BoxArgs,
+    cwd: &Path,
+    today: NaiveDate,
+    exe: Result<&Path, &str>,
+    session: &Session,
+) -> Evaluated {
+    let json = wants_json(args);
+    let answer = answer_of(args);
+    let card = core::first_box_call(session);
+    let mut ran_reason = String::new();
+    if card && !json && matches!(answer, Answer::Script | Answer::Check) {
+        use std::io::Write;
+        let mut stdout = std::io::stdout();
+        let _ = writeln!(stdout, "{}", core::CARD);
+        let _ = stdout.flush();
+    }
+    let (out, root) = match project_root(args, cwd) {
+        Ok(root) => {
+            let out = show(args, &root, today, exe, json, &mut ran_reason)
+                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            (out, Some(root))
+        }
+        Err(e) => (not_shown(json, &one_line(&e)), None),
+    };
+    // A verb that ran has its reason from the end of its output; a refusal has it in its text.
+    let reason = if ran_reason.is_empty() {
+        refusal_reason(&out.stdout)
+    } else {
+        ran_reason
+    };
+    Evaluated {
+        outcome: with_core(out, answer, card, json),
+        root,
+        reason,
+    }
+}
+/// Whether the call makes a box: the key is `new`, a template follows, and it is not a request for
+/// the help of `new` (any spelling of that is [`new_asks_for_help`], and makes nothing).
+fn is_make(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("new") && args.verb.is_some() && !new_asks_for_help(args)
+}
+
+/// [`evaluate_run`] for a make, which is async because it goes through the `doc` door. It takes the
+/// same card, the same root and the same refusal reason, and its answer is `Answer::Whole`, so
+/// `run` shares the tail (the usage row, the print and the exit) with every other answer.
+async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = wants_json(args);
+    let card = core::first_box_call(session);
+    let root = project_root(args, cwd).ok();
+    let out = new::create(args, cwd).await;
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
+
+/// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object
+/// `--json` prints), and an empty text for any other output.
+fn refusal_reason(stdout: &str) -> String {
+    for prefix in ["NOT DONE — ", "NOT SHOWN — "] {
+        if let Some(rest) = stdout.strip_prefix(prefix) {
+            return rest.lines().next().unwrap_or_default().to_string();
+        }
+    }
+    serde_json::from_str::<serde_json::Value>(stdout)
+        .ok()
+        .and_then(|v| {
+            let reason = v.get("not_done").or_else(|| v.get("not_shown"))?;
+            reason.as_str().map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// The `input` of the `call:box` row of a run of `args`: `{"key", "verb", "args"}`, or `None` for a
+/// call that has no row here. A core verb is recorded under its name with the key of the box
+/// (`null` for a verb of the root box); the view of a box or of the root is `"open"`.
+///
+/// A help request is one row whichever way it is typed, and the row says `help` exactly when the
+/// call prints help ([`asks_for_help`], the decision [`run_a_verb`] makes): the verb is `help`, the
+/// key is the box's (`null` for `codescout box help …`), and the arguments are the verb the help is
+/// of and what followed it, without the help flag. So `box <key> help show`, `box <key> show
+/// --help`, `box <key> show -h` and `box help show` carry `["show"]` (the last with a `null` key).
+/// A `--json` belongs to the call, not to the verb, and is never recorded, wherever it stands
+/// ([`read::without_json`], the reading [`wants_json`] makes).
+///
+/// A script verb is recorded under its own name with its arguments as the box received them: a
+/// `--json`, `--help` or `-h` among them is the script's own and stays. The reason of such a run is
+/// the one [`run_a_verb`] hands back, not a part of the input.
+fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
+    let rest = || -> Vec<String> {
+        read::without_json(&args.args, false)
+            .0
+            .into_iter()
+            .filter(|a| !matches!(a.as_str(), "--help" | "-h"))
+            .collect()
+    };
+    let (key, verb, rest): (Option<&str>, &str, Vec<String>) =
+        match (args.key.as_deref(), args.verb.as_deref()) {
+            (None, None) if args.help => (None, "help", rest()),
+            (None, None) => (None, "open", rest()),
+            // `codescout box help show`: the verb the help is asked for is the first argument.
+            (Some("help"), verb) => (
+                None,
+                "help",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
+            // `new` is the binary's own command, with no box key: its help is `help new` however it
+            // is typed, and a run of it is the verb `new` with what follows the key.
+            (Some("new"), _) if new_asks_for_help(args) => (None, "help", vec!["new".to_string()]),
+            (Some("new"), verb) => (
+                None,
+                "new",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
+            (Some(key), None) if args.help => (Some(key), "help", rest()),
+            (Some(key), None) => (Some(key), "open", rest()),
+            (Some(key), Some(verb)) if asks_for_help(args) => (
+                Some(key),
+                "help",
+                std::iter::once(verb.to_string()).chain(rest()).collect(),
+            ),
+            (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
+            (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
+            _ => return None,
+        };
+    Some(json!({
+        "key": key,
+        "verb": verb,
+        "args": crate::usage::door::capped_args(&rest),
+    }))
+}
+
+/// The result a run of the verb `verb` hands the usage record: exit code `code`, and `reason` for a
+/// refusal. [`door::run_result`] reads every non-zero code as a failure; `check` is the exception for
+/// code 1, which is the check having run and reported findings (not a failed call).
+fn box_result(verb: &str, code: i32, reason: &str) -> anyhow::Result<serde_json::Value> {
+    let code = if verb == "check" && code == 1 {
+        0
+    } else {
+        code
+    };
+    crate::usage::door::run_result(code, reason)
+}
+
+/// Write the `call:box` row of a run, after the run and before its output is printed. It never
+/// changes the run: a failure to write goes to `tracing::warn!`, and no `usage.db` means no row.
+fn record_box_run(
+    args: &BoxArgs,
+    done: &Evaluated,
+    started_at: &str,
+    elapsed: std::time::Duration,
+    cc_session_id: Option<&str>,
+) {
+    let (Some(input), Some(root)) = (usage_input(args), done.root.as_deref()) else {
+        return;
+    };
+    let latency_ms = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
+    let verb = input["verb"].as_str().unwrap_or_default();
+    let result = box_result(verb, done.outcome.code, &done.reason);
+    if let Err(e) = crate::usage::door::record_run(
+        root,
+        "box",
+        &input,
+        started_at,
+        latency_ms,
+        cc_session_id,
+        &result,
+    ) {
+        tracing::warn!("the usage record of this run was not written: {e:#}");
+    }
+}
+
+/// Evaluate with the current directory, today's date, this binary and the session of this process
+/// ([`Session::from_env`]), write the usage row of a core verb run, a script verb run or an open,
+/// print, and exit with the code when it is not `0`.
 pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
-    let out = evaluate(
+    let session = Session::from_env();
+    let started_at = crate::usage::db::now_timestamp();
+    let timer = std::time::Instant::now();
+    let done = if is_make(&args) {
+        make_run(&args, &cwd, &session).await
+    } else {
+        evaluate_run(
+            &args,
+            &cwd,
+            Utc::now().date_naive(),
+            exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
+            &session,
+        )
+    };
+    record_box_run(
         &args,
-        &cwd,
-        Utc::now().date_naive(),
-        exe_ref.as_ref().map(|p| &**p).map_err(|s| s.as_str()),
+        &done,
+        &started_at,
+        timer.elapsed(),
+        session.id.as_deref(),
     );
+    let out = done.outcome;
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.stdout.as_bytes());
     let _ = stdout.flush();
@@ -152,15 +591,16 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
     }
 
-    /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests.
-    struct Repo {
+    /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests. The read verbs'
+    /// tests (`read.rs`) build their boxes on it too.
+    pub(crate) struct Repo {
         dir: tempfile::TempDir,
     }
 
     impl Repo {
         /// A real, empty git repository: an empty `.git` folder would let `git` search the parent
         /// folders, and read the state of whatever repository holds the temp directory.
-        fn new() -> Repo {
+        pub(crate) fn new() -> Repo {
             let repo = Repo {
                 dir: tempfile::tempdir().unwrap(),
             };
@@ -175,21 +615,21 @@ mod tests {
             repo
         }
 
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             self.dir.path()
         }
 
-        fn write(&self, rel: &str, text: &str) {
+        pub(crate) fn write(&self, rel: &str, text: &str) {
             let p = self.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
 
-        fn ledger(&self, key: &str) {
+        pub(crate) fn ledger(&self, key: &str) {
             self.write(
-                &format!("docs/trackers/ledgers/{key}/readme.md"),
-                "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
-            );
+                        &format!("docs/trackers/ledgers/{key}/readme.md"),
+                        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+                    );
         }
 
         fn entry(&self, key: &str, name: &str) {
@@ -197,6 +637,26 @@ mod tests {
                 &format!("docs/trackers/ledgers/{key}/{name}.md"),
                 "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
             );
+        }
+        /// An entry of the box `key` with this `title` (any text: it is written as a quoted scalar),
+        /// `status` and `created` day. `archived` puts it under `archive/`.
+        pub(crate) fn entry_with(
+            &self,
+            key: &str,
+            name: &str,
+            title: &str,
+            status: &str,
+            created: &str,
+            archived: bool,
+        ) {
+            let title = serde_json::to_string(title).unwrap();
+            let sub = if archived { "archive/" } else { "" };
+            self.write(
+                        &format!("docs/trackers/ledgers/{key}/{sub}{name}.md"),
+                        &format!(
+                            "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n---\n"
+                        ),
+                    );
         }
 
         fn run(&self, key: Option<&str>, json: bool) -> Outcome {
@@ -206,14 +666,207 @@ mod tests {
                 args: Vec::new(),
                 project: Some(self.path().to_path_buf()),
                 json,
+                help: false,
             };
             evaluate(&args, self.path(), today(), Err("no binary in a unit test"))
         }
     }
 
-    fn parse(out: &Outcome) -> Value {
+    pub(crate) fn parse(out: &Outcome) -> Value {
         serde_json::from_str(&out.stdout)
             .unwrap_or_else(|e| panic!("stdout is JSON ({e}): {out:?}"))
+    }
+    fn args_of(key: Option<&str>, verb: Option<&str>, rest: &[&str], help: bool) -> BoxArgs {
+        BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| s.to_string()).collect(),
+            project: None,
+            json: false,
+            help,
+        }
+    }
+
+    #[test]
+    fn the_input_of_a_row_names_the_key_and_the_verb_of_each_core_form() {
+        let input = |key, verb, rest: &[&str], help| usage_input(&args_of(key, verb, rest, help));
+        let want = |key: Option<&str>, verb: &str, rest: &[&str]| {
+            Some(json!({"key": key, "verb": verb, "args": rest}))
+        };
+        assert_eq!(input(None, None, &[], false), want(None, "open", &[]));
+        assert_eq!(
+            input(Some("l"), None, &[], false),
+            want(Some("l"), "open", &[])
+        );
+        assert_eq!(input(None, None, &[], true), want(None, "help", &[]));
+        assert_eq!(
+            input(Some("l"), None, &[], true),
+            want(Some("l"), "help", &[])
+        );
+        assert_eq!(
+            input(Some("help"), None, &[], false),
+            want(None, "help", &[])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &[], false),
+            want(None, "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("find"), &["a b", "--all"], false),
+            want(Some("l"), "find", &["a b", "--all"])
+        );
+        // A help request for a core verb is one row, whichever way it was typed: the verb is
+        // `help`, the arguments are the verb and what followed it, without the help flag.
+        assert_eq!(
+            input(Some("l"), Some("show"), &[], true),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["x", "--help"], false),
+            want(Some("l"), "help", &["show", "x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["x", "-h"], false),
+            want(Some("l"), "help", &["show", "x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &["--help"], true),
+            want(None, "help", &["show"])
+        );
+        // A `--json` is the call's, not the verb's: it is never recorded, wherever it stands, so one
+        // call is one input.
+        assert_eq!(
+            input(Some("l"), Some("list"), &["--all", "--json"], false),
+            want(Some("l"), "list", &["--all"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("list"), &["--json", "--all"], false),
+            want(Some("l"), "list", &["--all"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("help"), &["show", "--json"], false),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("show"), &["--json"], true),
+            want(Some("l"), "help", &["show"])
+        );
+        assert_eq!(
+            input(Some("help"), Some("show"), &["--json"], false),
+            want(None, "help", &["show"])
+        );
+        // A script verb has a row under its own name, with its arguments as given: a `--help` or a
+        // `--json` among them is the script's own. Only the parser's `--help` is a help request.
+        assert_eq!(
+            input(Some("l"), Some("note"), &["x"], false),
+            want(Some("l"), "note", &["x"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("note"), &["x", "--help", "--json"], false),
+            want(Some("l"), "note", &["x", "--help", "--json"])
+        );
+        assert_eq!(
+            input(Some("l"), Some("note"), &[], true),
+            want(Some("l"), "help", &["note"])
+        );
+    }
+
+    #[test]
+    fn a_very_long_argument_is_cut_in_the_input_of_a_row() {
+        let long = "x".repeat(5000);
+        let input = usage_input(&args_of(Some("l"), Some("find"), &[&long], false)).unwrap();
+        let kept = input["args"][0].as_str().unwrap();
+        assert_eq!(
+            kept.chars().count(),
+            1001,
+            "1,000 characters and the ellipsis"
+        );
+    }
+
+    #[test]
+    fn a_check_with_findings_is_a_success_and_every_other_non_zero_code_is_a_failure() {
+        // The check ran and reported: exit 1 is a success row.
+        assert!(box_result("check", 0, "").is_ok());
+        assert!(box_result("check", 1, "").is_ok());
+        // A refusal (2), and a code that `check.py` or a signal passes through, are failures.
+        let refused = box_result("check", 2, "no box").unwrap_err().to_string();
+        assert_eq!(refused, "exit code 2: no box");
+        assert_eq!(
+            box_result("check", 3, "").unwrap_err().to_string(),
+            "exit code 3"
+        );
+        // Exit 1 of any other verb is a failure.
+        for verb in ["list", "show", "find", "help", "open"] {
+            assert_eq!(
+                box_result(verb, 1, "why").unwrap_err().to_string(),
+                "exit code 1: why",
+                "{verb}"
+            );
+        }
+        assert!(box_result("show", 0, "").is_ok());
+    }
+
+    #[test]
+    fn the_reason_of_a_refusal_is_its_line_and_never_the_card() {
+        assert_eq!(refusal_reason("NOT DONE — no entry\n"), "no entry");
+        assert_eq!(refusal_reason("NOT SHOWN — no box\n"), "no box");
+        assert_eq!(
+            refusal_reason("{\"done\":false,\"not_done\":\"no entry\"}\n"),
+            "no entry"
+        );
+        assert_eq!(
+            refusal_reason("{\"shown\":false,\"not_shown\":\"no box\"}\n"),
+            "no box"
+        );
+        // Shown output has no reason.
+        assert_eq!(refusal_reason("a view\n"), "");
+        assert_eq!(refusal_reason("{\"shown\":true}\n"), "");
+        assert_eq!(refusal_reason(""), "");
+    }
+
+    #[test]
+    fn the_evaluation_hands_back_the_root_and_the_reason_without_the_card() {
+        let r = Repo::new();
+        r.ledger("l");
+        let args = args_of(Some("l"), Some("show"), &[], false);
+        // A session with no ledger directory never gets the card, so the card is made by a
+        // session with a ledger of its own.
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new(Some("s-eval".into()), Some(dir.path().to_path_buf()));
+        let done = evaluate_run(&args, r.path(), today(), Err("none"), &session);
+        assert!(
+            done.outcome.stdout.starts_with(core::CARD),
+            "{:?}",
+            done.outcome
+        );
+        assert_eq!(done.outcome.code, 2);
+        assert!(!done.reason.is_empty() && !done.reason.contains(core::CARD));
+        assert_eq!(
+            done.root.as_deref().map(|p| p.canonicalize().unwrap()),
+            Some(r.path().canonicalize().unwrap())
+        );
+        let outside = tempfile::tempdir().unwrap();
+        let done = evaluate_run(
+            &args,
+            outside.path(),
+            today(),
+            Err("none"),
+            &Session::none(),
+        );
+        assert_eq!(done.root, None);
+        assert!(
+            done.reason.contains("not inside a git repository"),
+            "{}",
+            done.reason
+        );
     }
 
     #[test]
@@ -226,6 +879,7 @@ mod tests {
             args: Vec::new(),
             project: Some(r.path().to_path_buf()),
             json: true,
+            help: false,
         };
         // No `check.py`, so no binary is needed: the report is the whole result.
         let out = evaluate(
@@ -256,6 +910,7 @@ mod tests {
             args: Vec::new(),
             project: Some(r.path().to_path_buf()),
             json: false,
+            help: false,
         };
         let out = evaluate(
             &args,
@@ -287,14 +942,15 @@ mod tests {
         );
         assert!(out.stdout.contains("hot view: l "), "{out:?}");
         assert!(
-            out.stdout.contains("verbs:\n- file: File one finding.\n"),
+            out.stdout
+                .contains("own verbs:\n- file: File one finding.\n"),
             "{out:?}"
         );
 
         std::fs::remove_file(r.path().join(".codescout/scripts/l/file.py")).unwrap();
         let out = r.run(Some("l"), false);
         assert_eq!(out.code, 0, "{out:?}");
-        assert!(out.stdout.contains("verbs: none\n"), "{out:?}");
+        assert!(out.stdout.contains("own verbs: none\n"), "{out:?}");
         assert!(!out.stdout.contains("- file:"), "{out:?}");
         let readme_after =
             std::fs::read_to_string(r.path().join("docs/trackers/ledgers/l/readme.md")).unwrap();
@@ -307,7 +963,7 @@ mod tests {
         r.ledger("l");
         r.write(".codescout/scripts/l/bare.py", "print('x')\n");
         let out = r.run(Some("l"), false);
-        assert!(out.stdout.contains("verbs:\n- bare:\n"), "{out:?}");
+        assert!(out.stdout.contains("own verbs:\n- bare:\n"), "{out:?}");
     }
 
     #[test]
@@ -386,7 +1042,10 @@ mod tests {
         let out = r.run(None, false);
         assert_eq!(out.code, 0, "{out:?}");
         let t = &out.stdout;
-        assert!(t.starts_with("# Harness\nIndex text.\n"), "{out:?}");
+        assert!(
+            t.starts_with(&format!("{}# Harness\nIndex text.\n", core::core_line())),
+            "{out:?}"
+        );
         let repository = crate::librarian::identity::repo_name::suggest(r.path());
         for needle in [
             format!("repository: {repository}\n"),
@@ -424,6 +1083,7 @@ mod tests {
             args: Vec::new(),
             project: Some(wt.clone()),
             json: false,
+            help: false,
         };
         let out = evaluate(&args, &wt, today(), Err("-"));
         assert_eq!(out.code, 0, "{out:?}");
@@ -440,8 +1100,10 @@ mod tests {
         let out = r.run(None, false);
         assert_eq!(out.code, 0, "{out:?}");
         assert!(
-            out.stdout
-                .starts_with("The root index .codescout/harness.md is missing.\n"),
+            out.stdout.starts_with(&format!(
+                "{}The root index .codescout/harness.md is missing.\n",
+                core::core_line()
+            )),
             "{out:?}"
         );
         assert!(out.stdout.contains("root verbs: none\n"), "{out:?}");
@@ -455,9 +1117,14 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
+        assert_eq!(root["core"][4], "show", "{root}");
+        assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
         assert_eq!(key["verbs"][0]["name"], "file", "{key}");
+        assert_eq!(key["core"][0], "check", "{key}");
+        assert!(key["core_card"].is_null(), "{key}");
+        assert!(key["readme"].is_string(), "{key}");
         assert_eq!(key["verbs"][0]["description"], "File.", "{key}");
         assert_eq!(key["hot_view"]["shown"], true, "{key}");
         let bad = r.run(Some("nope"), true);
@@ -477,10 +1144,832 @@ mod tests {
             args: vec!["--x".into()],
             project: Some(r.path().to_path_buf()),
             json: false,
+            help: false,
         };
         let out = evaluate(&args, r.path(), today(), Err("-"));
         assert_eq!(out.code, 2, "{out:?}");
         assert_eq!(out.stdout, "NOT DONE — no codescout binary: -\n");
+    }
+
+    /// `codescout box [key [verb [rest…]]]` with no binary, as a unit test has none.
+    pub(crate) fn call(
+        r: &Repo,
+        key: Option<&str>,
+        verb: Option<&str>,
+        rest: &[&str],
+        help: bool,
+        json: bool,
+    ) -> Outcome {
+        let args = BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| s.to_string()).collect(),
+            project: Some(r.path().to_path_buf()),
+            json,
+            help,
+        };
+        evaluate(&args, r.path(), today(), Err("no binary in a unit test"))
+    }
+
+    /// A session with `id` whose ledgers live in `hints`.
+    fn session(id: &str, hints: &Path) -> Session {
+        Session {
+            id: Some(id.to_string()),
+            hints_dir: Some(hints.to_path_buf()),
+        }
+    }
+
+    /// [`call`] in `session`.
+    fn call_in(
+        r: &Repo,
+        session: &Session,
+        key: Option<&str>,
+        verb: Option<&str>,
+        rest: &[&str],
+        json: bool,
+    ) -> Outcome {
+        let args = BoxArgs {
+            key: key.map(str::to_string),
+            verb: verb.map(str::to_string),
+            args: rest.iter().map(|s| s.to_string()).collect(),
+            project: Some(r.path().to_path_buf()),
+            json,
+            help: false,
+        };
+        evaluate_in(
+            &args,
+            r.path(),
+            today(),
+            Err("no binary in a unit test"),
+            session,
+        )
+    }
+
+    const CORE_LINE: &str = "core: check find help list show (codescout box help)\n";
+
+    fn card_first_line() -> &'static str {
+        core::CARD.lines().next().unwrap()
+    }
+
+    #[test]
+    fn the_first_box_call_of_a_session_prints_the_card_and_the_second_prints_the_core_line() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        let first = call_in(&r, &s, Some("l"), None, &[], false);
+        assert_eq!(first.code, 0, "{first:?}");
+        assert!(
+            first.stdout.starts_with(&format!("{}\n", core::CARD)),
+            "{first:?}"
+        );
+        assert!(!first.stdout.contains(CORE_LINE), "{first:?}");
+        assert!(
+            hints.path().join("box-sess-a.json").is_file(),
+            "the session's box ledger is a file of its own"
+        );
+        // A subagent shares its parent's session id: it gets the line, not the card.
+        let second = call_in(&r, &s, Some("l"), None, &[], false);
+        assert_eq!(second.code, 0, "{second:?}");
+        assert!(second.stdout.starts_with(CORE_LINE), "{second:?}");
+        assert!(!second.stdout.contains(card_first_line()), "{second:?}");
+    }
+
+    #[test]
+    fn another_session_gets_the_card_again() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        for id in ["sess-a", "sess-b"] {
+            let out = call_in(&r, &session(id, hints.path()), Some("l"), None, &[], false);
+            assert!(
+                out.stdout.starts_with(&format!("{}\n", core::CARD)),
+                "{id}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_session_id_never_prints_the_card_and_always_prints_the_core_line() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = Session {
+            id: None,
+            hints_dir: Some(hints.path().to_path_buf()),
+        };
+        for _ in 0..2 {
+            let open = call_in(&r, &s, Some("l"), None, &[], false);
+            assert!(open.stdout.starts_with(CORE_LINE), "{open:?}");
+            assert!(!open.stdout.contains(card_first_line()), "{open:?}");
+            let list = call_in(&r, &s, Some("l"), Some("list"), &[], false);
+            assert!(!list.stdout.contains(card_first_line()), "{list:?}");
+        }
+        assert_eq!(
+            std::fs::read_dir(hints.path()).unwrap().count(),
+            0,
+            "no ledger is written without a session"
+        );
+        assert_eq!(Session::new(Some(String::new()), None).id, None);
+    }
+
+    #[test]
+    fn the_card_of_a_session_is_spent_by_a_verb_run_as_well_as_by_an_open() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        let list = call_in(&r, &s, Some("l"), Some("list"), &[], false);
+        assert_eq!(list.code, 0, "{list:?}");
+        assert_eq!(
+            list.stdout,
+            format!(
+                "{}\n0 live of 0 entries; 0 terminal and 0 archived are not shown (--all)\n",
+                core::CARD
+            )
+        );
+        let open = call_in(&r, &s, Some("l"), None, &[], false);
+        assert!(open.stdout.starts_with(CORE_LINE), "{open:?}");
+        assert!(!open.stdout.contains(card_first_line()), "{open:?}");
+    }
+
+    #[test]
+    fn a_core_verb_after_the_card_is_spent_prints_no_line_before_its_answer() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        call_in(&r, &s, Some("l"), None, &[], false);
+        let list = call_in(&r, &s, Some("l"), Some("list"), &[], false);
+        assert_eq!(
+            list.stdout,
+            "0 live of 0 entries; 0 terminal and 0 archived are not shown (--all)\n"
+        );
+    }
+
+    #[test]
+    fn help_as_the_first_call_prints_the_card_once() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        let out = call_in(&r, &s, Some("l"), Some("help"), &[], false);
+        assert_eq!(out.stdout, core::CARD);
+    }
+
+    #[test]
+    fn a_json_flag_among_the_arguments_of_a_core_verb_puts_the_card_in_the_object() {
+        let r = Repo::new();
+        r.ledger("l");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        let out = call_in(&r, &s, Some("l"), Some("list"), &["--all", "--json"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        // The whole stdout is one object: no card text before it.
+        let v = parse(&out);
+        assert_eq!(v["core_card"], core::CARD, "{v}");
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["entries"], json!([]), "{v}");
+        let again = parse(&call_in(
+            &r,
+            &s,
+            Some("l"),
+            Some("list"),
+            &["--json"],
+            false,
+        ));
+        assert!(again.get("core_card").is_none(), "{again}");
+    }
+
+    #[test]
+    fn a_json_flag_after_the_verb_of_help_gives_json_help() {
+        let r = Repo::new();
+        r.ledger("l");
+        for rest in [&["list", "--json"][..], &["--json"][..]] {
+            let out = call(&r, Some("l"), Some("help"), rest, false, false);
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            let v = parse(&out);
+            assert_eq!(v["shown"], true, "{rest:?}: {v}");
+            let help = v["help"].as_str().unwrap();
+            if rest.len() == 2 {
+                assert!(help.contains("codescout box <key> list"), "{help}");
+            } else {
+                assert_eq!(help, core::CARD);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_a_core_verb_under_a_json_argument_is_json() {
+        let r = Repo::new();
+        r.ledger("l");
+        let out = call(
+            &r,
+            Some("l"),
+            Some("help"),
+            &["nope", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(parse(&out)["done"], false, "{out:?}");
+    }
+
+    #[test]
+    fn a_script_verb_under_json_gets_no_card_key() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"F.\"\"\"\n");
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-a", hints.path());
+        let out = call_in(&r, &s, Some("l"), Some("file"), &[], true);
+        assert_eq!(out.code, 2, "{out:?}");
+        let v = parse(&out);
+        assert!(v.get("core_card").is_none(), "{v}");
+    }
+
+    #[test]
+    fn the_open_view_puts_the_schema_and_the_verbs_before_the_hot_view_and_the_readme_last() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        let out = r.run(Some("l"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let t = &out.stdout;
+        assert!(t.starts_with(CORE_LINE), "{t}");
+        let at = |needle: &str| {
+            t.find(needle)
+                .unwrap_or_else(|| panic!("no {needle:?}: {t}"))
+        };
+        let order = [
+            at("\nl (ledger): L\n"),
+            at("\nkinds: f\n"),
+            at("\nstatuses: fixed (terminal), open (open); a new entry starts as open\n"),
+            at("\nown verbs:\n- file: File.\n"),
+            at("\nhot view: l "),
+            at("\nThe readme body."),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}: {t}");
+        assert!(
+            !t.contains("\nfields:"),
+            "no fields line without fields: {t}"
+        );
+        assert!(!t.contains("shadowed"), "{t}");
+        assert!(t.ends_with("The readme body.\n"), "{t}");
+    }
+
+    #[test]
+    fn a_script_with_a_core_name_is_listed_as_shadowed_and_check_reports_it() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/list.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let out = r.run(Some("k"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("own verbs:\n- note: N.\n"), "{out:?}");
+        assert!(!out.stdout.contains("- list:"), "{out:?}");
+        assert!(
+            out.stdout
+                .contains("shadowed scripts, never run: .codescout/scripts/k/list.py\n"),
+            "{out:?}"
+        );
+        let check = call(&r, Some("k"), Some("check"), &[], false, true);
+        assert_eq!(check.code, 1, "a shadowed script is a finding: {check:?}");
+        assert_eq!(
+            parse(&check)["shadowed"],
+            json!([".codescout/scripts/k/list.py"]),
+            "{check:?}"
+        );
+    }
+
+    #[test]
+    fn the_root_view_keeps_its_text_after_the_core_line() {
+        let r = Repo::new();
+        r.write(".codescout/harness.md", "# Harness\nIndex text.\n");
+        r.ledger("l");
+        let out = r.run(None, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let today_text = open::open_root(r.path(), Err("no binary in a unit test"), today(), false)
+            .unwrap()
+            .stdout;
+        assert_eq!(out.stdout, format!("{CORE_LINE}{today_text}"));
+    }
+
+    #[test]
+    fn json_of_the_open_view_carries_core_schema_and_shadowed() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/show.py", "\"\"\"Shadow.\"\"\"\n");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["core"], json!(["check", "find", "help", "list", "show"]));
+        assert!(v["core_card"].is_null(), "{v}");
+        assert_eq!(
+            v["schema"],
+            json!({
+                "title": "L",
+                "kinds": ["f"],
+                "fields": [],
+                "statuses": {"open": "open", "fixed": "terminal"},
+                "initial_status": "open",
+            }),
+            "{v}"
+        );
+        assert_eq!(v["shadowed"], json!([".codescout/scripts/k/show.py"]));
+        assert_eq!(v["verbs"], json!([{"name": "note", "description": "N."}]));
+        assert_eq!(v["readme"], "The readme body.");
+        assert_eq!(v["hot_view"]["shown"], true, "{v}");
+
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("sess-j", hints.path());
+        let first = parse(&call_in(&r, &s, Some("k"), None, &[], true));
+        assert_eq!(first["core_card"], core::CARD, "{first}");
+        let second = parse(&call_in(&r, &s, Some("k"), None, &[], true));
+        assert!(second["core_card"].is_null(), "{second}");
+    }
+
+    #[test]
+    fn a_box_with_check_py_lists_it_among_its_own_verbs_in_text_and_json() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        r.write(
+            ".codescout/scripts/k/check.py",
+            "\"\"\"Checks more.\n\nDetails.\"\"\"\n",
+        );
+        let out = r.run(Some("k"), false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let t = &out.stdout;
+        let at = |needle: &str| {
+            t.find(needle)
+                .unwrap_or_else(|| panic!("no {needle:?}: {t}"))
+        };
+        let order = [
+            at("\nstatuses: "),
+            at("\nown verbs:\n- check: Checks more. (runs after the core check)\n- note: N.\n"),
+            at("\nhot view: k "),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}: {t}");
+        assert!(!t.contains("shadowed"), "{t}");
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"],
+            json!([
+                {"name": "check", "description": "Checks more.", "runs_after_core_check": true},
+                {"name": "note", "description": "N."},
+            ]),
+            "{v}"
+        );
+        assert_eq!(v["shadowed"], json!([]), "{v}");
+
+        // Without a docstring the line holds the note alone.
+        r.write(".codescout/scripts/k/check.py", "print(1)\n");
+        let out = r.run(Some("k"), false);
+        assert!(
+            out.stdout
+                .contains("own verbs:\n- check: (runs after the core check)\n- note: N.\n"),
+            "{out:?}"
+        );
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"][0],
+            json!({"name": "check", "description": "", "runs_after_core_check": true}),
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn a_box_without_check_py_has_no_check_line_and_its_own_verbs_are_unchanged() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let out = r.run(Some("k"), false);
+        assert!(out.stdout.contains("own verbs:\n- note: N.\n\n"), "{out:?}");
+        assert!(!out.stdout.contains("- check:"), "{out:?}");
+        assert!(!out.stdout.contains("runs after the core check"), "{out:?}");
+        let v = parse(&r.run(Some("k"), true));
+        assert_eq!(
+            v["verbs"],
+            json!([{"name": "note", "description": "N."}]),
+            "{v}"
+        );
+    }
+
+    #[test]
+    fn a_script_with_a_core_name_is_not_run() {
+        let r = Repo::new();
+        r.ledger("k");
+        // `check.py` runs on purpose, after the findings of the box: it is the one core name that
+        // has a script. Every other core name is answered by the binary and its script never runs.
+        for verb in core::CORE.iter().map(|v| v.name).filter(|n| *n != "check") {
+            r.write(
+                &format!(".codescout/scripts/k/{verb}.py"),
+                "\"\"\"Shadow.\"\"\"\n",
+            );
+            let out = call(&r, Some("k"), Some(verb), &[], false, false);
+            assert!(
+                !out.stdout.contains("no codescout binary"),
+                "{verb}: the script path was reached: {out:?}"
+            );
+            if verb == "help" {
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert_eq!(out.stdout, core::CARD, "{verb}");
+            } else if verb == "list" {
+                // The core answered: the fixture box has no entry, and `list.py` did not run.
+                assert_eq!(out.code, 0, "{verb}: {out:?}");
+                assert_eq!(
+                    out.stdout,
+                    "0 live of 0 entries; 0 terminal and 0 archived are not shown (--all)\n",
+                    "{verb}"
+                );
+            } else if verb == "show" {
+                // The core answered: with no entry named it refuses and shows its usage line, and
+                // `show.py` did not run.
+                assert_eq!(out.code, 2, "{verb}: {out:?}");
+                assert!(out.stdout.starts_with("NOT DONE — "), "{verb}: {out:?}");
+                assert!(
+                    out.stdout.contains("codescout box <key> show <entry>"),
+                    "{verb}: {out:?}"
+                );
+            } else if verb == "find" {
+                // The core answered: with no text it refuses and says what it needs, and `find.py`
+                // did not run.
+                assert_eq!(out.code, 2, "{verb}: {out:?}");
+                assert!(out.stdout.starts_with("NOT DONE — "), "{verb}: {out:?}");
+                assert!(
+                    out.stdout.contains("`find` needs a text to look for"),
+                    "{verb}: {out:?}"
+                );
+            } else {
+                // A core verb with no assertion above would pass this loop unchecked.
+                panic!("{verb}: a core verb this test does not assert on");
+            }
+        }
+    }
+
+    #[test]
+    fn box_help_prints_the_card() {
+        let r = Repo::new();
+        let out = call(&r, Some("help"), None, &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        // At the root the card is followed by the commands that need no key.
+        assert_eq!(out.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
+    }
+
+    #[test]
+    fn box_key_help_prints_the_card() {
+        let r = Repo::new();
+        r.ledger("k");
+        let out = call(&r, Some("k"), Some("help"), &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, core::CARD);
+    }
+    #[test]
+    fn box_new_lists_the_builtin_template() {
+        let r = Repo::new();
+        let out = call(&r, Some("new"), None, &[], false, false);
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.starts_with("templates"), "{}", out.stdout);
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.trim_start().starts_with("worklog"))
+            .unwrap();
+        assert!(
+            line.contains("stream") && line.contains("frictions, wins and residuals"),
+            "{line}"
+        );
+        assert!(!out.stdout.contains("broken:"));
+    }
+
+    #[test]
+    fn box_new_lists_a_repository_template_and_a_broken_one_and_still_exits_0() {
+        let r = Repo::new();
+        r.write(
+            ".codescout/templates/notes.md",
+            "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+        );
+        r.write(
+            ".codescout/templates/broken.md",
+            "---\nsummary: no lifetime\n---\n",
+        );
+        let out = call(&r, Some("new"), None, &[], false, false);
+        assert_eq!(out.code, 0);
+        let notes = out
+            .stdout
+            .lines()
+            .find(|l| l.trim_start().starts_with("notes"))
+            .unwrap();
+        assert!(
+            notes.contains("ledger")
+                && notes.contains("(repo)")
+                && notes.contains("one per repository"),
+            "{notes}"
+        );
+        assert!(out.stdout.contains("broken: broken.md: "), "{}", out.stdout);
+        assert!(out.stdout.contains("worklog"));
+    }
+
+    #[test]
+    fn box_new_under_json_is_one_object() {
+        let r = Repo::new();
+        let v = parse(&call(&r, Some("new"), None, &[], false, true));
+        assert_eq!(v["shown"], true);
+        assert_eq!(v["templates"][0]["name"], "worklog");
+        assert_eq!(v["templates"][0]["origin"], "builtin");
+        assert_eq!(v["broken"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn box_new_json_object_carries_every_field_of_a_repository_template() {
+        let r = Repo::new();
+        r.write(
+            ".codescout/templates/notes.md",
+            "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+        );
+        r.write(".codescout/templates/broken.md", "no header\n");
+        let v = parse(&call(&r, Some("new"), None, &[], false, true));
+        let notes = v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "notes")
+            .unwrap();
+        assert_eq!(notes["lifetime"], "ledger");
+        assert_eq!(notes["singleton"], true);
+        assert_eq!(notes["summary"], "repo notes");
+        assert_eq!(notes["origin"], "repo");
+        assert_eq!(v["broken"][0]["file"], "broken.md");
+        assert!(v["broken"][0]["reason"].as_str().unwrap().len() > 3, "{v}");
+    }
+
+    #[test]
+    fn a_json_flag_after_the_key_new_belongs_to_the_binary() {
+        let r = Repo::new();
+        // `--json` after the first argument after `new` stays among the arguments for the parser.
+        let out = call(
+            &r,
+            Some("new"),
+            Some("worklog"),
+            &["x", "--json"],
+            false,
+            false,
+        );
+        assert_eq!(out.code, 2, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["done"], false, "{v}");
+    }
+
+    #[test]
+    fn help_names_new_at_the_root_only_and_the_card_is_unchanged() {
+        let r = Repo::new();
+        r.ledger("k");
+        let root = call(&r, Some("help"), None, &[], false, false);
+        assert_eq!(root.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
+        let boxed = call(&r, Some("k"), Some("help"), &[], false, false);
+        assert_eq!(boxed.stdout, core::CARD);
+        assert!(core::CARD.len() <= 800);
+    }
+
+    #[test]
+    fn help_new_in_a_box_is_the_script_lookup_of_that_box() {
+        let r = Repo::new();
+        r.ledger("k");
+        let none = call(&r, Some("k"), Some("help"), &["new"], false, false);
+        assert_eq!(none.code, 2, "{none:?}");
+        assert!(
+            none.stdout.starts_with("NOT DONE — no verb \"new\""),
+            "{none:?}"
+        );
+        r.write(
+            ".codescout/scripts/k/new.py",
+            "\"\"\"Makes a new thing.\"\"\"\n",
+        );
+        let some = call(&r, Some("k"), Some("help"), &["new"], false, false);
+        assert_eq!(some.stdout, "Makes a new thing.\n");
+    }
+
+    // mutation: drop `!new_asks_for_help(args)` from `is_make`: `new worklog x --title T -h` would
+    // make the box `x` (the binary test `every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing`
+    // reads the same guard through the real make path).
+    #[test]
+    fn only_a_template_after_new_without_a_help_request_is_a_make() {
+        let make = |key, verb, rest: &[&str], help| is_make(&args_of(key, verb, rest, help));
+        assert!(make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T"],
+            false
+        ));
+        assert!(make(Some("new"), Some("worklog"), &[], false));
+        // The list, and each spelling of the help of `new`, make nothing.
+        assert!(!make(Some("new"), None, &[], false));
+        assert!(!make(Some("new"), None, &[], true));
+        assert!(!make(Some("new"), None, &["--help"], false));
+        assert!(!make(Some("new"), Some("worklog"), &["--help"], false));
+        assert!(!make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T", "-h"],
+            false
+        ));
+        assert!(!make(
+            Some("new"),
+            Some("worklog"),
+            &["x", "--title", "T", "--help"],
+            false
+        ));
+        // `new` is reserved at the key position only: a box's verb `new` is a script verb.
+        assert!(!make(Some("l"), Some("new"), &["x"], false));
+        assert!(!make(Some("help"), Some("new"), &[], false));
+        assert!(!make(None, None, &[], false));
+    }
+
+    #[test]
+    fn every_way_to_ask_for_the_help_of_new_prints_its_usage_and_makes_nothing() {
+        let r = Repo::new();
+        for (key, verb, args, help) in [
+            (Some("help"), Some("new"), vec![], false),
+            (Some("new"), None, vec![], true),
+            (Some("new"), None, vec!["--help"], false),
+            (Some("new"), Some("worklog"), vec!["--help"], false),
+            (
+                Some("new"),
+                Some("worklog"),
+                vec!["x", "--title", "T", "-h"],
+                false,
+            ),
+        ] {
+            let out = call(&r, key, verb, &args, help, false);
+            assert_eq!(out.code, 0, "{key:?} {verb:?} {args:?}");
+            assert_eq!(out.stdout, new::NEW_USAGE, "{key:?} {verb:?} {args:?}");
+        }
+        assert!(!r.path().join("docs/trackers/streams/x").exists());
+        let v = parse(&call(&r, Some("new"), None, &[], true, true));
+        assert_eq!(v["help"], new::NEW_USAGE);
+    }
+
+    #[test]
+    fn the_first_session_call_of_new_puts_the_card_before_the_list_and_the_second_does_not() {
+        let r = Repo::new();
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("s-new", hints.path());
+        let first = call_in(&r, &s, Some("new"), None, &[], false);
+        assert_eq!(first.code, 0, "{first:?}");
+        assert!(
+            first.stdout.starts_with(&format!("{}\n", core::CARD)),
+            "{}",
+            first.stdout
+        );
+        assert!(first.stdout.contains("\ntemplates"), "{}", first.stdout);
+        let second = call_in(&r, &s, Some("new"), None, &[], false);
+        assert!(second.stdout.starts_with("templates"), "{}", second.stdout);
+        // Under --json the card is a key of the object, and the object stays the answer.
+        let hints = tempfile::tempdir().unwrap();
+        let s = session("s-new-json", hints.path());
+        let v = parse(&call_in(&r, &s, Some("new"), None, &[], true));
+        assert_eq!(v["core_card"], core::CARD, "{v}");
+        assert_eq!(v["shown"], true);
+        assert!(v.get("core").is_none(), "{v}");
+    }
+
+    #[test]
+    fn the_input_of_a_row_of_new_is_the_verb_new_under_a_null_key() {
+        let input = |key, verb, rest: &[&str], help| usage_input(&args_of(key, verb, rest, help));
+        let want =
+            |verb: &str, rest: &[&str]| Some(json!({"key": null, "verb": verb, "args": rest}));
+        assert_eq!(input(Some("new"), None, &[], false), want("new", &[]));
+        assert_eq!(
+            input(
+                Some("new"),
+                Some("worklog"),
+                &["x", "--title", "A B", "--json"],
+                false
+            ),
+            want("new", &["worklog", "x", "--title", "A B"])
+        );
+        assert_eq!(
+            input(Some("new"), Some("worklog"), &["--json", "x"], false),
+            want("new", &["worklog", "x"])
+        );
+        // Help of `new` is one row in every spelling: the verb is `help`, the argument is `new`.
+        for (key, verb, rest, help) in [
+            (Some("help"), Some("new"), vec![], false),
+            (Some("help"), Some("new"), vec!["--json"], false),
+            (Some("new"), None, vec![], true),
+            (Some("new"), None, vec!["--help"], false),
+            (Some("new"), None, vec!["-h"], false),
+            (Some("new"), Some("worklog"), vec!["--help"], false),
+            (
+                Some("new"),
+                Some("worklog"),
+                vec!["x", "-h", "--json"],
+                false,
+            ),
+            (Some("new"), Some("worklog"), vec!["x"], true),
+        ] {
+            assert_eq!(
+                input(key, verb, &rest, help),
+                want("help", &["new"]),
+                "{key:?} {verb:?} {rest:?} {help}"
+            );
+        }
+        // A box named like a verb of `new` is untouched: `box k new` is a script verb of `k`, recorded
+        // under the key `k` like any script verb, never as the `new` command with a null key.
+        assert_eq!(
+            input(Some("k"), Some("new"), &["x"], false),
+            Some(serde_json::json!({"key": "k", "verb": "new", "args": ["x"]}))
+        );
+    }
+
+    #[test]
+    fn help_under_json_is_one_object() {
+        let r = Repo::new();
+        r.ledger("k");
+        let out = call(&r, Some("k"), Some("help"), &[], false, true);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.ends_with('\n'), "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true);
+        assert_eq!(v["help"], core::CARD);
+    }
+
+    #[test]
+    fn help_of_a_verb_prints_that_verb() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(
+            ".codescout/scripts/k/note.py",
+            "\"\"\"Files a note.\"\"\"\n",
+        );
+        let core_verb = call(&r, Some("k"), Some("help"), &["list"], false, false);
+        assert_eq!(core_verb.code, 0, "{core_verb:?}");
+        assert!(core_verb.stdout.contains("codescout box <key> list"));
+        let script = call(&r, Some("k"), Some("help"), &["note"], false, false);
+        assert!(script.stdout.contains("Files a note."), "{script:?}");
+        // `box help list` has no key, so the verb is looked up in the core and the root box.
+        let no_key = call(&r, Some("help"), Some("list"), &[], false, false);
+        assert!(
+            no_key.stdout.contains("codescout box <key> list"),
+            "{no_key:?}"
+        );
+    }
+
+    #[test]
+    fn help_of_an_unknown_verb_is_not_done_and_names_the_verbs() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(".codescout/scripts/k/note.py", "\"\"\"N.\"\"\"\n");
+        let out = call(&r, Some("k"), Some("help"), &["nope"], false, false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout.contains("list") && out.stdout.contains("note"),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_help_flag_after_a_verb_asks_for_that_verbs_help() {
+        let r = Repo::new();
+        r.ledger("k");
+        r.write(
+            ".codescout/scripts/k/note.py",
+            "\"\"\"Files a note.\"\"\"\n",
+        );
+        // The flag the parser took before the arguments started.
+        let core_verb = call(&r, Some("k"), Some("list"), &[], true, false);
+        assert!(
+            core_verb.stdout.contains("codescout box <key> list"),
+            "{core_verb:?}"
+        );
+        let script = call(&r, Some("k"), Some("note"), &[], true, false);
+        assert!(script.stdout.contains("Files a note."), "{script:?}");
+        // Among the arguments of a core verb it is the core verb's help.
+        for flag in ["--help", "-h"] {
+            let out = call(&r, Some("k"), Some("find"), &[flag], false, false);
+            assert_eq!(out.code, 0, "{out:?}");
+            assert!(out.stdout.contains("codescout box <key> find"), "{out:?}");
+        }
+        // Among the arguments of a script verb it stays the script's: the script is reached.
+        let out = call(
+            &r,
+            Some("k"),
+            Some("note"),
+            &["title", "--help"],
+            false,
+            false,
+        );
+        assert!(out.stdout.contains("no codescout binary"), "{out:?}");
+    }
+
+    #[test]
+    fn help_with_no_key_prints_the_help_of_box_itself() {
+        let r = Repo::new();
+        let out = call(&r, None, None, &[], true, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.contains("Project root override"), "{out:?}");
     }
 
     #[test]

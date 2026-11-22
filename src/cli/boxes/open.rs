@@ -9,14 +9,16 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
-use super::names::{folders, plain_name, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use super::names::{folders, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use super::read::{clipped_to, UNREAD_PATH_CLIP};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::identity::repo_name;
-use crate::librarian::lifecycle::collection::{load_collection, CollectionLoadError};
+use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
 use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
 use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+use crate::librarian::lifecycle::schema::StatusClass;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
 /// The index of the root box, repo-relative.
@@ -28,6 +30,16 @@ fn lifecycle_word(l: Lifecycle) -> &'static str {
         Lifecycle::Ledger => "ledger",
         Lifecycle::Stream => "stream",
         Lifecycle::Temp => "temp",
+    }
+}
+
+/// The word a schema uses for the status class `c`.
+fn class_word(c: StatusClass) -> &'static str {
+    match c {
+        StatusClass::Open => "open",
+        StatusClass::Blocked => "blocked",
+        StatusClass::Deferred => "deferred",
+        StatusClass::Terminal => "terminal",
     }
 }
 
@@ -71,13 +83,31 @@ fn readme_body(root: &Path, dir: &str) -> Result<String> {
     })
 }
 
-/// Open the box of the collection `key`: the readme body, the hot view as `codescout hot-view`
-/// prints it, then the verbs. An error is a `NOT SHOWN` reason.
+/// What the open view adds to the description of a box's `check.py`.
+const AFTER_CHECK: &str = "(runs after the core check)";
+
+/// The own verbs of the box `key` as the open view lists them, sorted by name: its verbs, and its
+/// `check.py`, which the core `check` runs after its findings (`true` marks it).
+fn own_verbs(root: &Path, key: &str) -> Vec<(Verb, bool)> {
+    let mut list: Vec<(Verb, bool)> = verbs(root, Some(key))
+        .into_iter()
+        .map(|v| (v, false))
+        .chain(script(root, Some(key), "check").map(|v| (v, true)))
+        .collect();
+    list.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    list
+}
+
+/// Open the box of the collection `key`: what the box declares (its title, kinds, fields and
+/// statuses), its own verbs (its `check.py` among them, marked as running after the core `check`)
+/// and the scripts a core verb shadows, the hot view as `codescout
+/// hot-view` prints it, then the readme body. An error is a `NOT SHOWN` reason. The line or card of
+/// the core that comes first is the caller's.
 pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<Outcome> {
     plain_name(key).map_err(|e| anyhow!(e))?;
-    let loaded = load_collection(root, key)?;
+    let loaded = load_collection_lenient(root, key)?;
     let readme = readme_body(root, &loaded.dir)?;
-    let hot = hot_view::evaluate(
+    let hot = hot_view::evaluate_without_unread_note(
         &HotViewArgs {
             collection: key.to_string(),
             project: Some(root.to_path_buf()),
@@ -89,29 +119,106 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
     if hot.code != 0 {
         return Ok(hot);
     }
-    let list = verbs(root, Some(key));
+    let schema = loaded.schema();
+    let list = own_verbs(root, key);
+    let shadowed = shadowed(root, key);
+    let fields: Vec<&str> = schema.fields.keys().map(String::as_str).collect();
     let stdout = if json {
         let hot: Value = serde_json::from_str(&hot.stdout)?;
+        let statuses: serde_json::Map<String, Value> = schema
+            .statuses
+            .iter()
+            .map(|(name, class)| (name.clone(), json!(class_word(*class))))
+            .collect();
         let value = json!({
             "shown": true,
             "key": key,
-            "readme": readme,
+            "schema": {
+                "title": schema.title,
+                "kinds": schema.entry_kinds,
+                "fields": fields,
+                "statuses": statuses,
+                "initial_status": schema.initial_status,
+            },
+            "verbs": list.iter().map(|(v, after_check)| {
+                let mut value = verb_json(v);
+                if *after_check {
+                    value["runs_after_core_check"] = json!(true);
+                }
+                value
+            }).collect::<Vec<_>>(),
+            "shadowed": shadowed,
+            "unread": loaded.unread.iter().map(|u| json!({"path": u.rel_path, "reason": u.reason})).collect::<Vec<_>>(),
             "hot_view": hot,
-            "verbs": list.iter().map(verb_json).collect::<Vec<_>>(),
+            "readme": readme,
         });
         format!("{value}\n")
     } else {
-        let mut text = String::new();
-        if !readme.is_empty() {
-            text.push_str(&readme);
-            text.push_str("\n\n");
+        let mut text = format!(
+            "{key} ({}): {}\n",
+            lifecycle_word(loaded.lifecycle),
+            schema.title
+        );
+        if !schema.entry_kinds.is_empty() {
+            let _ = writeln!(text, "kinds: {}", schema.entry_kinds.join(", "));
         }
+        if !fields.is_empty() {
+            let _ = writeln!(text, "fields: {}", fields.join(", "));
+        }
+        let statuses: Vec<String> = schema
+            .statuses
+            .iter()
+            .map(|(name, class)| format!("{name} ({})", class_word(*class)))
+            .collect();
+        let _ = writeln!(
+            text,
+            "statuses: {}; a new entry starts as {}",
+            statuses.join(", "),
+            schema.initial_status
+        );
+        if !loaded.unread.is_empty() {
+            let paths: Vec<String> = loaded
+                .unread
+                .iter()
+                .map(|u| clipped_to(&u.rel_path, UNREAD_PATH_CLIP))
+                .collect();
+            let _ = writeln!(
+                text,
+                "{} not read: {}",
+                count_files(paths.len()),
+                paths.join(", ")
+            );
+        }
+        let lines: Vec<Verb> = list
+            .iter()
+            .map(
+                |(v, after_check)| match (after_check, v.description.is_empty()) {
+                    (false, _) => v.clone(),
+                    (true, true) => Verb {
+                        description: AFTER_CHECK.to_string(),
+                        ..v.clone()
+                    },
+                    (true, false) => Verb {
+                        description: format!("{} {AFTER_CHECK}", v.description),
+                        ..v.clone()
+                    },
+                },
+            )
+            .collect();
+        text.push_str(&verb_lines("own verbs", &lines));
+        if !shadowed.is_empty() {
+            let _ = writeln!(text, "shadowed scripts, never run: {}", shadowed.join(", "));
+        }
+        text.push('\n');
         text.push_str(&hot.stdout);
         if !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push('\n');
-        text.push_str(&verb_lines("verbs", &list));
+        if !readme.is_empty() {
+            text.push('\n');
+            text.push_str(&readme);
+            text.push('\n');
+        }
         text
     };
     Ok(Outcome { code: 0, stdout })
@@ -216,6 +323,13 @@ struct CollectionLine {
     hot: Option<usize>,
     /// Why it could not be loaded.
     problem: Option<String>,
+    /// How many entry files of it could not be read; the rest of it loaded.
+    unread: usize,
+}
+
+/// `1 file`, `2 files`.
+fn count_files(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
 /// Every live collection, by key. A folder with no readme is no collection and is left out.
@@ -228,10 +342,11 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     }
     let mut out = Vec::new();
     for key in keys {
-        match load_collection(root, &key) {
+        match load_collection_lenient(root, &key) {
             Ok(loaded) => out.push(CollectionLine {
                 hot: build_hot_view(&loaded, today).ok().map(|v| v.hot),
                 lifecycle: lifecycle_word(loaded.lifecycle),
+                unread: loaded.unread.len(),
                 key,
                 problem: None,
             }),
@@ -239,6 +354,7 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
             Err(e) => out.push(CollectionLine {
                 lifecycle: "unknown",
                 hot: None,
+                unread: 0,
                 problem: Some(hot_view::one_line(&anyhow!(e))),
                 key,
             }),
@@ -307,6 +423,7 @@ pub fn open_root(
                 "lifecycle": c.lifecycle,
                 "hot": c.hot,
                 "problem": c.problem,
+                "unread": c.unread,
             })).collect::<Vec<_>>(),
             "root_verbs": root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
             "memory_topics": topics,
@@ -344,6 +461,15 @@ pub fn open_root(
                 match (&c.problem, c.hot) {
                     (Some(p), _) => {
                         let _ = writeln!(t, "- {} (cannot be loaded): {p}", c.key);
+                    }
+                    (None, Some(h)) if c.unread > 0 => {
+                        let _ = writeln!(
+                            t,
+                            "- {} ({}): {h} hot; {} not read",
+                            c.key,
+                            c.lifecycle,
+                            count_files(c.unread)
+                        );
                     }
                     (None, Some(h)) => {
                         let _ = writeln!(t, "- {} ({}): {h} hot", c.key, c.lifecycle);
@@ -505,6 +631,141 @@ mod tests {
         assert!(c[0]["hot"].is_null(), "{c:?}");
         let problem = c[0]["problem"].as_str().unwrap();
         assert!(problem.contains("readme.md"), "{problem}");
+    }
+
+    /// A checkout holding `files` (bytes, so a file can be non-UTF-8) and an empty `.git` folder.
+    fn checkout(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join(".git")).unwrap();
+        for (rel, bytes) in files {
+            let path = d.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        d
+    }
+
+    fn open_s(d: &tempfile::TempDir, json: bool) -> Outcome {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        open_box(d.path(), "s", today, json).unwrap()
+    }
+
+    const BAD: &[u8] = &[0xff, 0xfe, b'\n'];
+
+    #[test]
+    fn the_open_view_of_a_box_with_a_file_that_is_not_utf8_says_so_in_one_line() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-first.md",
+                OPEN_ENTRY.as_bytes(),
+            ),
+            ("docs/trackers/streams/s/bad.md", BAD),
+        ]);
+        let out = open_s(&d, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("statuses: "))
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert_eq!(
+            lines[at + 1],
+            "1 file not read: docs/trackers/streams/s/bad.md",
+            "{out:?}"
+        );
+        assert!(
+            out.stdout.contains("[[2026-11-17-first]]"),
+            "the rest is shown: {out:?}"
+        );
+        assert_eq!(
+            out.stdout.matches("not read").count(),
+            1,
+            "said once, not again by the hot view: {out:?}"
+        );
+    }
+
+    #[test]
+    fn the_open_view_names_every_unread_file_in_the_plural_line() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            ("docs/trackers/streams/s/a.md", BAD),
+            ("docs/trackers/streams/s/b.md", BAD),
+        ]);
+        let out = open_s(&d, false);
+        assert!(
+            out.stdout.contains(
+                "\n2 files not read: docs/trackers/streams/s/a.md, docs/trackers/streams/s/b.md\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn the_open_view_json_lists_the_unread_files_and_a_clean_box_lists_none() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            ("docs/trackers/streams/s/bad.md", BAD),
+        ]);
+        let v: Value = serde_json::from_str(&open_s(&d, true).stdout).unwrap();
+        let unread = v["unread"].as_array().unwrap();
+        assert_eq!(unread.len(), 1, "{v}");
+        assert_eq!(unread[0]["path"], "docs/trackers/streams/s/bad.md");
+        assert!(
+            unread[0]["reason"].as_str().is_some_and(|r| !r.is_empty()),
+            "{v}"
+        );
+        let clean = checkout(&[(
+            "docs/trackers/streams/s/readme.md",
+            STREAM_README.as_bytes(),
+        )]);
+        let v: Value = serde_json::from_str(&open_s(&clean, true).stdout).unwrap();
+        assert_eq!(v["unread"], json!([]), "{v}");
+        let text = open_s(&clean, false).stdout;
+        assert!(!text.contains("not read"), "{text}");
+    }
+
+    #[test]
+    fn the_root_lists_a_box_with_a_file_that_is_not_utf8_as_loaded_with_its_unread_count() {
+        let d = checkout(&[
+            (
+                "docs/trackers/streams/s/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            (
+                "docs/trackers/streams/s/2026-11-17-first.md",
+                OPEN_ENTRY.as_bytes(),
+            ),
+            ("docs/trackers/streams/s/bad.md", BAD),
+        ]);
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let json: Value = serde_json::from_str(
+            &open_root(d.path(), Err("none"), today, true)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let c = &json["collections"][0];
+        assert_eq!(c["lifecycle"], "stream", "{json}");
+        assert_eq!(c["hot"], 1, "{json}");
+        assert!(c["problem"].is_null(), "{json}");
+        assert_eq!(c["unread"], 1, "{json}");
+        let text = open_root(d.path(), Err("none"), today, false)
+            .unwrap()
+            .stdout;
+        assert!(
+            text.contains("\n- s (stream): 1 hot; 1 file not read\n"),
+            "{text}"
+        );
     }
 
     /// `git` is built by `git_command`, so inspecting that one builder covers it. The process

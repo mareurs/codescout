@@ -1,0 +1,225 @@
+//! End-to-end: how the ending of a real `codescout` server is written down
+//! (docs/trackers/codescout-usage-frictions.md U-62).
+//!
+//! A server that ended while its client lived left nothing behind: the next server's slot sweep
+//! removed its file, and the diagnostic log that could have said why is pruned by the same
+//! start-up. Now a server that leaves by a path it sees (SIGTERM, its client closing stdin) writes
+//! the reason into its own slot, and the sweep that later finds a slot gone appends one line to
+//! `servers/ended.log` with that reason, or `null` when the server never said (SIGKILL, a crash).
+//!
+//! Run with: `cargo test --test server_exit_record`
+
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+fn binary_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_codescout"))
+}
+
+async fn send(stdin: &mut ChildStdin, msg: &serde_json::Value) {
+    let mut line = msg.to_string();
+    line.push('\n');
+    stdin.write_all(line.as_bytes()).await.unwrap();
+    stdin.flush().await.unwrap();
+}
+
+async fn recv_id(reader: &mut BufReader<ChildStdout>, id: u64) {
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .await
+            .expect("read server stdout");
+        assert!(n > 0, "server stdout closed unexpectedly");
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+            if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
+                return;
+            }
+        }
+    }
+}
+
+struct Server {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    _stdout: BufReader<ChildStdout>,
+    pid: u32,
+}
+
+/// A real server on `project`, its state redirected into `state` so nothing here touches the
+/// developer's live slots, ledgers or catalog (see tests/cross_process_write_lock.rs).
+async fn start_server(project: &Path, state: &Path) -> Server {
+    let librarian_ws = state.join("workspace.toml");
+    std::fs::write(&librarian_ws, "").unwrap();
+    let mut child = Command::new(binary_path())
+        .args(["start", "--project", project.to_str().unwrap()])
+        .env("XDG_STATE_HOME", state)
+        .env("LIBRARIAN_WORKSPACE", &librarian_ws)
+        .env("LIBRARIAN_DB", state.join("catalog.db"))
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn codescout");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    send(
+        &mut stdin,
+        &serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                       "clientInfo": {"name": "test", "version": "0.1"}}
+        }),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(30), recv_id(&mut stdout, 1))
+        .await
+        .expect("no initialize response within 30 s");
+    send(
+        &mut stdin,
+        &serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}),
+    )
+    .await;
+    let pid = child.id().expect("a running child has a pid");
+    Server {
+        child,
+        stdin: Some(stdin),
+        _stdout: stdout,
+        pid,
+    }
+}
+
+fn servers_dir(state: &Path) -> std::path::PathBuf {
+    state.join("codescout").join("servers")
+}
+
+fn slot(state: &Path, pid: u32) -> serde_json::Value {
+    let text = std::fs::read_to_string(servers_dir(state).join(format!("{pid}.json")))
+        .expect("the server's slot exists");
+    serde_json::from_str(&text).expect("the slot is JSON")
+}
+
+async fn signal(pid: u32, name: &str) {
+    let status = Command::new("kill")
+        .arg(format!("-{name}"))
+        .arg(pid.to_string())
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success(), "kill -{name} {pid}");
+}
+
+async fn ended(server: &mut Server) {
+    tokio::time::timeout(Duration::from_secs(40), server.child.wait())
+        .await
+        .expect("the server did not end within 40 s")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_server_that_is_sent_sigterm_writes_that_into_its_slot() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut server = start_server(project.path(), state.path()).await;
+    assert!(
+        slot(state.path(), server.pid)["exit"].is_null(),
+        "a running server has no exit on record"
+    );
+    signal(server.pid, "TERM").await;
+    // The marker is written the moment the signal is seen. The process itself may linger while the
+    // client holds stdin open (U-63), so wait for the marker, not for the exit, and then end it.
+    let mut marked = false;
+    for _ in 0..100 {
+        if !slot(state.path(), server.pid)["exit"].is_null() {
+            marked = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(marked, "no exit written within 10 s of SIGTERM");
+    let slot_after = slot(state.path(), server.pid);
+    signal(server.pid, "KILL").await;
+    ended(&mut server).await;
+    assert_eq!(slot_after["exit"], "SIGTERM", "{slot_after}");
+    assert!(slot_after["exit_at"].is_string(), "{slot_after}");
+}
+
+/// docs/trackers/codescout-usage-frictions.md U-63: after a handled SIGTERM the server finished its
+/// shutdown and then stayed alive, because the runtime waited for the blocked read of stdin; only a
+/// SIGKILL, or the client closing the pipe, ended it. A client that waits for a graceful exit waited
+/// for ever.
+#[tokio::test]
+async fn a_server_sent_sigterm_exits_while_its_client_still_holds_stdin_open() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut server = start_server(project.path(), state.path()).await;
+    // Past the handshake the serve loop is waiting on its select; give it a moment to get there.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    signal(server.pid, "TERM").await;
+    let status = match tokio::time::timeout(Duration::from_secs(10), server.child.wait()).await {
+        Ok(status) => status.unwrap(),
+        Err(_) => {
+            signal(server.pid, "KILL").await;
+            ended(&mut server).await;
+            panic!("the server did not exit within 10 s of SIGTERM while stdin was open");
+        }
+    };
+    assert!(
+        status.success(),
+        "a handled SIGTERM is a clean exit: {status:?}"
+    );
+    assert!(
+        server.stdin.is_some(),
+        "the client's end of stdin was still open the whole time"
+    );
+}
+
+#[tokio::test]
+async fn a_server_whose_client_closes_stdin_writes_that_the_service_ended() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut server = start_server(project.path(), state.path()).await;
+    drop(server.stdin.take());
+    ended(&mut server).await;
+    let slot = slot(state.path(), server.pid);
+    let exit = slot["exit"].as_str().unwrap_or("");
+    assert!(exit.starts_with("service:"), "{slot}");
+}
+
+#[tokio::test]
+async fn a_server_killed_outright_says_nothing_and_the_next_server_records_it_as_gone() {
+    let project = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut first = start_server(project.path(), state.path()).await;
+    signal(first.pid, "KILL").await;
+    ended(&mut first).await;
+    assert!(
+        slot(state.path(), first.pid)["exit"].is_null(),
+        "SIGKILL cannot be handled, so no reason is written"
+    );
+
+    let mut second = start_server(project.path(), state.path()).await;
+    let log = std::fs::read_to_string(servers_dir(state.path()).join("ended.log"))
+        .expect("the second server's start swept the first's slot and wrote it down");
+    let line: serde_json::Value = log
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|l| l["pid"] == first.pid)
+        .unwrap_or_else(|| panic!("no line for pid {}: {log}", first.pid));
+    assert!(line["exit"].is_null(), "{line}");
+    assert_eq!(
+        line["ppid_alive"], true,
+        "this test process is the parent: {line}"
+    );
+    assert!(
+        !servers_dir(state.path())
+            .join(format!("{}.json", first.pid))
+            .exists(),
+        "the swept slot is gone"
+    );
+    signal(second.pid, "KILL").await;
+    ended(&mut second).await;
+}

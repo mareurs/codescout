@@ -39,6 +39,8 @@ MIXED = [
     ("call:doc", "2026-11-19 10:00:00", "success", "s2"),
     ("call:read_file", "2026-11-20 10:00:00", "success", "s3"),
     ("call:read_file", "2026-11-20 11:00:00", "error", "s3"),
+    ("call:box", "2026-11-20 12:00:00", "error", "s4"),
+    ("call:py", "2026-11-20 13:00:00", "success", "s5"),
 ]
 
 
@@ -53,7 +55,7 @@ def test_the_overview_counts_mcp_calls_and_reports_every_door_row_apart(tmp_path
         "from_date": "2026-11-18",
         "to_date": "2026-11-18",
         "sessions": 1,
-        "door_calls": 3,
+        "door_calls": 5,
     }
 
 
@@ -62,7 +64,7 @@ def test_a_database_of_door_rows_alone_has_no_mcp_calls(tmp_path):
     cur = conn.execute(query_after("**A. Overview**"))
     result = dict(zip([c[0] for c in cur.description], cur.fetchone()))
     assert result["total_calls"] == 0
-    assert result["door_calls"] == 3
+    assert result["door_calls"] == 5
     assert result["sessions"] == 0
     assert result["error_pct"] is None
 

@@ -57,6 +57,11 @@ use crate::util::fs::to_forward_slash;
 pub struct ServerEnv {
     /// `CODESCOUT_PROBE` — registers the oversized-description probe tool.
     pub probe: bool,
+    /// `CODESCOUT_GUARDS` — strictness of the `run_command` speed-bump gates (built-in
+    /// dangerous-command patterns, source-file shell block, IL-3 pipe refusal). `from_env` resolves unset to
+    /// `Permissive`; `Default` is `Strict`, so every test environment keeps the gates until
+    /// it says otherwise.
+    pub guard_mode: crate::util::path_security::GuardMode,
     /// `CLAUDE_CODE_SESSION_ID` — correlation id for `usage.db`. NOT the ledger
     /// key: see `session_id_explicit` / `harness_session_ids`, which resolve the
     /// ledger's identity under different collision requirements.
@@ -144,6 +149,7 @@ impl ServerEnv {
                 .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v)))
                 .collect(),
             guide_hints_dir: None,
+            guard_mode: crate::util::path_security::GuardMode::from_process_env(),
             guide_idle_ttl: std::env::var("CODESCOUT_GUIDE_TTL_SECS")
                 .ok()
                 .and_then(|v| parse_guide_idle_ttl(&v)),
@@ -386,6 +392,9 @@ impl CodeScoutServer {
         debug: bool,
         env: ServerEnv,
     ) -> Self {
+        // The gates' strictness is a process-level choice made at the edge, so it is stamped
+        // on the agent here, before any tool context clones it.
+        let agent = agent.with_guard_mode(env.guard_mode);
         let status = agent.project_status().await;
         let instructions = crate::prompts::build_server_instructions(status.as_ref());
         let mut tools: Vec<Arc<dyn Tool>> = vec![
@@ -511,9 +520,10 @@ impl CodeScoutServer {
         // Published ONLY here — see `src/tools/rendezvous.rs` module doc for why
         // this must not move into any shared init path that `codescout mux` also
         // runs (W-47, docs/trackers/bug-fix-session-log.md).
-        let servers_dir = env.servers_dir.clone().or_else(|| {
-            crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("servers"))
-        });
+        let servers_dir = env
+            .servers_dir
+            .clone()
+            .or_else(crate::tools::rendezvous::default_servers_dir);
         let rendezvous = Arc::new(parking_lot::Mutex::new(
             crate::tools::rendezvous::Rendezvous::publish(servers_dir, session_key.id()),
         ));
@@ -1283,10 +1293,11 @@ impl CodeScoutServer {
             )));
         }
 
-        // The `Substitutable` half of `## Project Status`, which the 2048-char instructions
-        // channel could not carry — with custom instructions present, several of these
-        // segments never arrived at all. Here they arrive whole: no fitting, no memory-name
-        // cap, no trim note.
+        // The half of `## Project Status` that the 2048-char instructions channel could not
+        // carry: the `Substitutable` segments, and the user's own custom instructions when they
+        // did not fit (the trim note says they left; this is where they went). With custom
+        // instructions present, several of these segments never arrived at all. Here they arrive
+        // whole: no fitting, no memory-name cap, no trim note.
         //
         // Status is fetched only when the gate is open, so the ordinary path costs one
         // relaxed atomic load and nothing else. The gate is claimed AFTER the block is
@@ -2329,6 +2340,23 @@ impl CodeScoutServer {
                     result
                         .content
                         .push(crate::tools::guide_emit::trailing_block(text));
+                }
+                // A refusal that tells the agent to call `doc(action=…)` names a tool it cannot
+                // call when `doc` is not on the MCP list; say what the same words are through
+                // the shell. docs/trackers/codescout-usage-frictions.md U-58
+                let refusal_text = result
+                    .content
+                    .iter()
+                    .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if let Some(note) = crate::prompts::door_note(
+                    &refusal_text,
+                    self.current_capabilities().await.doc_over_mcp,
+                ) {
+                    result
+                        .content
+                        .push(crate::tools::guide_emit::trailing_block(note));
                 }
                 result
             }
@@ -3662,19 +3690,26 @@ pub async fn run(
                 .await
                 .map_err(|e| anyhow::anyhow!("MCP server error: {}", e))?;
 
-            // Wait for service to end OR shutdown signal OR the idle window to elapse
-            tokio::select! {
+            // Wait for service to end OR shutdown signal OR the idle window to elapse. The reason is
+            // also written into this server's slot on the way out, so a server that is later found
+            // gone can be told apart from one that left by a path it saw (U-62).
+            let exit_reason: String = tokio::select! {
                 result = service.waiting() => {
                     match result {
-                        Ok(reason) => tracing::info!(instance = %instance_tag, ?reason, "service_exit"),
+                        Ok(reason) => {
+                            tracing::info!(instance = %instance_tag, ?reason, "service_exit");
+                            format!("service:{reason:?}")
+                        }
                         Err(e) => {
                             tracing::info!(instance = %instance_tag, %e, "service_exit join_error");
+                            crate::tools::rendezvous::mark_exit_for_this_server(&format!("join_error:{e}"));
                             return Err(anyhow::anyhow!("MCP server exited: {}", e));
                         }
                     }
                 }
                 reason = shutdown_signal() => {
                     tracing::info!(instance = %instance_tag, reason, "service_exit");
+                    reason.to_string()
                 }
                 _ = idle_watchdog(idle_after, last_activity) => {
                     tracing::info!(
@@ -3683,8 +3718,10 @@ pub async fn run(
                         idle_shutdown_secs = idle_after.map(|d| d.as_secs()),
                         "service_exit"
                     );
+                    "idle_timeout".to_string()
                 }
-            }
+            };
+            crate::tools::rendezvous::mark_exit_for_this_server(&exit_reason);
 
             // Gracefully shut down all LSP servers. Bounded: a wedged LSP client must
             // never keep this process alive past a signal that asked it to exit — see
@@ -3950,6 +3987,34 @@ mod tests {
             server.find_tool("peer").is_some(),
             "CODESCOUT_PEER_ENABLED=1 must register peer"
         );
+    }
+
+    /// The mode is resolved at the edge (`ServerEnv`) and reaches the security config every
+    /// tool call reads. Asserted at that read, not at the field: a stamp that never reached
+    /// `security_config` would pass a field check and gate nothing.
+    #[tokio::test]
+    async fn from_parts_with_env_stamps_the_guard_mode_on_the_security_config() {
+        use crate::util::path_security::GuardMode;
+        assert_eq!(ServerEnv::default().guard_mode, GuardMode::Strict);
+        for mode in [GuardMode::Permissive, GuardMode::Strict] {
+            let dir = tempdir().unwrap();
+            let codescout_dir = dir.path().join(".codescout");
+            std::fs::create_dir_all(&codescout_dir).unwrap();
+            std::fs::write(codescout_dir.join("librarian-workspace.toml"), "").unwrap();
+            let env = ServerEnv {
+                guard_mode: mode,
+                ..test_env(dir.path())
+            };
+            let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+            let lsp = LspManager::new_arc();
+            let server = CodeScoutServer::from_parts_with_env(agent, lsp, false, env).await;
+            assert_eq!(server.agent.security_config().await.guard_mode, mode);
+            assert_eq!(
+                server.agent.security_config_for(None).await.guard_mode,
+                mode,
+                "the pinned-call path stamps it too"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -12619,6 +12684,86 @@ mod tests {
                 .contains(&"run_command"),
             "run_command must be advertised under the default \"warn\" mode"
         );
+    }
+
+    /// A ledger file: the guard refuses every access to it and its hint is written as `doc(action=…)`
+    /// calls. The fixture the guard's own tests use for the same refusal.
+    fn write_a_ledger(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(
+            root.join("docs/ledger.md"),
+            "---\nkind: template\nentry_prefix: F\n---\n\n## Prose\n",
+        )
+        .unwrap();
+    }
+
+    fn all_result_text(r: &CallToolResult) -> String {
+        r.content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// docs/trackers/codescout-usage-frictions.md U-58: with `[librarian] doc_over_mcp = false` the
+    /// guard's refusal still says `doc(action="get", …)`, which names a tool the agent cannot call.
+    #[tokio::test]
+    async fn a_refusal_that_names_doc_says_how_to_call_it_when_doc_is_not_an_mcp_tool() {
+        let (dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
+        ))
+        .await;
+        write_a_ledger(dir.path());
+        let r = server
+            .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(
+            text.contains("doc(action="),
+            "precondition: the refusal names doc as a call: {text}"
+        );
+        assert!(
+            text.contains("codescout call doc"),
+            "a refusal that names `doc(action=` must say the door when doc is not an MCP tool: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_names_doc_adds_no_door_note_when_doc_is_an_mcp_tool() {
+        let (dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = true\n",
+        ))
+        .await;
+        write_a_ledger(dir.path());
+        let r = server
+            .call_tool_by_name("read_file", serde_json::json!({"path": "docs/ledger.md"}))
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(text.contains("doc(action="), "precondition: {text}");
+        assert!(
+            !text.contains("codescout call doc"),
+            "no note where the tool is advertised: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_does_not_name_doc_adds_no_door_note_when_doc_is_not_an_mcp_tool() {
+        let (_dir, server) = make_server_with_project_toml(Some(
+            "[project]\nname = \"t\"\n\n[librarian]\ndoc_over_mcp = false\n",
+        ))
+        .await;
+        let r = server
+            .call_tool_by_name(
+                "read_file",
+                serde_json::json!({"path": "does-not-exist.md"}),
+            )
+            .await
+            .expect("dispatch ok");
+        let text = all_result_text(&r);
+        assert!(!text.contains("doc(action="), "precondition: {text}");
+        assert!(!text.contains("codescout call doc"), "{text}");
     }
 
     /// An unrecognised mode must leave `run_command` VISIBLE.

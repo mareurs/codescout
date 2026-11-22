@@ -11,7 +11,7 @@ tags:
 
 # Evidence — managed-artifact refusals lead with what is allowed and end in shell reads
 
-Ledger entry: FR-8 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editfile`, `readfile` and `docmem` miners; counts re-checked by the lead.
+Ledger entry: FR-8 in [2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end.md](../ledgers/frictions/2026-11-10-managed-artifact-refusals-lead-with-what-is-allowed-and-end.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`. Source: the `editfile`, `readfile` and `docmem` miners; counts re-checked by the lead.
 
 ## Scale
 

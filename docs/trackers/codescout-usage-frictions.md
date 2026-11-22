@@ -6,7 +6,7 @@ tags:
 - pika
 - iron-law
 - usage
-entry_high_water_U: 57
+entry_high_water_U: 63
 entry_prefix: U
 expects_augmentation: docs/augmentations/docs-trackers-codescout-usage-frictions.yaml
 ---
@@ -836,6 +836,165 @@ anchoring commit
 **Severity:** low (one wasted call per slip; no data loss since the guard blocks the read).
 
 **Status:** open. Candidate cause: tracker paths are listed in prose docs the model reads before it learns the catalog route; not verified.
+
+### U-58 — Refusal hints and guides name `doc(action=...)` as a tool call; with the tool gone, no text names `codescout call doc`
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`. After `/mcp` the tool list the harness announced (20 codescout tools) does not hold `doc`.
+
+**Pattern:** every pointer to the librarian door is written as an MCP call, and none names the shell door.
+
+**Evidence (each read in this session):**
+- `edit_file` with a `frontmatter` param on `docs/issues/2026-11-19-a-kept-ram-gate-lease-skips-slot-tend-...md`: refused, and the hint says `To change the FRONTMATTER: doc(action="update", id="1a6ad4aa9d098477", patch={status: "...", tags: [...]})`.
+- `read_file` on `docs/trackers/codescout-usage-frictions.md`: refused, and the hint says `Use artifact tools instead: ... doc(action="find", rel_path=...)`.
+- The auto-injected `get_guide('project-activation-bootstrap')`, Phase 0, uses `doc(action="find", kind="bug", ...)`.
+- `grep -c 'codescout call doc'` over `docs/TAXONOMY.md`, `src/prompts/*.md` and `docs/conventions/*.md` gave no hit (TAXONOMY holds 23 `doc(action` forms). The door is named only in bug files and research notes, for example `docs/issues/2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md`.
+
+**Cost:** I told the operator that the frontmatter of bug `1a6ad4aa9d098477` could not be updated and left its `unverified` field stale, until the operator said that `codescout doc` exists. No hint offered `codescout call doc '{...}'`, `codescout call doc --schema` or `codescout doc --help`.
+
+**Severity:** med (one blocked write; a session with no operator at hand would have stayed blocked).
+
+**Status:** partly fixed.
+
+**Correction, found 2026-11-21:** `.codescout/system-prompt.md` (3966 bytes) DOES say it, at lines 33, 34 and 39, with the rule that every `doc(action=...)` in a guide or memory is the door's JSON. It never reached the agent. The persistent instructions channel holds 2048 characters and the dynamic budget is a few hundred, so a custom prompt that does not fit was named in the trim note (`status trimmed: custom instructions`) and dropped. `persistent_status_segments` had promised an overflow to the response channel that no code did.
+
+**Fixed in `335eb81a8`:** the prompt now arrives whole in the first tool response, once per activation, and a prompt that fits stays in the persistent channel only. Test `a_custom_prompt_that_does_not_fit_the_instructions_channel_arrives_in_the_response_block`, red before the change. **Live check, 2026-11-21 13:3x, after `/mcp` with a binary built after `ae5c84086`:** the whole project prompt (`.codescout/system-prompt.md`, including the rule that names `codescout call doc`) arrived in a tool response, under `## Custom Instructions`, after the status block. It rode the third call after the reconnect (a `grep`); the first two calls (`run_command`) carried no block. Why the third and not the first is not shown.
+
+**Refusal hints fixed in `5d6f7ee55`:** one note, added where `dispatch_tool_call` assembles a refusal. When the refusal text contains `doc(action=` and `[librarian] doc_over_mcp` is false, a trailing block says that `doc` is not an MCP tool, that each `doc(action=...)` above is the same fields sent through `codescout call doc '{...}'` (inline JSON, `@file`, or `-` with a heredoc), and that `codescout call doc --schema` lists the fields. The text of the 22 forms in `src/util/librarian_guard.rs` and in `src/tools/read_file.rs` did not change. The note shows on every such refusal, not once per session, and never where `doc` is advertised. `prompts::door_note` decides it. Tests, red before the change: `a_refusal_that_names_doc_gets_the_door_note_when_doc_is_not_an_mcp_tool` (unit) and `a_refusal_that_names_doc_says_how_to_call_it_when_doc_is_not_an_mcp_tool` (a real `read_file` refusal on a ledger file). Three guards stay green: no note where `doc` is an MCP tool, none for a refusal that does not name `doc(action=`, none for text that only holds the word.
+
+**Live check, 2026-11-21 after `/mcp` (binary built from a tree that holds `5d6f7ee55`):** a `read_file` call with `heading` on `docs/trackers/codescout-usage-frictions.md` was refused with the old hint, and a second content block followed it with the note (`doc` is not an MCP tool in this project ... `codescout call doc '{"action": ..., ...}'` ... `--schema`). The same session, before the reconnect, ran the old binary and got the hint with no note. The first tool response after the reconnect (`workspace(activate)`) carried the whole custom prompt, so the first-call question of this entry has one answer here: first.
+
+**TAXONOMY fixed in `10873d73c`:** `docs/TAXONOMY.md` carries one blockquote under its first Note, before its first `doc(action=` form: where `doc` is not an MCP tool, send a call as `codescout call doc '{"action": ...}'`, `--schema` lists the fields, and every call on the page is written as `doc(action=...)`, which gives those fields. The 23 forms are unchanged on purpose: `every_taxonomy_append_entry_recipe_is_one_the_code_accepts` parses the append_entry recipes in the Main taxonomy table, and the notation is the field set that stays right in projects that advertise `doc`. Test `taxonomy_says_how_to_send_a_doc_call_before_its_first_doc_call` in `tests/doc_tool_refs.rs`: red when the sentence was absent, and red a second time on my own first wording, which put `doc(action=` ahead of the door. It asserts order (door before the first form), not wording.
+
+**Still open:** the guide text (for example `get_guide('project-activation-bootstrap')`, Phase 0) and the manual, memories and conventions that write `doc(action=...)`; not counted. The guides must stay repo-neutral (`CLAUDE.md`, Bug Tracking), and they ship to projects where `doc` is an MCP tool, so the shell route cannot go in them. They rely on the mapping rule in `.codescout/system-prompt.md`, which arrives whole, and on the refusal note when a refusal names the form. A refusal whose text holds the word `doc(` with a different spelling (for example `doc (action=`) gets no note.
+
+**Operator, 2026-11-21:** `doc` was removed from the MCP list on purpose, to surface frictions like this one and fix them test first.
+
+### U-59 — `edit_file` warns `syntax error detected after edit` on shell edits that pass `bash -n`: 3 of 3 warnings were false
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, three edits to bash files.
+
+**Pattern:** the result carries `warning: syntax error detected after edit — file may be malformed`. `bash -n` on the same file passed after each one (`SYNTAX-OK`). Larger batch edits to the same files gave no warning.
+
+**The three edits:** (1) in `scripts/slot-pool.sh`, one line replaced by `[ -z "$RAM_SKIP" ] || { echo "$RAM_SKIP" >&2; gate_pool_event ...; }` followed by `;;`; (2) in `tests/gate-slot.sh`, a trailing expected value changed from `"0"` to `"1"` after `grep -c '...' )"`; (3) in `scripts/slot-pool.sh`, an `if` branch that adds the redirection `{SLOT_FD}>&- &`.
+
+**Cost:** one extra `bash -n` call each. The larger risk: a warning that is wrong every time teaches the reader to skip it, and the day it is right it is skipped.
+
+**Severity:** low.
+
+**Status:** fixed in `466646394`.
+
+**Root cause (verified):** the warning comes from `crate::ast::has_syntax_errors`, a tree-sitter parse of the whole file. tree-sitter-bash mis-parses valid constructs such as `$((10#$x))` and `${V:+$V;}`, so a file that holds one of them reports an error before and after every edit. `finalize_edit_content` already classified that case as `Clean`, but `perform_edit` ran its own check and ignored the classification.
+
+**Fix:** `perform_edit` warns only when `finalize_edit_content` returns `Introduced`, or when the edit breaks indentation that was clean before it. Red test `edit_file_stays_silent_on_a_file_tree_sitter_already_cannot_parse` (fixture: the real `slot_stamp_older_than` block of `slot-pool.sh`), guard `edit_file_still_warns_when_an_edit_breaks_a_bash_file_that_parsed`. Gate: every lane exit 0.
+
+**Batch half, verified 2026-11-21 by reading `EditFile::call`:** the `edits[]` branch applied every edit to an in-memory copy, wrote once and answered a bare `"ok"`. It never called `finalize_edit_content` or `has_syntax_errors`, so a batch that broke a file gave no warning at all. The "larger batch edits gave no warning" observation above was that, not the pre-existing-error rule.
+
+**Batch fix in `4b27398d5`:** `edit_broke_syntax(path, before, after)` applies the same rule as the single edit (a parse error the file did not have, or newly broken Python indentation). The batch keeps a copy of the original, checks before the write, writes anyway, and adds `warning` to the answer next to the `replaced` counts when `replace_all` was used. One `SYNTAX_WARNING` text serves both paths. Tests, red before the change: `a_batch_that_breaks_a_bash_file_that_parsed_warns_and_still_writes` and `a_batch_warning_keeps_the_replaced_counts_of_its_replace_all_edits`; guard `a_batch_on_a_file_tree_sitter_already_cannot_parse_stays_silent`. Not done: the batch does not try the escape-decoding repair that the single edit tries (`finalize_edit_content`), so a batch whose `new_string` holds literal `\n` escapes is written as given.
+
+### U-60 — The commit guard's own provenance tool, `scripts/file-provenance.py`, answers `UNKNOWN` with 61,000 lines of coverage gaps and treats `--help` as a path
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`. A pathspec commit was refused as carrying content another session wrote. The refusal text says to identify one's own work positively with `scripts/file-provenance.py`.
+
+**Observed:**
+- `python3 scripts/file-provenance.py --help` read `--help` as a path: the first line is `UNKNOWN   --help`, then 61,006 lines, almost all `coverage gap: "Claude inherited history has an unverified native root enqueue boundary"`.
+- With four real paths the first line was `UNKNOWN   scripts/gate_pool_log.py` and the output was 61,008 lines. Three gaps read `unreadable Claude history directory`.
+- No verdict for any of the four files.
+
+**Cost:** two calls, one of them a flood. The tool the guard recommends could not answer, so I fell back to file modification times against the start of my own gate run and a hunk-by-hunk read of `git diff --cached`.
+
+**Severity:** med (the recommended step is unusable in this setup).
+
+**Status:** partly fixed in `d63ee29ac`.
+
+**Fixed:** `--help` and `-h` print `USAGE` and an `OPTIONS` block (`--since`, `--all`, `--context`) and exit 0 before any scan. Repeated coverage gaps print once per reason with `(N occurrences)`. Measured on the real machine after the change: one path gave 139,051 output lines before (the history had grown since the 61,008 above) and 19 after, with 14 distinct reasons. The exit code and the verdict are unchanged. Red tests `test_a_help_flag_prints_the_usage_and_scans_nothing` and `test_a_coverage_gap_that_repeats_is_printed_once_with_its_count`; guard `test_a_coverage_gap_that_occurs_once_keeps_its_plain_line`.
+
+**Still open:** the verdict on this machine is still `UNKNOWN` for every path. The tool names the cause itself: `Claude inherited history has an unverified native root enqueue boundary` (40,445 of the gap occurrences) and `unreadable Claude history directory` (3). Not verified: why those directories are unreadable here, or whether the tool answers in another profile. The commit-guard refusal still sends the reader to a tool that cannot answer on this machine.
+
+### U-61 — A plain `git add` of six paths left four of them unattributed (`not-staging`), the pathspec commit refused them as another session's, and only changed content cleared it
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, one command: `git add -- <six paths>`, all written by this session through codescout tools.
+
+**Observed (`$git_dir/session-stage-log`):** two paths got a row under this session, `docs/PROBES.md` (`named`) and `scripts/gate-ram-evict.sh` (`named`). Four got `-` with the route `not-staging`: `scripts/gate_pool_log.py`, `scripts/slot-pool.sh`, `tests/gate-slot.sh`, `tests/test_gate_pool_log.py`. The pathspec commit was then refused: `it captures content another session wrote ... theirs: <those four>`. Staging them again with identical content changed nothing. After I changed each file's content (a real comment edit) and ran `git add` again, the new blobs got rows `named` under this session, and the commit passed.
+
+**Mechanism, reproduced 2026-11-21** in a throwaway repo with the real hook (`scripts/post-index-change-stage-log.sh`) and 60 new files added one by one by one session: with no other process, 60 of 60 rows are `named`. With three other processes calling the hook in a tight loop (a stand-in for peers' index writes, parent not a staging verb), 58 of 60 rows are `-` with route `not-staging`. The hook records a pair that is in the index and not in the log under the route of whoever runs first. When an observer's run lands between the stager's index write and the stager's own run, the stager's later run finds the row and carries it over (`[ -n "$owner" ]` keeps it; only a `retained` row yields to a named claim). That is why re-adding identical content changed nothing and a new blob did.
+
+**Neither half is enough alone (corrected 2026-11-21):** the same run with a private copy of the hook that holds an exclusive `flock` for its whole run gave 60 of 60 `-`/`not-staging`, so a lock does not fix the order. The sentence that stood here, that the cause was the order and not a lost update on the `mv`, was wrong in part. With the replace rule below and no lock, 23 of 60 rows stayed unowned and 37 were `named`: two runs replacing the log file lose rows, a second measured cause. With the rule and the lock, 60 of 60 were `named`.
+
+**Rejected:** a pathspec commit of content edited after `git add` leaving such a row. Measured: the commit passed and no row was written (consistent with the early return for a foreign `GIT_INDEX_FILE` at the top of the hook; not traced).
+
+**Not shown:** which process wrote the four unattributed rows in my own incident, and how often an overlap happens without the artificial observer load. The mechanism fits the incident; it is not proven to be its cause. 334 `-`/`not-staging` rows (all `retained`) are in this checkout's log now.
+
+**Cost:** about six calls and one operator decision (re-stage with changed content, or `--no-verify`). The commit sequence doc lists the repair for a split hunk, not for a whole file.
+
+**Severity:** med.
+
+**Status:** fixed in `cd628f747` (operator chose the timestamp column, 2026-11-21).
+
+**Fix:** `scripts/post-index-change-stage-log.sh` writes column 6 on a new row, the microsecond time its run began reading the index. A staging run replaces an unowned, non-retained `not-staging` row for a path it names only when the row's time is at or after the index mtime, so an unseen earlier actor's pair is never claimed and a row with no time is never replaced. The run holds an exclusive `flock` on `session-stage-log.lock`, waiting at most 5 seconds and never failing the git command. Red first: the three race assertions and the lock case in `tests/hooks-discrimination.sh`; guards: an unseen actor's pair stays unowned, a row without a time stays unowned. Stress after the fix, 60 adds and three observers: 60 of 60 `named` (58 of 60 unowned before). Suites: `hooks-discrimination` 445, `commit-mine` 85, pre-push guard 412, install-hooks population 33, all passed; gate lanes all exit 0.
+
+**Not shown:** the real rate of overlapping runs without the artificial observer load; the behaviour on a host without `flock` (the code skips the lock, no case runs it); the five-second bound under a stuck holder. A row whose time is later than a second index write by another process is not replaced, on purpose, so a rare unattributed row can remain; the repair is still to stage a changed blob.
+
+### U-62 — The codescout MCP server ended after a background job finished: every tool, `run_command` included, was gone until `/mcp`, and the job's exit code was lost
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, between 09:43 and 09:50, session `22ef6ed8`. The background job was `./scripts/gate.sh` redirected to a file, about 8 minutes.
+
+**Observed:** the wake text said `The codescout server that ran @bg_00000017 has ended, so @bg_00000017 is no longer valid ... The job (pid 2918654) has also ended; its exit code is unknown.` The next call failed with `No such tool available: mcp__codescout__run_command. Its MCP server 'codescout' has disconnected`. With the server gone only the native `Read`, `Grep` and `Glob` remained, so no command and no commit could run until the operator typed `/mcp`.
+
+**What held:** the whole job output was in a file, and native `Grep` found `GATE EXITS -> FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0` there. The job's own final `echo "gate exit=$?"` was lost.
+
+**Recurrence:** a second disconnect the same day, after a `create_file` call whose file was written (the call's result arrived, the next call found no `codescout` server). `/mcp` fixed it again. Two disconnects in one session, each with all shell access gone, is the cost to weigh.
+
+**Investigated 2026-11-21, cause not found.** Ruled out, each from a read: memory pressure (`earlyoom` logged 65-76 % available and no kill line from 09:30 to 09:55 local, and the journal holds no OOM, core-dump or signal line at the one disconnect I could date to the second); a panic (`.codescout/crash.log` has no entry after 2026-11-19). The only kill sites under `scripts/` are `gate.sh` (children of its own Python process) and `worktree-remove.sh` (holders of a worktree path); that neither hit a server is not shown.
+
+**The one dated disconnect** is a peer session's: its connection closed at 07:42:41Z, 6 s into a `run_command`, with no client SIGINT before it and nothing on the server's stderr. My own client log (`mcp-logs-codescout/2026-11-18T08-18-19-805Z.jsonl`) holds no error or closure line: its last event is 07:35:05Z and the next is my own reconnect at 07:50:34Z. Several sessions' logs show reconnects inside the same few minutes (07:47:15-07:50:55Z and 08:22:41-08:24:12Z). That this was one shared event is NOT shown: each could be an operator's `/mcp`.
+
+**Why nothing more could be read:** `rotate_diagnostic_logs` keeps the 6 newest `diagnostic-*.log` across all servers in `.codescout/`, so a dead server's log is the first to go, and `Rendezvous::gc` removed a dead server's slot with a bare `remove_file`. A clean exit and a crash looked the same. Not changed: the pruning of the diagnostic logs.
+
+**Cost:** one stalled turn.
+
+**Severity:** med.
+
+**Status:** mitigated in `ae5c84086`; the cause is still unknown, but the next occurrence leaves a record.
+
+**What is written now:** `Rendezvous::gc` appends one JSON line to `<state>/codescout/servers/ended.log` for each dead server's slot it removes: `pid`, `session`, `cwd`, `started_at`, `seen_gone_at`, `ppid` and `ppid_alive` (whether the client process that started it was alive when the death was noticed), `exit` and `exit_at`. The stdio server writes the reason it logs as `service_exit` into its own slot on the way out (`SIGTERM`, `SIGHUP`, `SIGINT`, `idle_timeout`, `service:<reason>`, `join_error:<e>`). A line with `"exit":null` and `"ppid_alive":true` means the server vanished while its client lived, by a path it could not see: SIGKILL, a crash or the machine. The file moves to `ended.log.1` past 256 KiB.
+
+**Checked:** unit cases in `src/tools/rendezvous.rs`, and `tests/server_exit_record.rs` with the real binary: SIGTERM leaves `exit=SIGTERM`, a closed stdin leaves `service:Closed`, SIGKILL leaves none and the next start logs it. Live probe: a binary without the change leaves no `exit` field, the new one does.
+
+**Live, 2026-11-21 13:3x:** two `ended.log` lines from two `/mcp` reconnects. The first is my previous server (an old binary, so `exit` null, `ppid_alive` true). The second is the first server with the change: `exit` `SIGINT`, `ppid_alive` true, and the client's own log has `Sending SIGINT to MCP server process` at the same second, with the in-flight call failing `Connection closed`. That restart was the client's, not a crash.
+
+**Not shown:** whether the original unexplained disconnects recur, and what `ended.log` will say when they do. A line with `"exit":null` and `"ppid_alive":true` and no matching `Sending SIGINT` in the client log would be one.
+
+### U-63 — After a handled SIGTERM or SIGINT the stdio server finishes its shutdown, but the process stays alive while the client holds stdin open
+
+**Valid:** dated 2026-11-21
+
+**When:** 2026-11-21, session `22ef6ed8`, found while testing U-62.
+
+**Observed**, with a probe script against a real server whose stdin was a pipe held open (`u62_sigterm_probe_20261121.py`, session scratchpad): SIGTERM at +1 s. The server's `--diagnostic` log reads `service_exit reason="SIGTERM"`, `Shutting down LSP servers...`, `All LSP servers shut down`, all inside 1 ms. The process was still running 5 s later (and 40 s later in the end-to-end test). Two threads were left: one in `futex_wait`, one in `anon_pipe_read`. Before the signal there were about a dozen runtime threads, and `SigCgt` showed SIGHUP, SIGINT and SIGTERM caught. Closing stdin ends the process at once (exit 0 in 0.1 s).
+
+**Inferred, not shown:** the runtime's drop waits for the blocked stdin read, which a blocking-pool thread cannot be cancelled out of. `eu-stack` was refused (`Operation not permitted`), so no stack was read.
+
+**Link to the client log:** every connection log of Claude Code ends with `Sending SIGINT`, then `SIGINT failed, sending SIGTERM` about 0.1 s later, then `SIGTERM failed, sending SIGKILL` about 0.4 s later, including ordinary `/mcp` reconnects. That fits a server that does not exit on a signal while stdin is open. It is also what a slow but legitimate shutdown would look like at those short waits; which of the two holds is not shown.
+
+**Cost:** a client that waits for a graceful exit (a service manager with a 90 s stop timeout, a harness with no SIGKILL escalation) waits the whole time. For Claude Code the server never ends by itself and is killed. The LSP shutdown runs before the hang, so language servers are not left behind by this path; that rests on the log line, not on a process listing. The U-62 end-to-end test waits for the marker in the slot, not for the exit, for this reason.
+
+**Severity:** low for Claude Code, med for other clients.
+
+**Status:** fixed in `3fe0d470e`. `main` builds the runtime itself and calls `shutdown_timeout(2 s)` after its body returns. Red first: `a_server_sent_sigterm_exits_while_its_client_still_holds_stdin_open` (`tests/server_exit_record.rs`, "did not exit within 10 s"). Real binary after: SIGTERM and SIGINT with stdin open exit 0 in about 2.1 s, which is the bound, each leaving its reason in the slot.
+
+**Not changed:** Claude Code's ladder (SIGINT, SIGTERM about 0.1 s later, SIGKILL about 0.4 s after that) still ends in SIGKILL, because the server now leaves after about 2 s. A shorter bound would change that, at the price of cutting tasks that need the time. The fix helps clients that wait for a graceful exit.
+
+**Not shown:** the cause by a stack (`eu-stack` was refused); it is inferred from the effect, the exit now happening at the bound. The default-features unit-test lane did not run when this was committed: a peer's uncommitted `src/usage/door.rs` and `db.rs` did not compile. The four end-to-end cases passed under default features on their own.
 
 ## Template for new entries
 

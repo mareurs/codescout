@@ -959,6 +959,91 @@ async fn a_readme_key_equal_to_an_existing_stem_is_refused() {
     assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
 }
 
+const KEY_SPACE: &str = ".codescout/key-space.toml";
+const TEMPLATE_FILE: &str = ".codescout/templates/frictions.md";
+
+/// A path under an excluded subtree holds no key (`.codescout/key-space.toml`, the rule the key gate
+/// reads), so a collection may take the stem of a template file.
+#[tokio::test]
+async fn a_key_equal_to_a_stem_under_an_excluded_subtree_is_allowed() {
+    let tmp = checkout(&[
+        (KEY_SPACE, "exclude = [\".codescout/templates\"]\n"),
+        (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
+    ]);
+    let ctx = mk_ctx(tmp.path());
+
+    call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+
+    assert!(tmp.path().join(NEW_README).is_file());
+    assert!(tmp.path().join(TEMPLATE_FILE).is_file());
+}
+
+/// The exclusion is by subtree: the same stem anywhere else still holds the key.
+#[tokio::test]
+async fn the_same_stem_outside_the_excluded_subtree_is_still_refused() {
+    let other = "docs/notes/frictions.md";
+    let tmp = checkout(&[
+        (KEY_SPACE, "exclude = [\".codescout/templates\"]\n"),
+        (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
+        (other, "# Notes\n"),
+    ]);
+    let ctx = mk_ctx(tmp.path());
+
+    let text = refusal(&ctx, new_ledger(ledger_schema())).await;
+
+    assert!(text.contains(other), "names the holder: {text}");
+    assert!(!text.contains(TEMPLATE_FILE), "{text}");
+    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+}
+
+/// With no `key-space.toml` nothing is outside the key space: the template file holds its key.
+#[tokio::test]
+async fn without_a_key_space_file_a_template_stem_still_holds_its_key() {
+    let tmp = checkout(&[(TEMPLATE_FILE, "---\nlifetime: ledger\n---\n")]);
+    let ctx = mk_ctx(tmp.path());
+
+    let text = refusal(&ctx, new_ledger(ledger_schema())).await;
+
+    assert!(text.contains(TEMPLATE_FILE), "names the holder: {text}");
+    assert_one_remedy(&text);
+    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+}
+
+/// A key-space file that does not parse is read as an empty key space (operator ruling
+/// 2026-11-22): every path then counts, so the door is only stricter than the gate. With no other
+/// document holding the key, the create goes through, so a half-edited file of a peer does not
+/// stop every create in a shared checkout.
+#[tokio::test]
+async fn a_malformed_key_space_file_with_no_holder_does_not_stop_a_create() {
+    let tmp = checkout(&[(KEY_SPACE, "exclude = [\n")]);
+    let ctx = mk_ctx(tmp.path());
+
+    call(&ctx, new_ledger(ledger_schema())).await.unwrap();
+
+    assert!(tmp.path().join(NEW_README).is_file());
+}
+
+/// With the same malformed file, a path the valid file would exclude counts as a holder, so the
+/// door refuses. The refusal names the holder and the file that could not be read.
+#[tokio::test]
+async fn a_malformed_key_space_file_names_itself_when_a_holder_stops_the_create() {
+    let tmp = checkout(&[
+        (KEY_SPACE, "exclude = [\n"),
+        (TEMPLATE_FILE, "---\nlifetime: ledger\n---\n"),
+    ]);
+    let ctx = mk_ctx(tmp.path());
+
+    let text = refusal(&ctx, new_ledger(ledger_schema())).await;
+
+    assert!(text.contains(TEMPLATE_FILE), "names the holder: {text}");
+    assert!(
+        text.contains(KEY_SPACE),
+        "names the unreadable file: {text}"
+    );
+    assert_one_remedy(&text);
+    assert_no_collection_written(tmp.path(), &ctx, &[NEW_DIR]);
+}
+
 #[tokio::test]
 async fn an_archived_collection_blocks_a_live_one_with_its_key() {
     let archived = "docs/trackers/ledgers/archive/frictions/readme.md";

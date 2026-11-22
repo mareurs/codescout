@@ -1,0 +1,281 @@
+{
+  "_about": "Shared case table for the --text grammar and the control-escape guard. Read by src/cli/text_fields.rs (Rust) and by the Python box-verb implementation; both must agree on every row. 'apply' rows: put `text` into `input` at `field`; `expect` is {input, pointer} (the filled result and the normalized JSON Pointer) or {refused} (a substring of the refusal). 'guard' rows: parse `json_text` and look for a control character decoded from an escape; `expect` is null (passes) or {pointer, escape} (the first hit; a pointer shows each control character of a key as its JSON escape).",
+  "apply": [
+    {
+      "name": "bare key fills a top-level field",
+      "input": {"action": "create"},
+      "field": "body",
+      "text": "hello\n",
+      "expect": {"input": {"action": "create", "body": "hello\n"}, "pointer": "/body"}
+    },
+    {
+      "name": "pointer reaches into an array item",
+      "input": {"patch": {"body_edits": [{"anchor": "x"}]}},
+      "field": "/patch/body_edits/0/content",
+      "text": "new body",
+      "expect": {"input": {"patch": {"body_edits": [{"anchor": "x", "content": "new body"}]}}, "pointer": "/patch/body_edits/0/content"}
+    },
+    {
+      "name": "text keeps a backslash, a tab and a trailing newline exactly",
+      "input": {"action": "create"},
+      "field": "/body",
+      "text": "C:\\temp\tend\n",
+      "expect": {"input": {"action": "create", "body": "C:\\temp\tend\n"}, "pointer": "/body"}
+    },
+    {
+      "name": "~1 names a key holding a slash",
+      "input": {"fields": {}},
+      "field": "/fields/a~1b",
+      "text": "t",
+      "expect": {"input": {"fields": {"a/b": "t"}}, "pointer": "/fields/a~1b"}
+    },
+    {
+      "name": "~0 names a key holding a tilde",
+      "input": {"fields": {}},
+      "field": "/fields/a~0b",
+      "text": "t",
+      "expect": {"input": {"fields": {"a~b": "t"}}, "pointer": "/fields/a~0b"}
+    },
+    {
+      "name": "~01 is a tilde followed by a one, not a slash",
+      "input": {"fields": {}},
+      "field": "/fields/a~01b",
+      "text": "t",
+      "expect": {"input": {"fields": {"a~1b": "t"}}, "pointer": "/fields/a~01b"}
+    },
+    {
+      "name": "a missing intermediate object is refused naming the segment",
+      "input": {"patch": {"body_edits": []}},
+      "field": "/patch/x/y",
+      "text": "t",
+      "expect": {"refused": "segment `x`"}
+    },
+    {
+      "name": "an index past the end of an array is refused naming the index",
+      "input": {"patch": {"body_edits": [{"anchor": "x"}]}},
+      "field": "/patch/body_edits/3/content",
+      "text": "t",
+      "expect": {"refused": "segment `3`"}
+    },
+    {
+      "name": "a last segment on an array is refused",
+      "input": {"patch": {"body_edits": [{"anchor": "x"}]}},
+      "field": "/patch/body_edits/0",
+      "text": "t",
+      "expect": {"refused": "holds an array"}
+    },
+    {
+      "name": "an intermediate that is a string is refused naming what it holds",
+      "input": {"action": "create"},
+      "field": "/action/x",
+      "text": "t",
+      "expect": {"refused": "holds a string"}
+    },
+    {
+      "name": "a target key already present is refused naming the field",
+      "input": {"body": "inline"},
+      "field": "body",
+      "text": "t",
+      "expect": {"refused": "`/body` already holds"}
+    },
+    {
+      "name": "a target key already present at a pointer is refused naming the field",
+      "input": {"patch": {"body_edits": [{"content": "inline"}]}},
+      "field": "/patch/body_edits/0/content",
+      "text": "t",
+      "expect": {"refused": "`/patch/body_edits/0/content` already holds"}
+    },
+    {
+      "name": "an empty field is refused",
+      "input": {"action": "create"},
+      "field": "",
+      "text": "t",
+      "expect": {"refused": "is empty"}
+    },
+    {
+      "name": "a bare key holding a tilde is refused with a pointer hint",
+      "input": {"action": "create"},
+      "field": "a~b",
+      "text": "t",
+      "expect": {"refused": "JSON Pointer"}
+    },
+    {
+      "name": "a bare key holding a slash is refused with a pointer hint",
+      "input": {"action": "create"},
+      "field": "a/b",
+      "text": "t",
+      "expect": {"refused": "JSON Pointer"}
+    },
+    {
+      "name": "a pointer with a bad tilde escape is refused",
+      "input": {"fields": {}},
+      "field": "/fields/a~2b",
+      "text": "t",
+      "expect": {"refused": "~2"}
+    },
+    {
+      "name": "an array index that is not a number is refused",
+      "input": {"edits": [{"a": 1}]},
+      "field": "/edits/first/content",
+      "text": "t",
+      "expect": {"refused": "segment `first`"}
+    },
+    {
+      "name": "an index into an array of arrays reaches the inner item",
+      "input": {"a": [[{"x": 1}]]},
+      "field": "/a/0/0/y",
+      "text": "t",
+      "expect": {"input": {"a": [[{"x": 1, "y": "t"}]]}, "pointer": "/a/0/0/y"}
+    },
+    {
+      "name": "an empty segment names the empty-string key",
+      "input": {"": {}},
+      "field": "//k",
+      "text": "t",
+      "expect": {"input": {"": {"k": "t"}}, "pointer": "//k"}
+    },
+    {
+      "name": "an empty last segment names the empty-string key",
+      "input": {"a": {}},
+      "field": "/a/",
+      "text": "t",
+      "expect": {"input": {"a": {"": "t"}}, "pointer": "/a/"}
+    },
+    {
+      "name": "a non-ASCII key is reached as written",
+      "input": {"éè": {}},
+      "field": "/éè/ü",
+      "text": "t",
+      "expect": {"input": {"éè": {"ü": "t"}}, "pointer": "/éè/ü"}
+    },
+    {
+      "name": "an empty text is a value, not a missing one",
+      "input": {"action": "create"},
+      "field": "body",
+      "text": "",
+      "expect": {"input": {"action": "create", "body": ""}, "pointer": "/body"}
+    },
+    {
+      "name": "a target key holding null already holds a value",
+      "input": {"body": null},
+      "field": "body",
+      "text": "t",
+      "expect": {"refused": "`/body` already holds"}
+    },
+    {
+      "name": "an index with a leading zero is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}]},
+      "field": "/a/01/y",
+      "text": "t",
+      "expect": {"refused": "segment `01`"}
+    },
+    {
+      "name": "the dash index of RFC 6901 is not an existing item",
+      "input": {"a": [{"x": 1}]},
+      "field": "/a/-/y",
+      "text": "t",
+      "expect": {"refused": "segment `-`"}
+    },
+    {
+      "name": "an index written with non-ASCII digits is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}, {"x": 3}, {"x": 4}]},
+      "field": "/a/٣/y",
+      "text": "t",
+      "expect": {"refused": "segment `٣`"}
+    },
+    {
+      "name": "an index with a plus sign is not an index",
+      "input": {"a": [{"x": 1}, {"x": 2}]},
+      "field": "/a/+1/y",
+      "text": "t",
+      "expect": {"refused": "segment `+1`"}
+    }
+  ],
+  "guard": [
+    {
+      "name": "a doubled backslash decodes to backslash and t and passes",
+      "json_text": "{\"body\":\"C:\\\\temp\"}",
+      "expect": null
+    },
+    {
+      "name": "a single-backslash t decodes to a tab and is refused",
+      "json_text": "{\"body\":\"C:\\temp\"}",
+      "expect": {"pointer": "/body", "escape": "\\t"}
+    },
+    {
+      "name": "a carriage return escape is refused",
+      "json_text": "{\"body\":\"a\\rb\"}",
+      "expect": {"pointer": "/body", "escape": "\\r"}
+    },
+    {
+      "name": "a backspace escape is refused",
+      "json_text": "{\"body\":\"a\\bb\"}",
+      "expect": {"pointer": "/body", "escape": "\\b"}
+    },
+    {
+      "name": "a form feed escape is refused",
+      "json_text": "{\"body\":\"a\\fb\"}",
+      "expect": {"pointer": "/body", "escape": "\\f"}
+    },
+    {
+      "name": "another C0 control character is refused as a four-digit escape",
+      "json_text": "{\"body\":\"a\\u0001b\"}",
+      "expect": {"pointer": "/body", "escape": "\\u0001"}
+    },
+    {
+      "name": "a NUL character is refused as a four-digit escape",
+      "json_text": "{\"body\":\"a\\u0000b\"}",
+      "expect": {"pointer": "/body", "escape": "\\u0000"}
+    },
+    {
+      "name": "a newline is allowed",
+      "json_text": "{\"body\":\"line\\nline\"}",
+      "expect": null
+    },
+    {
+      "name": "a literal backslash n written as a double escape is allowed",
+      "json_text": "{\"body\":\"a\\\\nb\"}",
+      "expect": null
+    },
+    {
+      "name": "a hit nested in an array is reported by pointer",
+      "json_text": "{\"patch\":{\"body_edits\":[{\"content\":\"x\\fy\"}]}}",
+      "expect": {"pointer": "/patch/body_edits/0/content", "escape": "\\f"}
+    },
+    {
+      "name": "a hit in a key is reported with the key's control character written as an escape",
+      "json_text": "{\"a\\tb\":\"x\"}",
+      "expect": {"pointer": "/a\\tb", "escape": "\\t"}
+    },
+    {
+      "name": "a slash and a tilde in a key are escaped in the pointer",
+      "json_text": "{\"a/b~c\":\"x\\ty\"}",
+      "expect": {"pointer": "/a~1b~0c", "escape": "\\t"}
+    },
+    {
+      "name": "a clean input passes",
+      "json_text": "{\"action\":\"create\",\"body\":\"# Title\\n\\nText with unicode \u00e9 and an emoji \ud83d\ude00\",\"n\":3,\"flag\":true,\"nothing\":null}",
+      "expect": null
+    },
+    {
+      "name": "DEL and a C1 control character are not C0 and pass",
+      "json_text": "{\"body\":\"a\\u007fb\\u0085c\"}",
+      "expect": null
+    },
+    {
+      "name": "a control character in a key is found before one in its value",
+      "json_text": "{\"a\\rb\":\"x\\ty\"}",
+      "expect": {"pointer": "/a\\rb", "escape": "\\r"}
+    },
+    {
+      "name": "a hit inside an array of arrays is reported by index",
+      "json_text": "{\"rows\":[[\"ok\"],[\"a\\u001fb\"]]}",
+      "expect": {"pointer": "/rows/1/0", "escape": "\\u001f"}
+    },
+    {
+      "name": "a newline in a key is allowed",
+      "json_text": "{\"a\\nb\":\"x\"}",
+      "expect": null
+    }
+  ]
+}

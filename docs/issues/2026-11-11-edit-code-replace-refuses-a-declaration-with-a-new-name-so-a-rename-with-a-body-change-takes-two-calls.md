@@ -10,7 +10,7 @@ closed: 2026-11-11
 opened: 2026-11-11
 owner: marius
 related:
-- be1321a7959b5b23
+- ecb69f8d2f1872a9
 severity: low
 unverified: 'The effect on agents is not measured: the hint carries the calls, but the refused call and the two that follow it remain, so the cost per refusal is unchanged in calls. A running server shows the new hint only after a rebuild and /mcp. The baseline for a re-measure is in Resume. Usage figures are from one checkout''s usage.db and cover every agent that ran against it, not one user. The ledger counts 25 sessions where my query gives 18 for the same window; not reconciled. The next-three-calls reading does not prove that each call repaired the refused edit. The time lost per refusal was not measured. rename was not tried in the exact half-edited state of the real case. The reproduction used a function with no callers.'
 ---
@@ -64,7 +64,7 @@ By design. Read at the bytes:
 
 Script: `usage-replace-would-rename.py` in the session scratchpad (not in the repo).
 
-**Already measured by the project, and judged healthy.** `docs/trackers/frictions/index.md` lists `replace_would_rename` under "Healthy — not frictions" (gates that fire often while the agent recovers on the next call; "do not rank them by count"): 41 rows, 21 of 41 renamed then replaced within 3 calls. `docs/research/2026-11-11-usage-stats-baseline.md` has the same 41 rows. The archived bug `docs/issues/archive/2026-09-13-edit-code-replace-with-a-renamed-body-misattributes-the-error.md` fixed the message of this very gate. My sample (5 of the last 8 followed by a `rename`) agrees with the ledger's reading.
+**Already measured by the project, and judged healthy.** `docs/trackers/ledgers/frictions/readme.md` lists `replace_would_rename` under "Healthy — not frictions" (gates that fire often while the agent recovers on the next call; "do not rank them by count"): 41 rows, 21 of 41 renamed then replaced within 3 calls. `docs/research/2026-11-11-usage-stats-baseline.md` has the same 41 rows. The archived bug `docs/issues/archive/2026-09-13-edit-code-replace-with-a-renamed-body-misattributes-the-error.md` fixed the message of this very gate. My sample (5 of the last 8 followed by a `rename`) agrees with the ledger's reading.
 
 ## Hypotheses tried
 
@@ -107,7 +107,7 @@ Send `rename` first, then `replace` on the new name. Or change the name on the d
 
 ## Resume
 
-Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/trackers/frictions/index.md` (`be1321a7959b5b23`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the FR-13 detail file on a Python variant of the same message.
+Open as `mitigated`, low severity. NOT added to the frictions ledger as an `FR-N` entry: the ledger deliberately keeps this gate under "Healthy", and my numbers agree with it. Not measured: the time lost per refusal, whether the agents that fell back to `edit_file` did so because `rename` looked unsafe, how many of the 46 were followed by a successful repair of the same edit. Related: `docs/trackers/ledgers/frictions/readme.md` (`ecb69f8d2f1872a9`), `docs/research/2026-11-11-usage-stats-baseline.md`, the archived bug of 2026-09-13, and the FR-13 detail file on a Python variant of the same message.
 
 Next action: after a build that carries `3cd876b1c` and `9c96ac3e1` has run for about two weeks, re-run the query in Evidence on `.codescout/usage.db` for `err_family = 'replace_would_rename'`, counting only rows whose `codescout_sha` is that build or later.
 

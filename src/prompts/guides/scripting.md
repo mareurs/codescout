@@ -18,6 +18,7 @@ print(len(hits), *(d["title"] for d in hits))
 - Every method except `find_iter` returns the tool's JSON unchanged; `find_iter` yields the items. An item has `kind`, `status`, `title`, `updated_at`, `key` and `rel_path`; `id` too where a key cannot name the document, and `abs_path` and `id` instead of `key` and `rel_path` where no index is derived.
 - `doc.find_iter(**filters)` pages every row. It reads every page before it yields, so a loop may update rows. It refuses `semantic`, `query` and `q`: ranked chunks do not page; call `doc.find` once with a `limit`.
 - A failed call raises `CodescoutError` with `error` and `hint`. Pass no `workspace`.
+- A doc body goes in a raw string (`r"""..."""`) or is read from a file: `"C:\temp"` holds a TAB in a Python literal.
 - Exit code 70 marks a runner failure and 2 a bad command line; any other code is the script's, or 128+n when signal n stopped the run. `codescout py:` stderr lines are the runner's.
 - `help(doc)` lists the `doc` methods. `codescout call doc --schema` prints the `doc` schema, every action; MCP lists only the common ones. The other actions work too.
 

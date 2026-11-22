@@ -39,12 +39,28 @@ fn fixture() -> Fixture {
     }
 }
 
-/// `codescout box <args>` in the fixture project.
+/// `codescout box <args>` in the fixture project, outside any Claude Code session.
 fn boxed(fx: &Fixture, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_codescout"))
-        .arg("box")
+    boxed_in(fx, None, args)
+}
+
+/// `codescout box <args>` in the fixture project, in the Claude Code session `session` (`None`:
+/// none). The session's ledgers go under the fixture's state directory.
+fn boxed_in(fx: &Fixture, session: Option<&str>, args: &[&str]) -> Output {
+    boxed_at(fx, &fx.root, session, args)
+}
+/// The command `codescout box <args>` in `dir`, in the Claude Code session `session` (`None`: none),
+/// ready to run or to spawn. State goes to the fixture's scratch directory.
+fn box_command(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    cmd.arg("box")
         .args(args)
-        .current_dir(&fx.root)
+        .current_dir(dir)
         .env("CODESCOUT_PY_INSTALLER", "pip")
         .env("XDG_STATE_HOME", fx.state.path())
         .env("XDG_CACHE_HOME", fx.state.path().join("cache"))
@@ -58,9 +74,17 @@ fn boxed(fx: &Fixture, args: &[&str]) -> Output {
         .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
         .env_remove("LIBRARIAN_EMBED_MODEL")
         .env_remove("LIBRARIAN_EMBED_URL")
-        .env_remove("LIBRARIAN_EMBED_API_KEY")
-        .output()
-        .unwrap()
+        .env_remove("LIBRARIAN_EMBED_API_KEY");
+    match session {
+        Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
+        None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
+    };
+    cmd
+}
+
+/// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
+fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
+    box_command(fx, dir, session, args).output().unwrap()
 }
 
 #[test]
@@ -223,6 +247,39 @@ fn arguments_and_stdin_reach_the_verb() {
     );
 }
 
+// mutation: let the binary or the runner take `--text` for itself, or drop it before the verb.
+#[test]
+fn text_reaches_a_verb_that_reads_its_input_through_the_helper() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "take",
+        "import json\nimport codescout\n\
+         data, rest = codescout.read_input()\n\
+         print(json.dumps(data))\nprint(rest)\n",
+    );
+    let body = "a `tick`, $HOME, C:\\temp\\new, \"q\", 'a'\n\ttabbed\n";
+    let out = boxed_stdin(
+        &fx,
+        &["l", "take", r#"{"entry_kind":"f"}"#, "--text", "body", "-"],
+        body,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let mut lines = stdout.lines();
+    let data: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(data["entry_kind"], "f", "{stdout}");
+    assert_eq!(
+        data["body"], body,
+        "the body reached the verb raw: {stdout}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some("[]"),
+        "no argument is left over: {stdout}"
+    );
+}
+
 #[test]
 fn the_verb_sees_its_box() {
     let fx = fixture();
@@ -381,6 +438,28 @@ fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
 }
 
 #[test]
+fn a_refused_commit_step_leaves_an_error_row_that_says_why() {
+    let fx = fixture();
+    committing_box(&fx);
+    let hook = fx.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(
+        msg.starts_with("exit code 1: not committed: "),
+        "the verb exited 0 and its commit step failed: the row says what the step said, not only the code: {msg:?}"
+    );
+}
+
+#[test]
 fn the_log_holds_through_the_door() {
     let fx = fixture();
     box_with_verb(
@@ -435,6 +514,49 @@ fn box_help_states_the_safety_rules() {
     ] {
         assert!(help.contains(sentence), "missing {sentence:?} in: {help}");
     }
+}
+
+#[test]
+fn verb_help_flag_prints_the_verbs_help_not_the_help_of_box() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "\"\"\"Files a note.\"\"\"\n");
+    // A core verb: its own usage, not the help of `box`.
+    let out = boxed(&fx, &["l", "list", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {}", text(&out.stderr));
+    assert!(stdout.contains("codescout box <key> list"), "{stdout}");
+    assert!(!stdout.contains("Project root override"), "{stdout}");
+    // A script verb: its module docstring.
+    let out = boxed(&fx, &["l", "note", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {}", text(&out.stderr));
+    assert!(stdout.contains("Files a note."), "{stdout}");
+    assert!(!stdout.contains("Project root override"), "{stdout}");
+    // `box --help` is still the help of `box`.
+    let out = boxed(&fx, &["--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Project root override"), "{stdout}");
+    assert!(stdout.contains("Usage: codescout box"), "{stdout}");
+}
+
+#[test]
+fn box_help_and_a_key_help_print_the_card_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print(1)\n");
+    for args in [&["help"][..], &["l", "help"][..], &["l", "--help"][..]] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        assert!(
+            stdout.starts_with("box core: the verbs every box has"),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
 }
 
 #[test]
@@ -555,4 +677,1595 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
         assert!(stdout.starts_with("NOT DONE — "), "{args:?}: {stdout}");
         assert!(stdout.contains("is not a plain name"), "{args:?}: {stdout}");
     }
+}
+
+const CARD_START: &str = "box core: the verbs every box has";
+const CORE_LINE: &str = "core: check find help list show (codescout box help)\n";
+
+#[test]
+fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    // A script verb writes to the terminal itself: the card is on stdout before its text.
+    let out = boxed_in(&fx, Some("sess-bin"), &["l", "note"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    assert!(stdout.starts_with(CARD_START), "{stdout}");
+    let ran = stdout.find("RAN note").expect(&stdout);
+    assert!(
+        stdout[..ran].ends_with("\n\n"),
+        "the card, a blank line, then the verb: {stdout}"
+    );
+    assert!(
+        fx.state
+            .path()
+            .join("codescout/guide_hints/box-sess-bin.json")
+            .is_file(),
+        "the ledger is under the state directory"
+    );
+    // The same session (a subagent shares it) gets the one line; another session the card.
+    let out = boxed_in(&fx, Some("sess-bin"), &["l"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.starts_with(CORE_LINE), "{stdout}");
+    assert!(!stdout.contains(CARD_START), "{stdout}");
+    assert!(stdout.contains("own verbs:\n- note:\n"), "{stdout}");
+    let out = boxed_in(&fx, Some("sess-other"), &["l", "list", "--all", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert!(
+        v["core_card"].as_str().unwrap().starts_with(CARD_START),
+        "{v}"
+    );
+}
+
+// ---- the usage row of a core verb run ------------------------------------------------------------
+
+/// Give the project a `usage.db`, made the way a server makes it. `codescout box` records only into
+/// a database that exists and never creates one.
+fn with_usage_db(fx: &Fixture) {
+    drop(codescout::usage::db::open_db(&fx.root).unwrap());
+}
+
+/// One `tool_calls` row as these tests read it.
+#[derive(Debug)]
+struct UsageRow {
+    tool_name: String,
+    outcome: String,
+    error_msg: Option<String>,
+    cc_session_id: Option<String>,
+    input: serde_json::Value,
+}
+
+/// Every row of the project's `usage.db` whose tool is `call:box`, oldest first.
+fn box_rows(fx: &Fixture) -> Vec<UsageRow> {
+    tool_rows(fx, "call:box")
+}
+
+/// Every row of the project's `usage.db` whose tool is `tool` (a stored name, `call:` included),
+/// oldest first.
+fn tool_rows(fx: &Fixture, tool: &str) -> Vec<UsageRow> {
+    let path = fx.root.join(".codescout/usage.db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT tool_name, outcome, error_msg, cc_session_id, COALESCE(input_json, 'null') \
+             FROM tool_calls WHERE tool_name = ?1 ORDER BY id",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([tool], |r| {
+            let input: String = r.get(4)?;
+            Ok(UsageRow {
+                tool_name: r.get(0)?,
+                outcome: r.get(1)?,
+                error_msg: r.get(2)?,
+                cc_session_id: r.get(3)?,
+                input: serde_json::from_str(&input).unwrap(),
+            })
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    rows
+}
+
+#[test]
+fn a_core_verb_run_leaves_one_call_box_row_with_its_key_and_verb() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    let out = boxed_in(&fx, Some("sess-row"), &["l", "list", "--all"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one row for one run: {rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.tool_name, "call:box");
+    assert_eq!(row.outcome, "success", "{row:?}");
+    assert_eq!(row.error_msg, None, "{row:?}");
+    assert_eq!(row.cc_session_id.as_deref(), Some("sess-row"), "{row:?}");
+    assert_eq!(
+        row.input,
+        serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+        "{row:?}"
+    );
+    // The other core verbs and `help`, in the two spellings of `help`, each leave one row.
+    for args in [
+        &["l", "show"][..],
+        &["l", "find", "zzz"],
+        &["l", "help"],
+        &["help"],
+        &["help", "show"],
+        &["l", "check"],
+    ] {
+        boxed(&fx, args);
+    }
+    let rows = box_rows(&fx);
+    let seen: Vec<(String, String, serde_json::Value)> = rows[1..]
+        .iter()
+        .map(|r| {
+            (
+                r.input["key"].to_string(),
+                r.input["verb"].as_str().unwrap().to_string(),
+                r.input["args"].clone(),
+            )
+        })
+        .collect();
+    let want =
+        |key: &str, verb: &str, args: serde_json::Value| (key.to_string(), verb.to_string(), args);
+    assert_eq!(
+        seen,
+        vec![
+            want("\"l\"", "show", serde_json::json!([])),
+            want("\"l\"", "find", serde_json::json!(["zzz"])),
+            want("\"l\"", "help", serde_json::json!([])),
+            want("null", "help", serde_json::json!([])),
+            want("null", "help", serde_json::json!(["show"])),
+            want("\"l\"", "check", serde_json::json!([])),
+        ],
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn every_spelling_of_the_help_of_a_core_verb_leaves_the_same_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    for args in [
+        &["l", "show", "--help"][..],
+        &["l", "show", "-h"],
+        &["l", "help", "show"],
+        &["l", "show", "x", "--help"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    let help_of_show = serde_json::json!({"key": "l", "verb": "help", "args": ["show"]});
+    assert_eq!(
+        inputs,
+        vec![
+            help_of_show.clone(),
+            help_of_show.clone(),
+            help_of_show,
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show", "x"]}),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_core_verb_leaves_a_row_with_the_reason() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    // The first call of a session prints the card before the refusal: the row keeps the reason
+    // alone.
+    let out = boxed_in(&fx, Some("sess-ref"), &["l", "show"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(CARD_START),
+        "the card came first: {stdout}"
+    );
+    let reason = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("NOT DONE — "))
+        .unwrap_or_else(|| panic!("a refusal line: {stdout}"));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "show", "args": []})
+    );
+    // The same refusal under `--json`, with the card as a key: the reason is the same text.
+    let out = boxed_in(&fx, Some("sess-ref2"), &["l", "show", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap();
+    let rows = box_rows(&fx);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+    // A box that cannot be shown is a refusal too, and its row names the key it was asked for.
+    let out = boxed(&fx, &["nope"]);
+    assert_eq!(out.status.code(), Some(2));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(
+        rows[2].input,
+        serde_json::json!({"key": "nope", "verb": "open", "args": []})
+    );
+    assert!(
+        rows[2]
+            .error_msg
+            .as_deref()
+            .is_some_and(|m| m.starts_with("exit code 2: ") && m.contains("nope")),
+        "{:?}",
+        rows[2]
+    );
+}
+
+#[test]
+fn a_check_that_reports_findings_leaves_a_success_row_and_a_refused_check_an_error_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/a.md"),
+        "---\nentry_kind: f\ntitle: t\nstatus: fixed\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\n",
+    )
+    .unwrap();
+    with_usage_db(&fx);
+    // The check ran and reported a finding: exit 1, and a success row, so that a finding is not
+    // taken for a failed call by whatever reads the failed rows of a session.
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("the log ends at"), "{stdout}");
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[0].error_msg, None, "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "check", "args": []})
+    );
+    // A check that cannot run (a box that cannot be shown) is a refusal, exit 2: an error row
+    // with its reason.
+    let out = boxed(&fx, &["nope", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    let reason = stdout
+        .strip_prefix("NOT SHOWN — ")
+        .expect(&stdout)
+        .trim_end();
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+fn a_json_flag_is_never_part_of_the_recorded_args() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    for args in [
+        &["l", "list", "--all", "--json"][..],
+        &["l", "list", "--json", "--all"],
+        &["l", "help", "show", "--json"],
+        &["l", "show", "--help", "--json"],
+    ] {
+        let out = boxed(&fx, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+            serde_json::json!({"key": "l", "verb": "list", "args": ["--all"]}),
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show"]}),
+            serde_json::json!({"key": "l", "verb": "help", "args": ["show"]}),
+        ]
+    );
+}
+
+#[test]
+fn a_script_verb_run_leaves_one_call_box_row_with_key_verb_and_arguments() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "import sys\nprint(sys.argv[1:])\n");
+    with_usage_db(&fx);
+    let out = boxed_in(&fx, Some("sess-verb"), &["l", "file", "--x", "two words"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one row for one run: {rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.outcome, "success", "{row:?}");
+    assert_eq!(row.error_msg, None, "{row:?}");
+    assert_eq!(row.cc_session_id.as_deref(), Some("sess-verb"), "{row:?}");
+    assert_eq!(
+        row.input,
+        serde_json::json!({"key": "l", "verb": "file", "args": ["--x", "two words"]}),
+        "a script verb keeps its own `--x`, and a `--help` or `--json` among its arguments stays: {row:?}"
+    );
+}
+
+#[test]
+fn a_refused_verb_row_holds_the_not_done_line_of_its_stdout() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "print('NOT DONE — a live entry has this title')\nraise SystemExit(2)\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some("exit code 2: NOT DONE — a live entry has this title"),
+        "{:?}",
+        rows[0]
+    );
+}
+
+#[test]
+fn a_traceback_row_holds_the_end_of_stderr() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "raise RuntimeError('boom here')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("RuntimeError: boom here"),
+        "the traceback still reaches the caller: {}",
+        text(&out.stderr)
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(msg.starts_with("exit code 1: "), "{:?}", rows[0]);
+    assert!(msg.contains("RuntimeError: boom here"), "{:?}", rows[0]);
+    assert!(msg.chars().count() <= "exit code 1: ".len() + 400, "{msg}");
+}
+
+#[test]
+fn the_py_process_a_box_starts_writes_no_py_row() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "import codescout\ncodescout.doc.find(collection=codescout.box.key())\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(tool_rows(&fx, "call:doc").len(), 1, "the one door call");
+    assert_eq!(box_rows(&fx).len(), 1, "the one row of the box");
+    assert_eq!(
+        tool_rows(&fx, "call:py").len(),
+        0,
+        "the `py` the box starts writes no row of its own"
+    );
+}
+
+#[test]
+fn a_missing_verb_leaves_a_row_with_the_refusal() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "print('RAN file')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "nope"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    let msg = rows[0].error_msg.as_deref().unwrap_or_default();
+    assert!(
+        msg.starts_with("exit code 2: ") && msg.contains("has no verb"),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({"key": "l", "verb": "nope", "args": []})
+    );
+}
+
+#[test]
+fn the_verbs_output_reaches_the_terminal_unchanged_in_both_streams() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "import sys\nsys.stdout.write('out\\npartial')\nsys.stdout.flush()\n\
+         sys.stderr.buffer.write(b'err \\xff\\n')\nsys.stderr.flush()\n",
+    );
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        out.stdout, b"out\npartial",
+        "stdout is the verb's bytes, with the last line still unterminated"
+    );
+    let want: &[u8] = b"err \xff\n";
+    assert!(
+        out.stderr.windows(want.len()).any(|w| w == want),
+        "stderr holds the verb's bytes, the invalid one included: {:?}",
+        out.stderr
+    );
+}
+
+// mutation: drop the `PYTHONUNBUFFERED` the box sets for the verb, so its stdout is block-buffered again.
+#[test]
+fn a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::Duration;
+    let fx = fixture();
+    let go = fx.root.join("go");
+    // The verb prints one line with no flush, then waits for the file `go` (at most 15 s) and ends.
+    box_with_verb(
+        &fx,
+        "stream",
+        &format!(
+            "import os, time\nprint('first')\nfor _ in range(300):\n    if os.path.exists({go:?}):\n        break\n    time.sleep(0.05)\nprint('last')\n"
+        ),
+    );
+    // A first run builds the Python environment, so the wait below measures the verb alone.
+    std::fs::write(&go, "").unwrap();
+    let warm = boxed(&fx, &["l", "stream"]);
+    assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
+    std::fs::remove_file(&go).unwrap();
+
+    let mut child = box_command(&fx, &fx.root, None, &["l", "stream"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).ok();
+        tx.send(line).ok();
+    });
+    let first = rx.recv_timeout(Duration::from_secs(10));
+    // Let the verb end whatever the result was, so the test never leaves it running.
+    std::fs::write(&go, "").unwrap();
+    child.wait().unwrap();
+    match first {
+        Ok(line) => assert_eq!(line, "first\n"),
+        Err(e) => panic!("no line within 10 s while the verb was still running ({e}): its stdout is block-buffered"),
+    }
+}
+
+/// Runs the verb `wait` of box `l` and interrupts it. The verb prints `started`, then waits (at most
+/// 20 s); on SIGTERM or SIGINT it prints `cleanup-line` and exits with 3. The signal goes out once the
+/// caller has read `started`. With `group`, it is a SIGINT to the box's whole process group (what a
+/// terminal's Ctrl-C does); otherwise a SIGTERM to the box process alone (what a supervisor does).
+/// Returns the box's exit code (`None`: ended by a signal) and everything it wrote to stdout after
+/// `started`.
+fn interrupt_a_running_verb(group: bool) -> (Option<i32>, String) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "wait",
+        "import os, signal, time\n\
+         def stop(signum, frame):\n    print('cleanup-line', flush=True)\n    os._exit(3)\n\
+         signal.signal(signal.SIGTERM, stop)\nsignal.signal(signal.SIGINT, stop)\n\
+         print('started', flush=True)\n\
+         for _ in range(400):\n    time.sleep(0.05)\n",
+    );
+    let mut cmd = box_command(&fx, &fx.root, None, &["l", "wait"]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    if group {
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    reader.read_line(&mut first).unwrap();
+    assert_eq!(first, "started\n", "the verb did not start");
+    let send = if group {
+        format!("kill -s INT -- -{pid}")
+    } else {
+        format!("kill -s TERM {pid}")
+    };
+    let sent = Command::new("sh").arg("-c").arg(send).status().unwrap();
+    assert!(sent.success(), "the signal was not sent");
+    let mut rest = String::new();
+    reader.read_to_string(&mut rest).unwrap();
+    (child.wait().unwrap().code(), rest)
+}
+
+// mutation: run the verb without `signals::Watch`, so the box ends at the signal.
+#[test]
+fn a_sigterm_to_the_box_alone_reaches_the_verb_and_its_cleanup_line_reaches_the_caller() {
+    let (code, out) = interrupt_a_running_verb(false);
+    assert!(
+        out.contains("cleanup-line"),
+        "the cleanup line was lost: {out:?}"
+    );
+    assert_eq!(code, Some(3), "the box passes the verb's exit code through");
+}
+
+// mutation: run the verb without `signals::Watch`, so the box ends at the signal.
+#[test]
+fn a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller() {
+    let (code, out) = interrupt_a_running_verb(true);
+    assert!(
+        out.contains("cleanup-line"),
+        "the cleanup line was lost: {out:?}"
+    );
+    assert_eq!(code, Some(3), "the box passes the verb's exit code through");
+}
+
+#[test]
+fn a_box_failed_record_does_not_change_the_run() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "print('RAN file')\nraise SystemExit(3)\n");
+    // An empty file is a `usage.db` that has no table: the insert fails.
+    std::fs::write(fx.root.join(".codescout/usage.db"), "").unwrap();
+    let out = boxed(&fx, &["l", "file"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "RAN file\n");
+}
+
+#[test]
+fn a_long_body_argument_is_cut_in_the_row() {
+    let fx = fixture();
+    box_with_verb(&fx, "file", "import sys\nprint(len(sys.argv[2]))\n");
+    with_usage_db(&fx);
+    let body = "x".repeat(50_000);
+    let out = boxed(&fx, &["l", "file", "--body", &body]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "50000\n",
+        "the verb received the whole body"
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let args = rows[0].input["args"].as_array().unwrap();
+    assert_eq!(args[0], "--body");
+    assert_eq!(
+        args[1].as_str().unwrap().chars().count(),
+        1001,
+        "1,000 characters and the mark of the cut"
+    );
+}
+#[test]
+fn the_help_of_a_script_verb_is_a_help_row_and_its_own_flags_stay_in_a_run_row() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "file",
+        "\"\"\"File one.\"\"\"\nimport sys\nprint(sys.argv[1:])\n",
+    );
+    with_usage_db(&fx);
+    // The flag the box parser takes before the verb's arguments: the box prints the verb's help.
+    let out = boxed(&fx, &["l", "file", "--help"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The same words after an argument are the script's own, and the script runs.
+    let out = boxed(&fx, &["l", "file", "x", "--help", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "['x', '--help', '--json']\n");
+    let inputs: Vec<serde_json::Value> = box_rows(&fx).into_iter().map(|r| r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            serde_json::json!({"key": "l", "verb": "help", "args": ["file"]}),
+            serde_json::json!({"key": "l", "verb": "file", "args": ["x", "--help", "--json"]}),
+        ]
+    );
+}
+
+#[test]
+fn the_open_view_of_a_box_and_of_the_root_each_leave_a_row_with_verb_open() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    with_usage_db(&fx);
+    let out = boxed(&fx, &["l"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let inputs: Vec<&serde_json::Value> = rows.iter().map(|r| &r.input).collect();
+    assert_eq!(
+        inputs,
+        vec![
+            &serde_json::json!({"key": "l", "verb": "open", "args": []}),
+            &serde_json::json!({"key": null, "verb": "open", "args": []}),
+        ],
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn the_row_never_changes_the_output_and_no_usage_db_means_no_row_and_no_file() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    let without = boxed(&fx, &["l", "list"]);
+    assert_eq!(without.status.code(), Some(0));
+    let leaked: Vec<_> = std::fs::read_dir(fx.root.join(".codescout"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("usage.db"))
+        .collect();
+    assert!(leaked.is_empty(), "no usage.db was created: {leaked:?}");
+    with_usage_db(&fx);
+    let with = boxed(&fx, &["l", "list"]);
+    assert_eq!(with.status.code(), without.status.code());
+    assert_eq!(text(&with.stdout), text(&without.stdout));
+    assert_eq!(text(&with.stderr), text(&without.stderr));
+    assert_eq!(
+        box_rows(&fx).len(),
+        1,
+        "the run with a database leaves its row"
+    );
+}
+// ---- `codescout box new` ---------------------------------------------------------------------
+
+/// A fixture whose `.git` is a real repository: the door lists the files of the checkout with git
+/// to check a key, and an empty `.git` folder would let git search the parent folders.
+fn repo_fixture() -> Fixture {
+    let fx = fixture();
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q"]);
+    fx
+}
+
+/// How many rows of `usage.db` have the tool `tool`.
+fn rows_of(fx: &Fixture, tool: &str) -> i64 {
+    let path = fx.root.join(".codescout/usage.db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    conn.query_row(
+        "SELECT COUNT(*) FROM tool_calls WHERE tool_name = ?1",
+        [tool],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn new_worklog_makes_a_stream_that_opens_and_checks_clean() {
+    let fx = repo_fixture();
+    let out = boxed(
+        &fx,
+        &["new", "worklog", "my-stream", "--title", "My stream"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let rel = "docs/trackers/streams/my-stream/readme.md";
+    assert!(
+        shown.starts_with(&format!("created {rel} from template worklog")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("open it:    codescout box my-stream\n")
+            && shown.contains(&format!("commit it:  git add {rel}\n"))
+            && shown.contains(&format!(
+                "            git commit -m \"docs(trackers): the box my-stream, made from the template worklog\" -- {rel}\n"
+            )),
+        "{shown}"
+    );
+    let readme = std::fs::read_to_string(fx.root.join(rel)).unwrap();
+    for needle in [
+        "title: My stream",
+        "template: worklog",
+        "promoted: terminal",
+        "exit_when: every entry is terminal",
+        "# My stream",
+        "## Entry template",
+    ] {
+        assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
+    }
+    assert!(!readme.contains("lifetime:") && !readme.contains("{title}"));
+    let open = boxed(&fx, &["my-stream"]);
+    assert_eq!(open.status.code(), Some(0), "{}", text(&open.stdout));
+    let check = boxed(&fx, &["my-stream", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+#[test]
+fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
+    let fx = repo_fixture();
+    assert_eq!(
+        boxed(&fx, &["new", "worklog", "s", "--title", "One"])
+            .status
+            .code(),
+        Some(0)
+    );
+    let path = fx.root.join("docs/trackers/streams/s/readme.md");
+    let before = std::fs::read(&path).unwrap();
+    let out = boxed(&fx, &["new", "worklog", "s", "--title", "Two"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn new_refuses_on_one_line_and_writes_nothing() {
+    let fx = repo_fixture();
+    // Each needle is the text of the refusal that `new` writes itself, or the door's own words.
+    for (args, needle) in [
+        (
+            &["new", "nope", "k", "--title", "T"][..],
+            "no template named \"nope\"; the templates are: worklog",
+        ),
+        (&["new", "worklog", "k"][..], "--title is required"),
+        (
+            &["new", "worklog", "--title", "T"][..],
+            "the template worklog needs a key",
+        ),
+        (
+            &["new", "worklog", "new", "--title", "T"][..],
+            "the key \"new\" is reserved (help, new, scratch)",
+        ),
+        (
+            &["new", "worklog", "help", "--title", "T"][..],
+            "the key \"help\" is reserved (help, new, scratch)",
+        ),
+        (
+            &["new", "worklog", "scratch", "--title", "T"][..],
+            "the key \"scratch\" is reserved (help, new, scratch)",
+        ),
+        (
+            &["new", "worklog", "Bad_Key", "--title", "T"][..],
+            "\"Bad_Key\" is not a key",
+        ),
+        (
+            &["new", "worklog", "k", "--title", "two\nlines"][..],
+            "has a line break",
+        ),
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — ")
+                && shown.lines().count() == 1
+                && shown.contains(needle),
+            "{args:?}: {shown}"
+        );
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+#[test]
+fn a_key_taken_in_another_lifecycle_folder_is_refused() {
+    let fx = repo_fixture();
+    let ledger = fx.root.join("docs/trackers/ledgers/taken");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::write(
+        ledger.join("readme.md"),
+        "---\nkind: collection\ntitle: Taken\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["new", "worklog", "taken", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("docs/trackers/ledgers/taken/readme.md"),
+        "names the holder: {shown}"
+    );
+    assert!(!fx.root.join("docs/trackers/streams/taken").exists());
+}
+
+#[test]
+fn a_repository_singleton_template_takes_only_its_own_name_and_no_exit_when() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let other = boxed(&fx, &["new", "notes", "other", "--title", "N"]);
+    assert_eq!(other.status.code(), Some(2), "{}", text(&other.stdout));
+    assert!(
+        text(&other.stdout).contains("notes"),
+        "{}",
+        text(&other.stdout)
+    );
+    let with_exit = boxed(&fx, &["new", "notes", "--title", "N", "--exit-when", "x"]);
+    assert_eq!(
+        with_exit.status.code(),
+        Some(2),
+        "{}",
+        text(&with_exit.stdout)
+    );
+    assert!(
+        text(&with_exit.stdout).contains("ledger"),
+        "{}",
+        text(&with_exit.stdout)
+    );
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// The gate side: `codescout key-gate` (in process, over the index of the fixture) reports no key
+/// problem for the repository after the make, and reports the clash when the exclusion is not in
+/// the index. The door and the gate read one rule.
+#[test]
+fn a_repository_singleton_template_makes_its_one_ledger() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    std::fs::write(
+        fx.root.join(".codescout/key-space.toml"),
+        "exclude = [\".codescout/templates\"]\n",
+    )
+    .unwrap();
+    let made = boxed(&fx, &["new", "notes", "--title", "N"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    assert!(fx
+        .root
+        .join("docs/trackers/ledgers/notes/readme.md")
+        .is_file());
+
+    let gate = |fx: &Fixture| {
+        git(&fx.root, &["add", "-A"]);
+        let args = codescout::cli::key_gate::KeyGateArgs {
+            project: Some(fx.root.clone()),
+            staged: false,
+            json: false,
+        };
+        codescout::cli::key_gate::evaluate(&args, &fx.root)
+    };
+    let clean = gate(&fx);
+    assert_eq!(clean.code, 0, "{}", clean.stdout);
+
+    // Control: without the exclusion in the index the gate sees the clash the door refuses.
+    git(
+        &fx.root,
+        &["rm", "-q", "--cached", ".codescout/key-space.toml"],
+    );
+    let clash = codescout::cli::key_gate::evaluate(
+        &codescout::cli::key_gate::KeyGateArgs {
+            project: Some(fx.root.clone()),
+            staged: false,
+            json: false,
+        },
+        &fx.root,
+    );
+    assert_eq!(clash.code, 1, "{}", clash.stdout);
+}
+
+/// With no exclusion the door refuses a singleton whose template file holds its key, and the
+/// refusal says what to add. Nothing is made.
+#[test]
+fn a_singleton_template_without_the_key_space_exclusion_is_refused_with_the_remedy() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let mut lines = shown.lines();
+    let first = lines.next().unwrap();
+    assert!(
+        first.starts_with("NOT DONE — ") && first.contains(".codescout/templates/notes.md"),
+        "{shown}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some("list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box"),
+        "{shown}"
+    );
+    assert_eq!(lines.next(), None, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// The repository template `notes`: a ledger, and one per repository.
+fn singleton_notes_template(fx: &Fixture) {
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("notes.md"),
+        "---\nlifetime: ledger\nsingleton: true\nsummary: repo notes\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+}
+/// The words of the printed `git add` line, without the leading `commit it:`.
+fn printed_add(shown: &str) -> Vec<String> {
+    shown
+        .lines()
+        .find_map(|l| l.strip_prefix("commit it:  "))
+        .unwrap_or_else(|| panic!("no commit line in {shown}"))
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Run the printed `git add` line (its words after `git`) in `dir`.
+fn run_printed_add(words: &[String], dir: &std::path::Path) -> std::process::Output {
+    assert_eq!(words[0], "git", "{words:?}");
+    Command::new("git")
+        .args(&words[1..])
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// From a subfolder the printed lines carry `git -C <root>`, and the printed `git add` works there:
+/// the old root-relative line fails in the same folder (control).
+// mutation: print the paths without `git -C <root>` (drop the `from_root` test in `make`).
+#[test]
+fn the_printed_commit_line_runs_from_a_subdirectory() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "worklog", "from-sub", "--title", "T"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let root = fx.root.canonicalize().unwrap();
+    let words = printed_add(&shown);
+    let rel = "docs/trackers/streams/from-sub/readme.md";
+    assert_eq!(
+        words,
+        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        "{shown}"
+    );
+    let commit = shown.lines().nth(3).unwrap();
+    assert!(
+        commit.trim_start().starts_with(&format!(
+            "git -C {} commit -m \"docs(trackers): the box from-sub, made from the template worklog\" -- {rel}",
+            root.display()
+        )),
+        "{shown}"
+    );
+    let added = run_printed_add(&words, &sub);
+    assert!(added.status.success(), "{}", text(&added.stderr));
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", rel]),
+        format!("A  {rel}")
+    );
+
+    // Control: the root-relative line, run in the same subfolder, does not find the file.
+    let old = Command::new("git")
+        .args(["add", rel])
+        .current_dir(&sub)
+        .output()
+        .unwrap();
+    assert!(
+        !old.status.success(),
+        "the old line worked from the subfolder"
+    );
+}
+
+/// With `--project` at another repository, from a folder outside it, the printed line names it.
+#[test]
+fn the_printed_commit_line_names_the_repository_given_by_project() {
+    let fx = repo_fixture();
+    let outside = fx.state.path();
+    let root = fx.root.canonicalize().unwrap();
+    let out = boxed_at(
+        &fx,
+        outside,
+        None,
+        &[
+            "new",
+            "--project",
+            root.to_str().unwrap(),
+            "worklog",
+            "y",
+            "--title",
+            "T",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let words = printed_add(&shown);
+    let rel = "docs/trackers/streams/y/readme.md";
+    assert_eq!(
+        words,
+        ["git", "-C", root.to_str().unwrap(), "add", rel],
+        "{shown}"
+    );
+    let added = run_printed_add(&words, outside);
+    assert!(added.status.success(), "{}", text(&added.stderr));
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", rel]),
+        format!("A  {rel}")
+    );
+    // `--json` names the root too, and only then.
+    let json = boxed_at(
+        &fx,
+        outside,
+        None,
+        &[
+            "new",
+            "--project",
+            root.to_str().unwrap(),
+            "worklog",
+            "z",
+            "--title",
+            "T",
+            "--json",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(text(&json.stdout).trim()).unwrap();
+    assert_eq!(v["root"], root.to_str().unwrap(), "{v}");
+}
+
+/// `--project` after the template name is among the template's arguments: the refusal says to put
+/// it before the name.
+#[test]
+fn project_after_the_template_name_is_refused_with_where_it_goes() {
+    let fx = repo_fixture();
+    let out = boxed(
+        &fx,
+        &[
+            "new",
+            "worklog",
+            "x",
+            "--title",
+            "T",
+            "--project",
+            fx.root.to_str().unwrap(),
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// The placement refusal is the first check: it fires outside a repository and in a repository
+/// without the template too, where the project or the template lookup used to fail first. The
+/// `--project=<dir>` spelling gets it as well.
+#[test]
+fn project_after_the_template_name_is_refused_before_the_project_and_the_template_are_looked_up() {
+    let fx = repo_fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let root = fx.root.to_str().unwrap();
+    let equals = format!("--project={root}");
+    for (dir, args) in [
+        (
+            &fx.root,
+            vec!["new", "nope", "k", "--title", "T", "--project", root],
+        ),
+        (
+            &fx.root,
+            vec!["new", "nope", "k", "--title", "T", equals.as_str()],
+        ),
+        (
+            &fx.root,
+            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+        ),
+        (
+            &outside.path().to_path_buf(),
+            vec!["new", "worklog", "k", "--title", "T", "--project", root],
+        ),
+        (
+            &outside.path().to_path_buf(),
+            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+        ),
+    ] {
+        let out = boxed_at(&fx, dir, None, &args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+            "{args:?}: {shown}"
+        );
+        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+/// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
+/// of the name refuses with the file and what to do; another valid template beside it still makes.
+#[test]
+fn a_broken_worklog_file_is_listed_as_broken_only_and_another_template_still_makes() {
+    let fx = repo_fixture();
+    let dir = fx.root.join(".codescout/templates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("worklog.md"), "---\nsummary: no lifetime\n---\n").unwrap();
+    std::fs::write(
+        dir.join("ledgerish.md"),
+        "---\nlifetime: ledger\nsummary: a ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n",
+    )
+    .unwrap();
+    let list = boxed(&fx, &["new"]);
+    let shown = text(&list.stdout);
+    assert_eq!(list.status.code(), Some(0), "{shown}");
+    assert!(
+        !shown
+            .lines()
+            .any(|l| l.trim_start().starts_with("worklog ")),
+        "worklog is offered beside its broken file: {shown}"
+    );
+    assert!(shown.contains("broken: worklog.md: "), "{shown}");
+    assert!(shown.contains("  ledgerish"), "{shown}");
+
+    let refused = boxed(&fx, &["new", "worklog", "x", "--title", "T"]);
+    let shown = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the template worklog is broken (worklog.md): "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("; fix or delete that file in the templates folder of the repository"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists());
+
+    let made = boxed(&fx, &["new", "ledgerish", "my-ledger", "--title", "L"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    assert!(fx
+        .root
+        .join("docs/trackers/ledgers/my-ledger/readme.md")
+        .is_file());
+}
+
+/// The refusal about a key that a template file holds is one `hint` key under `--json`.
+#[test]
+fn the_key_space_hint_is_a_json_key_under_json() {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap();
+    assert_eq!(v["done"], false, "{v}");
+    assert!(
+        v["not_done"]
+            .as_str()
+            .unwrap()
+            .contains(".codescout/templates/notes.md"),
+        "{v}"
+    );
+    assert_eq!(
+        v["hint"],
+        "list .codescout/templates under exclude in .codescout/key-space.toml: a template file is not a document, and commit that file together with the new box",
+        "{v}"
+    );
+}
+
+/// A title with `{title}`, quotes and `$HOME` is written as typed: the parsed `title:` and the
+/// heading of the body on disk hold exactly that text, with no second expansion.
+#[test]
+fn a_title_with_braces_quotes_and_a_dollar_is_written_as_typed() {
+    let fx = repo_fixture();
+    let title = "A {title} of \"quotes\" and $HOME";
+    let out = boxed(&fx, &["new", "worklog", "tt", "--title", title]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let readme =
+        std::fs::read_to_string(fx.root.join("docs/trackers/streams/tt/readme.md")).unwrap();
+    let mut parts = readme.splitn(3, "---\n");
+    assert_eq!(parts.next(), Some(""), "{readme}");
+    let front: serde_json::Value = serde_yml::from_str(parts.next().unwrap()).unwrap();
+    assert_eq!(front["title"], title, "{readme}");
+    assert!(
+        parts
+            .next()
+            .unwrap()
+            .lines()
+            .any(|l| l == format!("# {title}")),
+        "{readme}"
+    );
+}
+
+const NOTES_README: &str = "docs/trackers/ledgers/notes/readme.md";
+const KEY_SPACE_TOML: &str = ".codescout/key-space.toml";
+const EXCLUDES_TEMPLATES: &str = "exclude = [\".codescout/templates\"]\n";
+
+/// A repository with the singleton template `notes` committed, and the key-space file in one of
+/// three states: `"clean"` (committed, with the template folder excluded), `"modified"` (committed
+/// with an empty `exclude`, then edited to exclude the folder, not committed) or `"untracked"`.
+fn notes_repo_with_key_space(state: &str) -> Fixture {
+    let fx = repo_fixture();
+    singleton_notes_template(&fx);
+    let key_space = fx.root.join(KEY_SPACE_TOML);
+    match state {
+        "clean" => std::fs::write(&key_space, EXCLUDES_TEMPLATES).unwrap(),
+        "modified" => std::fs::write(&key_space, "exclude = []\n").unwrap(),
+        _ => {}
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "templates"]);
+    match state {
+        "modified" | "untracked" => std::fs::write(&key_space, EXCLUDES_TEMPLATES).unwrap(),
+        _ => {}
+    }
+    fx
+}
+
+/// The `commit it:` block of a make that names the key-space file too, or only the box.
+#[test]
+fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
+    let only_box = format!(
+        "created {NOTES_README} from template notes\n\
+         open it:    codescout box notes\n\
+         commit it:  git add {NOTES_README}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README}\n"
+    );
+    let with_key_space = format!(
+        "created {NOTES_README} from template notes\n\
+         open it:    codescout box notes\n\
+         commit it:  git add {NOTES_README} {KEY_SPACE_TOML}\n\
+         \x20           git commit -m \"docs(trackers): the box notes, made from the template notes\" -- {NOTES_README} {KEY_SPACE_TOML}\n"
+    );
+    for (state, want) in [
+        ("clean", &only_box),
+        ("modified", &with_key_space),
+        ("untracked", &with_key_space),
+    ] {
+        let fx = notes_repo_with_key_space(state);
+        let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+        assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
+        assert_eq!(&text(&out.stdout), want, "{state}");
+    }
+}
+
+#[test]
+fn json_names_the_key_space_file_only_when_it_is_not_committed() {
+    for (state, also) in [("clean", None), ("modified", Some(KEY_SPACE_TOML))] {
+        let fx = notes_repo_with_key_space(state);
+        let out = boxed(&fx, &["new", "notes", "--title", "N", "--json"]);
+        assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
+        let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+        assert_eq!(v["done"], true, "{state}");
+        assert!(
+            v.get("root").is_none(),
+            "from the root there is no `root`: {v}"
+        );
+        match also {
+            Some(path) => assert_eq!(v["also_commit"], serde_json::json!([path]), "{state}"),
+            None => assert!(v.get("also_commit").is_none(), "{state}: {v}"),
+        }
+    }
+}
+
+/// The printed commit passes the key gate, and a commit of the readme alone does not: the gate
+/// reads the key-space file from the index, so an edit that is not in the commit does not count.
+/// (`codescout key-gate --staged`, in process, over the index after the printed `git add`.)
+#[test]
+fn the_printed_commit_passes_the_key_gate_and_the_readme_alone_does_not() {
+    let gate = |fx: &Fixture| {
+        codescout::cli::key_gate::evaluate(
+            &codescout::cli::key_gate::KeyGateArgs {
+                project: Some(fx.root.clone()),
+                staged: true,
+                json: false,
+            },
+            &fx.root,
+        )
+    };
+    let fx = notes_repo_with_key_space("modified");
+    let out = boxed(&fx, &["new", "notes", "--title", "N"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let printed: Vec<&str> = shown
+        .lines()
+        .find_map(|l| l.strip_prefix("commit it:  git add "))
+        .expect("a commit line")
+        .split_whitespace()
+        .collect();
+    assert_eq!(printed, [NOTES_README, KEY_SPACE_TOML]);
+
+    // Control: the readme alone, the key-space edit left out of the index.
+    git(&fx.root, &["add", "--", NOTES_README]);
+    let alone = gate(&fx);
+    assert_eq!(alone.code, 1, "{}", alone.stdout);
+
+    // What the line prints.
+    let mut add = vec!["add", "--"];
+    add.extend(&printed);
+    git(&fx.root, &add);
+    let printed_commit = gate(&fx);
+    assert_eq!(printed_commit.code, 0, "{}", printed_commit.stdout);
+}
+
+#[test]
+fn new_from_a_subdirectory_lands_in_the_repository_root_and_json_is_one_object() {
+    let fx = repo_fixture();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["new", "worklog", "from-sub", "--title", "T", "--json"],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let v: serde_json::Value = serde_json::from_str(shown.trim()).unwrap();
+    assert_eq!(v["done"], true);
+    assert_eq!(v["key"], "from-sub");
+    assert_eq!(v["rel_path"], "docs/trackers/streams/from-sub/readme.md");
+    assert_eq!(v["template"], "worklog");
+    assert_eq!(
+        v["root"],
+        fx.root.canonicalize().unwrap().to_str().unwrap(),
+        "from a subfolder the object names the root: {v}"
+    );
+    assert!(fx
+        .root
+        .join("docs/trackers/streams/from-sub/readme.md")
+        .is_file());
+    assert!(!sub.join("docs").exists());
+}
+
+#[test]
+fn a_refusal_under_json_is_one_not_done_object() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "new", "--title", "T", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
+    assert_eq!(v["done"], false);
+    assert_eq!(
+        v["not_done"].as_str().unwrap(),
+        "the key \"new\" is reserved (help, new, scratch); give another key",
+        "{v}"
+    );
+}
+
+// mutation: route a help request of `new` to the make, as `new worklog x --title T -h`.
+//
+// `-h`/`--help` after the key and `--title T` would be refused by `parse_args` (unknown flag) if
+// they reached the make, so for them the exit code and the stdout are the guard; no folder is made
+// either way. The case where the folder is the guard is `x --title -h`, in its own test below.
+#[test]
+fn every_way_to_ask_for_the_help_of_new_after_its_arguments_makes_nothing() {
+    let fx = repo_fixture();
+    for tail in [
+        &["x", "--title", "T", "-h"][..],
+        &["x", "--title", "T", "--help"],
+    ] {
+        let mut args = vec!["new", "worklog"];
+        args.extend_from_slice(tail);
+        let out = boxed(&fx, &args);
+        assert!(
+            !fx.root.join("docs/trackers/streams/x").exists(),
+            "{tail:?} made a box"
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{tail:?}: {}",
+            text(&out.stdout)
+        );
+        assert_eq!(
+            text(&out.stdout),
+            codescout::cli::boxes::new::NEW_USAGE,
+            "{tail:?}"
+        );
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+// mutation: `is_make` without `!new_asks_for_help(args)`. Here `-h` is the VALUE of `--title`, so a
+// make that ignores the help request takes it as the title and makes the box `x`: the folder
+// assertion comes first, so it is the one that fails.
+#[test]
+fn a_help_flag_in_the_place_of_the_title_value_makes_nothing() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "x", "--title", "-h"]);
+    assert!(
+        !fx.root.join("docs/trackers/streams/x").exists(),
+        "`-h` was taken as the title and made the box x"
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert_eq!(text(&out.stdout), codescout::cli::boxes::new::NEW_USAGE);
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
+#[test]
+fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
+    let fx = repo_fixture();
+    with_usage_db(&fx);
+    let out = boxed_in(
+        &fx,
+        Some("sess-new"),
+        &["new", "worklog", "my-stream", "--title", "My stream"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 1, "one call:box row for one make: {rows:?}");
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[0].error_msg, None, "{:?}", rows[0]);
+    assert_eq!(rows[0].cc_session_id.as_deref(), Some("sess-new"));
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": null,
+            "verb": "new",
+            "args": ["worklog", "my-stream", "--title", "My stream"],
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(
+        rows_of(&fx, "call:doc"),
+        1,
+        "the door's own row is there too"
+    );
+    // A refused make is one error row naming the reason, and the door writes no row for it.
+    let refused = boxed_in(
+        &fx,
+        Some("sess-new"),
+        &["new", "worklog", "help", "--title", "T"],
+    );
+    let reason = text(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(2), "{reason}");
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        rows_of(&fx, "call:doc"),
+        1,
+        "a make refused before the door writes no second door row"
+    );
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    let reason = reason.trim_end().strip_prefix("NOT DONE — ").unwrap();
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+
+// ---- an entry file that is not UTF-8 -------------------------------------------------------------
+
+/// `codescout call doc <input> --project <root>` in the fixture, with the state of `boxed`.
+fn door(fx: &Fixture, input: &serde_json::Value) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codescout"))
+        .args(["call", "doc", &input.to_string(), "--project"])
+        .arg(&fx.root)
+        .env("XDG_STATE_HOME", fx.state.path())
+        .env("HOME", fx.state.path())
+        .env(
+            "LIBRARIAN_WORKSPACE",
+            fx.state.path().join("workspace.toml"),
+        )
+        .env("LIBRARIAN_DB", fx.state.path().join("catalog.db"))
+        .env("CODESCOUT_ENV_FILE", fx.state.path().join("no-startup.env"))
+        .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
+        .env_remove("LIBRARIAN_EMBED_MODEL")
+        .env_remove("LIBRARIAN_EMBED_URL")
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_SESSION_ID")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap()
+}
+
+// mutation: make `list`, `show` or `check` load the box with the strict loader (the whole box is
+// refused for one bad file), or make `doc create` load it with the lenient one (a writer that
+// cannot see a file cannot check key uniqueness).
+#[test]
+fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_strict() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    std::fs::write(
+        dir.join("good.md"),
+        "---\nentry_kind: f\ntitle: Good one\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nlog:\n- 2026-11-10 open created codescout:a\n---\nGood body.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("bad.md"), [0xffu8, 0xfe, b'\n']).unwrap();
+    let files_before = {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(files_before, ["bad.md", "good.md", "readme.md"]);
+
+    let out = boxed(&fx, &["l", "list"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("good"),
+        "the readable entry is listed: {stdout}"
+    );
+    assert!(stdout.contains("1 file not read:"), "{stdout}");
+    assert!(
+        stdout.contains("docs/trackers/ledgers/l/bad.md: "),
+        "the file and its reason: {stdout}"
+    );
+
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("- docs/trackers/ledgers/l/bad.md: not read: "),
+        "{stdout}"
+    );
+
+    let out = boxed(&fx, &["l", "show", "good", "--full"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.contains("Good body."), "{stdout}");
+
+    let out = boxed(&fx, &["l"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("1 file not read: docs/trackers/ledgers/l/bad.md\n"),
+        "{stdout}"
+    );
+
+    // A writer reads the whole folder: it refuses, names the file, and writes nothing.
+    let out = door(
+        &fx,
+        &serde_json::json!({"action": "create", "collection": "l", "kind": "f", "title": "Another"}),
+    );
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_ne!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("bad.md"),
+        "the refusal names the file: {said}"
+    );
+    let mut files_after: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files_after.sort();
+    assert_eq!(files_after, files_before, "nothing was written");
 }

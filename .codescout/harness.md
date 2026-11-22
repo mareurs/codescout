@@ -15,17 +15,30 @@ Committed:
 
 Regenerable, and not committed: the databases (`*.db`), the logs and the locks, which `.gitignore` names, and `state/<key>/`, the state of the verbs, which holds its own `.gitignore`. The Python environment is outside the checkout, in `<state dir>/codescout/venvs/<project key>/`; `codescout py status` shows it.
 
+## The core verbs
+
+Every box has five verbs that the binary answers itself: `check`, `find`, `help`, `list` and `show`. `find`, `help`, `list` and `show` run no script and no Python; `check` reports its findings and then runs the box's own `check.py`, if it has one. `codescout box <key> list|show|find` read a box; `codescout box <key> check` reports its findings. The five names are reserved verb names in every box. `help`, `new` and `scratch` are reserved keys: no box is named so. `codescout box help` prints the core card, and `codescout box <key> <verb> --help` prints the docstring of a script verb. The first `codescout box` call of a Claude Code session prints the card once; later calls print one `core:` line that names `codescout box help`. A trailing `--json` is honoured by the core verbs. Each core verb run, each script verb run and each open writes one `call:box` row in `usage.db` when the project has one, and each script run of `codescout py` by hand writes one `call:py` row (`py status`, `sync`, `add` and `clean` write none). A row of a failed run holds `exit code N: <the last lines of its output>`; `codescout box frictions recent` lists them.
+
+A script with a core name never answers to that name, with one exception: `check.py` runs after the core `check` as the box's own extra check step, and the open view lists it under `own verbs:` as `check: … (runs after the core check)`. A script named after any other core verb is never run; the open view lists it as `shadowed scripts, never run:`, and `codescout box <key> check` reports it.
+
+## Making a box
+
+`codescout box new` lists the templates. `codescout box new <template> <key> --title "<title>"` makes the box from one: it writes the readme and prints the commit line.
+A repository adds a template as `.codescout/templates/<name>.md`; a file of the same name replaces a built-in template.
+A singleton template of a repository needs `.codescout/templates` under `exclude` in `key-space.toml`.
+A box owns its readme from then on: a change to the template changes no box that exists.
+
 ## Add a verb
 
-1. Write `.codescout/scripts/<key>/<verb>.py`. The first line of its module docstring is the description that `codescout box <key>` prints.
-2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this.
+1. Write `.codescout/scripts/<key>/<verb>.py`. The verb's name must not be a core name (`check`, `find`, `help`, `list`, `show`); `check.py` is the one core-named script that runs, after the core `check`. The first line of its module docstring is the description that `codescout box <key>` prints.
+2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this. A verb that takes a JSON object reads it with `codescout.read_input()`, which gives `--text <field> <source>` and `--encoded` to every verb that calls it.
 3. Add its test under `tests/`, as `tests/test_box_<key>_<verb>.py`.
 4. Run it with `codescout box <key> <verb> [args...]`. The arguments reach the verb as they are.
 
 ## Commit, check
 
 - A collection readme with `commit: new-entries` makes `codescout box <key> <verb>` commit the entries a verb created. `git config codescout.boxCommit false` vetoes it in a checkout. The command exits 1 when the commit step failed (a hook refused, or the commit could not be identified); otherwise the verb's own code passes through.
-- `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. `check` is not a verb. Exit 0 means nothing found, 1 findings, 2 not shown or not done; a non-zero code of `check.py` passes through, so a `check.py` that exits 1 or 2 looks like findings or a refusal.
+- `codescout box <key> check` reports the findings of the collection, then runs `scripts/<key>/check.py` if the box has one. Exit 0 means nothing found, 1 findings, 2 not shown or not done; a non-zero code of `check.py` passes through, so a `check.py` that exits 1 or 2 looks like findings or a refusal.
 
 ## Platforms
 

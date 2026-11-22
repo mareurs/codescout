@@ -1,0 +1,21 @@
+---
+kind: entry
+status: open
+title: Build steps 1, 3, 4 and 5 of the box lifetimes spec have no plan; step 1 can start now
+created: 2026-11-21
+direction: box
+entry_kind: residual
+log:
+- '2026-11-21 open created codescout:150acfa9-7af0-461a-b307-7948c276939a'
+source: docs/superpowers/specs/2026-11-21-box-lifetimes-templates-promotion-design.md
+status_since: 2026-11-21
+---
+
+**Open. Step 1 now has a plan (2026-11-22): `docs/superpowers/plans/2026-11-22-box-promote-and-end.md` (`3ed332604`), five tasks, four rulings, to run after box core part 2. Not reviewed by the operator; steps 3, 4 and 5 still have none.** Build step 2 of the spec (templates and `codescout box new`) is on `experiments` (`8b2c903ca`). The other steps have no plan:
+
+1. **`promote` and `end`, the three terminal statuses (`done`, `promoted`, `dropped`), and the rename of the frictions verb `promote.py` to `admit`.** This needs box core part 2 (the verbs `add`, `now`, `edit`, `close` in the binary). Part 2 waited for door-text. Door-text is on `experiments` (`72b0156ab`), and only the part 1 plan and its residuals plan exist, so the part 2 plan can be written now.
+3. **The scratch box**: a box that lives for one session, outside git, and only promoted content enters git. See the open entry on the temp-write guard before it starts.
+4. **Migration of the 17 live work logs** with `codescout trackers apply`. This is operational, not code: 17 of the 82 flat trackers measured on 2026-11-21 are live work logs, 11 of them quiet for 28 days or more.
+5. **Second-wave templates** (`issues`, `research`, `lessons`). The rule of the plan stands: a template enters the binary only with two or more existing instances and the measurement that counted them.
+
+**What would close it.** A plan for each step, in the order 1, 3, 4, 5. Step 1 first, because the other steps use the terminal statuses and `promote`.

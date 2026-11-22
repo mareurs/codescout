@@ -10,7 +10,7 @@ tags:
 
 # Evidence — `usage.db` recording gaps limit every friction rate
 
-Ledger entry: FR-3 in [index.md](index.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 117,422 rows at the time of the `lsp` miner's count.
+Ledger entry: FR-3 in [2026-11-10-usage-db-cannot-show-what-the-agent-saw.md](../ledgers/frictions/2026-11-10-usage-db-cannot-show-what-the-agent-saw.md). Window: 2026-10-12 to 2026-11-10 UTC. Corpus: `.codescout/usage.db`, 117,422 rows at the time of the `lsp` miner's count.
 
 ## The gaps
 

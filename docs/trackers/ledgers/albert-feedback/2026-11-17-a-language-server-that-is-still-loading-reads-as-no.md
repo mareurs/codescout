@@ -44,6 +44,6 @@ In case 1 the message says the symbol has no references, which is false. In the 
 
 **Cost:** 30 s per timeout. For case 1, a misleading "no references" that could send an agent to a manual find and replace.
 
-**Known?** Same family: `docs/trackers/frictions/symbols-zero-matches-hides-a-failed-language-server.md` (other tool), `docs/trackers/frictions/references-zero-warning-blames-a-warming-index.md`, `docs/issues/archive/2026-08-27-references-symbol-not-found-while-lsp-warms.md`, and the class `docs/trackers/issue-clusters/IC-7-lazy-warmup-bills-the-first-caller.md`. The cold-start latency is in the memory `research/lsp-cold-start-latency-20261110`.
+**Known?** Same family: [[2026-11-10-symbols-answers-0-matches-as-success-when-the-language]] (other tool), [[2026-11-10-references-blames-a-warming-index-when-the-name-only-matches]], `docs/issues/archive/2026-08-27-references-symbol-not-found-while-lsp-warms.md`, and the class `docs/trackers/issue-clusters/IC-7-lazy-warmup-bills-the-first-caller.md`. The cold-start latency is in the memory `research/lsp-cold-start-latency-20261110`.
 
 **Idea:** A readiness field per language in `workspace(status)`. Map "no references found" from a not-yet-ready server to a `RecoverableError` with a retry hint. Lead `call_graph` with `incomplete` when a hop timed out.

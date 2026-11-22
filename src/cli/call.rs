@@ -18,6 +18,22 @@
 //! (under `hint`, `warning` or `must_follow`) and every extra key, as an MCP caller sees them.
 //! When stdout cannot take the answer (a full disk), the door says so on stderr and exits 1; a
 //! reader that went away (`| head -0`) is not a failure. Tracing stays on stderr.
+//!
+//! **Text fields.** `--text <field> <source>` (repeatable) fills a string field of the input raw,
+//! from stdin (`-`) or a file, so the text never passes through JSON escaping; the input holds
+//! the rest. Before that, the door refuses an input whose strings hold a control character that an
+//! escape decoded to (a `\t` from `C:\temp` written by hand); `--encoded` declares that an encoder
+//! (`jq`, `json.dumps`) wrote the input and skips that check. The grammar and the guard are in
+//! `text_fields`. A refusal of the input stage (invalid JSON, the guard, a source that cannot be
+//! read, a pointer that misses, a field given twice, two names of one field) is a failed call like
+//! any other: it prints `{"ok":false,"error":…}` and leaves a `call:doc` row. The guard always
+//! carries the `--text` form under `hint`, and so does a parse error at a backslash; the other
+//! refusals carry no `hint`. The row's input is the effective input plus a reserved
+//! `_door` key (`{"text":[pointers],"encoded":bool}`, absent when neither flag was used and no
+//! verb made the call; a verb call (`codescout doc get|find|create|update`) always carries it, with
+//! `"via":"doc-verb"` added; on a
+//! refusal `text` lists every requested field); an
+//! input that is not JSON is recorded as `{"_door":{"unparsed":"<first 2000 characters>"}}`.
 
 use std::path::PathBuf;
 
@@ -25,6 +41,10 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::{json, Value};
 
+use crate::cli::text_fields::{
+    apply_text, check_stdin_use, field_pointer, find_control_escape, guard_refusal,
+    parse_error_hint, read_source, TextArg,
+};
 use crate::cli::{open_ctx, read_at_or_stdin, write_lock, CommonOpts};
 use crate::engines::coordinator::{Emitted, PostCtx};
 use crate::engines::emitters::emit_guide_sections;
@@ -47,7 +67,7 @@ pub struct CallArgs {
     /// The tool to call. Callable: `doc`.
     pub tool: String,
     /// The tool's argument object, as the MCP tool takes it: a JSON object, `@<file>` to read it
-    /// from a file, or `-` to read it from stdin.
+    /// from a file, or `-` to read it from stdin. A markdown field goes after it, raw, with `--text`.
     pub input: Option<String>,
     /// Print the tool's input schema (a JSON object) and exit 0. Needs no project.
     #[arg(long)]
@@ -55,6 +75,25 @@ pub struct CallArgs {
     /// Optional project root override (defaults to cwd).
     #[arg(long)]
     pub project: Option<PathBuf>,
+    /// Fill a string field raw from SOURCE (`-` = stdin, or a file), with no JSON escaping. FIELD
+    /// is a key (`body`) or a JSON Pointer (`/patch/body_edits/0/content`). Repeatable.
+    ///
+    /// A top-level field from stdin: codescout call doc '{"action":"create","kind":"…","title":"…","rel_path":"docs/…"}' --text body - <<'EOF'
+    ///
+    /// A `body_edits` item from a file: codescout call doc '{"action":"update","id":"…","patch":{"body_edits":[{"heading":"## A","action":"replace"}]}}' --text /patch/body_edits/0/content f.md
+    ///
+    /// A whole body overwritten: codescout call doc '{"action":"update","id":"…","patch":{}}' --text /patch/body - <<'EOF'
+    #[arg(
+        long = "text",
+        num_args = 2,
+        value_names = ["FIELD", "SOURCE"],
+        action = clap::ArgAction::Append
+    )]
+    pub text: Vec<String>,
+    /// The input was produced by a JSON encoder (jq, json.dumps), not written by hand: skip the
+    /// check for control characters decoded from escapes.
+    #[arg(long)]
+    pub encoded: bool,
 }
 
 /// What the door prints and the exit code it ends with.
@@ -103,16 +142,203 @@ fn refuse_uncallable(tool: &str) -> Option<Outcome> {
     ))
 }
 
+/// Characters of an unparseable input that its usage row keeps.
+const UNPARSED_CHARS: usize = 2000;
+
+/// The usage row of one door call. The timer and the start stamp are taken when the call begins,
+/// so a failure in the input stage is timed like a tool result, and every outcome from the parse
+/// onward goes through [`crate::usage::door::record_call`] the same way: a refusal is an `Err`
+/// result, the tool is not run.
+struct CallRecord<'a> {
+    ctx: &'a ToolContext,
+    tool: &'a str,
+    started_at: String,
+    timer: std::time::Instant,
+    cc_session_id: Option<String>,
+    /// Where the door's guide ledger lives. The process's own ([`guide_hints_dir`]) unless a test
+    /// names another.
+    hints_dir: Option<PathBuf>,
+}
+
+impl<'a> CallRecord<'a> {
+    fn start(ctx: &'a ToolContext, tool: &'a str) -> Self {
+        Self::start_with(
+            ctx,
+            tool,
+            std::env::var("CLAUDE_CODE_SESSION_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            guide_hints_dir(),
+        )
+    }
+
+    /// [`CallRecord::start`] with the session id and the ledger directory given, not read from the
+    /// process's environment.
+    fn start_with(
+        ctx: &'a ToolContext,
+        tool: &'a str,
+        cc_session_id: Option<String>,
+        hints_dir: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            ctx,
+            tool,
+            started_at: crate::usage::db::now_timestamp(),
+            timer: std::time::Instant::now(),
+            cc_session_id,
+            hints_dir,
+        }
+    }
+
+    /// Write the row. A failure to write goes to stderr and never changes what is printed.
+    fn write(&self, input: &Value, result: &anyhow::Result<Value>) {
+        let latency_ms = i64::try_from(self.timer.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let Some(project) = self.ctx.current_project.as_ref() else {
+            return;
+        };
+        if let Err(e) = crate::usage::door::record_call(
+            project,
+            self.tool,
+            input,
+            &self.started_at,
+            latency_ms,
+            self.cc_session_id.as_deref(),
+            result,
+        ) {
+            tracing::warn!("the usage record of this call was not written: {e:#}");
+        }
+    }
+
+    /// Record a refusal of the input as a failed call and return what the door prints for it.
+    fn refuse(&self, input: &Value, error: String, hint: Option<String>) -> Outcome {
+        let refusal = match &hint {
+            Some(h) => crate::tools::RecoverableError::with_hint(error.clone(), h.clone()),
+            None => crate::tools::RecoverableError::new(error.clone()),
+        };
+        self.write(input, &Err(refusal.into()));
+        failure(error, hint)
+    }
+}
+
+/// The input as its usage row keeps it: the effective input, and under the reserved top-level key
+/// `_door` the fields that came from `--text` (as JSON Pointers), whether `--encoded` was given and,
+/// when a verb made the call, `via` (the form that made it, so a count can tell it from the door's
+/// JSON form). A call that used none of these has no `_door`. A reserved key, not a column: the lean
+/// INSERT of `record_call` fails on a schema it does not match, so a new column would cost a migration.
+fn annotated(input: &Value, text: &[String], encoded: bool, via: Option<&str>) -> Value {
+    let mut recorded = input.clone();
+    if !text.is_empty() || encoded || via.is_some() {
+        if let Some(object) = recorded.as_object_mut() {
+            let mut door = json!({"text": text, "encoded": encoded});
+            if let Some(via) = via {
+                door["via"] = json!(via);
+            }
+            object.insert("_door".into(), door);
+        }
+    }
+    recorded
+}
+
+/// Read every `--text` source and put its text at its field, pushing each filled pointer onto
+/// `filled`. A field named twice is refused before any source is read, naming both sources.
+fn fill_text_fields(
+    input: &mut Value,
+    texts: &[TextArg],
+    stdin: &mut dyn std::io::Read,
+    filled: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut seen: Vec<(String, &TextArg)> = Vec::new();
+    for text in texts {
+        let pointer = field_pointer(&text.field)?;
+        if let Some((_, earlier)) = seen.iter().find(|(p, _)| *p == pointer) {
+            return Err(format!(
+                "`--text {} {}` and `--text {} {}` both fill `{pointer}`. Give the text once.",
+                earlier.field, earlier.source, text.field, text.source
+            ));
+        }
+        seen.push((pointer, text));
+    }
+    for text in texts {
+        let body = read_source(&text.source, stdin)?;
+        filled.push(apply_text(input, &text.field, body, &text.source)?);
+    }
+    Ok(())
+}
+
+/// The refusal for a field that two keys name (`aliases` maps each alias to its canonical key)
+/// when one of them was filled by `--text`: `normalize_params` would keep one value and drop the
+/// other in silence. Only a top-level key can be an alias.
+fn alias_collision(
+    aliases: crate::tools::param_alias::AliasMap,
+    input: &Value,
+    filled: &[String],
+) -> Option<String> {
+    let object = input.as_object()?;
+    for pointer in filled {
+        let Some(key) = pointer.strip_prefix('/').filter(|k| !k.contains('/')) else {
+            continue;
+        };
+        let canonical = aliases
+            .iter()
+            .find(|(alias, _)| *alias == key)
+            .map_or(key, |(_, canonical)| *canonical);
+        let rival = std::iter::once(canonical)
+            .chain(
+                aliases
+                    .iter()
+                    .filter(|(_, c)| *c == canonical)
+                    .map(|(alias, _)| *alias),
+            )
+            .find(|name| *name != key && object.contains_key(*name));
+        if let Some(rival) = rival {
+            return Some(format!(
+                "`--text {key}` fills `{key}`, and the input also holds `{rival}`: they are two \
+                 names of the field `{canonical}`, and the call would keep one and drop the other. \
+                 Give the text once."
+            ));
+        }
+    }
+    None
+}
+
 /// Run `tool` with `raw_input` on `ctx`. Stops at the first failure, in this order: the tool is
-/// not callable, the input is not a JSON object, the input carries `workspace`, the write lock is
-/// refused, the tool errs.
-pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) -> Outcome {
+/// not callable, the input is not valid JSON, the input is not a JSON object, the input holds a
+/// control character decoded from an escape (unless `encoded`), the `--text` arguments are refused
+/// (a field twice, a source that cannot be read, a pointer that misses, a second source for a
+/// field, two names of one field), the input carries `workspace`, the write lock is refused, the
+/// tool errs.
+///
+/// `texts` are the `--text <field> <source>` pairs: each source is read whole (`stdin` serves `-`)
+/// and put at its field after the control-character guard has looked at the input, so a TAB that
+/// the source holds is never refused, and before the aliases, so `--text query -` reaches
+/// `semantic` like an inline `query`.
+///
+/// Every failure from the parse onward but the "not an object", "not a registered tool" and
+/// `workspace` refusals is
+/// recorded like a tool result (see [`CallRecord`]).
+pub(crate) async fn call_tool(
+    ctx: &ToolContext,
+    tool: &str,
+    raw_input: &str,
+    texts: &[TextArg],
+    encoded: bool,
+    stdin: &mut dyn std::io::Read,
+) -> Outcome {
+    let record = CallRecord::start(ctx, tool);
     if let Some(refusal) = refuse_uncallable(tool) {
         return refusal;
     }
     let mut input: Value = match serde_json::from_str(raw_input) {
         Ok(v) => v,
-        Err(e) => return failure(format!("the input is not valid JSON: {e}"), None),
+        Err(e) => {
+            let unparsed: String = raw_input.chars().take(UNPARSED_CHARS).collect();
+            let unparsed = json!({"_door": {"unparsed": unparsed}});
+            return record.refuse(
+                &unparsed,
+                format!("the input is not valid JSON: {e}"),
+                parse_error_hint(raw_input, &e),
+            );
+        }
     };
     if !input.is_object() {
         return failure(
@@ -121,6 +347,29 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
                 "for example: codescout call doc '{\"action\":\"find\",\"kind\":\"spec\"}'".into(),
             ),
         );
+    }
+    // What a refused row records under `_door.text`: every field the call asked for, as a pointer
+    // (the raw string when it is not a valid field), whether or not its source was reached.
+    let requested: Vec<String> = texts
+        .iter()
+        .map(|t| field_pointer(&t.field).unwrap_or_else(|_| t.field.clone()))
+        .collect();
+    if !encoded {
+        if let Some(hit) = find_control_escape(&input) {
+            let (error, hint) = guard_refusal(&hit);
+            return record.refuse(
+                &annotated(&input, &requested, encoded, None),
+                error,
+                Some(hint),
+            );
+        }
+    }
+    let mut filled: Vec<String> = Vec::new();
+    if let Err(error) = fill_text_fields(&mut input, texts, stdin, &mut filled) {
+        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
+    }
+    if let Some(error) = alias_collision(librarian_param_aliases(tool), &input, &filled) {
+        return record.refuse(&annotated(&input, &requested, encoded, None), error, None);
     }
     // The MCP server resolves a `workspace` pin and fails loudly when it cannot; the door has one
     // project, so it refuses the key rather than answer from another project in silence.
@@ -131,47 +380,100 @@ pub(crate) async fn call_tool(ctx: &ToolContext, tool: &str, raw_input: &str) ->
             Some("drop `workspace` and name the project with `--project <dir>`".into()),
         );
     }
-    let Some(inner) = all_tools().into_iter().find(|t| t.name() == tool) else {
+    let Some(inner) = registered_tool(tool) else {
         return failure(format!("`{tool}` is not a registered tool"), None);
     };
+    let result =
+        run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
+    outcome_of_result(result)
+}
+
+/// A librarian tool by name, or `None` when `tool` is not registered.
+fn registered_tool(tool: &str) -> Option<std::sync::Arc<dyn crate::librarian::tools::Tool>> {
+    all_tools().into_iter().find(|t| t.name() == tool)
+}
+
+/// Run `tool` on `input` as the door does, and record the call: the parameter aliases are applied,
+/// the tool runs under the write lock when the call is a write, one `usage.db` row is written with
+/// `_door.via` set to `via`, and the answer carries the door's guide. The door's own [`call_tool`]
+/// and the `codescout doc` verbs both end here, so the row and the guide exist once.
+///
+/// `input` is the tool's argument object, already complete. A tool that errs and a refusal at the
+/// write lock come back as `Err` after the failed row is written; a `tool` that is not registered
+/// comes back as `Err` and leaves no row; so does a `tool` that is not in [`CALLABLE_TOOLS`], in
+/// every build, before anything runs or is written.
+///
+/// This is the tail of the door, not all of it: the control-character guard, the `--text` fields
+/// and the `workspace` refusal run only in [`call_tool`], not here.
+///
+/// The session id is the process's `CLAUDE_CODE_SESSION_ID` and the guide ledger is the process's
+/// own ([`guide_hints_dir`]); [`run_recorded_in`] takes both as arguments.
+pub(crate) async fn run_recorded(
+    ctx: &ToolContext,
+    tool: &str,
+    input: Value,
+    via: &'static str,
+) -> anyhow::Result<Value> {
+    let session = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.is_empty());
+    run_recorded_in(ctx, tool, input, via, session, guide_hints_dir()).await
+}
+
+/// [`run_recorded`] with the session id and the guide ledger directory given, so a test neither
+/// reads the live session from the environment nor writes the real ledger.
+pub(crate) async fn run_recorded_in(
+    ctx: &ToolContext,
+    tool: &str,
+    input: Value,
+    via: &'static str,
+    session: Option<String>,
+    hints_dir: Option<PathBuf>,
+) -> anyhow::Result<Value> {
+    if !CALLABLE_TOOLS.contains(&tool) {
+        anyhow::bail!(
+            "`{tool}` is not callable through the door; callable tools: {}",
+            CALLABLE_TOOLS.join(", ")
+        );
+    }
+    let Some(inner) = registered_tool(tool) else {
+        anyhow::bail!("`{tool}` is not a registered tool");
+    };
+    let record = CallRecord::start_with(ctx, tool, session, hints_dir);
+    run_recorded_tail(ctx, &record, tool, &*inner, input, &[], false, Some(via)).await
+}
+
+/// The tail that [`call_tool`] and [`run_recorded`] share: alias normalisation, the tool under its
+/// write lock, the usage row, the guide.
+#[allow(clippy::too_many_arguments)]
+async fn run_recorded_tail(
+    ctx: &ToolContext,
+    record: &CallRecord<'_>,
+    tool: &str,
+    inner: &dyn crate::librarian::tools::Tool,
+    mut input: Value,
+    filled: &[String],
+    encoded: bool,
+    via: Option<&str>,
+) -> anyhow::Result<Value> {
     normalize_params(&mut input, librarian_param_aliases(tool));
 
     // From here the call reaches the tool: a refusal at the lock is a failed call and is recorded
     // with it. The recording sits after the tool returns and before the answer is built, so it
     // never changes what is printed (a failure of its own goes to stderr).
-    let started_at = crate::usage::db::now_timestamp();
-    let timer = std::time::Instant::now();
-    let result = run_tool(ctx, tool, &*inner, input.clone()).await;
-    let latency_ms = i64::try_from(timer.elapsed().as_millis()).unwrap_or(i64::MAX);
-
-    let cc_session_id = std::env::var("CLAUDE_CODE_SESSION_ID")
-        .ok()
-        .filter(|s| !s.is_empty());
-    if let Some(project) = ctx.current_project.as_ref() {
-        if let Err(e) = crate::usage::door::record_call(
-            project,
-            tool,
-            &input,
-            &started_at,
-            latency_ms,
-            cc_session_id.as_deref(),
-            &result,
-        ) {
-            tracing::warn!("the usage record of this call was not written: {e:#}");
-        }
-    }
+    let result = run_tool(ctx, tool, inner, input.clone()).await;
+    record.write(&annotated(&input, filled, encoded, via), &result);
     // After the record, so the guide never changes what the usage row holds.
-    let result = result.map(|mut answer| {
+    result.map(|mut answer| {
         attach_door_guide(
             &mut answer,
             tool,
             &input,
-            cc_session_id.as_deref(),
-            guide_hints_dir(),
+            record.cc_session_id.as_deref(),
+            record.hints_dir.clone(),
         );
         answer
-    });
-    outcome_of_result(result)
+    })
 }
 
 /// The write lock for a call the server would also treat as a write (held until the tool body
@@ -192,7 +494,7 @@ async fn run_tool(
 }
 
 /// Where the guide ledgers live: the directory the MCP server keeps its own in.
-fn guide_hints_dir() -> Option<PathBuf> {
+pub(crate) fn guide_hints_dir() -> Option<PathBuf> {
     crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("guide_hints"))
 }
 
@@ -294,6 +596,20 @@ async fn outcome_of(args: &CallArgs) -> Outcome {
             )),
         );
     };
+    let texts: Vec<TextArg> = args
+        .text
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[field, source]| TextArg {
+            field: field.clone(),
+            source: source.clone(),
+        })
+        .collect();
+    // Before anything is read: stdin has one reader.
+    if let Err(error) = check_stdin_use(raw == "-", &texts) {
+        return failure(error, None);
+    }
     let raw = match read_at_or_stdin(raw) {
         Ok(s) => s,
         Err(e) => return failure(format!("{e:#}"), None),
@@ -307,7 +623,15 @@ async fn outcome_of(args: &CallArgs) -> Outcome {
         Ok(c) => c,
         Err(e) => return failure_of(e),
     };
-    call_tool(&ctx, &args.tool, &raw).await
+    call_tool(
+        &ctx,
+        &args.tool,
+        &raw,
+        &texts,
+        args.encoded,
+        &mut std::io::stdin(),
+    )
+    .await
 }
 
 /// Write the door's answer and flush it. `Ok` when the reader has gone away (`BrokenPipe`, as in
@@ -344,6 +668,7 @@ pub async fn run(args: CallArgs) -> Result<()> {
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod guide_tests {
     use super::*;
@@ -443,5 +768,100 @@ mod guide_tests {
         let mut a = json!(["x"]);
         attach_door_guide(&mut a, "doc", &find(), Some("sess-1"), hints);
         assert_eq!(a, json!(["x"]));
+    }
+}
+
+#[cfg(test)]
+mod annotated_tests {
+    use super::*;
+
+    fn input() -> Value {
+        json!({"action": "get", "id": "x"})
+    }
+
+    #[test]
+    fn annotated_marks_the_form_of_a_verb_call() {
+        let recorded = annotated(&input(), &[], false, Some("doc-verb"));
+        assert_eq!(
+            recorded["_door"],
+            json!({"text": [], "encoded": false, "via": "doc-verb"})
+        );
+    }
+
+    #[test]
+    fn annotated_without_text_encoded_or_via_adds_no_door_key() {
+        let recorded = annotated(&input(), &[], false, None);
+        assert!(recorded.get("_door").is_none(), "{recorded}");
+        assert_eq!(recorded, input());
+    }
+
+    #[test]
+    fn annotated_keeps_text_and_encoded_when_there_is_no_via() {
+        let recorded = annotated(&input(), &["/body".to_string()], true, None);
+        assert_eq!(
+            recorded["_door"],
+            json!({"text": ["/body"], "encoded": true})
+        );
+        assert!(recorded["_door"].get("via").is_none());
+    }
+}
+#[cfg(test)]
+mod uncallable_tool_tests {
+    use super::*;
+
+    /// A scratch project with a `usage.db` (so a row WOULD be written) and a context over an
+    /// in-memory catalog. The directory lives as long as the guard.
+    fn project_with_usage_db() -> (tempfile::TempDir, ToolContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        drop(crate::usage::db::open_db(&root).unwrap());
+        let project = std::sync::Arc::new(crate::librarian::current_project::CurrentProject {
+            abs_path: root.clone(),
+            git_root: root,
+            main_root: None,
+            umbrella: None,
+        });
+        let cat = crate::librarian::catalog::Catalog::open_in_memory().unwrap();
+        let ctx = crate::librarian::tools::TestToolContextBuilder::new(cat)
+            .with_current_project(project)
+            .build();
+        (dir, ctx)
+    }
+
+    fn rows(dir: &tempfile::TempDir) -> i64 {
+        rusqlite::Connection::open(dir.path().join(".codescout/usage.db"))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM tool_calls", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    // mutation: turn the hard check in `run_recorded_in` back into a `debug_assert!` (a release
+    // build then runs the registered `librarian` tool and writes a row), or move the check below
+    // `CallRecord::start_with`/`run_recorded_tail`; the `librarian` case then fails (a debug build
+    // panics on the assert, which is the same defect seen from a debug build).
+    #[tokio::test]
+    async fn a_tool_outside_callable_tools_is_refused_before_a_row_or_a_ledger_file_exists() {
+        for tool in ["librarian", "no_such_tool"] {
+            let (dir, ctx) = project_with_usage_db();
+            let ledger = dir.path().join("guide_hints");
+            assert_eq!(rows(&dir), 0, "control: no row before the call");
+            let result = run_recorded_in(
+                &ctx,
+                tool,
+                json!({"action": "get", "id": "x"}),
+                "doc-verb",
+                Some("sess".to_string()),
+                Some(ledger.clone()),
+            )
+            .await;
+            let err = result
+                .expect_err("an uncallable tool is an error")
+                .to_string();
+            assert!(err.contains(tool), "the error names the tool: {err}");
+            assert_eq!(rows(&dir), 0, "{tool}: no usage row");
+            assert!(!ledger.exists(), "{tool}: no guide ledger file");
+        }
     }
 }

@@ -16,3 +16,7 @@ hash = "9c5dfad7f5f337feef98c2613211f44de0df3feadff5d80935aeb7cbca189956"
 [[anchors]]
 path = "src/usage/db.rs"
 hash = "6927b0e3591f9a82b69a1b4587d2242a295f8d77c314f85cf357e2e2a7c9f890"
+
+[[anchors]]
+path = "docs/PROBES.md"
+hash = "ab4483ecd38d694e6332defcfce845a2ab3f7159d0e2a797c60c888f0c216f7f"

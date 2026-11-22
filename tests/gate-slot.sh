@@ -1760,6 +1760,111 @@ eq "Y3 and an end line, so no watcher outlived its leader" "$(grep -c 'event=end
 eq "Y4 the lease line names who leased and from which tier" "$(grep 'event=lease' "$YLOG" 2>/dev/null | head -1 | grep -c 'who=with-slot.sh tier=disk' )" "1"
 rm -rf "$POOL" "$YLOG"
 
+echo "Z. the pool log: a finished gate run leaves one result line, with its lane exits, its seconds and the kind of checkout (the count behind the worktree rule of 2026-11-21)"
+# gate.sh printed GATE EXITS and GATE SECONDS to stdout only, so a red that scrolled away left no record, and the
+# rule "a linked worktree gates once, at integration" had no count of how often that gate is red. The result line
+# is best effort like every pool-log line: it prints nothing, and W4's fixture (a slot-pool.sh that defines no
+# gate_pool_event) must still reach the end of the gate with no error, which W4 already pins. Z15-Z20 run a LINKED
+# worktree with a fake gate_pool_event that records its arguments, so the call is read as gate.sh makes it.
+ram_cfg; POOL="$WORK/pool-z"; ZLOG="$WORK/pool-z.log"; rm -rf "$POOL" "$ZLOG"
+z_n()     { grep -c -F 'event=result who=gate.sh' "$ZLOG" 2>/dev/null; }
+z_line()  { grep -F 'event=result who=gate.sh' "$ZLOG" 2>/dev/null | sed -n "${1}p"; }
+z_field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1; }
+z_exits() { for k in python fmt clippy lean default; do z_field "$1" "exit_$k"; done | tr '\n' ' '; }
+run_gate z1 sid-z1 CODESCOUT_GATE_POOL_LOG="$ZLOG"; rc=$?
+eq "Z1 a green run exits 0" "$rc" "0"
+eq "Z2 and leaves exactly one result line" "$(z_n)" "1"
+zl="$(z_line 1)"
+eq "Z3 whose five lane exits are all 0" "$(z_exits "$zl")" "0 0 0 0 0 "
+eq "Z4 its pid is the gate's own, which pairs it with the lease and end lines" "$(z_field "$zl" pid)" "$(cat "$WORK/gatepid-z1")"
+eq "Z5 a plain checkout is kind=main" "$(z_field "$zl" kind)" "main"
+eq "Z6 its checkout is the toplevel the gate ran in" "$(z_field "$zl" checkout)" "$(git -C "$WORK/repo" rev-parse --show-toplevel)"
+eq "Z7 head is HEAD of that checkout, or none when it has no commit" "$(z_field "$zl" head)" "$(git -C "$WORK/repo" rev-parse --verify -q HEAD 2>/dev/null || echo none)"
+eq "Z8 the total seconds are a whole number" "$(z_field "$zl" seconds_total | grep -c -E '^[0-9]+$')" "1"
+eq "Z9 and each lane has its seconds" "$(for k in python fmt clippy lean default; do z_field "$zl" "seconds_$k"; done | grep -c -E '^[0-9]+$')" "5"
+eq "Z10 the line is not printed on the gate's own output" "$(grep -c -F 'event=result' "$WORK/out-z1")" "0"
+eq "Z10b a disk lease is recorded as tier=disk" "$(z_field "$zl" tier)" "disk"
+run_gate z2 sid-z2 CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_EXIT=1; rc=$?
+eq "Z11 a red run still exits non-zero" "$([ "$rc" -ne 0 ] && echo nonzero || echo "$rc")" "nonzero"
+eq "Z12 and its line names the red cargo lanes and the green others" "$(z_exits "$(z_line 2)")" "0 0 1 1 1 "
+run_gate z3 sid-z3 CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_PY_EXIT=1; rc=$?
+eq "Z13 a red Python lane alone is exit_python=1 and no other lane" "$(z_exits "$(z_line 3)")" "1 0 0 0 0 "
+run_gate z3b sid-z3b CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_FMT_EXIT=2; rc=$?
+eq "Z13b a formatter that could not run is exit_fmt=2 with its state named" "$(z_exits "$(z_line 4)")$(z_field "$(z_line 4)" fmt_state)" "0 2 0 0 0 tool-error"
+rm -f "$ZLOG"
+run_gate z4 sid-z4 CODESCOUT_GATE_POOL_LOG=off; rc=$?
+# No assertion on a missing file: the watchers of the runs above append their `end` lines to $ZLOG after the
+# gate has exited, so the file may come back. `off` is pinned where it is decided (gate_pool_event, append).
+eq "Z14 with the log off the run exits 0 with no command-not-found and no traceback" \
+    "$rc$(grep -c -E 'command not found|Traceback' "$WORK/out-z4")" "00"
+# The reader reads the line the real gate wrote: a rename on one side fails here.
+rm -f "$ZLOG"
+run_gate z1r sid-z1r CODESCOUT_GATE_POOL_LOG="$ZLOG" >/dev/null 2>&1
+run_gate z2r sid-z2r CODESCOUT_GATE_POOL_LOG="$ZLOG" GATE_TEST_EXIT=1 >/dev/null 2>&1
+eq "Z14b gate_runs.py reads both real lines: two runs, one red, the red lanes named" \
+    "$(python3 -I "$POOLDIR/gate_runs.py" --log "$ZLOG" --json | python3 -I -c 'import json,sys; o=json.load(sys.stdin); print(o["summary"]["runs"], o["summary"]["red"], ",".join(o["runs"][1]["red_lanes"]))')" \
+    "2 1 clippy,lean,default"
+# A linked worktree, with a fake gate_pool_event that records what gate.sh passes it.
+ZR="$WORK/z-main"; ZW="$WORK/z-linked"; ZE="$WORK/z-events"; rm -rf "$ZR" "$ZW" "$ZE"
+git init -q "$ZR"
+git -C "$ZR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+git -C "$ZR" worktree add -q "$ZW" -b z-branch
+mkdir -p "$ZW/scripts"
+cp "$POOLDIR/gate.sh" "$POOLDIR/session_context.py" "$POOLDIR/session-context-v1.schema.json" "$ZW/scripts/"
+cp "$WORK/repo/scripts/python-tests.py" "$WORK/repo/scripts/fmt-mine.sh" "$ZW/scripts/"
+printf 'gate_pool_event() { printf "%%s\\n" "$*" >> "%s"; }\n' "$ZE" > "$ZW/scripts/slot-pool.sh"
+scrub_ram_env
+( cd "$ZW" && env "${SCRUB[@]}" -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_CONTEXT_FILE \
+    HOME="$WORK/home" PATH="$WORK/bin:$PATH" CARGO_TARGET_DIR="$WORK/z-target" \
+    GATE_TEST_TAG=z5 GATE_TEST_WORK="$WORK" bash scripts/gate.sh --check ) > "$WORK/out-z5" 2>&1; rc=$?
+eq "Z15 the linked fixture with a fake gate_pool_event exits 0" "$rc" "0"
+zf="$(grep -m1 '^result ' "$ZE")"
+eq "Z16 gate.sh calls it with the event name result and who=gate.sh first" "$(printf '%s' "$zf" | cut -d' ' -f1-2)" "result who=gate.sh"
+eq "Z17 a linked worktree is kind=linked" "$(z_field "$zf" kind)" "linked"
+eq "Z18 its head is that worktree's commit" "$(z_field "$zf" head)" "$(git -C "$ZW" rev-parse HEAD)"
+eq "Z19 its checkout is the worktree, not the main checkout" "$(z_field "$zf" checkout)" "$(git -C "$ZW" rev-parse --show-toplevel)"
+eq "Z20 with no lease the tier is none, and the changed tracked files are a whole number" \
+    "$(z_field "$zf" tier) $(z_field "$zf" dirty_tracked | grep -c -E '^[0-9]+$')" "none 1"
+eq "Z20b and the run is a --check run" "$(z_field "$zf" check_only)" "1"
+rm -rf "$POOL" "$ZLOG" "$ZR" "$ZW" "$ZE" "$WORK/z-target"
+
+echo "AA. a kept RAM slot over the ceiling is emptied before it is admitted, so one slot cannot grow until the pool is full (bug 1a6ad4aa9d098477)"
+# The pool log of 2026-11-21 and 22: a warm slot grows 8 to 11 GB in one run after a source change, because cargo keeps the
+# old test executables, and slot-0 stood at 30 GB when the 44 GB pool filled (0 MB free, ENOSPC). The fixtures are case U's:
+# a slot of N fills reads 2N+1 MiB.
+RAM_U="$WORK/ram-u"; POOL="$WORK/pool-u"
+U_KNOBS=(CODESCOUT_GATE_RAM_COLD_MB=8 CODESCOUT_GATE_RAM_GROWTH_MB=2)
+ram_src /dev/zram1
+ram_cfg "CODESCOUT_GATE_RAM_POOL=$RAM_U"
+# 10 fills read 21 MiB, over a ceiling of 10: the lease empties the slot and the run builds cold in that same slot.
+u_fresh; u_slot 0 10
+u_run aa1 CODESCOUT_GATE_RAM_CEILING_MB=10
+eq "AA1 an unnamed lease over the ceiling still runs in the RAM slot" "$(s_target aa1)" "$RAM_U/slot-0"
+eq "AA1 its contents are gone" "$(state "$RAM_U/slot-0/f10")" "gone"
+eq "AA1 the message names the size, the ceiling and the knob" \
+    "$(grep -c 'is [0-9]*M, over the 10M ceiling (CODESCOUT_GATE_RAM_CEILING_MB)' "$WORK/out-aa1")" "1"
+eq "AA1 the lease is whole afterwards: the slot carries the lessee stamp" "$(cat "$RAM_U/slot-0/.codescout-lessee" 2>/dev/null)" "$CHECKOUT"
+# 3 fills read 7 MiB, under the ceiling: nothing is emptied and nothing is said.
+u_fresh; u_slot 0 3
+u_run aa2 CODESCOUT_GATE_RAM_CEILING_MB=10
+eq "AA2 a slot under the ceiling keeps its contents" "$(state "$RAM_U/slot-0/f3")" "kept"
+eq "AA2 and the run says nothing about a ceiling" "$(grep -c 'ceiling' "$WORK/out-aa2")" "0"
+# A value that is not a whole number stops the tier by name, like every other key.
+u_fresh
+u_run aa3 CODESCOUT_GATE_RAM_CEILING_MB=lots
+eq "AA3 a bad ceiling sends the run to the disk pool" "$(s_target aa3)" "$POOL/slot-0"
+eq "AA3 and one line names the key" "$(grep -c 'CODESCOUT_GATE_RAM_CEILING_MB' "$WORK/out-aa3")" "1"
+# A named slot is the operator's explicit choice, often to inspect or repair that very tree: never emptied.
+u_fresh; u_slot 0 10
+t_run aa4 "${U_KNOBS[@]}" CODESCOUT_GATE_RAM_CEILING_MB=10 bash "$WITH" --slot ram-0 sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aa4"
+eq "AA4 --slot ram-0 leases that slot" "$(s_target aa4)" "$RAM_U/slot-0"
+eq "AA4 and keeps its contents although it is over the ceiling" "$(state "$RAM_U/slot-0/f10")" "kept"
+# A machine with no ceiling in its config still gets one: 20480 MiB is the full tree (11.3 GB measured) plus one
+# generation of test executables (8 to 9.4 GB), so a third generation cannot pile up.
+eq "AA5 the default ceiling is 20480 MiB" \
+    "$( (unset XDG_CONFIG_HOME; HOME="$WORK/home"; . "$POOLDIR/slot-pool.sh"; CODESCOUT_GATE_RAM_POOL=/x ram_tier_load_config t >/dev/null 2>&1; echo "${RAM_CEILING_MB:-unset}") )" "20480"
+u_fresh
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -221,8 +221,9 @@ not hash, diff, or positionally parse it without allowing for that.
 - **Piping an unbounded `run_command` into a trimmer when the pipe cannot keep a capture.** A
   foreground pipe whose last stage is a terminal filter (`cargo test 2>&1 | grep FAILED`) is run
   through a capture: you get the filtered result and an `unfiltered_output` handle to the first
-  command's stdout. Query it with `grep FAILED @cmd_id`. A pipe the capture cannot serve is refused
-  (`IL3 violation`), and so is every pipe under `run_in_background`. Run the command bare, then
+  command's stdout. Query it with `grep FAILED @cmd_id`. Under `CODESCOUT_GUARDS=strict`, a pipe the
+  capture cannot serve is refused (`IL3 violation`), and so is every pipe under `run_in_background`.
+  Run the command bare, then
   `grep FAILED @cmd_id` against the buffer. The terminal filters, the capture's limits, the refused
   forms and the response keys are in `get_guide("iron-laws-detail")`.
 - **Treating the summary as authoritative.** It's a preview, not the

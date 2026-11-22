@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::core;
+
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
 /// Where a box keeps its state, repo-relative.
@@ -54,10 +56,11 @@ fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
     }
 }
 
-/// The verbs of `box_key` (`None`: the root box), sorted by name. A key that is not a plain name
-/// has none. Only regular `*.py` files directly in the folder count, and a file whose stem is not
-/// a plain name is left out.
-pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
+/// Every `.py` file of `box_key` (`None`: the root box), sorted by name, the files that never run
+/// included (`list.py`): [`shadowed`] reports those, [`verbs`] and [`script`] leave them out. A key
+/// that is not a plain name has none. Only regular `*.py` files directly in the folder count, and a
+/// file whose stem is not a plain name is left out.
+fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     if box_key.is_some_and(|k| plain_name(k).is_err()) {
         return Vec::new();
     }
@@ -90,6 +93,36 @@ pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     out
 }
 
+/// The own verbs of `box_key` (`None`: the root box), sorted by name: its scripts without the ones
+/// named like a core verb, which the binary answers.
+pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
+    scripts(root, box_key)
+        .into_iter()
+        .filter(|v| !core::is_core(&v.name))
+        .collect()
+}
+
+/// The scripts of the box `key` that never run because a core verb has their name, as
+/// repo-relative paths, sorted. `check.py` is not one of them: it runs after the core findings.
+pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
+    scripts(root, Some(key))
+        .into_iter()
+        .filter(|v| core::never_runs_a_script(&v.name))
+        .map(|v| format!("{SCRIPTS_DIR}/{key}/{}.py", v.name))
+        .collect()
+}
+
+/// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
+/// never runs a script ([`core::never_runs_a_script`]: `find`, `help`, `list`, `show`), even when
+/// the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
+/// `check`. [`shadowed`] reads the files that never run.
+pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
+    if core::never_runs_a_script(name) {
+        return None;
+    }
+    scripts(root, box_key).into_iter().find(|v| v.name == name)
+}
+
 /// The names of the folders directly under `<root>/<base>` (repo-relative `base`), sorted. Only
 /// plain names and real directories (a linked folder is followed by `metadata`, as a path would).
 /// The callers pass `.codescout/scripts`, `.codescout/state` and the lifecycle folders of
@@ -116,17 +149,8 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
 /// its text. Empty when the file has no docstring first. This reads text and starts no Python.
 pub fn docstring_line(text: &str) -> String {
     let mut lines = text.lines();
-    // The first statement line: Python reads a comment (a shebang, an encoding declaration, a
-    // copyright header) and a blank line as no statement.
-    let first = loop {
-        let Some(line) = lines.next() else {
-            return String::new();
-        };
-        let t = line.trim().trim_start_matches('\u{feff}');
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        break t;
+    let Some(first) = first_statement(&mut lines) else {
+        return String::new();
     };
     // An optional string prefix that keeps a docstring a docstring.
     let body = first.trim_start_matches(['r', 'R', 'u', 'U']);
@@ -151,6 +175,82 @@ pub fn docstring_line(text: &str) -> String {
             None => return String::new(),
         }
     }
+}
+
+/// The first statement line of a Python file, trimmed: Python reads a comment (a shebang, an
+/// encoding declaration, a copyright header) and a blank line as no statement. `lines` stays
+/// positioned after it. `None` when the file has no statement line.
+fn first_statement<'a>(lines: &mut std::str::Lines<'a>) -> Option<&'a str> {
+    lines.find_map(|line| {
+        let t = line.trim().trim_start_matches('\u{feff}');
+        (!t.is_empty() && !t.starts_with('#')).then_some(t)
+    })
+}
+
+/// The whole module docstring of `text`, dedented as `inspect.cleandoc` does (the first line
+/// trimmed, the common indent of the other lines removed, blank lines at both ends dropped), with
+/// the same notion of "first statement" as [`docstring_line`]. Empty when the file has no
+/// docstring first, and when a triple-quoted one never closes: the rest of the file is then code,
+/// not a description. This reads text and starts no Python; escape sequences stay as written.
+pub fn docstring(text: &str) -> String {
+    let mut lines = text.lines();
+    let Some(first) = first_statement(&mut lines) else {
+        return String::new();
+    };
+    let body = first.trim_start_matches(['r', 'R', 'u', 'U']);
+    let quote = if body.starts_with("\"\"\"") {
+        "\"\"\""
+    } else if body.starts_with("'''") {
+        "'''"
+    } else {
+        return one_quote_docstring(first);
+    };
+    // Raw lines of the docstring: the rest of the opening line, then whole lines up to the one
+    // that holds the closing quotes (its text before them is the last line).
+    let mut raw: Vec<&str> = Vec::new();
+    let mut current = &body[3..];
+    loop {
+        if let Some(end) = current.find(quote) {
+            raw.push(&current[..end]);
+            break;
+        }
+        raw.push(current);
+        match lines.next() {
+            Some(line) => current = line,
+            None => return String::new(),
+        }
+    }
+    dedent(&raw)
+}
+
+/// `raw` as one text: the first line trimmed, the common indent of the others removed, trailing
+/// whitespace of every line cut, blank lines at both ends dropped.
+fn dedent(raw: &[&str]) -> String {
+    let indent = |l: &str| l.chars().take_while(|c| c.is_whitespace()).count();
+    let common = raw
+        .iter()
+        .skip(1)
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| indent(l))
+        .min()
+        .unwrap_or(0);
+    let mut out: Vec<String> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let kept = if i == 0 {
+                l.trim_start().to_string()
+            } else {
+                l.chars().skip(common.min(indent(l))).collect()
+            };
+            kept.trim_end().to_string()
+        })
+        .collect();
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let start = out.iter().position(|l| !l.is_empty()).unwrap_or(out.len());
+    out[start..].join("\n")
 }
 
 /// The text of `first` when it is one complete `"..."` or `'...'` literal (nothing but a comment
@@ -233,6 +333,34 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_docstring_is_read_and_dedented() {
+        assert_eq!(
+            docstring("\"\"\"File one finding.\n\nMore text.\n  Indented.\n\"\"\"\nimport os\n"),
+            "File one finding.\n\nMore text.\n  Indented."
+        );
+        // The shebang, the blank line and the opening-line indent do not matter; the common
+        // indent of the rest is removed, as `inspect.cleandoc` does.
+        assert_eq!(
+            docstring(
+                "#!/usr/bin/env python3\n\n'''\n    Opens it.\n      Deeper.\n    Done.\n    '''\n"
+            ),
+            "Opens it.\n  Deeper.\nDone."
+        );
+        assert_eq!(docstring("\"\"\"One line.\"\"\"\n"), "One line.");
+        assert_eq!(docstring("\"One line.\"\n"), "One line.");
+        assert_eq!(docstring("r\"\"\"Raw.\n\"\"\"\n"), "Raw.");
+    }
+
+    #[test]
+    fn no_first_statement_docstring_means_an_empty_whole_docstring() {
+        assert_eq!(docstring(""), "");
+        assert_eq!(docstring("import os\n\"\"\"late\"\"\"\n"), "");
+        assert_eq!(docstring("\"\"\"\n\"\"\"\n"), "");
+        // Unterminated: the rest of the file is code, not a description.
+        assert_eq!(docstring("\"\"\"Opens\nimport os\n"), "");
+    }
+
+    #[test]
     fn verbs_are_py_files_sorted_by_stem() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join(".codescout/scripts/l");
@@ -251,5 +379,53 @@ mod tests {
         std::fs::write(sibling.join("x.py"), "").unwrap();
         assert!(verbs(d.path(), Some("../l")).is_empty());
         assert!(verbs(d.path(), None).is_empty());
+    }
+
+    #[test]
+    fn verbs_leave_out_core_names_and_shadowed_names_the_scripts_that_never_run() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".codescout/scripts/l");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["check", "list", "note", "show"] {
+            std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
+        }
+        let names: Vec<String> = verbs(d.path(), Some("l"))
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["note"]);
+        // `check.py` runs after the core `check`, so it is not shadowed.
+        assert_eq!(
+            shadowed(d.path(), "l"),
+            [
+                ".codescout/scripts/l/list.py",
+                ".codescout/scripts/l/show.py"
+            ]
+        );
+        assert_eq!(
+            script(d.path(), Some("l"), "check").map(|v| v.name),
+            Some("check".to_string())
+        );
+        assert!(shadowed(d.path(), "../l").is_empty());
+    }
+    #[test]
+    fn script_returns_none_for_a_name_that_never_runs_a_script() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".codescout/scripts/l");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["check", "find", "help", "list", "show", "note"] {
+            std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
+        }
+        for name in ["find", "help", "list", "show"] {
+            assert!(
+                script(d.path(), Some("l"), name).is_none(),
+                "{name}.py never runs, so `script` must not return it"
+            );
+        }
+        // `check.py` runs after the core `check`, and an own verb is found as before.
+        assert!(script(d.path(), Some("l"), "check").is_some());
+        assert!(script(d.path(), Some("l"), "note").is_some());
+        // `shadowed` still sees every file that never runs.
+        assert_eq!(shadowed(d.path(), "l").len(), 4);
     }
 }

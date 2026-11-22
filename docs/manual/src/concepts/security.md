@@ -202,9 +202,9 @@ within the project root — path traversal (`../`) is rejected. The shell comman
 itself is unrestricted (it can reference any absolute path), but the working
 directory anchor is always the project.
 
-Dangerous commands (`rm -rf`, `dd`, `mkfs`, etc.) require `acknowledge_risk:
-true` to run. See [Workflow & Config](../tools/workflow-and-config.md) for the
-full list.
+Under `CODESCOUT_GUARDS=strict`, dangerous commands (`rm -rf`, `dd`, `mkfs`, etc.) require
+`acknowledge_risk: true` to run; the default mode skips the built-in patterns. See
+[Workflow & Config](../tools/workflow-and-config.md) for the full list.
 
 ## Per-Tool Switches
 

@@ -12,7 +12,7 @@ A line earns residency here only if a session that never opens another doc would
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./scripts/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a `target/` leased for that run from a pool, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Targeted: `scripts/with-slot.sh cargo test …`. [Order and limits](docs/conventions/gate-ordering.md); the gate prints coverage limits. Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
+**Run `./scripts/gate.sh`: Python tests, then `./scripts/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace --no-default-features`, `cargo nextest run --workspace` (each then `cargo test --doc`, same flags) in a leased `target/`, before completing any task.** Use `--check` without identity; [context/modes](docs/conventions/harness-neutral-session-context.md). Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once at integration ([RELEASE.md](docs/RELEASE.md)). [Order and limits](docs/conventions/gate-ordering.md). Release: `./scripts/rb.sh`, then `/mcp` (memory `development-commands`).
 
 ## Testing Discipline — what a green suite is evidence for
 
@@ -20,7 +20,7 @@ The laws for reading a green or red result → [`docs/conventions/testing-discip
 
 ## Bug Tracking
 
-Every bug noticed during work gets its own file in `docs/issues/`, copied from [`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md), which holds the procedure. It alone holds bug-file rules; `get_guide` guides stay repo-neutral (a test enforces it; repo text goes to `docs/conventions/<topic>-derivations.md`).
+Every bug noticed during work gets its own file in `docs/issues/`, copied from [`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md), which holds the procedure. It alone holds bug-file rules; `get_guide` guides stay repo-neutral (a test enforces it and names the remedy).
 
 ## Session Intelligence Trackers
 

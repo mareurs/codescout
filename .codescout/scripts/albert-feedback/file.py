@@ -1,12 +1,20 @@
 """File one finding in the albert-feedback ledger, scrubbed and checked for duplicates.
 
-Input on stdin is one JSON object:
+Input is one JSON object, as the first argument or on stdin:
     {"entry_kind": "bug", "title": "...", "status": "open",
-     "fields": {"severity": "med", "surface": "...", "build": "..."}, "body": "..."}
+     "fields": {"severity": "med", "surface": "...", "build": "..."}}
 `status` is optional and goes through unchanged; the verb never picks `known` or `fixed`.
+The body comes raw from stdin with `--text`, so it never passes through JSON escaping:
+    codescout box albert-feedback file '{"entry_kind": "bug", "title": "...", "fields": {...}}' \
+        --text body - <<'EOF'
+    **Did:** ... Backslashes and tabs stay as they are.
+    EOF
+`--text <field> <file>` reads a file instead. `--encoded` says the JSON came from `jq` or
+`json.dumps`. A whole object on stdin works too: `codescout box albert-feedback file < entry.json`.
 
 Output: the new entry's key on the first line, then `candidates:` and up to three lines
-`- <path or id>: <title>` (open bugs and frictions that look like the same finding), or
+`- <path, id or [[entry key]]>: <title>` (open bugs and frictions that look like the same finding;
+a friction is named by its entry key, as a `known` entry cites it), or
 `candidates: none`. The entry is filed either way.
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
@@ -15,7 +23,6 @@ A refusal prints `NOT DONE — <reason>` and exits 2:
   - the input is not what the contract says.
 The entry is created through `codescout.doc.create`, the one write door; this verb opens no file.
 """
-import json
 import os
 import re
 import sys
@@ -25,12 +32,9 @@ import codescout
 COLLECTION = "albert-feedback"
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 FRICTIONS_DIR = "docs/trackers/ledgers/frictions/"
-# Until the frictions migration runs, the records are still here (bug 84b8087754e20965).
-OLD_FRICTIONS_DIR = "docs/trackers/frictions/"
-# A collection readme is no entry; neither are the old frictions ledger and its statistics page,
-# which sit beside the evidence files in OLD_FRICTIONS_DIR. Entry keys start with a date, so no
-# entry of a box carries one of these names.
-NOT_ENTRIES = {"readme.md", "frictions.md", "statistics.md"}
+# A collection readme is no entry. Entry keys start with a date, so no entry of a box carries
+# this name.
+NOT_ENTRIES = {"readme.md"}
 MAX_CANDIDATES = 3
 REFUSAL = "NOT DONE — "
 
@@ -58,11 +62,11 @@ def refuse(reason):
 
 def read_input():
     try:
-        data = json.loads(sys.stdin.read())
-    except (ValueError, OSError):
-        raise refuse("the input on stdin is not JSON; send one JSON object")
-    if not isinstance(data, dict):
-        raise refuse("the input must be one JSON object")
+        data, rest = codescout.read_input()
+    except codescout.InputError as e:
+        raise refuse(str(e))
+    if rest:
+        raise refuse("unexpected argument(s): " + " ".join(rest))
     for name in ("entry_kind", "title", "body"):
         value = data.get(name)
         if not isinstance(value, str) or not value.strip():
@@ -136,6 +140,16 @@ def relative(row):
             if path.startswith(root + "/"):
                 return path[len(root) + 1 :]
     return str(row.get("id", "?"))
+def citation(row):
+    """How a candidate is named: a friction by its entry key, anything else as `relative` says.
+
+    The ledger readme says a `known` entry cites a friction as `[[<entry key>]]`, so the line
+    that the filer reads is the text the filer pastes.
+    """
+    path = relative(row)
+    if path.startswith(FRICTIONS_DIR) and path.endswith(".md"):
+        return f"[[{os.path.basename(path)[:-3]}]]"
+    return path
 
 
 def is_entry(row):
@@ -162,11 +176,7 @@ def candidates(title):
     bugs = codescout.doc.find_iter(
         kind="bug", filter={"status": {"in": OPEN_BUG_STATUSES}}
     )
-    frictions = [
-        r
-        for folder in (FRICTIONS_DIR, OLD_FRICTIONS_DIR)
-        for r in codescout.doc.find_iter(filter={"rel_path": {"contains": folder}})
-    ]
+    frictions = list(codescout.doc.find_iter(filter={"rel_path": {"contains": FRICTIONS_DIR}}))
     scored = []
     for row in list(bugs) + [r for r in frictions if is_entry(r)]:
         row_title = row.get("title")
@@ -174,7 +184,7 @@ def candidates(title):
             continue
         shared = len(wanted & words(row_title))
         if shared >= needed:
-            scored.append((-shared, relative(row), " ".join(row_title.split())))
+            scored.append((-shared, citation(row), " ".join(row_title.split())))
     scored.sort()
     unique, seen = [], set()
     for item in scored:

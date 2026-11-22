@@ -291,6 +291,24 @@ The consequence is that a new file is invisible to those guards until it is trac
 
 **What this does not do.** It does not change the selector. Reading untracked files (`--others`) would remove the protection the selector gives.
 
+## A linked worktree gates once, at integration
+
+**Decision, operator 2026-11-21, for now.** A commit in a linked worktree is checked by the targeted tests (`scripts/with-slot.sh cargo test …`). The gate runs once per branch, on the branch rebased onto the current `experiments` tip, before `git merge --ff-only` ([`RELEASE.md`](../RELEASE.md) § *Integrating a Branch into a Moving `experiments`*). The shared checkout is unchanged: it still gates each unit of code. The saving is one gate run (9 to 11 minutes, `RELEASE.md`) for every commit after the first on a branch.
+
+**What a worktree commit no longer sees.** The first four items are failures that a narrower command missed, measured on the date given in the section above that names it. The fifth is a lane that a targeted run does not contain; it is not a measured miss.
+
+- **The lean lane.** An unconditional module that reaches `#[cfg(feature = …)]` code compiles by default and fails only with `--no-default-features`. Four instances in one day (2026-08-27).
+- **The long clippy form.** A bare `cargo clippy` skips test targets and `codescout-embed`'s feature-gated module. A `doc_lazy_continuation` lint in a test's doc comment passed ten task gates.
+- **Workspace members.** 37 `codescout-embed` tests were reached by no narrower command (2026-08-30).
+- **Whole-repo guards.** A targeted run does not run a guard that reads documents or `git ls-files`. `b63b83109` changed one document and turned an unrelated test red.
+- **Doctests, `fmt` and the Python light lane.** None of them is in a targeted run.
+
+**What stays covered.** The integration gate sees all five, on the tree that will be merged, so a red there costs the author and not every session. A branch may now carry commits that no gate ever ran on. Its history is not evidence for a commit in the middle, only its tip is.
+
+**What is not measured.** No rate of reds at the integration gate existed before this change. Without one, "the change costs more than it saved" cannot be shown either way. Count the integration gates that fail, and what they caught, before you revert or extend this.
+
+**The count, from `1c5356876` on.** `gate.sh` appends one `result` line per finished run to the pool log (`~/.local/state/codescout/gate-pool.log`). `python3 -I scripts/gate_runs.py --kind linked` prints a row per run and counts the first runs of each (checkout, head) and how many were red. It cannot tell a red of the code from a red of the machine: a full disk gives exit 100 like a failing test, and one of the five reds in the ECC evidence of 2026-11-09 and 2026-11-10 was `Disk quota exceeded`. A person reads the gate output of each red. It counts finished runs on one machine, so it is a lower bound. The reasoning and the cost baseline for 2026-11-21 are in the residuals entry `2026-11-21-a-linked-worktree-gates-once-at-integration-no-baseline-of`.
+
 ## Related
 
 - The executable copy: [`CLAUDE.md`](../../CLAUDE.md) § *Development Commands*.

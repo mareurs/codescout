@@ -23,7 +23,11 @@ root is rejected).
 ### Dangerous Command Detection
 
 Commands with destructive potential are detected before execution and blocked
-until the AI explicitly passes `acknowledge_risk: true`. The detection covers:
+until the AI explicitly passes `acknowledge_risk: true`, when the server runs with
+`CODESCOUT_GUARDS=strict`. In the default mode the built-in detection is off;
+patterns listed in `security.shell_dangerous_patterns` apply in both modes, but not
+under `profile = "root"`, which disables the whole check. The
+detection covers:
 
 - Filesystem destruction: `rm -rf`, `rmdir`, `shred`
 - Git rewrites: `reset --hard`, `push --force`, `clean -f`, `rebase`
@@ -48,7 +52,8 @@ rather than accidentally.
 
 `cat`, `head`, `tail`, `sed`, and `awk` used directly on source files
 (`.rs`, `.py`, `.ts`, `.go`, `.java`, `.kt`, etc.) are blocked at the tool
-level. `grep` is exempt (it has its own MCP equivalent, so blocking the
+level when the server runs with `CODESCOUT_GUARDS=strict`; the default mode
+lets them through. `grep` is exempt (it has its own MCP equivalent, so blocking the
 shell command bought routing rather than capability). The error message
 suggests the appropriate codescout equivalent:
 

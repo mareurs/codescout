@@ -8,7 +8,7 @@ codescout MCP — code intelligence.
 2. NEVER edit_file structural code → edit_code (LSP-aware).
 3. NEVER pipe unbounded run_command → run bare, query @cmd_* buffer
    (grep "ERROR" @cmd_abc). No && or ; after a pipe.
-   cat/sed/awk on source: blocked, use read_file.
+   cat/sed/awk on source: use read_file.
 4. `read_file` on markdown → heading-addressed (force=true raw).
 5. `edit_file` on markdown → heading+action (managed → doc).
 6. Subagents see only your brief. Name the guides they

@@ -139,6 +139,8 @@ FROM tool_calls WHERE tool_name='run_command' AND latency_ms > 10000
 ORDER BY latency_ms DESC LIMIT 15;
 ```
 
+**Failing commands.** A `run_command` row reads `success` when the tool delivered a result, not when the command passed: a `cargo test` that exits 101 is `success`, so queries B, C and E cannot see it. Run `python3 scripts/friction-probe.py` and read its "run_command failures recorded as success" section. It reads `command_exit` and `command_timed_out`, and it names the cause of each success row that has no exit.
+
 **G. Session summary** (top 15)
 
 The door's `call:` rows are left out, so `total_calls` here is the session's MCP calls, the same population as query A. The trigger criteria in step 7 read this figure.

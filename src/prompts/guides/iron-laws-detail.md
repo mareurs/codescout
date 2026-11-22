@@ -128,9 +128,11 @@ reason. A replayed filter that did not finish in time gives
 `filter_exit_code` / `filter_stderr`.
 A timed-out filtered call can take up to `timeout_secs` + 5 s.
 
-**Gate fires when** the command's left side is an unbounded producer
+**Gate fires when** `CODESCOUT_GUARDS=strict` is set and the command's left side is an unbounded producer
 (`cargo`, `npm`, `pytest`, `git`, `rg`, `fd`, `grep -r`, bare
-`find`) piped to a trimmer AND the capture cannot be spliced in.
+`find`) piped to a trimmer AND the capture cannot be spliced in. The default,
+`permissive`, skips this gate: such a pipe then runs untouched, and what its trimmer
+drops is lost.
 That is the case when, for example, the last stage is not a terminal
 filter; a `;`, `&&`, `||` or newline list, a comment, a heredoc, `$(`
 or a backtick follows the first top-level pipe (`cmd | tail -20;
@@ -169,7 +171,7 @@ whole pipeline, so a trimmer after it has nothing left to trim:
 
 **Two gates, same words — read both before concluding.** Everything
 above is the PIPE gate. `cat`, `awk` and `sed` are bounded LHS here
-and still refused on a *source file* by the read-mode gate below.
+and, under `CODESCOUT_GUARDS=strict`, still refused on a *source file* by the read-mode gate below.
 `grep` is exempt from the read-mode gate entirely (it has its own MCP
 tool, unlike `cat`/`sed`/`awk`), so a non-recursive `grep` on a source
 file only has this PIPE gate's rules to satisfy. A sentence about one
@@ -181,8 +183,8 @@ Windows `find` is ambiguous — cmd.exe ships its own `find` (a
 string filter) that shadows the Unix `find`, and `find "x"` with
 no file argument reads stdin and hangs the command.
 
-**Read-mode for source code is blocked — content readers, not every
-command.** Two predicates must BOTH hold within one compound segment:
+**Read-mode for source code is blocked under `CODESCOUT_GUARDS=strict` — content readers, not every
+command.** The default, `permissive`, lets the shell read source. Two predicates must BOTH hold within one compound segment:
 its *first token* is a content-reading command — `cat`, `head`,
 `tail`, `sed`, `awk`, `less`, `more` — **and** the segment names a
 source-file extension. So `cat src/foo.rs` refuses with
@@ -190,7 +192,9 @@ source-file extension. So `cat src/foo.rs` refuses with
 `git commit -m "fix tail-50 in output_buffer.rs"` passes: `git` is not
 a content reader, even though the message contains both `tail` and
 `.rs`. Route through the codescout `symbols` / `read_file` tools, or
-pass `acknowledge_risk: true` for genuine raw shell access.
+pass `acknowledge_risk: true` for genuine raw shell access. The `CODESCOUT_GUARDS`
+mode does not touch the commit-message backtick gate, the door shell-expansion
+gate or the `pgrep -f` gate: they apply in both modes.
 
 **`grep` is exempt from this gate, command-wide.** `grep` has a first-class
 MCP equivalent (`grep(pattern, path)`) doing the identical job, so shell

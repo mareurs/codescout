@@ -9,7 +9,7 @@ tags:
 
 # Evidence — `semantic_search` is almost unused
 
-Ledger entry: FR-16 in [index.md](index.md). Window: 2026-10-13 to 2026-11-08 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner.
+Ledger entry: FR-16 in [2026-11-10-semantic-search-is-almost-unused.md](../ledgers/frictions/2026-11-10-semantic-search-is-almost-unused.md). Window: 2026-10-13 to 2026-11-08 UTC. Corpus: `.codescout/usage.db`. Source: the `search` miner.
 
 ## Scale
 

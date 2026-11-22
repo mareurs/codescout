@@ -142,15 +142,21 @@ fn run_cmd(tmp: &TempDir) -> Command {
     // entirely and could never catch the bug again.
     // docs/issues/archive/2026-08-08-qdrant-compat-check-printlns-to-stdout.md
     cmd.env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1");
-    // `codescout call doc` adds a `_guide` key to the first answer of a shape when
-    // CLAUDE_CODE_SESSION_ID is set (`attach_door_guide`, src/cli/call.rs). A test run inside a
-    // Claude Code session inherits the variable, and the two-door parity tests would then see a
-    // key that `codescout doc` never adds. `cli_call.rs` strips it for the same reason.
+    // The `get`, `find`, `create` and `update` verbs run through the door's recorded path
+    // (`cli::call::run_recorded`): they write a `call:doc` usage row into the resolved
+    // project's `usage.db` (only when one exists there) and, with a session id, serve the guide
+    // from a ledger under `XDG_STATE_HOME`. So the child runs in a private state directory,
+    // outside the developer's session, and, unless a test names its own `current_dir`, in the
+    // scratch directory instead of the package root (which resolves to the real checkout's
+    // database). `tests/cli_write_lock.rs` and `tests/cli_call.rs` do the same.
+    //
+    // The CLI also reads the derived index of the repository it runs in (E4c1-R7): a process
+    // left in the cargo test's cwd would build and write `<this checkout>/.codescout/derived.db`,
+    // and three of them at once lock each other out. The scratch directory is a plain tempdir,
+    // no repository, so the old catalog is read.
     cmd.env_remove("CLAUDE_CODE_SESSION_ID");
-    // Run in the test's own directory unless a test says otherwise. The CLI reads the derived
-    // index of the repository it runs in (E4c1-R7): a process left in the cargo test's cwd would
-    // build and write `<this checkout>/.codescout/derived.db`, and three of them at once lock each
-    // other out. The directory is a plain tempdir, no repository, so the old catalog is read.
+    cmd.env_remove("CODESCOUT_SESSION_ID");
+    cmd.env("XDG_STATE_HOME", tmp.path().join("state"));
     cmd.current_dir(tmp.path());
     cmd
 }

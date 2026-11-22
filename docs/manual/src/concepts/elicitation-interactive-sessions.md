@@ -68,9 +68,11 @@ When the process is killed (user cancel, max rounds, or write error):
   editors, or programs expecting sub-second responses.
 - **Settle heuristic**: the 150 ms silence window may split a logical prompt
   across two rounds if the program emits output in bursts with longer pauses.
-- **Dangerous commands**: `interactive: true` blocks dangerous commands
-  outright (no elicitation confirmation). Use the standard non-interactive path
-  with `acknowledge_risk: true` if needed.
+- **Dangerous commands**: `interactive: true` refuses a dangerous command
+  outright (no elicitation confirmation): the built-in patterns only under
+  `CODESCOUT_GUARDS=strict`, patterns in `security.shell_dangerous_patterns` in
+  both modes (not under `profile = "root"`). Use the standard non-interactive
+  path with `acknowledge_risk: true` if needed.
 - **No elicitation fallback**: if the MCP client does not support elicitation,
   a `RecoverableError` is returned immediately. There is no non-interactive
   fallback — use `interactive: false` (the default) in that case.

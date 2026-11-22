@@ -73,6 +73,14 @@ const HOOK_LIVENESS_THROTTLE_MS: u64 = 60_000;
 const HOOK_STALE_AFTER: std::time::Duration =
     std::time::Duration::from_millis(HOOK_LIVENESS_THROTTLE_MS * 5);
 
+/// The file `gc` appends to when it collects an entry: one JSON line per server that ended.
+/// Not named `*.json`, so no reader of the slot directory takes it for a slot.
+const ENDED_LOG: &str = "ended.log";
+/// Past this size the log moves to `ended.log.1` and a fresh file starts, so the record is bounded
+/// and the previous file is kept beside it.
+// cap-class: NOT_A_CAP — rotation size of a diagnostic log file; it bounds on-disk growth and no tool result is derived from it
+const ENDED_LOG_MAX_BYTES: u64 = 256 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct Rendezvous {
     path: Option<PathBuf>,
@@ -392,6 +400,88 @@ fn inherited_stamp(dir: &Path, session: Option<&str>) -> Inherited {
     out
 }
 
+/// Where this user's server slots live: `<state>/codescout/servers`. The one place that names it, for
+/// [`Rendezvous::publish`]'s caller and for [`mark_exit_for_this_server`].
+pub fn default_servers_dir() -> Option<PathBuf> {
+    crate::util::fs::per_user_state_dir().map(|d| d.join("codescout").join("servers"))
+}
+
+/// [`mark_exit`] for the slot of this process in the default directory. What a stdio server calls as it
+/// leaves, with the reason it logs as `service_exit`.
+pub fn mark_exit_for_this_server(reason: &str) {
+    if let Some(dir) = default_servers_dir() {
+        mark_exit(&dir, reason);
+    }
+}
+
+/// Write why this server is ending into its own slot, on the way out, so [`gc`] can later say
+/// whether a gone server went by a path it saw (`SIGTERM`, the client closing, the idle window) or
+/// vanished with no word (`SIGKILL`, a crash, the machine). Best-effort, and a no-op without a slot.
+///
+/// The slot is edited as raw JSON, not as an [`Entry`]: the companion's refresher rewrites it too,
+/// and a field this process adds must survive the round trip through either of them.
+pub fn mark_exit(dir: &Path, reason: &str) {
+    let path = dir.join(format!("{}.json", std::process::id()));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut slot) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    let Some(fields) = slot.as_object_mut() else {
+        return;
+    };
+    fields.insert("exit".into(), reason.into());
+    fields.insert("exit_at".into(), serde_json::json!(chrono::Utc::now()));
+    if let Ok(json) = serde_json::to_string(&slot) {
+        let _ = crate::util::fs::write_utf8(&path, &json);
+    }
+}
+
+/// Append one line to [`ENDED_LOG`] for a slot [`gc`] has just removed: who it was, and whether the
+/// client process that started it (`ppid`) was still alive when its death was noticed. A server
+/// that ended while its client lived (the 2026-11-21 disconnects, docs/trackers/
+/// codescout-usage-frictions.md U-62) reads `"ppid_alive":true`; one that ended because its client
+/// went away reads `false`. A slot that cannot be read still leaves its pid.
+///
+/// Best-effort like everything here: a failure to write costs the record, never the server.
+fn record_ended(dir: &Path, pid: u32, slot_text: Option<&str>) {
+    use std::io::Write;
+    let seen_gone_at = chrono::Utc::now();
+    let raw = slot_text.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+    let record = match slot_text.and_then(|t| serde_json::from_str::<Entry>(t).ok()) {
+        Some(e) => serde_json::json!({
+            "pid": pid,
+            "ppid": e.ppid,
+            "ppid_alive": crate::platform::process_alive(e.ppid),
+            "session": e.session,
+            "cwd": e.cwd,
+            "started_at": e.started_at,
+            "exit": raw.as_ref().map_or(serde_json::Value::Null, |v| v["exit"].clone()),
+            "exit_at": raw.as_ref().map_or(serde_json::Value::Null, |v| v["exit_at"].clone()),
+            "seen_gone_at": seen_gone_at,
+        }),
+        None => serde_json::json!({
+            "pid": pid,
+            "unreadable": true,
+            "seen_gone_at": seen_gone_at,
+        }),
+    };
+    let path = dir.join(ENDED_LOG);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > ENDED_LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&path, dir.join(format!("{ENDED_LOG}.1")));
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    // One write of one line: an append of this size is not interleaved with another server's.
+    let _ = file.write_all(format!("{record}\n").as_bytes());
+}
+
 /// Remove slots whose process is gone. Marked cleanup, not discovery — see
 /// `src/lsp/mux/mod.rs:68-72` (R-45) for why that distinction is written down.
 fn gc(dir: &Path) {
@@ -431,7 +521,12 @@ fn gc(dir: &Path) {
             continue;
         }
         if !crate::platform::process_alive(pid) {
-            let _ = std::fs::remove_file(&path);
+            // Read BEFORE the remove: the slot is the only record of who this was. Recorded only
+            // when THIS call removed it, so two servers starting together do not both write it.
+            let text = std::fs::read_to_string(&path).ok();
+            if std::fs::remove_file(&path).is_ok() {
+                record_ended(dir, pid, text.as_deref());
+            }
         }
     }
 }
@@ -595,6 +690,186 @@ mod tests {
             "a dead pid's entry must be collected"
         );
     }
+
+    fn seed_entry(dir: &std::path::Path, pid: u32, ppid: u32, session: Option<&str>) {
+        let session = session.map_or("null".to_string(), |s| format!("\"{s}\""));
+        std::fs::write(
+            dir.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid":{pid},"ppid":{ppid},"started_at":"2026-01-01T00:00:00Z","cwd":"/work","session":{session},"hook_at":null}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn ended_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(dir.join(ENDED_LOG))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("every line of the ended log is JSON"))
+            .collect()
+    }
+
+    /// docs/trackers/codescout-usage-frictions.md U-62: a server ended while its client lived,
+    /// and the next server's `gc` removed its slot with nothing written down: pid, session and
+    /// whether the client was still there were gone with the file.
+    #[test]
+    fn a_collected_entry_is_recorded_with_whether_its_parent_still_lived() {
+        let dir = tempfile::tempdir().unwrap();
+        let dead = a_dead_pid();
+        seed_entry(dir.path(), dead, std::process::id(), Some("sess-9"));
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let lines = ended_lines(dir.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["pid"], dead);
+        assert_eq!(lines[0]["session"], "sess-9");
+        assert_eq!(lines[0]["cwd"], "/work");
+        assert_eq!(lines[0]["started_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(lines[0]["ppid"], std::process::id());
+        assert_eq!(lines[0]["ppid_alive"], true, "{lines:?}");
+        assert!(lines[0]["seen_gone_at"].is_string(), "{lines:?}");
+    }
+
+    #[test]
+    fn a_collected_entry_whose_parent_is_gone_too_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let dead = a_dead_pid();
+        let dead_parent = a_dead_pid();
+        seed_entry(dir.path(), dead, dead_parent, None);
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let lines = ended_lines(dir.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["ppid_alive"], false, "{lines:?}");
+    }
+
+    #[test]
+    fn nothing_is_recorded_for_a_process_that_is_alive() {
+        let dir = tempfile::tempdir().unwrap();
+        // This test process: alive, and not our own slot's concern because `publish` rewrites it.
+        seed_entry(dir.path(), std::process::id(), 1, None);
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        assert!(
+            ended_lines(dir.path()).is_empty(),
+            "a live process's slot is not an ending"
+        );
+    }
+
+    #[test]
+    fn each_collected_entry_is_recorded_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (a_dead_pid(), a_dead_pid());
+        seed_entry(dir.path(), a, 1, Some("a"));
+        seed_entry(dir.path(), b, 1, Some("b"));
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let mut sessions: Vec<String> = ended_lines(dir.path())
+            .iter()
+            .map(|l| l["session"].as_str().unwrap_or("").to_string())
+            .collect();
+        sessions.sort();
+        assert_eq!(
+            sessions,
+            ["a", "b"],
+            "one line per collected entry, none on the second pass"
+        );
+    }
+
+    #[test]
+    fn mark_exit_writes_the_reason_into_the_servers_own_slot_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        Rendezvous::publish(Some(dir.path().to_path_buf()), Some("sess-x"));
+        mark_exit(dir.path(), "SIGTERM");
+        let text = std::fs::read_to_string(dir.path().join(format!("{}.json", std::process::id())))
+            .unwrap();
+        let slot: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(slot["exit"], "SIGTERM", "{text}");
+        assert!(slot["exit_at"].is_string(), "{text}");
+        assert_eq!(
+            slot["session"], "sess-x",
+            "the slot's other fields survive: {text}"
+        );
+        assert!(
+            entry_at(dir.path(), std::process::id()).is_some(),
+            "the slot still parses as an entry, so the hooks keep reading it"
+        );
+    }
+
+    #[test]
+    fn mark_exit_without_a_slot_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        mark_exit(dir.path(), "SIGTERM");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_collected_entry_carries_the_exit_it_recorded_and_says_none_when_it_recorded_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clean, vanished) = (a_dead_pid(), a_dead_pid());
+        seed_entry(dir.path(), vanished, 1, Some("vanished"));
+        std::fs::write(
+            dir.path().join(format!("{clean}.json")),
+            format!(
+                r#"{{"pid":{clean},"ppid":1,"started_at":"2026-01-01T00:00:00Z","cwd":"/work","session":"clean","hook_at":null,"exit":"SIGTERM","exit_at":"2026-01-01T01:00:00Z"}}"#
+            ),
+        )
+        .unwrap();
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let lines = ended_lines(dir.path());
+        let by = |s: &str| lines.iter().find(|l| l["session"] == s).unwrap().clone();
+        assert_eq!(by("clean")["exit"], "SIGTERM", "{lines:?}");
+        assert_eq!(by("clean")["exit_at"], "2026-01-01T01:00:00Z", "{lines:?}");
+        assert!(
+            by("vanished")["exit"].is_null(),
+            "no exit on record is null: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_collected_entry_that_cannot_be_read_is_still_recorded_by_its_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let dead = a_dead_pid();
+        std::fs::write(dir.path().join(format!("{dead}.json")), "{ torn").unwrap();
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let lines = ended_lines(dir.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["pid"], dead);
+        assert_eq!(lines[0]["unreadable"], true, "{lines:?}");
+    }
+
+    #[test]
+    fn the_ended_log_is_bounded_and_keeps_the_previous_file_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = "x".repeat(ENDED_LOG_MAX_BYTES as usize + 10);
+        std::fs::write(dir.path().join(ENDED_LOG), format!("{big}\n")).unwrap();
+        seed_entry(dir.path(), a_dead_pid(), 1, Some("fresh"));
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        assert!(
+            dir.path().join("ended.log.1").exists(),
+            "an oversize log moves aside, it is not truncated in place"
+        );
+        let lines = ended_lines(dir.path());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["session"], "fresh");
+    }
+
+    #[test]
+    fn the_ended_log_is_not_taken_for_a_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        seed_entry(dir.path(), a_dead_pid(), 1, Some("gone"));
+        Rendezvous::publish(Some(dir.path().to_path_buf()), None);
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
+        assert_eq!(
+            names,
+            [format!("{}.json", std::process::id())],
+            "only slots end in .json: {names:?}"
+        );
+    }
+
     #[test]
     fn publish_collects_a_stray_pid_zero_file() {
         // Pid 0 has its own explicit collection path in `gc`. It was once
