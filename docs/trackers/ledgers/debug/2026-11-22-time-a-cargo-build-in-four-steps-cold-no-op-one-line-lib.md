@@ -21,20 +21,24 @@ Run it from a git worktree of the commit to measure, never from the shared check
 ```
 git worktree add --detach <dir> <commit> && cd <dir>
 scripts/with-slot.sh bash steps.sh A_ram_noincr 0 -                 # status quo: leased slot, no incremental, sccache on
-bash steps.sh B_disk_incr 1 <empty-target-dir>                      # incremental on, sccache off
+bash steps.sh B_disk_incr 1 <empty-target-dir>                      # incremental forced on, sccache off
+scripts/with-slot.sh --slot 0 bash steps.sh E3_disk - -            # disk slot 0: incremental unset (the disk tier default), sccache on
 ```
 
 Two lines differ from the version that ran: `OUT` (a variable, it was a scratchpad path) and the file of step `s4` (`TEST_FILE`, default `tests/cli_box.rs`; it was `ls tests/*.rs | head -1`, see the blind spot).
 
 ```bash
 #!/usr/bin/env bash
-# Runs inside a leased slot (scripts/with-slot.sh). $1 = label, $2 = incremental (0|1), $3 = target dir override or "-"
+# Runs inside a leased slot (scripts/with-slot.sh). $1 = label, $2 = incremental (0|1|-; "-" leaves it unset), $3 = target dir override or "-"
 set -u
 LABEL="$1"; INCR="$2"; TD="$3"
 OUT="${GATE_PROBE_OUT:-$PWD/.gate-probe-out}"; mkdir -p "$OUT"
 [ "$TD" = "-" ] || export CARGO_TARGET_DIR="$TD"
-export CARGO_INCREMENTAL="$INCR"
-[ "$INCR" = 0 ] || { export RUSTC_WRAPPER=; export CARGO_BUILD_RUSTC_WRAPPER=; }
+case "$INCR" in
+  -) unset CARGO_INCREMENTAL ;;   # leave it unset: cargo default (incremental on for workspace crates), sccache stays on
+  0) export CARGO_INCREMENTAL=0 ;;
+  *) export CARGO_INCREMENTAL="$INCR"; export RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER= ;;
+esac
 echo "label=$LABEL incr=$INCR target=$CARGO_TARGET_DIR"
 step() {
   local name="$1"; shift
@@ -72,3 +76,12 @@ echo DONE
 | s5 revert | 118.4 s | 40.7 s |
 
 Target size: A 9.5 GiB; B 16.1 GiB, of which 5.7 GiB is `debug/incremental`. A first run of A on another slot gave s1 151.8 s and s3 120.6 s.
+
+Disk tier, incremental unset, `sccache` on (`scripts/with-slot.sh --slot 0 bash steps.sh <label> - -`, 2026-11-23): s1 135.5 s after a lessee change (73 units evicted), s2 0.3 s, s3 32.9 s, s4 0.8 s (one unit), s5 32.6 s. The same run from a second worktree of the same commit, with a new path, in the same slot: s1 140.7 s, s3 36.3 s, s4 0.9 s, s5 29.2 s. So a changed lessee costs a full build even with identical content.
+
+## Corrections to the fields above (2026-11-23)
+
+The fields of this entry are older than the body, and `codescout box debug edit` cannot change a field. Read these in place of them.
+
+- `blind_spot`: step s4 first appended to the first `tests/*.rs`, which was not a test root (one unit rebuilt). With the filed default `tests/cli_box.rs` it rebuilt one unit in 0.8 s and 0.9 s: read it as "a test-only edit is cheap", not as the link time of every test. Column B (explicit incremental) ran with `sccache` off and `debug=1`, column A with `line-tables-only`. Two settings changed together, so the 3x is a result for the two configurations, not for incremental alone.
+- `verified_at`: the filed copy ran in E3 and E4 on the disk tier. The RAM column and the explicit-incremental column ran with the earlier form of the script.

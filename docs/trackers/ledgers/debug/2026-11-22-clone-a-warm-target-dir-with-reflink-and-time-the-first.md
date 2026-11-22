@@ -50,4 +50,8 @@ echo DONE
 - Clone: 1.0 s. `btrfs filesystem du`: 15.71 GiB total, 14.62 GiB shared with the original.
 - No-op build in the clone: 60.3 s, not under a second. A moved target dir is not fully valid. Which units rebuilt was not recorded (no `--timings`); a cold build of the same tree took 172.6 s.
 - One-line edit of `src/lib.rs` in the clone: 47.5 s, against 38.3 s in the original.
-- The gate's RAM pool is ext4 on zram (`mount` shows `ext4 (rw,noatime,discard)`): `--reflink=always` is refused there.
+- The gate's RAM pool is ext4 on zram (`mount` shows `ext4 (rw,noatime,discard)`): ext4 has no reflink support; `--reflink=always` was not tried on the pool.
+
+## Correction to the fields above (2026-11-23)
+
+`needs` says the RAM pool "refuses" reflink. Read it as: ext4 has no reflink support, and this was not tried on the pool. `codescout box debug edit` cannot change a field.
