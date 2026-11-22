@@ -829,8 +829,9 @@ fn rows_asked(limit: usize) -> usize {
 /// The entry of the box folder whose normalised title equals the normalised `subject`, among the
 /// entries that are not archived. A live match wins over terminal ones, as it does in
 /// `cli::boxes::read::resolve`, so a closed entry is still found (`close` refuses it, naming its
-/// status, and `now` replaces its `Now`) while no live entry has its title. No match is refused with the nearest live titles and
-/// the box; two matches of the same liveness are refused naming both paths.
+/// status, and `now` replaces its `Now`) while no live entry has its title. No match is refused
+/// with the nearest live titles and the box; two matches of the same liveness are refused naming
+/// both paths.
 fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
     let wanted = normalise(subject);
     let (hits, others): (Vec<Entry>, Vec<Entry>) = bx
