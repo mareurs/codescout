@@ -669,12 +669,10 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
-            let out = match root::refusal(args, &root, false) {
-                Some(refused) => not_done(json, &refused),
-                None => read::find_by_meaning(&root, key, &rest, json)
-                    .await
-                    .unwrap_or_else(|e| not_shown(json, &one_line(&e))),
-            };
+            // No root-form refusal here: `is_meaning` leaves out every key-less call.
+            let out = read::find_by_meaning(&root, key, &rest, json)
+                .await
+                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),

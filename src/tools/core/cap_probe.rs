@@ -1003,11 +1003,11 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
     },
     ProbeRow {
         // BOUND: the cited test seeds 30 open runtime entries against `ROOT_HOT_LINES` 8. The
-        // first line of the ledger section says how many of how many (`8 of 30 open`), written
+        // first line of the ledger section says how many of how many (`8 of 30 hot`), written
         // by production in `open_root`.
         id: "box_root.hot_lines",
         coverage: Coverage::Probed {
-            marker: Marker::TextContains("8 of 30 open"),
+            marker: Marker::TextContains("8 of 30 hot"),
             mutation: Mutation::Killed,
             cited_test: "the_root_view_says_how_many_hot_entries_it_shows_of_how_many",
         },

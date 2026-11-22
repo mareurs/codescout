@@ -5857,20 +5857,47 @@ fn runtime_add_is_the_same_write() {
     let fx = fixture();
     runtime_box(&fx, &[]);
     let body = body_file(&fx, "b\n");
-    let out = boxed(
-        &fx,
-        &[
-            "runtime", "add", "--title", "X", "--kind", "note", "--text", "body", &body,
-        ],
-    );
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}{}",
-        text(&out.stdout),
-        text(&out.stderr)
-    );
-    assert_eq!(runtime_entries(&fx).len(), 1);
+    let add = |words: &[&str]| {
+        let out = boxed(&fx, words);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        text(&out.stdout).trim_end().to_string()
+    };
+    let keyed = add(&[
+        "runtime", "add", "--title", "X", "--kind", "note", "--text", "body", &body,
+    ]);
+    let keyless = add(&[
+        "add", "--title", "Y", "--kind", "note", "--text", "body", &body,
+    ]);
+    // Both land in the ledger's folder, with the same frontmatter keys.
+    assert_eq!(runtime_entries(&fx), {
+        let mut both = vec![format!("{keyed}.md"), format!("{keyless}.md")];
+        both.sort();
+        both
+    });
+    let keys_of = |key: &str| -> Vec<String> {
+        let entry = std::fs::read_to_string(
+            fx.root
+                .join(format!("docs/trackers/ledgers/runtime/{key}.md")),
+        )
+        .unwrap();
+        let front = entry.split("\n---").next().unwrap();
+        let mut keys: Vec<String> = front
+            .lines()
+            .filter_map(|l| l.split_once(':').map(|(k, _)| k))
+            .filter(|k| !k.is_empty() && !k.starts_with([' ', '-']))
+            .map(str::to_string)
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys_of(&keyed), keys_of(&keyless));
+    assert!(keys_of(&keyed).contains(&"status".to_string()));
 }
 
 #[test]
@@ -6054,6 +6081,23 @@ fn old_forms_are_unchanged() {
         stdout.starts_with("NOT SHOWN — no collection \"frobnicate\""),
         "{stdout}"
     );
+    // A verb of a live box with a trailing `--json`: one object, as before.
+    let out = boxed(&fx, &["residuals", "list", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["shown"].as_bool(), v["key"].as_str()),
+        (Some(true), Some("residuals")),
+        "{v}"
+    );
+    // An unknown flag in the verb's place is a verb the box does not have: one refusal line.
+    let out = boxed(&fx, &["residuals", "--unknown"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(stdout.contains("no verb \"--unknown\""), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
 }
 
 // mutation: let `root::root_form` move a root script stem to `runtime`; with no root ledger the
@@ -6185,7 +6229,7 @@ fn keyless_without_a_runtime_ledger_names_the_remedy() {
     assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
     // The sync path (a read) and the semantic search refuse the same way; the help of a key-less
     // verb needs no ledger.
-    for words in [&["list"][..], &["find", "--meaning", "q"][..]] {
+    for words in [&["list"][..], &["show", "x"][..]] {
         let out = boxed(&fx, words);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{words:?}: {shown}");
@@ -6194,6 +6238,14 @@ fn keyless_without_a_runtime_ledger_names_the_remedy() {
             "{words:?}: {shown}"
         );
     }
+    // `find --meaning` searches one box: it refuses with its own line, ledger or not.
+    let out = boxed(&fx, &["find", "--meaning", "q"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — find --meaning searches one box;"),
+        "{shown}"
+    );
     let out = boxed(&fx, &["add", "--help"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
@@ -6287,6 +6339,35 @@ fn keyless_find_meaning_refuses_with_the_remedy() {
     let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    );
+}
+
+// Key-less `find` searches every live box and never reads the root ledger: a repository with boxes
+// and no `runtime` can search them.
+#[test]
+fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
+    let fx = repo_fixture();
+    write_ledger(&fx, "a");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/a/2026-11-10-lock.md"),
+        "---\nentry_kind: f\ntitle: lock wait\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown
+            .lines()
+            .any(|l| l == "a  2026-11-10-lock  open  lock wait"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["find", "--meaning", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
     assert_eq!(
         shown,
         "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
@@ -6440,6 +6521,39 @@ fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
     );
 }
 
+// The remedy the collision refusal names: `codescout box runtime list` lists the ledger even when a
+// live box is named `list`.
+#[test]
+fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
+    let fx = fixture();
+    write_ledger(&fx, "list");
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "runtime",
+            "add",
+            "--title",
+            "In the ledger",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed(&fx, &["runtime", "list"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.lines().any(|l| l.ends_with("  open  In the ledger")),
+        "{shown}"
+    );
+    assert!(shown.contains("1 live of 1 entries"), "{shown}");
+}
+
 // The accepted boundary of the key-less form: clap fills the key slot with the verb, so the verb's
 // first argument sits in the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that
 // follows it is still taken by `box`, not handed to the verb. `codescout box runtime add '<json>'
@@ -6453,6 +6567,23 @@ fn keyless_flags_after_the_first_argument_are_taken_by_box() {
         &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
     );
     let root = fx.root.to_str().unwrap();
+    // The keyed form: the verb slot is `add`, so the flag after the JSON is among `add`'s
+    // arguments, and `add` refuses it with where it goes. Nothing is written.
+    let out = boxed(
+        &fx,
+        &[
+            "runtime",
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            "--project",
+            root,
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
+    assert_eq!(runtime_entries(&fx).len(), 0, "nothing written");
     let out = boxed_at(
         &fx,
         fx.state.path(),
@@ -6541,13 +6672,43 @@ fn root_check_reports_findings_and_candidates() {
     assert_eq!(candidates[0]["open"], 5);
     assert_eq!(candidates[0]["entries"].as_array().unwrap().len(), 5);
     assert_eq!(v["findings"]["problems"], serde_json::json!([]), "{v}");
+    // `shown` and `box_check` stand once, at the top: the ledger's object carries neither.
+    assert_eq!(v["shown"], true, "{v}");
+    assert!(v["findings"].get("shown").is_none(), "{v}");
+    assert!(v["findings"].get("box_check").is_none(), "{v}");
+    assert_eq!(
+        v["box_check"],
+        serde_json::json!({"code": null, "ran": false}),
+        "{v}"
+    );
+    // The scope names what the root check read.
+    let scope = v["scope"].as_str().expect(&stdout);
+    for needle in [
+        "docs/trackers/ledgers/runtime",
+        ".codescout/scripts/",
+        "live collections",
+    ] {
+        assert!(scope.contains(needle), "{needle:?} in {scope}");
+    }
 
     // The text report names them too, scope line first.
     let out = boxed(&fx, &["check"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{shown}");
     assert!(shown.starts_with("check: runtime ("), "{shown}");
-    for needle in ["entries with no topic (1)", "root problems (3)", "gate"] {
+    assert!(
+        shown
+            .lines()
+            .next()
+            .unwrap()
+            .contains(".codescout/scripts/"),
+        "{shown}"
+    );
+    for needle in [
+        "entries with no topic (1)",
+        "root problems (3)",
+        "box candidates (1):\n- gate: 5 open entries",
+    ] {
         assert!(shown.contains(needle), "{needle:?} in\n{shown}");
     }
 
@@ -6557,4 +6718,27 @@ fn root_check_reports_findings_and_candidates() {
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(shown.contains("no findings."), "{shown}");
     assert!(!shown.contains("candidates"), "{shown}");
+}
+
+// Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.
+#[test]
+fn root_check_with_candidates_only_exits_0() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    for i in 1..=5 {
+        std::fs::write(
+            ledger.join(format!("2026-11-10-g{i}.md")),
+            "---\nentry_kind: note\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ntopics: [gate]\n---\n",
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("no findings.\n"), "{shown}");
+    assert!(
+        shown.contains("box candidates (1):\n- gate: 5 open entries"),
+        "{shown}"
+    );
 }

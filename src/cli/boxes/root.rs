@@ -23,7 +23,6 @@ use crate::librarian::lifecycle::collection::{
     is_live_collection, load_collection_lenient, LoadedCollection,
 };
 use crate::librarian::lifecycle::entry::EntryMeta;
-use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::lifecycle::table;
 
@@ -85,8 +84,9 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// The refusal of a moved call ([`root_form`]), or `None` when it may run. A core verb that is also
 /// the key of a live box is refused whatever the call asks: the reserved name wins, as `help` does,
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
-/// request (`asks_for_help`) is refused when the root ledger is not a live collection. A call that
-/// was not moved is never refused here.
+/// request (`asks_for_help`) is refused when the root ledger is not a live collection, except
+/// `find`: the key-less `find` searches every live box and never reads the ledger (its `--meaning`
+/// form refuses with its own line). A call that was not moved is never refused here.
 pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<String> {
     if !args.root_form {
         return None;
@@ -101,7 +101,8 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
              reserved), or use codescout box {ROOT_LEDGER} {word}"
         ));
     }
-    (!asks_for_help && !is_live_collection(root, ROOT_LEDGER)).then(|| {
+    let needs_ledger = !asks_for_help && args.verb.as_deref() != Some("find");
+    (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         format!(
             "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
         )
@@ -232,6 +233,9 @@ fn root_problems(root: &Path) -> Vec<String> {
             "{SCRIPTS_DIR}/{ROOT_LEDGER}/ is a folder of scripts that never run: the scripts of the root box are the files in {SCRIPTS_DIR}/; move them there and remove the folder"
         ));
     }
+    // `verbs(root, None)` keeps a root script that a live box names; `verbs(root, Some(ROOT_LEDGER))`
+    // leaves it out (`names::a_box_has_the_name`). The report needs those scripts, so it asks for the
+    // root box's verbs (`None`), not the ledger's.
     for verb in names::verbs(root, None) {
         if is_live_collection(root, &verb.name) {
             out.push(format!(
@@ -240,9 +244,8 @@ fn root_problems(root: &Path) -> Vec<String> {
             ));
         }
     }
-    let live: BTreeSet<String> = [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp]
-        .iter()
-        .flat_map(|lc| names::folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())))
+    let live: BTreeSet<String> = names::live_keys(root)
+        .into_iter()
         .filter(|key| is_live_collection(root, key))
         .collect();
     for key in live.iter().filter(|k| is_reserved_key(k)) {
@@ -277,9 +280,10 @@ fn render_candidates(found: &[Candidate]) -> String {
 /// `codescout box check`: the findings of the ledger `runtime`, then four root findings (open
 /// entries with no topic, a folder `.codescout/scripts/runtime/`, a root script a live box
 /// shadows, a live box a reserved word names), then the box candidates, then a root `check.py` if
-/// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. With
-/// `json`: `{"shown", "findings": <the ledger's object>, "no_topic", "root_problems",
-/// "candidates": [{topic, open, entries}]}`.
+/// there is one. Exit `1` when any finding exists; candidates alone keep the exit `0`. The scope line
+/// names what the check read: the ledger folder, the root scripts and the keys of the live
+/// collections. With `json`: `{"shown", "scope", "findings": <the ledger's object>, "box_check",
+/// "no_topic", "root_problems", "candidates": [{topic, open, entries}]}`.
 ///
 /// An error is a `NOT SHOWN` reason, as in [`check::check_box`]: the ledger cannot be loaded.
 pub fn check_root(
@@ -293,7 +297,16 @@ pub fn check_root(
     let no_topic = without_topic(&loaded);
     let problems = root_problems(root);
     let found = candidates(&loaded);
+    let live = names::live_keys(root)
+        .into_iter()
+        .filter(|key| is_live_collection(root, key))
+        .count();
     let extra = Addendum {
+        scope: format!(
+            "check: {ROOT_LEDGER} ({dir}) and the root box. Scope: the ledger folder {dir}, the scripts in {SCRIPTS_DIR}/ and the keys of {live} live {collections}; a cited target in another folder is not checked.",
+            dir = loaded.dir,
+            collections = if live == 1 { "collection" } else { "collections" }
+        ),
         lists: vec![
             ("entries with no topic", no_topic.clone()),
             ("root problems", problems.clone()),
@@ -516,6 +529,23 @@ mod tests {
             .map(|c| c.topic)
             .collect();
         assert_eq!(topics, ["docs", "gate"]);
+    }
+    /// Only entries created strictly after the decision count again: one created on its date does not.
+    #[test]
+    fn an_entry_created_on_the_decision_date_does_not_count() {
+        let mut entries = vec![(
+            "no-gate".to_string(),
+            ledger_entry("decision", "done", "2026-11-10", "not_a_box: gate\n"),
+        )];
+        entries.extend(notes("same-day", 5, "2026-11-10", "gate"));
+        assert_eq!(candidates(&ledger("", &entries)), []);
+        entries.extend(notes("next-day", 5, "2026-11-11", "gate"));
+        let got = candidates(&ledger("", &entries));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].entries.iter().all(|k| k.starts_with("next-day-")),
+            "{got:?}"
+        );
     }
 
     #[test]

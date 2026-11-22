@@ -281,11 +281,13 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
 /// that are no finding (the candidates), and the keys of the `--json` object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Addendum {
+    /// The first line of the report in place of the box's own scope line: what the root check read.
+    pub scope: String,
     /// `(label, items)`: each non-empty list is a finding, printed after those of the ledger.
     pub lists: Vec<(&'static str, Vec<String>)>,
     /// Text printed after the findings, whole lines: it never makes the check exit 1.
     pub notes: String,
-    /// Keys of the JSON object, beside `findings` (the ledger's own report).
+    /// Keys of the JSON object, beside `scope`, `findings` (the ledger's own report) and `box_check`.
     pub json: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -298,7 +300,8 @@ impl Addendum {
 /// The report as text: the scope line, then each finding, or that there is none, then the notes
 /// of the findings and those of the addendum.
 fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
-    let mut text = format!("{}\n", f.scope);
+    let scope = extra.map_or(f.scope.as_str(), |e| e.scope.as_str());
+    let mut text = format!("{scope}\n");
     if f.is_empty() && !extra.is_some_and(Addendum::has_findings) {
         text.push_str("no findings.\n");
     }
@@ -404,8 +407,9 @@ pub fn check_box(
 }
 
 /// [`check_box`] with an `extra` that adds findings, notes and JSON keys after those of the box
-/// (the root check). Its findings count toward the exit code; with an `extra`, the JSON object
-/// is `{"shown": true, "findings": <the box's object>, …the extra's keys}`.
+/// (the root check), and whose scope line stands first. Its findings count toward the exit code;
+/// with an `extra`, the JSON object is `{"shown": true, "scope", "findings": <the box's object
+/// without `shown` and `box_check`>, "box_check", …the extra's keys}`.
 pub(super) fn check_with(
     exe: std::result::Result<&Path, &str>,
     root: &Path,
@@ -451,32 +455,51 @@ pub(super) fn check_with(
         _ => 0,
     };
     let stdout = if json {
-        let own = json!({
-            "shown": true,
-            "scope": f.scope,
-            "problems": f.problems,
-            "log_disagreements": f.log_disagreements,
-            "shadowed": f.shadowed,
-            "unread": unread_json(&f.unread),
-            "supersedes_target_live": f.supersedes_target_live,
-            "suspect": f.suspect,
-            "readme_over_budget": f.readme_over_budget.map(|bytes| json!({
+        let box_check = json!({"code": script_code, "ran": script_code.is_some()});
+        let readme_over_budget = f.readme_over_budget.map(|bytes| {
+            json!({
                 "path": f.readme_path,
                 "bytes": bytes,
                 "limit": README_BODY_BUDGET,
-            })),
-            "reserved_key": f.reserved_key,
-            "tag_drift": f.tag_drift,
-            "promoted_without_target": f.promoted_without_target,
-            "notes": f.notes,
-            "box_check": {"code": script_code, "ran": script_code.is_some()},
+            })
         });
         let object = match extra {
-            None => own,
+            None => json!({
+                "shown": true,
+                "scope": f.scope,
+                "problems": f.problems,
+                "log_disagreements": f.log_disagreements,
+                "shadowed": f.shadowed,
+                "unread": unread_json(&f.unread),
+                "supersedes_target_live": f.supersedes_target_live,
+                "suspect": f.suspect,
+                "readme_over_budget": readme_over_budget,
+                "reserved_key": f.reserved_key,
+                "tag_drift": f.tag_drift,
+                "promoted_without_target": f.promoted_without_target,
+                "notes": f.notes,
+                "box_check": box_check,
+            }),
             Some(e) => {
+                let own = json!({
+                    "scope": f.scope,
+                    "problems": f.problems,
+                    "log_disagreements": f.log_disagreements,
+                    "shadowed": f.shadowed,
+                    "unread": unread_json(&f.unread),
+                    "supersedes_target_live": f.supersedes_target_live,
+                    "suspect": f.suspect,
+                    "readme_over_budget": readme_over_budget,
+                    "reserved_key": f.reserved_key,
+                    "tag_drift": f.tag_drift,
+                    "promoted_without_target": f.promoted_without_target,
+                    "notes": f.notes,
+                });
                 let mut object = serde_json::Map::new();
                 object.insert("shown".to_string(), json!(true));
+                object.insert("scope".to_string(), json!(e.scope));
                 object.insert("findings".to_string(), own);
+                object.insert("box_check".to_string(), box_check);
                 object.extend(e.json.clone());
                 serde_json::Value::Object(object)
             }

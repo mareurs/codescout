@@ -13,8 +13,8 @@ use serde_json::json;
 
 use super::core::CORE;
 use super::door::LibrarianDoor;
+use super::names::live_keys;
 use super::not_done;
-use super::open::live_keys;
 use super::root::{declares_topics, topic_counts};
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
@@ -936,7 +936,9 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 /// `  L<n>: <the first matching line>` when the match is in the body. A box that cannot be loaded
 /// does not stop the search: it is named, with its reason, as `not searched:` and in the scope line,
 /// which is always the last line and says how many entries of how many boxes were searched, what
-/// `--all` adds and which entry files do not parse (per box, with the count). `--meaning` searches
+/// `--all` adds and which entry files do not parse (per box, with the count). In `--json`,
+/// `unparsed` lists those paths for every box, as single-box `find` and `list` do, `unparsed_count`
+/// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
 /// one box and is refused. No hit is exit 0.
 pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
@@ -1015,7 +1017,10 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
                 .map(|(key, reason)| json!({"key": key, "reason": reason}))
                 .collect::<Vec<_>>(),
             "not_read": not_read,
-            "unparsed": unparsed_total,
+            "unparsed": unparsed.iter()
+                .flat_map(|(_, files)| files.iter())
+                .collect::<Vec<_>>(),
+            "unparsed_count": unparsed_total,
             "unparsed_boxes": unparsed.iter()
                 .map(|(key, files)| json!({"key": key, "count": files.len(), "files": files}))
                 .collect::<Vec<_>>(),
@@ -2552,7 +2557,14 @@ mod tests {
             "{scope}"
         );
         let json = parse(&find_all_of(&r, &["zzz"], true));
-        assert_eq!(json["unparsed"], 1, "{json}");
+        // `unparsed` is the paths of every box, as single-box `find` and `list` give them; the
+        // count beside it.
+        assert_eq!(
+            json["unparsed"],
+            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            "{json}"
+        );
+        assert_eq!(json["unparsed_count"], 1, "{json}");
         assert_eq!(json["unparsed_boxes"][0]["key"], "b", "{json}");
         assert_eq!(json["unparsed_boxes"][0]["count"], 1, "{json}");
         assert_eq!(
@@ -2565,7 +2577,47 @@ mod tests {
         clean.ledger("a");
         let out = find_all_of(&clean, &["zzz"], false);
         assert!(!out.stdout.contains("do not parse"), "{out:?}");
-        assert_eq!(parse(&find_all_of(&clean, &["zzz"], true))["unparsed"], 0);
+        let v = parse(&find_all_of(&clean, &["zzz"], true));
+        assert_eq!(v["unparsed"], serde_json::json!([]), "{v}");
+        assert_eq!(v["unparsed_count"], 0, "{v}");
+    }
+
+    #[test]
+    fn find_all_counts_the_terminal_and_archived_entries_of_every_box() {
+        let r = box_of_four();
+        r.ledger("b");
+        r.entry_with("b", "2026-11-01-b1", "B one", "open", "2026-11-01", false);
+        r.entry_with("b", "2026-11-02-b2", "B two", "fixed", "2026-11-02", false);
+        r.entry_with(
+            "b",
+            "2026-11-03-b3",
+            "B three",
+            "fixed",
+            "2026-11-03",
+            false,
+        );
+        r.entry_with("b", "2026-10-01-b4", "B four", "fixed", "2026-10-01", true);
+        // `k`: 2 live, 1 terminal, 1 archived; `b`: 1 live, 2 terminal, 1 archived.
+        let out = find_all_of(&r, &["zzz"], false);
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(
+            scope.starts_with("0 of 3 live entries of 2 boxes hold \"zzz\""),
+            "{scope}"
+        );
+        assert!(
+            scope.contains("3 terminal and 2 archived not searched: --all"),
+            "{scope}"
+        );
+        let v = parse(&find_all_of(&r, &["zzz"], true));
+        assert_eq!(v["searched"], 3, "{v}");
+        assert_eq!(
+            v["not_searched"],
+            serde_json::json!({"terminal": 3, "archived": 2}),
+            "{v}"
+        );
+        // With `--all` every entry is searched.
+        let v = parse(&find_all_of(&r, &["zzz", "--all"], true));
+        assert_eq!(v["searched"], 8, "{v}");
     }
 
     #[test]

@@ -6,11 +6,13 @@
 //! the first line of its module docstring, read as text: the binary never starts Python to list
 //! verbs.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::core;
 use super::new::ROOT_LEDGER;
 use crate::librarian::lifecycle::collection::is_live_collection;
+use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
 
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
@@ -159,6 +161,18 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// The keys of the folders of every live collection (ledgers, streams and temp collections), sorted.
+/// A folder with no readme is among them: loading it says it is no collection.
+pub fn live_keys(root: &Path) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for lc in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
+        for name in folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())) {
+            keys.insert(name);
+        }
+    }
+    keys
 }
 
 /// The first line of the module docstring of `text`: the first non-empty line after an opening

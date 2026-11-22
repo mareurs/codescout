@@ -11,7 +11,9 @@ use serde_json::{json, Value};
 
 use super::core::CORE;
 use super::end;
-use super::names::{folders, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
+use super::names::{
+    folders, live_keys, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR,
+};
 use super::read::{clipped_to, UNREAD_PATH_CLIP};
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::timeline::suspect_reasons;
@@ -20,8 +22,8 @@ use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::identity::repo_name;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, CollectionLoadError};
-use crate::librarian::lifecycle::hot_view::hot_view as build_hot_view;
-use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
+use crate::librarian::lifecycle::hot_view::{hot_view as build_hot_view, ArchivedCollection};
+use crate::librarian::lifecycle::layout::{Lifecycle, ARCHIVE_DIR, TRACKERS_DIR};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::util::git_env::GIT_REDIRECTING_ENV;
 
@@ -381,18 +383,6 @@ fn count_files(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// The keys of the folders of every live collection (ledgers, streams and temp collections), sorted.
-/// A folder with no readme is among them: loading it says it is no collection.
-pub(super) fn live_keys(root: &Path) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    for lc in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
-        for name in folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())) {
-            keys.insert(name);
-        }
-    }
-    keys
-}
-
 /// Every live collection, by key. A folder with no readme is no collection and is left out.
 fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     let mut out = Vec::new();
@@ -538,7 +528,9 @@ struct HotRow {
     title: String,
 }
 
-/// The root ledger of `root` as of `today`.
+/// The root ledger of `root` as of `today`. A ledger under `<lifecycle>/archive/` is no live
+/// collection, but it holds the key: it is `Broken` with that reason, so the view does not offer a
+/// `box new` that would be refused.
 fn runtime(root: &Path, today: NaiveDate) -> Runtime {
     match load_collection_lenient(root, ROOT_LEDGER) {
         Ok(loaded) => match build_hot_view(&loaded, today, &suspect_reasons(root, &loaded)) {
@@ -557,11 +549,29 @@ fn runtime(root: &Path, today: NaiveDate) -> Runtime {
                     .collect(),
                 candidates: candidates(&loaded),
             },
-            Err(_) => Runtime::Missing,
+            Err(archived) => Runtime::Broken(archived.to_string()),
         },
-        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => Runtime::Missing,
+        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => {
+            archived_runtime(root).map_or(Runtime::Missing, |dir| {
+                Runtime::Broken(ArchivedCollection { dir }.to_string())
+            })
+        }
         Err(e) => Runtime::Broken(hot_view::one_line(&anyhow!(e))),
     }
+}
+
+/// The repo-relative folder of an archived root ledger (`<lifecycle>/archive/runtime/` with a
+/// readme), the first in lifecycle order; `None` when there is none.
+fn archived_runtime(root: &Path) -> Option<String> {
+    [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp]
+        .iter()
+        .map(|lc| {
+            format!(
+                "{TRACKERS_DIR}/{}/{ARCHIVE_DIR}/{ROOT_LEDGER}",
+                lc.dir_name()
+            )
+        })
+        .find(|dir| root.join(dir).join("readme.md").is_file())
 }
 
 /// The `candidates:` line of the root view; `None` when there is no root ledger to read them from.
@@ -791,7 +801,7 @@ pub fn open_root(
         .collect();
     let stalled = stalled_streams(root, today, &cols);
     let live: BTreeSet<&str> = cols.iter().map(|c| c.key.as_str()).collect();
-    let root_verbs = verbs(root, None);
+    let root_verbs = verbs(root, Some(ROOT_LEDGER));
     let topics = memory_topics(root);
     let missing = missing_boxes(root, &live);
     let pend = super::pending::read(root);
@@ -876,7 +886,7 @@ pub fn open_root(
                 let shown = entries.len().min(ROOT_HOT_LINES);
                 let _ = writeln!(
                     head_text,
-                    "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} open"
+                    "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} hot"
                 );
                 for e in entries.iter().take(ROOT_HOT_LINES) {
                     let line = format!(
@@ -1682,6 +1692,21 @@ mod tests {
         let hot = text.lines().filter(|l| l.starts_with("  - [")).count();
         assert_eq!(hot, ROOT_HOT_LINES, "{text}");
         assert!(text.contains("more boxes"), "{text}");
+        // The N of `… N more boxes` is the box lines the view left out: 21 boxes besides runtime.
+        let shown = text
+            .lines()
+            .filter(|l| l.starts_with("  b") || l.starts_with("  nosentence "))
+            .count();
+        let more: usize = text
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix("… ")?
+                    .strip_suffix(" more boxes (codescout box --json)")
+            })
+            .unwrap_or_else(|| panic!("no more-boxes line: {text}"))
+            .parse()
+            .unwrap();
+        assert_eq!(shown + more, 21, "{text}");
         assert!(text.contains("candidates: "), "{text}");
         assert!(text.contains("root scripts: s1, s2, s3"), "{text}");
         // A box with no sentence is still one line of the view, when the cap leaves room for it.
@@ -1691,7 +1716,7 @@ mod tests {
     #[test]
     fn the_root_view_says_how_many_hot_entries_it_shows_of_how_many() {
         let text = root_text(&heavy_tree());
-        assert!(text.contains("runtime (ledger): 8 of 30 open\n"), "{text}");
+        assert!(text.contains("runtime (ledger): 8 of 30 hot\n"), "{text}");
     }
 
     #[test]
@@ -1765,6 +1790,45 @@ mod tests {
         );
     }
 
+    /// An archived root ledger is there and has no hot view: the line says so, and offers no
+    /// `box new runtime`, which a ledger of that key refuses.
+    #[test]
+    fn an_archived_runtime_ledger_is_named_not_offered_again() {
+        let d = checkout(&[(
+            "docs/trackers/ledgers/archive/runtime/readme.md",
+            RUNTIME_README.as_bytes(),
+        )]);
+        let text = root_text(&d);
+        assert!(!text.contains("make it with"), "{text}");
+        assert!(
+            text.contains("runtime (cannot be loaded): the collection at docs/trackers/ledgers/archive/runtime is archived"),
+            "{text}"
+        );
+    }
+
+    /// A root script that a live box names never runs as `codescout box <name>`: the view does not
+    /// list it among the root scripts.
+    #[test]
+    fn the_root_scripts_line_leaves_out_a_script_a_box_names() {
+        let mut files = base_files();
+        files.push((
+            "docs/trackers/streams/alpha/readme.md".to_string(),
+            STREAM_README.as_bytes().to_vec(),
+        ));
+        for s in ["alpha", "beta"] {
+            files.push((
+                format!(".codescout/scripts/{s}.py"),
+                format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
+            ));
+        }
+        let text = view_of(&files);
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("verbs: "))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(line.ends_with("| root scripts: beta"), "{line}");
+    }
+
     #[test]
     fn json_view_keeps_its_keys() {
         let d = heavy_tree();
@@ -1776,7 +1840,15 @@ mod tests {
         )
         .unwrap();
         for key in [
+            "shown",
             "index",
+            "repository",
+            "branch",
+            "head",
+            "dirty_paths",
+            "version",
+            "python_environment",
+            "os",
             "collections",
             "root_verbs",
             "memory_topics",
@@ -1890,6 +1962,19 @@ mod tests {
         }
         let text = view_of(&files);
         assert_capped(&text, "more boxes with a warning");
+        // The warning lines the view shows survive the cap, and the line after them counts the rest.
+        let warned = text
+            .lines()
+            .filter(|l| l.starts_with("  bad") && l.contains("(cannot be loaded)"))
+            .count();
+        assert_eq!(warned, WARNINGS_SHOWN, "{text}");
+        assert!(
+            text.contains(&format!(
+                "… {} more boxes with a warning (codescout box --json)\n",
+                30 - WARNINGS_SHOWN
+            )),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1931,14 +2016,14 @@ mod tests {
         let mut files = base_files();
         files.extend(runtime_entries_titled(12, &"日".repeat(100)));
         let text = view_of(&files);
-        assert_capped(&text, "8 of 12 open");
+        assert_capped(&text, "8 of 12 hot");
         for line in text.lines().filter(|l| l.starts_with("  - [")) {
             assert!(line.len() <= 140, "{} bytes: {line}", line.len());
         }
     }
 
     #[test]
-    fn a_view_with_every_part_at_its_worst_holds_the_cap_and_says_it_was_trimmed() {
+    fn a_view_with_every_part_at_its_worst_holds_the_cap_by_its_bounds_alone() {
         let mut files = base_files();
         files.extend(runtime_entries_titled(12, &"日".repeat(100)));
         for i in 0..30 {
@@ -1955,7 +2040,13 @@ mod tests {
             ));
         }
         let text = view_of(&files);
-        assert_capped(&text, "more boxes");
+        assert_capped(&text, "more boxes with a warning");
+        // Every part is bounded, so the worst case fits without the final trim of `fit_to_cap`
+        // (whose own test is `fit_to_cap_cuts_on_a_line_boundary_keeps_the_head_and_says_so`).
+        assert!(!text.contains("the view is capped at"), "{text}");
+        assert!(text.contains("box missing: and"), "{text}");
+        assert!(text.contains("root scripts: "), "{text}");
+        assert!(text.contains("\nstate: "), "{text}");
     }
 
     #[test]
