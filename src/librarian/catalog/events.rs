@@ -90,6 +90,15 @@ pub fn latest_for_artifact(cat: &Catalog, artifact_id: &str) -> Result<Option<Ev
         .optional()?;
     Ok(row)
 }
+/// Whether the artifact has at least one event of `kind`, at any time. A fact the whole history
+/// holds (a supersession), as opposed to [`latest_for_artifact`], which reads only the newest event.
+pub fn has_kind(cat: &Catalog, artifact_id: &str, kind: &str) -> Result<bool> {
+    Ok(cat.conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE artifact_id=?1 AND kind=?2)",
+        rusqlite::params![artifact_id, kind],
+        |r| r.get::<_, bool>(0),
+    )?)
+}
 
 pub fn timeline_for_artifact(
     cat: &Catalog,

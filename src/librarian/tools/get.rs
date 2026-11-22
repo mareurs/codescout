@@ -319,6 +319,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         links_json,
         entry_links_json,
         latest_event_row,
+        superseded,
         latest_reviewed_at,
         aug,
         refreshed_at_commit,
@@ -430,6 +431,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         };
 
         let latest_event_row = crate::librarian::catalog::events::latest_for_artifact(&cat, &a.id)?;
+        // A supersession is read from the whole history, not from the newest event: a note
+        // written after it must not hide it.
+        let superseded = crate::librarian::catalog::events::has_kind(&cat, &a.id, "superseded_by")?;
         let latest_reviewed_at: Option<i64> = cat
             .conn
             .query_row(
@@ -488,6 +492,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             links_json,
             entry_links_json,
             latest_event_row,
+            superseded,
             latest_reviewed_at,
             aug,
             refreshed_at_commit,
@@ -548,7 +553,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let freshness =
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-            latest_event_kind: latest_event_row.as_ref().map(|e| e.kind.as_str()),
+            superseded,
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
             topo_distance_from_head: commits_behind_head,
@@ -1003,6 +1008,36 @@ mod tests {
             msg.contains("move") && msg.contains("find"),
             "error must point at the moved/re-keyed recovery path: {msg}"
         );
+    }
+
+    /// `doc(get)` reads a supersession from the whole history: a note written after it does not
+    /// bring the artifact back to `unknown`, `stale` or `fresh`.
+    // mutation: pass only the newest event to the freshness rule.
+    #[tokio::test]
+    async fn get_reports_a_supersession_that_a_later_event_follows() {
+        use crate::librarian::catalog::events::{insert, TestEventRowBuilder};
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(&cat, &mk_row("a")).unwrap();
+        insert(
+            &cat,
+            &TestEventRowBuilder::new("a", "superseded_by")
+                .with_payload(json!({"target_artifact_id": "b"}).to_string())
+                .with_created_at(5)
+                .build(),
+        )
+        .unwrap();
+        insert(
+            &cat,
+            &TestEventRowBuilder::new("a", "note")
+                .with_payload(json!({"text": "later"}).to_string())
+                .with_created_at(7)
+                .build(),
+        )
+        .unwrap();
+        let ctx = mk_ctx(cat);
+        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
+        assert_eq!(v["freshness"], json!("superseded"), "{v}");
+        assert_eq!(v["latest_event"]["kind"], json!("note"), "{v}");
     }
 
     #[tokio::test]

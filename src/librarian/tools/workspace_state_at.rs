@@ -176,15 +176,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
             let state = replay_state_at(&cat, art, cutoff_ts)?;
 
-            let latest_any: Option<String> = cat
-                .conn
-                .query_row(
-                    "SELECT kind FROM events WHERE artifact_id=?1 \
-                     ORDER BY created_at DESC, id DESC LIMIT 1",
-                    params![art.id],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?;
+            let superseded =
+                crate::librarian::catalog::events::has_kind(&cat, &art.id, "superseded_by")?;
             let latest_reviewed_now: Option<i64> = cat
                 .conn
                 .query_row(
@@ -198,7 +191,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
             let fn_now = crate::librarian::freshness::compute(
                 crate::librarian::freshness::FreshnessInputs {
-                    latest_event_kind: latest_any.as_deref(),
+                    superseded,
                     latest_reviewed_at: latest_reviewed_now,
                     file_updated_at: art.file_mtime,
                     topo_distance_from_head: None,

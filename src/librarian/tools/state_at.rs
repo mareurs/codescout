@@ -84,11 +84,10 @@ pub(crate) fn replay_state_at(
 
     let mut latest_event_row: Option<events::EventRow> = None;
     let mut latest_reviewed_at: Option<i64> = None;
-    let mut latest_kind: Option<String> = None;
+    let mut superseded = false;
     let mut superseded_by: Option<String> = None;
 
     for ev in filtered {
-        latest_kind = Some(ev.kind.clone());
         let p: Value = serde_json::from_str(&ev.payload).unwrap_or(Value::Null);
         match ev.kind.as_str() {
             "status_change" => {
@@ -108,6 +107,9 @@ pub(crate) fn replay_state_at(
                 latest_reviewed_at = Some(ev.created_at);
             }
             "superseded_by" => {
+                // Set by the kind, not by the payload: an event with no readable target still says the
+                // artifact was superseded, and nothing later undoes it.
+                superseded = true;
                 superseded_by = p
                     .get("target_artifact_id")
                     .and_then(|v| v.as_str())
@@ -120,7 +122,7 @@ pub(crate) fn replay_state_at(
 
     let freshness_at_as_of =
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-            latest_event_kind: latest_kind.as_deref(),
+            superseded,
             latest_reviewed_at,
             file_updated_at: art.file_mtime,
             topo_distance_from_head: None,
@@ -187,15 +189,8 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .ok_or_else(|| anyhow!("artifact not found: {}", a.artifact_id))?;
         let state = replay_state_at(&cat, &art, cutoff_ts)?;
 
-        let latest_any: Option<String> = cat
-            .conn
-            .query_row(
-                "SELECT kind FROM events WHERE artifact_id=?1 \
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
-                params![art.id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?;
+        let superseded =
+            crate::librarian::catalog::events::has_kind(&cat, &art.id, "superseded_by")?;
         let latest_reviewed_now: Option<i64> = cat
             .conn
             .query_row(
@@ -209,7 +204,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
         let fn_now =
             crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-                latest_event_kind: latest_any.as_deref(),
+                superseded,
                 latest_reviewed_at: latest_reviewed_now,
                 file_updated_at: art.file_mtime,
                 topo_distance_from_head: None,
@@ -343,6 +338,49 @@ mod tests {
         let chain = result["supersession_chain"].as_array().unwrap();
         assert!(!chain.is_empty(), "supersession_chain should not be empty");
         assert_eq!(chain[0], "other");
+    }
+
+    /// Nothing in the event model undoes a supersession, so an event written after it (a note, a
+    /// field patch) must not hide it. `freshness_at_as_of` follows the cutoff: before the
+    /// supersession the artifact is not superseded, after it it is, whatever came later.
+    // mutation: pass the kind of the newest event to `compute`, as the callers did; read the
+    // supersession from the events after the cutoff.
+    #[tokio::test]
+    async fn a_later_event_does_not_hide_a_supersession() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        seed(&ctx, "c1");
+        {
+            let cat = ctx.catalog.lock();
+            ev_insert(
+                &cat,
+                &ev(
+                    "c1",
+                    "superseded_by",
+                    json!({"target_artifact_id": "other"}),
+                    5,
+                ),
+            )
+            .unwrap();
+            ev_insert(&cat, &ev("c1", "note", json!({"text": "later"}), 7)).unwrap();
+        }
+
+        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 10}))
+            .await
+            .unwrap();
+        assert_eq!(after["freshness_at_as_of"], json!("superseded"), "{after}");
+        assert_eq!(after["freshness_now"], json!("superseded"), "{after}");
+
+        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 3}))
+            .await
+            .unwrap();
+        assert_ne!(
+            before["freshness_at_as_of"],
+            json!("superseded"),
+            "{before}"
+        );
+        assert_eq!(before["freshness_now"], json!("superseded"), "{before}");
+        assert_eq!(before["freshness_changed"], json!(true), "{before}");
     }
 
     /// The `(message, hint)` a refused call carries. Both refusals under test are input-driven,
