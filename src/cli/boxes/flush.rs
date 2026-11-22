@@ -727,17 +727,20 @@ async fn flush_run_at(
             };
         }
     };
-    if let Some(wt) = crate::memory::intent::boxes::linked_worktree(&root) {
-        let reason = worktree_refusal(&wt);
-        return Evaluated {
-            outcome: super::not_done(json, &reason),
-            root: None,
-            reason,
-        };
-    }
     let mut words: Vec<String> = args.verb.iter().chain(args.args.iter()).cloned().collect();
     if args.help {
         words.push("--help".into());
+    }
+    // Only a call that would flush is refused: the usage and a words error answer anywhere.
+    if matches!(parse_words(&words), Ok(Ask::Flush { .. })) {
+        if let Some(wt) = crate::memory::intent::boxes::linked_worktree(&root) {
+            let reason = worktree_refusal(&wt);
+            return Evaluated {
+                outcome: super::not_done(json, &reason),
+                root: Some(root),
+                reason,
+            };
+        }
     }
     let registry = home.map(|home| SessionRegistry::load(&default_profile_dirs(&home)));
     let liveness = |sid: &str| match &registry {

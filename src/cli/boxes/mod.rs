@@ -292,11 +292,11 @@ fn run_a_root_verb(
 /// The call `args` rewritten as a call of a root verb, or `None` when it is not one. `codescout box
 /// <name> [args…]` is a root verb when no box has the key `<name>` and `.codescout/scripts/<name>.py`
 /// can run: the key moves to `verb`, the key is left empty, and what followed the key is the verb's
-/// arguments. A box of the same name wins, `flush`, `help` and `new` are the binary's own commands, and a core
-/// name never runs a script, so none of them is rewritten.
+/// arguments. A box of the same name wins, `flush`, `help` and `new` are the binary's own commands,
+/// and a core name never runs a script, so none of them is rewritten.
 fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
     let key = args.key.as_deref()?;
-    if matches!(key, "flush" | "help" | "new")
+    if is_root_command(args)
         || load_collection(root, key).is_ok()
         || names::script(root, None, key).is_none()
     {

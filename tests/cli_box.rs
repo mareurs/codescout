@@ -5136,8 +5136,8 @@ fn box_flush_json_carries_the_report() {
     assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_OLD]));
 }
 
-// mutation: drop the `linked_worktree` test from `flush::flush_run_at`; a flush run from a linked
-// worktree then commits on the worktree's branch and the records of the main checkout stay.
+// mutation: drop the `linked_worktree` test from `flush::flush_run_at`; the flush then exits 0 with
+// nothing to commit in this fixture (the worktree holds no records), and the main checkout's record stays.
 #[test]
 fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
     let fx = flush_fixture();
@@ -5198,6 +5198,21 @@ fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
     let ok = boxed_in(&fx, Some("s1"), &["flush"]);
     assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stdout));
     assert_eq!(commit_count(&fx), before + 1);
+}
+// mutation: move the `linked_worktree` test of `flush::flush_run_at` before the parse of the words; a
+// `flush --help` run from a linked worktree is then refused with NOT DONE and exit 2.
+#[test]
+fn flush_help_is_answered_in_a_linked_worktree() {
+    let fx = flush_fixture();
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let out = boxed_at(&fx, &wt, Some("s1"), &["flush", "--help"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.starts_with("codescout box flush [--project <root>]"),
+        "{shown}"
+    );
 }
 
 // mutation: leave `flush` out of the names `as_root_verb` never rewrites; a `flush.py` root verb then
