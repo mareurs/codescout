@@ -30,9 +30,11 @@ pub enum CommitOutcome {
     /// and the working tree are as before. `paths` are the files the verb reported, deduplicated,
     /// for the session to commit itself.
     NotCommitted { reason: String, paths: Vec<String> },
-    /// No commit of ours exists: `git` refused it (a hook said no, for one), or it was undone
-    /// because `HEAD` moved under it. `HEAD` and the shared index are as before and the files stay
-    /// in the working tree, untracked. The dispatcher exits non-zero.
+    /// No commit of ours exists. For `commit_with`: `git` refused it (a hook said no, for one), or
+    /// it was undone because `HEAD` moved under it; `HEAD` and the shared index are as before and
+    /// the files stay in the working tree, untracked. For `commit_blobs`: the same, or a blob could
+    /// not be staged; nothing was committed or staged, and the records stay. The dispatcher exits
+    /// non-zero.
     Failed { reason: String, paths: Vec<String> },
     /// `git commit` succeeded and the step then went wrong (our commit cannot be identified, a
     /// `git` run could not start, the undo found a later peer commit on top). The commit is in
@@ -483,15 +485,10 @@ pub(super) fn commit_blobs(
     if !read.status.success() {
         return no(format!("git read-tree {base} failed: {}", said(&read)));
     }
-    let failed = |reason: String| {
-        Ok(CommitOutcome::Failed {
-            reason,
-            paths: paths.clone(),
-        })
-    };
 
     // Each id is resolved to the full id of a blob first: the history is compared by full id
-    // below, and an id the object store lacks is named here, before anything is staged.
+    // below, and an id the object store lacks is named here, before anything is staged. A path
+    // that already holds its recorded blob in the base changes nothing and is left out.
     let mut entries: Vec<(String, Option<String>)> = Vec::new();
     for s in &wanted {
         let full = match &s.blob {
@@ -500,18 +497,33 @@ pub(super) fn commit_blobs(
                 let spec = format!("{id}^{{blob}}");
                 let out = git.run(&["rev-parse", "--verify", &spec], None)?;
                 if !out.status.success() {
-                    return failed(format!(
-                        "{id} is not a blob in the object store (for {}): {}",
-                        s.path,
-                        said(&out)
-                    ));
+                    return Ok(CommitOutcome::Failed {
+                        reason: format!(
+                            "{id} is not a blob in the object store (for {}): {}",
+                            s.path,
+                            said(&out)
+                        ),
+                        paths: paths.clone(),
+                    });
                 }
                 Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
             }
         };
-        entries.push((s.path.clone(), full));
+        if !holds_blob(git, &base, &s.path, full.as_deref())? {
+            entries.push((s.path.clone(), full));
+        }
+    }
+    if entries.is_empty() {
+        return no("nothing to commit: every staged path already matches HEAD".into());
     }
     let plan = IndexPlan { entries, prefix };
+    let paths = plan.paths();
+    let failed = |reason: String| {
+        Ok(CommitOutcome::Failed {
+            reason,
+            paths: paths.clone(),
+        })
+    };
     for args in plan.commands() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = step(&args)?;
@@ -557,6 +569,18 @@ pub(super) fn commit_blobs(
     let kept = plan.still_in_head(git);
     sync_shared_index_blobs(git, &kept, Some(&sha));
     Ok(CommitOutcome::Committed { sha, paths })
+}
+
+/// Whether `rev` holds `path` at the blob `id` (`None`: holds no such path). An error is a failure
+/// to start `git`.
+fn holds_blob(git: &Git, rev: &str, path: &str, id: Option<&str>) -> Result<bool> {
+    let spec = format!("{rev}:./{path}");
+    let out = git.run(&["rev-parse", "--verify", "--quiet", &spec], None)?;
+    Ok(if out.status.success() {
+        id == Some(String::from_utf8_lossy(&out.stdout).trim())
+    } else {
+        id.is_none()
+    })
 }
 
 /// The message of a batched commit: the subject, the body, then the trailers.
@@ -628,16 +652,7 @@ impl IndexPlan {
         let entries = self
             .entries
             .iter()
-            .filter(|(p, id)| {
-                let spec = format!("HEAD:./{p}");
-                match git.run(&["rev-parse", "--verify", "--quiet", &spec], None) {
-                    Ok(out) if out.status.success() => {
-                        id.as_deref() == Some(String::from_utf8_lossy(&out.stdout).trim())
-                    }
-                    Ok(_) => id.is_none(),
-                    Err(_) => true,
-                }
-            })
+            .filter(|(p, id)| holds_blob(git, "HEAD", p, id.as_deref()).unwrap_or(true))
             .cloned()
             .collect();
         IndexPlan {
@@ -1283,6 +1298,144 @@ mod tests {
         assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
         assert_eq!(t.g(&["ls-tree", "--name-only", "HEAD", "sub/a.md"]), "");
         assert_eq!(t.g(&["ls-files", "--", "sub/a.md"]), "");
+    }
+    #[test]
+    fn commit_blobs_leaves_a_path_a_later_peer_commit_changed_or_re_added_alone() {
+        let t = repo(true);
+        let changed = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &changed), gone("other.txt")];
+        let ours = blob(&t, "recorded\n");
+        let peer = std::cell::Cell::new(false);
+        // After our commit, before the lookup: a peer commit changes `old.md` and brings back
+        // `other.txt`, which ours removed. The shared index then holds the peer's entries.
+        let inject = |first: &str| {
+            if first == "log" && !peer.replace(true) {
+                t.write(&changed, "peer version\n");
+                t.write("other.txt", "back\n");
+                t.g(&["add", &changed, "other.txt"]);
+                t.g(&["commit", "-q", "-m", "peer"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = commit_blobs_by(&git, &staged, &[]).unwrap();
+        let CommitOutcome::Committed { sha, paths } = out else {
+            panic!("{out:?}");
+        };
+        assert_eq!(sha, t.g(&["rev-parse", "HEAD~1"]));
+        assert_eq!(paths, vec![changed.clone(), "other.txt".to_string()]);
+        // Neither of our entries was written over the peer's commit.
+        let theirs = t.g(&["rev-parse", &format!("HEAD:{changed}")]);
+        assert_ne!(theirs, ours);
+        assert!(
+            t.g(&["ls-files", "-s", "--", &changed]).contains(&theirs),
+            "the shared index lost the peer's blob"
+        );
+        assert_eq!(t.g(&["ls-files", "--", "other.txt"]), "other.txt");
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "");
+    }
+
+    #[test]
+    fn commit_blobs_that_stands_brings_the_shared_index_in_line() {
+        let t = repo(true);
+        hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
+        let path = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &path), gone("other.txt")];
+        let ours = blob(&t, "recorded\n");
+        let out = commit_blobs_by(&t.git(), &staged, &[]).unwrap();
+        let CommitOutcome::CommitStands { reason, paths } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.contains("cannot be identified"), "{reason}");
+        assert_eq!(paths, vec![path.clone(), "other.txt".to_string()]);
+        assert_eq!(t.g(&["log", "-1", "--format=%s"]), "rewritten");
+        assert_eq!(t.g(&["rev-list", "--count", "HEAD"]), "2");
+        // The shared index matches the commit: the recorded blob, and the removal.
+        assert!(t.g(&["ls-files", "-s", "--", &path]).contains(&ours));
+        assert_eq!(t.g(&["ls-files", "--", "other.txt"]), "");
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "");
+    }
+
+    #[test]
+    fn a_blobs_stand_lists_only_the_paths_the_history_still_holds_as_recorded() {
+        let t = repo(true);
+        hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
+        let path = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &path), gone("other.txt")];
+        let peer = std::cell::Cell::new(false);
+        // A peer commit brings `other.txt` back after ours removed it.
+        let inject = |first: &str| {
+            if first == "log" && !peer.replace(true) {
+                t.write("other.txt", "back\n");
+                t.g(&["add", "other.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "other.txt"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = commit_blobs_by(&git, &staged, &[]).unwrap();
+        let CommitOutcome::CommitStands { paths, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert_eq!(paths, std::slice::from_ref(&path));
+        assert_eq!(t.g(&["ls-files", "--", "other.txt"]), "other.txt");
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "");
+    }
+    #[test]
+    fn commit_blobs_does_not_stage_a_path_a_later_peer_commit_deleted() {
+        let t = repo(true);
+        let path = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &path)];
+        let peer = std::cell::Cell::new(false);
+        // After our commit, before the lookup: a peer commit deletes `old.md` from the tip.
+        let inject = |first: &str| {
+            if first == "log" && !peer.replace(true) {
+                t.g(&["rm", "-q", "--cached", &path]);
+                t.g(&["commit", "-q", "-m", "peer deletes"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = commit_blobs_by(&git, &staged, &[]).unwrap();
+        assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
+        assert_eq!(t.g(&["ls-tree", "--name-only", "HEAD", &path]), "");
+        assert_eq!(t.g(&["ls-files", "--", &path]), "");
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "");
+    }
+
+    #[test]
+    fn commit_blobs_of_paths_that_already_match_head_is_not_a_commit() {
+        let t = repo(true);
+        let path = format!("{DIR}/old.md");
+        // `old.md` holds this blob in HEAD; `nope.md` is absent from HEAD and recorded absent.
+        let staged = [id_of(&t, "old\n", &path), gone(&format!("{DIR}/nope.md"))];
+        let before = t.state();
+        let reason = not_committed(commit_blobs_by(&t.git(), &staged, &[]).unwrap());
+        assert!(reason.contains("nothing to commit"), "{reason}");
+        assert!(reason.contains("matches HEAD"), "{reason}");
+        assert_eq!(t.state(), before);
+    }
+
+    #[test]
+    fn commit_blobs_lists_only_the_paths_that_change_something() {
+        let t = repo(true);
+        let same = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "old\n", &same), id_of(&t, "two\n", "other.txt")];
+        let out = commit_blobs_by(&t.git(), &staged, &[]).unwrap();
+        let CommitOutcome::Committed { paths, .. } = out else {
+            panic!("{out:?}");
+        };
+        assert_eq!(paths, vec!["other.txt".to_string()]);
+        assert_eq!(
+            t.g(&["show", "--name-only", "--format=", "HEAD"]),
+            "other.txt"
+        );
     }
 
     #[test]
