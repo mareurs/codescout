@@ -988,7 +988,12 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test
         // seeds 20 boxes of 200-character summaries, a 3,000-byte index paragraph and 30 hot
         // entries, which pass `ROOT_VIEW_CAP` 4,000. Marker written by production in
-        // `open_root` (`… N more boxes (codescout box --json)`).
+        // `open_root` (`… N more boxes (codescout box --json)`). Mutation re-run after the
+        // bound-everything change (the marker emission disabled with `&& false`): the cited test
+        // went red. A text that is still over the cap with no box line left is cut by
+        // `fit_to_cap`, whose closing line says `capped`; the tests of that path are
+        // `fit_to_cap_cuts_on_a_line_boundary_keeps_the_head_and_says_so` and the `hold_the_cap`
+        // cases.
         id: "box_root.view_bytes",
         coverage: Coverage::Probed {
             marker: Marker::TextContains("more boxes"),

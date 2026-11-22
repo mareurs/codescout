@@ -40,14 +40,14 @@ const ROOT_HOT_LINES: usize = 8;
 const INDEX_HEAD_BYTES: usize = 600;
 /// The longest first sentence of a readme a box line shows.
 const SUMMARY_BYTES: usize = 100;
-/// The longest title of a hot line, in characters.
-const HOT_TITLE_CLIP: usize = 100;
-/// The longest reason a box line gives for a box that cannot be loaded, in characters.
-const PROBLEM_CLIP: usize = 160;
+/// The longest title of a hot line, in bytes.
+const HOT_TITLE_BYTES: usize = 100;
+/// The longest reason a box line gives for a box that cannot be loaded, in bytes.
+const PROBLEM_BYTES: usize = 160;
 /// The candidates the view names before it says how many more there are.
 const CANDIDATES_SHOWN: usize = 3;
 /// The folders without a box the view names before it says how many more there are.
-const MISSING_SHOWN: usize = 5;
+const MISSING_SHOWN: usize = 3;
 /// The most `stalled:` lines the root view shows; the rest are counted.
 const STALLED_SHOWN: usize = 3;
 
@@ -577,7 +577,13 @@ fn candidates_line(runtime: &Runtime) -> Option<String> {
     let mut parts: Vec<String> = candidates
         .iter()
         .take(CANDIDATES_SHOWN)
-        .map(|c| format!("{} ({} open)", c.topic, c.open))
+        .map(|c| {
+            format!(
+                "{} ({} open)",
+                one_line_bytes(&c.topic, TOPIC_BYTES),
+                c.open
+            )
+        })
         .collect();
     if let Some(more) = candidates
         .len()
@@ -601,14 +607,14 @@ fn streams_text(can_end: &[&str], stalled: &[Stalled]) -> String {
         let _ = writeln!(
             t,
             "can end: {}",
-            clipped_to(&can_end.join(", "), PROBLEM_CLIP)
+            clipped_to(&can_end.join(", "), PROBLEM_BYTES)
         );
     }
     for s in stalled.iter().take(STALLED_SHOWN) {
         let _ = writeln!(
             t,
             "stalled: {} ({} open, no commit for {} days)",
-            clipped_to(&s.key, PROBLEM_CLIP),
+            clipped_to(&s.key, PROBLEM_BYTES),
             s.open,
             s.days
         );
@@ -632,17 +638,17 @@ fn streams_summary(can_end: &[&str], stalled: &[Stalled]) -> String {
 }
 
 /// One line of the box list of the root view, and whether it is a warning (a box that cannot be
-/// loaded, or one with files that were not read): a warning is never dropped to fit the cap.
+/// loaded, or one with files that were not read): a warning is never dropped to fit the cap, but
+/// the view shows at most [`WARNINGS_SHOWN`] of them and counts the rest. The line is at most
+/// [`BOX_LINE_BYTES`].
 fn box_line(c: &CollectionLine) -> (String, bool) {
     if let Some(problem) = &c.problem {
-        return (
-            format!(
-                "  {} (cannot be loaded): {}\n",
-                c.key,
-                clipped_to(problem, PROBLEM_CLIP)
-            ),
-            true,
+        let line = format!(
+            "  {} (cannot be loaded): {}",
+            c.key,
+            one_line_bytes(problem, PROBLEM_BYTES)
         );
+        return (format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES)), true);
     }
     let mut line = match c.hot {
         Some(h) => format!("  {} ({}) {h} hot", c.key, c.lifecycle),
@@ -654,14 +660,102 @@ fn box_line(c: &CollectionLine) -> (String, bool) {
     if !c.summary.is_empty() {
         let _ = write!(line, "  {}", c.summary);
     }
-    line.push('\n');
-    (line, c.unread > 0)
+    (
+        format!("{}\n", clip_bytes(&line, BOX_LINE_BYTES)),
+        c.unread > 0,
+    )
+}
+
+/// `text` on one line (as [`clipped_to`] flattens it) and cut to at most `max` bytes, on a
+/// character boundary, with `…` where it was cut.
+pub(super) fn one_line_bytes(text: &str, max: usize) -> String {
+    clip_bytes(&clipped_to(text, usize::MAX), max)
+}
+
+/// The names of `names` that the root view lists: the first `shown`, each at most
+/// [`LIST_NAME_BYTES`], then `and N more` when there are others.
+fn names_with_more(names: &[&str], shown: usize) -> String {
+    let mut parts: Vec<String> = names
+        .iter()
+        .take(shown)
+        .map(|n| one_line_bytes(n, LIST_NAME_BYTES))
+        .collect();
+    if let Some(more) = names.len().checked_sub(shown).filter(|n| *n > 0) {
+        parts.push(format!("and {more} more"));
+    }
+    parts.join(", ")
 }
 
 /// The Python environment text of the state line, one line, as `python_line` gives it.
 fn state_python(python: &str) -> String {
-    clipped_to(python, PROBLEM_CLIP)
+    one_line_bytes(python, PROBLEM_BYTES)
 }
+
+/// The one `state:` line of the root view. The repository and the branch are cut to
+/// [`NAME_BYTES`], the head to [`HEAD_BYTES`], the Python environment to [`PROBLEM_BYTES`].
+#[allow(clippy::too_many_arguments)]
+fn state_line(
+    repository: &str,
+    branch: &str,
+    head: &str,
+    dirty: &str,
+    version: &str,
+    python: &str,
+    os: &str,
+    topics: usize,
+) -> String {
+    format!(
+        "state: repository: {}; branch: {}; head: {}; dirty paths: {dirty}; \
+         codescout: {version}; {}; os: {os}; memory topics: {topics}\n",
+        one_line_bytes(repository, NAME_BYTES),
+        one_line_bytes(branch, NAME_BYTES),
+        one_line_bytes(head, HEAD_BYTES),
+        state_python(python)
+    )
+}
+
+/// `text` as the root view prints it: at most `cap` bytes. A text over the cap is cut after its
+/// last whole line that leaves room for one closing line, which says the view is capped and how to
+/// see all of it. The head of the text is kept, the end goes.
+fn fit_to_cap(text: String, cap: usize) -> String {
+    if text.len() <= cap {
+        return text;
+    }
+    let notice = format!("… the view is capped at {cap} bytes; all of it: codescout box --json\n");
+    let room = cap.saturating_sub(notice.len());
+    let mut end = 0;
+    for line in text.split_inclusive('\n') {
+        if end + line.len() > room {
+            break;
+        }
+        end += line.len();
+    }
+    format!("{}{notice}", &text[..end])
+}
+
+/// The most root scripts the `root scripts:` list names before it says how many more.
+const SCRIPTS_SHOWN: usize = 10;
+/// The most templates the `templates:` list names before it says how many more.
+const TEMPLATES_SHOWN: usize = 10;
+/// The most box lines with a warning (a box that cannot be loaded, or with unread files) the view
+/// shows before it says how many more.
+const WARNINGS_SHOWN: usize = 3;
+/// The longest line of the box list, in bytes.
+const BOX_LINE_BYTES: usize = 240;
+/// The longest hot line of the root ledger, in bytes.
+const HOT_LINE_BYTES: usize = 140;
+/// The longest entry kind a hot line shows, in bytes.
+const KIND_BYTES: usize = 24;
+/// The longest candidate topic the `candidates:` line shows, in bytes.
+const TOPIC_BYTES: usize = 40;
+/// The longest name of a root script or a template the view lists, in bytes.
+const LIST_NAME_BYTES: usize = 30;
+/// The longest repository or branch name of the state line, in bytes.
+const NAME_BYTES: usize = 60;
+/// The longest head of the state line, in bytes.
+const HEAD_BYTES: usize = 40;
+/// The longest path of a `box missing:` line, in bytes.
+const MISSING_PATH_BYTES: usize = 120;
 
 /// Open the root box: the head of the index, the root ledger's hot view, one line per box, the
 /// box candidates, the verbs, the templates and one line of state. The text view is bounded by
@@ -785,12 +879,12 @@ pub fn open_root(
                     "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} open"
                 );
                 for e in entries.iter().take(ROOT_HOT_LINES) {
-                    let _ = writeln!(
-                        head_text,
+                    let line = format!(
                         "  - [{}] {}",
-                        e.kind,
-                        clipped_to(&e.title, HOT_TITLE_CLIP)
+                        one_line_bytes(&e.kind, KIND_BYTES),
+                        one_line_bytes(&e.title, HOT_TITLE_BYTES)
                     );
+                    let _ = writeln!(head_text, "{}", clip_bytes(&line, HOT_LINE_BYTES));
                 }
             }
             Runtime::Missing => {
@@ -803,7 +897,7 @@ pub fn open_root(
                 let _ = writeln!(
                     head_text,
                     "{ROOT_LEDGER} (cannot be loaded): {}",
-                    clipped_to(why, PROBLEM_CLIP)
+                    one_line_bytes(why, PROBLEM_BYTES)
                 );
             }
         }
@@ -817,7 +911,8 @@ pub fn open_root(
         for m in missing.iter().take(MISSING_SHOWN) {
             let _ = writeln!(
                 warnings,
-                "box missing: {m} (no collection with that key has a readme)"
+                "box missing: {} (no collection with that key has a readme)",
+                one_line_bytes(m, MISSING_PATH_BYTES)
             );
         }
         if let Some(more) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
@@ -834,7 +929,7 @@ pub fn open_root(
             if scripts.is_empty() {
                 "none".to_string()
             } else {
-                scripts.join(", ")
+                names_with_more(&scripts, SCRIPTS_SHOWN)
             }
         );
         let templates = super::templates::load(root);
@@ -843,7 +938,11 @@ pub fn open_root(
             .iter()
             .map(|t| t.name.as_str())
             .collect();
-        let _ = write!(tail, "templates: {}", names.join(", "));
+        let _ = write!(
+            tail,
+            "templates: {}",
+            names_with_more(&names, TEMPLATES_SHOWN)
+        );
         if !templates.broken.is_empty() {
             let _ = write!(
                 tail,
@@ -853,12 +952,16 @@ pub fn open_root(
         }
         tail.push('\n');
         let dirty = dirty.map_or("unknown".to_string(), |n| n.to_string());
-        let _ = writeln!(
-            tail,
-            "state: repository: {repository}; branch: {branch}; head: {head}; dirty paths: {dirty}; \
-             codescout: {version}; {}; os: {os}; memory topics: {topics}",
-            state_python(&python)
-        );
+        tail.push_str(&state_line(
+            &repository,
+            &branch,
+            &head,
+            &dirty,
+            version,
+            &python,
+            &os,
+            topics,
+        ));
         let droppable = lines.iter().filter(|(_, warning)| !warning).count();
         // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
         // The streams that can end or stall come first in that part; they give way the same way.
@@ -880,13 +983,23 @@ pub fn open_root(
                 t.push_str("boxes:\n");
             }
             let mut seen = 0;
+            let mut warned = 0;
             for (line, warning) in &lines {
                 if *warning {
-                    t.push_str(line);
+                    if warned < WARNINGS_SHOWN {
+                        t.push_str(line);
+                    }
+                    warned += 1;
                 } else if seen < kept {
                     seen += 1;
                     t.push_str(line);
                 }
+            }
+            if let Some(more) = warned.checked_sub(WARNINGS_SHOWN).filter(|n| *n > 0) {
+                let _ = writeln!(
+                    t,
+                    "… {more} more boxes with a warning (codescout box --json)"
+                );
             }
             if kept < droppable {
                 let _ = writeln!(
@@ -900,15 +1013,16 @@ pub fn open_root(
             t.push_str(pending);
             t
         };
-        // The most box lines the cap leaves room for; none when even the bare view passes it. Box
-        // lines drop first; when not even none fits beside the full pending lines, those give way
-        // to their one-line summary.
-        [pending_full.as_str(), pending_one.as_str()]
+        // The most box lines the cap leaves room for. Box lines drop first; when not even none fits
+        // beside the full pending lines, those give way to their one-line summary. The text is cut
+        // to the cap at the end when even the bare view passes it.
+        let text = [pending_full.as_str(), pending_one.as_str()]
             .iter()
             .flat_map(|pending| (0..=droppable).rev().map(move |kept| (kept, *pending)))
             .map(|(kept, pending)| render(kept, pending))
             .find(|t| t.len() <= ROOT_VIEW_CAP)
-            .unwrap_or_else(|| render(0, &pending_one))
+            .unwrap_or_else(|| render(0, &pending_one));
+        fit_to_cap(text, ROOT_VIEW_CAP)
     };
     Ok(Outcome { code: 0, stdout })
 }
@@ -1483,9 +1597,19 @@ mod tests {
 
     /// `n` open runtime entries with a title of 100 characters and the topics `t0` to `t4`.
     fn runtime_entries(n: usize) -> Vec<(String, Vec<u8>)> {
+        runtime_entries_with(n, |i| format!("{i:03} {}", "w".repeat(96)))
+    }
+
+    /// `n` open runtime entries titled `title` and their number, with the topics `t0` to `t4`.
+    fn runtime_entries_titled(n: usize, title: &str) -> Vec<(String, Vec<u8>)> {
+        runtime_entries_with(n, |i| format!("{title}{i}"))
+    }
+
+    /// `n` open runtime entries, entry `i` titled `title(i)`, with the topics `t0` to `t4`.
+    fn runtime_entries_with(n: usize, title: impl Fn(usize) -> String) -> Vec<(String, Vec<u8>)> {
         (0..n)
             .map(|i| {
-                let title = format!("{i:03} {}", "w".repeat(96));
+                let title = serde_json::to_string(&title(i)).unwrap();
                 (
                     format!("docs/trackers/ledgers/runtime/2026-11-{:02}-e{i:03}.md", 1 + i % 20),
                     format!(
@@ -1702,5 +1826,178 @@ mod tests {
             first_sentence("# H\n\nA sentence that\nruns on. Next.\n", 100),
             "A sentence that runs on."
         );
+    }
+    const FIRST_PARAGRAPH: &str = "The harness first paragraph.";
+
+    /// The files every cap case starts from: an index, and the root ledger.
+    fn base_files() -> Vec<(String, Vec<u8>)> {
+        vec![
+            (
+                ".codescout/harness.md".to_string(),
+                format!("# H\n\n{FIRST_PARAGRAPH}\n\nMore.\n").into_bytes(),
+            ),
+            (
+                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                RUNTIME_README.as_bytes().to_vec(),
+            ),
+        ]
+    }
+
+    fn view_of(files: &[(String, Vec<u8>)]) -> String {
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        root_text(&checkout(&refs))
+    }
+
+    /// The view `text` holds the cap, still opens with the first paragraph and names the index file,
+    /// and says (`needle`) that something is not shown.
+    fn assert_capped(text: &str, needle: &str) {
+        assert!(
+            text.len() <= ROOT_VIEW_CAP,
+            "{} bytes pass the cap {ROOT_VIEW_CAP}: {text}",
+            text.len()
+        );
+        assert!(text.starts_with(FIRST_PARAGRAPH), "{text}");
+        assert!(text.contains("(the rest: .codescout/harness.md)"), "{text}");
+        assert!(text.contains(needle), "{needle:?} is missing: {text}");
+    }
+
+    #[test]
+    fn thirty_boxes_that_cannot_be_loaded_hold_the_cap_and_are_counted() {
+        let mut files = base_files();
+        for i in 0..30 {
+            files.push((
+                format!("docs/trackers/ledgers/bad{i:02}/readme.md"),
+                b"---\ntitle: [unclosed\n---\n".to_vec(),
+            ));
+        }
+        let text = view_of(&files);
+        assert_capped(&text, "more boxes with a warning");
+    }
+
+    #[test]
+    fn a_hundred_root_scripts_hold_the_cap_and_are_counted() {
+        let mut files = base_files();
+        for i in 0..100 {
+            files.push((
+                format!(".codescout/scripts/s{i:03}.py"),
+                format!("\"\"\"Script {i}.\"\"\"\n").into_bytes(),
+            ));
+        }
+        let text = view_of(&files);
+        assert_capped(&text, &format!("and {} more", 100 - SCRIPTS_SHOWN));
+    }
+
+    #[test]
+    fn a_hundred_templates_hold_the_cap_and_are_counted() {
+        let template = "---\nlifetime: ledger\nsummary: s\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nkey_style: dated\n---\n\n# {title}\n";
+        let mut files = base_files();
+        for i in 0..100 {
+            files.push((
+                format!(".codescout/templates/t{i:03}.md"),
+                template.as_bytes().to_vec(),
+            ));
+        }
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        let d = checkout(&refs);
+        let total = super::super::templates::load(d.path()).templates.len();
+        assert!(total >= 100, "the fixture makes templates: {total}");
+        let text = root_text(&d);
+        assert_capped(&text, &format!("and {} more", total - TEMPLATES_SHOWN));
+    }
+
+    #[test]
+    fn eight_hot_lines_of_multibyte_titles_hold_the_cap_and_each_line_is_bounded() {
+        let mut files = base_files();
+        files.extend(runtime_entries_titled(12, &"日".repeat(100)));
+        let text = view_of(&files);
+        assert_capped(&text, "8 of 12 open");
+        for line in text.lines().filter(|l| l.starts_with("  - [")) {
+            assert!(line.len() <= 140, "{} bytes: {line}", line.len());
+        }
+    }
+
+    #[test]
+    fn a_view_with_every_part_at_its_worst_holds_the_cap_and_says_it_was_trimmed() {
+        let mut files = base_files();
+        files.extend(runtime_entries_titled(12, &"日".repeat(100)));
+        for i in 0..30 {
+            files.push((
+                format!("docs/trackers/ledgers/bad{i:02}/readme.md"),
+                b"---\ntitle: [unclosed\n---\n".to_vec(),
+            ));
+            files.push((format!(".codescout/state/gone{i:02}/x"), b"x".to_vec()));
+        }
+        for i in 0..100 {
+            files.push((
+                format!(".codescout/scripts/{}{i:03}.py", "s".repeat(200)),
+                b"\"\"\"S.\"\"\"\n".to_vec(),
+            ));
+        }
+        let text = view_of(&files);
+        assert_capped(&text, "more boxes");
+    }
+
+    #[test]
+    fn the_state_line_bounds_a_huge_repository_and_branch_name() {
+        let line = state_line(
+            &"r".repeat(2000),
+            &"b".repeat(2000),
+            "abc",
+            "3",
+            "0.15.0",
+            "python environment: x",
+            "linux x86_64",
+            5,
+        );
+        assert!(line.len() <= 500, "{} bytes: {line}", line.len());
+        assert!(line.starts_with("state: repository: "), "{line}");
+        assert!(line.contains("…"), "{line}");
+        assert!(line.ends_with("memory topics: 5\n"), "{line}");
+    }
+
+    #[test]
+    fn the_candidates_line_bounds_twenty_long_topics() {
+        let candidates: Vec<Candidate> = (0..20)
+            .map(|i| Candidate {
+                topic: format!("{i:02}{}", "t".repeat(48)),
+                open: 5,
+                entries: Vec::new(),
+            })
+            .collect();
+        let line = candidates_line(&Runtime::Loaded {
+            lifecycle: "ledger",
+            hot: 0,
+            entries: Vec::new(),
+            candidates,
+        })
+        .unwrap();
+        assert!(line.len() <= 215, "{} bytes: {line}", line.len());
+        assert!(line.contains("and 17 more"), "{line}");
+    }
+
+    #[test]
+    fn fit_to_cap_cuts_on_a_line_boundary_keeps_the_head_and_says_so() {
+        let text: String = (0..200).map(|i| format!("line {i} 日日日日日\n")).collect();
+        let fitted = fit_to_cap(text.clone(), 1_000);
+        assert!(fitted.len() <= 1_000, "{} bytes: {fitted}", fitted.len());
+        assert!(fitted.starts_with("line 0 日日日日日\nline 1 "), "{fitted}");
+        let last = fitted.lines().last().unwrap();
+        assert!(
+            last.contains("capped") && last.contains("codescout box --json"),
+            "{last}"
+        );
+        // Every kept line before the notice is a whole line of the text.
+        let kept: Vec<&str> = fitted.lines().collect();
+        for (i, line) in kept[..kept.len() - 1].iter().enumerate() {
+            assert_eq!(*line, format!("line {i} 日日日日日"), "{fitted}");
+        }
+        // A text that fits is left alone.
+        assert_eq!(fit_to_cap("short\n".to_string(), 1_000), "short\n");
     }
 }

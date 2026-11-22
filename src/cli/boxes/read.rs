@@ -901,8 +901,9 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
 /// as [`find`] reads one box. A hit line is `<box>  <entry key>  <status>  <title>`, then
 /// `  L<n>: <the first matching line>` when the match is in the body. A box that cannot be loaded
 /// does not stop the search: it is named, with its reason, as `not searched:` and in the scope line,
-/// which is always the last line and says how many entries of how many boxes were searched and what
-/// `--all` adds. `--meaning` searches one box and is refused. No hit is exit 0.
+/// which is always the last line and says how many entries of how many boxes were searched, what
+/// `--all` adds and which entry files do not parse (per box, with the count). `--meaning` searches
+/// one box and is refused. No hit is exit 0.
 pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     if asks_for_meaning(&args) {
@@ -925,6 +926,8 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
     let mut unread: Vec<(String, String)> = Vec::new();
     let mut unread_all: Vec<serde_json::Value> = Vec::new();
     let mut not_searched: Vec<(String, String)> = Vec::new();
+    // `(box, unparsed files)` of each box with an entry file that does not parse.
+    let mut unparsed: Vec<(String, Vec<String>)> = Vec::new();
     let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
     for key in live_keys(root) {
         let loaded = match load_collection_lenient(root, &key) {
@@ -942,6 +945,17 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
         terminal += count(&one, "/not_searched/terminal");
         archived += count(&one, "/not_searched/archived");
         not_read += count(&one, "/not_read");
+        let files: Vec<String> = one["unparsed"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !files.is_empty() {
+            unparsed.push((key.clone(), files));
+        }
         for mut hit in one["hits"].as_array().cloned().unwrap_or_default() {
             hit["box"] = json!(key);
             hits.push(hit);
@@ -954,6 +968,7 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
             u
         }));
     }
+    let unparsed_total: usize = unparsed.iter().map(|(_, files)| files.len()).sum();
     let stdout = if json {
         let value = json!({
             "shown": true,
@@ -966,6 +981,10 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
                 .map(|(key, reason)| json!({"key": key, "reason": reason}))
                 .collect::<Vec<_>>(),
             "not_read": not_read,
+            "unparsed": unparsed_total,
+            "unparsed_boxes": unparsed.iter()
+                .map(|(key, files)| json!({"key": key, "count": files.len(), "files": files}))
+                .collect::<Vec<_>>(),
             "unread": unread_all,
         });
         format!("{value}\n")
@@ -996,6 +1015,24 @@ pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
+        }
+        match unparsed_total {
+            0 => {}
+            n => {
+                let which: Vec<String> = unparsed
+                    .iter()
+                    .map(|(key, files)| format!("{key} ({})", files.len()))
+                    .collect();
+                let verb = if n == 1 {
+                    "file does not parse"
+                } else {
+                    "files do not parse"
+                };
+                scope.push(format!(
+                    "{n} {verb}: {}; codescout box <key> check",
+                    which.join(", ")
+                ));
+            }
         }
         let which = if opts.all {
             scope.push("live, terminal and archived searched".to_string());
@@ -2365,6 +2402,47 @@ mod tests {
         assert_eq!(json["not_searched_boxes"][0]["key"], "bad", "{json}");
         assert_eq!(json["hits"][0]["box"], "a", "{json}");
         assert_eq!(json["hits"][0]["key"], "2026-11-05-a1", "{json}");
+    }
+    #[test]
+    fn find_all_names_the_files_that_do_not_parse_in_its_scope_and_json() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("b");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        // No `title` and no `created`: the file is no entry.
+        r.write(
+            "docs/trackers/ledgers/b/2026-11-06-bad.md",
+            "---\nentry_kind: f\nstatus: open\n---\n",
+        );
+        let out = find_all_of(&r, &["zzz"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(
+            scope.contains("1 file does not parse: b (1); codescout box <key> check"),
+            "{scope}"
+        );
+        let json = parse(&find_all_of(&r, &["zzz"], true));
+        assert_eq!(json["unparsed"], 1, "{json}");
+        assert_eq!(json["unparsed_boxes"][0]["key"], "b", "{json}");
+        assert_eq!(json["unparsed_boxes"][0]["count"], 1, "{json}");
+        assert_eq!(
+            json["unparsed_boxes"][0]["files"],
+            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            "{json}"
+        );
+        // A tree whose files all parse says nothing of it.
+        let clean = Repo::new();
+        clean.ledger("a");
+        let out = find_all_of(&clean, &["zzz"], false);
+        assert!(!out.stdout.contains("do not parse"), "{out:?}");
+        assert_eq!(parse(&find_all_of(&clean, &["zzz"], true))["unparsed"], 0);
     }
 
     #[test]

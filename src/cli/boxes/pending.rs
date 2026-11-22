@@ -20,14 +20,15 @@ use super::flush::{
     flush, head_commit, held_once, hold_exists, liveness_from, run_lines, swept_sessions,
     verdict_of, Flusher,
 };
-use super::read::clipped_to;
+use super::open::one_line_bytes;
 use super::{Answer, BoxArgs};
 use crate::cli::hot_view::{one_line, Outcome};
 
 /// How many lines of each kind the root view shows, and how long one may be: the root view has a
 /// byte cap ([`super::open::ROOT_VIEW_CAP`]).
 const ROOT_SHOWN: usize = 3;
-const ROOT_LINE_CLIP: usize = 240;
+const ROOT_LINE_BYTES: usize = 240;
+
 /// What the views say of the batched boxes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Pending {
@@ -133,7 +134,7 @@ impl Pending {
         }
         for (path, why) in self.stuck.iter().take(ROOT_SHOWN) {
             let line = format!("stuck: {path}: {why}");
-            t.push_str(&format!("{}\n", clipped_to(&line, ROOT_LINE_CLIP)));
+            t.push_str(&format!("{}\n", one_line_bytes(&line, ROOT_LINE_BYTES)));
         }
         if let Some(more) = self.stuck.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
             t.push_str(&format!(
@@ -147,7 +148,7 @@ impl Pending {
             t.push_str(&format!("torn: and {more} more lines skipped\n"));
         }
         for note in self.notes.iter().take(ROOT_SHOWN) {
-            t.push_str(&format!("{}\n", clipped_to(note, ROOT_LINE_CLIP)));
+            t.push_str(&format!("{}\n", one_line_bytes(note, ROOT_LINE_BYTES)));
         }
         t
     }
