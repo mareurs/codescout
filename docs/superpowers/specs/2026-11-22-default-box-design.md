@@ -123,7 +123,7 @@ A fourth `Lifecycle::Root` variant was not considered further: the lifecycle spe
 **Decision:** `codescout box <verb> [args]`, where `<verb>` is a core verb or a root script, acts on the root box.
 
 - The core verb names (`add`, `check`, `close`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `show`, and any later core verb) join `RESERVED_KEYS`. `codescout box new` refuses them as keys.
-- A root script `.codescout/scripts/<verb>.py` runs as `codescout box <verb>`. The scripts of the box `runtime` are the root scripts: no folder `.codescout/scripts/runtime/` exists, and `check` reports one if it appears.
+- A root script `.codescout/scripts/<verb>.py` runs as `codescout box <verb>`, as a root verb: it needs no ledger, gets no box variables and no state folder, and nothing it creates is committed by the box (the call is the shipped root-verb path of `experiments`, commit `7492eb556`; the usage row key is `null`). `codescout box runtime <verb>` runs the same file as a verb of the root ledger: it gets the box variables and the state folder, and the box commit step commits the entries it creates. The scripts of the box `runtime` are the root scripts: no folder `.codescout/scripts/runtime/` exists, and `check` reports one if it appears. Only a core verb name that is not `help` moves a key-less call to `runtime`.
 - A word that is neither a reserved name nor a root script is read as a key, as today.
 - A root script with the name of an existing collection key is never run; `check` reports it as shadowed.
 
@@ -244,7 +244,7 @@ The field is `topics`, not `tags`: `tags` is a reserved frontmatter key and cann
 
 ### D7 — The box measures itself
 
-**Decision:** a root verb `measure` (`.codescout/scripts/measure.py`, with its test) files one `measurement` entry per run, with its method, window and blind spot:
+**Decision:** a root verb `measure` (`.codescout/scripts/measure.py`, with its test), run as `codescout box runtime measure` so the box commits its entry, files one `measurement` entry per run, with its method, window and blind spot:
 
 | Test of success | Measure | Instrument |
 |---|---|---|
@@ -333,4 +333,4 @@ Found while writing `docs/superpowers/plans/2026-11-22-default-box.md`:
 
 - **D2 needs a parser change.** clap refuses a word that starts with `-` in the verb slot (`codescout box frobnicate --foo bar` prints `error: unexpected argument '--foo' found`), so `codescout box add --title T` cannot parse today. The plan gives `BoxArgs.verb` `allow_hyphen_values` and pins the old forms (`codescout box <key> --json`, `codescout box --help`) with tests.
 - **`RESERVED_KEYS` has two homes until part 2 merges:** `src/cli/boxes/new.rs` on `experiments`, `src/cli/boxes/core.rs` on the part-2 branch. The plan extends it wherever the merge leaves it, through `is_reserved_key`, which also reads `core::CORE`.
-- **A root script runs only when `runtime` exists.** A key-less root script is run as a verb of the box `runtime`, so a repository with no root ledger gets the refusal that names `codescout box new runtime`.
+- **A root script needs no ledger (ruling at integration, 2026-11-22).** `experiments` had shipped `codescout box <root-script>` as a root verb (commit `7492eb556`, another session) while this design moved a key-less root script to `runtime <script>`; both cannot hold. The shipped path wins: a root script runs with no ledger and no commit step, and `box repoint` works in every repository. The committed form of a verb that files entries is `codescout box runtime <verb>`: `measure` files its entry through it, and a key-less `codescout box measure` refuses to file and names that form (`--dry-run` works in both). Cost: a key-less run of a verb that creates entries leaves them uncommitted unless the verb refuses, as `measure` does.
