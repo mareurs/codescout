@@ -17,7 +17,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Chain, RecordSet, Verdict, BATCH_DIR};
-use super::commit::{commit_blobs, CommitOutcome, Git, StagedBlob, NOT_THE_JUDGED_BASE};
+use super::commit::{commit_blobs, head_moved, CommitOutcome, Git, StagedBlob};
 use crate::librarian::session_registry::ClaimLiveness;
 
 /// Who runs a flush, and so which chains it takes. A chain is taken whole, whatever sessions it
@@ -192,7 +192,7 @@ fn flush_locked(
         }
     }
     if !eligible.is_empty() {
-        commit_eligible(git, root, who, &base, &eligible, &mut report, &mut settled)?;
+        commit_eligible(git, who, &base, &eligible, &mut report, &mut settled)?;
     }
     if !settled.is_empty() {
         batch::remove_paths(root, &settled).with_context(|| {
@@ -282,7 +282,6 @@ fn head_commit(root: &Path) -> Result<String> {
 /// removed) only when `HEAD` carries its recorded blob.
 fn commit_eligible(
     git: &Git<'_>,
-    root: &Path,
     who: &Flusher,
     base: &str,
     eligible: &[&Chain],
@@ -302,6 +301,7 @@ fn commit_eligible(
     let co = co_authors(who, eligible);
     match commit_blobs(git, base, &staged, &subject, &body, &co)? {
         CommitOutcome::Committed { sha, paths } => {
+            // `Committed` means the commit sits directly on `base`: the checks stand.
             for c in eligible {
                 // A path the commit step left out already matched its base: it is done.
                 if paths.contains(&c.path) {
@@ -311,7 +311,6 @@ fn commit_eligible(
                 }
                 settled.insert(c.path.clone());
             }
-            report.stands = replaced_peer_changes(root, base, &sha, &report.committed);
             report.sha = Some(sha);
         }
         CommitOutcome::CommitStands { reason, paths } => {
@@ -322,63 +321,20 @@ fn commit_eligible(
             }
             report.stands = Some(reason);
         }
-        // `HEAD` moved after the judgement: every record stays for the next flush to judge again.
-        CommitOutcome::NotCommitted { reason, .. } if reason.starts_with(NOT_THE_JUDGED_BASE) => {
+        // `HEAD` moved before, during or after the commit was built, and nothing is committed:
+        // every record stays for the next flush to judge again.
+        CommitOutcome::NotCommitted { reason, .. } | CommitOutcome::Failed { reason, .. }
+            if head_moved(&reason) =>
+        {
             report.moved = Some(reason);
         }
         // Every eligible path differs from `base`, so "nothing to commit" cannot come back here;
-        // any `NotCommitted` is a commit step that did not run, and the records stay.
+        // any other `NotCommitted` is a commit step that did not run, and the records stay.
         CommitOutcome::NotCommitted { reason, .. } | CommitOutcome::Failed { reason, .. } => {
             report.failed = Some(reason)
         }
     }
     Ok(())
-}
-
-/// A check behind `commit_blobs`, which refuses a `HEAD` other than `base` and undoes a commit not
-/// built on it: when commit `sha` is still not built on `base`, the paths of `committed` that the
-/// commits in between changed, which `sha` replaces with the recorded version. `None` when `sha`
-/// is built on `base`, or those commits changed none of the paths.
-fn replaced_peer_changes(
-    root: &Path,
-    base: &str,
-    sha: &str,
-    committed: &[String],
-) -> Option<String> {
-    let out = batch::git(root)
-        .args(["rev-parse", "--verify", "--quiet", &format!("{sha}^")])
-        .output();
-    let parent = match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => {
-            return Some(format!(
-                "the parent of commit {sha} could not be read, so whether it is built on {base}, \
-                 the commit the flush checked, is unknown; compare with git log {base}..{sha}"
-            ))
-        }
-    };
-    if parent == base {
-        return None;
-    }
-    let changed: Vec<&str> = committed
-        .iter()
-        .filter(|p| {
-            !matches!(
-                (batch::head_blob(root, base, p), batch::head_blob(root, &parent, p)),
-                (Ok(a), Ok(b)) if a == b
-            )
-        })
-        .map(String::as_str)
-        .collect();
-    if changed.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "commit {sha} is built on {parent}, which was committed after the flush checked {base}; \
-         {parent} changed {}, and commit {sha} replaces those changes with the recorded version; \
-         compare with git diff {parent} {sha} -- <path> and restore what is lost",
-        changed.join(", ")
-    ))
 }
 
 /// The subject and body of the flush commit: `<n> entries in <boxes>`, then one line per path
@@ -626,11 +582,56 @@ mod tests {
             SystemTime::now(),
         )
         .unwrap();
-        let why = report.failed.clone().expect("the commit step failed");
-        assert!(why.contains("HEAD moved"), "{why}");
+        assert!(fired.get(), "the peer committed");
+        // Window 3: the move is caught after `git commit`, by the undo in `land`.
+        let moved = report.moved.clone().expect("HEAD moved is reported");
+        assert!(
+            moved.contains("was undone"),
+            "the undo caught it, not a pre-check: {moved}"
+        );
+        assert_eq!(report.failed, None, "HEAD moving is not a failure");
         assert_eq!(report.sha, None);
         assert!(report.committed.is_empty(), "{report:?}");
         assert_eq!(message(&t, "HEAD"), "peer", "the flush commit is undone");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+    }
+
+    // mutation: map only the judged-base mismatch to `moved`, and leave the pre-check a failure.
+    #[test]
+    fn head_moving_before_git_commit_starts_reports_moved_and_keeps_every_record() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1").unwrap();
+        t.write("peer.txt", "peer\n");
+        let fired = std::cell::Cell::new(false);
+        // `write-tree` runs after the base check of `commit_blobs` and before its pre-check.
+        let peer = |first: &str| {
+            if first == "write-tree" && !fired.replace(true) {
+                t.g(&["add", "peer.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
+            }
+        };
+        let git = t.git().with_before(&peer);
+        let report = flush_locked(
+            &git,
+            t.repo.path(),
+            &session("s1"),
+            &live,
+            &never,
+            SystemTime::now(),
+        )
+        .unwrap();
+        assert!(fired.get(), "the peer committed");
+        // Window 2: the move is caught by the pre-check, which says the commit never started.
+        let moved = report.moved.clone().expect("HEAD moved is reported");
+        assert!(
+            moved.starts_with("HEAD moved during the commit (it was "),
+            "the pre-check caught it: {moved}"
+        );
+        assert_eq!(report.failed, None, "HEAD moving is not a failure");
+        assert_eq!(report.sha, None);
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(message(&t, "HEAD"), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }
 
@@ -826,7 +827,7 @@ mod tests {
         assert!(fired.get(), "the peer committed");
         // The commit step refuses a HEAD it was not judged against; every record stays.
         let moved = report.moved.clone().expect("HEAD moved is reported");
-        assert!(moved.starts_with(NOT_THE_JUDGED_BASE), "{moved}");
+        assert!(head_moved(&moved), "{moved}");
         assert_eq!((&report.sha, &report.failed), (&None, &None));
         assert!(
             report.committed.is_empty() && report.done.is_empty(),
@@ -930,7 +931,12 @@ mod tests {
         .unwrap();
         assert!(fired.get());
         let moved = report.moved.clone().expect("nothing is committed");
-        assert!(moved.starts_with(NOT_THE_JUDGED_BASE), "{moved}");
+        // Window 1: the judged-base check of `commit_blobs`.
+        assert!(
+            moved.starts_with("HEAD moved after the chains were judged"),
+            "{moved}"
+        );
+        assert!(head_moved(&moved), "{moved}");
         assert_eq!(report.failed, None, "HEAD moving is not a failure");
         assert_eq!(message(&t, "HEAD"), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));

@@ -216,18 +216,25 @@ fn resolve_head(git: &Git) -> Result<Option<String>> {
 
 /// The reason when the cheap pre-check finds `HEAD` away from `base`, before the commit starts.
 fn moved_before_commit(base: &str) -> String {
-    format!("HEAD moved during the commit (it was {base}); nothing was committed")
+    format!("{HEAD_MOVED} during the commit (it was {base}); nothing was committed")
 }
 
-/// The start of the reason `commit_blobs` gives when `HEAD` is not the base its caller judged the
-/// paths against.
-pub(super) const NOT_THE_JUDGED_BASE: &str = "HEAD moved after the chains were judged";
+/// The start of every reason that says `HEAD` moved and nothing was committed: the check against
+/// the judged base in `commit_blobs`, the pre-check before the commit starts, and the undo of a
+/// commit built on a stale `HEAD`. The outcome kinds differ (`NotCommitted`, `Failed`); the one
+/// marker is read by `head_moved`.
+pub(super) const HEAD_MOVED: &str = "HEAD moved";
+
+/// Whether `reason` says `HEAD` moved and nothing was committed ([`HEAD_MOVED`]).
+pub(super) fn head_moved(reason: &str) -> bool {
+    reason.starts_with(HEAD_MOVED)
+}
 
 /// The reason when `HEAD` is `head` and the caller judged against `base`.
 fn not_the_judged_base(base: &str, head: &str) -> String {
     format!(
-        "{NOT_THE_JUDGED_BASE} (judged against {base}, HEAD is {head}); nothing is committed and \
-         the records stay; run the flush again"
+        "{HEAD_MOVED} after the chains were judged (judged against {base}, HEAD is {head}); \
+         nothing is committed and the records stay; run the flush again"
     )
 }
 
@@ -293,7 +300,7 @@ fn land(git: &Git, base: &str, nonce: &str) -> Landed {
     if undo.status.success() {
         return Landed::Undone {
             reason: format!(
-                "HEAD moved during the commit (expected parent {base}, found {parent}); \
+                "{HEAD_MOVED} during the commit (expected parent {base}, found {parent}); \
                  commit {sha} was undone"
             ),
         };
@@ -475,7 +482,7 @@ pub struct StagedBlob {
 /// commit from a peer's commit on the same branch.
 ///
 /// `base` is the commit the caller judged the paths against. When `HEAD` is not `base`, nothing is
-/// committed: the outcome is `NotCommitted` with a reason that starts with [`NOT_THE_JUDGED_BASE`].
+/// committed: the outcome is `NotCommitted` with a reason for which [`head_moved`] holds.
 ///
 /// The message is `subject`, `body`, then the trailers: `Co-Authored-Session-Id` once for each
 /// distinct non-empty entry of `co_authors`, and the nonce trailer that names the commit. The
@@ -1149,7 +1156,7 @@ pub(super) mod tests {
         let CommitOutcome::NotCommitted { reason, paths } = out else {
             panic!("{out:?}");
         };
-        assert!(reason.starts_with(NOT_THE_JUDGED_BASE), "{reason}");
+        assert!(head_moved(&reason), "{reason}");
         assert!(reason.contains(&judged), "{reason}");
         assert_eq!(paths, std::slice::from_ref(&path));
         // `HEAD` is the peer's commit on the judged base, and the shared index equals it.
