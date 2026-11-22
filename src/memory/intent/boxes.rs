@@ -865,6 +865,34 @@ fn rows_asked(limit: usize) -> usize {
         .saturating_mul(HITS_PER_ARTIFACT)
 }
 
+/// Where the box functions would write for the title `subject`, over entries given as `(path, title,
+/// live)`: the path of the entry [`find_entry`] ends on, or its refusal. The tests of the command line
+/// tie its own landing rule (`cli::boxes::write::lands_elsewhere`) to this one through it.
+#[cfg(test)]
+pub(crate) fn title_lands_on(entries: &[(&str, &str, bool)], subject: &str) -> Result<String> {
+    let bx = BoxInfo {
+        key: "k".to_string(),
+        dir: String::new(),
+        entry_kinds: Vec::new(),
+        fields: Vec::new(),
+        statuses: BTreeMap::new(),
+        entries: entries
+            .iter()
+            .map(|(path, title, live)| Entry {
+                id: String::new(),
+                title: (*title).to_string(),
+                status: String::new(),
+                path: (*path).to_string(),
+                live: *live,
+            })
+            .collect(),
+        archived: 0,
+        unparsed: Vec::new(),
+        unread: Vec::new(),
+    };
+    find_entry(&bx, subject).map(|e| e.path)
+}
+
 /// The entry of the box folder whose normalised title equals the normalised `subject`, among the
 /// entries that are not archived. A live match wins over terminal ones, as it does in
 /// `cli::boxes::read::resolve`, so a closed entry is still found (`close` refuses it, naming its
@@ -895,10 +923,7 @@ fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
                 format!("nearest live titles: {}", near.join(" | "))
             };
             Err(refuse(
-                format!(
-                    "box `{}` has no live entry titled `{subject}`; {seen}",
-                    bx.key
-                ),
+                format!("box `{}` has no entry titled `{subject}`; {seen}", bx.key),
                 format!(
                     "use a title as memory(action=\"list\", box=\"{}\") shows it, or create the \
                      entry with memory(action=\"add\", box=\"{}\", kind=…, subject=\"{subject}\", \
@@ -916,7 +941,13 @@ fn find_entry(bx: &BoxInfo, subject: &str) -> Result<Entry> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            "retitle or close all but one of them, so that the title names one entry",
+            // A live tie can be closed down to one entry; a tie of closed entries cannot, because a close
+            // of an entry that is closed already is refused.
+            if which == "live entries" {
+                "retitle or close all but one of them, so that the title names one entry"
+            } else {
+                "retitle all but one of them, so that the title names one entry"
+            },
         )),
     }
 }

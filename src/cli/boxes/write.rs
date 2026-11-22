@@ -3908,6 +3908,94 @@ mod tests {
         assert!(!said.contains("close all but one"), "{said}");
         assert_eq!(door.calls(), Vec::<Value>::new(), "nothing was written");
     }
+    // mutation: let `lands_elsewhere` count archived entries, or prefer closed entries to live ones.
+    #[test]
+    fn lands_elsewhere_agrees_with_the_search_of_the_box_functions_for_every_title_shape() {
+        use crate::memory::intent::boxes::title_lands_on;
+        let r = box_k(&["finding"], false);
+        for (name, title, status, archived) in [
+            // Two live entries with one title: a tie.
+            ("2026-11-05-cache-a", "Cache policy", "open", false),
+            ("2026-11-04-cache-b", "Cache policy", "open", false),
+            // A closed entry and a live one: the live one is found, the closed one is not.
+            ("2026-10-01-old-draft", "Retry budget", "done", false),
+            ("2026-11-02-retry", "Retry budget", "open", false),
+            // Two closed entries: a tie.
+            ("2026-10-02-old-one", "Old title", "done", false),
+            ("2026-10-03-old-two", "Old title", "done", false),
+            // A title of one entry, live and closed.
+            ("2026-11-06-solo", "Solo", "open", false),
+            ("2026-10-04-only-closed", "Only closed", "done", false),
+            // An archived entry beside a live one, and an archived entry alone: neither is theirs.
+            ("2026-09-01-cache-old", "Cache policy", "open", true),
+            ("2026-09-02-archived-only", "Archived only", "open", true),
+        ] {
+            entry_with(&r, name, title, status, archived, GOAL_AND_NOW);
+        }
+        let loaded = load_collection_lenient(r.path(), "k").unwrap();
+        let all = rows(&loaded);
+        let table: Vec<(String, String, bool)> = all
+            .iter()
+            .filter(|x| !x.node.archived)
+            .map(|x| (x.node.rel_path.clone(), x.node.meta.title.clone(), x.live))
+            .collect();
+        let table: Vec<(&str, &str, bool)> = table
+            .iter()
+            .map(|(path, title, live)| (path.as_str(), title.as_str(), *live))
+            .collect();
+        let mut reached = Vec::new();
+        for row in &all {
+            let box_functions = !row.node.archived
+                && matches!(
+                    title_lands_on(&table, &row.node.meta.title),
+                    Ok(path) if path == row.node.rel_path
+                );
+            assert_eq!(
+                lands_elsewhere(&all, row).is_none(),
+                box_functions,
+                "{}: the command line and the box functions disagree on where a write lands",
+                row.node.key
+            );
+            if box_functions {
+                reached.push(row.node.key.to_string());
+            }
+        }
+        reached.sort();
+        assert_eq!(
+            reached,
+            [
+                "2026-10-04-only-closed",
+                "2026-11-02-retry",
+                "2026-11-06-solo"
+            ],
+            "the table has both outcomes"
+        );
+    }
+    // mutation: give a tie of closed entries the live remedy again, or call a missing title "no live entry".
+    #[test]
+    fn the_search_of_the_box_functions_words_a_tie_and_a_miss_for_what_it_searched() {
+        use crate::memory::intent::boxes::title_lands_on;
+        let words = |entries: &[(&str, &str, bool)], subject: &str| {
+            let refusal = refusal_of(title_lands_on(entries, subject).unwrap_err());
+            format!("{} | {}", refusal.reason, refusal.hint.unwrap_or_default())
+        };
+        // A tie of live entries is closed down to one, or retitled.
+        let said = words(&[("a.md", "T", true), ("b.md", "T", true)], "T");
+        assert!(said.contains("2 live entries titled"), "{said}");
+        assert!(
+            said.contains("retitle or close all but one of them"),
+            "{said}"
+        );
+        // A tie of closed entries cannot be closed again, so only a retitle works.
+        let said = words(&[("a.md", "T", false), ("b.md", "T", false)], "T");
+        assert!(said.contains("2 terminal entries titled"), "{said}");
+        assert!(said.contains("retitle all but one of them"), "{said}");
+        assert!(!said.contains("close"), "{said}");
+        // No match: closed entries were searched too, so it is no entry, not no live entry.
+        let said = words(&[("a.md", "Other", true)], "T");
+        assert!(said.contains("has no entry titled `T`"), "{said}");
+        assert!(!said.contains("no live entry titled"), "{said}");
+    }
 
     // ---- `supersede`, `reaffirm` and `add --anchor` -----------------------------------------------
 
