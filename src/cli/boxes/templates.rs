@@ -434,9 +434,11 @@ mod tests {
         assert_eq!(r.lifetime, Lifetime::Ledger);
         assert_eq!(r.origin, Origin::Builtin);
 
-        let mut fm = Frontmatter::default();
-        fm.title = Some("Runtime".into());
-        fm.extra = r.extra.clone();
+        let fm = Frontmatter {
+            title: Some("Runtime".into()),
+            extra: r.extra.clone(),
+            ..Default::default()
+        };
         let schema = crate::librarian::lifecycle::schema::parse_schema(Lifecycle::Ledger, &fm)
             .expect("the runtime schema parses");
         assert_eq!(schema.fields["topics"], FieldType::List);
