@@ -9,6 +9,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
+use super::end;
 use super::names::{folders, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
 use super::read::{clipped_to, UNREAD_PATH_CLIP};
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
@@ -246,7 +247,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
 /// What `git` says in `root`, one trimmed output, or `None` when it cannot say. `git` gets the
 /// environment of this process without [`GIT_REDIRECTING_ENV`]: a hook exports `GIT_INDEX_FILE`,
 /// and the report is about the repository at `root`, not about what an exported variable points at.
-fn git(root: &Path, args: &[&str]) -> Option<String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = git_command(root, args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -344,6 +345,8 @@ struct CollectionLine {
     problem: Option<String>,
     /// How many entry files of it could not be read; the rest of it loaded.
     unread: usize,
+    /// What the root report says of a live stream ([`end::stream_view`]); `None` for the others.
+    stream: Option<end::StreamView>,
 }
 
 /// `1 file`, `2 files`.
@@ -363,6 +366,7 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     for key in keys {
         match load_collection_lenient(root, &key) {
             Ok(loaded) => out.push(CollectionLine {
+                stream: end::stream_view(root, &loaded),
                 hot: build_hot_view(&loaded, today, &BTreeMap::new())
                     .ok()
                     .map(|v| v.hot),
@@ -376,12 +380,38 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
                 lifecycle: "unknown",
                 hot: None,
                 unread: 0,
+                stream: None,
                 problem: Some(hot_view::one_line(&anyhow!(e))),
                 key,
             }),
         }
     }
     out
+}
+
+/// A stream with open entries and no commit on its folder for longer than its `stale_after`.
+struct Stalled {
+    key: String,
+    open: usize,
+    days: i64,
+}
+
+/// The streams of `cols` that are stalled, in key order. A stream with no `stale_after`, no open entry
+/// or no commit on its folder (git cannot say how long it has been quiet) is not listed.
+fn stalled_streams(root: &Path, today: NaiveDate, cols: &[CollectionLine]) -> Vec<Stalled> {
+    cols.iter()
+        .filter_map(|c| {
+            let view = c.stream.as_ref()?;
+            let limit = i64::from(view.stale_after?);
+            (view.open > 0).then_some(())?;
+            let days = end::quiet_days(root, today, &c.key)?;
+            (days > limit).then(|| Stalled {
+                key: c.key.clone(),
+                open: view.open,
+                days,
+            })
+        })
+        .collect()
 }
 
 /// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
@@ -425,6 +455,12 @@ pub fn open_root(
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     let version = env!("CARGO_PKG_VERSION");
     let cols = collections(root, today);
+    let can_end: Vec<&str> = cols
+        .iter()
+        .filter(|c| c.stream.as_ref().is_some_and(|s| s.can_end))
+        .map(|c| c.key.as_str())
+        .collect();
+    let stalled = stalled_streams(root, today, &cols);
     let live: BTreeSet<&str> = cols.iter().map(|c| c.key.as_str()).collect();
     let root_verbs = verbs(root, None);
     let topics = memory_topics(root);
@@ -449,6 +485,8 @@ pub fn open_root(
                 "problem": c.problem,
                 "unread": c.unread,
             })).collect::<Vec<_>>(),
+            "can_end": can_end,
+            "stalled": stalled.iter().map(|s| json!({"key": s.key, "open": s.open, "days": s.days})).collect::<Vec<_>>(),
             "root_verbs": root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
             "memory_topics": topics,
             "missing_boxes": missing,
@@ -504,6 +542,16 @@ pub fn open_root(
                     }
                 }
             }
+        }
+        if !can_end.is_empty() {
+            let _ = writeln!(t, "can end: {}", can_end.join(", "));
+        }
+        for s in &stalled {
+            let _ = writeln!(
+                t,
+                "stalled: {} ({} open, no commit for {} days)",
+                s.key, s.open, s.days
+            );
         }
         t.push_str(&verb_lines("root verbs", &root_verbs));
         let _ = writeln!(

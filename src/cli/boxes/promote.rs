@@ -285,7 +285,7 @@ fn with_provenance(body: &str, source_key: &str) -> String {
 }
 
 /// A word of a printed command, quoted when a shell would split or expand it.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     shell_quote(text).unwrap_or_else(|| format!("{text:?}"))
 }
 

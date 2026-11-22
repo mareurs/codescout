@@ -977,7 +977,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 
 const CARD_START: &str = "box core: the verbs every box has";
 const CORE_LINE: &str =
-    "core: add check close decisions edit find help list now promote reaffirm show supersede timeline (codescout box help)\n";
+    "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -5663,4 +5663,109 @@ fn a_view_in_a_linked_worktree_neither_flushes_nor_sweeps() {
     );
     assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
     assert!(record.exists() && copy.join("s-dead.jsonl").exists());
+}
+
+// ---- the core `end` ------------------------------------------------------------------------------
+
+const WORK_STREAM: &str = "---\ntitle: Work\nentry_kinds: [task]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nBody.\n";
+
+fn stream_entry(status: &str) -> String {
+    format!(
+        "---\nentry_kind: task\ntitle: A task\nstatus: {status}\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\nDo it.\n"
+    )
+}
+
+/// A committed stream `work` with one entry of `status`; the repository of `residuals_box`.
+fn work_stream(fx: &Fixture, status: &str) {
+    residuals_box(fx);
+    let dir = fx.root.join("docs/trackers/streams/work");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), WORK_STREAM).unwrap();
+    std::fs::write(dir.join("2026-11-17-a-task.md"), stream_entry(status)).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "work stream"]);
+}
+
+// mutation: leave `end` out of the dispatch of `write`; rename the folder to another path than
+// `streams/archive/<key>`; print one line for the stage and the commit, or a line that names one folder.
+#[test]
+fn core_end_moves_a_finished_stream_and_prints_the_lines_that_commit_the_move() {
+    let fx = fixture();
+    work_stream(&fx, "done");
+    // The root view offers it.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(root.contains("\ncan end: work\n"), "{root}");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["work", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let (old, new) = (
+        "docs/trackers/streams/work",
+        "docs/trackers/streams/archive/work",
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], new, "{stdout}");
+    assert_eq!(lines[1], format!("git add -A -- {old} {new}"), "{stdout}");
+    assert_eq!(
+        lines[2],
+        format!("git commit -m 'docs(trackers): work: ended' -- {old} {new}"),
+        "{stdout}"
+    );
+    assert!(!fx.root.join(old).exists(), "the old folder is gone");
+    assert!(fx.root.join(new).join("readme.md").is_file());
+    assert!(fx.root.join(new).join("2026-11-17-a-task.md").is_file());
+    // Nothing is committed or staged by the verb.
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The printed lines run as printed and commit both folders in one commit.
+    for line in &lines[1..3] {
+        let done = run_printed_commit(&fx, line);
+        assert!(done.status.success(), "{line}: {}", text(&done.stderr));
+    }
+    let mut committed: Vec<String> = git(
+        &fx.root,
+        &["show", "--name-only", "--no-renames", "--format=", "HEAD"],
+    )
+    .lines()
+    .map(str::to_string)
+    .collect();
+    committed.sort();
+    assert_eq!(committed.len(), 4, "{committed:?}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // The stream has ended: the root no longer offers it, and a second end says so.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("can end:"), "{root}");
+    let again = boxed(&fx, &["work", "end"]);
+    assert_eq!(again.status.code(), Some(2), "{}", text(&again.stdout));
+    assert!(text(&again.stdout).contains("has ended already"));
+}
+
+#[test]
+fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
+    let fx = fixture();
+    work_stream(&fx, "open");
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("can end:"), "{root}");
+    let out = boxed(&fx, &["work", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("docs/trackers/streams/work/2026-11-17-a-task.md"),
+        "{stdout}"
+    );
+    assert!(fx
+        .root
+        .join("docs/trackers/streams/work/readme.md")
+        .is_file());
+    assert!(!fx.root.join("docs/trackers/streams/archive").exists());
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // A ledger is refused too.
+    let out = boxed(&fx, &["residuals", "end"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("is a ledger"),
+        "{}",
+        text(&out.stdout)
+    );
 }

@@ -1,10 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
+//! `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
 //! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the fourteen, which of them write ([`WRITES`]), the card that teaches them and the text of
+//! of the fifteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
@@ -52,6 +52,11 @@ pub const CORE: &[CoreVerb] = &[
         name: "edit",
         usage: "codescout box <key> edit <entry> [--old T --new T] [--text FIELD SOURCE] [JSON]",
         summary: "replace the one occurrence of old with new in the entry (none, or two or more, refuse and say how many); --text sources are raw text, not JSON; commits nothing and prints the git commit line to run",
+    },
+    CoreVerb {
+        name: "end",
+        usage: "codescout box <key> end",
+        summary: "move a stream whose work is done to docs/trackers/streams/archive/<key>, with every entry key unchanged; refuses a ledger or a scratch box, an entry that is not closed, a file that cannot be read as an entry, an archive folder that exists, and a linked worktree, and names the file; an empty stream ends; a fixed or mitigated bug entry with no fix pair refuses; commits nothing and prints the git add and git commit lines to run, and says the catalog keeps the old rows (a reindex makes new ones, graft each)",
     },
     CoreVerb {
         name: "find",
@@ -106,6 +111,7 @@ pub const WRITES: &[&str] = &[
     "add",
     "close",
     "edit",
+    "end",
     "now",
     "promote",
     "reaffirm",
@@ -141,12 +147,13 @@ pub const CARD: &str = concat!(
     "  edit <entry>  replace old by new [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
     "  promote <entry>  to another box [--to BOX|--to-file F]\n",
+    "  end           move a finished stream to archive\n",
     "  check         its findings\n",
     "  help [verb]   this card or one verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON arg/stdin, --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
-    "now, edit, close, promote print the git line to run and commit nothing. A linked worktree refuses writes.\n",
+    "now, edit, close, promote, end print the git line to run and commit nothing. A linked worktree refuses writes.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
 );
 
@@ -297,8 +304,8 @@ mod tests {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names.len(),
-            14,
-            "harness.md says `fourteen`: update it with CORE"
+            15,
+            "harness.md says `fifteen`: update it with CORE"
         );
         assert!(
             prompt.contains(&format!("`{}`", names.join("|"))),
@@ -310,7 +317,7 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `The core verbs`");
-        assert!(section.contains("fourteen verbs"), "{section}");
+        assert!(section.contains("fifteen verbs"), "{section}");
         for name in &names {
             assert!(
                 section.contains(&format!("`{name}`")),
@@ -337,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_fourteen_verbs_sorted_and_seven_of_them_write() {
+    fn the_core_is_fifteen_verbs_sorted_and_eight_of_them_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
@@ -347,6 +354,7 @@ mod tests {
                 "close",
                 "decisions",
                 "edit",
+                "end",
                 "find",
                 "help",
                 "list",
@@ -365,6 +373,7 @@ mod tests {
                 "add",
                 "close",
                 "edit",
+                "end",
                 "now",
                 "promote",
                 "reaffirm",
@@ -383,6 +392,7 @@ mod tests {
                 && is_write("supersede")
                 && is_write("reaffirm")
                 && is_write("promote")
+                && is_write("end")
                 && !is_write("list")
                 && !is_write("decisions")
                 && !is_write("timeline")
@@ -393,7 +403,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check close decisions edit find help list now promote reaffirm show supersede timeline (codescout box help)\n"
+            "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n"
         );
     }
 

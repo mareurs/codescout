@@ -415,13 +415,13 @@ mod tests {
         let dir = d.path().join(".codescout/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
         for name in [
-            "add", "check", "close", "edit", "find", "help", "list", "now", "promote", "show",
-            "note",
+            "add", "check", "close", "edit", "end", "find", "help", "list", "now", "promote",
+            "show", "note",
         ] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
         }
         for name in [
-            "add", "close", "edit", "find", "help", "list", "now", "promote", "show",
+            "add", "close", "edit", "end", "find", "help", "list", "now", "promote", "show",
         ] {
             assert!(
                 script(d.path(), Some("l"), name).is_none(),
@@ -432,6 +432,6 @@ mod tests {
         assert!(script(d.path(), Some("l"), "check").is_some());
         assert!(script(d.path(), Some("l"), "note").is_some());
         // `shadowed` still sees every file that never runs.
-        assert_eq!(shadowed(d.path(), "l").len(), 9);
+        assert_eq!(shadowed(d.path(), "l").len(), 10);
     }
 }
