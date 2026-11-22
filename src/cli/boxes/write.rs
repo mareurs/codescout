@@ -1188,7 +1188,7 @@ mod tests {
     /// `add` through `door` with `args` and `stdin`, as [`add`] runs it after the context is open;
     /// the commit step's words are returned beside the outcome.
     async fn add_through(
-        door: &FakeDoor,
+        door: &dyn DocDoor,
         args: &[&str],
         stdin: &str,
         json: bool,
@@ -1447,6 +1447,146 @@ mod tests {
             .path()
             .join("docs/trackers/ledgers/k/2026-11-21-u.md")
             .exists());
+    }
+
+    /// What a [`ScriptedDoor`] answers to `create` in place of the wrapped door.
+    enum Create {
+        /// The door refuses, with this error.
+        Fail(fn() -> anyhow::Error),
+        /// The door files the entry and answers without its `key`.
+        Unkeyed,
+    }
+
+    /// A [`FakeDoor`] whose `create` is scripted; every other action is the fake's.
+    struct ScriptedDoor {
+        inner: FakeDoor,
+        create: Create,
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for ScriptedDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            if input["action"] != "create" {
+                return self.inner.call(input).await;
+            }
+            match &self.create {
+                Create::Fail(error) => Err(error()),
+                Create::Unkeyed => {
+                    let mut answer = self.inner.call(input).await?;
+                    answer.as_object_mut().unwrap().remove("key");
+                    Ok(answer)
+                }
+            }
+        }
+
+        fn root(&self) -> &Path {
+            self.inner.root()
+        }
+    }
+
+    #[tokio::test]
+    async fn add_files_a_title_that_only_the_readme_of_the_box_has() {
+        // The readme of the box is its schema, not an entry: its title blocks nothing.
+        let r = box_k(&["finding"], false);
+        let readme =
+            std::fs::read_to_string(r.path().join("docs/trackers/ledgers/k/readme.md")).unwrap();
+        assert!(readme.contains("title: K\n"), "{readme}");
+        let door = FakeDoor::new(&r);
+        let (out, _) = add_through(
+            &door,
+            &["--title", "K", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout, "2026-11-21-k\n");
+        assert_eq!(door.calls().len(), 1, "the entry is filed");
+    }
+
+    #[tokio::test]
+    async fn add_words_a_refusal_of_the_door_as_not_done_and_files_nothing() {
+        let r = box_k(&["finding"], false);
+        let head = ["--title", "T", "--text", "body", "-"];
+        // A refusal of `doc` keeps its message and its hint.
+        let door = ScriptedDoor {
+            inner: FakeDoor::new(&r),
+            create: Create::Fail(|| {
+                RecoverableError::with_hint("the collection is unknown", "reindex").into()
+            }),
+        };
+        let (out, _) = add_through(&door, &head, "b\n", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — the collection is unknown\nreindex\n"
+        );
+        // Any other failure of the door is a refusal on one line too, not a traceback.
+        let door = ScriptedDoor {
+            inner: FakeDoor::new(&r),
+            create: Create::Fail(|| anyhow::anyhow!("the librarian database is locked")),
+        };
+        let (out, _) = add_through(&door, &head, "b\n", true).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v,
+            json!({"done": false, "not_done": "the librarian database is locked"})
+        );
+        assert_eq!(
+            std::fs::read_dir(r.path().join("docs/trackers/ledgers/k"))
+                .unwrap()
+                .count(),
+            1,
+            "only the readme: nothing was filed"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_prints_the_key_of_the_new_file_when_the_answer_of_the_door_names_none() {
+        let r = box_k(&["finding"], false);
+        let door = ScriptedDoor {
+            inner: FakeDoor::new(&r),
+            create: Create::Unkeyed,
+        };
+        let (out, _) = add_through(
+            &door,
+            &["--title", "Cache policy", "--text", "body", "-"],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout, "2026-11-21-cache-policy\n",
+            "the key is the file's name"
+        );
+        assert!(r
+            .path()
+            .join("docs/trackers/ledgers/k/2026-11-21-cache-policy.md")
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn add_refuses_a_key_the_entry_does_not_have_and_names_the_keys_it_has() {
+        // The `add` script of `residuals` ignored a key it did not know; the core refuses it, so a
+        // misspelt key (`source` at the top level, which belongs in `fields`) is not dropped
+        // without a word.
+        let r = box_k(&["finding"], false);
+        let door = FakeDoor::new(&r);
+        let (out, _) = add_through(
+            &door,
+            &[r#"{"title": "T", "body": "b", "source": "docs/x.md"}"#],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields\n"
+        );
+        assert!(door.calls().is_empty(), "nothing is filed");
     }
 
     /// `git <args>` in `dir`, with the variables that redirect git removed and an identity.

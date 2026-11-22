@@ -2404,6 +2404,73 @@ fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
         "the readme and the closed entry: nothing was written"
     );
 }
+
+#[test]
+fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // Each input breaks one rule that the real `doc` or the grammar of `add` holds; the answer is
+    // one `NOT DONE` line that names what the box declares, as the `add` script of `residuals` did
+    // for the rules it had.
+    for (input, wants) in [
+        (
+            r#"{"entry_kind":"bogus","title":"T","body":"b"}"#,
+            "NOT DONE — the entry cannot be created: entry_kind \"bogus\" is not declared in the collection readme",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","fields":{"nope":"1"}}"#,
+            "NOT DONE — the entry cannot be created: field \"nope\" is not a writable field of this collection",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","status":"zzz"}"#,
+            "NOT DONE — the entry cannot be created: status \"zzz\" is not declared in the collection readme",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","source":"docs/x.md"}"#,
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields",
+        ),
+        (
+            r#"{"title":"T","body":"b"}"#,
+            "NOT DONE — no entry kind was given, and box `residuals` declares 2 entry kinds: residual, finding",
+        ),
+    ] {
+        let out = boxed_stdin(&fx, &["residuals", "add"], input);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{input}: {stdout}");
+        assert!(stdout.starts_with(wants), "{input}: {stdout}");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "{input}: only the readme"
+        );
+    }
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+}
+
+#[test]
+fn core_add_files_a_title_that_only_the_readme_of_the_box_has() {
+    let fx = fixture();
+    residuals_box(&fx);
+    // The readme of `residuals` is titled `Residuals`: it is the schema, not an entry.
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "add"],
+        r#"{"entry_kind":"residual","title":"Residuals","body":"b\n"}"#,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.trim_end().ends_with("-residuals"), "{stdout}");
+    assert!(fx
+        .root
+        .join(format!(
+            "docs/trackers/ledgers/residuals/{}.md",
+            stdout.trim_end()
+        ))
+        .exists());
+}
+
 // ---- the core `now` and `edit` -------------------------------------------------------------------
 
 /// The key of a new entry of `residuals` whose body is `body`, filed by `add` (which commits it).

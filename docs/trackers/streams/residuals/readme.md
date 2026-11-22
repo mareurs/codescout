@@ -63,7 +63,7 @@ One entry per fact. The entry kind says what it is:
 
 ## Verbs
 
-- `add`: files one entry, checks the input and refuses a live entry with the same title. `codescout box residuals add < entry.json`.
+- `add`: a core verb. It files one entry, commits it as `commit: new-entries` says, and refuses a live entry with the same title. The entry is one JSON object with the keys `entry_kind`, `title`, `body`, `status` and `fields` (`direction` and `source` go inside `fields`): `codescout box residuals add < entry.json`.
 - `measure-usage`: counts, in this checkout's `usage.db`, the `doc` actions called through MCP and the runs of `codescout py`, `codescout call doc` and `codescout box`, and files the result as a measurement. `--dry-run` prints it and files nothing.
 
 ## Rules
