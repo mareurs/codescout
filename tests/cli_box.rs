@@ -668,7 +668,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 }
 
 const CARD_START: &str = "box core: the verbs every box has";
-const CORE_LINE: &str = "core: check find help list show (codescout box help)\n";
+const CORE_LINE: &str = "core: add check find help list show (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -2298,4 +2298,180 @@ fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_st
         .collect();
     files_after.sort();
     assert_eq!(files_after, files_before, "nothing was written");
+}
+
+// ---- the core `add` ------------------------------------------------------------------------------
+
+const RESIDUALS: &str = "---\ntitle: Residuals\ncommit: new-entries\nentry_kinds: [residual, finding]\nfields:\n  direction:\n    type: enum\n    values: [collections, box, code-mode]\nstatuses: {new: open, open: open, blocked: blocked, done: terminal}\ninitial_status: new\n---\nBody.\n";
+
+/// The box `residuals` (a ledger with `commit: new-entries`, two kinds and the `direction` field)
+/// in a real git repository with everything committed, a local identity and a hooks folder of its
+/// own, so no machine configuration is read.
+fn residuals_box(fx: &Fixture) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), RESIDUALS).unwrap();
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    git(&fx.root, &["config", "commit.gpgsign", "false"]);
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// A body file outside the project, for `--text body <file>` in a run whose stdin is closed.
+fn body_file(fx: &Fixture, text: &str) -> String {
+    let path = fx.state.path().join("body.md");
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn core_add_files_an_entry_in_residuals_and_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // The JSON that `residuals add` takes, on stdin, as `codescout box residuals add < entry.json`;
+    // its status is not the readme's initial one, so the entry shows that it went through.
+    let payload = r#"{"entry_kind":"residual","title":"The core add files this","body":"b\n","status":"open","fields":{"direction":"box"}}"#;
+    let out = boxed_stdin(&fx, &["residuals", "add"], payload);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "the key alone: {stdout}");
+    let key = stdout.trim_end();
+    assert!(key.ends_with("-the-core-add-files-this"), "{stdout}");
+    assert!(
+        text(&out.stderr)
+            .lines()
+            .any(|l| l.starts_with("committed ") && l.ends_with(": 1 new file(s)")),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD~1"]),
+        head,
+        "one commit on top"
+    );
+    let rel = format!("docs/trackers/ledgers/residuals/{key}.md");
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]),
+        rel,
+        "the commit holds the new entry alone"
+    );
+    assert_eq!(
+        git(&fx.root, &["log", "-1", "--format=%s"]),
+        "docs(trackers): residuals: add filed 1 entry"
+    );
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("\nstatus: open\n"), "{entry}");
+    assert!(entry.contains("direction: box"), "{entry}");
+    assert!(entry.contains("b\n"), "{entry}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn a_core_write_is_recorded_as_a_call_box_row_with_its_verb() {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let body = body_file(&fx, "b\n");
+    let args = [
+        "residuals",
+        "add",
+        "--title",
+        "Rowed",
+        "--kind",
+        "residual",
+        "--text",
+        "body",
+        &body,
+    ];
+    let out = boxed(&fx, &args);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    // The same title again: refused, and the row keeps the reason.
+    let out = boxed(&fx, &[&args[..], &["--json"][..]].concat());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap().to_string();
+    assert!(
+        reason.starts_with("a live entry already has this title: "),
+        "{reason}"
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "one row per run: {rows:?}");
+    let input = serde_json::json!({
+        "key": "residuals",
+        "verb": "add",
+        "args": ["--title", "Rowed", "--kind", "residual", "--text", "body", body],
+    });
+    assert_eq!(rows[0].input, input, "{:?}", rows[0]);
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(
+        rows[1].input, input,
+        "`--json` is not recorded: {:?}",
+        rows[1]
+    );
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let body = body_file(&fx, "b\n");
+    let args = [
+        "residuals",
+        "add",
+        "--title",
+        "Cache policy",
+        "--kind",
+        "residual",
+        "--text",
+        "body",
+        &body,
+    ];
+    let out = boxed(&fx, &args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let key = text(&out.stdout).trim_end().to_string();
+    // Close it by hand: a terminal entry does not block its title, but it holds the key.
+    let path = fx
+        .root
+        .join(format!("docs/trackers/ledgers/residuals/{key}.md"));
+    let entry = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, entry.replace("\nstatus: new\n", "\nstatus: done\n")).unwrap();
+    let out = boxed(&fx, &args);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — box `residuals` has a closed entry at "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("/{key}.md (`Cache policy`, status `done`)")),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        2,
+        "the readme and the closed entry: nothing was written"
+    );
 }

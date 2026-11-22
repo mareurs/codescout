@@ -43,14 +43,44 @@ pub trait DocDoor: Send + Sync {
 
     /// The checkout whose `docs/trackers/` holds the boxes: absolute and canonical, the root
     /// `doc` resolves a box key against, so a folder under it is spelled as the catalog spells
-    /// paths.
+    /// paths. A box write never runs with a root inside a linked git worktree
+    /// ([`linked_worktree`]): the memory route refuses it before it builds its door, and its
+    /// door's root is the main checkout; the command line refuses it before it opens its context,
+    /// so the root of its door is the project root `cli::open_ctx` resolved, which for a write is
+    /// a main checkout (or a checkout with no worktrees).
     fn root(&self) -> &Path;
+}
+/// A linked git worktree and the main checkout it belongs to, as [`linked_worktree`] finds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedWorktree {
+    /// The top folder of the linked worktree, canonical.
+    pub(crate) checkout: std::path::PathBuf,
+    /// The top folder of its main checkout, canonical when it exists.
+    pub(crate) main: std::path::PathBuf,
+}
+
+/// The linked git worktree `root` lies in, with its main checkout, or `None` for a main checkout,
+/// a submodule, a folder outside git, or a worktree whose main checkout the `.git` pointer does
+/// not name. The one worktree test of a box write, which both routes ask: `doc` resolves a box key
+/// to the main checkout's readme and an entry to the main checkout's file, so an entry written
+/// from a worktree is not reachable from the next call, and every box write refuses such a root.
+pub(crate) fn linked_worktree(root: &Path) -> Option<LinkedWorktree> {
+    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let checkout =
+        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
+    if !is_linked_worktree(&checkout) {
+        return None;
+    }
+    let main = worktree_main_root(&checkout)?;
+    let main = std::fs::canonicalize(&main).unwrap_or(main);
+    Some(LinkedWorktree { checkout, main })
 }
 
 /// Files a new entry of `kind` titled `subject` in the box `box_key`, with `content` as its body and
-/// `fields` as its declared fields. Refuses when a live entry of the box has the same normalised
-/// title, naming that entry's path; otherwise calls `doc(create)`, which checks the kind, the fields
-/// and the key against the readme and refuses what it does not declare.
+/// `fields` as its declared fields, through [`file_entry`]. Refuses when a live entry of the box has
+/// the same normalised title, naming that entry's path; otherwise calls `doc(create)`, which checks
+/// the kind, the fields and the key against the readme and refuses what it does not declare.
 ///
 /// The answer says the entry is not committed: an entry made through MCP is written to the working
 /// tree only, and is committed with git like any other file. The box's own `add` verb
@@ -64,42 +94,30 @@ pub(crate) async fn box_add(
     content: &str,
     fields: Option<&Value>,
 ) -> Result<Value> {
-    let bx = open_box(door, box_key, Opening::Write).await?;
-    let wanted = normalise(subject);
-    if let Some(existing) = live_entries(door, &bx, None)
-        .await?
-        .0
-        .into_iter()
-        .find(|e| normalise(&e.title) == wanted)
-    {
-        return Err(refuse(
-            format!(
-                "box `{box_key}` already has a live entry with this title: {} (`{}`)",
-                existing.path, existing.title
+    let entry = NewBoxEntry {
+        kind: Some(kind),
+        title: subject,
+        body: content,
+        status: None,
+        fields,
+    };
+    let created = file_entry(door, box_key, &entry).await.map_err(|e| {
+        match e.downcast::<LiveDuplicate>() {
+            Ok(dup) => refuse(
+                format!(
+                    "box `{box_key}` already has a live entry with this title: {} (`{}`)",
+                    dup.path, dup.title
+                ),
+                format!(
+                    "do not file it again; change it with memory(action=\"edit\"), \
+                     memory(action=\"now\") or memory(action=\"close\", box=\"{box_key}\", \
+                     subject=\"{}\")",
+                    dup.title
+                ),
             ),
-            format!(
-                "do not file it again; change it with memory(action=\"edit\"), \
-                 memory(action=\"now\") or memory(action=\"close\", box=\"{box_key}\", \
-                 subject=\"{}\")",
-                existing.title
-            ),
-        ));
-    }
-    let mut input = json!({
-        "action": "create",
-        "collection": box_key,
-        "kind": kind,
-        "title": subject,
-        "body": content,
-    });
-    if let Some(fields) = fields {
-        input["extra"] = fields.clone();
-    }
-    let created = door
-        .call(input)
-        .await
-        .map_err(|e| naming_the_declared(&bx, e))
-        .map_err(|e| naming_the_key_holder(&bx, e))?;
+            Err(e) => e,
+        }
+    })?;
     let path = created["abs_path"].as_str().unwrap_or_default();
     Ok(json!({
         "box": box_key,
@@ -110,6 +128,98 @@ pub(crate) async fn box_add(
              git like any other file, by this repository's commit rule"
         ),
     }))
+}
+
+/// One new entry of a box, as [`file_entry`] files it. `kind` may be `None` when the box declares
+/// exactly one entry kind; `status` `None` lets `doc` give the readme's `initial_status`; `fields`
+/// goes to `doc(create)` as `extra`.
+pub(crate) struct NewBoxEntry<'a> {
+    pub(crate) kind: Option<&'a str>,
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) status: Option<&'a str>,
+    pub(crate) fields: Option<&'a Value>,
+}
+
+/// The refusal of [`file_entry`] for a title a live entry of the box has (normalised as
+/// [`normalise`] does): the entry's absolute path and its title. Each route words it with its own
+/// remedy, so it is a type of its own and not a [`RecoverableError`].
+#[derive(Debug)]
+pub(crate) struct LiveDuplicate {
+    pub(crate) path: String,
+    pub(crate) title: String,
+}
+
+impl std::fmt::Display for LiveDuplicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a live entry already has this title: {} (`{}`)",
+            self.path, self.title
+        )
+    }
+}
+
+impl std::error::Error for LiveDuplicate {}
+
+/// Files `entry` in the box `box_key`, the one implementation of `add` for both routes. Opens the
+/// box to write (every entry file must be readable, so the duplicate check sees every title),
+/// takes the box's one entry kind when `entry.kind` is `None` (and refuses, naming the kinds,
+/// when it declares several), refuses a title a live entry has with a [`LiveDuplicate`], then
+/// calls `doc(create)`. A refusal of `doc` passes through with what the box declares
+/// ([`naming_the_declared`]), or names the closed entry that holds the key
+/// ([`naming_the_key_holder`]). Returns the answer of `doc(create)`: `{"id", "abs_path", "key",
+/// "collection"}`.
+pub(crate) async fn file_entry(
+    door: &dyn DocDoor,
+    box_key: &str,
+    entry: &NewBoxEntry<'_>,
+) -> Result<Value> {
+    let bx = open_box(door, box_key, Opening::Write).await?;
+    let kind = match (entry.kind, bx.entry_kinds.as_slice()) {
+        (Some(kind), _) => kind.to_string(),
+        (None, [only]) => only.clone(),
+        (None, kinds) => {
+            return Err(refuse(
+                format!(
+                    "no entry kind was given, and box `{box_key}` declares {} entry kinds: {}",
+                    kinds.len(),
+                    kinds.join(", ")
+                ),
+                "name one of them as the kind of the entry",
+            ))
+        }
+    };
+    let wanted = normalise(entry.title);
+    if let Some(existing) = live_entries(door, &bx, None)
+        .await?
+        .0
+        .into_iter()
+        .find(|e| normalise(&e.title) == wanted)
+    {
+        return Err(LiveDuplicate {
+            path: existing.path,
+            title: existing.title,
+        }
+        .into());
+    }
+    let mut input = json!({
+        "action": "create",
+        "collection": box_key,
+        "kind": kind,
+        "title": entry.title,
+        "body": entry.body,
+    });
+    if let Some(status) = entry.status {
+        input["status"] = json!(status);
+    }
+    if let Some(fields) = entry.fields {
+        input["extra"] = fields.clone();
+    }
+    door.call(input)
+        .await
+        .map_err(|e| naming_the_declared(&bx, e))
+        .map_err(|e| naming_the_key_holder(&bx, e))
 }
 
 /// What a box is: its key, its folder (absolute, no trailing separator), what its readme

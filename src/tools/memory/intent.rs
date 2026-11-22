@@ -349,22 +349,14 @@ impl boxes::DocDoor for AdapterDoor<'_> {
 /// `doc` resolves a box key to the main checkout's readme and lists the main checkout's entries
 /// ([`refuse_box_write_in_a_worktree`]).
 async fn box_root(ctx: &ToolContext) -> anyhow::Result<PathBuf> {
-    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = ctx
         .agent
         .require_project_root_for(ctx.workspace_override.as_deref())
         .await?;
     let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let Some(checkout) = crate::librarian::current_project::lookup_git_root(&root) else {
+    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
         return Ok(root);
     };
-    if !is_linked_worktree(&checkout) {
-        return Ok(root);
-    }
-    let Some(main) = worktree_main_root(&checkout) else {
-        return Ok(root);
-    };
-    let main = std::fs::canonicalize(&main).unwrap_or(main);
     Ok(match root.strip_prefix(&checkout) {
         Ok(inside) if !inside.as_os_str().is_empty() => main.join(inside),
         _ => main,
@@ -455,29 +447,21 @@ fn refuse_topic_scope_params(action: &str, key: &str, input: &Value) -> anyhow::
 /// write runs there, as a topic section verb never writes a topic the main checkout holds.
 ///
 /// The root is the one the nested `doc` call resolves against (`LibrarianAdapter::call`): the
-/// call's `workspace` pin, else the active project; the worktree test is the adapter's
-/// (`LibrarianAdapter::derive_ctx`). A call pinned to the main checkout resolves there and writes
-/// the main entry, which is the remedy the hint names.
+/// call's `workspace` pin, else the active project; the worktree test is
+/// [`boxes::linked_worktree`], the one the command line's box writes ask too. A call pinned to the
+/// main checkout resolves there and writes the main entry, which is the remedy the hint names.
 async fn refuse_box_write_in_a_worktree(
     action: &str,
     key: &str,
     ctx: &ToolContext,
 ) -> anyhow::Result<()> {
-    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = ctx
         .agent
         .require_project_root_for(ctx.workspace_override.as_deref())
         .await?;
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let checkout =
-        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
-    if !is_linked_worktree(&checkout) {
-        return Ok(());
-    }
-    let Some(main) = worktree_main_root(&checkout) else {
+    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
         return Ok(());
     };
-    let main = std::fs::canonicalize(&main).unwrap_or(main);
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&checkout), slash(&main));
     Err(refuse(

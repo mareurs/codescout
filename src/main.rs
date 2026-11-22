@@ -222,9 +222,11 @@ enum Commands {
     /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
     /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
-    /// `codescout box <key> <verb> [args]`: the binary answers `check`, `find`, `help`, `list` and
-    /// `show` itself, in every box, with no Python, except that `check` then runs the box's
-    /// `check.py` when it has one. A `find.py`, `help.py`, `list.py` or `show.py` never runs.
+    /// `codescout box <key> <verb> [args]`: the binary answers `add`, `check`, `find`, `help`,
+    /// `list` and `show` itself, in every box, with no Python, except that `check` then runs the
+    /// box's `check.py` when it has one. An `add.py`, `find.py`, `help.py`, `list.py` or `show.py`
+    /// never runs. `add` files one entry through the `doc` door and prints its key, and commits it
+    /// when the readme says `commit: new-entries`.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
     /// docstring line of `check.py`. Any other verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
