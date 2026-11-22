@@ -189,13 +189,20 @@ fn commit_with(
         })
     };
 
-    if schema.commit != CommitMode::NewEntries {
-        let reason = if schema.commit == CommitMode::Batched {
-            "the box's readme says commit: batched; codescout box flush commits it"
-        } else {
-            "the box's readme does not say commit: new-entries"
-        };
-        return no(reason.into(), &paths);
+    match schema.commit {
+        CommitMode::NewEntries => {}
+        CommitMode::Batched => {
+            return no(
+                "the box's readme says commit: batched; codescout box flush commits it".into(),
+                &paths,
+            );
+        }
+        CommitMode::Never => {
+            return no(
+                "the box's readme does not say commit: new-entries".into(),
+                &paths,
+            );
+        }
     }
     let veto = git.run(&["config", "--get", "codescout.boxCommit"], None)?;
     let value = String::from_utf8_lossy(&veto.stdout).trim().to_lowercase();
@@ -727,6 +734,7 @@ mod tests {
         assert!(reason.contains("commit: new-entries"), "{reason}");
         assert_eq!(t.state(), before);
     }
+
     #[test]
     fn it_does_not_commit_a_batched_box() {
         let t = repo_with_readme(&readme_line("commit: batched\n"));
@@ -734,6 +742,7 @@ mod tests {
         let before = t.state();
         let reason = not_committed(t.commit(&[&entry], &[]));
         assert!(reason.contains("batched"), "{reason}");
+        assert!(reason.contains("box flush"), "{reason}");
         assert_eq!(t.state(), before);
     }
 

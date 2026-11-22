@@ -178,7 +178,7 @@ pub const KEY_REVIEW_EVERY: &str = "review_every";
 // cap-class: NOT_A_CAP — the name of a collection readme key, not a bound; the per-collection cap value is applied by the hot view, which reports how many entries it hid (`hidden`, `hidden_flagged`), so a capped result is never presented as complete
 pub const KEY_HOT_CAP: &str = "hot_cap";
 pub const KEY_STALE_AFTER: &str = "stale_after";
-/// The readme key that asks for new entries to be committed; its only value is `new-entries`.
+/// The readme key that asks for entries to be committed; its values are `new-entries` and `batched`.
 pub const KEY_COMMIT: &str = "commit";
 /// The readme key that names the template a box was made from.
 pub const KEY_TEMPLATE: &str = "template";
