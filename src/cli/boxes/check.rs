@@ -11,9 +11,10 @@
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
 //! log disagrees with its status is reported. An entry file that cannot be read does not stop the
 //! check: the rest of the box is checked, and each unread file is a finding (exit 1). A readme body
-//! above 2,000 bytes and a box keyed `help` or `new` (the binary answers those words before it looks
-//! for a box) are findings too. A box keyed `scratch` opens today: that is a note, which leaves the
-//! exit code alone. With
+//! above 2,000 bytes is a finding too. So is a box keyed `help` or `new`, but only `findings()` and
+//! `check_box()` show it: the binary answers `codescout box help` and `codescout box new` before it
+//! looks up a box, so no command line reaches `check` of a box with either key. A box keyed
+//! `scratch` opens today: that is a note, which leaves the exit code alone. With
 //! `--json`, the script's stdout goes to stderr so stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
@@ -35,8 +36,8 @@ use crate::librarian::lifecycle::log::log_disagreement;
 
 /// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
 /// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
-/// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims the
-/// body, so it measures 2 bytes less for a body that ends in `\n` and begins at the closing line.
+/// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims
+/// leading and trailing whitespace, so it shows fewer bytes than this measure.
 const README_BODY_BUDGET: usize = 2000;
 
 /// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
@@ -65,8 +66,9 @@ pub struct Findings {
     /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
     /// [`readme_body_bytes`] for the span.
     pub readme_over_budget: Option<usize>,
-    /// The box's key when it is `help` or `new`: the binary answers those words before it looks
-    /// for a box, so such a box cannot be opened by its key.
+    /// The box's key when it is `help` or `new`. Only `findings()` and `check_box()` show it: the
+    /// binary answers `codescout box help` and `codescout box new` before it looks up a box, so no
+    /// command line reaches `check` of such a box.
     pub reserved_key: Option<String>,
     /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
     /// `scratch`.
