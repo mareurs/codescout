@@ -82,3 +82,7 @@ Nothing of E5 has moved. E4a to E4d moved structured reads only.
 - Which trackers the November `append_entry` and `event_create` calls hit.
 - Which doctor checks are catalog-only.
 - Whether `trackers apply` ran for the frictions migration, and how many of the 83 flat files are migration candidates.
+
+## Decisions
+
+- **2026-11-22, question 1, operator: (a).** After the old catalog, the vectors live in a vector table in each checkout's `derived.db`, refilled from the machine-level C3 cache. E5a builds that table; no machine-level vector store is added.
