@@ -852,7 +852,17 @@ pub fn index_repo_sync(
             && !door.stored_path_is_risky(std::path::Path::new(cand_abs_path))
             && has_history(cand_id)
         {
-            in_savepoint(&cat.conn, || clear_kept_row(cat, cand_id))?;
+            in_savepoint(&cat.conn, || {
+                clear_kept_row(cat, cand_id)?;
+                // The file is gone, so the row is missing now. The daily reconcile would stamp it
+                // too, but until it ran the row still held its key: a file that moved kept its
+                // key, and the key was refused as held by two documents.
+                cat.conn.execute(
+                    "UPDATE artifact SET missing_since = ?1 WHERE id = ?2 AND missing_since IS NULL",
+                    rusqlite::params![chrono::Utc::now().timestamp_millis(), cand_id],
+                )?;
+                Ok(())
+            })?;
             report.vanished_kept_ids.push(cand_id.clone());
             report.vanished_kept_paths.push(cand_abs_path.clone());
             continue;
@@ -6969,6 +6979,54 @@ kind = "memory"
         assert_eq!(again.removed, 0);
         assert_eq!(spec_event_count(&cat, &old_id), 1);
     }
+    /// A kept vanished row is a row whose file is gone, so a run that sees it stamps it missing at
+    /// once, not at the next daily reconcile. Until then it still held its key: a file that moved to
+    /// another directory kept its key, the key was held by two rows, and every action that takes a
+    /// key refused with "does not name one document", although only one of the two files exists.
+    #[test]
+    fn a_kept_vanished_row_is_stamped_missing_and_gives_up_the_key_of_the_moved_file() {
+        use crate::librarian::catalog::cite_text::document_id_of;
+        use crate::librarian::identity::grammar::parse_target;
+        let (tmp, cat, old_id) = one_spec_catalog();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        give_spec_an_event(&cat, &old_id);
+        // The file moves to another directory the rule still reaches; its key, `a`, is unchanged.
+        std::fs::create_dir_all(root.join("other/docs/specs")).unwrap();
+        std::fs::rename(
+            root.join("docs/specs/a.md"),
+            root.join("other/docs/specs/a.md"),
+        )
+        .unwrap();
+        let report = walk_specs(&cat, root);
+        assert_eq!(report.vanished_kept_ids, vec![old_id.clone()]);
+        let new_id =
+            crate::librarian::ids::artifact_id_from_abs(&root.join("other/docs/specs/a.md"));
+
+        let missing = |id: &str| -> Option<i64> {
+            cat.conn
+                .query_row(
+                    "SELECT missing_since FROM artifact WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert!(
+            missing(&old_id).is_some(),
+            "the kept row is stamped missing"
+        );
+        assert_eq!(
+            missing(&new_id),
+            None,
+            "the row of the file that exists is not"
+        );
+        assert_eq!(
+            document_id_of(&cat.conn, root, None, &parse_target("a")).unwrap(),
+            new_id,
+            "the key names the document that exists"
+        );
+    }
 
     /// `has_history` has two arms, an augmentation and events. The event arm is covered above; this
     /// pins the other, so a guard that read only `events` would fail here.
@@ -7044,6 +7102,34 @@ kind = "memory"
         assert_eq!(row.kind, "spec");
         assert!(spec_chunk_count(&cat, &old_id) > 0);
         assert_eq!(spec_event_count(&cat, &old_id), 1);
+    }
+    /// The stamp of a kept vanished row is not permanent: when the file returns the row is live
+    /// again, so `missing_since` is cleared by the walk that reads it, not by the next daily
+    /// reconcile. A stamp left behind would hide the recovered row from every key lookup.
+    #[test]
+    fn a_recovered_row_is_no_longer_stamped_missing() {
+        let (tmp, cat, old_id) = one_spec_catalog();
+        let root = tmp.path();
+        give_spec_an_event(&cat, &old_id);
+        let missing = |id: &str| -> Option<i64> {
+            cat.conn
+                .query_row(
+                    "SELECT missing_since FROM artifact WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        std::fs::rename(root.join("docs/specs/a.md"), root.join("docs/specs/a2.md")).unwrap();
+        walk_specs(&cat, root);
+        assert!(
+            missing(&old_id).is_some(),
+            "setup: the kept row was stamped"
+        );
+
+        std::fs::rename(root.join("docs/specs/a2.md"), root.join("docs/specs/a.md")).unwrap();
+        walk_specs(&cat, root);
+        assert_eq!(missing(&old_id), None, "the recovered row is live again");
     }
 
     #[tokio::test]

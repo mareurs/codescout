@@ -164,7 +164,10 @@ pub fn upsert(cat: &Catalog, row: &ArtifactRow) -> Result<()> {
             topic=excluded.topic, time_scope=excluded.time_scope,
             source=excluded.source, updated_at=excluded.updated_at,
             file_mtime=excluded.file_mtime, file_sha256=excluded.file_sha256,
-            confidence=excluded.confidence",
+            confidence=excluded.confidence,
+            -- An upsert writes what was just read from the file, so the row is not missing: a run
+            -- that stamped it (`vanished_kept_ids`) must not leave the stamp on a file that returned.
+            missing_since=NULL",
         params![
             row.id,
             abs_path_str,
