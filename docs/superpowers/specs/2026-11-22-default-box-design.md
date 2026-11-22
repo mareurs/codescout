@@ -326,3 +326,11 @@ A fresh Opus reviewer read the draft against the code on `experiments` and on `f
 - `candidate_min = 5` and the `not_a_box` decision (D5).
 - `promote --field` (D6).
 - The experiment's thresholds (D7).
+
+## Amendments from plan reconnaissance (2026-11-22)
+
+Found while writing `docs/superpowers/plans/2026-11-22-default-box.md`:
+
+- **D2 needs a parser change.** clap refuses a word that starts with `-` in the verb slot (`codescout box frobnicate --foo bar` prints `error: unexpected argument '--foo' found`), so `codescout box add --title T` cannot parse today. The plan gives `BoxArgs.verb` `allow_hyphen_values` and pins the old forms (`codescout box <key> --json`, `codescout box --help`) with tests.
+- **`RESERVED_KEYS` has two homes until part 2 merges:** `src/cli/boxes/new.rs` on `experiments`, `src/cli/boxes/core.rs` on the part-2 branch. The plan extends it wherever the merge leaves it, through `is_reserved_key`, which also reads `core::CORE`.
+- **A root script runs only when `runtime` exists.** A key-less root script is run as a verb of the box `runtime`, so a repository with no root ledger gets the refusal that names `codescout box new runtime`.
