@@ -693,6 +693,20 @@ pub(super) async fn flush_run(args: &BoxArgs, cwd: &Path, session: &Session) -> 
     flush_run_at(args, cwd, session, crate::platform::home_dir()).await
 }
 
+/// The one-line refusal of a flush run in a linked worktree. The records of the batched boxes live in
+/// the main checkout's `.codescout/state/batched/` and the commit lands on the checkout's `HEAD`, so
+/// a flush from a worktree would commit on the worktree's branch, away from the box.
+fn worktree_refusal(wt: &crate::memory::intent::boxes::LinkedWorktree) -> String {
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
+    format!(
+        "`codescout box flush` commits where the box lives, and the checkout {checkout} is a linked \
+         worktree of the main checkout {main}: a commit made from a worktree lands on the worktree's \
+         branch, so flush is refused here; run it in the main checkout: codescout box --project \
+         {main} flush"
+    )
+}
+
 /// [`flush_run`] with the home directory whose `.claude*/sessions` folders the registry reads
 /// (`None`: no registry, every session is unknown).
 async fn flush_run_at(
@@ -713,6 +727,14 @@ async fn flush_run_at(
             };
         }
     };
+    if let Some(wt) = crate::memory::intent::boxes::linked_worktree(&root) {
+        let reason = worktree_refusal(&wt);
+        return Evaluated {
+            outcome: super::not_done(json, &reason),
+            root: None,
+            reason,
+        };
+    }
     let mut words: Vec<String> = args.verb.iter().chain(args.args.iter()).cloned().collect();
     if args.help {
         words.push("--help".into());
