@@ -8,15 +8,18 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
 use super::core::CORE;
 use super::door::LibrarianDoor;
 use super::not_done;
+use super::open::live_keys;
 use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
+};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
 use crate::memory::intent::boxes::{
@@ -35,6 +38,8 @@ const HEADING_LIST: usize = 40;
 const MATCH_CLIP: usize = 120;
 /// The longest path an unread-file line shows, in characters, the `…` that marks a cut included.
 pub(crate) const UNREAD_PATH_CLIP: usize = 200;
+/// The longest reason `find` without a key gives for a box it could not search, in characters.
+const REASON_CLIP: usize = 160;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -892,6 +897,135 @@ pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
     let loaded = load_collection_lenient(root, key)?;
     Ok(find_in(root, key, &loaded, &opts, json))
 }
+/// `find` without a box key: the live entries of every live box whose title or body holds the text,
+/// as [`find`] reads one box. A hit line is `<box>  <entry key>  <status>  <title>`, then
+/// `  L<n>: <the first matching line>` when the match is in the body. A box that cannot be loaded
+/// does not stop the search: it is named, with its reason, as `not searched:` and in the scope line,
+/// which is always the last line and says how many entries of how many boxes were searched and what
+/// `--all` adds. `--meaning` searches one box and is refused. No hit is exit 0.
+pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    if asks_for_meaning(&args) {
+        return Ok(not_done(
+            json,
+            "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
+        ));
+    }
+    let opts = match find_args(&args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let count = |v: &serde_json::Value, path: &str| -> usize {
+        v.pointer(path)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    let mut hits: Vec<serde_json::Value> = Vec::new();
+    // `(box, line)` of each file a loaded box could not read.
+    let mut unread: Vec<(String, String)> = Vec::new();
+    let mut unread_all: Vec<serde_json::Value> = Vec::new();
+    let mut not_searched: Vec<(String, String)> = Vec::new();
+    let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
+    for key in live_keys(root) {
+        let loaded = match load_collection_lenient(root, &key) {
+            Ok(loaded) => loaded,
+            Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => continue,
+            Err(e) => {
+                not_searched.push((key, clipped_to(&one_line(&anyhow!(e)), REASON_CLIP)));
+                continue;
+            }
+        };
+        let one: serde_json::Value =
+            serde_json::from_str(&find_in(root, &key, &loaded, &opts, true).stdout)?;
+        boxes += 1;
+        searched += count(&one, "/searched");
+        terminal += count(&one, "/not_searched/terminal");
+        archived += count(&one, "/not_searched/archived");
+        not_read += count(&one, "/not_read");
+        for mut hit in one["hits"].as_array().cloned().unwrap_or_default() {
+            hit["box"] = json!(key);
+            hits.push(hit);
+        }
+        for file in &loaded.unread {
+            unread.push((key.clone(), unread_line(file)));
+        }
+        unread_all.extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+            u["box"] = json!(key);
+            u
+        }));
+    }
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "text": opts.text,
+            "hits": hits,
+            "boxes_searched": boxes,
+            "searched": searched,
+            "not_searched": {"terminal": terminal, "archived": archived},
+            "not_searched_boxes": not_searched.iter()
+                .map(|(key, reason)| json!({"key": key, "reason": reason}))
+                .collect::<Vec<_>>(),
+            "not_read": not_read,
+            "unread": unread_all,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for hit in &hits {
+            text.push_str(&format!(
+                "{}  {}  {}  {}\n",
+                hit["box"].as_str().unwrap_or_default(),
+                hit["key"].as_str().unwrap_or_default(),
+                hit["status"].as_str().unwrap_or_default(),
+                clipped(hit["title"].as_str().unwrap_or_default())
+            ));
+            if let Some(n) = hit["line"].as_u64() {
+                text.push_str(&format!(
+                    "  L{n}: {}\n",
+                    clipped_to(hit["match"].as_str().unwrap_or_default(), MATCH_CLIP)
+                ));
+            }
+        }
+        for (key, line) in &unread {
+            text.push_str(&format!("not read: {key}: {line}\n"));
+        }
+        for (key, reason) in &not_searched {
+            text.push_str(&format!("not searched: {key}: {reason}\n"));
+        }
+        let mut scope = vec!["title and body".to_string()];
+        if not_read > 0 {
+            let files = if not_read == 1 { "file" } else { "files" };
+            scope.push(format!("{not_read} {files} not read"));
+        }
+        let which = if opts.all {
+            scope.push("live, terminal and archived searched".to_string());
+            "entries"
+        } else {
+            scope.push(format!(
+                "{terminal} terminal and {archived} archived not searched: --all"
+            ));
+            "live entries"
+        };
+        match not_searched.len() {
+            0 => {}
+            n => {
+                let names: Vec<&str> = not_searched.iter().map(|(k, _)| k.as_str()).collect();
+                let word = if n == 1 { "box" } else { "boxes" };
+                scope.push(format!("{n} {word} not searched: {}", names.join(", ")));
+            }
+        }
+        text.push_str(&format!(
+            "{} of {searched} {which} of {boxes} {} hold \"{}\" ({})\n",
+            hits.len(),
+            if boxes == 1 { "box" } else { "boxes" },
+            clipped(&opts.text),
+            scope.join("; ")
+        ));
+        text
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
 /// The entries a `find --meaning` shows when `--limit` is not given: the number `memory(read, box,
 /// query)` shows too.
 const MEANING_SHOWN: usize = 5;
@@ -2142,6 +2276,121 @@ mod tests {
     }
     fn find_of(r: &Repo, rest: &[&str]) -> Outcome {
         call(r, Some("k"), Some("find"), rest, false, false)
+    }
+    /// `find_all` in `r` for `rest`.
+    fn find_all_of(r: &Repo, rest: &[&str], json: bool) -> Outcome {
+        let args: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+        find_all(r.path(), &args, json).unwrap()
+    }
+
+    #[test]
+    fn find_all_names_the_box_of_each_hit() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("runtime");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.entry_with(
+            "runtime",
+            "2026-11-06-r1",
+            "lock wait",
+            "open",
+            "2026-11-06",
+            false,
+        );
+        r.entry_with(
+            "a",
+            "2026-11-07-a2",
+            "unrelated",
+            "open",
+            "2026-11-07",
+            false,
+        );
+        let out = find_all_of(&r, &["lock"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(
+            lines.contains(&"a  2026-11-05-a1  open  lock wait"),
+            "{out:?}"
+        );
+        assert!(
+            lines.contains(&"runtime  2026-11-06-r1  open  lock wait"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("unrelated"), "{out:?}");
+        let scope = lines.last().unwrap();
+        assert!(
+            scope.starts_with("2 of 3 live entries of 2 boxes hold \"lock\""),
+            "{scope}"
+        );
+    }
+
+    #[test]
+    fn find_all_names_a_box_it_could_not_search_with_its_reason() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.write(
+            "docs/trackers/ledgers/bad/readme.md",
+            "---\ntitle: [unclosed\n---\n",
+        );
+        let out = find_all_of(&r, &["lock"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  open  lock wait\n"),
+            "{out:?}"
+        );
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("not searched: bad: "))
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert!(line.contains("readme.md"), "{line}");
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(scope.contains("1 box not searched: bad"), "{scope}");
+        let json = parse(&find_all_of(&r, &["lock"], true));
+        assert_eq!(json["not_searched_boxes"][0]["key"], "bad", "{json}");
+        assert_eq!(json["hits"][0]["box"], "a", "{json}");
+        assert_eq!(json["hits"][0]["key"], "2026-11-05-a1", "{json}");
+    }
+
+    #[test]
+    fn find_all_takes_all_and_refuses_meaning_and_an_empty_text() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.entry_with("a", "2026-11-05-a1", "lock", "fixed", "2026-11-05", false);
+        let out = find_all_of(&r, &["lock"], false);
+        assert!(!out.stdout.contains("  fixed  "), "{out:?}");
+        let out = find_all_of(&r, &["lock", "--all"], false);
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  fixed  lock\n"),
+            "{out:?}"
+        );
+        let out = find_all_of(&r, &["--meaning", "q"], false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+        );
+        let out = find_all_of(&r, &["  "], false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with("NOT DONE — `find` needs a text"),
+            "{out:?}"
+        );
     }
 
     #[test]

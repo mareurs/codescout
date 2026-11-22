@@ -983,6 +983,30 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
              corpus and never drives the candidate pool near the K_CAP threshold",
         ),
     },
+    // -- src/cli/boxes/open.rs --
+    ProbeRow {
+        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test
+        // seeds 20 boxes of 200-character summaries, a 3,000-byte index paragraph and 30 hot
+        // entries, which pass `ROOT_VIEW_CAP` 4,000. Marker written by production in
+        // `open_root` (`… N more boxes (codescout box --json)`).
+        id: "box_root.view_bytes",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more boxes"),
+            mutation: Mutation::Killed,
+            cited_test: "the_root_view_fits_the_cap_on_a_heavy_tree",
+        },
+    },
+    ProbeRow {
+        // BOUND: the cited test seeds 30 open runtime entries against `ROOT_HOT_LINES` 8. The
+        // first line of the ledger section says how many of how many (`8 of 30 open`), written
+        // by production in `open_root`.
+        id: "box_root.hot_lines",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("8 of 30 open"),
+            mutation: Mutation::Killed,
+            cited_test: "the_root_view_says_how_many_hot_entries_it_shows_of_how_many",
+        },
+    },
     // -- src/librarian/preview/default.rs --
     ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited

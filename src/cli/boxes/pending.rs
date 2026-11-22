@@ -20,9 +20,14 @@ use super::flush::{
     flush, head_commit, held_once, hold_exists, liveness_from, run_lines, swept_sessions,
     verdict_of, Flusher,
 };
+use super::read::clipped_to;
 use super::{Answer, BoxArgs};
 use crate::cli::hot_view::{one_line, Outcome};
 
+/// How many lines of each kind the root view shows, and how long one may be: the root view has a
+/// byte cap ([`super::open::ROOT_VIEW_CAP`]).
+const ROOT_SHOWN: usize = 3;
+const ROOT_LINE_CLIP: usize = 240;
 /// What the views say of the batched boxes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Pending {
@@ -110,22 +115,55 @@ impl Pending {
     }
 
     /// The lines of the root view: `pending:` per session, `stuck:` per path, the torn lines and
-    /// the notes. Empty when nothing waits.
+    /// the notes, each group bounded ([`ROOT_SHOWN`] lines, each clipped), so the root view's byte
+    /// cap holds; a group that has more says how many it left out, and the root view's JSON has
+    /// them all. Empty when nothing waits.
     pub(super) fn root_text(&self) -> String {
         let mut t = String::new();
-        for (sid, n) in &self.sessions {
+        for (sid, n) in self.sessions.iter().take(ROOT_SHOWN) {
             t.push_str(&format!("pending: {n} records of session {}\n", sid8(sid)));
         }
-        for (path, why) in &self.stuck {
-            t.push_str(&format!("stuck: {path}: {why}\n"));
+        if let Some(more) = self
+            .sessions
+            .len()
+            .checked_sub(ROOT_SHOWN)
+            .filter(|n| *n > 0)
+        {
+            t.push_str(&format!("pending: and {more} more sessions\n"));
         }
-        for (file, line) in &self.torn {
+        for (path, why) in self.stuck.iter().take(ROOT_SHOWN) {
+            let line = format!("stuck: {path}: {why}");
+            t.push_str(&format!("{}\n", clipped_to(&line, ROOT_LINE_CLIP)));
+        }
+        if let Some(more) = self.stuck.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
+            t.push_str(&format!(
+                "stuck: and {more} more paths (codescout box --json)\n"
+            ));
+        }
+        for (file, line) in self.torn.iter().take(ROOT_SHOWN) {
             t.push_str(&format!("torn: {file}:{line} skipped\n"));
         }
-        for note in &self.notes {
-            t.push_str(&format!("{note}\n"));
+        if let Some(more) = self.torn.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
+            t.push_str(&format!("torn: and {more} more lines skipped\n"));
+        }
+        for note in self.notes.iter().take(ROOT_SHOWN) {
+            t.push_str(&format!("{}\n", clipped_to(note, ROOT_LINE_CLIP)));
         }
         t
+    }
+
+    /// The one line that stands for [`Pending::root_text`] when the root view has no room for it;
+    /// empty when nothing waits.
+    pub(super) fn root_summary(&self) -> String {
+        if self.root_text().is_empty() {
+            return String::new();
+        }
+        let records: usize = self.sessions.iter().map(|(_, n)| n).sum();
+        format!(
+            "pending: {records} records in {} sessions; stuck: {} paths (codescout box --json)\n",
+            self.sessions.len(),
+            self.stuck.len()
+        )
     }
 
     /// Add the root view's keys to its JSON object: `pending` and `stuck` always; `torn` and

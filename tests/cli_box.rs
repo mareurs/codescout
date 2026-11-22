@@ -163,9 +163,9 @@ fn the_root_reports_the_branch_the_head_and_the_dirty_count_of_a_real_repository
     let out = boxed(&fx, &[]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("branch: trunk\n"), "{stdout}");
-    assert!(stdout.contains(&format!("head: {head}\n")), "{stdout}");
-    assert!(stdout.contains("dirty paths: 1\n"), "{stdout}");
+    assert!(stdout.contains("branch: trunk;"), "{stdout}");
+    assert!(stdout.contains(&format!("head: {head};")), "{stdout}");
+    assert!(stdout.contains("dirty paths: 1;"), "{stdout}");
 }
 
 #[test]
@@ -6198,6 +6198,99 @@ fn keyless_without_a_runtime_ledger_names_the_remedy() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
     assert!(shown.starts_with("codescout box <key> add"), "{shown}");
+}
+
+/// The ledger `runtime` with an entry titled `Lock wait`, and a second ledger `aa` with one entry
+/// titled `lock wait elsewhere`, written beside it.
+fn aa_box_with_a_lock_entry(fx: &Fixture) {
+    runtime_box(fx, &[]);
+    let added = boxed_stdin(
+        fx,
+        &[
+            "add",
+            "--title",
+            "Lock wait",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            "-",
+        ],
+        "The lock waits.\n",
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}{}",
+        text(&added.stdout),
+        text(&added.stderr)
+    );
+    let dir = fx.root.join("docs/trackers/ledgers/aa");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: A\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBox aa.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("2026-11-10-lock.md"),
+        "---\nentry_kind: f\ntitle: lock wait elsewhere\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn keyless_find_searches_every_box_and_runtime_find_only_the_ledger() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let out = boxed(&fx, &["find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown
+            .lines()
+            .any(|l| l == "aa  2026-11-10-lock  open  lock wait elsewhere"),
+        "{shown}"
+    );
+    assert!(
+        shown
+            .lines()
+            .any(|l| l.starts_with("runtime  ") && l.ends_with("  Lock wait")),
+        "{shown}"
+    );
+}
+
+#[test]
+fn runtime_find_searches_only_runtime() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let out = boxed(&fx, &["runtime", "find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("  Lock wait\n"), "{shown}");
+    assert!(
+        !shown.contains("elsewhere"),
+        "only the ledger is searched: {shown}"
+    );
+    assert!(
+        shown.contains("live entries of runtime hold \"lock\""),
+        "{shown}"
+    );
+}
+
+#[test]
+fn keyless_find_meaning_refuses_with_the_remedy() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    );
 }
 
 #[test]

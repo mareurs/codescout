@@ -9,9 +9,12 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 
+use super::core::CORE;
 use super::end;
 use super::names::{folders, plain_name, script, shadowed, verbs, Verb, SCRIPTS_DIR, STATE_DIR};
 use super::read::{clipped_to, UNREAD_PATH_CLIP};
+use super::root::{candidates, Candidate, ROOT_LEDGER};
+use super::timeline::suspect_reasons;
 use crate::cli::hot_view::{self, HotViewArgs, Outcome};
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
@@ -25,6 +28,28 @@ use crate::util::git_env::GIT_REDIRECTING_ENV;
 /// The index of the root box, repo-relative.
 pub const ROOT_INDEX: &str = ".codescout/harness.md";
 const MEMORIES_DIR: &str = ".codescout/memories";
+
+/// The most bytes the text view of the root box holds, the core card left out. When the box lines
+/// pass it, the view drops them from the end and says how many it dropped (`… N more boxes`).
+// cap-class: RESULT_CAP box_root.view_bytes — probed
+pub const ROOT_VIEW_CAP: usize = 4_000;
+/// The most hot entries of the root ledger the text view lists; its first line says how many are hot.
+// cap-class: RESULT_CAP box_root.hot_lines — probed
+const ROOT_HOT_LINES: usize = 8;
+/// The longest first paragraph of the index the text view prints.
+const INDEX_HEAD_BYTES: usize = 600;
+/// The longest first sentence of a readme a box line shows.
+const SUMMARY_BYTES: usize = 100;
+/// The longest title of a hot line, in characters.
+const HOT_TITLE_CLIP: usize = 100;
+/// The longest reason a box line gives for a box that cannot be loaded, in characters.
+const PROBLEM_CLIP: usize = 160;
+/// The candidates the view names before it says how many more there are.
+const CANDIDATES_SHOWN: usize = 3;
+/// The folders without a box the view names before it says how many more there are.
+const MISSING_SHOWN: usize = 5;
+/// The most `stalled:` lines the root view shows; the rest are counted.
+const STALLED_SHOWN: usize = 3;
 
 fn lifecycle_word(l: Lifecycle) -> &'static str {
     match l {
@@ -347,6 +372,8 @@ struct CollectionLine {
     unread: usize,
     /// What the root report says of a live stream ([`end::stream_view`]); `None` for the others.
     stream: Option<end::StreamView>,
+    /// The first sentence of its readme body, at most [`SUMMARY_BYTES`]; empty when it has none.
+    summary: String,
 }
 
 /// `1 file`, `2 files`.
@@ -354,16 +381,22 @@ fn count_files(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// Every live collection, by key. A folder with no readme is no collection and is left out.
-fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
+/// The keys of the folders of every live collection (ledgers, streams and temp collections), sorted.
+/// A folder with no readme is among them: loading it says it is no collection.
+pub(super) fn live_keys(root: &Path) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for lc in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
         for name in folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())) {
             keys.insert(name);
         }
     }
+    keys
+}
+
+/// Every live collection, by key. A folder with no readme is no collection and is left out.
+fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
     let mut out = Vec::new();
-    for key in keys {
+    for key in live_keys(root) {
         match load_collection_lenient(root, &key) {
             Ok(loaded) => out.push(CollectionLine {
                 stream: end::stream_view(root, &loaded),
@@ -372,6 +405,9 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
                     .map(|v| v.hot),
                 lifecycle: lifecycle_word(loaded.lifecycle),
                 unread: loaded.unread.len(),
+                summary: readme_body(root, &loaded.dir)
+                    .map(|body| first_sentence(&body, SUMMARY_BYTES))
+                    .unwrap_or_default(),
                 key,
                 problem: None,
             }),
@@ -381,6 +417,7 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
                 hot: None,
                 unread: 0,
                 stream: None,
+                summary: String::new(),
                 problem: Some(hot_view::one_line(&anyhow!(e))),
                 key,
             }),
@@ -430,9 +467,207 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
         .collect()
 }
 
-/// Open the root box: the index, the state of the checkout, the collections, the root verbs, the
-/// memory topics and the folders whose box is gone. `exe` is the `codescout` binary asked for the
-/// Python environment (`Err` carries why there is none).
+/// `text` cut to at most `max` bytes, on a character boundary, with `…` where it was cut.
+fn clip_bytes(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// The first paragraph of `text` that is no heading (its lines, one per line), at most `max`
+/// bytes; empty when there is none.
+fn first_paragraph(text: &str, max: usize) -> String {
+    let mut paragraph: Vec<&str> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            if paragraph.is_empty() {
+                continue;
+            }
+            break;
+        }
+        paragraph.push(line);
+    }
+    clip_bytes(&paragraph.join("\n"), max)
+}
+
+/// The first sentence of the readme `readme`, after its frontmatter and its heading, on one line,
+/// at most `max` bytes; empty when the readme has no text beyond the heading.
+fn first_sentence(readme: &str, max: usize) -> String {
+    let body = match frontmatter::parse(readme) {
+        Ok((_, body)) => body,
+        Err(_) => readme,
+    };
+    let text = first_paragraph(body, usize::MAX).replace('\n', " ");
+    let mut end = text.len();
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|(_, n)| n.is_whitespace()) {
+            end = i + c.len_utf8();
+            break;
+        }
+    }
+    clip_bytes(&text[..end], max)
+}
+
+/// The root ledger as the root view reads it.
+enum Runtime {
+    /// No collection has the key of the root ledger.
+    Missing,
+    /// The ledger is there and cannot be loaded; carries why.
+    Broken(String),
+    Loaded {
+        lifecycle: &'static str,
+        /// The hot entries before the ledger's own `hot_cap`.
+        hot: usize,
+        /// The hot entries the ledger's hot view shows, in rank order.
+        entries: Vec<HotRow>,
+        candidates: Vec<Candidate>,
+    },
+}
+
+/// One hot entry of the root ledger.
+struct HotRow {
+    key: String,
+    kind: String,
+    status: String,
+    title: String,
+}
+
+/// The root ledger of `root` as of `today`.
+fn runtime(root: &Path, today: NaiveDate) -> Runtime {
+    match load_collection_lenient(root, ROOT_LEDGER) {
+        Ok(loaded) => match build_hot_view(&loaded, today, &suspect_reasons(root, &loaded)) {
+            Ok(view) => Runtime::Loaded {
+                lifecycle: lifecycle_word(loaded.lifecycle),
+                hot: view.hot,
+                entries: view
+                    .entries
+                    .iter()
+                    .map(|e| HotRow {
+                        key: e.row.key.to_string(),
+                        kind: e.row.entry_kind.clone(),
+                        status: e.row.status.clone(),
+                        title: e.row.title.clone(),
+                    })
+                    .collect(),
+                candidates: candidates(&loaded),
+            },
+            Err(_) => Runtime::Missing,
+        },
+        Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => Runtime::Missing,
+        Err(e) => Runtime::Broken(hot_view::one_line(&anyhow!(e))),
+    }
+}
+
+/// The `candidates:` line of the root view; `None` when there is no root ledger to read them from.
+fn candidates_line(runtime: &Runtime) -> Option<String> {
+    let Runtime::Loaded { candidates, .. } = runtime else {
+        return None;
+    };
+    if candidates.is_empty() {
+        return Some(format!(
+            "candidates: none (no topic of {ROOT_LEDGER} has enough open entries)\n"
+        ));
+    }
+    let mut parts: Vec<String> = candidates
+        .iter()
+        .take(CANDIDATES_SHOWN)
+        .map(|c| format!("{} ({} open)", c.topic, c.open))
+        .collect();
+    if let Some(more) = candidates
+        .len()
+        .checked_sub(CANDIDATES_SHOWN)
+        .filter(|n| *n > 0)
+    {
+        parts.push(format!("and {more} more"));
+    }
+    Some(format!(
+        "candidates: {}; see: codescout box check\n",
+        parts.join(", ")
+    ))
+}
+
+/// What the root view says of the streams: one `can end:` line (clipped), then at most
+/// [`STALLED_SHOWN`] `stalled:` lines and a count of the rest. Empty when no stream can end and
+/// none is stalled.
+fn streams_text(can_end: &[&str], stalled: &[Stalled]) -> String {
+    let mut t = String::new();
+    if !can_end.is_empty() {
+        let _ = writeln!(
+            t,
+            "can end: {}",
+            clipped_to(&can_end.join(", "), PROBLEM_CLIP)
+        );
+    }
+    for s in stalled.iter().take(STALLED_SHOWN) {
+        let _ = writeln!(
+            t,
+            "stalled: {} ({} open, no commit for {} days)",
+            clipped_to(&s.key, PROBLEM_CLIP),
+            s.open,
+            s.days
+        );
+    }
+    if let Some(more) = stalled.len().checked_sub(STALLED_SHOWN).filter(|n| *n > 0) {
+        let _ = writeln!(t, "stalled: and {more} more (codescout box --json)");
+    }
+    t
+}
+
+/// The streams of the root view in one line, for when [`streams_text`] does not fit the cap.
+fn streams_summary(can_end: &[&str], stalled: &[Stalled]) -> String {
+    if can_end.is_empty() && stalled.is_empty() {
+        return String::new();
+    }
+    format!(
+        "streams: {} can end, {} stalled (codescout box --json)\n",
+        can_end.len(),
+        stalled.len()
+    )
+}
+
+/// One line of the box list of the root view, and whether it is a warning (a box that cannot be
+/// loaded, or one with files that were not read): a warning is never dropped to fit the cap.
+fn box_line(c: &CollectionLine) -> (String, bool) {
+    if let Some(problem) = &c.problem {
+        return (
+            format!(
+                "  {} (cannot be loaded): {}\n",
+                c.key,
+                clipped_to(problem, PROBLEM_CLIP)
+            ),
+            true,
+        );
+    }
+    let mut line = match c.hot {
+        Some(h) => format!("  {} ({}) {h} hot", c.key, c.lifecycle),
+        None => format!("  {} ({}) archived", c.key, c.lifecycle),
+    };
+    if c.unread > 0 {
+        let _ = write!(line, "; {} not read", count_files(c.unread));
+    }
+    if !c.summary.is_empty() {
+        let _ = write!(line, "  {}", c.summary);
+    }
+    line.push('\n');
+    (line, c.unread > 0)
+}
+
+/// The Python environment text of the state line, one line, as `python_line` gives it.
+fn state_python(python: &str) -> String {
+    clipped_to(python, PROBLEM_CLIP)
+}
+
+/// Open the root box: the head of the index, the root ledger's hot view, one line per box, the
+/// box candidates, the verbs, the templates and one line of state. The text view is bounded by
+/// [`ROOT_VIEW_CAP`]; `--json` keeps every key it had and adds `runtime_hot`, `candidates` and the
+/// `summary` of each collection. `exe` is the `codescout` binary asked for the Python environment
+/// (`Err` carries why there is none).
 pub fn open_root(
     root: &Path,
     exe: std::result::Result<&Path, &str>,
@@ -466,8 +701,33 @@ pub fn open_root(
     let topics = memory_topics(root);
     let missing = missing_boxes(root, &live);
     let pend = super::pending::read(root);
+    let runtime = runtime(root, today);
 
     let stdout = if json {
+        let (runtime_hot, found) = match &runtime {
+            Runtime::Loaded {
+                hot,
+                entries,
+                candidates,
+                ..
+            } => (
+                json!({
+                    "hot": hot,
+                    "entries": entries.iter().map(|e| json!({
+                        "key": e.key,
+                        "kind": e.kind,
+                        "status": e.status,
+                        "title": e.title,
+                    })).collect::<Vec<_>>(),
+                }),
+                candidates
+                    .iter()
+                    .map(|c| json!({"topic": c.topic, "open": c.open, "entries": c.entries}))
+                    .collect::<Vec<_>>(),
+            ),
+            Runtime::Missing => (Value::Null, Vec::new()),
+            Runtime::Broken(why) => (json!({"problem": why}), Vec::new()),
+        };
         let mut value = json!({
             "shown": true,
             "index": index,
@@ -484,88 +744,171 @@ pub fn open_root(
                 "hot": c.hot,
                 "problem": c.problem,
                 "unread": c.unread,
+                "summary": c.summary,
             })).collect::<Vec<_>>(),
             "can_end": can_end,
             "stalled": stalled.iter().map(|s| json!({"key": s.key, "open": s.open, "days": s.days})).collect::<Vec<_>>(),
             "root_verbs": root_verbs.iter().map(verb_json).collect::<Vec<_>>(),
             "memory_topics": topics,
             "missing_boxes": missing,
+            "runtime_hot": runtime_hot,
+            "candidates": found,
         });
         pend.root_json(&mut value);
         format!("{value}\n")
     } else {
-        let mut t = String::new();
+        // The part before the box lines: the head of the index and the root ledger.
+        let mut head_text = String::new();
         match &index {
             Some(body) => {
-                t.push_str(body.trim_end());
-                t.push_str("\n\n");
+                let first = first_paragraph(body, INDEX_HEAD_BYTES);
+                if !first.is_empty() {
+                    head_text.push_str(&first);
+                    head_text.push('\n');
+                }
+                let _ = writeln!(head_text, "(the rest: {ROOT_INDEX})");
             }
             None => {
-                let _ = writeln!(t, "The root index {ROOT_INDEX} is missing.\n");
+                let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing.");
             }
         }
-        let _ = writeln!(t, "repository: {repository}");
-        let _ = writeln!(t, "branch: {branch}");
-        let _ = writeln!(t, "head: {head}");
-        match dirty {
-            Some(n) => {
-                let _ = writeln!(t, "dirty paths: {n}");
-            }
-            None => t.push_str("dirty paths: unknown\n"),
-        }
-        let _ = writeln!(t, "codescout: {version}");
-        let _ = writeln!(t, "{python}");
-        let _ = writeln!(t, "os: {os}");
-        if cols.is_empty() {
-            t.push_str("collections: none\n");
-        } else {
-            t.push_str("collections:\n");
-            for c in &cols {
-                match (&c.problem, c.hot) {
-                    (Some(p), _) => {
-                        let _ = writeln!(t, "- {} (cannot be loaded): {p}", c.key);
-                    }
-                    (None, Some(h)) if c.unread > 0 => {
-                        let _ = writeln!(
-                            t,
-                            "- {} ({}): {h} hot; {} not read",
-                            c.key,
-                            c.lifecycle,
-                            count_files(c.unread)
-                        );
-                    }
-                    (None, Some(h)) => {
-                        let _ = writeln!(t, "- {} ({}): {h} hot", c.key, c.lifecycle);
-                    }
-                    (None, None) => {
-                        let _ = writeln!(t, "- {} ({}): archived", c.key, c.lifecycle);
-                    }
+        match &runtime {
+            Runtime::Loaded {
+                lifecycle,
+                hot,
+                entries,
+                ..
+            } => {
+                let shown = entries.len().min(ROOT_HOT_LINES);
+                let _ = writeln!(
+                    head_text,
+                    "{ROOT_LEDGER} ({lifecycle}): {shown} of {hot} open"
+                );
+                for e in entries.iter().take(ROOT_HOT_LINES) {
+                    let _ = writeln!(
+                        head_text,
+                        "  - [{}] {}",
+                        e.kind,
+                        clipped_to(&e.title, HOT_TITLE_CLIP)
+                    );
                 }
             }
+            Runtime::Missing => {
+                let _ = writeln!(
+                    head_text,
+                    "{ROOT_LEDGER}: none; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
+                );
+            }
+            Runtime::Broken(why) => {
+                let _ = writeln!(
+                    head_text,
+                    "{ROOT_LEDGER} (cannot be loaded): {}",
+                    clipped_to(why, PROBLEM_CLIP)
+                );
+            }
         }
-        if !can_end.is_empty() {
-            let _ = writeln!(t, "can end: {}", can_end.join(", "));
-        }
-        for s in &stalled {
+        // The box lines, then the folders without a box.
+        let lines: Vec<(String, bool)> = cols
+            .iter()
+            .filter(|c| c.key != ROOT_LEDGER)
+            .map(box_line)
+            .collect();
+        let mut warnings = String::new();
+        for m in missing.iter().take(MISSING_SHOWN) {
             let _ = writeln!(
-                t,
-                "stalled: {} ({} open, no commit for {} days)",
-                s.key, s.open, s.days
-            );
-        }
-        t.push_str(&verb_lines("root verbs", &root_verbs));
-        let _ = writeln!(
-            t,
-            "memory topics: {topics} (list them with memory(action=\"list\"))"
-        );
-        for m in &missing {
-            let _ = writeln!(
-                t,
+                warnings,
                 "box missing: {m} (no collection with that key has a readme)"
             );
         }
-        t.push_str(&pend.root_text());
-        t
+        if let Some(more) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
+            let _ = writeln!(warnings, "box missing: and {more} more folders");
+        }
+        // The part after: candidates, verbs, templates and the state.
+        let mut tail = candidates_line(&runtime).unwrap_or_default();
+        let core: Vec<&str> = CORE.iter().map(|v| v.name).collect();
+        let scripts: Vec<&str> = root_verbs.iter().map(|v| v.name.as_str()).collect();
+        let _ = writeln!(
+            tail,
+            "verbs: {} | root scripts: {}",
+            core.join(" "),
+            if scripts.is_empty() {
+                "none".to_string()
+            } else {
+                scripts.join(", ")
+            }
+        );
+        let templates = super::templates::load(root);
+        let names: Vec<&str> = templates
+            .templates
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        let _ = write!(tail, "templates: {}", names.join(", "));
+        if !templates.broken.is_empty() {
+            let _ = write!(
+                tail,
+                " ({} broken: codescout box new)",
+                templates.broken.len()
+            );
+        }
+        tail.push('\n');
+        let dirty = dirty.map_or("unknown".to_string(), |n| n.to_string());
+        let _ = writeln!(
+            tail,
+            "state: repository: {repository}; branch: {branch}; head: {head}; dirty paths: {dirty}; \
+             codescout: {version}; {}; os: {os}; memory topics: {topics}",
+            state_python(&python)
+        );
+        let droppable = lines.iter().filter(|(_, warning)| !warning).count();
+        // The batched paths that wait: the bounded lines, or, when they do not fit, one line.
+        // The streams that can end or stall come first in that part; they give way the same way.
+        let pending_full = format!("{}{}", streams_text(&can_end, &stalled), pend.root_text());
+        let pending_one = format!(
+            "{}{}",
+            streams_summary(&can_end, &stalled),
+            pend.root_summary()
+        );
+        // The text with the first `kept` droppable box lines; a warning is always kept.
+        let render = |kept: usize, pending: &str| -> String {
+            let mut t = head_text.clone();
+            if lines.is_empty() {
+                let _ = writeln!(
+                    t,
+                    "boxes: none (no collection besides {ROOT_LEDGER} has a readme)"
+                );
+            } else {
+                t.push_str("boxes:\n");
+            }
+            let mut seen = 0;
+            for (line, warning) in &lines {
+                if *warning {
+                    t.push_str(line);
+                } else if seen < kept {
+                    seen += 1;
+                    t.push_str(line);
+                }
+            }
+            if kept < droppable {
+                let _ = writeln!(
+                    t,
+                    "… {} more boxes (codescout box --json)",
+                    droppable - kept
+                );
+            }
+            t.push_str(&warnings);
+            t.push_str(&tail);
+            t.push_str(pending);
+            t
+        };
+        // The most box lines the cap leaves room for; none when even the bare view passes it. Box
+        // lines drop first; when not even none fits beside the full pending lines, those give way
+        // to their one-line summary.
+        [pending_full.as_str(), pending_one.as_str()]
+            .iter()
+            .flat_map(|pending| (0..=droppable).rev().map(move |kept| (kept, *pending)))
+            .map(|(kept, pending)| render(kept, pending))
+            .find(|t| t.len() <= ROOT_VIEW_CAP)
+            .unwrap_or_else(|| render(0, &pending_one))
     };
     Ok(Outcome { code: 0, stdout })
 }
@@ -851,7 +1194,7 @@ mod tests {
             .unwrap()
             .stdout;
         assert!(
-            text.contains("\n- s (stream): 1 hot; 1 file not read\n"),
+            text.contains("\n  s (stream) 1 hot; 1 file not read\n"),
             "{text}"
         );
     }
@@ -995,6 +1338,31 @@ mod tests {
         assert!(s[0]["reason"].as_str().unwrap().contains("by hand"), "{v}");
     }
 
+    // mutation: print every session of `Pending::root_text`, or drop the count of the ones left out.
+    #[test]
+    fn the_root_view_bounds_its_pending_lines_and_json_keeps_them_all() {
+        let t = batched();
+        for n in 0..6 {
+            write_as(
+                &t,
+                &format!("session-{n}"),
+                &format!("docs/x{n}.md"),
+                Some("x\n"),
+                n,
+            );
+        }
+        let text = root_view(&t, false);
+        assert_eq!(lines_with(&text, "pending: ").len(), 4, "{text}");
+        assert_eq!(
+            lines_with(&text, "pending: and"),
+            ["pending: and 3 more sessions"],
+            "{text}"
+        );
+        assert!(text.len() <= ROOT_VIEW_CAP, "{} bytes", text.len());
+        let v: Value = serde_json::from_str(&root_view(&t, true)).unwrap();
+        assert_eq!(v["pending"].as_array().unwrap().len(), 6, "{v}");
+    }
+
     // Review Focus 3. mutation: treat an absent working file as `Done` for an existing entry.
     #[test]
     fn an_existing_entry_deleted_by_hand_is_shown_stuck() {
@@ -1101,6 +1469,238 @@ mod tests {
             lines_with(&view, "torn:"),
             ["torn: s1.jsonl:2 skipped"],
             "{view}"
+        );
+    }
+
+    /// The root ledger readme of the root-view tests: kinds, the `topics` field the candidates read,
+    /// the statuses `open` and `done`.
+    const RUNTIME_README: &str = "---\ntitle: Runtime\nentry_kinds: [note, question]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nThe root ledger.\n";
+
+    /// A box readme whose body is `# Title`, a blank line and `body`.
+    fn box_readme(body: &str) -> String {
+        format!("{STREAM_README}\n# Title\n\n{body}\n")
+    }
+
+    /// `n` open runtime entries with a title of 100 characters and the topics `t0` to `t4`.
+    fn runtime_entries(n: usize) -> Vec<(String, Vec<u8>)> {
+        (0..n)
+            .map(|i| {
+                let title = format!("{i:03} {}", "w".repeat(96));
+                (
+                    format!("docs/trackers/ledgers/runtime/2026-11-{:02}-e{i:03}.md", 1 + i % 20),
+                    format!(
+                        "---\nentry_kind: note\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-{:02}\ncreated: 2026-11-{:02}\ntopics: [t0, t1, t2, t3, t4]\n---\n",
+                        1 + i % 20,
+                        1 + i % 20
+                    )
+                    .into_bytes(),
+                )
+            })
+            .collect()
+    }
+
+    fn root_text(d: &tempfile::TempDir) -> String {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let out = open_root(d.path(), Err("none"), today, false).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        out.stdout
+    }
+
+    /// A heavy tree: a 3,000-byte first paragraph of `harness.md`, 20 boxes whose first sentence has
+    /// 200 characters, one box with no sentence, `runtime` with 30 open entries of 100-character
+    /// titles that make 5 candidates, and 3 root scripts.
+    fn heavy_tree() -> tempfile::TempDir {
+        let harness = format!(
+            "# The harness\n\n{}\n\n## The rest\n\nmore\n",
+            "word ".repeat(600)
+        );
+        let sentence = format!("{}.", "s".repeat(199));
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            (".codescout/harness.md".to_string(), harness.into_bytes()),
+            (
+                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                RUNTIME_README.as_bytes().to_vec(),
+            ),
+            (
+                "docs/trackers/streams/nosentence/readme.md".to_string(),
+                STREAM_README.as_bytes().to_vec(),
+            ),
+        ];
+        for i in 0..20 {
+            files.push((
+                format!("docs/trackers/streams/b{i:02}/readme.md"),
+                box_readme(&format!("{sentence} And a second sentence.")).into_bytes(),
+            ));
+        }
+        files.extend(runtime_entries(30));
+        for s in ["s1", "s2", "s3"] {
+            files.push((
+                format!(".codescout/scripts/{s}.py"),
+                format!("\"\"\"Script {s}.\"\"\"\n").into_bytes(),
+            ));
+        }
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        checkout(&refs)
+    }
+
+    #[test]
+    fn the_root_view_fits_the_cap_on_a_heavy_tree() {
+        let text = root_text(&heavy_tree());
+        assert!(
+            text.len() <= ROOT_VIEW_CAP,
+            "{} bytes pass the cap {ROOT_VIEW_CAP}: {text}",
+            text.len()
+        );
+        assert!(text.contains("(the rest: .codescout/harness.md)"), "{text}");
+        let hot = text.lines().filter(|l| l.starts_with("  - [")).count();
+        assert_eq!(hot, ROOT_HOT_LINES, "{text}");
+        assert!(text.contains("more boxes"), "{text}");
+        assert!(text.contains("candidates: "), "{text}");
+        assert!(text.contains("root scripts: s1, s2, s3"), "{text}");
+        // A box with no sentence is still one line of the view, when the cap leaves room for it.
+        assert!(text.contains("  b00 (stream)"), "{text}");
+    }
+
+    #[test]
+    fn the_root_view_says_how_many_hot_entries_it_shows_of_how_many() {
+        let text = root_text(&heavy_tree());
+        assert!(text.contains("runtime (ledger): 8 of 30 open\n"), "{text}");
+    }
+
+    #[test]
+    fn the_root_view_routes() {
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            (
+                ".codescout/harness.md".to_string(),
+                b"# H\n\nThe harness paragraph.\n\nSecond paragraph.\n".to_vec(),
+            ),
+            (
+                "docs/trackers/ledgers/runtime/readme.md".to_string(),
+                RUNTIME_README.as_bytes().to_vec(),
+            ),
+        ];
+        for (key, first) in [
+            ("alpha", "Alpha routes here."),
+            ("beta", "Beta keeps notes."),
+            ("gamma", "Gamma is for gates."),
+        ] {
+            files.push((
+                format!("docs/trackers/streams/{key}/readme.md"),
+                box_readme(&format!("{first} The second sentence is not shown.")).into_bytes(),
+            ));
+        }
+        files.extend(runtime_entries(6));
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_slice()))
+            .collect();
+        let text = root_text(&checkout(&refs));
+        for (key, first) in [
+            ("alpha", "Alpha routes here."),
+            ("beta", "Beta keeps notes."),
+            ("gamma", "Gamma is for gates."),
+        ] {
+            assert_eq!(
+                text.matches(&format!("  {key} (stream)")).count(),
+                1,
+                "{text}"
+            );
+            assert_eq!(text.matches(first).count(), 1, "{text}");
+        }
+        assert!(!text.contains("second sentence"), "{text}");
+        assert!(!text.contains("Second paragraph"), "{text}");
+        let at = |needle: &str| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("{needle:?} is missing: {text}"))
+        };
+        let order = [
+            at("The harness paragraph."),
+            at("runtime (ledger):"),
+            at("\nboxes:\n"),
+            at("\ncandidates: "),
+            at("\nverbs: "),
+            at("\ntemplates: "),
+            at("\nstate: "),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}: {text}");
+    }
+
+    #[test]
+    fn no_runtime_ledger_names_the_remedy() {
+        let d = checkout(&[(
+            "docs/trackers/streams/s/readme.md",
+            STREAM_README.as_bytes(),
+        )]);
+        let text = root_text(&d);
+        assert!(
+            text.contains("runtime: none; make it with: codescout box new runtime --title Runtime"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn json_view_keeps_its_keys() {
+        let d = heavy_tree();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let v: Value = serde_json::from_str(
+            &open_root(d.path(), Err("none"), today, true)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        for key in [
+            "index",
+            "collections",
+            "root_verbs",
+            "memory_topics",
+            "missing_boxes",
+            "runtime_hot",
+            "candidates",
+        ] {
+            assert!(v.get(key).is_some(), "{key} is missing: {v}");
+        }
+        assert!(
+            v["index"].as_str().unwrap().contains("## The rest"),
+            "the JSON view keeps the whole index"
+        );
+        assert_eq!(v["candidates"].as_array().unwrap().len(), 5, "{v}");
+        assert_eq!(v["runtime_hot"]["hot"], 30, "{v}");
+        let b00 = v["collections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["key"] == "b00")
+            .unwrap();
+        assert!(b00["summary"].as_str().unwrap().starts_with("sss"), "{b00}");
+    }
+
+    #[test]
+    fn first_paragraph_skips_headings_and_clips_on_a_character_boundary() {
+        let text = "# Title\n\n## Sub\n\nfirst line\nsecond line\n\nnext paragraph\n";
+        assert_eq!(first_paragraph(text, 600), "first line\nsecond line");
+        assert_eq!(first_paragraph("# only a heading\n", 600), "");
+        let clipped = first_paragraph(&"é".repeat(400), 11);
+        assert!(clipped.len() <= 11, "{clipped:?}");
+        assert!(clipped.ends_with('…'), "{clipped:?}");
+        assert_eq!(first_paragraph("short", 600), "short");
+    }
+
+    #[test]
+    fn first_sentence_follows_the_frontmatter_and_the_heading() {
+        let readme = "---\ntitle: x\n---\n# Heading\n\nOne sentence here. Another follows.\n";
+        assert_eq!(first_sentence(readme, 100), "One sentence here.");
+        assert_eq!(first_sentence("---\ntitle: x\n---\n# Heading\n", 100), "");
+        assert_eq!(first_sentence("", 100), "");
+        let long = format!("# H\n\n{}\n", "a".repeat(300));
+        let got = first_sentence(&long, 100);
+        assert!(got.len() <= 100 && got.ends_with('…'), "{got:?}");
+        // A paragraph that runs over lines is one sentence stream.
+        assert_eq!(
+            first_sentence("# H\n\nA sentence that\nruns on. Next.\n", 100),
+            "A sentence that runs on."
         );
     }
 }

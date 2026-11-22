@@ -263,6 +263,7 @@ fn run_a_verb(
         }
         "list" => return read::list(root, key, &args.args, json),
         "show" => return read::show(root, key, &args.args, json),
+        "find" if args.root_form => return read::find_all(root, &args.args, json),
         "find" => return read::find(root, key, &args.args, json),
         "decisions" => return timeline::decisions(root, Some(key), &args.args, json),
         "timeline" => return timeline::timeline(root, Some(key), &args.args, json),
@@ -644,9 +645,12 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
 }
 /// Whether the call asks the semantic index: a box key, the verb `find` with `--meaning` among its
 /// arguments, and not a request for the help of `find` (any spelling of that is [`asks_for_help`],
-/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`].
+/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`]. The
+/// key-less form (`root_form`) searches every box, which no semantic query does: it stays in
+/// [`evaluate`], and `find_all` refuses `--meaning` there.
 fn is_meaning(args: &BoxArgs) -> bool {
     !is_root_command(args)
+        && !args.root_form
         && args.key.is_some()
         && args.verb.as_deref() == Some("find")
         && !asks_for_help(args)
@@ -1426,19 +1430,22 @@ mod tests {
         assert_eq!(out.code, 0, "{out:?}");
         let t = &out.stdout;
         assert!(
-            t.starts_with(&format!("{}# Harness\nIndex text.\n", core::core_line())),
+            t.starts_with(&format!(
+                "{}Index text.\n(the rest: .codescout/harness.md)\n",
+                core::core_line()
+            )),
             "{out:?}"
         );
         let repository = crate::librarian::identity::repo_name::suggest(r.path());
         for needle in [
-            format!("repository: {repository}\n"),
-            format!("codescout: {}\n", env!("CARGO_PKG_VERSION")),
-            format!("os: {} {}\n", std::env::consts::OS, std::env::consts::ARCH),
-            "dirty paths: 2\n".to_string(),
-            "python environment: unknown (no binary in a unit test)\n".to_string(),
-            "- l (ledger): 1 hot\n".to_string(),
-            "root verbs:\n- top: Top verb.\n".to_string(),
-            "memory topics: 2 (list them with memory(action=\"list\"))\n".to_string(),
+            format!("repository: {repository};"),
+            format!("codescout: {};", env!("CARGO_PKG_VERSION")),
+            format!("os: {} {};", std::env::consts::OS, std::env::consts::ARCH),
+            "dirty paths: 2;".to_string(),
+            "python environment: unknown (no binary in a unit test);".to_string(),
+            "\n  l (ledger) 1 hot  The readme body.\n".to_string(),
+            "root scripts: top\n".to_string(),
+            "memory topics: 2\n".to_string(),
         ] {
             assert!(t.contains(&needle), "missing {needle:?}: {out:?}");
         }
@@ -1471,10 +1478,7 @@ mod tests {
         };
         let out = evaluate(&args, &wt, today(), Err("-"));
         assert_eq!(out.code, 0, "{out:?}");
-        assert!(
-            out.stdout.contains("repository: the-real-name\n"),
-            "{out:?}"
-        );
+        assert!(out.stdout.contains("repository: the-real-name;"), "{out:?}");
         assert!(!out.stdout.contains("wt-folder"), "{out:?}");
     }
 
@@ -1490,7 +1494,7 @@ mod tests {
             )),
             "{out:?}"
         );
-        assert!(out.stdout.contains("root verbs: none\n"), "{out:?}");
+        assert!(out.stdout.contains("root scripts: none\n"), "{out:?}");
     }
 
     #[test]
