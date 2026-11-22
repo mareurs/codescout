@@ -166,30 +166,13 @@ fn flush_locked(
     let base = head_commit(root)?;
 
     // Each session's hold is looked up once.
-    let holds: RefCell<BTreeMap<String, bool>> = RefCell::default();
-    let held_once = |sid: &str| -> bool {
-        if let Some(h) = holds.borrow().get(sid) {
-            return *h;
-        }
-        let h = held(sid);
-        holds.borrow_mut().insert(sid.to_string(), h);
-        h
-    };
+    let held_once = held_once(held);
 
     let mut eligible: Vec<&Chain> = Vec::new();
     let mut settled: BTreeSet<String> = BTreeSet::new();
     for chain in taken {
         let path = &chain.path;
-        let verdict = match (
-            batch::head_blob(root, &base, path),
-            batch::blob_of(root, path),
-        ) {
-            (Ok(head), Ok(work)) => batch::judge(chain, &head, &work, &held_once),
-            (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
-                "{path} cannot be read ({e:#}); commit it by hand to settle it"
-            )),
-        };
-        match verdict {
+        match verdict_of(root, &base, chain, &held_once) {
             Verdict::Eligible => eligible.push(chain),
             Verdict::Done => {
                 report.done.push(path.clone());
@@ -218,6 +201,42 @@ fn flush_locked(
     Ok(report)
 }
 
+/// `held`, asked once per session: the lookup runs a git process.
+pub(super) fn held_once(held: impl Fn(&str) -> bool) -> impl Fn(&str) -> bool {
+    let memo: RefCell<BTreeMap<String, bool>> = RefCell::default();
+    move |sid: &str| -> bool {
+        if let Some(h) = memo.borrow().get(sid) {
+            return *h;
+        }
+        let h = held(sid);
+        memo.borrow_mut().insert(sid.to_string(), h);
+        h
+    }
+}
+
+/// What a flush would do with `chain` against the commit `base` and the working file: the one
+/// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
+/// says so. It reads the working file without writing it to the object store
+/// ([`batch::blob_read`]): the judge compares blob ids, and a committed blob is the recorded one,
+/// which the record already wrote.
+pub(super) fn verdict_of(
+    root: &Path,
+    base: &str,
+    chain: &Chain,
+    held: &dyn Fn(&str) -> bool,
+) -> Verdict {
+    let path = &chain.path;
+    match (
+        batch::head_blob(root, base, path),
+        batch::blob_read(root, path),
+    ) {
+        (Ok(head), Ok(work)) => batch::judge(chain, &head, &work, held),
+        (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
+            "{path} cannot be read ({e:#}); commit it by hand to settle it"
+        )),
+    }
+}
+
 /// The chains `who` takes, whole: a session's own (by id or pid), or a sweep's.
 fn taken_chains<'c>(
     root: &Path,
@@ -242,8 +261,9 @@ fn taken_chains<'c>(
 }
 
 /// The sessions a sweep takes: not live, with a session file unchanged for [`SWEEP_QUIET`] at
-/// `now`. A file changed after `now` (a clock step) is not quiet.
-fn swept_sessions(
+/// `now`. A file changed after `now` (a clock step) is not quiet. The file's age is read first, so
+/// `liveness` (a registry read) is asked only about a session whose file is old enough.
+pub(super) fn swept_sessions(
     root: &Path,
     set: &RecordSet,
     liveness: &dyn Fn(&str) -> Liveness,
@@ -251,17 +271,19 @@ fn swept_sessions(
 ) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for sid in set.by_session.keys() {
+        let name = format!("{BATCH_DIR}/{sid}.jsonl");
+        let modified = std::fs::metadata(root.join(&name)).and_then(|m| m.modified());
+        let quiet = |m: SystemTime| now.duration_since(m).is_ok_and(|age| age >= SWEEP_QUIET);
+        if modified.as_ref().is_ok_and(|m| !quiet(*m)) {
+            continue;
+        }
         if matches!(liveness(sid), Liveness::Live { .. }) {
             continue;
         }
-        let name = format!("{BATCH_DIR}/{sid}.jsonl");
-        let modified = std::fs::metadata(root.join(&name))
-            .and_then(|m| m.modified())
-            .with_context(|| format!("cannot read the change time of {name}"))?;
-        if now
-            .duration_since(modified)
-            .is_ok_and(|age| age >= SWEEP_QUIET)
-        {
+        // Only a session that is not live reports a file it cannot stat.
+        let modified =
+            modified.with_context(|| format!("cannot read the change time of {name}"))?;
+        if quiet(modified) {
             out.insert(sid.clone());
         }
     }
@@ -270,7 +292,7 @@ fn swept_sessions(
 
 /// The commit `HEAD` names. A repository with no commit is an error: a flush commits on top of
 /// `HEAD`.
-fn head_commit(root: &Path) -> Result<String> {
+pub(super) fn head_commit(root: &Path) -> Result<String> {
     let out = batch::git(root)
         .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
         .output()
@@ -539,7 +561,7 @@ fn short(sha: &str) -> &str {
 /// The lines one run prints: the commit, what stands, what moved, what failed, the stuck chains.
 /// Every line of the sweep run (not the indented paths under its commit line) starts with `sweep: `,
 /// so a reader can tell which run committed, moved, failed or left a chain stuck.
-fn run_lines(r: &FlushReport, swept: bool, lines: &mut Vec<String>) {
+pub(super) fn run_lines(r: &FlushReport, swept: bool, lines: &mut Vec<String>) {
     let mark = if swept { "sweep: " } else { "" };
     if !r.committed.is_empty() {
         let id = r.sha.as_deref().map_or("commit id unknown", short);
@@ -707,6 +729,23 @@ fn worktree_refusal(wt: &crate::memory::intent::boxes::LinkedWorktree) -> String
     )
 }
 
+/// The liveness of a session id, as the registry of the `.claude*/sessions` folders under `home`
+/// tells it (`None`: no registry, every session is unknown). The registry is read on the first
+/// question, so a caller that never asks never reads it.
+pub(super) fn liveness_from(home: Option<PathBuf>) -> Box<dyn Fn(&str) -> Liveness> {
+    let registry: std::cell::OnceCell<Option<SessionRegistry>> = std::cell::OnceCell::new();
+    Box::new(move |sid: &str| {
+        let loaded = registry.get_or_init(|| {
+            home.as_ref()
+                .map(|home| SessionRegistry::load(&default_profile_dirs(home)))
+        });
+        match loaded {
+            Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
+            None => Liveness::Unknown,
+        }
+    })
+}
+
 /// [`flush_run`] with the home directory whose `.claude*/sessions` folders the registry reads
 /// (`None`: no registry, every session is unknown).
 async fn flush_run_at(
@@ -742,11 +781,7 @@ async fn flush_run_at(
             };
         }
     }
-    let registry = home.map(|home| SessionRegistry::load(&default_profile_dirs(&home)));
-    let liveness = |sid: &str| match &registry {
-        Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
-        None => Liveness::Unknown,
-    };
+    let liveness = liveness_from(home);
     let held = |sid: &str| hold_exists(&root, sid);
     let (outcome, reason) = flush_command(
         &root,

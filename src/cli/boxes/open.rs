@@ -130,6 +130,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         .any(|kind| kind == "decision")
         .then(|| super::timeline::box_decision_counts(root, &loaded.dir))
         .flatten();
+    let pend = super::pending::read(root);
     let stdout = if json {
         let hot: Value = serde_json::from_str(&hot.stdout)?;
         let statuses: serde_json::Map<String, Value> = schema
@@ -162,6 +163,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
         if let Some((in_force, suspect)) = decisions {
             value["decisions"] = json!({"in_force": in_force, "suspect": suspect});
         }
+        pend.box_json(&loaded.dir, &mut value);
         format!("{value}\n")
     } else {
         let mut text = format!(
@@ -235,6 +237,7 @@ pub fn open_box(root: &Path, key: &str, today: NaiveDate, json: bool) -> Result<
             text.push_str(&readme);
             text.push('\n');
         }
+        text.push_str(&pend.box_text(&loaded.dir));
         text
     };
     Ok(Outcome { code: 0, stdout })
@@ -382,7 +385,8 @@ fn collections(root: &Path, today: NaiveDate) -> Vec<CollectionLine> {
 }
 
 /// The folders of `.codescout/scripts/` and `.codescout/state/` whose box is not a collection,
-/// as repo-relative paths, scripts first.
+/// as repo-relative paths, scripts first. The folder of the batched records
+/// ([`batch::BATCH_DIR`]) belongs to no box and is never listed.
 fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
     [SCRIPTS_DIR, STATE_DIR]
         .iter()
@@ -392,6 +396,7 @@ fn missing_boxes(root: &Path, live: &BTreeSet<&str>) -> Vec<String> {
                 .filter(|n| !live.contains(n.as_str()))
                 .map(move |n| format!("{base}/{n}"))
         })
+        .filter(|path| path != super::batch::BATCH_DIR)
         .collect()
 }
 
@@ -424,9 +429,10 @@ pub fn open_root(
     let root_verbs = verbs(root, None);
     let topics = memory_topics(root);
     let missing = missing_boxes(root, &live);
+    let pend = super::pending::read(root);
 
     let stdout = if json {
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "index": index,
             "repository": repository,
@@ -447,6 +453,7 @@ pub fn open_root(
             "memory_topics": topics,
             "missing_boxes": missing,
         });
+        pend.root_json(&mut value);
         format!("{value}\n")
     } else {
         let mut t = String::new();
@@ -509,6 +516,7 @@ pub fn open_root(
                 "box missing: {m} (no collection with that key has a readme)"
             );
         }
+        t.push_str(&pend.root_text());
         t
     };
     Ok(Outcome { code: 0, stdout })
@@ -535,6 +543,20 @@ mod tests {
             [".codescout/scripts/nobox".to_string()]
         );
     }
+    // mutation: drop the BATCH_DIR filter from `missing_boxes`; every root view of a checkout with
+    // batched records then says `box missing: .codescout/state/batched`.
+    #[test]
+    fn the_folder_of_the_batched_records_is_not_a_missing_box() {
+        let d = tempfile::tempdir().unwrap();
+        for p in [super::super::batch::BATCH_DIR, ".codescout/state/lost"] {
+            std::fs::create_dir_all(d.path().join(p)).unwrap();
+        }
+        assert_eq!(
+            missing_boxes(d.path(), &BTreeSet::new()),
+            [".codescout/state/lost".to_string()]
+        );
+    }
+
     #[test]
     fn pycache_is_skipped_in_every_listed_folder() {
         let d = tempfile::tempdir().unwrap();
@@ -816,5 +838,221 @@ mod tests {
                 .find(|(k, _)| *k == std::ffi::OsStr::new(var));
             assert_eq!(entry, Some((std::ffi::OsStr::new(var), None)), "{var}");
         }
+    }
+    // ---- pending and stuck batched paths --------------------------------------------------
+
+    use super::super::commit::tests::{readme_line, repo_with_readme, T};
+    use super::super::pending::fixtures::write_as;
+
+    const A: &str = "docs/trackers/ledgers/l/a.md";
+    const B: &str = "docs/trackers/ledgers/l/b.md";
+    const OLD: &str = "docs/trackers/ledgers/l/old.md";
+
+    fn batched() -> T {
+        repo_with_readme(&readme_line("commit: batched\n"))
+    }
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, 22).unwrap()
+    }
+
+    fn root_view(t: &T, json: bool) -> String {
+        open_root(t.repo.path(), Err("none"), today(), json)
+            .unwrap()
+            .stdout
+    }
+
+    fn box_view(t: &T, json: bool) -> String {
+        open_box(t.repo.path(), "l", today(), json).unwrap().stdout
+    }
+
+    fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
+        text.lines().filter(|l| l.starts_with(prefix)).collect()
+    }
+
+    // mutation: count the records of all sessions together, or print the whole session id.
+    #[test]
+    fn root_view_lists_pending_records_per_session() {
+        let t = batched();
+        write_as(&t, "abcdef0123456789", A, Some("a\n"), 1);
+        write_as(&t, "abcdef0123456789", B, Some("b\n"), 2);
+        write_as(&t, "zzzzzzzz-other", "docs/x.md", Some("x\n"), 3);
+        let text = root_view(&t, false);
+        assert_eq!(
+            lines_with(&text, "pending:"),
+            [
+                "pending: 2 records of session abcdef01",
+                "pending: 1 records of session zzzzzzzz"
+            ],
+            "{text}"
+        );
+        assert!(lines_with(&text, "stuck:").is_empty(), "{text}");
+        let v: Value = serde_json::from_str(&root_view(&t, true)).unwrap();
+        assert_eq!(
+            v["pending"],
+            json!([
+                {"session": "abcdef0123456789", "records": 2},
+                {"session": "zzzzzzzz-other", "records": 1}
+            ])
+        );
+        assert_eq!(v["stuck"], json!([]));
+    }
+
+    #[test]
+    fn a_root_view_with_nothing_batched_has_no_pending_lines_and_empty_arrays() {
+        let t = batched();
+        let text = root_view(&t, false);
+        assert!(
+            lines_with(&text, "pending:").is_empty()
+                && lines_with(&text, "stuck:").is_empty()
+                && lines_with(&text, "sweep:").is_empty(),
+            "{text}"
+        );
+        let v: Value = serde_json::from_str(&root_view(&t, true)).unwrap();
+        assert_eq!(v["pending"], json!([]));
+        assert_eq!(v["stuck"], json!([]));
+        assert!(v.get("sweep").is_none() && v.get("torn").is_none(), "{v}");
+    }
+
+    // mutation: judge against nothing (never stuck), or leave the hand commit out of the line.
+    #[test]
+    fn root_view_lists_a_stuck_path_with_its_commit_line() {
+        let t = batched();
+        write_as(&t, "s1", A, Some("a\n"), 1);
+        // An unrecorded write after the last record breaks the chain.
+        t.write(A, "a, edited by hand\n");
+        write_as(&t, "s1", B, Some("b\n"), 2); // a healthy chain beside it
+        let text = root_view(&t, false);
+        let stuck = lines_with(&text, "stuck:");
+        assert_eq!(stuck.len(), 1, "{text}");
+        assert!(
+            stuck[0].starts_with(&format!("stuck: {A}: ")) && stuck[0].contains("commit"),
+            "{}",
+            stuck[0]
+        );
+        assert!(
+            stuck[0].contains(&format!("commit {A} by hand")),
+            "{}",
+            stuck[0]
+        );
+        assert_eq!(
+            lines_with(&text, "pending:"),
+            ["pending: 2 records of session s1"],
+            "a stuck path stays pending: {text}"
+        );
+        let v: Value = serde_json::from_str(&root_view(&t, true)).unwrap();
+        let s = v["stuck"].as_array().unwrap();
+        assert_eq!(s.len(), 1, "{v}");
+        assert_eq!(s[0]["path"], A);
+        assert!(s[0]["reason"].as_str().unwrap().contains("by hand"), "{v}");
+    }
+
+    // Review Focus 3. mutation: treat an absent working file as `Done` for an existing entry.
+    #[test]
+    fn an_existing_entry_deleted_by_hand_is_shown_stuck() {
+        let t = batched();
+        // OLD exists in HEAD: the record is pre = HEAD blob, post = the edit.
+        write_as(&t, "s1", OLD, Some("old, edited\n"), 1);
+        std::fs::remove_file(t.repo.path().join(OLD)).unwrap();
+        // A new entry deleted by hand is Done (its working file equals HEAD: absent): not shown.
+        write_as(&t, "s1", A, Some("a\n"), 2);
+        std::fs::remove_file(t.repo.path().join(A)).unwrap();
+        let text = root_view(&t, false);
+        let stuck = lines_with(&text, "stuck:");
+        assert_eq!(stuck.len(), 1, "{text}");
+        assert!(
+            stuck[0].starts_with(&format!("stuck: {OLD}: ")),
+            "{}",
+            stuck[0]
+        );
+        assert!(
+            stuck[0].contains("deleted") && stuck[0].contains("commit the deletion by hand"),
+            "{}",
+            stuck[0]
+        );
+        assert!(!text.contains(A), "{text}");
+    }
+
+    #[test]
+    fn a_box_view_shows_only_its_own_stuck_paths_after_the_readme() {
+        let t = batched();
+        write_as(&t, "s1", A, Some("a\n"), 1);
+        t.write(A, "a, edited by hand\n");
+        write_as(&t, "s1", "docs/elsewhere/x.md", Some("x\n"), 2);
+        t.write("docs/elsewhere/x.md", "x, edited by hand\n");
+        let text = box_view(&t, false);
+        let stuck = lines_with(&text, "stuck:");
+        assert_eq!(stuck.len(), 1, "{text}");
+        assert!(
+            stuck[0].starts_with(&format!("stuck: {A}: ")),
+            "{}",
+            stuck[0]
+        );
+        assert!(
+            text.trim_end().ends_with(stuck[0]),
+            "the stuck line is the last line of the view: {text}"
+        );
+        assert!(lines_with(&text, "pending:").is_empty(), "{text}");
+        let v: Value = serde_json::from_str(&box_view(&t, true)).unwrap();
+        let s = v["stuck"].as_array().unwrap();
+        assert_eq!(s.len(), 1, "{v}");
+        assert_eq!(s[0]["path"], A);
+        // A box with nothing stuck still carries the key.
+        let clean = batched();
+        let v: Value = serde_json::from_str(&box_view(&clean, true)).unwrap();
+        assert_eq!(v["stuck"], json!([]));
+    }
+
+    // A repository with no commit: the view works, shows `pending:` and says in one `sweep:` line why
+    // it judged nothing.
+    #[test]
+    fn a_repository_with_no_commit_shows_pending_and_one_sweep_line_never_a_failed_view() {
+        let d = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(d.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let t = T {
+            repo: d,
+            home: tempfile::tempdir().unwrap(),
+        };
+        write_as(&t, "s1", A, Some("a\n"), 1);
+        let out = open_root(t.repo.path(), Err("none"), today(), false).unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            lines_with(&out.stdout, "pending:"),
+            ["pending: 1 records of session s1"]
+        );
+        assert!(
+            lines_with(&out.stdout, "stuck:").is_empty(),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(lines_with(&out.stdout, "sweep:").len(), 1, "{}", out.stdout);
+        let v: Value = serde_json::from_str(&root_view(&t, true)).unwrap();
+        assert_eq!(v["sweep"].as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(v["stuck"], json!([]));
+    }
+
+    #[test]
+    fn a_torn_record_line_is_one_torn_line_and_the_good_records_still_show() {
+        let t = batched();
+        write_as(&t, "s1", A, Some("a\n"), 1);
+        let file = t.repo.path().join(".codescout/state/batched/s1.jsonl");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("{not json\n");
+        std::fs::write(&file, text).unwrap();
+        let view = root_view(&t, false);
+        assert_eq!(
+            lines_with(&view, "pending:"),
+            ["pending: 1 records of session s1"]
+        );
+        assert_eq!(
+            lines_with(&view, "torn:"),
+            ["torn: s1.jsonl:2 skipped"],
+            "{view}"
+        );
     }
 }

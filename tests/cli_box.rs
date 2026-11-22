@@ -1794,15 +1794,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (decisions, flush, help, new, scratch, timeline)",
+            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (decisions, flush, help, new, scratch, timeline)",
+            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (decisions, flush, help, new, scratch, timeline)",
+            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -2395,7 +2395,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (decisions, flush, help, new, scratch, timeline); give another key",
+        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline); give another key",
         "{v}"
     );
 }
@@ -5137,7 +5137,9 @@ fn flush_is_a_reserved_key() {
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}");
     assert!(
-        shown.starts_with("NOT DONE — the key \"flush\" is reserved (flush, help, new, scratch)"),
+        shown.starts_with(
+            "NOT DONE — the key \"flush\" is reserved (batched, flush, help, new, scratch)"
+        ),
         "{shown}"
     );
     assert_eq!(
@@ -5305,4 +5307,167 @@ fn a_root_script_named_flush_does_not_shadow_the_flush_command() {
         "{shown}"
     );
     assert!(!shown.contains("RAN flush.py"), "{shown}");
+}
+
+/// Records one batched entry of the ledger `l` for the session `sid` (`mk` files it) and returns the
+/// path of the session's record file.
+fn batched_entry_by(fx: &Fixture, sid: &str) -> std::path::PathBuf {
+    let out = boxed_in(fx, Some(sid), &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    fx.root
+        .join(format!(".codescout/state/batched/{sid}.jsonl"))
+}
+
+/// Makes the file look unchanged for two hours: past the quiet hour of the sweep.
+fn age(file: &std::path::Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+// mutation: leave the `pending::read` call out of `open_root` or `open_box`; the root view then has no
+// `pending:` line and the box view no `stuck:` line.
+#[test]
+fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-view");
+    let entry = std::fs::read_to_string(&record).unwrap();
+    assert_eq!(entry.lines().count(), 1, "{entry}");
+
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(
+        root.lines()
+            .any(|l| l == "pending: 1 records of session s-view"),
+        "{root}"
+    );
+    assert!(!root.contains("stuck:"), "{root}");
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["--json"]).stdout)).unwrap();
+    assert_eq!(
+        v["pending"],
+        serde_json::json!([{"session": "s-view", "records": 1}]),
+        "{v}"
+    );
+
+    // An unrecorded write to the entry breaks its chain: stuck, in the root and in the box view.
+    let rel = git(
+        &fx.root,
+        &["ls-files", "--others", "--exclude-standard", "docs"],
+    );
+    let rel = rel.lines().next().unwrap().to_string();
+    std::fs::write(fx.root.join(&rel), "edited by hand\n").unwrap();
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(root.contains(&format!("stuck: {rel}: ")), "{root}");
+    assert!(root.contains(&format!("commit {rel} by hand")), "{root}");
+    let view = text(&boxed(&fx, &["l"]).stdout);
+    assert_eq!(
+        view.trim_end()
+            .lines()
+            .last()
+            .map(|l| l.starts_with(&format!("stuck: {rel}: "))),
+        Some(true),
+        "{view}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["l", "--json"]).stdout)).unwrap();
+    assert_eq!(v["stuck"][0]["path"], rel.as_str(), "{v}");
+}
+
+// mutation: run `pending::sweep` after the view is built (after the dispatch in `run`): the root
+// view then still lists `pending: 1 records of session s-dead`. Leave the sweep out of `run`: nothing
+// is committed. A box view never prints `pending:`, so the root view is the one that shows the order.
+#[test]
+fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-dead");
+    age(&record);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let view = text(&out.stdout);
+    assert_ne!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "the sweep committed"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    assert!(!record.exists(), "the record is gone");
+    assert!(
+        !view.contains("records of session s-dead"),
+        "the sweep ran before the view: {view}"
+    );
+    // The sweep block (the `sweep:` line and the indented path under it) closes the view.
+    let tail: Vec<&str> = view
+        .trim_end()
+        .lines()
+        .skip_while(|l| !l.starts_with("sweep: "))
+        .collect();
+    assert_eq!(tail.len(), 2, "the sweep block closes the view: {view}");
+    assert!(
+        tail[0].starts_with("sweep: committed 1 entries in l: ") && tail[1].starts_with("  docs/"),
+        "{view}"
+    );
+}
+
+// mutation: print the sweep lines on stdout for every call; `l list --json` is then not JSON.
+#[test]
+fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    age(&batched_entry_by(&fx, "s-dead"));
+    let out = boxed(&fx, &["l", "list", "--all", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_str::<serde_json::Value>(&text(&out.stdout)).unwrap_or_else(|e| {
+        panic!(
+            "stdout stays the verb's own JSON ({e}): {}",
+            text(&out.stdout)
+        )
+    });
+    assert!(
+        !text(&out.stdout).contains("sweep:"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        text(&out.stderr).contains("sweep: committed 1 entries in l: "),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+// mutation: drop the `linked_worktree` test from `pending::sweep_at`; a view from a worktree then
+// sweeps the worktree's own batched folder.
+#[test]
+fn a_view_in_a_linked_worktree_neither_flushes_nor_sweeps() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-dead");
+    age(&record);
+    let wt = fx.root.parent().unwrap().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let copy = wt.join(".codescout/state/batched");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(&record, copy.join("s-dead.jsonl")).unwrap();
+    age(&copy.join("s-dead.jsonl"));
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed_at(&fx, &wt, None, &["l"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stdout).contains("sweep:"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        !text(&out.stderr).contains("sweep:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert!(record.exists() && copy.join("s-dead.jsonl").exists());
 }

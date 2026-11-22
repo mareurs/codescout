@@ -115,6 +115,16 @@ pub(super) fn git(root: &Path) -> Command {
 /// that does not exist is `Absent`; a symbolic link or anything that is not a regular file is an
 /// error, as is any other failure to read it.
 pub fn blob_of(root: &Path, rel: &str) -> Result<Blob> {
+    blob_with(root, rel, true)
+}
+
+/// [`blob_of`] without the write: the id the working file would have, for a caller that only
+/// compares (a judge, a view). The object store is left as it was.
+pub fn blob_read(root: &Path, rel: &str) -> Result<Blob> {
+    blob_with(root, rel, false)
+}
+
+fn blob_with(root: &Path, rel: &str, write: bool) -> Result<Blob> {
     check_rel(rel)?;
     let full = root.join(rel);
     let meta = match std::fs::symlink_metadata(&full) {
@@ -128,8 +138,13 @@ pub fn blob_of(root: &Path, rel: &str) -> Result<Blob> {
     if !meta.is_file() {
         bail!("{rel} is not a regular file");
     }
-    let out = git(root)
-        .args(["hash-object", "-w", "--", rel])
+    let mut cmd = git(root);
+    cmd.arg("hash-object");
+    if write {
+        cmd.arg("-w");
+    }
+    let out = cmd
+        .args(["--", rel])
         .output()
         .context("cannot run git hash-object")?;
     if !out.status.success() {
@@ -920,6 +935,25 @@ mod tests {
             .status()
             .unwrap();
         assert!(present.success(), "blob_of must write the object");
+    }
+
+    // mutation: pass `-w` in `blob_with` for `write == false`; the view then writes objects.
+    #[test]
+    fn blob_read_names_the_blob_and_writes_nothing() {
+        let dir = repo();
+        let root = dir.path();
+        put(root, "d/a.md", "read only\n");
+        let expected = g(root, &["hash-object", "--", "d/a.md"]);
+        assert_eq!(
+            blob_read(root, "d/a.md").unwrap(),
+            Blob::Id(expected.clone())
+        );
+        let present = git(root)
+            .args(["cat-file", "-e", &expected])
+            .status()
+            .unwrap();
+        assert!(!present.success(), "blob_read must not write the object");
+        assert_eq!(blob_read(root, "d/none.md").unwrap(), Blob::Absent);
     }
 
     #[test]

@@ -216,8 +216,8 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
     );
     let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
-    // `help`, `new`, `decisions` and `timeline` make a box unreachable (a finding); `scratch` is
-    // only noted.
+    // `help`, `new`, `decisions`, `timeline` and `batched` make a box unreachable or share its
+    // folder (a finding); `scratch` is only noted.
     let reserved = RESERVED_KEYS.contains(&key);
     let reserved_key = (reserved && key != SCRATCH_KEY).then(|| key.to_string());
     let notes = if reserved && key == SCRATCH_KEY {
@@ -641,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_box_keyed_help_or_new_is_a_finding() {
-        for key in ["help", "new", "decisions", "timeline"] {
+        for key in ["batched", "help", "new", "decisions", "timeline"] {
             let r = Repo::with_key(key);
             let f = findings(r.0.path(), key).unwrap();
             assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");

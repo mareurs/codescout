@@ -42,6 +42,7 @@ pub mod flush;
 mod names;
 pub mod new;
 pub mod open;
+pub mod pending;
 pub mod read;
 pub mod record;
 pub mod run_verb;
@@ -834,7 +835,9 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let session = Session::from_env();
     let started_at = crate::usage::db::now_timestamp();
     let timer = std::time::Instant::now();
-    let done = if is_make(&args) {
+    // Before the call, so a view shows what is left; the lines go with the answer below.
+    let sweep_lines = pending::sweep(&args, &cwd).await;
+    let mut done = if is_make(&args) {
         make_run(&args, &cwd, &session).await
     } else if is_write(&args) {
         write_run(&args, &cwd, &session).await
@@ -851,6 +854,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             &session,
         )
     };
+    pending::attach(&args, &mut done.outcome, &sweep_lines);
     record_box_run(
         &args,
         &done,
