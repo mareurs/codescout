@@ -1014,7 +1014,7 @@ mod tests {
         let text = root_text(&r);
         assert!(text.contains("\ncan end: a, e\n"), "{text}");
         assert!(
-            text.find("collections:").unwrap() < text.find("can end:").unwrap(),
+            text.find("boxes:").unwrap() < text.find("can end:").unwrap(),
             "the existing root text comes first: {text}"
         );
         let json: Value = serde_json::from_str(
