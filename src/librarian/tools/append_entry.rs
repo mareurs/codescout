@@ -4394,10 +4394,7 @@ mod taxonomy_recipes {
                     }
                 };
                 let Some(prefix) = id_prefix else {
-                    scan.failures.push(format!(
-                        "{at}: the append_entry call passes no id_prefix=\"…\", so nothing says which \
-                     ledger namespace it writes"
-                    ));
+                    scan.failures.push(no_id_prefix_finding(&at));
                     continue;
                 };
                 if !is_citable_entry_prefix(&prefix) {
@@ -4928,6 +4925,18 @@ mod taxonomy_recipes {
         out
     }
 
+    /// The finding for a ledger call that passes no `id_prefix`. A sentence that only QUOTES the
+    /// call shape in backticks reads as a call to the scanner, which cannot tell a quote from a
+    /// call, and the writer of such a sentence wrote no call and has nothing to correct, so the text
+    /// names that cause beside the one it assumes. The recipe of a ledger names the repair in words.
+    fn no_id_prefix_finding(at: &str) -> String {
+        format!(
+            "{at}: the append_entry call passes no id_prefix=\"…\", so nothing says which ledger \
+             namespace it writes. If this line only quotes the call shape in prose, the scanner \
+             reads the quote as a call: name the recipe in words and leave the shape out"
+        )
+    }
+
     /// A call whose arguments, after the opener's own `action="append_entry"` / `append_entry`, are
     /// only an ellipsis is a sentence ABOUT the form, not a recipe anyone could follow:
     /// `doc(action="append_entry", …)` in a ledger's how-to line. It is counted, never skipped, and
@@ -5017,10 +5026,7 @@ mod taxonomy_recipes {
                     continue;
                 }
                 let Some(prefix) = top_level_arg(args, "id_prefix") else {
-                    scan.failures.push(format!(
-                        "{here}: the append_entry call passes no id_prefix=\"…\", so nothing says which \
-                     ledger namespace it writes"
-                    ));
+                    scan.failures.push(no_id_prefix_finding(&here));
                     continue;
                 };
                 if !is_citable_entry_prefix(&prefix) {
@@ -5735,6 +5741,28 @@ mod taxonomy_recipes {
             "{:?}",
             scan.failures
         );
+    }
+
+    /// FR (inbox 2026-11-21): a prose quote of the call shape is reported as a call with no
+    /// `id_prefix`, and the finding named only the writer's assumed mistake. It now names the
+    /// quoted-shape cause too, at both scan sites (a ledger recipe and a sidecar prompt).
+    #[test]
+    fn a_no_id_prefix_finding_names_a_quoted_call_shape_as_a_possible_cause() {
+        let scan = ledger_scan_of(
+            "entry_prefix: F\n",
+            r#"doc(action="append_entry", id="x", title="t")"#,
+            None,
+        );
+        assert_eq!(scan.failures.len(), 1, "{:?}", scan.failures);
+        assert!(
+            scan.failures[0].contains("passes no id_prefix")
+                && scan.failures[0].contains("quotes the call shape in prose"),
+            "{:?}",
+            scan.failures
+        );
+        let text = no_id_prefix_finding("`x` prompt, call 1");
+        assert!(text.starts_with("`x` prompt, call 1: "), "{text}");
+        assert!(text.contains("name the recipe in words"), "{text}");
     }
 
     #[test]
