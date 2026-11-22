@@ -54,6 +54,8 @@ The measurement above.
 Done in `8408d0413`: `run_verb_with` sets `PYTHONUNBUFFERED=1` on the child it starts (`src/cli/boxes/run_verb.rs`). `run_script` is not changed, because its stdout is not a pipe of its own. A descendant that the script starts inherits the variable; that only makes its stdout unbuffered.
 
 ## Tests added
+Checked on the rebuilt release binary (2026-11-22 10:16): a verb that prints `early-line` without a flush and then sleeps 8 s. The caller read `early-line` after 0.3 s, and the verb ended after 8.3 s. Without the fix the line would have arrived at the end.
+
 `a_verb_line_printed_without_a_flush_reaches_the_caller_before_the_verb_ends` in `tests/cli_box.rs`. The verb prints one line, then waits for a file that the test writes only after it has read that line, so the test has no clock dependence except a 10 s timeout. RED before the fix (10.27 s, "no line within 10 s while the verb was still running"), GREEN after (`cli_box`: 62 passed). Gate on 2026-11-22, all lanes exit 0 (`FMT=0 CLIPPY=0 LEAN=0 DEFAULT=0`, Python 2279 passed).
 
 ## Fix provenance

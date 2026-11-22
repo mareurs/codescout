@@ -52,6 +52,8 @@ Done in `065467bbb`: `run_verb_with` starts the child under `signals::Watch` (th
 ## Tests added
 In `tests/cli_box.rs`: `a_sigterm_to_the_box_alone_reaches_the_verb_and_its_cleanup_line_reaches_the_caller` and `a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller`, over the helper `interrupt_a_running_verb`. The verb prints `started`, then waits; on SIGTERM or SIGINT it prints `cleanup-line` and exits 3. Both tests were RED before the fix ("the cleanup line was lost: \"\"") and are GREEN after (`cli_box`: 64 passed).
 
+Checked on the rebuilt release binary (2026-11-22 10:16, `signal-probe.py` of the Symptom section, run unchanged): `[group-sigint] box_exit=3 stdout_after_signal='cleanup-line' marker=True` and `[box-only-sigterm] box_exit=3 stdout_after_signal='cleanup-line' marker=True`. Before the fix these were exit -2 and -15, no output, and no marker in the SIGTERM case.
+
 Not tested: the process-group SIGHUP case, and a second signal that arrives while the verb is already cleaning up (`Watch` forwards each signal a process sends and never escalates, so a verb that ignores the first signal is never killed by the box). Not explained: the first full gate after the buffering fix (`8408d0413`) showed LEAN=100 and its failing test names were lost because the output was cut with `tail`; the lean lane has passed on every run since (12277, 12287).
 
 ## Fix provenance
