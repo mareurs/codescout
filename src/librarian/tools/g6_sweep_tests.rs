@@ -9,7 +9,8 @@
 //! a `mutates` edge), `state_at` (a `**Supersedes:**` relation), `workspace_state_at` (through
 //! the `librarian` tool), `event_create` and `event_list` (an event with `also_mutates`), and the
 //! writes `create`, `update`, `augment`, `append_entry`, `update_entry` and `link` (a
-//! `supersedes` link). `get` also runs by the hex id, so its `id_note` echo is reached, and on
+//! `supersedes` link), and last the derived `link_scan` report over a document that quotes a
+//! 16-hex id in prose. `get` also runs by the hex id, so its `id_note` echo is reached, and on
 //! the created document, whose frontmatter holds its hex id.
 //!
 //! Not swept, because the whole action is outside E4c2-R1 (each one shows a 16-hex id on the
@@ -90,6 +91,15 @@ const ALLOWLIST: &[Allowed] = &[
         pointer: "/workspace_state_at/scope/git_root",
         owner: UNOWNED,
     },
+    // The derived `link_scan` lint quotes each legacy form as the file writes it (spec § grammar:
+    // "`link_scan` reports them as lint with the grammar form to use"), so the `raw` of a
+    // `hex_id` item is that 16-hex id by design: it is the text to replace, not a name the output
+    // gives a document (the item names its document by `key` and `rel_path`, the target by
+    // `cite_as`). It stays while files quote hex ids, so no plan removes the field.
+    Allowed {
+        pointer: "/link_scan/legacy_forms/items/*/raw",
+        owner: UNOWNED,
+    },
 ];
 
 /// The owner of an allowed place no plan names (the `scope` block names the checkout).
@@ -145,6 +155,8 @@ const NEW_PLAN: &str = "docs/specs/new-plan.md";
 const PRIOR_PLAN: &str = "docs/specs/prior-plan.md";
 const TRACKER_REL: &str = "docs/trackers/ledger.md";
 const BUG: &str = "docs/issues/open-bug.md";
+/// The document the derived `link_scan` lints: it quotes a 16-hex id in prose.
+const LEGACY_REL: &str = "docs/specs/legacy.md";
 
 /// The items a structured `find` lists in the fixture before any write: its documents but
 /// `old-plan`, whose `status: superseded` the default `find` leaves out (measured 2026-11-20).
@@ -401,6 +413,20 @@ async fn sweep_outputs(root: &Path, ctx: &ToolContext) -> Value {
         )
         .await,
     );
+    // The derived `link_scan` report (final review t4m5), last: the document it lints, which
+    // quotes `beta`'s 16-hex id in prose, is written here so that no output above reads it.
+    std::fs::write(
+        root.join(LEGACY_REL),
+        format!("# Legacy\n\nSee {}.\n", id_at(root, BETA)),
+    )
+    .unwrap();
+    put(
+        "link_scan",
+        Librarian
+            .call(ctx, json!({"action": "link_scan"}))
+            .await
+            .unwrap_or_else(|e| panic!("link_scan: {e:#}")),
+    );
     Value::Object(out)
 }
 
@@ -594,6 +620,11 @@ async fn no_derived_path_output_names_a_document_by_hex_or_absolute_path() {
         ("/get/links/incoming/0/key", "beta"),
         ("/get_by_hex/links/outgoing/0/key", "beta"),
         ("/get_by_hex/links/incoming/0/key", "beta"),
+        // Final review t4m5: the derived `link_scan` names the linting document by key and the
+        // quoted id's document by its grammar form.
+        ("/link_scan/legacy_forms/items/0/key", "legacy"),
+        ("/link_scan/legacy_forms/items/0/form", "hex_id"),
+        ("/link_scan/legacy_forms/items/0/cite_as", "[[beta]]"),
     ] {
         assert_eq!(
             outputs.pointer(pointer),
