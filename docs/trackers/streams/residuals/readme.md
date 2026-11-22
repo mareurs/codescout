@@ -30,6 +30,7 @@ statuses:
   done: terminal
   wontfix: terminal
   superseded: terminal
+  promoted: terminal
 ---
 
 # Residuals

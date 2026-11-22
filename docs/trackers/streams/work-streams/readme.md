@@ -13,6 +13,7 @@ statuses:
   blocked: blocked
   done: terminal
   dropped: terminal
+  promoted: terminal
 ---
 
 # Work streams

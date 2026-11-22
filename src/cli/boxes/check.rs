@@ -32,8 +32,13 @@ use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
 use crate::librarian::frontmatter;
 use crate::librarian::identity::key::is_folder_index;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, Unread};
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::log::log_disagreement;
+use crate::librarian::lifecycle::relations::relation_labels;
+
+/// The status `promote` writes, and the label of the line that names where the entry went.
+const PROMOTED: &str = "promoted";
+const PROMOTED_TO: &str = "Promoted to";
 
 /// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
 /// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
@@ -82,6 +87,9 @@ pub struct Findings {
     /// `check_box()` show it: the binary answers `codescout box <that key>` before it looks up a
     /// box, so no command line reaches `check` of such a box.
     pub reserved_key: Option<String>,
+    /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
+    /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
+    pub promoted_without_target: Vec<String>,
     /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
     /// `scratch`.
     pub notes: Vec<String>,
@@ -103,6 +111,7 @@ impl Findings {
             && self.readme_over_budget.is_none()
             && self.reserved_key.is_none()
             && self.tag_drift.is_empty()
+            && self.promoted_without_target.is_empty()
     }
 }
 
@@ -161,6 +170,26 @@ fn readme_body_bytes(root: &Path, dir: &str) -> Option<(String, usize)> {
         Err(_) => text.len(),
     };
     Some((format!("{dir}/{name}"), bytes))
+}
+
+/// The key of each entry of the collection (archived ones included) whose status is `promoted` and
+/// whose text has no `**Promoted to:**` line (D2 of the box lifetimes design). An entry file that
+/// cannot be read is already an `unread` finding, so it is skipped here.
+fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    loaded
+        .tree
+        .collections
+        .iter()
+        .filter(|c| c.dir == loaded.dir)
+        .flat_map(|c| &c.entries)
+        .filter(|e| e.meta.status == PROMOTED)
+        .filter(|e| {
+            std::fs::read_to_string(root.join(&e.rel_path))
+                .map(|text| !relation_labels(&text).values().any(|l| l == PROMOTED_TO))
+                .unwrap_or(false)
+        })
+        .map(|e| e.key.to_string())
+        .collect()
 }
 
 /// The findings for the live collection `key`.
@@ -227,6 +256,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     } else {
         Vec::new()
     };
+    let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
         scope: format!(
             "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders.",
@@ -241,6 +271,7 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         readme_path: readme_path.unwrap_or_default(),
         readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
         reserved_key,
+        promoted_without_target,
         notes,
         tag_drift,
     })
@@ -293,6 +324,15 @@ fn render_text(f: &Findings) -> String {
             )
         })
         .collect();
+    let promoted: Vec<String> = f
+        .promoted_without_target
+        .iter()
+        .map(|key| {
+            format!(
+                "{key} has the status promoted and no **Promoted to:** line; add the line or set another status"
+            )
+        })
+        .collect();
     for (label, list) in [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
@@ -303,6 +343,7 @@ fn render_text(f: &Findings) -> String {
         ("readme over budget", &over_budget),
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
+        ("promoted without a target", &promoted),
     ] {
         push_list(&mut text, label, list);
     }
@@ -387,6 +428,7 @@ pub fn check_box(
                 })),
                 "reserved_key": f.reserved_key,
                 "tag_drift": f.tag_drift,
+                "promoted_without_target": f.promoted_without_target,
                 "notes": f.notes,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
@@ -724,6 +766,83 @@ mod tests {
             text.contains("l/archive/2026-10-01-b.md: the log ends at \"open\""),
             "{text}"
         );
+    }
+    const PROMOTING_README: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, promoted: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    /// A box whose readme declares `promoted: terminal`, with one entry `a` of status `promoted`
+    /// whose body is `body`.
+    fn promoted_entry(body: &str) -> Repo {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", PROMOTING_README);
+        r.write(
+            "docs/trackers/ledgers/l/a.md",
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: promoted\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nclosed: 2026-11-10\n---\n{body}"
+            ),
+        );
+        r
+    }
+
+    #[test]
+    fn check_reports_a_promoted_entry_with_no_promoted_to_line() {
+        let r = promoted_entry("The text of the entry.\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- a has the status promoted and no **Promoted to:** line; add the line or set another status\n"
+            ),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.promoted_without_target, ["a"]);
+    }
+
+    #[test]
+    fn check_accepts_a_promoted_entry_with_a_promoted_to_line() {
+        let r = promoted_entry("**Promoted to:** [[other]]\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(findings(r.0.path(), "l")
+            .unwrap()
+            .promoted_without_target
+            .is_empty());
+    }
+
+    #[test]
+    fn check_accepts_a_promoted_to_line_with_a_file_path() {
+        let r = promoted_entry("**Promoted to:** docs/x.md\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn a_promoted_to_label_that_is_prose_or_code_does_not_count() {
+        for body in [
+            "Note: **Promoted to:** [[other]]\n",
+            "```\n**Promoted to:** [[other]]\n```\n",
+        ] {
+            let r = promoted_entry(body);
+            let (text, o) = r.check(false);
+            assert_eq!(o.code, 1, "{body}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_not_promoted_needs_no_promoted_to_line() {
+        let r = Repo::new();
+        r.entry("a", "open", &[]);
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.promoted_without_target.is_empty());
+    }
+
+    #[test]
+    fn the_promoted_finding_is_in_json() {
+        let r = promoted_entry("The text of the entry.\n");
+        let (_, o) = r.check(true);
+        assert_eq!(o.code, 1, "{}", o.stdout);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["promoted_without_target"], serde_json::json!(["a"]));
     }
 
     #[test]
