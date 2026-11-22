@@ -2332,7 +2332,9 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
-    let commit = format!("git commit -m \"docs(trackers): residuals: now {key}\" -- {rel}");
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: now {key}' -- {rel}"
+    );
     assert_eq!(lines, [key.as_str(), commit.as_str()], "{stdout}");
     let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
     assert!(entry.contains("## Now\n\nfresh state"), "{entry}");
@@ -2366,7 +2368,9 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
     );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
-    let commit = format!("git commit -m \"docs(trackers): residuals: edit {key}\" -- {rel}");
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: edit {key}' -- {rel}"
+    );
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
         [key.as_str(), commit.as_str()]
@@ -2406,6 +2410,64 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
         assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
         assert!(stdout.contains(says), "{stdout}");
         assert_eq!(std::fs::read_to_string(fx.root.join(&rel)).unwrap(), before);
+    }
+}
+
+const PLAIN: &str = "---\ntitle: Plain\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+// mutation: print `git commit … -- <path>` without the `git add -- <path> &&` before it.
+#[test]
+fn the_printed_line_commits_an_entry_that_git_does_not_track_yet() {
+    let fx = fixture();
+    residuals_box(&fx);
+    // A box whose readme does not say `commit: new-entries`: `add` leaves its entry untracked.
+    let dir = fx.root.join("docs/trackers/ledgers/plain");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), PLAIN).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "plain box"]);
+    let file = body_file(&fx, "## Goal\n\nkeep me\n");
+    let out = boxed(
+        &fx,
+        &["plain", "add", "--title", "Fresh", "--text", "body", &file],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let key = text(&out.stdout).trim_end().to_string();
+    let rel = format!("docs/trackers/ledgers/plain/{key}.md");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("?? {rel}"),
+        "the entry is not tracked"
+    );
+    for args in [
+        vec!["plain", "now", &key, "{\"text\": \"fresh\"}"],
+        vec!["plain", "edit", &key, "--old", "keep me", "--new", "kept"],
+    ] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+        let line = stdout.lines().nth(1).unwrap();
+        assert_eq!(stdout.lines().count(), 2, "one line: {stdout}");
+        assert!(
+            line.starts_with(&format!("git add -- {rel} && git commit -m ")),
+            "{line}"
+        );
+        // A file that a peer staged stays out of the commit.
+        std::fs::write(fx.root.join("peer.txt"), "peer\n").unwrap();
+        git(&fx.root, &["add", "peer.txt"]);
+        let done = run_printed_commit(&fx, line);
+        assert!(done.status.success(), "{line}\n{}", text(&done.stderr));
+        assert_eq!(
+            git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]),
+            rel,
+            "the commit holds the entry alone"
+        );
+        assert_eq!(
+            git(&fx.root, &["diff", "--cached", "--name-only"]),
+            "peer.txt"
+        );
+        git(&fx.root, &["reset", "-q", "peer.txt"]);
+        std::fs::remove_file(fx.root.join("peer.txt")).unwrap();
     }
 }
 
