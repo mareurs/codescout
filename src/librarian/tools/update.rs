@@ -631,20 +631,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         }
         None => original,
     };
-    // A file with no frontmatter block (a zero-byte leftover of a failed create) would be
-    // re-serialized from a default frontmatter: an empty block while the row keeps the id and
-    // kind, so doctor's id check flags it and `doc(get)` disagrees with the file. Seed the block
-    // with the identity the catalog row already holds; the patch applies on top of it.
-    let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none() {
-        let seed = crate::librarian::frontmatter::Frontmatter {
-            id: Some(row.id.clone()),
-            kind: Some(row.kind.clone()),
-            ..Default::default()
-        };
-        crate::librarian::frontmatter::write(&seed, &original)
-    } else {
-        original
-    };
     // A bug that becomes `fixed`, `mitigated` or `wontfix` must carry the day it closed:
     // `tests/issue_frontmatter.rs` refuses `status: fixed` without `closed: YYYY-MM-DD`, and the
     // bug template asks for it on all three. The server knows the date, so it writes it rather
@@ -675,6 +661,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             );
         }
     }
+    // A file with no frontmatter block would be re-serialized from a default frontmatter when the
+    // patch writes a field: an empty block while the row keeps the id and kind, so doctor's id
+    // check flags it and `doc(get)` disagrees with the file. Seed the block with the identity the
+    // catalog row already holds; the patch applies on top of it. Seeded for a file with no text (a
+    // zero-byte leftover of a failed create) and for a patch that writes a field. NOT for a body
+    // patch on a file that holds text: such a file is its body, and a block of `id` and
+    // `kind` would be written around a file nobody asked to change that way.
+    // Placed after the `closed` stamp above, which writes a field into the patch.
+    let original = if crate::librarian::frontmatter::parse(&original)?.0.is_none()
+        && (original.trim().is_empty() || patch_changes_frontmatter(&a.patch))
+    {
+        let seed = crate::librarian::frontmatter::Frontmatter {
+            id: Some(row.id.clone()),
+            kind: Some(row.kind.clone()),
+            ..Default::default()
+        };
+        crate::librarian::frontmatter::write(&seed, &original)
+    } else {
+        original
+    };
     let patch = &a.patch;
 
     if patch.body.is_some() && patch.body_edits.is_some() {
@@ -742,6 +748,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     let new_content = if let Some(new_body) = &patch.body {
         let (fm_opt, old_body) = crate::librarian::frontmatter::parse(&original)?;
+        let has_block = fm_opt.is_some();
         let mut fm = fm_opt.unwrap_or_default();
         apply_frontmatter_patch(&mut fm, patch);
         let actual_body = match crate::librarian::catalog::augmentation::get(&cat, &a.id)? {
@@ -765,9 +772,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         } else {
             Some(original.clone())
         };
-        preserved_head
-            .and_then(|head| crate::librarian::frontmatter::replace_body(&head, &rendered_body))
-            .unwrap_or_else(|| crate::librarian::frontmatter::write(&fm, &rendered_body))
+        // A document with no frontmatter block is its body (as `rekey` treats it). A patch that
+        // sets no field has nothing to put in a block, so writing one would invent `id` and
+        // `kind: unknown` around a file nobody asked to change that way.
+        if !has_block && !patch_changes_frontmatter(patch) {
+            rendered_body.trim_start_matches('\n').to_string()
+        } else {
+            preserved_head
+                .and_then(|head| crate::librarian::frontmatter::replace_body(&head, &rendered_body))
+                .unwrap_or_else(|| crate::librarian::frontmatter::write(&fm, &rendered_body))
+        }
     } else if let Some(edits) = &patch.body_edits {
         let mut working = original.clone();
         if patch_changes_frontmatter(patch) {
@@ -3051,6 +3065,72 @@ text
             Some("Keep"),
             "title should be unchanged"
         );
+    }
+
+    /// A document with no frontmatter block is its body: a body patch that sets no field must not
+    /// invent a block (`id`, `kind: unknown`) around it. `replace_body` returns `None` for such a
+    /// file, and the fallback `write(&fm, …)` used to emit one.
+    // mutation: fall back to `write` for every document without a block; drop the field check so
+    // a patch that sets a field also leaves the file bare.
+    #[tokio::test]
+    async fn a_body_patch_on_a_file_without_frontmatter_adds_no_frontmatter() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
+            &ctx,
+            serde_json::json!({
+                "repo": "r", "rel_path": "bare.md",
+                "kind": "spec", "title": "Bare", "body": "old body"
+            }),
+        )
+        .await
+        .unwrap();
+        let id = v["id"].as_str().unwrap().to_string();
+        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        // The file as a person left it: a heading and text, no frontmatter.
+        std::fs::write(&row.abs_path, "# Plain\n\nsee old path\n").unwrap();
+
+        call(
+            &ctx,
+            serde_json::json!({"id": id, "patch": {"body": "# Plain\n\nsee new path"}}),
+        )
+        .await
+        .unwrap();
+
+        let on_disk = std::fs::read_to_string(&row.abs_path).unwrap();
+        assert_eq!(on_disk, "# Plain\n\nsee new path\n");
+    }
+
+    #[tokio::test]
+    async fn a_body_patch_that_sets_a_field_on_a_file_without_frontmatter_writes_the_block() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        let v = crate::librarian::tools::create::call(
+            &ctx,
+            serde_json::json!({
+                "repo": "r", "rel_path": "bare2.md",
+                "kind": "spec", "title": "Bare", "body": "old body"
+            }),
+        )
+        .await
+        .unwrap();
+        let id = v["id"].as_str().unwrap().to_string();
+        let row = artifact::get(&ctx.catalog.lock(), &id).unwrap().unwrap();
+        std::fs::write(&row.abs_path, "# Plain\n\ntext\n").unwrap();
+
+        call(
+            &ctx,
+            serde_json::json!({"id": id, "patch": {"body": "# Plain\n\nnew", "title": "Named"}}),
+        )
+        .await
+        .unwrap();
+
+        let on_disk = std::fs::read_to_string(&row.abs_path).unwrap();
+        assert!(
+            on_disk.starts_with("---\n"),
+            "the field needs a block: {on_disk}"
+        );
+        assert!(on_disk.contains("title: Named"), "{on_disk}");
     }
 
     #[tokio::test]
