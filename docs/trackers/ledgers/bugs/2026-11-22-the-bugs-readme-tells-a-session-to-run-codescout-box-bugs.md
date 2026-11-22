@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: The bugs readme tells a session to run codescout box bugs add, a verb that does not exist on experiments
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:71d13fb6-69a1-4c81-a031-75bc3b531573'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: low
 status_since: 2026-11-22
 ---
@@ -22,6 +24,11 @@ status_since: 2026-11-22
 
 **Fix:** either land box core part 2, or until then make "How to add" give the working call: `codescout call doc '{"action":"create","collection":"bugs","kind":"bug","title":"..."}' --text body - <<'EOF'` ... `EOF`, then a commit by pathspec. This entry was filed with that call.
 
-**Tests added:** none yet. A test could compare the verbs a readme names with the verbs `codescout box <key>` lists.
+**Tests added:** none; `codescout box bugs check` reads the readme, but no test compares the verbs a readme names with the verbs the box lists.
 
-**Resume:** decide with the box-core-part-2 owner (session `913e8652`) whether the readme waits for the landing or changes now.
+**Resume:** none. The readme now gives the working call; it changes again when box core part 2 lands.
+
+## Fix provenance
+
+- **SHA:** `58b761cd5` (`experiments`)
+- **patch-id:** `b7bafece2676a52a027adfa52b9ee44ee3ffcf10`
