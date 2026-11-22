@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: memory(action="reviewed") re-hashes every anchor of a topic and answers "ok" without naming the paths whose content had changed
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
 ---
@@ -63,16 +65,15 @@ Result of each call: `"ok"`. Diffs: `git diff -U1` on `architecture.anchors.toml
 
 ## Fix
 
-Not started. Two candidates, none chosen:
+The first candidate: `refresh_hashes` (`src/memory/anchors.rs`) returns `Refreshed { dropped_machine_local, changed }`, where `changed` holds every kept anchor whose stored hash differed from the file. The `refresh_anchors` arm (`src/tools/memory/mod.rs`) answers a plain `"ok"` when nothing changed and nothing was dropped, and otherwise `{status, rehashed_changed, dropped_machine_local?, hint}`. The description of `reviewed` in `long_docs` says what it returns.
 
-- Return the paths whose hash differed from the stored one, in the same shape as `dropped_machine_local`, for example `rehashed_changed`.
-- Accept an optional `path` or `paths` argument that limits the re-hash to those paths.
-
-Deleted files are also dropped from the sidecar without a word (the doc comment calls it pre-existing behaviour). That part of the same gap is not in scope of the symptom above.
+Not done: the second candidate, an optional `path` or `paths` argument that limits the re-hash. It would add a parameter to the tool; the answer now lets the caller see what was accepted. Deleted files are still dropped from the sidecar without a word, as the entry said was out of scope.
 
 ## Tests added
 
-N/A. No fix yet.
+- `src/memory/anchors.rs`, `refresh_hashes_names_the_anchors_whose_hash_changed_and_only_those`: three anchors, two stale and one current; `changed` names the two, a second call names none. Red before the fix (`left: []`).
+- `src/tools/memory/tests/intent.rs`, `reviewed_names_every_anchored_path_whose_hash_had_changed` (the case of this entry: two paths drifted, both are named; red before the fix, the answer was a plain `ok`) and `reviewed_on_a_topic_with_no_changed_anchor_answers_plain_ok`.
+- Two existing tests asserted a plain `ok` after a changed anchor, which is the behaviour of this entry, and now assert `rehashed_changed`: `reviewed_clears_staleness_as_refresh_anchors_does` and `refresh_anchors_clears_staleness` (`src/tools/memory/tests.rs`).
 
 ## Workarounds
 
@@ -81,7 +82,12 @@ N/A. No fix yet.
 
 ## Resume
 
-Decide between the two candidates under Fix. For the first one, read `refresh_hashes` at `src/memory/anchors.rs:471` and add a pre-write comparison of `a.hash` with the new hash; the caller is `src/tools/memory/mod.rs:1572`. Then extend `reviewed_clears_staleness_as_refresh_anchors_does` to anchor two paths and change both.
+None. Fixed.
+
+## Fix provenance
+
+- **SHA:** 2d8fb409a (experiments)
+- **patch-id:** d8545187a5d5c9e5e0bb77edeca06c67f70ba67d
 
 ## References
 
