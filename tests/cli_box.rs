@@ -1756,6 +1756,49 @@ fn project_after_the_template_name_is_refused_with_where_it_goes() {
     assert!(!fx.root.join("docs/trackers").exists());
 }
 
+/// The placement refusal is the first check: it fires outside a repository and in a repository
+/// without the template too, where the project or the template lookup used to fail first. The
+/// `--project=<dir>` spelling gets it as well.
+#[test]
+fn project_after_the_template_name_is_refused_before_the_project_and_the_template_are_looked_up() {
+    let fx = repo_fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let root = fx.root.to_str().unwrap();
+    let equals = format!("--project={root}");
+    for (dir, args) in [
+        (
+            &fx.root,
+            vec!["new", "nope", "k", "--title", "T", "--project", root],
+        ),
+        (
+            &fx.root,
+            vec!["new", "nope", "k", "--title", "T", equals.as_str()],
+        ),
+        (
+            &fx.root,
+            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+        ),
+        (
+            &outside.path().to_path_buf(),
+            vec!["new", "worklog", "k", "--title", "T", "--project", root],
+        ),
+        (
+            &outside.path().to_path_buf(),
+            vec!["new", "worklog", "k", "--title", "T", equals.as_str()],
+        ),
+    ] {
+        let out = boxed_at(&fx, dir, None, &args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — --project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template>"),
+            "{args:?}: {shown}"
+        );
+        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
+    }
+    assert!(!fx.root.join("docs/trackers").exists());
+}
+
 /// A broken `worklog.md` replaces the built-in: the list names it as broken only, and the make
 /// of the name refuses with the file and what to do; another valid template beside it still makes.
 #[test]

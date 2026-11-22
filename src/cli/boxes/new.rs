@@ -87,7 +87,7 @@ pub fn list(root: &Path, json: bool) -> Outcome {
             ));
         }
         for (file, reason) in &loaded.broken {
-            out.push_str(&format!("broken: {file}: {reason}\n"));
+            out.push_str(&format!("broken: {}: {}\n", visible(file), visible(reason)));
         }
         out
     };
@@ -100,6 +100,63 @@ fn origin_name(origin: Origin) -> &'static str {
         Origin::Repo => "repo",
     }
 }
+
+/// `text` for the one-line text form: each control character (a line break, an ESC) is written as
+/// its Rust escape (`\n`, `\r`, `\u{1b}`), so a file name cannot split the line or reach the
+/// terminal as a command. The JSON form needs none of this: serde escapes it already.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Whether `arg` is the `--project` flag, in its two spellings (`--project` and `--project=<dir>`).
+fn is_project_flag(arg: &str) -> bool {
+    arg == "--project" || arg.starts_with("--project=")
+}
+
+/// Whether the template's arguments hold a `--project`: a word at a flag position. The word after
+/// `--title`, `--owner` or `--exit-when` is that flag's value, as in [`parse_args`], and is not
+/// looked at (a title may be any text).
+fn has_project_flag(args: &[String]) -> bool {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if is_project_flag(arg) {
+            return true;
+        }
+        if matches!(arg.as_str(), "--title" | "--owner" | "--exit-when") {
+            it.next();
+        }
+    }
+    false
+}
+
+/// The flags line that ends the refusals of [`parse_args`].
+const PARSE_FLAGS: &str = "the flags are --title (required), --owner, --exit-when and --json";
+
+/// The refusal of a `--project` that stands among the template's arguments: where it goes.
+fn project_placement_refusal(flags: &str) -> String {
+    format!(
+        "--project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template> <key> --title \"<title>\"; {flags}"
+    )
+}
+
+/// `root` as one word of a shell command, for the `git -C <root>` of the commit lines. A path of
+/// plain characters keeps its form (or the single-quoted form of `shell_quote`). A line break,
+/// which `shell_quote` refuses, stays inside single quotes as itself: every POSIX shell (`dash`
+/// too, which has no `$'\n'`) reads the bytes back, and the word is the same bytes as the path.
+fn quoted_root(root: &Path) -> String {
+    let shown = root.to_string_lossy();
+    crate::util::text::shell_quote(&shown)
+        .unwrap_or_else(|| format!("'{}'", shown.replace('\'', r"'\''")))
+}
+
 /// What `codescout box new <template> …` takes after the template name.
 #[derive(Debug, PartialEq)]
 pub struct NewArgs {
@@ -114,7 +171,7 @@ pub struct NewArgs {
 /// is dropped here. An unknown flag, a flag with no value, a flag given twice and a second
 /// positional argument are each an `Err` that names the flags.
 pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
-    const FLAGS: &str = "the flags are --title (required), --owner, --exit-when and --json";
+    const FLAGS: &str = PARSE_FLAGS;
     let mut key: Option<String> = None;
     let mut title: Option<String> = None;
     let mut owner: Option<String> = None;
@@ -126,11 +183,7 @@ pub fn parse_args(args: &[String]) -> Result<NewArgs, String> {
             "--title" => &mut title,
             "--owner" => &mut owner,
             "--exit-when" => &mut exit_when,
-            "--project" => {
-                return Err(format!(
-                    "--project is not a flag of the template's arguments; give it before the template name: codescout box new --project <dir> <template> <key> --title \"<title>\"; {FLAGS}"
-                ));
-            }
+            flag if is_project_flag(flag) => return Err(project_placement_refusal(FLAGS)),
             flag if flag.starts_with('-') && flag.len() > 1 => {
                 return Err(format!("unknown flag {flag}; {FLAGS}"));
             }
@@ -286,6 +339,11 @@ fn on_one_line(text: &str) -> String {
 
 /// The make itself. `Err` is the reason of a refusal, before or after the door.
 async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String> {
+    // Before the project and the template are looked up: a `--project` among the template's
+    // arguments is refused with where it goes, wherever the make would have failed first.
+    if has_project_flag(&args.args) {
+        return Err(project_placement_refusal(PARSE_FLAGS));
+    }
     let root = super::project_root(args, cwd).map_err(|e| format!("{e:#}"))?;
     let name = args.verb.as_deref().ok_or("`new` needs a template name")?;
     let loaded = templates::load(&root);
@@ -362,10 +420,7 @@ async fn make(args: &BoxArgs, cwd: &Path, json: bool) -> Result<Outcome, String>
         let git = if from_root {
             "git".to_string()
         } else {
-            let shown = root.to_string_lossy();
-            let quoted =
-                crate::util::text::shell_quote(&shown).unwrap_or_else(|| format!("{shown:?}"));
-            format!("git -C {quoted}")
+            format!("git -C {}", quoted_root(&root))
         };
         format!(
             concat!(
@@ -563,6 +618,127 @@ mod tests {
             "{err}"
         );
         assert!(NEW_USAGE.contains("--project <dir> goes before the template name"));
+    }
+
+    #[test]
+    fn project_with_an_equals_sign_in_the_arguments_says_where_it_goes_too() {
+        for bad in [
+            &["x", "--title", "T", "--project=d"][..],
+            &["--project=d", "x", "--title", "T"][..],
+        ] {
+            let err = parse_args(&a(bad)).unwrap_err();
+            assert!(
+                err.contains("--project is not a flag") && err.contains("before the template name"),
+                "{bad:?}: {err}"
+            );
+        }
+        // The text of the make is the text of `parse_args`: one function builds both.
+        assert_eq!(
+            parse_args(&a(&["x", "--title", "T", "--project", "d"])).unwrap_err(),
+            project_placement_refusal(PARSE_FLAGS)
+        );
+        assert_eq!(
+            parse_args(&a(&["x", "--title", "T", "--project=d"])).unwrap_err(),
+            project_placement_refusal(PARSE_FLAGS)
+        );
+    }
+
+    #[test]
+    fn a_project_flag_is_found_at_a_flag_position_and_not_in_a_value() {
+        assert!(has_project_flag(&a(&[
+            "k",
+            "--title",
+            "T",
+            "--project",
+            "d"
+        ])));
+        assert!(has_project_flag(&a(&["k", "--title", "T", "--project=d"])));
+        assert!(has_project_flag(&a(&["--project", "d", "k"])));
+        // A title, an owner and an end condition may be any text.
+        assert!(!has_project_flag(&a(&["k", "--title", "--project"])));
+        assert!(!has_project_flag(&a(&[
+            "k",
+            "--owner",
+            "--project=x",
+            "--title",
+            "T"
+        ])));
+        assert!(!has_project_flag(&a(&[
+            "k",
+            "--title",
+            "my --project notes"
+        ])));
+        assert!(!has_project_flag(&a(&["k", "--title", "T", "--projects"])));
+    }
+
+    /// The root of the printed `git -C`, read back by a shell: one word, the same bytes.
+    #[cfg(unix)]
+    #[test]
+    fn the_quoted_root_is_read_back_by_a_shell_as_the_same_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let roots = [
+            "/tmp/plain/repo",
+            "/tmp/with space/repo",
+            "/tmp/it's/repo",
+            "/tmp/line\nbreak/repo",
+            "/tmp/carriage\rreturn/repo",
+            "/tmp/ends-with-newline\n",
+            "/tmp/a\n'b'\r\"c\"$HOME`x`\\d",
+            "/tmp/esc\u{1b}[0m/repo",
+        ];
+        for root in roots {
+            let quoted = quoted_root(Path::new(root));
+            // `$#` is the number of words, `$1` the first: one word, equal to the root.
+            let script = format!("set -- {quoted}; printf '%s' \"$#:$1\"");
+            let mut ran = 0;
+            for shell in ["sh", "dash"] {
+                let Ok(out) = std::process::Command::new(shell)
+                    .arg("-c")
+                    .arg(&script)
+                    .output()
+                else {
+                    continue;
+                };
+                ran += 1;
+                assert!(out.status.success(), "{shell}: {quoted}");
+                let mut want = b"1:".to_vec();
+                want.extend_from_slice(Path::new(root).as_os_str().as_bytes());
+                assert_eq!(
+                    out.stdout, want,
+                    "{shell}: {root:?} quoted as {quoted} is not read back as the same bytes"
+                );
+            }
+            assert!(ran > 0, "no POSIX shell ran");
+        }
+        // A path without control characters keeps today's text.
+        assert_eq!(quoted_root(Path::new("/tmp/plain/repo")), "/tmp/plain/repo");
+        assert_eq!(
+            quoted_root(Path::new("/tmp/with space/repo")),
+            "'/tmp/with space/repo'"
+        );
+    }
+
+    /// The text list shows a file name with its control characters written out: one line each.
+    /// The JSON list keeps the raw name, and serde escapes it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_with_control_characters_is_shown_on_one_line_in_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join(TEMPLATES_DIR);
+        std::fs::create_dir_all(&t).unwrap();
+        let file = "bad\nname\u{1b}[31m.md";
+        std::fs::write(t.join(file), "no frontmatter\n").unwrap();
+        let text = list(dir.path(), false).stdout;
+        let broken: Vec<&str> = text.lines().filter(|l| l.starts_with("broken")).collect();
+        assert_eq!(broken.len(), 1, "{text:?}");
+        assert!(
+            broken[0].starts_with("broken: bad\\nname\\u{1b}[31m.md: "),
+            "{text:?}"
+        );
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        assert_eq!(text.lines().count(), 3, "{text:?}");
+        let json: Value = serde_json::from_str(&list(dir.path(), true).stdout).unwrap();
+        assert_eq!(json["broken"][0]["file"], file);
     }
 
     #[test]

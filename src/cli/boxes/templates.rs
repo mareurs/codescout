@@ -163,7 +163,7 @@ fn take_summary(extra: &mut BTreeMap<String, Value>) -> Result<String, String> {
         .remove("summary")
         .ok_or("`summary` is required: one line saying what the template is for")?;
     let s = v.as_str().map(str::trim).unwrap_or_default();
-    if s.is_empty() || s.contains('\n') || s.chars().count() > SUMMARY_MAX {
+    if s.is_empty() || s.contains(['\n', '\r']) || s.chars().count() > SUMMARY_MAX {
         return Err(format!(
             "`summary` must be one non-empty line of at most {SUMMARY_MAX} characters"
         ));
@@ -237,19 +237,32 @@ fn read_template(
     root: &Path,
 ) -> Result<String, String> {
     use crate::librarian::read_door::ReadError;
+    // The text names the file relative to `root`, on one line.
+    let relative = |text: &str| {
+        text.replace(&format!("{}/", root.display()), "")
+            .replace('\n', " ")
+    };
     match door.text(path) {
         Ok(text) => Ok(text),
         Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
                 Err("cannot read it: it is a symbolic link whose target does not exist".into())
             } else {
-                Err(format!("cannot read it: {e}"))
+                Err(format!("cannot read it: {}", relative(&e.to_string())))
             }
         }
-        Err(e) => {
-            let shown = e.to_string().replace(&format!("{}/", root.display()), "");
-            Err(format!("cannot read it: {}", shown.replace('\n', " ")))
+        // The door's refusal carries a hint written for an agent that reads files with the
+        // librarian ("read the target with your file tools"); a template's reason is for the
+        // person who fixes the file, so it shows the door's message alone, without the hint.
+        Err(ReadError::Refused(e)) => {
+            let message =
+                match e.downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>() {
+                    Some(recoverable) => recoverable.message.clone(),
+                    None => format!("{e:#}"),
+                };
+            Err(format!("cannot read it: {}", relative(&message)))
         }
+        Err(e) => Err(format!("cannot read it: {}", relative(&e.to_string()))),
     }
 }
 
@@ -562,5 +575,72 @@ mod tests {
         let loaded = load(dir.path());
         assert_eq!(loaded.templates, builtin());
         assert!(loaded.broken.is_empty());
+    }
+    /// The reason of a refused link is the door's message alone: the door's hint is written for an
+    /// agent ("the librarian reads ... your file tools") and is not a reason for a template file.
+    #[cfg(unix)]
+    #[test]
+    fn the_reason_of_a_refused_link_is_one_line_without_the_agent_hint() {
+        let (dir, t) = folder();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, LEDGER).unwrap();
+        std::os::unix::fs::symlink(&secret, t.join("linked.md")).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        let reason = &loaded.broken[0].1;
+        assert!(
+            reason.starts_with("cannot read it: refusing to read `.codescout/templates/linked.md`"),
+            "{reason}"
+        );
+        for needle in [
+            "librarian",
+            "file tools",
+            "hint",
+            "Nothing was read",
+            &dir.path().display().to_string(),
+            &outside.path().display().to_string(),
+        ] {
+            assert!(!reason.contains(needle), "{needle:?} in {reason}");
+        }
+        assert!(!reason.contains('\n'), "{reason}");
+    }
+
+    /// A file that is gone and is not a link (what a race leaves) is named relative to the root,
+    /// as the doc of `read_template` says.
+    #[test]
+    fn a_file_that_is_gone_is_named_relative_to_the_root() {
+        let (dir, t) = folder();
+        let door = crate::librarian::read_door::for_project(dir.path());
+        let reason = read_template(&door, &t.join("gone.md"), dir.path()).unwrap_err();
+        assert!(
+            reason.starts_with("cannot read it: .codescout/templates/gone.md: "),
+            "{reason}"
+        );
+        assert!(
+            !reason.contains(&dir.path().display().to_string()),
+            "{reason}"
+        );
+    }
+
+    /// `\r` ends a line too: a summary with one is not one line.
+    #[test]
+    fn a_summary_with_a_carriage_return_is_refused() {
+        let (dir, t) = folder();
+        std::fs::write(
+            t.join("cr.md"),
+            LEDGER.replace("summary: repo notes", "summary: \"two\\rlines\""),
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert!(
+            loaded.broken[0]
+                .1
+                .contains("`summary` must be one non-empty line"),
+            "{:?}",
+            loaded.broken
+        );
+        assert!(loaded.templates.iter().all(|t| t.name != "cr"));
     }
 }
