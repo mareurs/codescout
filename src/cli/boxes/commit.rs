@@ -222,7 +222,8 @@ fn moved_before_commit(base: &str) -> String {
 /// The start of every reason that says `HEAD` moved and nothing was committed: the check against
 /// the judged base in `commit_blobs`, the pre-check before the commit starts, and the undo of a
 /// commit built on a stale `HEAD`. The outcome kinds differ (`NotCommitted`, `Failed`); the one
-/// marker is read by `head_moved`.
+/// marker is read by `head_moved`. It is valid on the reasons of those two outcomes only: the
+/// reason of a `CommitStands` (a commit exists) never starts with it.
 pub(super) const HEAD_MOVED: &str = "HEAD moved";
 
 /// Whether `reason` says `HEAD` moved and nothing was committed ([`HEAD_MOVED`]).
@@ -308,7 +309,7 @@ fn land(git: &Git, base: &str, nonce: &str) -> Landed {
     let outcome = not_undone(git, base, &parent, &sha, &said(&undo));
     Landed::Stands {
         reason: format!(
-            "HEAD moved during the commit (expected parent {base}, found {parent}); \
+            "the commit was built on a HEAD that moved (expected parent {base}, found {parent}); \
              commit {sha} was {outcome}"
         ),
     }
@@ -2345,6 +2346,30 @@ pub(super) mod tests {
         assert!(!reason.contains("could not be listed"), "{reason}");
         assert!(reason.contains("changed no path"), "{reason}");
     }
+
+    // mutation: start the Stands reason with the marker again, so `head_moved` reads it.
+    #[test]
+    fn a_stand_on_a_moved_head_is_not_a_head_moved_reason() {
+        let t = repo(true);
+        let reason = not_undone_after(
+            &t,
+            &|| {
+                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty"]);
+            },
+            &|| {
+                t.g(&["commit", "-q", "--allow-empty", "-m", "peer empty two"]);
+            },
+        );
+        assert!(
+            reason.starts_with("the commit was built on a HEAD that moved"),
+            "{reason}"
+        );
+        assert!(
+            !head_moved(&reason),
+            "a commit that stands is not `moved`: {reason}"
+        );
+    }
+
     /// The peer's first commit adds `peer.txt`, a second one lands on top of ours.
     fn peer_adds_peer_txt(t: &T) -> String {
         t.write("peer.txt", "peer\n");

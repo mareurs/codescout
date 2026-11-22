@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -418,10 +418,13 @@ impl std::error::Error for NoCommit {}
 
 /// The usage of `codescout box flush`.
 pub const FLUSH_USAGE: &str = concat!(
-    "codescout box flush [--session <id>] [--json]\n",
+    "codescout box flush [--project <root>] [--session <id>] [--json]\n",
     "  commit the entries this session wrote in batched boxes in one commit, and the entries of\n",
     "  sessions that are gone in another\n",
     "  the session is CLAUDE_CODE_SESSION_ID; --session must name the same id\n",
+    "  --project <root> goes before --session <id>: the words after --session belong to flush\n",
+    "  the lines of the sweep of gone sessions start with `sweep: `\n",
+    "  the dropped count adds the paths of both runs\n",
     "  exit 0 flush ran (stuck paths are printed, not errors); 1 the commit step failed; 2 NOT DONE\n",
 );
 
@@ -455,6 +458,12 @@ pub(super) fn parse_words(words: &[String]) -> Result<Ask, String> {
             "--session" => it.next().cloned().unwrap_or_default(),
             _ => match w.strip_prefix("--session=") {
                 Some(id) => id.to_string(),
+                None if w == "--project" || w.starts_with("--project=") => {
+                    return Err(format!(
+                        "flush reads {w} only before --session, because the words after \
+                         --session belong to flush: put --project before --session"
+                    ))
+                }
                 None => {
                     return Err(format!(
                         "flush takes --session <id>, --json and --help only; {w:?} is none of them"
@@ -528,36 +537,33 @@ fn short(sha: &str) -> &str {
 }
 
 /// The lines one run prints: the commit, what stands, what moved, what failed, the stuck chains.
-/// `swept` marks the sweep, whose failed commit step is a `sweep:` line, never the command's.
+/// Every line of the sweep run (not the indented paths under its commit line) starts with `sweep: `,
+/// so a reader can tell which run committed, moved, failed or left a chain stuck.
 fn run_lines(r: &FlushReport, swept: bool, lines: &mut Vec<String>) {
+    let mark = if swept { "sweep: " } else { "" };
     if !r.committed.is_empty() {
         let id = r.sha.as_deref().map_or("commit id unknown", short);
-        let of = if swept {
-            " (sessions that are gone)"
-        } else {
-            ""
-        };
         lines.push(format!(
-            "committed {} entries in {}: {id}{of}",
+            "{mark}committed {} entries in {}: {id}",
             r.committed.len(),
             r.boxes.join(", ")
         ));
         lines.extend(r.committed.iter().map(|p| format!("  {p}")));
     }
     if let Some(stands) = &r.stands {
-        lines.push(format!("stands: {stands}"));
+        lines.push(format!("{mark}stands: {stands}"));
     }
     if let Some(moved) = &r.moved {
-        lines.push(format!("NOT COMMITTED — {moved}"));
+        lines.push(format!("{mark}NOT COMMITTED — {moved}"));
     }
     if let Some(failed) = &r.failed {
-        lines.push(if swept {
-            format!("sweep: {failed}")
-        } else {
-            format!("failed: {failed}")
-        });
+        lines.push(format!("{mark}failed: {failed}"));
     }
-    lines.extend(r.stuck.iter().map(|(p, why)| format!("stuck: {p}: {why}")));
+    lines.extend(
+        r.stuck
+            .iter()
+            .map(|(p, why)| format!("{mark}stuck: {p}: {why}")),
+    );
 }
 
 /// The text of a flush that ran: the lines of each run, the torn lines of both once, the count of
@@ -684,6 +690,17 @@ pub(super) async fn flush_command(
 /// call is recorded, so the core is never asked. The root is the git root of the call, the
 /// registry is the machine's, and a hold is `refs/holds/<id>` of the repository.
 pub(super) async fn flush_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    flush_run_at(args, cwd, session, crate::platform::home_dir()).await
+}
+
+/// [`flush_run`] with the home directory whose `.claude*/sessions` folders the registry reads
+/// (`None`: no registry, every session is unknown).
+async fn flush_run_at(
+    args: &BoxArgs,
+    cwd: &Path,
+    session: &Session,
+    home: Option<PathBuf>,
+) -> Evaluated {
     let json = super::wants_json(args);
     let root = match super::project_root(args, cwd) {
         Ok(root) => root,
@@ -700,8 +717,7 @@ pub(super) async fn flush_run(args: &BoxArgs, cwd: &Path, session: &Session) -> 
     if args.help {
         words.push("--help".into());
     }
-    let registry =
-        crate::platform::home_dir().map(|home| SessionRegistry::load(&default_profile_dirs(&home)));
+    let registry = home.map(|home| SessionRegistry::load(&default_profile_dirs(&home)));
     let liveness = |sid: &str| match &registry {
         Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
         None => Liveness::Unknown,
@@ -1558,7 +1574,8 @@ mod tests {
         })
     }
 
-    // mutation: take a word that is neither --session, --json nor help as a session id.
+    // mutation: take a word that is neither --session, --json nor help as a session id, or swap
+    // the refusal texts.
     #[test]
     fn the_words_after_flush_are_session_json_and_help_only() {
         assert_eq!(parse_words(&words(&[])), flush_for(None));
@@ -1577,17 +1594,57 @@ mod tests {
         assert_eq!(parse_words(&words(&["--json"])), flush_for(None));
         assert_eq!(parse_words(&words(&["--help"])), Ok(Ask::Help));
         assert_eq!(parse_words(&words(&["-h"])), Ok(Ask::Help));
-        for bad in [
-            &["--session"][..],
-            &["--session", ""],
-            &["--session="],
-            &["--session", "a", "--session", "b"],
-            &["--sesion", "a"],
-            &["s1"],
+        let needs_id = "--session needs a session id";
+        let unknown = |w: &str| {
+            format!("flush takes --session <id>, --json and --help only; {w:?} is none of them")
+        };
+        let project = |w: &str| {
+            format!(
+                "flush reads {w} only before --session, because the words after --session belong \
+                 to flush: put --project before --session"
+            )
+        };
+        for (bad, text) in [
+            (&["--session"][..], needs_id.to_string()),
+            (&["--session", ""], needs_id.to_string()),
+            (&["--session="], needs_id.to_string()),
+            (
+                &["--session", "a", "--session", "b"],
+                "--session is given twice".to_string(),
+            ),
+            (&["--sesion", "a"], unknown("--sesion")),
+            (&["s1"], unknown("s1")),
+            (
+                &["--session", "s1", "--project", "/x"],
+                project("--project"),
+            ),
+            (&["--session=s1", "--project=/x"], project("--project=/x")),
         ] {
-            let err = parse_words(&words(bad)).expect_err(&format!("{bad:?}"));
-            assert!(!err.contains('\n'), "one line: {err}");
+            assert_eq!(
+                parse_words(&words(bad)),
+                Err(text),
+                "the refusal text of {bad:?}"
+            );
         }
+    }
+
+    // mutation: drop the ordering note or the dropped-count note from the usage.
+    #[test]
+    fn the_usage_names_the_flag_order_the_sweep_mark_and_the_dropped_count() {
+        assert!(
+            FLUSH_USAGE
+                .starts_with("codescout box flush [--project <root>] [--session <id>] [--json]\n"),
+            "{FLUSH_USAGE}"
+        );
+        assert!(
+            FLUSH_USAGE.contains("--project <root> goes before --session <id>"),
+            "{FLUSH_USAGE}"
+        );
+        assert!(
+            FLUSH_USAGE.contains("start with `sweep: `")
+                && FLUSH_USAGE.contains("dropped count adds the paths of both runs"),
+            "{FLUSH_USAGE}"
+        );
     }
 
     // mutation: drop the equality check, or accept a flag when the environment id is unset.
@@ -1755,7 +1812,9 @@ mod tests {
         let (out, _) = conclude(Ok(committed_report()), Some(Ok(failed)), false);
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(
-            out.stdout.lines().any(|l| l == "sweep: git commit refused"),
+            out.stdout
+                .lines()
+                .any(|l| l == "sweep: failed: git commit refused"),
             "{}",
             out.stdout
         );
@@ -1880,6 +1939,8 @@ mod tests {
     }
 
     // mutation: skip the sweep, or give the flusher a pid the registry did not name.
+    // mutation: skip the sweep, give the flusher a pid the registry did not name, run the sweep
+    // first, or leave its lines unmarked.
     #[test]
     fn the_command_flushes_the_session_then_sweeps_the_sessions_that_are_gone() {
         let t = repo();
@@ -1904,11 +1965,78 @@ mod tests {
         assert_eq!(show(&t, B), "b");
         assert_eq!(file_text(&t, "mine"), None);
         assert_eq!(file_text(&t, "gone"), None);
+        // The session's run comes first, then the sweep's, whose lines carry the sweep mark.
+        let sha_of = |rev: &str| t.g(&["rev-parse", "--short=7", rev]);
         assert_eq!(
-            out.stdout.matches("committed 1 entries in bugs: ").count(),
-            2,
-            "{}",
-            out.stdout
+            out.stdout,
+            format!(
+                "committed 1 entries in bugs: {}\n  {A}\nsweep: committed 1 entries in bugs: {}\n  {B}\n",
+                sha_of("HEAD~1"),
+                sha_of("HEAD")
+            )
+        );
+    }
+
+    // mutation: leave a line of the sweep unmarked, or mark a line of the session's own run.
+    #[test]
+    fn every_line_of_the_sweep_carries_the_sweep_mark_and_the_flushs_own_do_not() {
+        let own = FlushReport {
+            stuck: vec![(A.into(), "why a".into())],
+            moved: Some("HEAD moved during the commit (it was a); nothing was committed".into()),
+            ..FlushReport::default()
+        };
+        let swept = FlushReport {
+            sha: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            committed: vec![B.into()],
+            boxes: vec!["bugs".into()],
+            stands: Some("a note".into()),
+            moved: Some("HEAD moved during the commit (it was b); nothing was committed".into()),
+            failed: Some("it failed".into()),
+            stuck: vec![(OLD.into(), "why old".into())],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(own), Some(Ok(swept)), false);
+        assert_eq!(
+            out.stdout,
+            format!(
+                "NOT COMMITTED — HEAD moved during the commit (it was a); nothing was committed\n\
+                 stuck: {A}: why a\n\
+                 sweep: committed 1 entries in bugs: 0123456\n  {B}\n\
+                 sweep: stands: a note\n\
+                 sweep: NOT COMMITTED — HEAD moved during the commit (it was b); nothing was committed\n\
+                 sweep: failed: it failed\n\
+                 sweep: stuck: {OLD}: why old\n"
+            )
+        );
+        assert_eq!(out.code, 0, "the sweep's failure is not the command's");
+    }
+
+    // The dropped count is one line, the sum of the paths both runs found done.
+    // mutation: print the session's count only, or one line per run.
+    #[test]
+    fn the_dropped_line_adds_the_paths_of_both_runs() {
+        let own = FlushReport {
+            done: vec![A.into()],
+            ..FlushReport::default()
+        };
+        let swept = FlushReport {
+            done: vec![B.into(), OLD.into()],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(own), Some(Ok(swept)), false);
+        assert_eq!(
+            out.stdout,
+            "dropped the records of 3 paths the working tree already matches\n"
+        );
+        // A sweep alone with done chains still has something: no `nothing to commit`.
+        let swept = FlushReport {
+            done: vec![B.into()],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(FlushReport::default()), Some(Ok(swept)), false);
+        assert_eq!(
+            out.stdout,
+            "dropped the records of 1 paths the working tree already matches\n"
         );
     }
 
@@ -1990,7 +2118,13 @@ mod tests {
             Some("flush-first-call".into()),
             Some(hints.path().to_path_buf()),
         );
-        let done = futures_block(flush_run(&flush_args(&[]), t.repo.path(), &session));
+        let home = tempfile::tempdir().unwrap();
+        let done = futures_block(flush_run_at(
+            &flush_args(&[]),
+            t.repo.path(),
+            &session,
+            Some(home.path().to_path_buf()),
+        ));
         assert_eq!(done.outcome.code, 0, "{}", done.outcome.stdout);
         assert!(
             done.outcome
