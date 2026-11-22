@@ -11,7 +11,7 @@ source: src/cli/boxes/core.rs
 status_since: 2026-11-21
 ---
 
-**Open.** `RESERVED_KEYS` in `src/cli/boxes/core.rs` (`help`, `new`, `scratch`) is read only by `door_input` of `codescout box new`. The dispatcher hard-codes `help` and `new` in `src/cli/boxes/mod.rs`, and the door does not refuse these keys. A box with one of those keys, made by a raw `doc create` or by a script, is then unreachable: `codescout box new` lists templates, and `codescout box new list` looks for a template named `list`. No such box exists in this repository (checked: `docs/trackers/*/{new,scratch,help}`).
+**Open. Offered to session 913e8652 on 2026-11-22 (notice 109) to fold into Task 9 of the box core part 2 plan, which edits `check.rs`; do not start it in a separate commit.** `RESERVED_KEYS` in `src/cli/boxes/core.rs` (`help`, `new`, `scratch`) is read only by `door_input` of `codescout box new`. The dispatcher hard-codes `help` and `new` in `src/cli/boxes/mod.rs`, and the door does not refuse these keys. A box with one of those keys, made by a raw `doc create` or by a script, is then unreachable: `codescout box new` lists templates, and `codescout box new list` looks for a template named `list`. No such box exists in this repository (checked: `docs/trackers/*/{new,scratch,help}`).
 
 **Came from.** The final review of box templates (Opus, finding 6, confidence high).
 

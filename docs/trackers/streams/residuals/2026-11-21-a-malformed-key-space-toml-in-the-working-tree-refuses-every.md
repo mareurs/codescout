@@ -11,7 +11,7 @@ source: docs/issues/2026-11-21-singleton-repo-template-collides-with-its-own-key
 status_since: 2026-11-21
 ---
 
-**Open.** The door's key check (`check_key`, `src/librarian/tools/create_lifecycle.rs`) reads `.codescout/key-space.toml` from the working tree since `efa0b9e0b`. The commit key gate reads it from the index (`src/cli/key_gate.rs`). A peer session's half-edited, uncommitted `key-space.toml` in a shared checkout now makes every `doc create` of an entry or a collection fail, by name, until the file parses. The gate does not see that edit, and it exits 2 on a malformed file.
+**Open. Taken by session b6cd198c (codescout-fe): uncommitted tests in `src/librarian/tools/create_lifecycle_tests.rs` (2026-11-22) already pin the empty-key-space fallback; do not duplicate.** The door's key check (`check_key`, `src/librarian/tools/create_lifecycle.rs`) reads `.codescout/key-space.toml` from the working tree since `efa0b9e0b`. The commit key gate reads it from the index (`src/cli/key_gate.rs`). A peer session's half-edited, uncommitted `key-space.toml` in a shared checkout now makes every `doc create` of an entry or a collection fail, by name, until the file parses. The gate does not see that edit, and it exits 2 on a malformed file.
 
 **Came from.** The final review of box templates (Opus, finding 3, confidence medium). The controller kept the hard refusal as a ruling, because a fallback changes the door contract a third time.
 
