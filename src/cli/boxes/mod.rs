@@ -14,7 +14,9 @@
 //! answers them before it looks for a script, and the names are reserved in every box. `add`,
 //! `close`, `edit` and `now` write through the `doc` door,
 //! which is async, so it runs in the async path of [`run`] (`write_run`, as a make runs in
-//! `make_run`), and the sync [`evaluate`] refuses it. A script with a core name is never run,
+//! `make_run`), and the sync [`evaluate`] refuses it. So does `find --meaning`, which asks the
+//! semantic index through the same door (`meaning_run`); `find` without `--meaning` reads the
+//! folder in the sync path. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`) and `scratch` (the folder scratch boxes live under) are reserved: no box has them.
@@ -547,6 +549,43 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
         reason,
     }
 }
+/// Whether the call asks the semantic index: a box key, the verb `find` with `--meaning` among its
+/// arguments, and not a request for the help of `find` (any spelling of that is [`asks_for_help`],
+/// and searches nothing). Every other `find` reads the folder and stays in the sync [`evaluate`].
+fn is_meaning(args: &BoxArgs) -> bool {
+    !is_root_command(args)
+        && args.key.is_some()
+        && args.verb.as_deref() == Some("find")
+        && !asks_for_help(args)
+        && read::asks_for_meaning(&args.args)
+}
+
+/// [`evaluate_run`] for `find --meaning`, which is async because it goes through the `doc` door. It
+/// takes the same card, the same root and the same refusal reason, and its answer is
+/// `Answer::Whole`, so `run` shares the tail (the usage row, the print and the exit) with every
+/// other answer. The row is the verb `find` with the arguments as given, the flag included. A query
+/// reads and writes nothing, so it takes no write lock.
+async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = wants_json(args);
+    let card = core::first_box_call(session);
+    let (out, root) = match project_root(args, cwd) {
+        Ok(root) => {
+            let key = args.key.as_deref().unwrap_or_default();
+            let (rest, _) = read::without_json(&args.args, json);
+            let out = read::find_by_meaning(&root, key, &rest, json)
+                .await
+                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            (out, Some(root))
+        }
+        Err(e) => (not_shown(json, &one_line(&e)), None),
+    };
+    let reason = refusal_reason(&out.stdout);
+    Evaluated {
+        outcome: with_core(out, Answer::Whole, card, json),
+        root,
+        reason,
+    }
+}
 
 /// Run the write verb of `args` in `root` with this process's stdin. A terminal stdin is read as
 /// empty, so a call that sends nothing is refused instead of waiting for typing.
@@ -717,6 +756,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         make_run(&args, &cwd, &session).await
     } else if is_write(&args) {
         write_run(&args, &cwd, &session).await
+    } else if is_meaning(&args) {
+        meaning_run(&args, &cwd, &session).await
     } else {
         evaluate_run(
             &args,

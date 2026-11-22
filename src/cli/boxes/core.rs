@@ -49,8 +49,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "find",
-        usage: "codescout box <key> find <text> [--all]",
-        summary: "entries whose title or body holds the text",
+        usage: "codescout box <key> find <text> [--all], or codescout box <key> find --meaning \"<query>\" [--limit N]",
+        summary: "entries whose title or body holds the text; --meaning ranks the entries by meaning through the semantic index (closed ones included, archived ones not) and refuses, naming what it searched, when no index answers",
     },
     CoreVerb {
         name: "help",
@@ -101,7 +101,7 @@ pub const CARD: &str = concat!(
     "  (no verb)     open: its verbs, hot view, rules\n",
     "  list          live entries [--status S] [--all]\n",
     "  show <entry>  status, Now [--full] [--section H]\n",
-    "  find <text>   in title or body [--all]\n",
+    "  find <text>   title/body [--all|--meaning Q]\n",
     "  add           file an entry [--title T] [--kind K] [--status S]\n",
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  replace old by new [--old T --new T]\n",
