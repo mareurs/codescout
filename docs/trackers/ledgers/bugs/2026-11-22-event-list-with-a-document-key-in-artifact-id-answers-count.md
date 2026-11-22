@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: event_list with a document key in artifact_id answers count 0 although id=<key> and the hex id answer 1, and state_at answers artifact not found
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
+- '2026-11-22 open -> fixed codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
 ---
@@ -28,8 +30,13 @@ state_at   id=conventions                   -> {"ok":false,"error":"`id`: no cat
 
 **Evidence:** the five outputs above, from `codescout call doc` on 2026-11-22.
 
-**Fix:** open. Either resolve `artifact_id` with the rule `id` has (add it to `key_fields` for these two actions), or refuse a non-hex `artifact_id` with a recoverable error naming the field. The first matches the rule of Plan E3 (a key wherever a document id is taken).
+**Fix:** `other_key_fields` (`src/librarian/tools/doc_ref.rs`, renamed from `nested_key_fields`) lists `/artifact_id` for `event_list` and `state_at`, so `resolve_doc_refs` resolves it by the rule `id` has, and an unknown key is refused by field name. Not added to `key_fields`: `the_actions_that_read_a_key_in_id_are_the_ones_the_schema_names` pins that list to the fields the schema advertises, and `artifact_id` is not advertised.
 
-**Tests added:** none yet.
+**Tests added:** `src/librarian/tools/doc_ref.rs`, module `tests`: `a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at` (red before the fix: `items: []` against one event) and `an_unknown_key_in_artifact_id_is_refused_by_field_name` (red before the fix: an empty page instead of a refusal).
 
-**Resume:** write a failing test in `src/librarian/tools/doc_ref.rs` tests (a key in `artifact_id` on `event_list` gives the same events as the hex id), then choose between the two fixes. Found while checking the two doors that the entry `2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target` named as related.
+**Resume:** none. Found while checking the two doors that the entry `2026-11-22-a-key-in-event-also-mutates-or-in-a-superseded-by-target` named as related.
+
+## Fix provenance
+
+- **SHA:** c4fb71ba5 (experiments)
+- **patch-id:** 2ce091afadc787be3330fc3951b43c2744f5e732

@@ -42,7 +42,7 @@ None.
 
 ## Fix
 
-`resolve_doc_refs` now also resolves, by the rule it applies to `id`, each entry of `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id` (`nested_key_fields`, `src/librarian/tools/doc_ref.rs`). The first option of the earlier plan: resolve, not refuse. A hex id passes with no catalog read. A key that names no document is refused as a recoverable error led by the field (`event.also_mutates[1]`), and the refused call records nothing.
+`resolve_doc_refs` now also resolves, by the rule it applies to `id`, each entry of `event.also_mutates` and, for a `superseded_by` event, `event.payload.target_artifact_id` (`src/librarian/tools/doc_ref.rs`; the helper was `nested_key_fields` and is `other_key_fields` since `c4fb71ba5`, which also covers `artifact_id` of `event_list` and `state_at`). The first option of the earlier plan: resolve, not refuse. A hex id passes with no catalog read. A key that names no document is refused as a recoverable error led by the field (`event.also_mutates[1]`), and the refused call records nothing.
 
 ## Tests added
 
@@ -57,7 +57,7 @@ Pass the 16-hex id of the document in those two fields; `doc(find, rel_path=...)
 
 ## Resume
 
-None for the two fields of this entry. Not checked, and not covered by the fix: the `artifact_id` alias of `state_at` and the `or_insert` of `event_list`, which the entry named as related. Check them if either takes a document id that `resolve_doc_refs` does not read.
+None for the two fields of this entry. Checked 2026-11-22: the `artifact_id` spelling of `event_list` and `state_at` had the same defect and is fixed in `c4fb71ba5` (entry `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`). The `or_insert` of `event_list` is `id_as_artifact_id` in `src/librarian/tools/artifact.rs`: it keeps a given `artifact_id`, which is now resolved too.
 
 ## Fix provenance
 
