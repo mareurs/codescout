@@ -1,13 +1,15 @@
 ---
 id: '5d4beb19912f03bd'
 kind: bug
-status: open
+status: fixed
 title: codescout box dies at once on Ctrl-C or SIGTERM, so a verb loses its cleanup output or never learns of the signal
 tags:
 - cluster/guard-narrower-than-its-name
+closed: 2026-11-22
 opened: 2026-11-21
 owner: marius
 severity: low
+unverified: 'The default gate lane is not fully green on 065467bbb: 2 of 12384 tests fail (librarian::tools::create_lifecycle_tests::a_malformed_key_space_file_*), in files a peer has uncommitted; the box tests all pass (cli_box 64). The first full gate showed LEAN=100 and its failing test names were lost (output cut to 14 lines); a lean rerun passed 12277 of 12277 and the second full gate''s lean lane too. FMT=0 CLIPPY=0, Python 2282 passed. Archive when a gate is green. The process-group SIGHUP case and a second signal during cleanup are not tested.'
 ---
 
 # BUG: codescout box dies at once on Ctrl-C or SIGTERM, so a verb loses its cleanup output or never learns of the signal
@@ -45,16 +47,21 @@ The two lines above. In the group case the script was also signalled by the kern
 1. **Hypothesis:** the child `codescout py` forwards the signal, so the script cleans up. **Test:** the probe above. **Verdict:** true for the group SIGINT case only, because the kernel signals the whole group. For a SIGTERM to the box alone it is false (no marker). Not measured: whether the orphaned `py` and script keep running until they finish.
 
 ## Fix
-Not started. Option: install the same `Forwarding` in `run_verb_with` and keep the tee alive until the child ends, so the cleanup output reaches the caller. `signals` would need to be visible to `src/cli/boxes`.
+Done in `065467bbb`: `run_verb_with` starts the child under `signals::Watch` (the module is now `pub(crate)` in `src/cli/py/mod.rs`), as `codescout py` does. A signal that a process sent goes on to the child, the box does not end at it, the tee keeps copying until the child ends, and the verb's own exit code is the result. A signal the kernel sent to the whole group is not sent again (it already reached the child).
 
 ## Tests added
-N/A — not fixed.
+In `tests/cli_box.rs`: `a_sigterm_to_the_box_alone_reaches_the_verb_and_its_cleanup_line_reaches_the_caller` and `a_ctrl_c_to_the_whole_group_lets_the_verb_end_and_its_cleanup_line_reaches_the_caller`, over the helper `interrupt_a_running_verb`. The verb prints `started`, then waits; on SIGTERM or SIGINT it prints `cleanup-line` and exits 3. Both tests were RED before the fix ("the cleanup line was lost: \"\"") and are GREEN after (`cli_box`: 64 passed).
+
+## Fix provenance
+
+- **SHA:** `065467bbb` (`experiments`)
+- **patch-id:** `dbc5cffbc298ea0631fba27b3273a1dee39fe9c9`
 
 ## Workarounds
 None for the lost output. Run the script with `codescout py` directly when its cleanup output matters.
 
 ## Resume
-Extend `tests/cli_box.rs` with a test that sends SIGINT to the box and expects the verb's cleanup line on the box's stdout (RED first), then use `signals::Forwarding` in `run_verb_with`.
+Run `./scripts/gate.sh` when the two key-space tests of the peer are green, with the output in a file (not `tail`), then archive this file with `doc(action="move")` and clear the `unverified` field.
 
 ## References
 `src/cli/py/signals.rs`, `src/cli/boxes/run_verb.rs`, `src/cli/py/run.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md`; memory `research/python-script-runner-state-20261117`.
