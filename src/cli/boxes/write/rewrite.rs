@@ -507,7 +507,7 @@ async fn rewrite_run(
 }
 
 /// `codescout box <key> now <entry> …`: replace the `## Now` section of the entry, or add it. The
-/// last parameter is the one of [`add`], which a failed commit step fills; `now` commits nothing.
+/// last parameter is the one of [`add`](super::add), which a failed commit step fills; `now` commits nothing.
 pub async fn now(
     root: &Path,
     key: &str,
