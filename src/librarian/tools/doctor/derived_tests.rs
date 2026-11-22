@@ -2187,6 +2187,17 @@ async fn the_guide_a_doctor_call_is_delivered_names_the_derived_report_the_code_
         ),
         "the guide says when a key check is a `by_check` key:\n{guide}"
     );
+    // Fix 1 (I1, P25): the exact clauses, so a wrong sentence with the same words fails. The
+    // guide wraps lines, so the clauses are matched on whitespace-collapsed text.
+    let flat = guide.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("are `by_check` keys once they ran on at least one checkout"),
+        "the guide says when a key check is a `by_check` key:\n{guide}"
+    );
+    assert!(
+        flat.contains("all but `derived` are checked on the old catalog"),
+        "the guide says which store serves a non-derived checkout:\n{guide}"
+    );
     assert!(
         a_sentence_holds(&guide, &["`pending`", "old catalog"]),
         "the guide says which store serves a pending or failed checkout:\n{guide}"

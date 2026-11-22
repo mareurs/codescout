@@ -417,6 +417,49 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
     );
 }
 
+/// E4d Task 5 fix 1 (I1, P25): a checkout of the scope that has not opted in is named by
+/// `summary.served` as `old_catalog` and is NOT in `summary.not_run`, though the key checks did not
+/// run on it; they ran on the derived member, so they are `by_check` keys. `not_run` lists only a
+/// `pending` or `failed` checkout (`doctor_umbrella_reports_a_pending_and_a_failed_member`). The
+/// guide a doctor call is delivered says exactly that.
+// mutation: list an `old_catalog` checkout of the scope in `not_run` too (population.rs).
+#[tokio::test]
+async fn an_old_catalog_checkout_of_the_scope_is_in_served_and_not_in_not_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = base_of(&tmp);
+    let alpha = member(
+        &base,
+        "alpha",
+        "alpha",
+        &[("docs/a/dup.md", KEY_DOC), ("docs/b/dup.md", KEY_DOC)],
+    );
+    let osib = member_not_opted_in(&base, "osib", "osib");
+    let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &osib], &[], true);
+
+    let report = call(&ctx, json!({"scope": "umbrella"})).await.unwrap();
+
+    assert_eq!(
+        served_of(&report),
+        pairs(&[("alpha", "derived"), ("osib", "old_catalog")])
+    );
+    assert!(not_run_of(&report).is_empty(), "{:#}", report["summary"]);
+    assert_eq!(report["summary"]["by_check"]["duplicate_key"], 2);
+    assert_eq!(report["summary"]["by_check"]["invalid_key"], 0);
+
+    let guide: String = crate::prompts::guide_index::GUIDE_INDEX
+        .match_sections("librarian", Some("librarian.doctor"), &json!({}))
+        .iter()
+        .map(|s| s.body)
+        .collect();
+    let flat = guide.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "`summary.not_run` lists the `pending` and `failed` checkouts, not `old_catalog`"
+        ),
+        "the guide says which checkouts not_run lists:\n{guide}"
+    );
+}
+
 /// Ruling P2: the key checks run once per checkout of the scope served from its index, each
 /// member's rows named by its checkout; a member read for the exposure corpus only (outside the
 /// requested scope) adds none.

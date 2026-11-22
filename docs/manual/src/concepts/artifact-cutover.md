@@ -575,12 +575,14 @@ Two checks exist only here. `duplicate_key` gives one row for each document that
 shared key, so `summary.by_check.duplicate_key` counts the holders, not the keys.
 `invalid_key` gives one row for each file whose name gives no key. Each runs once for
 each `derived` checkout of the scope. Each is a key of `summary.by_check` when it ran on
-at least one checkout. Every checkout it did not run on is listed in `summary.not_run`
-as `{check, reason, scope}`, where `scope` is the checkout's name. `summary.not_run` is
-`[]` when both ran everywhere. When the session's own index cannot be read (it does not
-open, git cannot read the repository, or the build is not done by the deadline), the
-report is still given: the document checks read the old catalog, and both key checks
-are in `summary.not_run`.
+at least one checkout. A `pending` or `failed` checkout of the scope, which they did not run
+on, is listed in `summary.not_run` as `{check, reason, scope}`, where `scope` is the
+checkout's name. A checkout served from the old catalog is not listed there: `summary.served`
+names it as `old_catalog`, and the key checks did not run on it either. `summary.not_run` is
+`[]` when no checkout of the scope was `pending` or `failed`. When the session's own index
+cannot be read (it does not open, git cannot read the repository, or the build is not done
+by the deadline), the report is still given: the document checks read the old catalog, and
+both key checks are in `summary.not_run`.
 
 `summary.served` and `summary.not_run` are given only on a run that tried the derived
 index. A repository that has not opted in gets the report it got before, and
@@ -613,9 +615,11 @@ holds; `cite_as` gives its `[[key]]` where one document holds that key), `dead_i
 catalog calls no id dead.
 
 The old report's fields for writing are not given: `edges_missing`, `edges_stale`,
-`edges_added`, `edges_pruned` and `prefix_conflicts`. `counts.dangling` counts dead
-16-hex ids as well, so do not compare it across a run before and a run after the
-repository opted in.
+`edges_added`, `edges_pruned` and `prefix_conflicts`. Do not compare `counts.dangling`
+across a run before and a run after the repository opted in: the two count different
+things. Both count a dead 16-hex id; the old scanner also counts a bare token whose prefix
+is known but that no document defines, and with an empty catalog every 16-hex id, while
+here a bare token is never dangling and an empty catalog calls no id dead.
 
 ### Hex ids in `audit_doc_refs`
 

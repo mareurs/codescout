@@ -319,19 +319,20 @@ surfaces only when a local artifact cites it (umbrella siblings only).
 On a derived-index checkout, file checks read each scope checkout (`project` adds a worktree's
 main checkout, `repo` every checkout, `umbrella` every member) from its own store; catalog-row
 checks stay on the old catalog. `summary.served` names each checkout's source (`derived`,
-`old_catalog`, `pending`, `failed`); a `pending` or `failed` one is checked on the old catalog.
-Rows name a document by `key` and relative `path` (and `checkout`). `duplicate_key` (one row per
-holder: `by_check` counts holders) and `invalid_key` run per checkout; each is a `by_check` key
-once it ran on at least one checkout; each checkout it missed is in `summary.not_run`.
+`old_catalog`, `pending`, `failed`); all but `derived` are checked on the old catalog.
+Rows name documents by `key`, relative `path` (+ `checkout`). `duplicate_key` (one row per
+holder: `by_check` counts holders) and `invalid_key` run per `derived` checkout and are `by_check`
+keys once they ran on at least one checkout; `summary.not_run` lists the `pending` and `failed`
+checkouts, not `old_catalog`.
 
 | `fix=` | what it does |
 |---|---|
 | `prune_missing` | Drops `artifact` + `commits` rows under a dead/renamed root. |
-| `reseat_worktree` | Reseats no-collision worktree-scoped catalog rows to their main-repo path. Takes the same `scope` as the report. Collisions are **reported, not reseated** — resolve those with `doc(action="graft")`. A dry run lists candidates under `would_reseat`; `confirm=true` applies them and lists them under `reseated`. |
+| `reseat_worktree` | Reseats no-collision worktree-scoped catalog rows to their main-repo path. Takes the same `scope` as the report. Collisions are **reported, not reseated** — resolve those with `doc(action="graft")`. A dry run lists candidates under `would_reseat`; `confirm=true` applies and lists them under `reseated`. |
 | `rehome` | Migrates a moved repo's rows from `old_root` to `new_root`, preserving ids and history. |
-| `repair_frontmatter_id` | Rewrites every `frontmatter_id_mismatch` file's `id:` to its catalog row's id, for every artifact under one root. A file with **no** frontmatter id is left alone rather than stamped — stamping one would newly subject it to the librarian guard. |
+| `repair_frontmatter_id` | Rewrites every `frontmatter_id_mismatch` file's `id:` to its catalog row's id, for every artifact under one root. A file with **no** frontmatter id is left alone rather than stamped, which would subject it to the librarian guard. |
 | `mint_slugs` | Backfills `artifact.slug` where NULL. **Corpus-wide — the one mode `scope` and `root` do not narrow**: it writes only machine-local catalog rows, never files. Expect its dry run to name OTHER repos' artifacts — that is the mode working, not a scope leak — and note a slug is immutable once minted. |
-| `export_augmentations` | Exports each augmentation's **shape** (never its `params`) to a committed sidecar and stamps `expects_augmentation:` to name it, so another machine's `reindex` re-attaches it. It can only export rows THIS catalog holds — run it on the machine that still has them. |
+| `export_augmentations` | Exports each augmentation's **shape** (never its `params`) to a committed sidecar and stamps `expects_augmentation:` to name it, so another machine's `reindex` re-attaches it. It exports only rows THIS catalog holds: run it on the machine that has them. |
 
 ## doc — Event Log
 <!-- serves: doc.event_create, doc.event_list -->

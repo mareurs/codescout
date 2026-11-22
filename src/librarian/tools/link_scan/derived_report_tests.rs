@@ -588,3 +588,50 @@ async fn the_guides_delivered_to_link_scan_and_to_a_tracker_link_say_what_the_de
         );
     }
 }
+
+/// E4d Task 5 fix 1 (I2, P26): on a derived-index checkout a bare token cites only an entry of the
+/// document that writes it. `L-1`, defined in `a.md`, is a `local` edge; `F-1`, defined only in
+/// `target.md`, makes no edge and no finding (`Resolution::NotLocal`). The guide text a tracker
+/// `doc(link)` and a tracker `doc(update_entry)` are delivered says exactly that.
+// mutation: store a NotLocal bare token as an `undefined_token` edge (build.rs `edge_kind`).
+#[tokio::test]
+async fn a_bare_token_naming_another_documents_entry_makes_no_edge_and_the_guides_say_so() {
+    use crate::prompts::guide_index::GUIDE_INDEX;
+
+    let (_tmp, root) = opted_in(&[
+        ("docs/a.md", "# A\n\n## L-1 — local\n\nSee L-1 and F-1.\n"),
+        ("docs/target.md", "# Target\n\n## F-1 — entry\n"),
+    ]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let out = super::call(&ctx, json!({})).await.unwrap();
+
+    let counts = &out["counts"];
+    assert_eq!(counts["by_kind"], json!({"local": 1}), "{out:#}");
+    assert_eq!(
+        (
+            &counts["dangling"],
+            &counts["ambiguous"],
+            &counts["legacy_forms"]
+        ),
+        (&json!(0), &json!(0), &json!(0)),
+        "{out:#}"
+    );
+
+    const CLAUSE: &str = "a bare token cites only an entry of its own document";
+    let tracker = json!({"abs_path": "docs/trackers/x.md"});
+    for sel in ["doc.link", "doc.update_entry"] {
+        let text: String = GUIDE_INDEX
+            .match_sections("tracker-conventions", Some(sel), &tracker)
+            .iter()
+            .map(|s| s.body)
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains(CLAUSE),
+            "the text `{sel}` is delivered says `{CLAUSE}`:\n{text}"
+        );
+    }
+}
