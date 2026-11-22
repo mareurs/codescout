@@ -1,6 +1,7 @@
 //! Qdrant backend of the derived vector store (E5a-R5): ONE collection per checkout root, named
-//! `{prefix}{basename}_{hash}` with `prefix` = `config.collection("derived_chunks_")`, cosine, created lazily at the first upsert with that
-//! batch's dimension. Constructing the store neither connects nor creates anything.
+//! `{prefix}{basename}_{hash}` with `prefix` = `config.collection(DERIVED_COLLECTION_PREFIX)`,
+//! cosine, created lazily at the first upsert with that batch's dimension. Constructing the store
+//! neither connects nor creates anything.
 
 use anyhow::Context;
 use async_trait::async_trait;
@@ -12,7 +13,14 @@ use super::derived_vectors::{DerivedVector, DerivedVectorStore};
 use crate::retrieval::artifact::artifact_point_id;
 use crate::retrieval::qdrant::QdrantWrap;
 
-/// `prefix` is `config.collection("derived_chunks_")`, which must stay disjoint from
+/// The kind part of every derived collection's name, after the config's collection prefix. It must
+/// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`]: the old cross-project fan-outs enumerate
+/// collections by that prefix and would sweep the derived ones in.
+///
+/// [`ARTIFACT_COLLECTION_PREFIX`]: super::artifact_store::ARTIFACT_COLLECTION_PREFIX
+pub const DERIVED_COLLECTION_PREFIX: &str = "derived_chunks_";
+
+/// `prefix` is `config.collection(DERIVED_COLLECTION_PREFIX)`, which must stay disjoint from
 /// `{cfg}artifact_chunks_` (the old fan-outs enumerate by that prefix); the collection of the
 /// checkout at `project_root` is that, the sanitized basename and [`artifact_id_from_abs`] of the root.
 ///
@@ -175,21 +183,26 @@ mod tests {
         assert!(a.ends_with(&format!("_{hash}")), "{a}");
     }
 
-    // mutation: build the derived prefix from `artifact_chunks_` again (the old fan-outs would
-    // enumerate these collections).
+    // mutation: set `DERIVED_COLLECTION_PREFIX` to `artifact_chunks_` again (the old fan-outs
+    // would enumerate these collections).
     #[test]
     fn a_derived_collection_never_starts_with_the_artifact_prefix() {
+        use crate::librarian::artifact_store::ARTIFACT_COLLECTION_PREFIX;
         for cfg in ["", "bench7_"] {
-            let artifact_prefix = format!("{cfg}artifact_chunks_");
-            let derived_prefix = format!("{cfg}derived_chunks_");
+            // As `RetrievalConfig::collection` composes both prefixes.
+            let artifact_prefix = format!("{cfg}{ARTIFACT_COLLECTION_PREFIX}");
+            let derived_prefix = format!("{cfg}{DERIVED_COLLECTION_PREFIX}");
             for root in ["/home/u/work/foo", "/home/u/work/derived_data"] {
                 let name = derived_collection_name(&derived_prefix, root);
                 assert!(name.starts_with(&derived_prefix), "{name}");
                 assert!(!name.starts_with(&artifact_prefix), "{name}");
             }
         }
-        // The production prefix itself, as `for_checkout_with` builds it, with no config prefix.
-        assert!(!"derived_chunks_".starts_with("artifact_chunks_"));
+        assert!(
+            !DERIVED_COLLECTION_PREFIX.starts_with(ARTIFACT_COLLECTION_PREFIX)
+                && !ARTIFACT_COLLECTION_PREFIX.starts_with(DERIVED_COLLECTION_PREFIX),
+            "{DERIVED_COLLECTION_PREFIX} vs {ARTIFACT_COLLECTION_PREFIX}"
+        );
     }
 
     // mutation: key the point on something other than the chunk id, or drop a payload key.

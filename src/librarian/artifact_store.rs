@@ -93,10 +93,15 @@ impl ArtifactBackend {
     }
 }
 
+/// The kind part of every artifact collection's name, after the config's collection prefix: the
+/// callers build the store's prefix as `config.collection(ARTIFACT_COLLECTION_PREFIX)`, and the
+/// cross-project fan-out enumerates collections by it.
+pub const ARTIFACT_COLLECTION_PREFIX: &str = "artifact_chunks_";
+
 /// Qdrant collection name for one project's artifact chunk vectors.
 ///
 /// `prefix` already carries `RetrievalConfig`'s benchmark-isolation prefix — the
-/// callers build it as `config.collection("artifact_chunks_")`, so a
+/// callers build it as `config.collection(ARTIFACT_COLLECTION_PREFIX)`, so a
 /// `CODESCOUT_QDRANT_COLLECTION_PREFIX` still isolates a bench run.
 ///
 /// **Basename AND hash, not either alone.** The basename is what makes the name
@@ -148,7 +153,7 @@ pub struct RetiredCollection {
 /// runs in the default build rather than only under a feature no default gate lane enables.
 #[cfg(any(feature = "server-stack", test))]
 pub(crate) fn retired_collection_names(prefix: &str) -> Vec<String> {
-    match prefix.strip_suffix("artifact_chunks_") {
+    match prefix.strip_suffix(ARTIFACT_COLLECTION_PREFIX) {
         Some(base) => vec![format!("{base}artifacts")],
         None => Vec::new(),
     }
@@ -330,7 +335,7 @@ pub struct QdrantArtifactStore {
 #[cfg(feature = "server-stack")]
 impl QdrantArtifactStore {
     /// Construct over a connected Qdrant. `prefix` is
-    /// `config.collection("artifact_chunks_")`.
+    /// `config.collection(ARTIFACT_COLLECTION_PREFIX)`.
     ///
     /// **The store deliberately does NOT know the active project.** It used to, purely
     /// to serve as the fallback collection when a caller passed an empty `project_id` —

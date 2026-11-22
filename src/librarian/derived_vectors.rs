@@ -70,7 +70,8 @@ impl ProductionDerivedVectors {
                         &config.qdrant_url,
                         // Must stay disjoint from `{cfg}artifact_chunks_`: the old cross-project
                         // fan-outs enumerate collections by that prefix and would sweep these in.
-                        &config.collection("derived_chunks_"),
+                        &config
+                            .collection(super::derived_vectors_qdrant::DERIVED_COLLECTION_PREFIX),
                         &root.to_string_lossy(),
                     ),
                 ))

@@ -521,7 +521,10 @@ pub async fn build_tool_context_with(
                     // docs/issues/2026-09-03-per-project-vector-collections-follow-the-server-cwd-not-the-workspace-param.md
                     //
                     // Cross-project scopes fan out; see QdrantArtifactStore::knn.
-                    anyhow::Ok((qdrant, config.collection("artifact_chunks_")))
+                    anyhow::Ok((
+                        qdrant,
+                        config.collection(artifact_store::ARTIFACT_COLLECTION_PREFIX),
+                    ))
                 }
                 .await;
                 match connected {
@@ -819,7 +822,7 @@ pub(crate) async fn reindex_cli(env: &LibrarianEnv, repo: Option<&str>) -> Resul
                 // asymmetry is what shipped the misfiling bug. The constructor now
                 // takes no project at all, so the claim is carried by the signature
                 // instead of by a comment that was only locally true.
-                let prefix = config.collection("artifact_chunks_");
+                let prefix = config.collection(artifact_store::ARTIFACT_COLLECTION_PREFIX);
                 Some(std::sync::Arc::new(
                     artifact_store::QdrantArtifactStore::new(qdrant, prefix),
                 ))
