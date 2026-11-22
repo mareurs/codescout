@@ -42,6 +42,12 @@ blocks. `scope="umbrella"` errors if no umbrella is declared.
   start; otherwise `semantic="..."` falls back to LIKE-match on
   `title` / `topic`.
 
+On a checkout that ignores `/.codescout/derived.db*` in its root `.gitignore`,
+`doc(action="find", semantic=...)` at scope project or repo reads the checkout's own
+vectors. `librarian(action="reindex")` fills them. The page carries
+`semantic_coverage: {embedded, chunks}`; while `embedded < chunks`, run `reindex`.
+Umbrella and all scope read the catalog vectors.
+
 ## `contains` vs `prefix` SQL semantics
 
 - `contains` on `tags` / `owners` → array membership.
