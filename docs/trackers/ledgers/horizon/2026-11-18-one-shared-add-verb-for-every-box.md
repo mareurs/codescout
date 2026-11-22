@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: One shared add verb for every box
+closed: 2026-11-22
 created: 2026-11-18
 entry_kind: idea
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-11-22 open -> adopted codescout:913e8652-e7da-47b8-88c6-4136c700c948'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-11-22
 when: next
 ---
 
@@ -28,3 +30,7 @@ when: next
 **Why now:** two concrete copies are equal and a third shares most of its code, so a shared verb has real users. The direction [[2026-11-18-an-auto-created-box-is-a-stream-with-a-mechanical-end]] also needs a reviewed verb that a new box can get without new code.
 
 **Not checked:** how the dispatcher resolves a verb path (`src/cli/boxes/run_verb.rs` was not read).
+
+## Closed
+
+2026-11-22: The box-core spec (docs/superpowers/specs/2026-11-21-box-core-verbs-design.md) decides this idea, and the core add of `codescout box <key> add` (merged in c1f7bf49f) implements it for every box.
