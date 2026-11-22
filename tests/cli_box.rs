@@ -352,6 +352,96 @@ fn doc_create_records_the_created_file() {
     );
     assert!(fx.root.join(line).is_file(), "{line} was created");
 }
+
+#[test]
+fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "tour",
+        "import codescout\n\
+         box = codescout.box\n\
+         key = box.add(entry_kind='f', title='First', body='Alpha beta.')\n\
+         print(key)\n\
+         try:\n\
+         \x20   box.add(entry_kind='f', title='first', body='again')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, e.error)\n\
+         print(box.now(key, 'under\\tway') == key)\n\
+         print(box.edit(key, 'Alpha', 'Gamma') == key)\n\
+         print(box.close(key, 'fixed', 'done') == key)\n\
+         try:\n\
+         \x20   box.close(key, 'fixed')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, e.error)\n",
+    );
+    let out = boxed(&fx, &["l", "tour"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    let key = lines[0];
+    assert!(
+        key.ends_with("-first"),
+        "the key of the new entry: {stdout}"
+    );
+    assert!(
+        lines[1].starts_with("refused 2 a live entry already has this title"),
+        "{stdout}"
+    );
+    assert_eq!(&lines[2..5], ["True", "True", "True"], "{stdout}");
+    assert!(
+        lines[5].starts_with("refused 2 ") && lines[5].contains("closed already"),
+        "{stdout}"
+    );
+    let file = std::fs::read_to_string(
+        fx.root
+            .join("docs/trackers/ledgers/l")
+            .join(format!("{key}.md")),
+    )
+    .unwrap();
+    assert!(file.contains("status: fixed"), "{file}");
+    assert!(file.contains("Gamma beta."), "{file}");
+    assert!(file.contains("under\tway"), "a tab stays a tab: {file}");
+    assert!(file.contains("## Closed"), "{file}");
+    // No helper commits or stages: the box does not say `commit: new-entries`.
+    let dirty = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+    assert_eq!(dirty.lines().count(), 1, "one untracked entry: {dirty}");
+    assert!(git(&fx.root, &["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entry_once() {
+    let fx = fixture();
+    committing_box(&fx);
+    std::fs::write(
+        fx.root.join(".codescout/scripts/l/mk.py"),
+        "import codescout\n\
+         print(codescout.box.add(entry_kind='f', title='First', body='b'))\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", ".codescout/scripts/l/mk.py"]);
+    git(&fx.root, &["commit", "-q", "-m", "the verb"]);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
 /// The ledger `l` with a verb that files one entry, `commit: new-entries` in its readme, and a
 /// local identity and hooks folder so no machine configuration is read.
 fn committing_box(fx: &Fixture) {
