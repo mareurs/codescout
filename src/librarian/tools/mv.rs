@@ -146,7 +146,10 @@ fn citations_with_dated_flag(
 struct KeyRewrite {
     old_key: Option<String>,
     new_key: Option<String>,
-    /// The two keys differ. False when either path has no key, or both have the same one.
+    /// The key changed and the destination has a key: the two keys differ, so every `[[oldkey]]`
+    /// citation is stale. True also when the destination has none (outside the key space, or a name
+    /// that is no key), where `skipped` says why nothing was rewritten. False when the old path has
+    /// no key, or both paths have the same one.
     changed: bool,
     /// Repo-relative path and the number of citations rewritten in it, in path order.
     rewritten: Vec<(String, usize)>,
@@ -156,54 +159,35 @@ struct KeyRewrite {
     skipped: Option<String>,
 }
 
-/// Repo-relative paths of every file `git` lists in `root`, tracked or not and not ignored, that
-/// exists on disk. `None` when `git` could not run.
-///
-/// The list is filtered by existence because `--cached` still names a file this move just
-/// renamed away until the caller stages the move. Same environment as [`files_mentioning`]: the
-/// answer is about the repository at `root` (bug 08ee16941a0b5db2).
-fn repo_files(root: &std::path::Path) -> Option<Vec<String>> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C").arg(root).args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-    ]);
-    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
-        cmd.env_remove(var);
-    }
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|p| !p.is_empty() && root.join(p).exists())
-        .map(str::to_string)
-        .collect();
-    files.sort();
-    files.dedup();
-    Some(files)
-}
-
-/// Re-point the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations of every markdown file in `root`
-/// after a move that changed the document's key.
+/// Re-point the `[[oldkey]]` and `[[oldkey:TOKEN]]` citations of every markdown document in the
+/// key space after a move that changed the document's key.
 ///
 /// Runs AFTER the rename and the catalog re-key, so nothing here may undo or abort the move: a
-/// file that cannot be read or written is listed in [`KeyRewrite::failed`] and the rest go on.
+/// file that cannot be written is listed in [`KeyRewrite::failed`] and the rest go on.
+///
+/// **The key space decides who has a key** (`.codescout/key-space.toml`, the rule the key gate and
+/// the derived index read). A document under an excluded subtree holds no key, so it is neither a
+/// holder in the collision check nor a file to rewrite: those subtrees are recorded evidence and
+/// fixtures, "kept as captured". A file that does not read leaves the holders unknown, so nothing is
+/// rewritten.
 ///
 /// **A key is not unique** (`rel_path_for` is not injective). The rewrite is withheld, with the
 /// reason, when another document still holds the old key (its citers name THAT document and are
 /// right as they stand) or already holds the new one (every converted citation would become
 /// ambiguous). The two paths of the move itself are not "another document".
 ///
-/// The moved file is a candidate: it cites its own entries by key (`[[oldkey:F-1]]`). The path scan
-/// excludes it because a former slug in a note is not work; this scan must not.
+/// **Candidates are every markdown file of the checkout that lies in the key space**, whatever its
+/// name: a file whose name is no valid key holds no key but can still cite one. The listing is
+/// `list_checkout_paths`, which needs `root` to be the top level of its git checkout (from a
+/// folder below it git lists only that subtree) and reads NUL-separated paths, which git does not
+/// quote. The moved file is a candidate: it cites its own entries by key (`[[oldkey:F-1]]`).
 ///
 /// The edit is `rewrite_record_citations` with an empty `defined` set: only an `Entry` or `File`
-/// citation of exactly the old key changes, a label stays, and a code span is no citation.
+/// citation of exactly the old key changes, a label stays, and a code span is no citation. A citation
+/// qualified with a repository name is not touched.
+///
+/// Each rewritten file's catalog row keeps its old `file_sha256` until the next reindex, which
+/// re-upserts a row whose hash differs (`doctor` reports `row_behind_file` meanwhile).
 fn rewrite_key_citations(
     roots: &[std::path::PathBuf],
     root: &std::path::Path,
@@ -212,22 +196,45 @@ fn rewrite_key_citations(
     new_full: &std::path::Path,
 ) -> KeyRewrite {
     use crate::librarian::identity::key::key_of;
+    use crate::librarian::identity::key_space::{self, KEY_SPACE_FILE_REL};
 
-    let old_key = key_of(old_rel).ok();
-    let new_key = key_of(new_rel);
+    let flat = |e: &anyhow::Error| format!("{e:#}").replace("; ", ", ");
+    let old_raw = key_of(old_rel).ok();
+    let new_raw = key_of(new_rel);
     let mut out = KeyRewrite {
-        old_key: old_key.as_ref().map(|k| k.as_str().to_string()),
-        new_key: new_key.as_ref().ok().map(|k| k.as_str().to_string()),
+        old_key: old_raw.as_ref().map(|k| k.as_str().to_string()),
+        new_key: new_raw.as_ref().ok().map(|k| k.as_str().to_string()),
         ..KeyRewrite::default()
     };
     // No old key: nothing could cite it. The same key on both sides: nothing moved.
     let Some(old) = out.old_key.clone() else {
         return out;
     };
-    let new = match &new_key {
-        Ok(k) => k.as_str().to_string(),
+    if out.new_key.as_deref() == Some(old.as_str()) {
+        return out;
+    }
+
+    let space = match key_space::load(root) {
+        Ok(space) => space,
         Err(e) => {
             out.changed = true;
+            out.skipped = Some(format!(
+                "{KEY_SPACE_FILE_REL} could not be read ({}), so the holders of the keys are unknown",
+                flat(&e)
+            ));
+            return out;
+        }
+    };
+    // A path outside the key space holds no key, so no citation names it: a document that left
+    // such a subtree has nothing to re-point.
+    if space.is_outside(old_rel) {
+        out.old_key = None;
+        return out;
+    }
+    out.changed = true;
+    let new = match &new_raw {
+        Ok(k) => k.as_str().to_string(),
+        Err(e) => {
             out.skipped = Some(format!(
                 "the destination has no key ({e}), so `[[{old}]]` citations have nothing to be \
                  re-pointed to"
@@ -235,23 +242,40 @@ fn rewrite_key_citations(
             return out;
         }
     };
-    if old == new {
+    if space.is_outside(new_rel) {
+        out.new_key = None;
+        out.skipped = Some(format!(
+            "the destination `{new_rel}` lies outside the key space ({KEY_SPACE_FILE_REL}), so \
+             it has no key and `[[{old}]]` citations have nothing to be re-pointed to"
+        ));
         return out;
     }
-    out.changed = true;
 
-    let Some(files) = repo_files(root) else {
-        out.skipped = Some(
-            "git could not list the repository's files, so the holders of the keys are unknown"
-                .to_string(),
-        );
-        return out;
+    let listed = match crate::librarian::lifecycle::scan::list_checkout_paths(root) {
+        Ok(paths) => paths,
+        Err(e) => {
+            out.skipped = Some(format!(
+                "the files of the checkout cannot be listed ({}), so the holders of the keys are \
+                 unknown",
+                flat(&e)
+            ));
+            return out;
+        }
     };
+    // Markdown that lies in the key space and is on disk: `--cached` still names a file this move
+    // just renamed away until the caller stages the move.
+    let docs: Vec<&String> = listed
+        .iter()
+        .filter(|p| p.to_ascii_lowercase().ends_with(".md"))
+        .filter(|p| !space.is_outside(p))
+        .filter(|p| root.join(p).exists())
+        .collect();
+
     let moved = new_full.canonicalize().ok();
-    for path in &files {
-        if path == old_rel
-            || path == new_rel
-            || (moved.is_some() && root.join(path).canonicalize().ok() == moved)
+    for path in &docs {
+        if path.as_str() == old_rel
+            || path.as_str() == new_rel
+            || (moved.is_some() && root.join(path.as_str()).canonicalize().ok() == moved)
         {
             continue;
         }
@@ -274,28 +298,25 @@ fn rewrite_key_citations(
         }
     }
 
-    let Some(citing) = files_mentioning(root, &old, "") else {
-        out.skipped =
-            Some("the citation scan could not run, so no citing file is known".to_string());
-        return out;
-    };
     let door = crate::librarian::read_door::ReadDoor::new(roots.to_vec());
     let said = |e: anyhow::Error| match e.downcast_ref::<super::LibrarianRecoverableError>() {
         Some(refusal) => refusal.message.clone(),
         None => format!("{e:#}"),
     };
-    for path in citing {
-        if key_of(&path).is_err() {
-            continue; // not a markdown file: `git grep` lists every file that mentions the key
+    for path in docs {
+        let full = root.join(path);
+        // A file that cannot be read as text cannot hold a citation the grammar can parse.
+        match door.text(&full) {
+            Ok(text) if text.contains(&old) => {}
+            _ => continue,
         }
-        let full = root.join(&path);
         let text = match door
             .text_for_write(&full)
             .map_err(crate::librarian::read_door::ReadError::into_anyhow)
         {
             Ok(t) => t,
             Err(e) => {
-                out.failed.push((path, said(e)));
+                out.failed.push((path.clone(), said(e)));
                 continue;
             }
         };
@@ -310,8 +331,8 @@ fn rewrite_key_citations(
             continue; // the file mentions the key only where no citation is
         }
         match crate::librarian::util::write_catalogued_file(roots, &full, &rewritten) {
-            Ok(()) => out.rewritten.push((path, counts.rewritten)),
-            Err(e) => out.failed.push((path, said(e))),
+            Ok(()) => out.rewritten.push((path.clone(), counts.rewritten)),
+            Err(e) => out.failed.push((path.clone(), said(e))),
         }
     }
     out
@@ -830,6 +851,16 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             .map(|(path, error)| json!({ "path": path, "error": error }))
             .collect::<Vec<_>>(),
         "key_rewrite_skipped": key_rewrite.skipped,
+        // The files the key rewrite edited, other than the moved file itself, as absolute paths like
+        // `stage_together`. They go in the same commit as the move: a caller who follows
+        // `stage_together` alone commits the move without them, and on a shared index a peer's
+        // commit then takes them up.
+        "stage_also": key_rewrite
+            .rewritten
+            .iter()
+            .map(|(path, _)| to_forward_slash(&root_path.join(path)))
+            .filter(|abs| *abs != to_forward_slash(&new_full))
+            .collect::<Vec<_>>(),
         "id_changed": grafted.is_some(),
         "history_grafted": grafted.map(|r| json!({
             "events": r.events_repointed,
@@ -1514,12 +1545,25 @@ mod tests {
         id: &str,
         body: &str,
     ) -> (tempfile::TempDir, super::ToolContext) {
+        fixture_in("", rel, id, body).await
+    }
+
+    /// [`fixture_at`] with the managed root `root_rel` below the git checkout (`""` is the top
+    /// level). `rel` is relative to that root, and so is every path the move reports.
+    #[cfg(test)]
+    async fn fixture_in(
+        root_rel: &str,
+        rel: &str,
+        id: &str,
+        body: &str,
+    ) -> (tempfile::TempDir, super::ToolContext) {
         let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(root_rel);
         let cat = Catalog::open_in_memory().unwrap();
 
         let row = ArtifactRow {
             id: id.into(),
-            abs_path: tmp.path().join(rel),
+            abs_path: root.join(rel),
             kind: "bug".into(),
             status: "open".into(),
             title: Some("Example Bug".into()),
@@ -1536,14 +1580,14 @@ mod tests {
         };
         artifact::upsert(&cat, &row).unwrap();
 
-        let src = tmp.path().join(rel);
+        let src = root.join(rel);
         std::fs::create_dir_all(src.parent().unwrap()).unwrap();
         std::fs::write(&src, format!("---\nid: {id}\nkind: bug\n---\n{body}")).unwrap();
 
         let ctx = TestToolContextBuilder::new(cat)
             .with_root(Root {
                 name: "test-repo".into(),
-                path: tmp.path().to_path_buf(),
+                path: root,
             })
             .build();
 
@@ -1962,6 +2006,260 @@ mod tests {
         assert!(
             failed[0]["error"].as_str().is_some_and(|e| !e.is_empty()),
             "a failure carries its reason: {failed:?}"
+        );
+    }
+    /// A markdown file whose NAME is not a valid key (`Old_Notes.md`: an uppercase letter and an
+    /// underscore) holds no key, but it can still CITE one, and the move must rewrite that citation.
+    /// A scan that filtered its candidates with `key_of` skipped such a file silently: it was
+    /// neither rewritten nor reported. The eval `*.review.md` files are this population.
+    #[tokio::test]
+    async fn a_markdown_file_whose_name_is_not_a_key_is_still_rewritten() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(
+            &tmp,
+            "docs/issues/Old_Notes.md",
+            "See [[2026-09-13-example-bug]].\n",
+        );
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(
+            read_rel(&tmp, "docs/issues/Old_Notes.md"),
+            "See [[2026-09-13-renamed-bug]].\n"
+        );
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": "docs/issues/Old_Notes.md", "count": 1 }]),
+        );
+    }
+
+    /// `git grep -l` quotes a path with a non-ASCII byte (`"docs/notes-\303\251/bar.md"`), and the
+    /// quoted text names no file. The scan reads NUL-separated paths, so such a file is found.
+    #[tokio::test]
+    async fn a_markdown_file_under_a_non_ascii_directory_is_rewritten() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(
+            &tmp,
+            "docs/notes-é/bar.md",
+            "See [[2026-09-13-example-bug]].\n",
+        );
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(
+            read_rel(&tmp, "docs/notes-é/bar.md"),
+            "See [[2026-09-13-renamed-bug]].\n"
+        );
+        assert!(result["key_citations_failed"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    /// Only markdown is rewritten. A source file that carries the text `[[oldkey]]` (a comment, a
+    /// string in a test) is not a document, and an edit there would change code.
+    #[tokio::test]
+    async fn a_file_that_is_not_markdown_is_left_alone() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let rust = "// see [[2026-09-13-example-bug]]\nfn main() {}\n";
+        let text = "see [[2026-09-13-example-bug]]\n";
+        write_citer(&tmp, "src/thing.rs", rust);
+        write_citer(&tmp, "docs/data.txt", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(read_rel(&tmp, "src/thing.rs"), rust);
+        assert_eq!(read_rel(&tmp, "docs/data.txt"), text);
+        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
+    }
+
+    /// A file that mentions the old key only where no citation is (a code span) is read and left
+    /// as it is, and is NOT listed as rewritten. The list is what the caller stages, and a file
+    /// listed with `count: 0` is a file that was written for nothing.
+    #[tokio::test]
+    async fn a_file_that_mentions_the_key_only_in_code_is_not_reported() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let code_only = "Spell it `[[2026-09-13-example-bug]]`.\n";
+        write_citer(&tmp, "docs/code-only.md", code_only);
+        write_citer(&tmp, "docs/real.md", "See [[2026-09-13-example-bug]].\n");
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(read_rel(&tmp, "docs/code-only.md"), code_only);
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": "docs/real.md", "count": 1 }]),
+        );
+    }
+
+    /// `.codescout/key-space.toml` names subtrees whose documents hold no key and are "kept as
+    /// captured" (recorded evidence, fixtures, memory stores). Such a document is not a holder of
+    /// the new key, so it must not block the rewrite, and it is not rewritten either.
+    #[tokio::test]
+    async fn a_subtree_outside_the_key_space_is_neither_rewritten_nor_a_holder() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(
+            &tmp,
+            ".codescout/key-space.toml",
+            "exclude = [\"fixtures\"]\n",
+        );
+        let captured = "Recorded: [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "fixtures/captured.md", captured);
+        // Holds the NEW key's name, but outside the key space: no key, so no collision.
+        write_citer(&tmp, "fixtures/2026-09-13-renamed-bug.md", "# Fixture\n");
+        write_citer(&tmp, "docs/a.md", "See [[2026-09-13-example-bug]].\n");
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert!(
+            result["key_rewrite_skipped"].is_null(),
+            "an excluded document holds no key and must not withhold the rewrite: {}",
+            result["key_rewrite_skipped"]
+        );
+        assert_eq!(read_rel(&tmp, "fixtures/captured.md"), captured);
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            "See [[2026-09-13-renamed-bug]].\n"
+        );
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": "docs/a.md", "count": 1 }]),
+        );
+    }
+
+    /// A move INTO a subtree outside the key space leaves the document with no key, so there is
+    /// nothing to re-point the citations to. Nothing is rewritten and the move says why.
+    #[tokio::test]
+    async fn a_move_into_a_subtree_outside_the_key_space_rewrites_nothing() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(
+            &tmp,
+            ".codescout/key-space.toml",
+            "exclude = [\"fixtures\"]\n",
+        );
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "fixtures/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(read_rel(&tmp, "docs/a.md"), text);
+        assert_eq!(result["key_changed"], true);
+        assert!(result["new_key"].is_null(), "{}", result["new_key"]);
+        let why = result["key_rewrite_skipped"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
+        assert!(why.contains("key space"), "{why}");
+    }
+
+    /// A destination whose name is not a valid key (`Bad_Name.md`) has no key either. The citations
+    /// of the old key have nothing to be re-pointed to, so none is rewritten.
+    #[tokio::test]
+    async fn a_destination_without_a_key_rewrites_nothing() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(&ctx, "aabbccdd11223399", "docs/Bad_Name.md").await;
+
+        assert_eq!(read_rel(&tmp, "docs/a.md"), text);
+        assert_eq!(result["key_changed"], true);
+        assert!(result["new_key"].is_null());
+        let why = result["key_rewrite_skipped"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
+        assert!(why.contains("no key"), "{why}");
+    }
+
+    /// A managed root below the top level of its git checkout sees only its own subtree, and a
+    /// README at that root would take a different key. The holders and the citers elsewhere in the
+    /// repository are unknown, so nothing is rewritten and the move says why.
+    #[tokio::test]
+    async fn a_managed_root_below_the_git_top_level_rewrites_nothing() {
+        let (tmp, ctx) = fixture_in(
+            "sub",
+            "docs/2026-09-13-example-bug.md",
+            "aabbccdd11223377",
+            "# Example Bug\n",
+        )
+        .await;
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "sub/docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223377",
+            "docs/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(result["moved"], true);
+        assert_eq!(read_rel(&tmp, "sub/docs/a.md"), text);
+        let why = result["key_rewrite_skipped"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a withheld rewrite must say why: {result}"));
+        assert!(why.contains("top level"), "{why}");
+    }
+
+    /// The edited files must be staged with the move: a caller who follows `stage_together` alone
+    /// commits the move without them, and on the shared index a peer's commit then sweeps them up.
+    /// The moved file is already in `stage_together`, so `stage_also` names the OTHER files.
+    #[tokio::test]
+    async fn stage_also_names_the_files_the_rewrite_edited() {
+        let (tmp, ctx) = fixture_at(
+            "docs/issues/2026-09-13-example-bug.md",
+            "aabbccdd11223399",
+            "# Example Bug\n\nSee [[2026-09-13-example-bug:F-1]].\n",
+        )
+        .await;
+        write_citer(&tmp, "docs/a.md", "See [[2026-09-13-example-bug]].\n");
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        let also: Vec<String> = result["stage_also"]
+            .as_array()
+            .unwrap_or_else(|| panic!("stage_also must be present: {result}"))
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(
+            also,
+            vec![tmp.path().join("docs/a.md").to_string_lossy().to_string()],
+            "the citing file is staged with the move; the moved file is already in stage_together"
         );
     }
 

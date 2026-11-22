@@ -690,6 +690,11 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
     ),
     (
         "tracker-conventions",
+        "Key citations — the move rewrites them",
+        TRACKER_SECTION_DESCRIBES_A_MOVE_RESPONSE,
+    ),
+    (
+        "tracker-conventions",
         "Entry ids — when two hosts allocate anyway",
         TRACKER_SECTION_IS_A_DOCTOR_REMEDY,
     ),
@@ -773,6 +778,17 @@ const TRACKER_SECTION_NEEDS_A_STATUS_UPDATE: &str =
      patch ran with no warning at all. Safety outranks reachability. Needs multi-topic \
      emission, an engine change. Until then it is pull-only via get_guide(\"tracker-conventions\"). \
      See docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
+
+/// Why the `tracker-conventions` section on key citations carries no `serves:` declaration: it
+/// describes fields that the `doc(move)` response already carries (`key_citations_rewritten`,
+/// `key_citations_failed`, `key_rewrite_skipped`, `stage_also`). Serving it from `doc.move` put a
+/// tracker-archive move at 7,938 B after the primary against a ceiling of 7,188 B
+/// (`a_tracker_archive_move_stays_under_its_own_emission_byte_ceiling`, measured 2026-11-22).
+const TRACKER_SECTION_DESCRIBES_A_MOVE_RESPONSE: &str =
+    "Unreachable by auto-injection, not unimportant: this section describes fields that the \
+     doc move response already carries, and serving it from the move call put a tracker-archive \
+     move 750 B over its emission ceiling (7,938 B against 7,188 B). Pull-only via \
+     get_guide(\"tracker-conventions\").";
 
 /// Why two `tracker-conventions` sections carry no `serves:` declaration: they inform body and
 /// index maintenance, not `append_entry`.
