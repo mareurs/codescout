@@ -191,6 +191,40 @@ fn a_collection_box_opens_through_the_binary() {
     assert!(!fx.state.path().join("codescout/venvs").exists());
 }
 
+#[test]
+fn list_and_find_filter_on_a_tag_through_the_binary() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    for (name, tags) in [("2026-11-10-one", "[system]"), ("2026-11-09-two", "[]")] {
+        std::fs::write(
+            dir.join(format!("{name}.md")),
+            format!("---\nentry_kind: f\ntitle: Entry {name}\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ntags: {tags}\n---\n"),
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["l", "list", "--tag", "system"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.starts_with("2026-11-10-one  open  Entry 2026-11-10-one\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("two"), "{stdout}");
+    let out = boxed(&fx, &["l", "find", "entry", "--tag", "system"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("1 of 1 live entries of l hold \"entry\" (title and body; tag system;"),
+        "{stdout}"
+    );
+}
+
 // ---- running a verb ---------------------------------------------------------------------------
 
 const LEDGER: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, waiting: blocked, fixed: terminal}\ninitial_status: open\n---\nBody.\n";

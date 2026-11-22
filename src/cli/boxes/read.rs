@@ -241,6 +241,8 @@ fn tie(wanted: &str, many: &[&Row<'_>]) -> String {
 struct ListArgs {
     status: Option<String>,
     all: bool,
+    /// Keep the entries whose `tags` hold this word.
+    tag: Option<String>,
 }
 
 /// The arguments after `list`, or the reason one is refused.
@@ -248,6 +250,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
     let mut out = ListArgs {
         status: None,
         all: false,
+        tag: None,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -262,9 +265,14 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
                     ))
                 }
             },
-            other => match other.strip_prefix("--status=") {
-                Some(word) => out.status = Some(word.to_string()),
-                None => {
+            "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), "list")?,
+            other => match (
+                other.strip_prefix("--status="),
+                other.strip_prefix("--tag="),
+            ) {
+                (Some(word), _) => out.status = Some(word.to_string()),
+                (_, Some(word)) => set_tag(&mut out.tag, Some(word), "list")?,
+                (None, None) => {
                     return Err(format!(
                         "`list` takes no argument {other:?}; usage: {}",
                         usage("list")
@@ -274,6 +282,44 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
         }
     }
     Ok(out)
+}
+
+/// Store the word of `--tag` in `slot`, or the refusal: the word is missing or empty, or `--tag` is
+/// given twice (one tag per call). `verb` is the verb whose usage the refusal ends with.
+fn set_tag(slot: &mut Option<String>, word: Option<&str>, verb: &str) -> Result<(), String> {
+    let word = word.map(str::trim).filter(|w| !w.is_empty());
+    let Some(word) = word else {
+        return Err(format!("`--tag` needs a tag word; usage: {}", usage(verb)));
+    };
+    if slot.is_some() {
+        return Err(format!(
+            "`--tag` is given twice; one tag per call; usage: {}",
+            usage(verb)
+        ));
+    }
+    *slot = Some(word.to_string());
+    Ok(())
+}
+
+/// Whether the entry carries `tag` (any entry when `tag` is `None`).
+fn has_tag(row: &Row<'_>, tag: Option<&str>) -> bool {
+    tag.is_none_or(|t| row.node.meta.tags.iter().any(|x| x == t))
+}
+
+/// The tags the entries of the box carry, sorted and without repeats, as the clause a refusal to find
+/// anything adds: `tags in use: a, b`, or `no entry carries a tag`.
+fn tags_in_use(rows: &[Row<'_>]) -> String {
+    let mut tags: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.node.meta.tags.iter().map(String::as_str))
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    if tags.is_empty() {
+        "no entry carries a tag".to_string()
+    } else {
+        format!("tags in use: {}", tags.join(", "))
+    }
 }
 
 /// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
@@ -311,27 +357,28 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 row.live
             }
     };
-    // The status asked for, when there is one: the rows of other statuses are not what `--all`
-    // would add, so they are counted in neither hidden number.
-    let of_status = |row: &Row<'_>| {
+    // The status and the tag asked for, when there are any: the rows of other statuses or other tags
+    // are not what `--all` would add, so they are counted in neither hidden number.
+    let asked_for = |row: &Row<'_>| {
         opts.status
             .as_deref()
             .is_none_or(|word| row.node.meta.status == word)
+            && has_tag(row, opts.tag.as_deref())
     };
     let shown: Vec<&Row<'_>> = all
         .iter()
         .filter(|row| searched(row))
-        .filter(|row| of_status(row))
+        .filter(|row| asked_for(row))
         .collect();
     let live = all.iter().filter(|row| row.live).count();
     // A row that is not live and not archived is terminal.
     let hidden_terminal = all
         .iter()
-        .filter(|row| of_status(row) && !searched(row) && !row.node.archived)
+        .filter(|row| asked_for(row) && !searched(row) && !row.node.archived)
         .count();
     let hidden_archived = all
         .iter()
-        .filter(|row| of_status(row) && !searched(row) && row.node.archived)
+        .filter(|row| asked_for(row) && !searched(row) && row.node.archived)
         .count();
 
     let stdout = if json {
@@ -345,12 +392,14 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                     "kind": row.node.meta.entry_kind,
                     "path": row.node.rel_path,
                     "archived": row.node.archived,
+                    "tags": row.node.meta.tags,
                 })
             })
             .collect();
         let value = json!({
             "shown": true,
             "key": key,
+            "tag": opts.tag,
             "entries": entries,
             "hidden": {"terminal": hidden_terminal, "archived": hidden_archived},
             "unparsed": unparsed_only(&loaded),
@@ -367,11 +416,20 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 clipped(&row.node.meta.title)
             ));
         }
-        if let (true, Some(word)) = (shown.is_empty(), &opts.status) {
+        if shown.is_empty() && (opts.status.is_some() || opts.tag.is_some()) {
             let searched_count = all.iter().filter(|row| searched(row)).count();
+            let asked = match (&opts.status, &opts.tag) {
+                (Some(word), Some(tag)) => format!("the status {word} and the tag {tag}"),
+                (Some(word), None) => format!("the status {word}"),
+                (None, Some(tag)) => format!("the tag {tag}"),
+                (None, None) => unreachable!("one of the two is set"),
+            };
             text.push_str(&format!(
-                "no entry has the status {word} among the {searched_count} entries searched"
+                "no entry has {asked} among the {searched_count} entries searched"
             ));
+            if opts.tag.is_some() {
+                text.push_str(&format!("; {}", tags_in_use(&all)));
+            }
             if hidden_archived > 0 {
                 text.push_str(&format!(
                     "; --all searches the {hidden_archived} archived ones too"
@@ -615,6 +673,8 @@ fn heading_list(headings: &[String]) -> String {
 struct FindArgs {
     text: String,
     all: bool,
+    /// Search only the entries whose `tags` hold this word.
+    tag: Option<String>,
 }
 
 /// The arguments after `find`: `--all` is the flag, and every other argument is the text, joined
@@ -645,20 +705,28 @@ fn find_args(args: &[String]) -> Result<FindArgs, String> {
             usage("find")
         ));
     }
-    let all = args.iter().any(|a| a == "--all");
-    let text = args
-        .iter()
-        .filter(|a| *a != "--all")
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut all = false;
+    let mut tag = None;
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--all" => all = true,
+            "--tag" => set_tag(&mut tag, rest.next().map(String::as_str), "find")?,
+            other => match other.strip_prefix("--tag=") {
+                Some(word) => set_tag(&mut tag, Some(word), "find")?,
+                None => words.push(other),
+            },
+        }
+    }
+    let text = words.join(" ");
     if text.trim().is_empty() {
         return Err(format!(
             "`find` needs a text to look for; usage: {}",
             usage("find")
         ));
     }
-    Ok(FindArgs { text, all })
+    Ok(FindArgs { text, all, tag })
 }
 
 /// The first line of `body` that holds `needle` (already lowercase, compared with the line in
@@ -688,8 +756,11 @@ fn find_in(
     let all = rows(loaded);
     // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
     let needle = opts.text.to_lowercase();
-    let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) =
-        all.iter().partition(|row| opts.all || row.live);
+    // With `--tag`, an entry of another tag is neither searched nor left out: `--all` would not add it.
+    let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) = all
+        .iter()
+        .filter(|row| has_tag(row, opts.tag.as_deref()))
+        .partition(|row| opts.all || row.live);
     // A row that is left out and not archived is terminal.
     let not_terminal = left_out.iter().filter(|row| !row.node.archived).count();
     let not_archived = left_out.len() - not_terminal;
@@ -736,6 +807,7 @@ fn find_in(
             "shown": true,
             "key": key,
             "text": opts.text,
+            "tag": opts.tag,
             "hits": hits,
             "searched": searched.len(),
             "not_searched": {"terminal": not_terminal, "archived": not_archived},
@@ -762,6 +834,12 @@ fn find_in(
         }
         // The scope: what was searched, what was left out and the flag that adds it.
         let mut scope = vec!["title and body".to_string()];
+        if let Some(tag) = &opts.tag {
+            scope.push(format!("tag {tag}"));
+            if searched.is_empty() && left_out.is_empty() {
+                scope.push(format!("no entry has the tag; {}", tags_in_use(&all)));
+            }
+        }
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
@@ -1440,6 +1518,7 @@ mod tests {
                 "kind": "f",
                 "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
                 "archived": false,
+                "tags": [],
             })
         );
         assert_eq!(
@@ -2227,6 +2306,7 @@ mod tests {
         let opts = FindArgs {
             text: "needle".to_string(),
             all: false,
+            tag: None,
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         assert_eq!(out.code, 0, "{out:?}");
@@ -2312,6 +2392,7 @@ mod tests {
         let opts = FindArgs {
             text: "needle".to_string(),
             all: false,
+            tag: None,
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         let last = out.stdout.lines().last().unwrap();
@@ -2473,6 +2554,7 @@ mod tests {
                 "shown": true,
                 "key": "k",
                 "text": "needle",
+                "tag": null,
                 "hits": [
                     {"key": "2026-11-07-title", "status": "open", "title": "A needle title",
                      "path": "docs/trackers/ledgers/k/2026-11-07-title.md",
@@ -2906,6 +2988,8 @@ mod tests {
             &["--meaning", "q", "--limit", "0"],
             &["--meaning", "q", "--limit", "many"],
             &["--meaning", "q", "--meaning", "r"],
+            &["--meaning", "q", "--tag", "x"],
+            &["--tag", "x", "--meaning", "q"],
         ] {
             let out = found_through(&door, args, false).await.unwrap();
             assert_eq!(out.code, 2, "{args:?}: {out:?}");
@@ -3143,5 +3227,243 @@ mod tests {
             "{out:?}"
         );
         assert!(!out.stdout.contains("Elsewhere"), "{out:?}");
+    }
+
+    /// A box `k` of five entries with tags: `new` (system, harness-script), `old` (system), `done`
+    /// (terminal, system), `gone` (archived, harness-script) and `plain` (no tag).
+    fn tagged_box() -> Repo {
+        let r = Repo::new();
+        r.ledger("k");
+        for (dir, name, title, status, created, tags) in [
+            (
+                "",
+                "2026-11-05-new",
+                "New one",
+                "open",
+                "2026-11-05",
+                "[system, harness-script]",
+            ),
+            (
+                "",
+                "2026-11-01-old",
+                "Old one",
+                "open",
+                "2026-11-01",
+                "[system]",
+            ),
+            (
+                "",
+                "2026-11-03-done",
+                "Done one",
+                "fixed",
+                "2026-11-03",
+                "[system]",
+            ),
+            (
+                "archive/",
+                "2026-10-01-gone",
+                "Gone one",
+                "open",
+                "2026-10-01",
+                "[harness-script]",
+            ),
+            (
+                "",
+                "2026-11-02-plain",
+                "Plain one",
+                "open",
+                "2026-11-02",
+                "[]",
+            ),
+        ] {
+            r.write(
+                &format!("docs/trackers/ledgers/k/{dir}{name}.md"),
+                &format!(
+                    "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
+                     created: {created}\ntags: {tags}\n---\n"
+                ),
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn list_tag_keeps_the_entries_that_carry_the_tag_and_counts_only_theirs_as_hidden() {
+        let r = tagged_box();
+        for rest in [&["--tag", "harness-script"][..], &["--tag=harness-script"]] {
+            let out = list_of(&r, rest);
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert_eq!(
+                out.stdout,
+                "2026-11-05-new  open  New one\n\
+                 3 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n",
+                "{rest:?}"
+            );
+        }
+        let out = list_of(&r, &["--tag", "system"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-new  open  New one\n\
+             2026-11-01-old  open  Old one\n\
+             3 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n"
+        );
+        let out = list_of(&r, &["--all", "--tag", "system"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-new  open  New one\n\
+             2026-11-03-done  fixed  Done one\n\
+             2026-11-01-old  open  Old one\n\
+             3 live of 5 entries; all shown\n"
+        );
+    }
+
+    #[test]
+    fn list_tag_that_no_entry_carries_names_the_tag_the_scope_and_the_tags_in_use() {
+        let r = tagged_box();
+        let out = list_of(&r, &["--tag", "nope"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the tag nope among the 3 entries searched; \
+                 tags in use: harness-script, system\n"
+            ),
+            "{out:?}"
+        );
+        let out = list_of(&r, &["--status", "open", "--tag", "nope"]);
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the status open and the tag nope among the 4 entries searched; \
+                 tags in use: harness-script, system\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn list_tag_combines_with_status_and_a_box_without_tags_says_so() {
+        let r = tagged_box();
+        let out = list_of(&r, &["--status", "fixed", "--tag", "system"]);
+        assert!(
+            out.stdout.starts_with("2026-11-03-done  fixed  Done one\n"),
+            "{out:?}"
+        );
+        let r = box_of_four();
+        let out = list_of(&r, &["--tag", "x"]);
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the tag x among the 2 entries searched; no entry carries a tag\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn list_tag_without_a_word_is_refused_with_the_usage() {
+        let r = tagged_box();
+        for rest in [&["--tag"][..], &["--tag="], &["--tag", ""]] {
+            let out = list_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("`--tag` needs a tag word"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("--tag")
+                    && out.stdout.contains("usage: codescout box <key> list"),
+                "{rest:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_json_carries_the_tags_of_each_entry_and_the_tag_asked_for() {
+        let r = tagged_box();
+        let out = call(
+            &r,
+            Some("k"),
+            Some("list"),
+            &["--tag", "harness-script"],
+            false,
+            true,
+        );
+        let v = parse(&out);
+        assert_eq!(v["tag"], "harness-script");
+        assert_eq!(v["entries"][0]["tags"], json!(["system", "harness-script"]));
+        let v = parse(&list_of(&r, &["--json"]));
+        assert!(v["tag"].is_null(), "{v}");
+    }
+
+    #[test]
+    fn find_tag_searches_only_the_entries_that_carry_it() {
+        let r = tagged_box();
+        let last = "1 of 1 live entries of k hold \"one\" \
+                    (title and body; tag harness-script; 0 terminal and 1 archived not searched: --all)\n";
+        for rest in [
+            &["one", "--tag", "harness-script"][..],
+            &["--tag", "harness-script", "one"],
+            &["one", "--tag=harness-script"],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert_eq!(
+                out.stdout,
+                format!("2026-11-05-new  open  New one\n{last}"),
+                "{rest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_tag_that_no_entry_carries_names_the_tag_and_the_tags_in_use() {
+        let r = tagged_box();
+        let out = find_of(&r, &["one", "--tag", "nope"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(
+                "0 of 0 live entries of k hold \"one\" (title and body; tag nope; \
+                 no entry has the tag; tags in use: harness-script, system"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn find_tag_without_a_word_or_without_a_text_is_refused_with_the_usage() {
+        let r = tagged_box();
+        for rest in [
+            &["one", "--tag"][..],
+            &["one", "--tag="],
+            &["--tag", "system"],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("`--tag` needs a tag word")
+                    || out.stdout.contains("`find` needs a text"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("usage: codescout box <key> find"),
+                "{rest:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_json_names_the_tag_asked_for() {
+        let r = tagged_box();
+        let out = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["one", "--tag", "system"],
+            false,
+            true,
+        );
+        let v = parse(&out);
+        assert_eq!(v["tag"], "system");
+        assert!(parse(&find_of(&r, &["one", "--json"]))["tag"].is_null());
     }
 }
