@@ -1,0 +1,1329 @@
+//! The core verb `codescout box <key> promote <entry> (--to <box> | --to-file <path>)`: the lesson of
+//! an entry goes to a place that lasts, and the entry says where.
+//!
+//! `--to <box>` files a new entry in that box through the box's own `add` path ([`file_entry`]: the
+//! schema, the kind and the duplicate title are checked there), with `--kind`, `--title` and
+//! `--text body -` when given and the kind, title and body of the source otherwise. The body ends
+//! with the line `**Promoted from:** [[<source key>]]`. The source then moves to the status
+//! `promoted` ([`box_close_with`]) with the line `**Promoted to:** [[<target key>]]` as its `## Closed`
+//! section. `--to-file <path>` writes no target: the file must exist, and the source's line is
+//! `**Promoted to:** <path>`.
+//!
+//! Everything that can refuse is checked before the first write: the source resolves and is not
+//! closed, its readme declares `promoted: terminal`, the target is another box, a file target
+//! exists. The target is written first and the source second, so a refusal of the target leaves the
+//! source as it was. If the source write fails after the target write, the target entry exists and the
+//! refusal names it with the command that finishes the job by hand ([`close_failed`]); a second
+//! `promote` would meet the duplicate title of the target.
+//!
+//! Nothing is committed. The answer is the key of the target entry (the path of the file with
+//! `--to-file`) and one `git add -- <source> <target> && git commit -m … -- <source> <target>` line
+//! ([`commit_line`]), so the two halves of a promotion are committed together or not at all.
+
+use std::io::Read;
+use std::path::Path;
+
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use super::door::LibrarianDoor;
+use super::read::{resolve, rows};
+use super::record::commit_line;
+use super::write::{
+    context_of, lands_elsewhere, project_flag, refusal_of, refused, text_arg, worktree_refusal,
+    Refusal,
+};
+use crate::cli::hot_view::Outcome;
+use crate::cli::text_fields::read_source;
+use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::schema::StatusClass;
+use crate::memory::intent::boxes::{
+    box_close_with, file_entry, linked_worktree, DocDoor, LiveDuplicate, NewBoxEntry,
+};
+use crate::util::text::shell_quote;
+
+/// The status a promoted entry takes; the source readme declares it terminal.
+const PROMOTED: &str = "promoted";
+
+/// Where the lesson goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    /// A new entry in this box.
+    Box(String),
+    /// A file that exists, which is not written.
+    File(String),
+}
+
+/// The arguments of `promote`, read before anything is opened.
+#[derive(Debug, PartialEq, Eq)]
+struct PromoteArgs {
+    entry: String,
+    target: Target,
+    kind: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
+}
+
+/// Read `args` (and the `--text body` source from `stdin`): the entry, one of `--to` and `--to-file`,
+/// and `--kind`, `--title` and `--text body SOURCE` for the new entry. A flag given twice, a flag
+/// without its value, the flags of the new entry with `--to-file` (no entry is made), `--project` and
+/// any other argument are refused.
+fn parse(args: &[String], stdin: &mut dyn Read) -> Result<PromoteArgs, Refusal> {
+    let (mut to, mut to_file, mut kind, mut title, mut body_source) =
+        (None, None, None, None, None);
+    let mut entry: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        let slot = match arg {
+            "--to" => Some(&mut to),
+            "--to-file" => Some(&mut to_file),
+            "--kind" => Some(&mut kind),
+            "--title" => Some(&mut title),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            let value = args
+                .get(i + 1)
+                .ok_or_else(|| Refusal::new(format!("`{arg}` needs a value")))?;
+            if slot.is_some() {
+                return Err(Refusal::new(format!(
+                    "`{arg}` is given twice; give it once"
+                )));
+            }
+            *slot = Some(value.clone());
+            i += 2;
+            continue;
+        }
+        match arg {
+            "--text" => {
+                let text = text_arg(args, i)?;
+                if text.field != "body" {
+                    return Err(Refusal::new(format!(
+                        "`--text {}` is not a field of `promote`: the only one is `body`",
+                        text.field
+                    )));
+                }
+                if body_source.is_some() {
+                    return Err(Refusal::new("`--text body` is given twice; give it once"));
+                }
+                body_source = Some(text.source);
+                i += 3;
+            }
+            "--project" => return Err(Refusal::new(project_flag("promote"))),
+            flag if flag.starts_with("--") => {
+                return Err(Refusal::new(format!("`{flag}` is not a flag of `promote`")));
+            }
+            _ if entry.is_none() => {
+                entry = Some(arg.to_string());
+                i += 1;
+            }
+            _ => return Err(Refusal::new(format!("unexpected argument: {arg}"))),
+        }
+    }
+    let Some(entry) = entry else {
+        return Err(Refusal::new(
+            "`promote` needs an entry: codescout box <key> promote <entry> --to <box>; <entry> is a \
+             key, a fragment of a key or a title",
+        ));
+    };
+    let target = match (to, to_file) {
+        (Some(_), Some(_)) => {
+            return Err(Refusal::new(
+                "`--to` and `--to-file` are both given: a promotion has one target",
+            ))
+        }
+        (Some(to), None) => Target::Box(to),
+        (None, Some(path)) => {
+            if kind.is_some() || title.is_some() || body_source.is_some() {
+                return Err(Refusal::new(
+                    "`--kind`, `--title` and `--text` describe the new entry of `--to <box>`; \
+                     `--to-file` writes no entry",
+                ));
+            }
+            if path.contains(['\n', '\r', '\0']) {
+                return Err(Refusal::new(
+                    "the path of `--to-file` holds a line break or a NUL",
+                ));
+            }
+            Target::File(path)
+        }
+        (None, None) => return Err(Refusal::new(
+            "no target was given: pass --to <box> (a new entry there) or --to-file <path> (a file \
+                 that exists)",
+        )),
+    };
+    let body = match body_source {
+        Some(source) => Some(read_source(&source, stdin).map_err(Refusal::new)?),
+        None => None,
+    };
+    Ok(PromoteArgs {
+        entry,
+        target,
+        kind,
+        title,
+        body,
+    })
+}
+
+/// `codescout box <key> promote <args>` in the checkout `root`: refuse a linked worktree, read the
+/// input, open the context, take the project write lock once for both writes and promote
+/// ([`promote_in`]).
+pub async fn promote(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+    stdin: &mut dyn Read,
+) -> Result<Outcome> {
+    if let Some(wt) = linked_worktree(root) {
+        return Ok(refused(json, &worktree_refusal(key, "promote", &wt)));
+    }
+    let parsed = match parse(args, stdin) {
+        Ok(parsed) => parsed,
+        Err(r) => return Ok(refused(json, &r)),
+    };
+    let ctx = context_of(root).await?;
+    let _lock = crate::cli::write_lock::take(&ctx, &format!("box {key} promote")).await?;
+    let door = LibrarianDoor::new(&ctx)?;
+    Ok(promote_in(&door, key, &parsed, json).await)
+}
+
+/// Promote the entry of the box `key` that `args.entry` names, through `door`.
+async fn promote_in(door: &dyn DocDoor, key: &str, args: &PromoteArgs, json: bool) -> Outcome {
+    match steps(door, key, args).await {
+        Ok(done) => answer(json, key, &done),
+        Err(r) => refused(json, &r),
+    }
+}
+
+/// The source entry, read before anything is written.
+struct Source {
+    key: String,
+    rel: String,
+    title: String,
+    body: String,
+}
+
+/// Where the lesson went.
+enum Placed {
+    Entry {
+        box_key: String,
+        key: String,
+        rel: String,
+    },
+    File(String),
+}
+
+/// What a promotion did.
+struct Done {
+    source: Source,
+    placed: Placed,
+}
+
+/// The source entry that `args.entry` names in the box `key`, when it can be promoted: it resolves to
+/// one entry that a write by title reaches, it is not closed, and the readme declares `promoted:
+/// terminal`.
+fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
+    let loaded = load_collection_lenient(root, key).map_err(|e| Refusal::new(e.to_string()))?;
+    if let Some(file) = loaded.unread.first() {
+        return Err(Refusal::new(format!(
+            "box `{key}` has {} file(s) that cannot be read ({}: {}): a write reads the whole folder",
+            loaded.unread.len(),
+            file.rel_path,
+            file.reason
+        )));
+    }
+    let all = rows(&loaded);
+    let row = resolve(&all, entry, key).map_err(Refusal::new)?;
+    if let Some(r) = lands_elsewhere(&all, row) {
+        return Err(r);
+    }
+    let (entry_key, status) = (row.node.key.as_str(), &row.node.meta.status);
+    if !row.live {
+        return Err(Refusal::new(format!(
+            "the entry {entry_key} is closed already: its status is `{status}`; `promote` moves an \
+             entry that is not closed"
+        )));
+    }
+    match loaded.node().schema.statuses.get(PROMOTED) {
+        Some(StatusClass::Terminal) => {}
+        declared => {
+            let said = match declared {
+                Some(class) => {
+                    format!("declares `{PROMOTED}` as `{class:?}`, not as a terminal status")
+                }
+                None => format!("does not declare the status `{PROMOTED}`"),
+            };
+            return Err(Refusal {
+                reason: format!("box `{key}` {said}, so an entry cannot be promoted out of it"),
+                hint: Some(format!(
+                    "add the line `promoted: terminal` to the statuses of the readme of box `{key}`"
+                )),
+            });
+        }
+    }
+    let text = std::fs::read_to_string(root.join(&row.node.rel_path))
+        .map_err(|e| Refusal::new(format!("{}: {e}", row.node.rel_path)))?;
+    let (_, body) = crate::librarian::frontmatter::parse(&text)
+        .map_err(|e| Refusal::new(format!("{}: {e}", row.node.rel_path)))?;
+    Ok(Source {
+        key: entry_key.to_string(),
+        rel: row.node.rel_path.clone(),
+        title: row.node.meta.title.clone(),
+        body: body.to_string(),
+    })
+}
+
+/// The target body: `body` and, after a blank line, the line that names the source.
+fn with_provenance(body: &str, source_key: &str) -> String {
+    let line = format!("**Promoted from:** [[{source_key}]]\n");
+    match body.trim_end() {
+        "" => line,
+        text => format!("{text}\n\n{line}"),
+    }
+}
+
+/// A word of a printed command, quoted when a shell would split or expand it.
+fn quoted(text: &str) -> String {
+    shell_quote(text).unwrap_or_else(|| format!("{text:?}"))
+}
+
+/// The command that closes the source by hand: `close` takes the status and the reason as one JSON
+/// object, so the command needs no stdin and runs as printed.
+fn close_command(key: &str, source_key: &str, line: &str) -> String {
+    let object = json!({"status": PROMOTED, "text": line}).to_string();
+    format!(
+        "codescout box {} close {} {}",
+        quoted(key),
+        quoted(source_key),
+        quoted(&object)
+    )
+}
+
+/// The `promote` of the same source with a title of the caller's, to put in a hint.
+fn retry_command(key: &str, source_key: &str, to: &str, args: &PromoteArgs) -> String {
+    let kind = args
+        .kind
+        .as_deref()
+        .map(|k| format!(" --kind {}", quoted(k)))
+        .unwrap_or_default();
+    format!(
+        "codescout box {} promote {} --to {}{kind} --title '<new title>'",
+        quoted(key),
+        quoted(source_key),
+        quoted(to)
+    )
+}
+
+/// The refusal of the target step, with a hint when the caller gave no `--title`: the new entry then
+/// has the title of the source, and a source filed on the day of its promotion gives the same key
+/// (keys are repository-wide), which `doc` refuses with "give a title that makes another key".
+/// `retry` is the command that promotes again under another title.
+fn titled(mut r: Refusal, args: &PromoteArgs, retry: &str) -> Refusal {
+    if args.title.is_none() && r.hint.is_none() && r.reason.contains("give a title") {
+        r.hint = Some(format!(
+            "the new entry takes the title of the source; give it another:\n{retry}"
+        ));
+    }
+    r
+}
+
+/// The refusal of the target step `file_entry`, worded for `promote`. A live entry with the title of
+/// the new one (what a second `promote` meets after a source write failed) keeps the wording of `add`
+/// and gets a hint that names `--title`, and, when that entry is the target of an earlier promotion of
+/// this source, the command that closes the source ([`close_command`]).
+fn target_refused(
+    e: anyhow::Error,
+    args: &PromoteArgs,
+    source: &Source,
+    root: &Path,
+    key: &str,
+    to: &str,
+) -> Refusal {
+    let retry = retry_command(key, &source.key, to, args);
+    let Some(dup) = e.downcast_ref::<LiveDuplicate>() else {
+        return titled(refusal_of(e), args, &retry);
+    };
+    let name = dup.path.rsplit('/').next().unwrap_or(&dup.path);
+    let existing = name.strip_suffix(".md").unwrap_or(name).to_string();
+    let orphan = std::fs::read_to_string(root.join(&dup.path))
+        .is_ok_and(|text| text.contains(&format!("**Promoted from:** [[{}]]", source.key)));
+    let mut r = refusal_of(e);
+    r.hint = Some(if orphan {
+        let line = format!("**Promoted to:** [[{existing}]]");
+        format!(
+            "{existing} is the target of an earlier promotion of {src} whose source write failed; \
+             finish it:\n{}\nor file a second entry under another title (--title T):\n{retry}",
+            close_command(key, &source.key, &line),
+            src = source.key
+        )
+    } else {
+        format!("give the new entry another title (--title T):\n{retry}")
+    });
+    r
+}
+
+/// The refusal for a source that could not be closed after the target was written: the source is
+/// unchanged, the target entry exists, and the command that finishes the job is named, as the last
+/// line of the hint. A second `promote` would meet the duplicate title of the target entry.
+fn close_failed(key: &str, source: &Source, line: &str, target: &Placed, why: &str) -> Refusal {
+    let Placed::Entry {
+        box_key,
+        key: target_key,
+        rel,
+    } = target
+    else {
+        return Refusal::new(why);
+    };
+    Refusal {
+        reason: format!(
+            "the entry {target_key} was filed in box `{box_key}` ({rel}), but moving {} to `{PROMOTED}` \
+             failed: {why}; box `{key}` is unchanged",
+            source.key
+        ),
+        hint: Some(format!(
+            "finish by hand:\n{}",
+            close_command(key, &source.key, line)
+        )),
+    }
+}
+
+/// The file that `--to-file` names, as the repo-relative path with forward slashes that the source
+/// records: it exists, is a file (not a directory), and lies inside the project root once links and
+/// `..` are resolved.
+fn file_target(root: &Path, path: &str) -> Result<String, Refusal> {
+    let hint =
+        "name a file inside the project (a relative path is read from the project root), or \
+                use `--to <box>`";
+    let joined = root.join(path);
+    if !joined.exists() {
+        return Err(Refusal {
+            reason: format!("the file {path} does not exist, so it cannot be the target"),
+            hint: Some(hint.to_string()),
+        });
+    }
+    let unreadable =
+        |e: std::io::Error| Refusal::new(format!("the file {path} cannot be read: {e}"));
+    let file = joined.canonicalize().map_err(unreadable)?;
+    if !file.is_file() {
+        return Err(Refusal {
+            reason: format!("{path} is not a file, so it cannot be the target"),
+            hint: Some(hint.to_string()),
+        });
+    }
+    let base = root.canonicalize().map_err(unreadable)?;
+    match file.strip_prefix(&base) {
+        Ok(rel) => Ok(crate::util::fs::to_forward_slash(rel)),
+        Err(_) => Err(Refusal {
+            reason: format!(
+                "the file {path} is outside the project root {}, so it cannot be the target",
+                crate::util::fs::to_forward_slash(&base)
+            ),
+            hint: Some(hint.to_string()),
+        }),
+    }
+}
+
+/// Check, then write the target, then close the source ([`promote`]).
+async fn steps(door: &dyn DocDoor, key: &str, args: &PromoteArgs) -> Result<Done, Refusal> {
+    let root = door.root();
+    let source = source_of(root, key, &args.entry)?;
+    if let Target::Box(to) = &args.target {
+        if to == key {
+            return Err(Refusal::new(format!(
+                "the target `--to {to}` is the same box as the source: a promotion moves a lesson to \
+                 another box"
+            )));
+        }
+    }
+    let placed = match &args.target {
+        Target::File(path) => Placed::File(file_target(root, path)?),
+        Target::Box(to) => {
+            let title = args.title.as_deref().unwrap_or(&source.title);
+            let body = with_provenance(args.body.as_deref().unwrap_or(&source.body), &source.key);
+            let new = NewBoxEntry {
+                kind: args.kind.as_deref(),
+                title,
+                body: &body,
+                status: None,
+                fields: None,
+            };
+            let created = file_entry(door, to, &new)
+                .await
+                .map_err(|e| target_refused(e, args, &source, root, key, to))?;
+            let abs = created["abs_path"].as_str().unwrap_or_default();
+            let rel = Path::new(abs)
+                .strip_prefix(root)
+                .map(crate::util::fs::to_forward_slash)
+                .unwrap_or_else(|_| abs.to_string());
+            let name = rel.rsplit('/').next().unwrap_or(&rel);
+            let target_key = created["key"].as_str().map_or_else(
+                || name.strip_suffix(".md").unwrap_or(name).to_string(),
+                str::to_string,
+            );
+            Placed::Entry {
+                box_key: to.clone(),
+                key: target_key,
+                rel,
+            }
+        }
+    };
+    let line = match &placed {
+        Placed::Entry { key, .. } => format!("**Promoted to:** [[{key}]]"),
+        Placed::File(path) => format!("**Promoted to:** {path}"),
+    };
+    box_close_with(door, key, &source.title, PROMOTED, Some(&line))
+        .await
+        .map_err(|e| close_failed(key, &source, &line, &placed, &refusal_of(e).reason))?;
+    Ok(Done { source, placed })
+}
+
+/// The answer of a promotion that wrote: the key of the new entry (the path of a file target) and the
+/// one line that commits both files ([`commit_line`]); a path or key that no one-line command can
+/// carry is said, not printed broken.
+fn answer(json: bool, key: &str, done: &Done) -> Outcome {
+    let Done { source, placed } = done;
+    let mut paths = vec![source.rel.as_str()];
+    let (first, target) = match placed {
+        Placed::Entry { box_key, key, rel } => {
+            paths.push(rel);
+            (
+                key.clone(),
+                json!({"box": box_key, "key": key, "path": rel}),
+            )
+        }
+        Placed::File(path) => (path.clone(), json!({"file": path})),
+    };
+    let commit = commit_line(key, "promote", &source.key, &paths);
+    let stdout = match (json, &commit) {
+        (true, commit) => {
+            let mut v = json!({
+                "done": true, "box": key, "key": source.key, "path": source.rel, "target": target,
+            });
+            match commit {
+                Ok(line) => v["commit"] = json!(line),
+                Err(why) => {
+                    v["commit"] = Value::Null;
+                    v["commit_not_printed"] = json!(why);
+                }
+            }
+            format!("{v}\n")
+        }
+        (false, Ok(line)) => format!("{first}\n{line}\n"),
+        (false, Err(why)) => format!("{first}\nno commit line: {why}\n"),
+    };
+    Outcome { code: 0, stdout }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::Repo;
+    use super::super::write::close_through;
+    use super::*;
+    use crate::librarian::lifecycle::relations::{is_backward, relation_labels, relations};
+    use crate::tools::RecoverableError;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    /// A door over every box of the repository: it answers `create` by writing the entry file, as
+    /// `doc` does, `get` and `update` of an entry file by reading and rewriting its body, and fails
+    /// every `update` when `fail_update`. Every other action is refused.
+    struct PromoteDoor {
+        root: PathBuf,
+        calls: Mutex<Vec<Value>>,
+        fail_update: bool,
+    }
+
+    impl PromoteDoor {
+        fn new(r: &Repo) -> PromoteDoor {
+            PromoteDoor {
+                root: std::fs::canonicalize(r.path()).unwrap(),
+                calls: Mutex::new(Vec::new()),
+                fail_update: false,
+            }
+        }
+
+        fn actions(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|c| c["action"].as_str().unwrap_or_default().to_string())
+                .collect()
+        }
+
+        fn file_of(&self, id: &str) -> Option<PathBuf> {
+            let mut dirs = vec![self.root.join("docs/trackers/ledgers")];
+            while let Some(dir) = dirs.pop() {
+                for e in std::fs::read_dir(&dir).ok()?.flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else if crate::librarian::ids::artifact_id_from_abs(&path) == id {
+                        return Some(path);
+                    }
+                }
+            }
+            None
+        }
+
+        fn split(text: &str) -> (&str, &str) {
+            let end = text[3..].find("\n---\n").expect("a frontmatter") + 3 + 5;
+            text.split_at(end)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for PromoteDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.calls.lock().unwrap().push(input.clone());
+            match input["action"].as_str() {
+                Some("get") => {
+                    let id = input["id"].as_str().unwrap();
+                    let Some(path) = self.file_of(id) else {
+                        return Err(
+                            RecoverableError::new(format!("unknown artifact id {id}")).into()
+                        );
+                    };
+                    let text = std::fs::read_to_string(path).unwrap();
+                    return Ok(json!({"id": id, "body": PromoteDoor::split(&text).1}));
+                }
+                Some("update") => {
+                    if self.fail_update {
+                        anyhow::bail!("the librarian database is locked");
+                    }
+                    let id = input["id"].as_str().unwrap();
+                    let path = self.file_of(id).expect("an update of a known entry");
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let mut head = PromoteDoor::split(&text).0.to_string();
+                    if let Some(status) = input["patch"]["status"].as_str() {
+                        head = head
+                            .split_inclusive('\n')
+                            .map(|line| {
+                                if line.starts_with("status: ") {
+                                    format!("status: {status}\n")
+                                } else {
+                                    line.to_string()
+                                }
+                            })
+                            .collect();
+                    }
+                    let body = input["patch"]["body"].as_str().unwrap();
+                    std::fs::write(&path, format!("{head}{body}")).unwrap();
+                    return Ok(json!({"id": id}));
+                }
+                Some("create") => {}
+                _ => anyhow::bail!("the fake door answers create, get and update only"),
+            }
+            let slug = input["title"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-");
+            let key = format!("2026-11-22-{slug}");
+            let collection = input["collection"].as_str().unwrap();
+            let abs = self
+                .root
+                .join(format!("docs/trackers/ledgers/{collection}/{key}.md"));
+            std::fs::write(
+                &abs,
+                format!(
+                    "---\nentry_kind: {}\ntitle: {}\nstatus: open\nstatus_since: 2026-11-22\ncreated: 2026-11-22\n---\n{}",
+                    input["kind"].as_str().unwrap(),
+                    serde_json::to_string(&input["title"]).unwrap(),
+                    input["body"].as_str().unwrap()
+                ),
+            )
+            .unwrap();
+            Ok(json!({
+                "id": "x",
+                "abs_path": crate::util::fs::to_forward_slash(&abs),
+                "key": key,
+                "collection": collection,
+            }))
+        }
+
+        fn root(&self) -> &Path {
+            &self.root
+        }
+    }
+
+    const SRC: &str = "docs/trackers/ledgers/s/2026-11-05-cache-policy.md";
+    const SRC_KEY: &str = "2026-11-05-cache-policy";
+
+    fn readme(r: &Repo, key: &str, kinds: &str, statuses: &str) {
+        r.write(
+            &format!("docs/trackers/ledgers/{key}/readme.md"),
+            &format!(
+                "---\ntitle: {key}\nentry_kinds: [{kinds}]\nstatuses: {{{statuses}}}\ninitial_status: open\n---\nThe readme body.\n"
+            ),
+        );
+    }
+
+    fn entry(r: &Repo, box_key: &str, name: &str, title: &str, status: &str) {
+        r.write(
+            &format!("docs/trackers/ledgers/{box_key}/{name}.md"),
+            &format!(
+                "---\nentry_kind: finding\ntitle: {title}\nstatus: {status}\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nCache everything.\n"
+            ),
+        );
+    }
+
+    /// The source box `s` (declares `promoted: terminal`) with one open entry `Cache policy`; the
+    /// target box `t` with the one kind `lesson`; the box `m` with two kinds; the source box `n`,
+    /// which does not declare `promoted`, with one entry.
+    fn boxes() -> Repo {
+        let r = Repo::new();
+        readme(
+            &r,
+            "s",
+            "finding",
+            "open: open, promoted: terminal, done: terminal",
+        );
+        readme(&r, "t", "lesson", "open: open, done: terminal");
+        readme(&r, "m", "a, b", "open: open, done: terminal");
+        readme(&r, "n", "finding", "open: open, done: terminal");
+        entry(&r, "s", SRC_KEY, "Cache policy", "open");
+        entry(&r, "n", SRC_KEY, "Cache policy", "open");
+        r
+    }
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+
+    async fn run(door: &dyn DocDoor, key: &str, args: &[&str], stdin: &str, json: bool) -> Outcome {
+        match parse(&strings(args), &mut stdin.as_bytes()) {
+            Ok(parsed) => promote_in(door, key, &parsed, json).await,
+            Err(r) => refused(json, &r),
+        }
+    }
+
+    fn text_of(r: &Repo, rel: &str) -> String {
+        std::fs::read_to_string(r.path().join(rel)).unwrap()
+    }
+
+    fn files_of(r: &Repo, box_key: &str) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(r.path().join(format!("docs/trackers/ledgers/{box_key}")))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+        names.sort();
+        names
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn promote_writes_both_labels_and_sets_promoted() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = text_of(&r, &format!("docs/trackers/ledgers/t/{target_key}.md"));
+        assert!(target.contains("Cache everything."), "{target}");
+        assert!(
+            target.ends_with(&format!("\n\n**Promoted from:** [[{SRC_KEY}]]\n")),
+            "{target}"
+        );
+        let from = relations(&target);
+        let from = from
+            .iter()
+            .find(|rel| rel.label == "Promoted from")
+            .unwrap_or_else(|| panic!("no Promoted from relation: {from:?}"));
+        assert!(is_backward(&from.label));
+        let source = text_of(&r, SRC);
+        assert!(source.contains("\nstatus: promoted\n"), "{source}");
+        assert!(
+            source.contains(&format!("**Promoted to:** [[{target_key}]]")),
+            "{source}"
+        );
+        assert!(
+            relation_labels(&source)
+                .values()
+                .any(|l| l == "Promoted to"),
+            "{source}"
+        );
+        assert!(
+            source.contains("Cache everything."),
+            "the body stays: {source}"
+        );
+    }
+
+    #[tokio::test]
+    async fn promote_takes_the_kind_title_and_body_of_the_caller() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &[
+                "cache",
+                "--to",
+                "t",
+                "--kind",
+                "lesson",
+                "--title",
+                "Cache rule",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Always cache.\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(out.stdout.lines().next().unwrap(), "2026-11-22-cache-rule");
+        let target = text_of(&r, "docs/trackers/ledgers/t/2026-11-22-cache-rule.md");
+        assert!(target.contains("title: \"Cache rule\""), "{target}");
+        assert!(target.contains("Always cache.\n"), "{target}");
+        assert!(!target.contains("Cache everything."), "{target}");
+    }
+
+    #[tokio::test]
+    async fn promote_to_a_box_that_refuses_the_entry_leaves_the_source_byte_identical() {
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let target_before = files_of(&r, "m");
+        let door = PromoteDoor::new(&r);
+        // `m` declares two kinds and none is given: the refusal is the target step's (`file_entry`).
+        let out = run(&door, "s", &["cache", "--to", "m"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("declares 2 entry kinds: a, b"),
+            "{out:?}"
+        );
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(files_of(&r, "m"), target_before);
+        assert_eq!(door.actions(), Vec::<String>::new(), "no door call at all");
+        // The same call with a kind the target takes goes through, so the refusal above was the
+        // target's and nothing else stopped it.
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "m", "--kind", "a"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(text_of(&r, SRC).contains("\nstatus: promoted\n"));
+    }
+
+    #[tokio::test]
+    async fn promote_refuses_a_target_box_that_does_not_exist_and_writes_nothing() {
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "nope"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
+        // The door was asked to read (is there such a box?) and never to write.
+        assert!(
+            door.actions().iter().all(|a| a == "get"),
+            "{:?}",
+            door.actions()
+        );
+    }
+
+    #[tokio::test]
+    async fn promote_refuses_when_the_source_readme_does_not_declare_promoted_terminal() {
+        let r = boxes();
+        let before = text_of(&r, "docs/trackers/ledgers/n/2026-11-05-cache-policy.md");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "n", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("promoted: terminal"), "{out:?}");
+        assert_eq!(
+            text_of(&r, "docs/trackers/ledgers/n/2026-11-05-cache-policy.md"),
+            before
+        );
+        assert_eq!(files_of(&r, "t"), ["readme.md"], "no target was written");
+        assert_eq!(door.actions(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_refuses_a_terminal_source_and_makes_no_second_target() {
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(files_of(&r, "t").len(), 2);
+        // The entry is promoted now: a second call refuses and files nothing.
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("closed already"), "{out:?}");
+        assert!(out.stdout.contains("`promoted`"), "{out:?}");
+        assert_eq!(files_of(&r, "t").len(), 2, "no second target");
+    }
+
+    #[tokio::test]
+    async fn promote_to_file_records_the_path_and_writes_nothing_else() {
+        let r = boxes();
+        r.write("docs/lessons.md", "# Lessons\n");
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to-file", "docs/lessons.md"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let source = text_of(&r, SRC);
+        assert!(source.contains("\nstatus: promoted\n"), "{source}");
+        assert!(
+            source.contains("**Promoted to:** docs/lessons.md"),
+            "{source}"
+        );
+        assert!(
+            relation_labels(&source)
+                .values()
+                .any(|l| l == "Promoted to"),
+            "{source}"
+        );
+        assert_eq!(text_of(&r, "docs/lessons.md"), "# Lessons\n");
+        assert_eq!(files_of(&r, "t"), ["readme.md"]);
+        assert!(
+            !door.actions().iter().any(|a| a == "create"),
+            "{:?}",
+            door.actions()
+        );
+        // The commit line holds the source alone.
+        let line = out.stdout.lines().nth(1).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "git add -- {SRC} && git commit -m 'docs(trackers): s: promote {SRC_KEY}' -- {SRC}"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn promote_to_a_missing_file_is_refused() {
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to-file", "docs/none.md"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("docs/none.md"), "{out:?}");
+        assert!(out.stdout.contains("does not exist"), "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(door.actions(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_to_the_same_box_is_refused() {
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "s", "--kind", "finding"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("same box"), "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
+        assert_eq!(files_of(&r, "s").len(), 2);
+        assert_eq!(door.actions(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
+        let r = boxes();
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let wt = r.path().join("wt");
+        git(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
+        let before = std::fs::read_to_string(wt.join(SRC)).unwrap();
+        let out = promote(
+            &wt,
+            "s",
+            &strings(&["cache", "--to", "t"]),
+            false,
+            &mut "".as_bytes(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(
+            out.stdout
+                .contains(&format!("linked worktree of the main checkout {main}:")),
+            "{out:?}"
+        );
+        assert!(
+            out.stdout
+                .contains(&format!("codescout box --project {main} s promote …")),
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read_to_string(wt.join(SRC)).unwrap(), before);
+        assert_eq!(
+            std::fs::read_dir(wt.join("docs/trackers/ledgers/t"))
+                .unwrap()
+                .count(),
+            1,
+            "no target in the worktree"
+        );
+    }
+
+    #[tokio::test]
+    async fn promote_prints_one_commit_line_naming_both_paths_and_commits_nothing() {
+        let r = boxes();
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        let head = git(r.path(), &["rev-parse", "HEAD"]);
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = "2026-11-22-cache-policy";
+        let target_rel = format!("docs/trackers/ledgers/t/{target_key}.md");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{target_key}\ngit add -- {SRC} {target_rel} && git commit -m 'docs(trackers): s: promote {SRC_KEY}' -- {SRC} {target_rel}\n"
+            )
+        );
+        assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(git(r.path(), &["diff", "--cached", "--name-only"]), "");
+        // The printed line is runnable and commits both files in one commit.
+        let line = out.stdout.lines().nth(1).unwrap();
+        let ran = std::process::Command::new("sh")
+            .current_dir(r.path())
+            .args(["-c", &format!("{} ", line.replace("git commit", "git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit"))])
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let mut committed: Vec<String> =
+            git(r.path(), &["show", "--name-only", "--format=", "HEAD"])
+                .lines()
+                .map(str::to_string)
+                .collect();
+        committed.sort();
+        assert_eq!(committed, [SRC.to_string(), target_rel.clone()]);
+        // `--json` carries the line and both ends.
+        let r = boxes();
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["cache", "--to", "t"], "", true).await;
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(v["box"], "s", "{v}");
+        assert_eq!(v["key"], SRC_KEY, "{v}");
+        assert_eq!(v["path"], SRC, "{v}");
+        assert_eq!(
+            v["target"],
+            json!({"box": "t", "key": target_key, "path": target_rel}),
+            "{v}"
+        );
+        assert!(v["commit"].as_str().unwrap().contains(&target_rel), "{v}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_source_write_after_the_target_write_leaves_the_source_unchanged_and_names_the_orphan(
+    ) {
+        let r = boxes();
+        let before = text_of(&r, SRC);
+        let mut door = PromoteDoor::new(&r);
+        door.fail_update = true;
+        let out = run(&door, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(text_of(&r, SRC), before, "the source is unchanged");
+        assert!(
+            out.stdout.contains("2026-11-22-cache-policy"),
+            "the orphan: {out:?}"
+        );
+        assert!(
+            r.path()
+                .join("docs/trackers/ledgers/t/2026-11-22-cache-policy.md")
+                .exists(),
+            "the target was written"
+        );
+        // The hint is a command that runs as printed (no stdin): through `close` it finishes the job.
+        let args = printed_args(&out.stdout, "codescout box s close");
+        assert_eq!(args[..3], ["s", "close", SRC_KEY]);
+        assert_eq!(
+            args.len(),
+            4,
+            "the status and the reason are one JSON object: {args:?}"
+        );
+        let good = PromoteDoor::new(&r);
+        let done = close_through(&good, "s", &args[2..], "", false).await;
+        assert_eq!(done.code, 0, "{done:?}");
+        let source = text_of(&r, SRC);
+        assert!(source.contains("\nstatus: promoted\n"), "{source}");
+        assert!(
+            source.contains("**Promoted to:** [[2026-11-22-cache-policy]]"),
+            "{source}"
+        );
+        assert!(
+            relation_labels(&source)
+                .values()
+                .any(|l| l == "Promoted to"),
+            "{source}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_live_title_in_the_target_names_title_and_keeps_the_wording_of_add() {
+        let r = boxes();
+        r.write(
+            "docs/trackers/ledgers/t/2026-11-01-other.md",
+            "---\nentry_kind: lesson\ntitle: Cache policy\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nAnother lesson.\n",
+        );
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let out = run(
+            &door,
+            "s",
+            &["cache", "--to", "t", "--kind", "lesson"],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("a live entry already has this title"),
+            "{out:?}"
+        );
+        assert!(out.stdout.contains("update that entry instead"), "{out:?}");
+        // The hint is the whole next command; the entry is not the orphan of this source.
+        assert!(
+            out.stdout.lines().last().unwrap().eq(&format!(
+                "codescout box s promote {SRC_KEY} --to t --kind lesson --title '<new title>'"
+            )),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("codescout box s close"), "{out:?}");
+        assert_eq!(text_of(&r, SRC), before);
+        assert!(!door
+            .actions()
+            .iter()
+            .any(|a| a == "create" || a == "update"));
+    }
+
+    #[tokio::test]
+    async fn a_second_promote_after_an_orphan_names_the_close_command_that_finishes_it() {
+        let r = boxes();
+        let mut bad = PromoteDoor::new(&r);
+        bad.fail_update = true;
+        let out = run(&bad, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        // The same call again meets the orphan's title.
+        let good = PromoteDoor::new(&r);
+        let out = run(&good, "s", &["cache", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("update that entry instead"), "{out:?}");
+        assert!(out.stdout.contains("--title '<new title>'"), "{out:?}");
+        assert!(out.stdout.contains("an earlier promotion"), "{out:?}");
+        let args = printed_args(&out.stdout, "codescout box s close");
+        let done = close_through(&good, "s", &args[2..], "", false).await;
+        assert_eq!(done.code, 0, "{done:?}");
+        let source = text_of(&r, SRC);
+        assert!(source.contains("\nstatus: promoted\n"), "{source}");
+        assert!(
+            source.contains("**Promoted to:** [[2026-11-22-cache-policy]]"),
+            "{source}"
+        );
+    }
+
+    /// The arguments after `codescout box` of the line of `stdout` that starts with `prefix`, split by
+    /// a shell as a person pasting the line would have them.
+    fn printed_args(stdout: &str, prefix: &str) -> Vec<String> {
+        let line = stdout
+            .lines()
+            .find(|l| l.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no line starts with `{prefix}`: {stdout}"));
+        let rest = line.strip_prefix("codescout box ").unwrap();
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf '%s\\0' {rest}")])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{line}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .split_terminator('\0')
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_arguments_name_one_entry_and_one_target() {
+        let p = |a: &[&str]| parse(&strings(a), &mut "".as_bytes());
+        let says = |a: &[&str], what: &str| {
+            let r = p(a).unwrap_err();
+            assert!(r.reason.contains(what), "{a:?}: {r:?}");
+        };
+        says(&[], "needs an entry");
+        says(&["e"], "no target was given");
+        says(&["e", "--to", "t", "--to-file", "f"], "both given");
+        says(&["e", "--to", "t", "--to", "u"], "`--to` is given twice");
+        says(&["e", "--to"], "`--to` needs a value");
+        says(&["e", "--to-file", "f", "--kind", "k"], "writes no entry");
+        says(
+            &["e", "--to", "t", "--text", "note", "-"],
+            "only one is `body`",
+        );
+        says(&["e", "--to", "t", "--bogus"], "`--bogus` is not a flag");
+        says(&["e", "--to", "t", "--project", "p"], "--project");
+        says(&["e", "x", "--to", "t"], "unexpected argument: x");
+        assert_eq!(
+            p(&["e", "--to", "t"]).unwrap(),
+            PromoteArgs {
+                entry: "e".into(),
+                target: Target::Box("t".into()),
+                kind: None,
+                title: None,
+                body: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_key_collision_of_the_source_title_names_the_whole_next_command() {
+        let args = |title: Option<&str>| PromoteArgs {
+            entry: "e".into(),
+            target: Target::Box("t".into()),
+            kind: None,
+            title: title.map(str::to_string),
+            body: None,
+        };
+        let collision = || {
+            Refusal::new(
+                "the new entry x.md has the key \"k\", which y.md already has (keys are \
+                 repository-wide); give a title that makes another key",
+            )
+        };
+        let retry = retry_command("s", SRC_KEY, "t", &args(None));
+        assert_eq!(
+            retry,
+            format!("codescout box s promote {SRC_KEY} --to t --title '<new title>'")
+        );
+        let said = titled(collision(), &args(None), &retry);
+        assert!(
+            said.hint.unwrap().ends_with(&format!("\n{retry}")),
+            "the command is the last line"
+        );
+        // With a title the caller knows; another refusal has nothing to add.
+        assert_eq!(titled(collision(), &args(Some("x")), &retry), collision());
+        let other = Refusal::new("the entry cannot be created: bogus");
+        assert_eq!(titled(other.clone(), &args(None), &retry), other);
+        // A key or a kind that a shell would split or expand is quoted.
+        let odd = PromoteArgs {
+            kind: Some("a b".into()),
+            ..args(None)
+        };
+        assert_eq!(
+            retry_command("s", "k$x", "t", &odd),
+            "codescout box s promote 'k$x' --to t --kind 'a b' --title '<new title>'"
+        );
+    }
+
+    #[tokio::test]
+    async fn promote_to_a_directory_an_outside_file_or_an_escape_is_refused() {
+        let r = boxes();
+        r.write("docs/sub/x.md", "x\n");
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("elsewhere.md");
+        std::fs::write(&outside_file, "x\n").unwrap();
+        // A file next to the project folder, reached by `..`.
+        let name = format!("promote-escape-{}.md", std::process::id());
+        let beside = r.path().parent().unwrap().join(&name);
+        std::fs::write(&beside, "x\n").unwrap();
+        let before = text_of(&r, SRC);
+        let door = PromoteDoor::new(&r);
+        let escape = format!("../{name}");
+        let mut said = Vec::new();
+        for (path, says) in [
+            ("docs/sub", "is not a file"),
+            (
+                outside_file.to_str().unwrap(),
+                "is outside the project root",
+            ),
+            (escape.as_str(), "is outside the project root"),
+        ] {
+            let out = run(&door, "s", &["cache", "--to-file", path], "", false).await;
+            said.push((path.to_string(), says, out));
+        }
+        std::fs::remove_file(&beside).unwrap();
+        for (path, says, out) in said {
+            assert_eq!(out.code, 2, "{path}: {out:?}");
+            assert!(out.stdout.contains(says), "{path}: {out:?}");
+        }
+        assert_eq!(text_of(&r, SRC), before, "nothing was written");
+        assert_eq!(door.actions(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn promote_to_file_records_the_repo_relative_path_with_forward_slashes() {
+        for spell in ["./docs/lessons.md", "docs/sub/../lessons.md", "<absolute>"] {
+            let r = boxes();
+            r.write("docs/lessons.md", "# Lessons\n");
+            r.write("docs/sub/keep.md", "k\n");
+            let path = if spell == "<absolute>" {
+                let root = std::fs::canonicalize(r.path()).unwrap();
+                crate::util::fs::to_forward_slash(&root.join("docs/lessons.md"))
+            } else {
+                spell.to_string()
+            };
+            let door = PromoteDoor::new(&r);
+            let out = run(&door, "s", &["cache", "--to-file", &path], "", false).await;
+            assert_eq!(out.code, 0, "{spell}: {out:?}");
+            assert_eq!(
+                out.stdout.lines().next().unwrap(),
+                "docs/lessons.md",
+                "{spell}"
+            );
+            let source = text_of(&r, SRC);
+            assert!(
+                source.contains("**Promoted to:** docs/lessons.md"),
+                "{spell}: {source}"
+            );
+            assert!(
+                !source.contains(&format!("**Promoted to:** {path}")) || path == "docs/lessons.md",
+                "{spell}: the path is the repo-relative one, not the one typed: {source}"
+            );
+        }
+    }
+}

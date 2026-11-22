@@ -977,7 +977,7 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 
 const CARD_START: &str = "box core: the verbs every box has";
 const CORE_LINE: &str =
-    "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n";
+    "core: add check close decisions edit find help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -3910,6 +3910,199 @@ fn core_close_twice_the_second_is_refused_names_the_status_and_leaves_the_entry_
         std::fs::read(fx.root.join(&rel)).unwrap(),
         closed,
         "the entry is byte-identical"
+    );
+}
+
+// ---- the core `promote` --------------------------------------------------------------------------
+
+const NOTES: &str = "---\ntitle: Notes\ncommit: new-entries\nentry_kinds: [note]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\n---\nBody.\n";
+const LESSONS: &str = "---\ntitle: Lessons\ncommit: new-entries\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The boxes `notes` (declares `promoted: terminal`) and `lessons` beside `residuals` (which does
+/// not), all committed, and one entry `Cache rule` in `notes`; its key.
+fn promote_boxes(fx: &Fixture) -> String {
+    residuals_box(fx);
+    for (key, readme) in [("notes", NOTES), ("lessons", LESSONS)] {
+        let dir = fx.root.join(format!("docs/trackers/ledgers/{key}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), readme).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+    let file = body_file(fx, "Cache everything.\n");
+    let out = boxed(
+        fx,
+        &[
+            "notes",
+            "add",
+            "--title",
+            "Cache rule",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    text(&out.stdout).trim_end().to_string()
+}
+
+// mutation: leave `promote` out of the dispatch of `write` in `src/cli/boxes/mod.rs`; commit the
+// target through `write::file` (a target in a `commit: new-entries` box is committed alone); drop
+// either label line; print a line that names one path.
+#[test]
+fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_together() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let source_rel = format!("docs/trackers/ledgers/notes/{source}.md");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // The source was filed today, so the title it gives the target makes the key it has itself
+    // (keys are repository-wide): the target step refuses, and nothing is written.
+    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("keys are repository-wide"), "{stdout}");
+    assert!(
+        stdout.lines().last().unwrap().starts_with(&format!(
+            "codescout box notes promote {source} --to lessons --title '<new title>'"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    let out = boxed(
+        &fx,
+        &[
+            "notes",
+            "promote",
+            "cache rule",
+            "--to",
+            "lessons",
+            "--title",
+            "Cache lesson",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "the target key and one commit line: {stdout}"
+    );
+    let target = lines[0];
+    let target_rel = format!("docs/trackers/ledgers/lessons/{target}.md");
+    assert_eq!(
+        lines[1],
+        format!(
+            "git add -- {source_rel} {target_rel} && git commit -m 'docs(trackers): notes: promote {source}' -- {source_rel} {target_rel}"
+        )
+    );
+    // Both ends are written, in the files the box functions write.
+    let t = std::fs::read_to_string(fx.root.join(&target_rel)).unwrap();
+    assert!(t.contains("title: Cache lesson"), "{t}");
+    assert!(
+        t.ends_with(&format!(
+            "Cache everything.\n\n**Promoted from:** [[{source}]]\n"
+        )),
+        "{t}"
+    );
+    let s = std::fs::read_to_string(fx.root.join(&source_rel)).unwrap();
+    assert!(s.contains("\nstatus: promoted\n"), "{s}");
+    assert!(s.contains(&format!("**Promoted to:** [[{target}]]")), "{s}");
+    // Nothing is committed, though the target readme says `commit: new-entries`, and nothing staged.
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The line commits the two files in one commit.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    // `git show` lists the paths in its own order.
+    let mut committed: Vec<String> = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"])
+        .lines()
+        .map(str::to_string)
+        .collect();
+    committed.sort();
+    let mut both = vec![source_rel.clone(), target_rel.clone()];
+    both.sort();
+    assert_eq!(committed, both);
+    // The promoted entry has its target: the box has no finding.
+    let out = boxed(&fx, &["notes", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The entry is closed now: a second promotion refuses and makes no second target.
+    let out = boxed(&fx, &["notes", "promote", &source, "--to", "lessons"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("closed already"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+// mutation: write the source before the target; skip the target's own check of the kind.
+#[test]
+fn core_promote_to_a_box_that_refuses_the_kind_leaves_the_source_and_the_target_folder_unchanged() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let source_rel = fx
+        .root
+        .join(format!("docs/trackers/ledgers/notes/{source}.md"));
+    let lessons = fx.root.join("docs/trackers/ledgers/lessons");
+    let before = std::fs::read(&source_rel).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(
+        &fx,
+        &[
+            "notes", "promote", &source, "--to", "lessons", "--kind", "bogus",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    // The refusal is the real `doc(create)` of the target box, which only the target step reaches.
+    assert!(
+        stdout.starts_with(
+            "NOT DONE — the entry cannot be created: entry_kind \"bogus\" is not declared"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read(&source_rel).unwrap(),
+        before,
+        "the source is byte-identical"
+    );
+    assert_eq!(
+        std::fs::read_dir(&lessons).unwrap().count(),
+        1,
+        "only the readme"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn core_promote_refuses_a_source_box_that_does_not_declare_promoted_terminal() {
+    let fx = fixture();
+    promote_boxes(&fx);
+    let key = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let before = std::fs::read(fx.root.join(entry_rel(&key))).unwrap();
+    let out = boxed(&fx, &["residuals", "promote", &key, "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — box `residuals` does not declare the status `promoted`"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("promoted: terminal"), "{stdout}");
+    assert_eq!(
+        std::fs::read(fx.root.join(entry_rel(&key))).unwrap(),
+        before
+    );
+    assert_eq!(
+        std::fs::read_dir(fx.root.join("docs/trackers/ledgers/lessons"))
+            .unwrap()
+            .count(),
+        1,
+        "no target was written"
     );
 }
 

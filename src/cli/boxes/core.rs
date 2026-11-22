@@ -1,10 +1,10 @@
 //! The core of every box: the verbs the binary answers itself, before it looks for a script.
 //!
-//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`,
+//! `add`, `check`, `close`, `decisions`, `edit`, `find`, `help`, `list`, `now`, `promote`, `reaffirm`, `show`,
 //! `supersede` and `timeline` are reserved names in every box: a script
 //! `.codescout/scripts/<key>/<name>.py` with one of them is never run as a verb. The one exception
 //! is `check.py`, which runs after the findings of the core `check`. This module holds the table
-//! of the thirteen, which of them write ([`WRITES`]), the card that teaches them and the text of
+//! of the fourteen, which of them write ([`WRITES`]), the card that teaches them and the text of
 //! `help`. `run_a_verb` (`src/cli/boxes/mod.rs`) asks it first.
 
 use std::path::{Path, PathBuf};
@@ -74,6 +74,11 @@ pub const CORE: &[CoreVerb] = &[
         summary: "replace the Now section of the entry with raw text (--text body -, not JSON), or add one; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
+        name: "promote",
+        usage: "codescout box <key> promote <entry> (--to <box> | --to-file <path>) [--kind K] [--title T] [--text body -]",
+        summary: "file the entry in another box through that box's add (the kind, title and body of the entry unless given), or name a file that exists, then move the entry to its terminal status promoted with a **Promoted to:** line (the new entry ends with **Promoted from:**); a source filed today gives the new entry its own key, so pass --title then; the readme of the box must declare promoted: terminal; commits nothing and prints the one git commit line for both files",
+    },
+    CoreVerb {
         name: "reaffirm",
         usage: "codescout box <key> reaffirm <entry> [--anchor TARGET]... [--text reason -]",
         summary: "record that the decision still holds: re-confirm its status and re-hash its anchors (--anchor replaces them, and repairs a list that does not read); --text reason - adds a dated paragraph under Reaffirmed; a decision that left force refuses; commits nothing and prints the git commit line to run",
@@ -97,7 +102,15 @@ pub const CORE: &[CoreVerb] = &[
 
 /// The core verbs that write. A write goes through the `doc` door, which is async, so it runs in
 /// the async path of `run` (`src/cli/boxes/mod.rs`), never in the sync `evaluate`.
-pub const WRITES: &[&str] = &["add", "close", "edit", "now", "reaffirm", "supersede"];
+pub const WRITES: &[&str] = &[
+    "add",
+    "close",
+    "edit",
+    "now",
+    "promote",
+    "reaffirm",
+    "supersede",
+];
 
 /// Whether `name` is a core verb that writes ([`WRITES`]).
 pub fn is_write(name: &str) -> bool {
@@ -115,7 +128,7 @@ pub fn never_runs_a_script(name: &str) -> bool {
     is_core(name) && name != "check"
 }
 
-/// The card that teaches the core. At most 800 bytes (a test holds the number).
+/// The card that teaches the core. At most 1150 bytes (a test holds the number); the text stays near 1000, so a small line can still be added.
 pub const CARD: &str = concat!(
     "box core: the verbs every box has\n",
     "codescout box <key> <verb>:\n",
@@ -127,11 +140,13 @@ pub const CARD: &str = concat!(
     "  now <entry>   replace its Now [--text body -]\n",
     "  edit <entry>  replace old by new [--old T --new T]\n",
     "  close <entry> <status>  to a terminal status [--text reason -]\n",
+    "  promote <entry>  to another box [--to BOX|--to-file F]\n",
     "  check         its findings\n",
     "  help [verb]   this card or one verb\n",
     "  decisions timeline supersede reaffirm (codescout box help decisions)\n",
     "<entry>: key or fragment of key/title.\n",
     "Input: JSON arg/stdin, --text FIELD SOURCE (raw, - = stdin), --encoded (program JSON).\n",
+    "now, edit, close, promote print the git line to run and commit nothing. A linked worktree refuses writes.\n",
     "Exit 2: refused, nothing written (NOT DONE/NOT SHOWN). --json: one object.\n",
 );
 
@@ -282,8 +297,8 @@ mod tests {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names.len(),
-            13,
-            "harness.md says `thirteen`: update it with CORE"
+            14,
+            "harness.md says `fourteen`: update it with CORE"
         );
         assert!(
             prompt.contains(&format!("`{}`", names.join("|"))),
@@ -295,7 +310,7 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("\n## ").next())
             .expect("harness.md has a section `The core verbs`");
-        assert!(section.contains("thirteen verbs"), "{section}");
+        assert!(section.contains("fourteen verbs"), "{section}");
         for name in &names {
             assert!(
                 section.contains(&format!("`{name}`")),
@@ -305,8 +320,8 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_at_most_800_bytes_and_names_every_core_verb() {
-        assert!(CARD.len() <= 800, "the card is {} bytes", CARD.len());
+    fn the_card_is_at_most_1150_bytes_and_names_every_core_verb() {
+        assert!(CARD.len() <= 1150, "the card is {} bytes", CARD.len());
         // A verb is named in the head of an indented card line: the words before the first double
         // space or before ` (`. The read verbs that take an optional key (`decisions`,
         // `timeline`) share one line, and a name that only occurs in the help text of a line
@@ -322,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn the_core_is_thirteen_verbs_sorted_and_six_of_them_write() {
+    fn the_core_is_fourteen_verbs_sorted_and_seven_of_them_write() {
         let names: Vec<&str> = CORE.iter().map(|v| v.name).collect();
         assert_eq!(
             names,
@@ -336,6 +351,7 @@ mod tests {
                 "help",
                 "list",
                 "now",
+                "promote",
                 "reaffirm",
                 "show",
                 "supersede",
@@ -345,7 +361,15 @@ mod tests {
         assert!(is_core("list") && is_core("add") && is_core("close") && !is_core("note"));
         assert_eq!(
             WRITES,
-            ["add", "close", "edit", "now", "reaffirm", "supersede"]
+            [
+                "add",
+                "close",
+                "edit",
+                "now",
+                "promote",
+                "reaffirm",
+                "supersede"
+            ]
         );
         assert!(
             WRITES.iter().all(|w| is_core(w)),
@@ -358,6 +382,7 @@ mod tests {
                 && is_write("close")
                 && is_write("supersede")
                 && is_write("reaffirm")
+                && is_write("promote")
                 && !is_write("list")
                 && !is_write("decisions")
                 && !is_write("timeline")
@@ -368,7 +393,7 @@ mod tests {
     fn the_one_line_core_is_built_from_the_table() {
         assert_eq!(
             core_line(),
-            "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n"
+            "core: add check close decisions edit find help list now promote reaffirm show supersede timeline (codescout box help)\n"
         );
     }
 

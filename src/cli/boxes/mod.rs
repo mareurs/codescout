@@ -43,6 +43,7 @@ mod names;
 pub mod new;
 pub mod open;
 pub mod pending;
+pub mod promote;
 pub mod read;
 pub mod record;
 pub mod run_verb;
@@ -674,6 +675,7 @@ async fn write(
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
         "edit" => write::edit(root, key, &rest, json, input, reason, &rec).await,
         "close" => write::close(root, key, &rest, json, input, reason, &rec).await,
+        "promote" => promote::promote(root, key, &rest, json, input).await,
         "supersede" => write::supersede(root, key, &rest, json, input, reason).await,
         "reaffirm" => write::reaffirm(root, key, &rest, json, input, reason).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
@@ -1453,7 +1455,7 @@ mod tests {
         let root = parse(&r.run(None, true));
         assert_eq!(root["shown"], true, "{root}");
         assert_eq!(root["collections"][0]["key"], "l", "{root}");
-        assert_eq!(root["core"][10], "show", "{root}");
+        assert_eq!(root["core"][11], "show", "{root}");
         assert!(root["core_card"].is_null(), "{root}");
         let key = parse(&r.run(Some("l"), true));
         assert_eq!(key["shown"], true, "{key}");
@@ -1542,7 +1544,7 @@ mod tests {
     }
 
     const CORE_LINE: &str =
-        "core: add check close decisions edit find help list now reaffirm show supersede timeline (codescout box help)\n";
+        "core: add check close decisions edit find help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
     fn card_first_line() -> &'static str {
         core::CARD.lines().next().unwrap()
@@ -1812,6 +1814,7 @@ mod tests {
                 "help",
                 "list",
                 "now",
+                "promote",
                 "reaffirm",
                 "show",
                 "supersede",
@@ -1965,7 +1968,7 @@ mod tests {
                 );
             } else if matches!(
                 verb,
-                "add" | "now" | "edit" | "close" | "supersede" | "reaffirm"
+                "add" | "now" | "edit" | "close" | "promote" | "supersede" | "reaffirm"
             ) {
                 // A write runs in the async path of `run`: the sync `evaluate` refuses it and
                 // writes nothing, and its script did not run.
@@ -1993,9 +1996,9 @@ mod tests {
         assert!(!is_write(&args_of(Some("new"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("help"), Some("add"), &[], false)));
         assert!(!is_write(&args_of(Some("k"), Some("list"), &[], false)));
-        // `now`, `edit`, `close`, `supersede` and `reaffirm` take the same path, and their help is as
+        // `now`, `edit`, `close`, `promote`, `supersede` and `reaffirm` take the same path, and their help is as
         // quiet as `add`'s.
-        for verb in ["now", "edit", "close", "supersede", "reaffirm"] {
+        for verb in ["now", "edit", "close", "promote", "supersede", "reaffirm"] {
             let args = |rest: &[&str], help| args_of(Some("k"), Some(verb), rest, help);
             assert!(is_write(&args(&["x"], false)), "{verb}");
             assert!(!is_write(&args(&["--help"], false)), "{verb}");
@@ -2193,7 +2196,7 @@ mod tests {
         assert_eq!(root.stdout, format!("{}{}", core::CARD, core::ROOT_HELP));
         let boxed = call(&r, Some("k"), Some("help"), &[], false, false);
         assert_eq!(boxed.stdout, core::CARD);
-        assert!(core::CARD.len() <= 800);
+        assert!(core::CARD.len() <= 1150);
     }
 
     #[test]

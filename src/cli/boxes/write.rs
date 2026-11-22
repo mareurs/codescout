@@ -66,13 +66,13 @@ use crate::tools::RecoverableError;
 
 /// A refusal of a write: the reason (one line) and what to do, which may span lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Refusal {
-    reason: String,
-    hint: Option<String>,
+pub(super) struct Refusal {
+    pub(super) reason: String,
+    pub(super) hint: Option<String>,
 }
 
 impl Refusal {
-    fn new(reason: impl Into<String>) -> Refusal {
+    pub(super) fn new(reason: impl Into<String>) -> Refusal {
         Refusal {
             reason: reason.into(),
             hint: None,
@@ -89,7 +89,7 @@ impl From<String> for Refusal {
 /// `NOT DONE — <reason>`, then the hint on the lines after it; under `--json` one object with
 /// `"done": false`, `"not_done"` and `"hint"`. Exit 2. The reason is put on one line, so the first
 /// line of stdout holds all of it, as the usage row reads it.
-fn refused(json: bool, r: &Refusal) -> Outcome {
+pub(super) fn refused(json: bool, r: &Refusal) -> Outcome {
     let reason = r
         .reason
         .lines()
@@ -183,7 +183,7 @@ struct Source<'a> {
 }
 
 /// The `--text FIELD SOURCE` at `args[i]`, or why it is refused.
-fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
+pub(super) fn text_arg(args: &[String], i: usize) -> Result<TextArg, String> {
     let (Some(field), Some(source)) = (args.get(i + 1), args.get(i + 2)) else {
         return Err(
             "`--text` needs a field and a source: --text FIELD SOURCE (`-` is stdin)".to_string(),
@@ -206,7 +206,7 @@ fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
 }
 
 /// The refusal of `--project` after the box key: it is a flag of `box`, before the key.
-fn project_flag(verb: &str) -> String {
+pub(super) fn project_flag(verb: &str) -> String {
     format!(
         "--project is not a flag of `{verb}`; give it before the box key: \
          codescout box --project <dir> <key> {verb}"
@@ -418,7 +418,7 @@ fn parse(args: &[String], stdin: &mut dyn Read) -> Result<AddEntry, Refusal> {
 }
 
 /// The refusal of a box write whose checkout is a linked worktree, naming the main checkout.
-fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
+pub(super) fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
     Refusal {
@@ -617,7 +617,7 @@ async fn file(
 /// A refusal of [`file_entry`] as the command line words it: a live duplicate with the remedy to
 /// update that entry instead, a refusal of `doc` with its message and hint, any other failure on one
 /// line.
-fn refusal_of(e: anyhow::Error) -> Refusal {
+pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
     if let Some(dup) = e.downcast_ref::<LiveDuplicate>() {
         return Refusal::new(format!(
             "{dup}; do not file it again, update that entry instead"
@@ -900,7 +900,7 @@ fn rewrite_args(
 /// search ends on it. The hint names what can make the title name `row` alone: a live entry can
 /// be closed, a closed one only retitled (closing the live entry that shares its title leaves two
 /// closed ones, which are a tie too).
-fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
+pub(super) fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
     let key = row.node.key.as_str();
     if row.node.archived {
         return Some(Refusal::new(format!(
@@ -1080,6 +1080,35 @@ fn changed(
         (false, Err(why)) => format!("{entry_key}\nno commit line: {why}\n"),
     };
     Outcome { code: 0, stdout }
+}
+
+/// `close` through `door` with `args` (the arguments after the verb) and `stdin`, as [`close`] runs it
+/// after the context is open, for a session with no id: the box tests of `promote` run the command
+/// line that a refusal prints through it.
+#[cfg(test)]
+pub(super) async fn close_through(
+    door: &dyn DocDoor,
+    key: &str,
+    args: &[String],
+    stdin: &str,
+    json: bool,
+) -> Outcome {
+    let mut notes = Vec::new();
+    match rewrite_args(RewriteVerb::Close, args, &mut stdin.as_bytes()) {
+        Ok((entry, change)) => {
+            rewrite(
+                door,
+                key,
+                &entry,
+                &change,
+                json,
+                &Recorder::none(),
+                &mut notes,
+            )
+            .await
+        }
+        Err(r) => refused(json, &r),
+    }
 }
 
 /// `codescout box <key> <verb> <args>` for `now`, `edit` and `close` in the checkout `root`: refuse
