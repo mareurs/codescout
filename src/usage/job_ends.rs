@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 /// The most keys held at once. The oldest key is dropped first.
+// cap-class: NOT_A_CAP — bounds the memory of the map that pairs a job's end with its usage row; a key dropped at the cap leaves that row's `command_exit` NULL, which reads as "not recorded", so no result is shortened and nothing is presented as complete
 pub(crate) const JOB_END_CAP: usize = 256;
 
 #[derive(Debug, PartialEq, Eq)]
