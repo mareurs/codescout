@@ -1,10 +1,12 @@
 """File one friction in the frictions inbox, with the caller's recent failed calls attached.
 
 Input is either flags or one JSON object on stdin (stdin is read only when `--title` is absent):
-    --title "..." --tool grep [--body "..."] [--kind other] [--severity low]
-    {"title": "...", "tool": "grep", "body": "...", "kind": "other", "severity": "low"}
+    --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--tag system ...]
+    {"title": "...", "tool": "grep", "body": "...", "kind": "other", "severity": "low", "tags": ["system"]}
 Other flags: `--no-evidence` (attach nothing), `--minutes 30` and `--rows 5` (the window and the
 most rows attached), `--db <path>` (default: the usage database of the main checkout).
+`--tag` is repeatable and joins the JSON `tags`; repeats are filed once. A tag is lowercase letters
+and digits joined by single hyphens, at most 32 characters. A tag needs no registration.
 
 The entry starts as `inbox` (the readme's `initial_status`). Unless `--no-evidence` is given, the
 verb adds an `## Evidence (auto)` section: the failed calls of your root session in the last
@@ -16,6 +18,7 @@ and frictions that look like the same finding), or `candidates: none`. The entry
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
   - the title or the tool is missing, or the kind or the severity is not in its list;
+  - a tag has a bad shape, or `tags` is not a list of strings;
   - another absolute path is left in the title or body after the checkout root became `<project>`;
   - a live entry of this collection has the same title (case, spacing and punctuation aside).
 The entry is created through `codescout.doc.create`, the one write door; the usage database is
@@ -40,6 +43,9 @@ KINDS = [
     "other",
 ]
 SEVERITIES = ["low", "med", "high"]
+# A tag is lowercase words joined by single hyphens. Core imposes no shape; only `note` does.
+TAG_SHAPE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+MAX_TAG_LEN = 32
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 CLOSED_FRICTION_STATUSES = {"fixed-verified", "wontfix", "not-a-friction", "duplicate"}
 NOT_ENTRIES = {"readme.md"}
@@ -223,6 +229,7 @@ def parse(argv):
     p.add_argument("--body")
     p.add_argument("--kind")
     p.add_argument("--severity")
+    p.add_argument("--tag", action="append", default=[])
     p.add_argument("--db")
     p.add_argument("--minutes", type=int, default=30)
     p.add_argument("--rows", type=int, default=5)
@@ -264,7 +271,21 @@ def read_fields(args):
         raise Refusal(f"`kind` must be one of: {', '.join(KINDS)}")
     if out["severity"] not in SEVERITIES:
         raise Refusal(f"`severity` must be one of: {', '.join(SEVERITIES)}")
+    out["tags"] = read_tags(args.tag, data.get("tags", []))
     return out
+def read_tags(flagged, given):
+    """The tags from the `--tag` flags, then from the JSON `tags` list: each checked, repeats dropped."""
+    if not isinstance(given, list) or not all(isinstance(t, str) for t in given):
+        raise Refusal("`tags` must be a list of strings")
+    tags = list(dict.fromkeys([*flagged, *given]))
+    for tag in tags:
+        if len(tag) > MAX_TAG_LEN or not TAG_SHAPE.fullmatch(tag):
+            raise Refusal(
+                f"the tag {tag!r} is not allowed; a tag is lowercase letters and digits [a-z0-9] "
+                f"joined by single hyphens, at most {MAX_TAG_LEN} characters"
+            )
+    return tags
+
 
 
 def normalise(title):
@@ -361,7 +382,8 @@ def file_note(argv):
     if session:
         extra["session"] = session
     result = codescout.doc.create(
-        collection=COLLECTION, kind=ENTRY_KIND, title=title, extra=extra, body=body
+        collection=COLLECTION, kind=ENTRY_KIND, title=title, extra=extra, body=body,
+        **({"tags": fields["tags"]} if fields["tags"] else {}),
     )
     key = result.get("key") if isinstance(result, dict) else None
     if not key:

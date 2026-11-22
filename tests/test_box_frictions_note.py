@@ -499,3 +499,55 @@ def test_the_module_docstring_first_line_is_the_box_description(world):
     assert first == (
         "File one friction in the frictions inbox, with the caller's recent failed calls attached."
     )
+
+
+def tagged(*tags):
+    argv = base_argv()
+    for tag in tags:
+        argv.append(f"--tag={tag}")  # the `=` form: argparse reads `--tag -x` as two flags
+    return argv
+
+
+def test_a_tag_flag_reaches_doc_create(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, tagged("system", "harness-script"))
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["system", "harness-script"]
+
+
+def test_tags_in_the_json_input_reach_doc_create(world, monkeypatch, capsys):
+    stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": ["system"]})
+    code, out = run(world, monkeypatch, capsys, ["--no-evidence"], stdin=stdin)
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["system"]
+
+
+def test_a_repeated_tag_is_filed_once(world, monkeypatch, capsys):
+    stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": ["a", "b"]})
+    argv = ["--no-evidence", "--tag", "a", "--tag", "a"]
+    code, out = run(world, monkeypatch, capsys, argv, stdin=stdin)
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["a", "b"]
+
+
+def test_no_tag_passes_no_tags_key(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, base_argv())
+    assert code == 0, out
+    assert "tags" not in world.creates[-1]
+
+
+@pytest.mark.parametrize("bad", ["Env", "python env", "python_env", "-x", "x-", "a" * 33, ""])
+def test_a_tag_with_a_bad_shape_is_refused(world, monkeypatch, capsys, bad):
+    code, out = run(world, monkeypatch, capsys, tagged(bad))
+    assert code == 2, out
+    assert out.startswith(REFUSAL), out
+    assert "tag" in out and "a-z0-9" in out, out
+    assert world.creates == []
+
+
+def test_tags_must_be_a_list_of_strings(world, monkeypatch, capsys):
+    for bad in ("system", ["ok", 3]):
+        stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": bad})
+        code, out = run(world, monkeypatch, capsys, ["--no-evidence"], stdin=stdin)
+        assert code == 2, out
+        assert out.startswith(REFUSAL) and "tags" in out, out
+    assert world.creates == []
