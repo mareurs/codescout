@@ -34,6 +34,7 @@ A box owns its readme from then on: a change to the template changes no box that
 2. Import `codescout`, the helper module. A verb reads through `codescout.doc.find_iter` and the like, and writes only through the door `codescout.doc.*` (for example `codescout.doc.create`). It opens no file for writing. `tests/test_box_verbs_write_only_through_the_door.py` checks this. A verb that takes a JSON object reads it with `codescout.read_input()`, which gives `--text <field> <source>` and `--encoded` to every verb that calls it.
 3. Add its test under `tests/`, as `tests/test_box_<key>_<verb>.py`.
 4. Run it with `codescout box <key> <verb> [args...]`. The arguments reach the verb as they are.
+5. Maintain it. A verb is code that this repository owns, for every box and every template. When the readme of a box changes its fields, statuses or entry kinds, run the verb tests of that box. When a verb has no use left, delete it with its test. A temporary verb (a migration, for example) says so in its docstring and names the event that ends it. `tests/test_box_verbs_have_tests.py` fails for a verb with no test file; it does not check that a verb is still needed.
 
 ## Commit, check
 
