@@ -13,6 +13,8 @@ status_since: 2026-11-22
 
 **Effect.** `fmt-mine.sh` refuses SHARED, PEER and UNKNOWN files. A file made this way has no author in the scan. The files are markdown, not Rust, so the effect on the format gate is not shown.
 
-**Not established.** Whether the server can print the path it chose and whether the scan could read it from the tool result; whether the 6 real creates succeeded.
+**Established 2026-11-22** (scratchpad script `collection-creates.py`, read-only, over the Claude histories since 2026-11-18). The tool result of each of the 6 real creates holds the `abs_path` the server chose (`docs/trackers/ledgers/bugs/...` for 5, `docs/trackers/streams/identity-e5-e8/...` for 1), and the result text shows success by the presence of `abs_path`: all 6 succeeded. Of the 4 probe-like calls, the `dry_run` call and the `nosuchstatus` call have no `abs_path` in the result (no file made); `probe: skeleton check` made a file, and a later door delete of the id that create returned (its row is gone, so the id is not cited here) matches it; `probe-cwd` has a path in its result that belongs to a different document, so its outcome is not read. So the scan could name the target of a collection-mode create from the result of the call. Today the scan reads the call and not its result, so it does not.
+
+**Not established.** Whether a reader of the result is worth its cost: 10 creates of 93 door writes, all in markdown files.
 
 **Evidence.** Scratchpad script door-attribution-rate.py, run 2026-11-22: 20 of 31 creates have a target, 63 of 81 JSON-form writes in all.
