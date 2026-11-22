@@ -8,7 +8,7 @@ log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
-unverified: 'Read from the code, not run. Not established: whether any real repository holds two documents that collide (docs/a-b.md and docs/a/b.md is the shape), and what doctor(export_augmentations) prints for the second document. The cutover planner (Plan D Task 6) guards its own export; doctor is not guarded.'
+unverified: 'Not established: whether any real repository holds two documents that collide; what a pre-existing sidecar from another document does to the export (no test, no owner in the file); the order of rows reversed (the new test runs one order). The cause was read from the code and is now shown by a test for the same-run case only.'
 ---
 
 ## Summary
@@ -36,16 +36,16 @@ Plan D Task 6 review (Opus, 2026-11-15), Critical 1. Code read as listed above.
 None.
 
 ## Fix
-Not started. Options: make the mapping injective (escape `-` inside a component, or use a path separator that cannot occur in a component), or keep the name and refuse a second claim in every writer. Changing the name moves every existing sidecar and needs a migration decision.
+Partly done in a44d54602: `doctor(export_augmentations)` gives a sidecar path to the first document by path and refuses a second one that maps to it (in `failed`, naming both; a dry run reports it too; nothing is written or stamped for the refused one). Not done: a sidecar that already exists on disk from another document (the file holds no owner, so the export cannot tell it from its own); the mapping itself. The doc comment of `rel_path_for` no longer says it is injective (891aa2557). Options for the rest: make the mapping injective (escape `-` inside a component, or use a path separator that cannot occur in a component), or keep the name and refuse a second claim in every writer. Changing the name moves every existing sidecar and needs a migration decision.
 
 ## Tests added
-N/A: not fixed. A fix needs a test with both paths in one run, row order reversed.
+`export_augmentations_refuses_a_second_document_that_maps_to_the_same_sidecar` in `src/librarian/tools/doctor.rs` (red before the guard, on assertion; two mutations of the guard each killed). It runs with the rows in path order only (`a-b.md` before `a/b.md`); the order reversed is not tested. A pre-existing sidecar from another document has no test.
 
 ## Workarounds
 Do not keep two documents whose paths differ only in `-` versus `/` at the same position.
 
 ## Resume
-Decide the mapping change versus the writer guard. The cutover planner already refuses the collision.
+Decide the mapping change (moves every existing sidecar, needs a migration) or an owner field in the sidecar (then the export can refuse a file that another document holds). The cutover planner and the doctor export now both refuse the collision inside one run.
 
 ## References
 - `docs/superpowers/plans/2026-11-14-artifact-identity-plan-d-cutover-tool.md` (Task 6, D-R24)
