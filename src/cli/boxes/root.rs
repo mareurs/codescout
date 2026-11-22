@@ -52,8 +52,9 @@ pub fn is_reserved_key(word: &str) -> bool {
 /// that names a box keeps its meaning; a reserved key (`help`, `new`, `scratch`) never moves.
 ///
 /// Flags of `box` itself (`--project`, `--json`, `--help`) go before the verb. The verb sits in the
-/// key slot, so its first argument fills the verb slot, and clap still hands such a flag after that
-/// first argument to `box`, not to the verb.
+/// key slot, so its first argument fills the verb slot, and clap hands a flag that directly follows
+/// that first argument to `box`: a one-argument call with a late `--project` is honoured. A flag
+/// after a second argument stays among the verb's arguments.
 pub fn root_form(args: BoxArgs) -> BoxArgs {
     let Some(word) = args.key.as_deref() else {
         return args;

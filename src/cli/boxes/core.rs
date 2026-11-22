@@ -167,7 +167,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box runtime ...  the same ledger, as a normal box view\n",
     "  codescout box find <text>  search every live box\n",
     "  codescout box check  the ledger's findings and the box candidates\n",
-    "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb; after a key-less verb's first argument they belong to `box`.\n",
+    "Note: flags of `box` itself (`--project`, `--json`, `--help`) go before the verb.\n",
 );
 
 /// The names of the core verbs, space separated, in table order.
@@ -452,11 +452,13 @@ mod tests {
         assert!(ROOT_HELP.contains("codescout box new"), "{ROOT_HELP}");
         assert!(
             ROOT_HELP.contains(
-                "flags of `box` itself (`--project`, `--json`, `--help`) go before the verb; \
-             after a key-less verb's first argument they belong to `box`."
+                "flags of `box` itself (`--project`, `--json`, `--help`) go before the verb."
             ),
             "{ROOT_HELP}"
         );
+        // Only one argument position hands a flag to `box`; the text does not claim it for the rest.
+        assert!(!ROOT_HELP.contains("first argument"), "{ROOT_HELP}");
+        assert!(!ROOT_HELP.contains("belong to `box`"), "{ROOT_HELP}");
         // The ledger the lines act on is the root ledger the code names.
         assert!(
             ROOT_HELP.contains(super::super::root::ROOT_LEDGER),
