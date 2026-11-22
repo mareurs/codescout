@@ -12,7 +12,7 @@
 //! entries of one title, an archived entry) is refused first ([`lands_elsewhere`]). `now` takes
 //! `--text body -` (raw) or `{"text": …}`; `edit` takes `--old T --new T` or `{"old": …, "new": …}`;
 //! both take `--text FIELD SOURCE` and `--encoded` as `add` does. Neither commits: the answer is the
-//! key and the one `git commit … -- <path>` line to run ([`commit_line`]), as `promote` prints it.
+//! key and the one `git add -- <path> && git commit -m … -- <path>` line to run ([`commit_line`]).
 //!
 //! Input: `--title T`, `--kind K`, `--status S`, `--text <field> <source>` (repeatable, `-` is
 //! stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
@@ -47,6 +47,7 @@ use crate::memory::intent::boxes::{
     LiveDuplicate, NewBoxEntry,
 };
 use crate::tools::RecoverableError;
+use crate::util::text::shell_quote;
 
 /// A refusal of a write: the reason (one line) and what to do, which may span lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -749,7 +750,7 @@ fn lands_elsewhere(all: &[Row<'_>], row: &Row<'_>) -> Option<Refusal> {
 /// entry is named as `show` names it ([`resolve`]: a key, a fragment of a key or a title), and
 /// the box function ([`box_now`], [`box_edit`]) is given its title. A box that cannot be read whole
 /// is left to the box function, which refuses it in its own words. Nothing is committed: the answer
-/// is the key of the entry and the one `git commit` line to run ([`commit_line`]).
+/// is the key of the entry and the one `git add … && git commit …` line to run ([`commit_line`]).
 async fn rewrite(
     door: &dyn DocDoor,
     key: &str,
@@ -787,14 +788,25 @@ async fn rewrite(
         .unwrap_or_else(|_| abs.to_string());
     let name = rel.rsplit('/').next().unwrap_or(&rel);
     let entry_key = name.strip_suffix(".md").unwrap_or(name);
-    let commit = commit_line(key, change.verb(), entry_key, &rel);
-    let stdout = if json {
-        format!(
+    changed(json, key, change.verb(), entry_key, &rel)
+}
+
+/// The answer of a `now` or `edit` that wrote: the key of the entry and the line to commit it
+/// ([`commit_line`]). The write is done, so a path or key that no one-line command can carry is
+/// said, not printed broken.
+fn changed(json: bool, key: &str, verb: &str, entry_key: &str, rel: &str) -> Outcome {
+    let commit = commit_line(key, verb, entry_key, rel);
+    let stdout = match (json, &commit) {
+        (true, Ok(line)) => format!(
             "{}\n",
-            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": commit})
-        )
-    } else {
-        format!("{entry_key}\n{commit}\n")
+            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": line})
+        ),
+        (true, Err(why)) => format!(
+            "{}\n",
+            json!({"done": true, "box": key, "key": entry_key, "path": rel, "commit": null, "commit_not_printed": why})
+        ),
+        (false, Ok(line)) => format!("{entry_key}\n{line}\n"),
+        (false, Err(why)) => format!("{entry_key}\nno commit line: {why}\n"),
     };
     Outcome { code: 0, stdout }
 }
@@ -848,28 +860,27 @@ pub async fn edit(
     rewrite_run(root, key, "edit", args, json, stdin).await
 }
 
-/// The `git commit` line of a changed entry, as `promote` prints it: the message and the path of
-/// the entry (repo-relative; quoted for a shell when it needs it) after `--`, so it commits that
-/// file alone, whatever else is staged.
-fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> String {
-    format!(
-        "git commit -m \"docs(trackers): {key}: {verb} {entry}\" -- {}",
-        shell_word(rel)
-    )
-}
-
-/// `word` as one shell word: as it is when it holds only the characters of a path that need no
-/// quote, in single quotes otherwise.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
-    if plain {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
+/// The line that commits a changed entry, as one line: `git add -- <path> && git commit -m <message>
+/// -- <path>`. The `add` is for an entry git does not track yet (a box whose readme does not say
+/// `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits that file
+/// alone, whatever else is staged. The verb prints the line and runs none of it. The message and the
+/// path hold user text (the key of the box, the file stem of the entry), so each goes through
+/// [`shell_quote`]; a text that cannot be one shell word on one line (a line break, a carriage
+/// return, a NUL) gives the reason there is no line.
+fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, String> {
+    let quoted = |what: &str, text: &str| {
+        shell_quote(text).ok_or_else(|| {
+            format!("the {what} holds a line break, a carriage return or a NUL, which no one-line command can carry; commit the entry by hand")
+        })
+    };
+    let message = quoted(
+        "box key or entry key",
+        &format!("docs(trackers): {key}: {verb} {entry}"),
+    )?;
+    let path = quoted("path of the entry", rel)?;
+    Ok(format!(
+        "git add -- {path} && git commit -m {message} -- {path}"
+    ))
 }
 
 #[cfg(test)]
@@ -1470,7 +1481,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             format!(
-                "2026-11-05-cache-policy\ngit commit -m \"docs(trackers): k: now 2026-11-05-cache-policy\" -- {CACHE}\n"
+                "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
             )
         );
         let text = file_text(&r, CACHE);
@@ -1492,7 +1503,7 @@ mod tests {
             v,
             json!({
                 "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
-                "commit": format!("git commit -m \"docs(trackers): k: now 2026-11-05-cache-policy\" -- {CACHE}"),
+                "commit": format!("git add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}"),
             })
         );
     }
@@ -1536,7 +1547,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             format!(
-                "2026-11-05-cache-policy\ngit commit -m \"docs(trackers): k: edit 2026-11-05-cache-policy\" -- {CACHE}\n"
+                "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: edit 2026-11-05-cache-policy' -- {CACHE}\n"
             )
         );
         assert_eq!(
@@ -1908,14 +1919,108 @@ mod tests {
     }
 
     #[test]
-    fn the_commit_line_quotes_a_path_that_needs_it() {
+    fn the_commit_line_is_one_line_that_adds_then_commits_the_one_path() {
         assert_eq!(
-            commit_line("k", "now", "2026-11-05-a", "docs/k/2026-11-05-a.md"),
-            "git commit -m \"docs(trackers): k: now 2026-11-05-a\" -- docs/k/2026-11-05-a.md"
+            commit_line("k", "now", "2026-11-05-a", "docs/k/2026-11-05-a.md").unwrap(),
+            "git add -- docs/k/2026-11-05-a.md && git commit -m 'docs(trackers): k: now 2026-11-05-a' -- docs/k/2026-11-05-a.md"
+        );
+    }
+
+    /// Run `line` with `sh -c` in `dir`.
+    fn sh(dir: &Path, line: &str) -> std::process::Output {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", line]).current_dir(dir);
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        cmd.output().unwrap()
+    }
+
+    #[test]
+    fn the_commit_line_round_trips_a_key_and_a_path_with_spaces_quotes_and_substitutions() {
+        // A box key, an entry key and a directory made of what a shell would expand or split.
+        let key = "k$(touch pwned-key)";
+        let entry = "e`touch pwned-entry` \"q\" it's $HOME";
+        let rel = "dir with space/$(touch pwned-path)/e`x`\"q\" it's.md";
+        let r = Repo::new();
+        committed_empty(&r);
+        r.write(rel, "text\n");
+        r.write("unrelated.txt", "a peer's file\n");
+        git(r.path(), &["add", "unrelated.txt"]);
+        let line = commit_line(key, "now", entry, rel).unwrap();
+        assert!(!line.contains('\n'), "{line:?}");
+        let out = sh(r.path(), &line);
+        assert!(
+            out.status.success(),
+            "{line}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for pwned in ["pwned-key", "pwned-entry", "pwned-path"] {
+            assert!(
+                !r.path().join(pwned).exists(),
+                "{pwned}: the shell expanded the line"
+            );
+            assert!(!r.path().join("dir with space").join(pwned).exists());
+        }
+        // The message is the text as given, and the commit holds that one path, not the file a
+        // peer had staged.
+        assert_eq!(
+            git(r.path(), &["log", "-1", "--format=%s"]),
+            format!("docs(trackers): {key}: now {entry}")
+        );
+        // `-z`: git prints a path with a quote or a backslash in C style otherwise.
+        assert_eq!(
+            git(
+                r.path(),
+                &["show", "-z", "--name-only", "--format=", "HEAD"]
+            )
+            .trim_end_matches('\0'),
+            rel
         );
         assert_eq!(
-            commit_line("k", "edit", "a", "dir with space/it's.md"),
-            "git commit -m \"docs(trackers): k: edit a\" -- 'dir with space/it'\\''s.md'"
+            git(r.path(), &["diff", "--cached", "--name-only"]),
+            "unrelated.txt"
         );
+    }
+
+    #[test]
+    fn a_line_break_in_a_key_gives_no_commit_line_and_the_answer_still_names_the_entry() {
+        let (entry, rel) = ("e\nf", "docs/k/e\nf.md");
+        let out = changed(false, "k", "now", entry, rel);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(out.stdout.starts_with("e\nf\nno commit line: "), "{out:?}");
+        assert!(!out.stdout.contains("git "), "no broken line: {out:?}");
+        let out = changed(true, "k", "now", entry, rel);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(v["commit"], Value::Null, "{v}");
+        assert!(
+            v["commit_not_printed"]
+                .as_str()
+                .unwrap()
+                .contains("line break"),
+            "{v}"
+        );
+    }
+
+    /// A repository with a first commit, a local identity and no hooks.
+    fn committed_empty(r: &Repo) {
+        r.write("first.txt", "1\n");
+        committed(r);
+    }
+
+    #[test]
+    fn a_commit_line_that_cannot_be_one_line_says_why() {
+        for (key, entry, rel) in [
+            ("k", "e\nf", "docs/e\nf.md"),
+            ("k\r", "e", "docs/e.md"),
+            ("k", "e", "docs/e\0.md"),
+        ] {
+            let why = commit_line(key, "now", entry, rel).unwrap_err();
+            assert!(
+                why.contains("line break") && why.contains("by hand"),
+                "{why}"
+            );
+        }
     }
 }
