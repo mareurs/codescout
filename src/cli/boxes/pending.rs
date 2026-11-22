@@ -551,6 +551,7 @@ mod tests {
             project: None,
             json,
             help: false,
+            root_form: false,
         };
         let lines = vec!["sweep: committed 1 entries in l: abc1234".to_string()];
         let mut out = Outcome {

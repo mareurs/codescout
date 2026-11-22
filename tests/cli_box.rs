@@ -3222,11 +3222,19 @@ const RESIDUALS: &str = "---\ntitle: Residuals\ncommit: new-entries\nentry_kinds
 /// in a real git repository with everything committed, a local identity and a hooks folder of its
 /// own, so no machine configuration is read.
 fn residuals_box(fx: &Fixture) {
-    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
-    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    identity_repo(fx);
     let dir = fx.root.join("docs/trackers/ledgers/residuals");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("readme.md"), RESIDUALS).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// Replace the fixture's empty `.git` folder by a real repository with a local identity and a
+/// hooks folder of its own, so a commit works on any machine and reads no machine configuration.
+fn identity_repo(fx: &Fixture) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
     git(&fx.root, &["config", "user.name", "t"]);
     git(&fx.root, &["config", "user.email", "t@example.com"]);
     git(&fx.root, &["config", "commit.gpgsign", "false"]);
@@ -3236,8 +3244,6 @@ fn residuals_box(fx: &Fixture) {
         &fx.root,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],
     );
-    git(&fx.root, &["add", "-A"]);
-    git(&fx.root, &["commit", "-q", "-m", "first"]);
 }
 
 /// A body file outside the project, for `--text body <file>` in a run whose stdin is closed.
@@ -5783,4 +5789,463 @@ fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
         "{}",
         text(&out.stdout)
     );
+}
+
+// ---- key-less verbs act on the root ledger `runtime` -------------------------------------------
+
+/// The root ledger `runtime`, made by `codescout box new runtime`, in a real git repository with
+/// everything committed ([`identity_repo`]). `scripts` are root scripts `(stem, text)`, committed
+/// with it.
+fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
+    identity_repo(fx);
+    let out = boxed(fx, &["new", "runtime", "--title", "Runtime"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let dir = fx.root.join(".codescout/scripts");
+    for (stem, body) in scripts {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{stem}.py")), body).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// The entry files of the ledger `runtime` (its readme left out), sorted.
+fn runtime_entries(fx: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(fx.root.join("docs/trackers/ledgers/runtime"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md") && n != "readme.md")
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn keyless_add_files_an_entry_in_runtime() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "add",
+            "--title",
+            "Lock wait",
+            "--kind",
+            "question",
+            "--text",
+            "body",
+            "-",
+        ],
+        "The lock waits.\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let entries = runtime_entries(&fx);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(format!("{}.md", stdout.trim_end()), entries[0], "{stdout}");
+}
+
+#[test]
+fn runtime_add_is_the_same_write() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "runtime", "add", "--title", "X", "--kind", "note", "--text", "body", &body,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+}
+
+#[test]
+fn keyless_add_takes_json_and_a_trailing_json_flag() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed(
+        &fx,
+        &[
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n","fields":{"topics":["gate"]}}"#,
+            "--json",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(v["box"], "runtime", "{v}");
+    let key = v["key"].as_str().expect("the new key").to_string();
+    let entry = std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/runtime/{key}.md")),
+    )
+    .unwrap();
+    let front = entry.split("\n---").next().unwrap();
+    assert!(
+        front.contains("topics: [gate]") || front.contains("topics:\n- gate"),
+        "{entry}"
+    );
+    // The flags in the place of the JSON, the `--json` last.
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "add", "--title", "T2", "--kind", "note", "--text", "body", &body, "--json",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(v["box"], "runtime", "{v}");
+}
+
+// clap reads `--json` before the verb's first argument as the flag of `box`, and a later one
+// lands among the verb's arguments, where a core verb reads it: both orders print one object.
+#[test]
+fn keyless_add_takes_a_leading_json_flag() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "add", "--json", "--title", "T", "--kind", "note", "--text", "body", &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["done"].as_bool(), v["box"].as_str()),
+        (Some(true), Some("runtime")),
+        "{v}"
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+}
+
+#[test]
+fn the_project_flag_goes_before_the_keyless_verb() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let root = fx.root.to_str().unwrap();
+    let body = body_file(&fx, "b\n");
+    // From a folder outside the repository: `--project` names it.
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "--project",
+            root,
+            "add",
+            "--title",
+            "T",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+    // After the verb's arguments it is among them, and `add` refuses it with where it goes.
+    let out = boxed(
+        &fx,
+        &[
+            "add",
+            "--title",
+            "T2",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+            "--project",
+            root,
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
+    assert_eq!(runtime_entries(&fx).len(), 1, "nothing written");
+    // Before the verb's first argument clap takes it as the flag of `box`, as it does in
+    // `codescout box runtime add --project <dir> …`: the call names its repository and writes.
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "add",
+            "--project",
+            root,
+            "--title",
+            "T3",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 2);
+}
+
+#[test]
+fn old_forms_are_unchanged() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let out = boxed(&fx, &["residuals", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["shown"].as_bool(), v["key"].as_str()),
+        (Some(true), Some("residuals")),
+        "{v}"
+    );
+    let out = boxed(&fx, &["--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Usage: codescout box"), "{stdout}");
+    assert!(stdout.contains("Project root override"), "{stdout}");
+    // The key's help says what a key-less word does at head: a core verb acts on the root ledger,
+    // a root script runs as a root verb.
+    assert!(
+        !stdout.contains("root script in its place acts on the root ledger"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("runs as a root verb"), "{stdout}");
+    let out = boxed(&fx, &["frobnicate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT SHOWN — no collection \"frobnicate\""),
+        "{stdout}"
+    );
+}
+
+// mutation: let `root::root_form` move a root script stem to `runtime`; with no root ledger the
+// key-less run then refuses with the remedy instead of printing `hi`.
+#[test]
+fn a_root_script_runs_without_a_key() {
+    // With the root ledger.
+    let fx = fixture();
+    runtime_box(&fx, &[("hello", "print('hi')\n")]);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "hi\n");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    // With no root ledger: a root script is a root verb and needs none.
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(text(&out.stdout), "hi\n");
+}
+
+// mutation: drop `as_root_verb` from `moved` (the key-less word is then read as a box key and
+// refused NOT SHOWN), or let `root_form` move the script stem (the key-less run then gets the box
+// variables of `runtime` and a row with key `runtime`).
+#[test]
+fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_ledger() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "hello",
+            "import os\nprint('box=' + os.environ.get('CODESCOUT_BOX_KEY', 'none'))\n",
+        )],
+    );
+    with_usage_db(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // Key-less: the root-verb path, with no box variables, no commit step and a `null` key.
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "box=none\n");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], serde_json::Value::Null, "{last:?}");
+    assert_eq!(last.input["verb"], "hello", "{last:?}");
+    // Keyed: a verb of the root ledger, which gets the box variables of `runtime`.
+    let out = boxed(&fx, &["runtime", "hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "box=runtime\n");
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], "runtime", "{last:?}");
+    assert_eq!(last.input["verb"], "hello", "{last:?}");
+}
+
+// mutation: drop the root ledger from `names::scripts_rel` (the keyed form then finds no script),
+// or run a key-less root script through the box commit step (its entry is then committed too).
+#[test]
+fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does_not() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "mk",
+            "import sys\nimport codescout\n\
+             codescout.doc.create(collection='runtime', kind='note', title=sys.argv[1])\n",
+        )],
+    );
+    // `codescout box runtime mk`: a verb of the root ledger, whose readme says
+    // `commit: new-entries`, so the entry it created is committed.
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["runtime", "mk", "Keyed"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.trim().starts_with("docs/trackers/ledgers/runtime/")
+            && files.trim().ends_with("-keyed.md"),
+        "{files}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // `codescout box mk`: a root verb, with no commit step: the entry stays in the working tree.
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["mk", "Keyless"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+    assert!(
+        status.starts_with("?? docs/trackers/ledgers/runtime/")
+            && status.trim().ends_with("-keyless.md"),
+        "{status}"
+    );
+}
+
+#[test]
+fn keyless_without_a_runtime_ledger_names_the_remedy() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["add", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n"
+    );
+    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+    // The sync path (a read) and the semantic search refuse the same way; the help of a key-less
+    // verb needs no ledger.
+    for words in [&["list"][..], &["find", "--meaning", "q"][..]] {
+        let out = boxed(&fx, words);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{words:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — this repository has no root ledger;"),
+            "{words:?}: {shown}"
+        );
+    }
+    let out = boxed(&fx, &["add", "--help"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.starts_with("codescout box <key> add"), "{shown}");
+}
+
+#[test]
+fn new_refuses_a_reserved_word_as_key() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "list", "--title", "X"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the key \"list\" is reserved"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+}
+
+#[test]
+fn the_usage_row_key_is_null_for_the_keyless_form() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    with_usage_db(&fx);
+    let body = body_file(&fx, "b\n");
+    let add = |title: &str| {
+        vec![
+            "add".to_string(),
+            "--title".into(),
+            title.into(),
+            "--kind".into(),
+            "note".into(),
+            "--text".into(),
+            "body".into(),
+            body.clone(),
+        ]
+    };
+    let words = add("Keyless");
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let out = boxed(&fx, &words);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], serde_json::Value::Null, "{last:?}");
+    assert_eq!(last.input["verb"], "add", "{last:?}");
+    let words = [vec!["runtime".to_string()], add("Keyed")].concat();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let out = boxed(&fx, &words);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], "runtime", "{last:?}");
+    assert_eq!(last.input["verb"], "add", "{last:?}");
 }

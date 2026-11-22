@@ -152,12 +152,7 @@ fn load_collection_in(
     mode: Mode,
 ) -> Result<LoadedCollection, CollectionLoadError> {
     let parsed = Key::parse(key).map_err(|_| CollectionLoadError::BadKey(key.to_string()))?;
-    let mut dirs: Vec<String> = LIFECYCLES
-        .iter()
-        .map(|l| format!("{TRACKERS_DIR}/{}/{parsed}", l.dir_name()))
-        .filter(|dir| has_readme(root, dir))
-        .collect();
-    dirs.sort();
+    let dirs = live_dirs(root, &parsed);
     match dirs.len() {
         0 => Err(CollectionLoadError::NotFound(key.to_string())),
         1 => load_collection_dir_in(root, &dirs[0], mode),
@@ -166,6 +161,23 @@ fn load_collection_in(
             dirs,
         }),
     }
+}
+
+/// The live folders (repo-relative, sorted) that hold a readme for `key`.
+fn live_dirs(root: &Path, key: &Key) -> Vec<String> {
+    let mut dirs: Vec<String> = LIFECYCLES
+        .iter()
+        .map(|l| format!("{TRACKERS_DIR}/{}/{key}", l.dir_name()))
+        .filter(|dir| has_readme(root, dir))
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// Whether a live folder holds a readme for `key`: the test [`load_collection`] makes before it
+/// reads an entry, without reading one. A key that does not parse names no collection.
+pub fn is_live_collection(root: &Path, key: &str) -> bool {
+    Key::parse(key).is_ok_and(|parsed| !live_dirs(root, &parsed).is_empty())
 }
 
 /// The text of a read error without the machine's paths, on one line with no `; ` in it (the

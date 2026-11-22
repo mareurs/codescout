@@ -1,13 +1,15 @@
 //! Plain names and verb discovery for `codescout box`.
 //!
 //! A box key and a verb name are plain names: they are checked before a path is built from them.
-//! A verb is a file `.codescout/scripts/<box-key>/<verb>.py` (the root box: directly in
-//! `.codescout/scripts/`). Its name is the file stem and its description is the first line of its
-//! module docstring, read as text: the binary never starts Python to list verbs.
+//! A verb is a file `.codescout/scripts/<box-key>/<verb>.py` (the root box and its ledger
+//! `runtime`: directly in `.codescout/scripts/`). Its name is the file stem and its description is
+//! the first line of its module docstring, read as text: the binary never starts Python to list
+//! verbs.
 
 use std::path::{Path, PathBuf};
 
 use super::core;
+use super::root::ROOT_LEDGER;
 
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
@@ -48,12 +50,18 @@ pub fn plain_name(s: &str) -> Result<&str, String> {
     ))
 }
 
-/// The folder that holds the verbs of `box_key`; `None` is the root box.
-fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
+/// The folder that holds the verbs of `box_key`, repo-relative; `None` is the root box. The root
+/// ledger's verbs are the root verbs, so its key names the root folder too.
+fn scripts_rel(box_key: Option<&str>) -> String {
     match box_key {
-        Some(key) => root.join(SCRIPTS_DIR).join(key),
-        None => root.join(SCRIPTS_DIR),
+        Some(key) if key != ROOT_LEDGER => format!("{SCRIPTS_DIR}/{key}"),
+        _ => SCRIPTS_DIR.to_string(),
     }
+}
+
+/// [`scripts_rel`] under `root`.
+fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
+    root.join(scripts_rel(box_key))
 }
 
 /// Every `.py` file of `box_key` (`None`: the root box), sorted by name, the files that never run
@@ -108,7 +116,7 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
     scripts(root, Some(key))
         .into_iter()
         .filter(|v| core::never_runs_a_script(&v.name))
-        .map(|v| format!("{SCRIPTS_DIR}/{key}/{}.py", v.name))
+        .map(|v| format!("{}/{}.py", scripts_rel(Some(key)), v.name))
         .collect()
 }
 
@@ -290,6 +298,24 @@ mod tests {
         for good in ["albert-feedback", "file"] {
             assert_eq!(plain_name(good), Ok(good));
         }
+    }
+    #[test]
+    fn the_scripts_of_the_root_ledger_are_the_root_scripts() {
+        let root = Path::new("/r");
+        assert_eq!(scripts_dir(root, Some(ROOT_LEDGER)), root.join(SCRIPTS_DIR));
+        assert_eq!(scripts_dir(root, None), root.join(SCRIPTS_DIR));
+        assert_eq!(
+            scripts_dir(root, Some("frictions")),
+            root.join(SCRIPTS_DIR).join("frictions")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(SCRIPTS_DIR);
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("list.py"), "print(1)\n").unwrap();
+        assert_eq!(
+            shadowed(dir.path(), ROOT_LEDGER),
+            [format!("{SCRIPTS_DIR}/list.py")]
+        );
     }
 
     #[test]

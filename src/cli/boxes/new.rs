@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::root::is_reserved_key;
 use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
 use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
@@ -257,6 +258,16 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         return Err(format!(
             "the key {key:?} is reserved ({}); give another key",
             RESERVED_KEYS.join(", ")
+        ));
+    }
+    if is_reserved_key(&key) {
+        return Err(format!(
+            "the key {key:?} is reserved (a core verb name: {}); give another key",
+            super::core::CORE
+                .iter()
+                .map(|v| v.name)
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {

@@ -2133,6 +2133,7 @@ mod tests {
             project: None,
             json: false,
             help: false,
+            root_form: false,
         }
     }
 

@@ -21,8 +21,17 @@
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
 //! new`), `flush` (`codescout box flush`), `scratch` (the folder scratch boxes live under),
-//! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved: no
-//! box has them.
+//! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved, and so
+//! is every core verb name ([`root::is_reserved_key`]): no box has them.
+//!
+//! Any other core verb in the place of the key acts on the root ledger `runtime`: `codescout box add
+//! --title T` is `codescout box runtime add --title T`, moved one place by [`root::root_form`]. A
+//! root script `.codescout/scripts/<verb>.py` in the place of the key runs as a root verb, with no
+//! ledger (`as_root_verb`). Both rewrites happen once per call, in `moved`, before any part of the
+//! dispatch reads it. A live box key wins over a root script of its name; a core verb name is a
+//! reserved key ([`root::is_reserved_key`]), and a key-less core verb that a live box has as its key
+//! is refused in one line ([`root::refusal`]). Their usage row has a `null` key. A
+//! repository with no root ledger refuses a moved core verb with the command that makes it.
 //!
 //! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
 //! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
@@ -47,6 +56,7 @@ pub mod pending;
 pub mod promote;
 pub mod read;
 pub mod record;
+pub mod root;
 pub mod run_verb;
 pub mod templates;
 pub mod timeline;
@@ -67,16 +77,20 @@ pub use self::core::Session;
 pub use names::{plain_name, verbs, Verb};
 pub use open::ROOT_INDEX;
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
 #[command(disable_help_flag = true)]
 pub struct BoxArgs {
-    /// The box key (a collection key such as `frictions`). Without one, the root box opens.
+    /// The box key (a collection key such as `frictions`). Without one, the root box opens. A core
+    /// verb other than `help`, `decisions` and `timeline` in its place acts on the root ledger
+    /// `runtime`; a root script `.codescout/scripts/<word>.py` runs as a root verb (no ledger
+    /// needed).
     pub key: Option<String>,
     /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
     /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
     /// own commands, answered by the binary before any script is looked for. A hyphen value is
     /// taken so that the root views and `flush`, which have no box key (`codescout box decisions
-    /// --at <date>`, `codescout box flush --session <id>`), find their flag among the arguments.
+    /// --at <date>`, `codescout box flush --session <id>`), find their flag among the arguments,
+    /// and so that after a key-less verb it is that verb's first flag.
     #[arg(allow_hyphen_values = true)]
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
@@ -93,6 +107,10 @@ pub struct BoxArgs {
     /// <key> <verb> --help`). A `--help` after the verb's first argument belongs to the verb.
     #[arg(long, short = 'h', action = clap::ArgAction::SetTrue)]
     pub help: bool,
+    /// The call was typed without a key and [`root::root_form`] moved it one place: `key` is
+    /// [`root::ROOT_LEDGER`] and the usage row records a `null` key.
+    #[arg(skip)]
+    pub root_form: bool,
 }
 
 /// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
@@ -124,6 +142,12 @@ fn show(
     reason: &mut String,
     session: &Session,
 ) -> Result<Outcome> {
+    // The help of a key-less verb needs no ledger; anything else it does acts on the ledger.
+    if !asks_for_help(args) {
+        if let Some(refused) = root::missing_ledger(args, root) {
+            return Ok(not_done(json, &refused));
+        }
+    }
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
         (None, None) if args.help => Ok(box_help(json)),
@@ -159,8 +183,9 @@ fn show(
         (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
         (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason, session),
-        // A root verb: `effective_args` moved the name of `.codescout/scripts/<verb>.py` into `verb`
-        // and left the key empty, so a verb with no box key is a verb of the root.
+        // A root verb: `moved` (through `as_root_verb`) moved the name of
+        // `.codescout/scripts/<verb>.py` into `verb` and left the key empty, so a verb with no box
+        // key is a verb of the root.
         (None, Some(verb)) => run_a_root_verb(args, root, verb, exe, json, reason),
     }
 }
@@ -317,15 +342,8 @@ fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
         project: args.project.clone(),
         json: args.json,
         help: args.help,
+        root_form: false,
     })
-}
-
-/// The rewrite [`as_root_verb`] makes of `args` in the repository `cwd` and `--project` name, or
-/// `None` when the call is used as typed. Every later step reads the rewritten call, so the answer,
-/// the card and the usage row of a root verb run agree.
-fn effective_args(args: &BoxArgs, cwd: &Path) -> Option<BoxArgs> {
-    let root = project_root(args, cwd).ok()?;
-    as_root_verb(args, &root)
 }
 
 /// Whether the call asks for the help of its verb: `--help` the parser took before the verb's
@@ -492,14 +510,25 @@ pub fn evaluate_in(
     exe: Result<&Path, &str>,
     session: &Session,
 ) -> Outcome {
-    evaluate_run(
-        effective_args(args, cwd).as_ref().unwrap_or(args),
-        cwd,
-        today,
-        exe,
-        session,
-    )
-    .outcome
+    evaluate_run(&moved(args.clone(), cwd), cwd, today, exe, session).outcome
+}
+
+/// `args` as the dispatch reads it, rewritten once per call before any part of the dispatch reads
+/// the key or the verb, so the answer, the card and the usage row agree. The two rewrites, in order:
+/// a core verb name in the key slot is moved to the root ledger by [`root::root_form`] (a core name
+/// never runs a script, and `check.py` of the root runs only after the core `check`); any other
+/// word that names a runnable root script `.codescout/scripts/<word>.py` becomes a root verb with no
+/// key through [`as_root_verb`], which needs no ledger. A live box key wins over a root script of
+/// its name. A call whose root does not resolve stays as typed, and the path it takes reports why.
+fn moved(args: BoxArgs, cwd: &Path) -> BoxArgs {
+    let Ok(root) = project_root(&args, cwd) else {
+        return args;
+    };
+    let args = root::root_form(args);
+    if args.root_form {
+        return args;
+    }
+    as_root_verb(&args, &root).unwrap_or(args)
 }
 
 /// What [`evaluate_run`] decided, and what the usage row of the run needs to know about it.
@@ -632,9 +661,12 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
-            let out = read::find_by_meaning(&root, key, &rest, json)
-                .await
-                .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            let out = match root::missing_ledger(args, &root) {
+                Some(refused) => not_done(json, &refused),
+                None => read::find_by_meaning(&root, key, &rest, json)
+                    .await
+                    .unwrap_or_else(|e| not_shown(json, &one_line(&e))),
+            };
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -660,6 +692,9 @@ async fn write(
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
+    if let Some(refused) = root::missing_ledger(args, root) {
+        return Ok(not_done(json, &refused));
+    }
     let (rest, _) = read::without_json(&args.args, json);
     let rec = record::Recorder::of(session);
     let stdin = std::io::stdin();
@@ -767,8 +802,8 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             ),
             (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
             (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
-            // A verb of the root box (`effective_args`): the key is empty, as it is for a core verb of
-            // the root, and the verb's own arguments are as the box received them.
+            // A verb of the root box (`as_root_verb` in `moved`): the key is empty, as it is for a
+            // core verb of the root, and the verb's own arguments are as the box received them.
             (None, Some(verb)) if asks_for_help(args) => (
                 None,
                 "help",
@@ -776,6 +811,8 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             ),
             (None, Some(verb)) => (None, verb, args.args.clone()),
         };
+    // The key-less form acts on the root ledger, and its row says it was typed without a key.
+    let key = if args.root_form { None } else { key };
     Some(json!({
         "key": key,
         "verb": verb,
@@ -830,10 +867,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let args = match effective_args(&args, &cwd) {
-        Some(root_verb) => root_verb,
-        None => args,
-    };
+    let args = moved(args, &cwd);
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
     let session = Session::from_env();
@@ -961,6 +995,7 @@ mod tests {
                 project: Some(self.path().to_path_buf()),
                 json,
                 help: false,
+                root_form: false,
             };
             evaluate(&args, self.path(), today(), Err("no binary in a unit test"))
         }
@@ -978,6 +1013,7 @@ mod tests {
             project: None,
             json: false,
             help,
+            root_form: false,
         }
     }
 
@@ -1174,6 +1210,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json: true,
             help: false,
+            root_form: false,
         };
         // No `check.py`, so no binary is needed: the report is the whole result.
         let out = evaluate(
@@ -1205,6 +1242,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json: false,
             help: false,
+            root_form: false,
         };
         let out = evaluate(
             &args,
@@ -1289,6 +1327,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json: false,
             help: false,
+            root_form: false,
         };
         let gone = Ok(Path::new("/nonexistent/codescout"));
         // The run reached the start of the script, which fails here: NOT DONE, not NOT SHOWN.
@@ -1424,6 +1463,7 @@ mod tests {
             project: Some(wt.clone()),
             json: false,
             help: false,
+            root_form: false,
         };
         let out = evaluate(&args, &wt, today(), Err("-"));
         assert_eq!(out.code, 0, "{out:?}");
@@ -1485,6 +1525,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json: false,
             help: false,
+            root_form: false,
         };
         let out = evaluate(&args, r.path(), today(), Err("-"));
         assert_eq!(out.code, 2, "{out:?}");
@@ -1507,6 +1548,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json,
             help,
+            root_form: false,
         };
         evaluate(&args, r.path(), today(), Err("no binary in a unit test"))
     }
@@ -1535,6 +1577,7 @@ mod tests {
             project: Some(r.path().to_path_buf()),
             json,
             help: false,
+            root_form: false,
         };
         evaluate_in(
             &args,
