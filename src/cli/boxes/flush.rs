@@ -172,7 +172,7 @@ fn flush_locked(
     let mut settled: BTreeSet<String> = BTreeSet::new();
     for chain in taken {
         let path = &chain.path;
-        match verdict_of(root, &base, chain, &held_once) {
+        match verdict_of(root, &base, chain, &held_once, batch::blob_of) {
             Verdict::Eligible => eligible.push(chain),
             Verdict::Done => {
                 report.done.push(path.clone());
@@ -216,20 +216,19 @@ pub(super) fn held_once(held: impl Fn(&str) -> bool) -> impl Fn(&str) -> bool {
 
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
 /// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
-/// says so. It reads the working file without writing it to the object store
-/// ([`batch::blob_read`]): the judge compares blob ids, and a committed blob is the recorded one,
-/// which the record already wrote.
+/// says so. `work_blob` reads the working file: a flush passes [`batch::blob_of`], which writes the
+/// object, so a recorded `post` that gc removed from the store is rewritten from the file (the
+/// bytes are the same, which is what the judge just checked); a view and the sweep pre-check pass
+/// [`batch::blob_read`] and write nothing.
 pub(super) fn verdict_of(
     root: &Path,
     base: &str,
     chain: &Chain,
     held: &dyn Fn(&str) -> bool,
+    work_blob: fn(&Path, &str) -> Result<batch::Blob>,
 ) -> Verdict {
     let path = &chain.path;
-    match (
-        batch::head_blob(root, base, path),
-        batch::blob_read(root, path),
-    ) {
+    match (batch::head_blob(root, base, path), work_blob(root, path)) {
         (Ok(head), Ok(work)) => batch::judge(chain, &head, &work, held),
         (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
             "{path} cannot be read ({e:#}); commit it by hand to settle it"
@@ -913,6 +912,32 @@ mod tests {
     const OLD: &str = "docs/trackers/ledgers/l/old.md";
 
     // ---- the commit -----------------------------------------------------------------------
+
+    // mutation: `flush_locked` passes `batch::blob_read` to `verdict_of`; the missing recorded
+    // object is then not rewritten, and the commit step fails.
+    #[test]
+    fn flush_rewrites_a_recorded_object_that_gc_removed_from_the_store() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        let post = match batch::blob_of(t.repo.path(), A).unwrap() {
+            batch::Blob::Id(id) => id,
+            other => panic!("{other:?}"),
+        };
+        let loose = t
+            .repo
+            .path()
+            .join(".git/objects")
+            .join(&post[..2])
+            .join(&post[2..]);
+        std::fs::remove_file(&loose).expect("the recorded object is a loose object");
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, vec![A.to_string()], "{report:?}");
+        assert!(
+            report.failed.is_none() && report.stuck.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(show(&t, A), "a");
+    }
 
     // mutation: commit each chain on its own, leave the records after a commit, or stage the file
     // on disk instead of the recorded blob.

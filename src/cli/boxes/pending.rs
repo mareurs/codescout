@@ -91,7 +91,7 @@ pub(super) fn read(root: &Path) -> Pending {
     // Each session's hold is looked up once.
     let held = held_once(|sid: &str| hold_exists(root, sid));
     for chain in &all {
-        if let Verdict::Stuck(why) = verdict_of(root, &base, chain, &held) {
+        if let Verdict::Stuck(why) = verdict_of(root, &base, chain, &held, batch::blob_read) {
             out.stuck.push((chain.path.clone(), why));
         }
     }
@@ -267,9 +267,12 @@ pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime
         Err(e) => return failed(&e),
     };
     let held = held_once(|sid: &str| hold_exists(root, sid));
-    let worth_a_flush = taken
-        .iter()
-        .any(|c| !matches!(verdict_of(root, &base, c, &held), Verdict::Stuck(_)));
+    let worth_a_flush = taken.iter().any(|c| {
+        !matches!(
+            verdict_of(root, &base, c, &held, batch::blob_read),
+            Verdict::Stuck(_)
+        )
+    });
     if !worth_a_flush {
         return Vec::new();
     }
