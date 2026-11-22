@@ -1073,7 +1073,7 @@ mod tests {
     }
 
     /// The timeline verbs are command-line verbs: the memory route's door keeps the trait's
-    /// default, which refuses, and writes nothing.
+    /// default, which refuses with the `codescout box` text.
     #[tokio::test]
     async fn the_memory_route_door_refuses_set_anchors() {
         let fx = fixture().await;

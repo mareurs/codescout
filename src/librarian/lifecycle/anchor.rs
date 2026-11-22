@@ -341,7 +341,8 @@ impl std::error::Error for PrepareError {}
 
 /// Turn `targets` (`path#name_path`, `path.md#heading` or `path`, relative to `root`, the top of a
 /// git checkout) into anchors, in order, or refuse the whole call at the first target that cannot
-/// be anchored. A target is anchored only when the file is committed as it is: tracked, not named
+/// be anchored. A target string that repeats an earlier one is dropped (the first stays, order is
+/// kept), so one call never writes the same anchor twice. A target is anchored only when the file is committed as it is: tracked, not named
 /// by `.gitignore`, inside `root`, and equal to `HEAD` in the working tree and in the index. The
 /// hash is of the working-tree text, read through the read door (which also refuses a leaf link:
 /// git compares the link's own text, not the text of the file it names), and so equals the hash of
@@ -354,8 +355,10 @@ pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareEr
     let ignore = build_root_gitignore(root);
     let door = read_door::for_project(root);
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut seen = std::collections::HashSet::new();
     targets
         .iter()
+        .filter(|raw| seen.insert(raw.as_str()))
         .map(|raw| prepare_one(root, &real_root, ignore.as_ref(), &door, raw))
         .collect()
 }
@@ -779,7 +782,13 @@ mod prepare_tests {
         // A path that leaves the root by its spelling.
         for target in ["../outside.rs", "/etc/hostname"] {
             assert!(
-                matches!(refused(&root, target), PrepareError::Anchor { .. }),
+                matches!(
+                    refused(&root, target),
+                    PrepareError::Anchor {
+                        error: AnchorError::BadForm(_),
+                        ..
+                    }
+                ),
                 "{target}"
             );
         }
@@ -849,6 +858,23 @@ mod prepare_tests {
             assert_eq!(Anchor::parse(&anchor.render()).as_ref(), Some(anchor));
         }
         assert_eq!(prepare(&root, &[]).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn prepare_drops_a_repeated_target_and_keeps_the_first_and_the_order() {
+        let (_tmp, root) = repo();
+        let targets: Vec<String> = [
+            "scripts/g.sh",
+            "src/lib.rs#alpha",
+            "scripts/g.sh",
+            "src/lib.rs#alpha",
+            "docs/d.md#Sub",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = prepare(&root, &targets).unwrap();
+        let named: Vec<String> = got.iter().map(|a| a.target.to_string()).collect();
+        assert_eq!(named, ["scripts/g.sh", "src/lib.rs#alpha", "docs/d.md#Sub"]);
     }
 
     #[test]

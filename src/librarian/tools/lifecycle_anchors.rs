@@ -50,9 +50,8 @@ pub async fn write_anchors(ctx: &ToolContext, id: &str, anchors: &[Anchor]) -> R
         Some((_, rel)) if places_as_entry(ctx, &full)? => rel,
         _ => {
             return Err(refuse(format!(
-                "{} is not a lifecycle entry, and only an entry of kind `{DECISION}` holds \
-                 anchors; give the id of a decision in a box",
-                full.display()
+                "the document of id `{id}` is not a lifecycle entry, and only an entry of kind \
+                 `{DECISION}` holds anchors; give the id of a decision in a box"
             )))
         }
     };
@@ -88,6 +87,12 @@ pub async fn write_anchors(ctx: &ToolContext, id: &str, anchors: &[Anchor]) -> R
         .map(|d| d.as_millis() as i64)
         .unwrap_or(now);
     let updated = ArtifactRow {
+        // The row says what the file says, as the entry path of `doc(update)` leaves it: a file
+        // edited by hand since the last reindex must not keep a stale status, title or tags once
+        // `file_sha256` below matches the disk (the hash is all `doctor` compares).
+        status: meta.status,
+        title: Some(meta.title),
+        tags: meta.tags,
         updated_at: now,
         file_mtime,
         file_sha256: crate::librarian::util::sha_of_bytes(text.as_bytes()),
@@ -238,6 +243,32 @@ mod tests {
         );
         assert_eq!(read(tmp.path(), FINDING), before);
         assert_eq!(row(&ctx, &finding).updated_at, 1);
+    }
+
+    /// A file edited by hand since the last reindex: its status, title and tags differ from the
+    /// row's. `file_sha256` of the row is stamped to the new disk text by the write, which is all
+    /// `doctor` compares, so the write itself must bring the three fields in line.
+    #[tokio::test]
+    async fn write_anchors_brings_the_row_status_title_and_tags_in_line_with_the_file() {
+        let (tmp, ctx) = project();
+        let on_disk = entry("decision", "tags: [b, a]\n")
+            .replace("status: open", "status: done")
+            .replace("title: Pick X", "title: Pick Z");
+        let id = seed(&ctx, tmp.path(), DECISION, &on_disk);
+        // The row still describes the file as it was: seeded `open`, `Pick X`, no tags.
+        let before = row(&ctx, &id);
+        assert_eq!(
+            (before.status.as_str(), before.title.as_deref()),
+            ("open", Some("Pick X"))
+        );
+        assert!(before.tags.is_empty());
+
+        write_anchors(&ctx, &id, &anchors()).await.unwrap();
+
+        let after = row(&ctx, &id);
+        assert_eq!(after.status, "done");
+        assert_eq!(after.title.as_deref(), Some("Pick Z"));
+        assert_eq!(after.tags, ["b", "a"]);
     }
 
     #[tokio::test]
