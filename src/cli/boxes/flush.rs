@@ -17,7 +17,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Chain, RecordSet, Verdict, BATCH_DIR};
-use super::commit::{commit_blobs, CommitOutcome, Git, StagedBlob};
+use super::commit::{commit_blobs, CommitOutcome, Git, StagedBlob, NOT_THE_JUDGED_BASE};
 use crate::librarian::session_registry::ClaimLiveness;
 
 /// Who runs a flush, and so which chains it takes. A chain is taken whole, whatever sessions it
@@ -75,6 +75,9 @@ pub struct FlushReport {
     /// The commit step failed: nothing was committed and the records of the eligible chains stay.
     /// The text says why.
     pub failed: Option<String>,
+    /// `HEAD` moved after the chains were judged: nothing was committed and every record stays for
+    /// the next flush. Not a failure; the text says so and the next flush judges again.
+    pub moved: Option<String>,
 }
 
 /// Whether the session `sid` holds a publish hold (`refs/holds/<sid>` in the repository at
@@ -274,9 +277,9 @@ fn head_commit(root: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Commit the `eligible` chains, checked against `base`, in one commit, and record in `report`
-/// and `settled` what the commit step did. A path goes into `settled` (its records are removed)
-/// only when `HEAD` carries its recorded blob.
+/// Commit the `eligible` chains, judged against `base`, in one commit on `base`, and record in
+/// `report` and `settled` what the commit step did. A path goes into `settled` (its records are
+/// removed) only when `HEAD` carries its recorded blob.
 fn commit_eligible(
     git: &Git<'_>,
     root: &Path,
@@ -297,17 +300,7 @@ fn commit_eligible(
         .collect();
     let (subject, body) = message(eligible);
     let co = co_authors(who, eligible);
-    // The commit step reads `HEAD` for its base again. A `HEAD` that moved since the checks would
-    // carry the commit onto a version of the paths nobody checked.
-    let now_head = head_commit(root)?;
-    if now_head != base {
-        report.failed = Some(format!(
-            "HEAD moved from {base} to {now_head} during the flush, so nothing was committed and \
-             the records stay; run the flush again"
-        ));
-        return Ok(());
-    }
-    match commit_blobs(git, &staged, &subject, &body, &co)? {
+    match commit_blobs(git, base, &staged, &subject, &body, &co)? {
         CommitOutcome::Committed { sha, paths } => {
             for c in eligible {
                 // A path the commit step left out already matched its base: it is done.
@@ -329,34 +322,23 @@ fn commit_eligible(
             }
             report.stands = Some(reason);
         }
-        CommitOutcome::NotCommitted { reason, .. } => {
-            // A path whose recorded blob is in `HEAD` is done (nothing to commit); the others
-            // keep their records.
-            let mut left = false;
-            for c in eligible {
-                let in_head = match (batch::head_blob(root, "HEAD", &c.path), c.records.last()) {
-                    (Ok(head), Some(r)) => head == r.post,
-                    _ => false,
-                };
-                if in_head {
-                    report.done.push(c.path.clone());
-                    settled.insert(c.path.clone());
-                } else {
-                    left = true;
-                }
-            }
-            if left {
-                report.failed = Some(reason);
-            }
+        // `HEAD` moved after the judgement: every record stays for the next flush to judge again.
+        CommitOutcome::NotCommitted { reason, .. } if reason.starts_with(NOT_THE_JUDGED_BASE) => {
+            report.moved = Some(reason);
         }
-        CommitOutcome::Failed { reason, .. } => report.failed = Some(reason),
+        // Every eligible path differs from `base`, so "nothing to commit" cannot come back here;
+        // any `NotCommitted` is a commit step that did not run, and the records stay.
+        CommitOutcome::NotCommitted { reason, .. } | CommitOutcome::Failed { reason, .. } => {
+            report.failed = Some(reason)
+        }
     }
     Ok(())
 }
 
-/// When commit `sha` is not built on `base` (a peer committed between the checks and the commit
-/// step), the paths of `committed` that the peer's commits changed: `sha` replaces those changes
-/// with the recorded version. `None` when `sha` is built on `base`, or the peer changed none.
+/// A check behind `commit_blobs`, which refuses a `HEAD` other than `base` and undoes a commit not
+/// built on it: when commit `sha` is still not built on `base`, the paths of `committed` that the
+/// commits in between changed, which `sha` replaces with the recorded version. `None` when `sha`
+/// is built on `base`, or those commits changed none of the paths.
 fn replaced_peer_changes(
     root: &Path,
     base: &str,
@@ -450,7 +432,7 @@ fn co_authors(who: &Flusher, chains: &[&Chain]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::commit::tests::{readme_line, repo_with_readme, T};
+    use super::super::commit::tests::{hook, readme_line, repo_with_readme, T};
     use super::*;
     use std::time::UNIX_EPOCH;
 
@@ -817,10 +799,12 @@ mod tests {
     // ---- outcomes of the commit step ---------------------------------------------------------
 
     // mutation: treat every NotCommitted as a failure that keeps the records.
+    // mutation: drop the records when the commit step reports HEAD moved, or report it as a failure.
     #[test]
     fn a_commit_whose_every_chain_is_already_in_head_drops_the_records_and_makes_no_commit() {
         let t = repo();
         add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1").unwrap();
         // A peer commits the same bytes after the checks, as the commit step starts.
         let fired = std::cell::Cell::new(false);
         let peer = |first: &str| {
@@ -840,8 +824,24 @@ mod tests {
         )
         .unwrap();
         assert!(fired.get(), "the peer committed");
+        // The commit step refuses a HEAD it was not judged against; every record stays.
+        let moved = report.moved.clone().expect("HEAD moved is reported");
+        assert!(moved.starts_with(NOT_THE_JUDGED_BASE), "{moved}");
+        assert_eq!((&report.sha, &report.failed), (&None, &None));
+        assert!(
+            report.committed.is_empty() && report.done.is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(message(&t, "HEAD"), "peer");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+
+        // The next flush judges the chain against the peer's commit: done, no commit.
+        let report = run_session(&t, "s1");
         assert_eq!(report.done, vec![A.to_string()]);
-        assert_eq!((report.sha, report.failed), (None, None));
+        assert_eq!(
+            (report.sha, report.failed, report.moved),
+            (None, None, None)
+        );
         assert_eq!(message(&t, "HEAD"), "peer");
         assert_eq!(file_text(&t, "s1"), None);
     }
@@ -903,6 +903,7 @@ mod tests {
     }
 
     // mutation: check the base inside the commit step only.
+    // mutation: hand commit_blobs the HEAD of the moment instead of the judged base.
     #[test]
     fn head_moving_between_the_check_and_the_commit_keeps_every_record() {
         let t = repo();
@@ -928,17 +929,21 @@ mod tests {
         )
         .unwrap();
         assert!(fired.get());
-        let why = report.failed.clone().expect("nothing is committed");
-        assert!(why.contains("HEAD moved"), "{why}");
+        let moved = report.moved.clone().expect("nothing is committed");
+        assert!(moved.starts_with(NOT_THE_JUDGED_BASE), "{moved}");
+        assert_eq!(report.failed, None, "HEAD moving is not a failure");
         assert_eq!(message(&t, "HEAD"), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }
 
-    // mutation: skip the check of the commit's parent against the checked base.
+    // mutation: hand commit_blobs the HEAD of the moment instead of the judged base (the peer's
+    // version of the path is then overwritten).
     #[test]
-    fn a_peer_commit_of_a_flushed_path_before_the_commit_step_is_named() {
+    fn a_peer_commit_of_a_flushed_path_before_the_commit_step_commits_nothing_and_keeps_the_records(
+    ) {
         let t = repo();
         write_as(&t, "s1", Some(7), "bugs", "edit", OLD, Some("ours\n"), 1);
+        let records = file_text(&t, "s1").unwrap();
         let fired = std::cell::Cell::new(false);
         // A peer commits another version of the path after the checks, as the commit step starts.
         let peer = |first: &str| {
@@ -962,15 +967,119 @@ mod tests {
         )
         .unwrap();
         assert!(fired.get());
-        assert_eq!(report.committed, vec![OLD.to_string()]);
-        assert_eq!(report.sha.as_deref(), Some(head(&t).as_str()));
-        let note = report
-            .stands
-            .clone()
-            .expect("the replaced peer change is named");
-        assert!(note.contains(OLD), "{note}");
-        assert!(note.contains(&t.g(&["rev-parse", "HEAD~1"])), "{note}");
-        assert_eq!(show(&t, OLD), "ours");
+        assert!(report.moved.is_some(), "{report:?}");
+        assert_eq!((&report.sha, &report.stands), (&None, &None));
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(message(&t, "HEAD"), "peer");
+        assert_eq!(show(&t, OLD), "peer", "the peer's version is intact");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+
+        // The next flush judges the chain against the peer's commit: HEAD changed, so it is stuck.
+        let report = run_session(&t, "s1");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        assert_eq!(report.stuck[0].0, OLD);
+        assert!(
+            report.stuck[0].1.contains("HEAD holds a version"),
+            "{report:?}"
+        );
+        assert_eq!(show(&t, OLD), "peer");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+    }
+
+    // mutation: settle every eligible chain when the commit stands.
+    #[test]
+    fn a_commit_that_stands_removes_only_the_records_of_the_paths_head_holds_as_recorded() {
+        let t = repo();
+        // The message loses its nonce trailer, so the commit cannot be identified and stands.
+        hook(&t, "commit-msg", "printf 'rewritten\\n' > \"$1\"");
+        add(&t, "s1", A, "a\n", 1);
+        add(&t, "s1", B, "b\n", 2);
+        let fired = std::cell::Cell::new(false);
+        // After the commit, as its nonce is looked up: a peer commits another version of B.
+        let peer = |first: &str| {
+            if first == "log" && !fired.replace(true) {
+                t.write(B, "peer b\n");
+                t.g(&["add", B]);
+                t.g(&["commit", "-q", "-m", "peer", "--", B]);
+            }
+        };
+        let git = t.git().with_before(&peer);
+        let report = flush_locked(
+            &git,
+            t.repo.path(),
+            &session("s1"),
+            &live,
+            &never,
+            SystemTime::now(),
+        )
+        .unwrap();
+        assert!(fired.get());
+        let note = report.stands.clone().expect("the commit stands");
+        assert!(note.contains("cannot be identified"), "{note}");
+        assert_eq!(report.committed, vec![A.to_string()]);
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(show(&t, B), "peer b");
+        let left = file_text(&t, "s1").expect("B's record stays");
+        assert_eq!(left.lines().count(), 1, "{left}");
+        assert!(left.contains(B) && !left.contains(A), "{left}");
+    }
+
+    // mutation: delete `report.failed = Some(reason)` for a NotCommitted.
+    #[test]
+    fn a_commit_step_refused_for_another_reason_reports_it_and_keeps_every_record() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        // A co-author id with a control character: the commit step refuses the message.
+        let odd = "s\u{1b}2";
+        write_as(&t, odd, Some(8), "bugs", "edit", A, Some("a2\n"), 2);
+        let (one, two) = (file_text(&t, "s1").unwrap(), file_text(&t, odd).unwrap());
+        let before = head(&t);
+        let report = run_session(&t, "s1");
+        let why = report.failed.clone().expect("the refusal is reported");
+        assert!(why.contains("not one line of text"), "{why}");
+        assert_eq!((&report.sha, &report.moved), (&None, &None));
+        assert!(report.committed.is_empty(), "{report:?}");
+        assert_eq!(head(&t), before);
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(one.as_str()));
+        assert_eq!(file_text(&t, odd).as_deref(), Some(two.as_str()));
+    }
+
+    // D3 step 2 and D5: a sweep takes the chains of dead sessions, and a chain is taken whole, whatever
+    // sessions it holds. D3 rejects committing only chains whose every record is the flusher's (two
+    // sessions editing one entry would each wait for the other), and D5 names no rule that keeps a
+    // chain back for a live session in it. So a chain a dead session shares with a live one is
+    // committed by the sweep, with the live session as a co-author; the live session's own chains stay.
+    // mutation: `any` becomes `all` in the choice of chains.
+    #[test]
+    fn dead_sweep_takes_a_chain_a_dead_session_shares_with_a_live_one_whole() {
+        let t = repo();
+        add(&t, "gone", A, "a\n", 1);
+        write_as(
+            &t,
+            "running",
+            Some(9),
+            "bugs",
+            "edit",
+            A,
+            Some("a by running\n"),
+            2,
+        );
+        add(&t, "running", B, "b\n", 3);
+        let later = SystemTime::now() + SWEEP_QUIET + Duration::from_secs(60);
+        let liveness = |sid: &str| match sid {
+            "running" => Liveness::Live { pid: 9 },
+            _ => Liveness::Dead,
+        };
+        let report = run(&t, &Flusher::DeadSweep, &liveness, later).unwrap();
+        assert_eq!(report.committed, vec![A.to_string()]);
+        assert_eq!(show(&t, A), "a by running");
+        assert_eq!(file_text(&t, "gone"), None);
+        let left = file_text(&t, "running").expect("the live session's own chain stays");
+        assert_eq!(left.lines().count(), 1, "{left}");
+        assert!(left.contains(B) && !left.contains(A), "{left}");
+        let msg = message(&t, "HEAD");
+        assert!(msg.contains("Co-Authored-Session-Id: gone"), "{msg}");
+        assert!(msg.contains("Co-Authored-Session-Id: running"), "{msg}");
     }
 
     // ---- which chains a flush takes ---------------------------------------------------------

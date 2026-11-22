@@ -80,6 +80,33 @@ impl<'a> Git<'a> {
 impl Git<'_> {
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
     fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
+        self.command(args, index).output().context("cannot run git")
+    }
+
+    /// [`Git::run`] with `input` on the child's standard input, written from a thread of its own
+    /// so a child that writes before it has read everything cannot block the run.
+    fn run_input(&self, args: &[&str], index: Option<&Path>, input: &str) -> Result<Output> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = self
+            .command(args, index)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("cannot run git")?;
+        let mut stdin = child.stdin.take().context("cannot open the stdin of git")?;
+        std::thread::scope(|s| {
+            // A child that exits without reading closes the pipe; `wait_with_output` reports it.
+            s.spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            });
+            child.wait_with_output().context("cannot run git")
+        })
+    }
+
+    /// The `git -C <root> <args>` command with the environment of this value; calls `before`.
+    fn command(&self, args: &[&str], index: Option<&Path>) -> Command {
         if let (Some(hook), Some(first)) = (self.before, args.first()) {
             hook(first);
         }
@@ -94,7 +121,7 @@ impl Git<'_> {
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", index);
         }
-        cmd.output().context("cannot run git")
+        cmd
     }
 
     fn succeeds(&self, args: &[&str], index: Option<&Path>) -> Result<bool> {
@@ -190,6 +217,18 @@ fn resolve_head(git: &Git) -> Result<Option<String>> {
 /// The reason when the cheap pre-check finds `HEAD` away from `base`, before the commit starts.
 fn moved_before_commit(base: &str) -> String {
     format!("HEAD moved during the commit (it was {base}); nothing was committed")
+}
+
+/// The start of the reason `commit_blobs` gives when `HEAD` is not the base its caller judged the
+/// paths against.
+pub(super) const NOT_THE_JUDGED_BASE: &str = "HEAD moved after the chains were judged";
+
+/// The reason when `HEAD` is `head` and the caller judged against `base`.
+fn not_the_judged_base(base: &str, head: &str) -> String {
+    format!(
+        "{NOT_THE_JUDGED_BASE} (judged against {base}, HEAD is {head}); nothing is committed and \
+         the records stay; run the flush again"
+    )
 }
 
 /// Where a commit that `git commit` made stands, relative to the `base` it was built on.
@@ -435,6 +474,9 @@ pub struct StagedBlob {
 /// `Blob::Absent` is removed. The same base, nonce trailer and undo as `commit_with` protect the
 /// commit from a peer's commit on the same branch.
 ///
+/// `base` is the commit the caller judged the paths against. When `HEAD` is not `base`, nothing is
+/// committed: the outcome is `NotCommitted` with a reason that starts with [`NOT_THE_JUDGED_BASE`].
+///
 /// The message is `subject`, `body`, then the trailers: `Co-Authored-Session-Id` once for each
 /// distinct non-empty entry of `co_authors`, and the nonce trailer that names the commit. The
 /// `Session-Id` trailer is added by the repository's own hooks.
@@ -443,6 +485,7 @@ pub struct StagedBlob {
 /// and never from the working file, for each path the history still holds as recorded.
 pub(super) fn commit_blobs(
     git: &Git,
+    base: &str,
     staged: &[StagedBlob],
     subject: &str,
     body: &str,
@@ -478,9 +521,15 @@ pub(super) fn commit_blobs(
             who.push(c);
         }
     }
-    let Some(base) = resolve_head(git)? else {
+    let Some(head) = resolve_head(git)? else {
         return no(NO_HEAD.into());
     };
+    // The caller judged the paths against `base`; a commit on any other `HEAD` would carry them
+    // onto a version nobody checked.
+    if head != base {
+        return no(not_the_judged_base(base, &head));
+    }
+    let base = head;
     // `--cacheinfo` names a path from the top of the work tree, the other commands from the folder
     // `git` runs in.
     let prefix = git.run(&["rev-parse", "--show-prefix"], None)?;
@@ -571,7 +620,9 @@ pub(super) fn commit_blobs(
     }
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let msg = batch_message(subject, body, &who, &nonce);
-    let committed = step(&["commit", "-m", &msg])?;
+    // The message goes in on stdin: one argument is capped at 128 KiB, and a body that lists
+    // hundreds of paths can pass that.
+    let committed = git.run_input(&["commit", "-F", "-"], Some(&index), &msg)?;
     if !committed.status.success() {
         return failed(format!("git commit refused: {}", said(&committed)));
     }
@@ -1047,13 +1098,85 @@ pub(super) mod tests {
         }
     }
 
+    /// `commit_blobs` with the base the caller judged against: `HEAD` as it is now (empty when it
+    /// does not resolve), read outside `git` so a `before` hook does not see it.
     fn commit_blobs_by(
         git: &Git,
         staged: &[StagedBlob],
         co_authors: &[&str],
     ) -> Result<CommitOutcome> {
+        let base = Command::new("git")
+            .arg("-C")
+            .arg(git.root)
+            .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .output()
+            .unwrap();
+        let base = String::from_utf8_lossy(&base.stdout).trim().to_string();
+        commit_blobs_with_base(git, &base, staged, co_authors)
+    }
+
+    fn commit_blobs_with_base(
+        git: &Git,
+        base: &str,
+        staged: &[StagedBlob],
+        co_authors: &[&str],
+    ) -> Result<CommitOutcome> {
         let co: Vec<String> = co_authors.iter().map(|c| c.to_string()).collect();
-        commit_blobs(git, staged, "docs(box): flush l", "one\ntwo", &co)
+        commit_blobs(git, base, staged, "docs(box): flush l", "one\ntwo", &co)
+    }
+
+    #[test]
+    fn commit_blobs_refuses_when_head_is_not_the_expected_base() {
+        let t = repo(true);
+        let path = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &path)];
+        let judged = t.g(&["rev-parse", "HEAD"]);
+        t.write("peer.txt", "peer\n");
+        let peer = std::cell::Cell::new(false);
+        // A peer commits after the caller judged the paths, before the commit step reads `HEAD`.
+        let inject = |first: &str| {
+            if first == "rev-parse" && !peer.replace(true) {
+                t.g(&["add", "peer.txt"]);
+                t.g(&["commit", "-q", "-m", "peer", "--", "peer.txt"]);
+            }
+        };
+        let git = Git {
+            before: Some(&inject),
+            ..t.git()
+        };
+        let out = commit_blobs_with_base(&git, &judged, &staged, &[]).unwrap();
+        assert!(peer.get(), "the peer committed");
+        let CommitOutcome::NotCommitted { reason, paths } = out else {
+            panic!("{out:?}");
+        };
+        assert!(reason.starts_with(NOT_THE_JUDGED_BASE), "{reason}");
+        assert!(reason.contains(&judged), "{reason}");
+        assert_eq!(paths, std::slice::from_ref(&path));
+        // `HEAD` is the peer's commit on the judged base, and the shared index equals it.
+        assert_eq!(t.g(&["log", "-1", "--format=%s"]), "peer");
+        assert_eq!(t.g(&["rev-parse", "HEAD~1"]), judged);
+        assert_eq!(t.g(&["show", &format!("HEAD:{path}")]), "old");
+        assert_eq!(t.g(&["diff", "--cached", "--name-only"]), "");
+        assert_eq!(t.g(&["ls-files", "--", "peer.txt"]), "peer.txt");
+    }
+
+    #[test]
+    fn commit_blobs_sends_a_message_longer_than_one_argument_on_stdin() {
+        let t = repo(true);
+        let path = format!("{DIR}/old.md");
+        let staged = [id_of(&t, "recorded\n", &path)];
+        let base = t.g(&["rev-parse", "HEAD"]);
+        // 2,000 lines of 80 bytes: past the 128 KiB a single argument may hold.
+        let body: String = (0..2000).map(|i| format!("{i:079}\n")).collect();
+        assert!(body.len() > 128 * 1024);
+        let out = commit_blobs(&t.git(), &base, &staged, "docs(box): flush l", &body, &[]).unwrap();
+        assert!(matches!(out, CommitOutcome::Committed { .. }), "{out:?}");
+        let msg = t.g(&["log", "-1", "--format=%B"]);
+        assert!(msg.starts_with("docs(box): flush l\n\n"), "{}", &msg[..80]);
+        assert!(
+            msg.contains(body.trim_end()),
+            "the whole body is in the commit"
+        );
     }
 
     #[test]
@@ -1734,7 +1857,7 @@ pub(super) mod tests {
         );
     }
     /// A hook of this repository, executable.
-    fn hook(t: &T, name: &str, script: &str) {
+    pub(in crate::cli::boxes) fn hook(t: &T, name: &str, script: &str) {
         let path = t.repo.path().join(".git/hooks").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
