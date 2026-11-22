@@ -37,6 +37,7 @@ REFUSAL = "NOT DONE — "
 DEFAULT_DB = ".codescout/usage.db"
 DEFAULT_DAYS = 30
 LEDGER = "docs/trackers/ledgers/runtime"
+ARCHIVE = "archive"
 TRACKERS = "docs/trackers"
 TOPIC = "runtime-experiment"
 # The terminal statuses of the `runtime` ledger; any other status is open.
@@ -119,15 +120,18 @@ def parse_log_item(text):
 
 
 def read_entries(root):
-    """The entries of the `runtime` ledger, from its folder: `(entries, unreadable)`.
+    """The entries of the `runtime` ledger, from its folder and its `archive/` folder: `(entries, unreadable)`.
 
-    An entry is a dict with `name`, `status`, `entry_kind`, `not_a_box` and `events` (the readable log
-    items, oldest first). `unreadable` counts the files with no frontmatter block (not entries) and the
-    entries with no readable log item. Entries in a subfolder (an archive) are not read.
+    An entry is a dict with `name`, `status`, `entry_kind`, `not_a_box`, `archived` and `events` (the
+    readable log items, oldest first). `unreadable` counts the files with no frontmatter block (not
+    entries) and the entries with no readable log item. An archived entry is counted from its log like
+    any other.
     """
     folder = pathlib.Path(root) / LEDGER
     entries, unreadable = [], 0
-    for path in sorted(folder.glob("*.md")):
+    files = [(path, False) for path in sorted(folder.glob("*.md"))]
+    files += [(path, True) for path in sorted((folder / ARCHIVE).glob("*.md"))]
+    for path, archived in files:
         if path.name in NOT_ENTRIES:
             continue
         try:
@@ -147,6 +151,7 @@ def read_entries(root):
                 "status": fields.get("status", ""),
                 "entry_kind": fields.get("entry_kind", ""),
                 "not_a_box": fields.get("not_a_box", ""),
+                "archived": archived,
                 "events": events,
             }
         )
@@ -154,11 +159,14 @@ def read_entries(root):
 
 
 def grown_boxes(root):
-    """The folders of the Markdown files under `docs/trackers/` that hold a `Grown from` line for `runtime`."""
+    """The folders of the collection readmes under `docs/trackers/` that hold a `Grown from` line for `runtime`.
+
+    Only files named `readme.md` are read: a quoted line in an entry or a session log is no grown box.
+    """
     base = pathlib.Path(root) / TRACKERS
     ledger = (pathlib.Path(root) / LEDGER).resolve()
     found = []
-    for path in sorted(base.rglob("*.md")):
+    for path in sorted(base.rglob("readme.md")):
         if ledger in path.resolve().parents:
             continue
         try:
@@ -166,7 +174,7 @@ def grown_boxes(root):
         except (OSError, UnicodeDecodeError):
             continue
         if GROWN_FROM.search(text):
-            found.append(path.parent.name if path.name == "readme.md" else path.stem)
+            found.append(path.parent.name)
     return found
 
 
@@ -231,7 +239,9 @@ def emergence(root, entries, since, today):
                 promoted.append(entry["name"])
                 break
     rejected = [
-        entry["not_a_box"] for entry in entries if entry["entry_kind"] == "decision" and entry["not_a_box"]
+        entry["not_a_box"]
+        for entry in entries
+        if entry["entry_kind"] == "decision" and entry["not_a_box"] and not entry["archived"]
     ]
     return {"grown": grown_boxes(root), "promoted": promoted, "rejected": rejected}
 
@@ -299,12 +309,15 @@ def linked_main_root(git_root):
 
 
 def usage_root(root):
-    """The folder whose `.codescout/usage.db` the door writes the rows of a project at `root` to.
+    """The folder whose `.codescout/usage.db` the door writes the rows of a project at `root` to, and how
+    it was found: `(folder, how)`.
 
     The door's rule (`record_call` in `src/usage/door.rs`): the lock root is the nearest folder from
     `root` up to the git root (the nearest ancestor with a `.git`, else `root`) that holds
     `.codescout/project.toml`, else the git root; a lock root that is the git root of a linked worktree
-    is replaced by the main checkout.
+    is replaced by the main checkout. `how` is `"door"` when the rule resolved the folder, and
+    `"fallback"` when the git root has a `.git` file that names no linked worktree (a submodule, an
+    unreadable pointer), so the main checkout could not be resolved and the git root stands in.
     """
     root = pathlib.Path(os.path.abspath(root))
     git_root = next((d for d in (root, *root.parents) if (d / ".git").exists()), root)
@@ -316,24 +329,44 @@ def usage_root(root):
         if directory == git_root:
             break
     if lock_root == git_root:
-        return linked_main_root(git_root) or lock_root
-    return lock_root
+        main = linked_main_root(git_root)
+        if main is not None:
+            return main, "door"
+        if (git_root / ".git").is_file():
+            return lock_root, "fallback"
+    return lock_root, "door"
 
 
 def open_db(args):
+    """`(connection or None, source, why)`. `source` is `None` for the database the door writes for this
+    checkout, else `(path, chosen)` with `chosen` the text that says how the path was picked; `why` is the
+    reason there is no connection."""
     root = os.environ.get("CODESCOUT_PROJECT", "")
-    path = pathlib.Path(args.db) if args.db else usage_root(root) / DEFAULT_DB
-    label = args.db if args.db else DEFAULT_DB
+    if args.db:
+        path = pathlib.Path(args.db)
+        source = (str(path), "chosen by `--db`")
+    else:
+        folder, how = usage_root(root)
+        path = folder / DEFAULT_DB
+        source = (
+            None
+            if how == "door"
+            else (
+                str(path),
+                "chosen by fallback: the `.git` file of this checkout names no linked worktree, so no main "
+                "checkout was resolved",
+            )
+        )
     if not path.is_file():
-        return None, label, f"no usage database at {path}"
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True), label, None
+        return None, source, f"no usage database at {path}"
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True), source, None
 
 
 # ---------------------------------------------------------------------------------------------
 # The entry
 
 
-def render(numbers, since, today, days, label, command_line):
+def render(numbers, since, today, days, source, command_line):
     emerge, (weeks, oldest), unreadable, nav, nav_why = (
         numbers["emergence"],
         numbers["closure"],
@@ -341,20 +374,38 @@ def render(numbers, since, today, days, label, command_line):
         numbers["navigation"],
         numbers["navigation_why"],
     )
-    window = f"{since.isoformat()} to {today.isoformat()} ({days} days, UTC dates)"
+    window = f"{since.isoformat()} to {today.isoformat()} ({days} {'day' if days == 1 else 'days'}, UTC dates)"
     title = f"Runtime experiment numbers, {today.isoformat()}, {days} days"
 
     def names(items):
         return f" ({', '.join(items)})" if items else ""
+
+    if source is None:
+        read_text = (
+            f"read `{DEFAULT_DB}`, the usage.db the door writes for this checkout (the main checkout's file "
+            "when this is a linked worktree)"
+        )
+        blind_db = (
+            "the rows of that database only: the door writes the rows of linked worktrees into it too, and "
+            "the rows of other clones of the repository and of other machines are not in it."
+        )
+    else:
+        read_text = f"read: {source[0]} ({source[1]})"
+        blind_db = (
+            "the rows of the file read only; whether the door writes that file for this checkout is not "
+            "checked (the door writes the rows of linked worktrees into the main checkout's usage.db, and "
+            "the rows of other clones of the repository and of other machines into no file of this checkout)."
+        )
 
     lines = [
         f"Filed by `{command_line}` on {today.isoformat()}. Window of every number: {window}.",
         "",
         "## Emergence",
         "",
-        "Method: read the Markdown files under `docs/trackers/` for the line `**Grown from:** [[runtime]]`; "
-        "read the `log:` of each `runtime` entry for a change to `promoted`; read the live `decision` "
-        "entries of `runtime` for `not_a_box`.",
+        "Method: read the collection readmes (`readme.md`) under `docs/trackers/` for the line "
+        "`**Grown from:** [[runtime]]`; read the `log:` of each `runtime` entry, archived ones included, "
+        "for a change to `promoted`; read the `decision` entries of `runtime` that are not archived for "
+        "`not_a_box`.",
         f"Window: {window}. Grown boxes are counted as they stand now, not by date; promotions are "
         "counted by the date of their log line; rejections are counted as they stand now.",
         "",
@@ -364,13 +415,16 @@ def render(numbers, since, today, days, label, command_line):
         "",
         "Blind spot: the files only. A box whose readme lacks the `Grown from` line is not counted, and "
         "neither is a promotion whose `log:` line was edited away. An entry created before this verb "
-        "existed has no promotion history except its `log:`. An archived entry is not read.",
+        "existed has no promotion history except its `log:`. A rejection in an archived entry is not "
+        "counted.",
         "",
         "## Closure",
         "",
-        "Method: read the `log:` of each `runtime` entry. An entry is opened by a `created` item with a "
+        "Method: read the `log:` of each `runtime` entry, archived ones included. An entry is opened by a "
+        "`created` item with a "
         "non-terminal status (or a change from a terminal status to a non-terminal one) and closed by a "
-        f"change to {', '.join(f'`{s}`' for s in sorted(TERMINAL))}. The net open count at the end of a "
+        f"change to {', '.join(f'`{s}`' for s in sorted(TERMINAL))}. An entry created with a terminal status "
+        "is neither opened nor closed. The net open count at the end of a "
         "week is the number of entries whose last log item up to that day leaves them non-terminal.",
         f"Window: {window}, by ISO week; the first and last week are clipped to the window.",
         "",
@@ -393,12 +447,12 @@ def render(numbers, since, today, days, label, command_line):
         "",
         "## Navigation",
         "",
-        f"Method: read `{label}`, table `tool_calls`, of this checkout. A session is a "
+        f"Method: {read_text}, table `tool_calls`. A session is a "
         "`cc_session_id` with at least one `call:box` row in the window; a subagent shares its parent's "
         "session id, so its box calls count under the root session. A session is root-first when its first "
         "such row has `key` null and verb `open`. A refusal is a "
-        "`call:box` row whose `error_msg` holds `no collection`. A memory write is a `memory` row whose "
-        "input has `box` equal to `runtime`.",
+        "`call:box` row whose `error_msg` holds `no collection`. A memory row is a `memory` row whose "
+        "input has `box` equal to `runtime`, whatever its action (reads, lists and writes).",
         f"Window: {window}, by `called_at`.",
         "",
     ]
@@ -408,13 +462,12 @@ def render(numbers, since, today, days, label, command_line):
         lines += [
             f"- root-first sessions: {nav['root_first']} of {nav['sessions']}",
             f"- box calls that named no collection: {nav['no_collection']}",
-            f"- memory writes into runtime: {nav['memory_runtime']}",
+            f"- memory rows with box runtime (reads, lists and writes): {nav['memory_runtime']}",
         ]
     lines += [
         "",
-        "Blind spot: the `usage.db` of the main checkout of this repository: the rows of its linked "
-        "worktrees are in it, and the rows of other clones of the repository and of other machines are "
-        "not. A subagent's call can be the first `call:box` row of its session, so a session whose "
+        f"Blind spot: {blind_db} A subagent's call can be the first "
+        "`call:box` row of its session, so a session whose "
         "subagent opened the root view first counts as root-first. A session that began before the "
         "window counts from its first row in the window. A row with no `cc_session_id` is left out. A `call:box` row exists only for a call "
         "made through the binary with `usage.db` present. The transcript count of \"where should this go\" "
@@ -423,8 +476,16 @@ def render(numbers, since, today, days, label, command_line):
     return title, "\n".join(lines) + "\n"
 
 
+class _Parser(argparse.ArgumentParser):
+    """An argument parser whose error is one refusal line, not a usage block on stderr."""
+
+    def error(self, message):
+        raise Refusal(f"{message}; the flags are --days N, --db PATH and --dry-run (codescout box measure --help)")
+
+
+
 def parse_args(argv):
-    parser = argparse.ArgumentParser(prog="codescout box measure", add_help=True)
+    parser = _Parser(prog="codescout box measure", add_help=True)
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS)
     parser.add_argument("--db", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -450,10 +511,11 @@ def _run(argv, now):
     args = parse_args(argv)
     now = now or datetime.datetime.now(datetime.timezone.utc)
     today = now.date()
-    since_day = today - datetime.timedelta(days=args.days)
+    # The window is `days` dates ending today, both counted.
+    since_day = today - datetime.timedelta(days=args.days - 1)
     root = os.environ.get("CODESCOUT_PROJECT", "")
     if not (pathlib.Path(root) / LEDGER).is_dir():
-        raise Refusal(f"no ledger at {LEDGER}; create it with `codescout box new runtime runtime`")
+        raise Refusal(f"no ledger at {LEDGER}; create it with `codescout box new runtime --title Runtime`")
     entries, unreadable = read_entries(root)
     numbers = {
         "emergence": emergence(root, entries, since_day, today),
@@ -462,7 +524,7 @@ def _run(argv, now):
         "navigation": None,
         "navigation_why": "",
     }
-    conn, label, why = open_db(args)
+    conn, source, why = open_db(args)
     if conn is None:
         numbers["navigation_why"] = why
     else:
@@ -473,7 +535,7 @@ def _run(argv, now):
         finally:
             conn.close()
     command_line = ("codescout box measure " + " ".join(argv)).strip()
-    title, body = render(numbers, since_day, today, args.days, label, command_line)
+    title, body = render(numbers, since_day, today, args.days, source, command_line)
     if args.dry_run:
         print(title)
         print()

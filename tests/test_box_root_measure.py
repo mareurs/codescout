@@ -198,6 +198,8 @@ def test_navigation_share_of_root_first_sessions(world):
             box_row("s9", None, "open", days_ago=60),
             box_row("s1", "nope", "open", days_ago=1, error='exit code 2: no collection "nope" has a readme'),
             ("memory", stamp(1), json.dumps({"box": "runtime", "action": "write"}), "s1"),
+            # A read is a memory row with box runtime too: the count is of rows, not of writes.
+            ("memory", stamp(1), json.dumps({"box": "runtime", "action": "read"}), "s1"),
             ("memory", stamp(1), json.dumps({"box": "horizon", "action": "write"}), "s1"),
             ("memory", stamp(1), json.dumps({"topic": "x"}), "s1"),
         ],
@@ -205,7 +207,8 @@ def test_navigation_share_of_root_first_sessions(world):
     body = file_it(world, db=db)
     assert "root-first sessions: 2 of 4" in body
     assert "box calls that named no collection: 1" in body
-    assert "memory writes into runtime: 1" in body
+    assert "memory rows with box runtime (reads, lists and writes): 2" in body
+    assert "memory writes" not in body
 
 
 def test_a_missing_usage_database_is_said_in_the_section_and_the_rest_is_filed(world):
@@ -241,12 +244,98 @@ def test_every_section_names_method_window_and_blind_spot(world):
             assert word in text, f"{section} has no {word}"
 
 
-def test_the_window_defaults_to_30_days_and_days_changes_it(world):
+def test_the_window_is_exactly_days_dates_ending_today(world):
     body = file_it(world)
-    assert "2026-10-16" in body
+    assert "2026-10-17 to 2026-11-15 (30 days, UTC dates)" in body
+    assert "2026-10-16" not in body
     world.creates.clear()
     body = file_it(world, argv=["--days", "7"])
-    assert "2026-11-08" in body
+    assert "2026-11-09 to 2026-11-15 (7 days, UTC dates)" in body
+    world.creates.clear()
+    body = file_it(world, argv=["--days", "1"])
+    assert "2026-11-15 to 2026-11-15 (1 day, UTC dates)" in body
+
+
+def test_a_row_of_the_day_before_the_window_is_not_counted(world):
+    db = make_db(
+        world.root / "usage.db",
+        [
+            # 2026-10-17, the first date of the 30-day window.
+            box_row("in", None, "open", days_ago=29),
+            # 2026-10-16, the day before it.
+            box_row("out", None, "open", days_ago=30),
+        ],
+    )
+    assert "root-first sessions: 1 of 1" in file_it(world, db=db)
+
+
+def test_an_entry_created_terminal_is_neither_opened_nor_closed(world):
+    entry(world, "2026-11-10-born-done", status="done", log=["2026-11-10 done created codescout:s1"])
+    body = file_it(world)
+    assert "2026-W46: opened 0, closed 0, net open 0" in body
+    assert "oldest open entry: none" in body
+
+
+def test_a_blocked_entry_counts_as_open(world):
+    entry(
+        world,
+        "2026-11-10-stuck",
+        status="blocked",
+        log=["2026-11-10 open created codescout:s1", "2026-11-11 open -> blocked codescout:s1"],
+    )
+    body = file_it(world)
+    assert "2026-W46: opened 1, closed 0, net open 1" in body
+    assert "oldest open entry: 2026-11-10-stuck, 5 days" in body
+
+
+def test_an_archived_entry_is_counted_from_its_log(world):
+    archive = world.root / LEDGER / "archive"
+    archive.mkdir()
+    entry(
+        world,
+        "2026-11-10-gone",
+        status="done",
+        log=["2026-11-10 open created codescout:s1", "2026-11-12 open -> done codescout:s1"],
+    )
+    (world.root / LEDGER / "2026-11-10-gone.md").rename(archive / "2026-11-10-gone.md")
+    # An archived decision is no live rejection.
+    entry(
+        world,
+        "2026-11-10-old-decision",
+        status="done",
+        kind="decision",
+        extra="not_a_box: gate",
+        log=["2026-11-10 done created codescout:s1"],
+    )
+    (world.root / LEDGER / "2026-11-10-old-decision.md").rename(archive / "2026-11-10-old-decision.md")
+    body = file_it(world)
+    assert "2026-W46: opened 1, closed 1, net open 0" in body
+    assert "rejected candidates: 0" in body
+    assert "An archived entry is not read" not in body
+
+
+def test_a_grown_from_line_counts_only_in_a_readme(world):
+    stream = world.root / "docs" / "trackers" / "streams" / "worklog"
+    stream.mkdir(parents=True)
+    (stream / "2026-11-10-session.md").write_text(
+        "---\nkind: entry\n---\n\nThe readme says:\n**Grown from:** [[runtime]]\n", encoding="utf-8"
+    )
+    assert "grown boxes: 0" in file_it(world)
+    (stream / "readme.md").write_text("---\nkind: collection\n---\n\n**Grown from:** [[runtime]]\n", encoding="utf-8")
+    world.creates.clear()
+    assert "grown boxes: 1 (worklog)" in file_it(world)
+
+
+@pytest.mark.parametrize("argv", [["--days", "x"], ["--bogus"], ["--days"]])
+def test_an_argument_error_is_one_refusal_line_and_exit_2(world, capsys, argv):
+    code = world.verb.run(argv, now=NOW)
+    assert code == 2
+    captured = capsys.readouterr()
+    assert captured.out.startswith(REFUSAL), captured
+    assert captured.out.count("\n") == 1, captured
+    assert "; " in captured.out
+    assert captured.err == "", captured
+    assert world.creates == []
 
 
 def test_a_bad_days_value_is_refused_in_one_line(world, capsys):
@@ -262,7 +351,9 @@ def test_a_missing_ledger_is_refused(world, capsys):
     (world.root / LEDGER).rmdir()
     code = world.verb.run(["--db", str(empty_db(world))], now=NOW)
     assert code == 2
-    assert capsys.readouterr().out.startswith(REFUSAL)
+    out = capsys.readouterr().out
+    assert out.startswith(REFUSAL)
+    assert "`codescout box new runtime --title Runtime`" in out
     assert world.creates == []
 
 
@@ -341,6 +432,9 @@ def test_a_linked_worktree_reads_the_usage_database_of_its_main_checkout(world, 
     body = world.creates[0]["body"]
     assert "root-first sessions: 2 of 3" in body
     assert ".codescout/usage.db" in body
+    nav = body.split("## Navigation", 1)[1]
+    assert "the usage.db the door writes for this checkout (the main checkout's file when this is a linked worktree)" in nav
+    assert "read: " not in nav
 
 
 def test_a_plain_checkout_reads_its_own_usage_database(world):
@@ -356,3 +450,30 @@ def test_the_blind_spot_says_linked_worktrees_are_in_the_database(world):
     assert "a worktree has its own `usage.db`" not in nav
     assert "linked worktrees" in nav
     assert "other clones" in nav
+
+
+def test_a_db_given_by_flag_is_named_as_read_and_chosen_by_the_flag(world):
+    db = empty_db(world)
+    nav = file_it(world, db=db).split("## Navigation", 1)[1]
+    assert f"read: {db}" in nav
+    assert "chosen by `--db`" in nav
+    assert "the usage.db the door writes for this checkout" not in nav
+    assert "of the main checkout of this repository" not in nav
+
+
+def test_a_db_found_by_fallback_is_named_as_read_and_chosen_by_fallback(world, monkeypatch):
+    # A `.git` file that names no linked worktree (the shape of a submodule): the main checkout is not
+    # resolved, and the verb reads the usage.db of the project folder.
+    project = world.root / "sub"
+    project.mkdir()
+    (project / ".git").write_text("gitdir: ../.git/modules/sub\n", encoding="utf-8")
+    (project / ".codescout").mkdir()
+    make_db(project / ".codescout" / "usage.db", [box_row("s1", None, "open")])
+    (project / LEDGER).mkdir(parents=True)
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(project))
+    assert world.verb.run([], now=NOW) == 0
+    nav = world.creates[0]["body"].split("## Navigation", 1)[1]
+    assert "root-first sessions: 1 of 1" in nav
+    assert f"read: {project / '.codescout' / 'usage.db'}" in nav
+    assert "chosen by fallback" in nav
+    assert "the usage.db the door writes for this checkout" not in nav
