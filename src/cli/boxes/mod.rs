@@ -43,6 +43,7 @@ use serde_json::json;
 
 use crate::cli::hot_view::{not_shown, one_line, Outcome};
 use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::lifecycle::collection::load_collection;
 use crate::util::self_exe::self_exe;
 
 pub use self::core::Session;
@@ -121,7 +122,9 @@ fn show(
         (Some(key), None) => open::open_box(root, key, today, json),
         // `key` is filled before `verb`, so a verb always comes with a key.
         (Some(key), Some(verb)) => run_a_verb(args, root, key, verb, exe, json, reason),
-        (None, Some(_)) => Ok(not_done(json, "a verb needs a box key")),
+        // A root verb: `effective_args` moved the name of `.codescout/scripts/<verb>.py` into `verb`
+        // and left the key empty, so a verb with no box key is a verb of the root.
+        (None, Some(verb)) => run_a_root_verb(args, root, verb, exe, json, reason),
     }
 }
 
@@ -212,6 +215,68 @@ fn run_a_verb(
             Err(e) => Ok(not_done(json, &one_line(&e))),
         },
     }
+}
+
+/// Run the root verb `verb` (`.codescout/scripts/<verb>.py`). The verb's own output goes to the
+/// terminal unchanged, so the outcome carries its exit code and no text; a refusal is a `NOT DONE`
+/// outcome. `reason` is set as [`run_a_verb`] sets it. A root verb is no box, so nothing it creates is
+/// committed here.
+fn run_a_root_verb(
+    args: &BoxArgs,
+    root: &Path,
+    verb: &str,
+    exe: Result<&Path, &str>,
+    json: bool,
+    reason: &mut String,
+) -> Result<Outcome> {
+    if asks_for_help(args) {
+        return help(json, root, None, Some(verb));
+    }
+    let exe = match exe {
+        Ok(exe) => exe,
+        Err(why) => return Ok(not_done(json, &format!("no codescout binary: {why}"))),
+    };
+    match run_verb::run_root_and_report(exe, root, verb, &args.args, reason) {
+        Ok(code) => Ok(Outcome {
+            code,
+            stdout: String::new(),
+        }),
+        Err(e) => match e.downcast::<run_verb::NotDone>() {
+            Ok(refused) => Ok(not_done(json, &refused.0)),
+            Err(e) => Ok(not_done(json, &one_line(&e))),
+        },
+    }
+}
+
+/// The call `args` rewritten as a call of a root verb, or `None` when it is not one. `codescout box
+/// <name> [args…]` is a root verb when no box has the key `<name>` and `.codescout/scripts/<name>.py`
+/// can run: the key moves to `verb`, the key is left empty, and what followed the key is the verb's
+/// arguments. A box of the same name wins, `help` and `new` are the binary's own commands, and a core
+/// name never runs a script, so none of them is rewritten.
+fn as_root_verb(args: &BoxArgs, root: &Path) -> Option<BoxArgs> {
+    let key = args.key.as_deref()?;
+    if matches!(key, "help" | "new")
+        || load_collection(root, key).is_ok()
+        || names::script(root, None, key).is_none()
+    {
+        return None;
+    }
+    Some(BoxArgs {
+        key: None,
+        verb: Some(key.to_string()),
+        args: args.verb.iter().chain(args.args.iter()).cloned().collect(),
+        project: args.project.clone(),
+        json: args.json,
+        help: args.help,
+    })
+}
+
+/// The rewrite [`as_root_verb`] makes of `args` in the repository `cwd` and `--project` name, or
+/// `None` when the call is used as typed. Every later step reads the rewritten call, so the answer,
+/// the card and the usage row of a root verb run agree.
+fn effective_args(args: &BoxArgs, cwd: &Path) -> Option<BoxArgs> {
+    let root = project_root(args, cwd).ok()?;
+    as_root_verb(args, &root)
 }
 
 /// Whether the call asks for the help of its verb: `--help` the parser took before the verb's
@@ -352,7 +417,14 @@ pub fn evaluate_in(
     exe: Result<&Path, &str>,
     session: &Session,
 ) -> Outcome {
-    evaluate_run(args, cwd, today, exe, session).outcome
+    evaluate_run(
+        effective_args(args, cwd).as_ref().unwrap_or(args),
+        cwd,
+        today,
+        exe,
+        session,
+    )
+    .outcome
 }
 
 /// What [`evaluate_run`] decided, and what the usage row of the run needs to know about it.
@@ -493,7 +565,14 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
             ),
             (Some(key), Some(verb)) if core::is_core(verb) => (Some(key), verb, rest()),
             (Some(key), Some(verb)) => (Some(key), verb, args.args.clone()),
-            _ => return None,
+            // A verb of the root box (`effective_args`): the key is empty, as it is for a core verb of
+            // the root, and the verb's own arguments are as the box received them.
+            (None, Some(verb)) if asks_for_help(args) => (
+                None,
+                "help",
+                std::iter::once(verb.to_string()).chain(rest()).collect(),
+            ),
+            (None, Some(verb)) => (None, verb, args.args.clone()),
         };
     Some(json!({
         "key": key,
@@ -549,6 +628,10 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     use std::io::Write;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let args = match effective_args(&args, &cwd) {
+        Some(root_verb) => root_verb,
+        None => args,
+    };
     let exe = self_exe();
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
     let session = Session::from_env();
@@ -975,6 +1058,52 @@ mod tests {
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
         assert!(out.stdout.contains("nope"), "{out:?}");
         assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+    }
+
+    // mutation: send a root verb to the box lookup (NOT SHOWN); look the root script up before the
+    // box; record a root verb under its first argument.
+    #[test]
+    fn a_root_verb_runs_through_box_and_a_box_key_wins_over_a_root_verb_of_its_name() {
+        let r = Repo::new();
+        r.ledger("l");
+        r.write(".codescout/scripts/top.py", "\"\"\"Top.\"\"\"\n");
+        r.write(
+            ".codescout/scripts/l.py",
+            "\"\"\"Same name as the box.\"\"\"\n",
+        );
+        let args = |key: &str, verb: Option<&str>| BoxArgs {
+            key: Some(key.into()),
+            verb: verb.map(Into::into),
+            args: Vec::new(),
+            project: Some(r.path().to_path_buf()),
+            json: false,
+            help: false,
+        };
+        let gone = Ok(Path::new("/nonexistent/codescout"));
+        // The run reached the start of the script, which fails here: NOT DONE, not NOT SHOWN.
+        for verb in [Some("{}"), None] {
+            let out = evaluate(&args("top", verb), r.path(), today(), gone);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+            assert!(out.stdout.contains("/nonexistent/codescout"), "{out:?}");
+        }
+        // A box of the same name stays the box: its view, not a run of `l.py`.
+        let out = evaluate(&args("l", None), r.path(), today(), gone);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("NOT "), "{out:?}");
+        // A name that is neither stays a missing box.
+        let out = evaluate(&args("nope", None), r.path(), today(), gone);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+    }
+
+    #[test]
+    fn the_row_of_a_root_verb_run_has_a_null_key_and_the_verb_name() {
+        let input = usage_input(&args_of(None, Some("top"), &["{}", "--x"], false));
+        assert_eq!(
+            input,
+            Some(json!({"key": null, "verb": "top", "args": ["{}", "--x"]}))
+        );
     }
 
     #[test]

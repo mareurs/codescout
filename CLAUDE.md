@@ -62,7 +62,7 @@ See codescout memory `gotchas` (LSP section) when a language server misbehaves.
 
 A box is a folder that teaches its own use. Run `codescout box` for the state, and `codescout box <key>` before working in a box. The harness index: [`.codescout/harness.md`](.codescout/harness.md).
 
-A verb is code this repository maintains: it has a test, changes with its box, and goes when nothing uses it (`harness.md`, "Add a verb"). After you move documents, repoint their citations, dry run first: `codescout py .codescout/scripts/repoint.py` for catalog documents, `scripts/repoint_files.py` for other tracked files.
+A verb is code this repository maintains: it has a test, changes with its box, and goes when nothing uses it (`harness.md`, "Add a verb"). After you move documents, repoint their citations, dry run first: `codescout box repoint '<json>'` for catalog documents, `scripts/repoint_files.py` for other tracked files.
 
 ## Docs
 

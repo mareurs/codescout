@@ -22,6 +22,7 @@
 //! output still reaches the caller, and the verb's own exit code is the result.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -177,17 +178,116 @@ pub fn run_verb_with(
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
+    let (code, stdout_tail, stderr_tail) = launch(
+        exe,
+        root,
+        &found.path,
+        args,
+        &[
+            ("CODESCOUT_BOX_KEY", OsStr::new(key)),
+            ("CODESCOUT_BOX_DIR", OsStr::new(&loaded.dir)),
+            ("CODESCOUT_BOX_STATE", state.as_os_str()),
+            ("CODESCOUT_BOX_CREATED", created.path().as_os_str()),
+        ],
+        stdout,
+    )?;
+
+    let text = std::fs::read_to_string(created.path()).unwrap_or_default();
+    Ok(VerbRun {
+        code,
+        created: text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+        before,
+        stdout_tail,
+        stderr_tail,
+    })
+}
+
+/// Run the root verb `verb` (`.codescout/scripts/<verb>.py`, which belongs to no box) with `args`,
+/// through `exe py`, as [`run_verb`] runs a box's verb. A root verb gets no box variable, no state
+/// folder and no created-files channel: it is not a box, so nothing it writes is committed here.
+/// A name that is not a root verb, or that is a core name, is a [`NotDone`] that names the root verbs.
+pub fn run_root_verb(exe: &Path, root: &Path, verb: &str, args: &[String]) -> Result<VerbRun> {
+    run_root_verb_with(exe, root, verb, args, Sink::Stdout)
+}
+
+/// [`run_root_verb`] with the verb's stdout sent to `stdout`, as [`run_verb_with`] does.
+pub fn run_root_verb_with(
+    exe: &Path,
+    root: &Path,
+    verb: &str,
+    args: &[String],
+    stdout: Sink,
+) -> Result<VerbRun> {
+    let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
+    plain_name(verb).map_err(refuse)?;
+    let Some(found) = script(root, None, verb) else {
+        let list = verbs(root, None);
+        let have = if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(refuse(format!(
+            "no root verb {verb:?}; the root verbs: {have}"
+        )));
+    };
+    let (code, stdout_tail, stderr_tail) = launch(exe, root, &found.path, args, &[], stdout)?;
+    Ok(VerbRun {
+        code,
+        created: Vec::new(),
+        before: BTreeSet::new(),
+        stdout_tail,
+        stderr_tail,
+    })
+}
+
+/// Run a root verb as [`run_root_verb`] does and return its exit code. When the verb exits non-zero,
+/// `reason` is set to the one line [`reason_of`] makes of the end of its output.
+pub fn run_root_and_report(
+    exe: &Path,
+    root: &Path,
+    verb: &str,
+    args: &[String],
+    reason: &mut String,
+) -> Result<i32> {
+    let ran = run_root_verb(exe, root, verb, args)?;
+    if ran.code != 0 {
+        *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
+    }
+    Ok(ran.code)
+}
+
+/// Start `<exe> py --project <root> <script> <args…>` with `env` added, wait for it, and return its
+/// exit code and the last bytes of its two streams. Both streams pass through a [`Tee`] (stdout to
+/// `stdout`, stderr to this process's stderr), `PYTHONUNBUFFERED=1` is set because the streams are
+/// pipes, and the signals that reach this process go on to the child.
+fn launch(
+    exe: &Path,
+    root: &Path,
+    script: &Path,
+    args: &[String],
+    env: &[(&str, &OsStr)],
+    stdout: Sink,
+) -> Result<(i32, String, String)> {
     let watch = Watch::start();
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .arg("py")
         .arg("--project")
         .arg(root)
-        .arg(&found.path)
-        .args(args)
-        .env("CODESCOUT_BOX_KEY", key)
-        .env("CODESCOUT_BOX_DIR", &loaded.dir)
-        .env("CODESCOUT_BOX_STATE", &state)
-        .env("CODESCOUT_BOX_CREATED", created.path())
+        .arg(script)
+        .args(args);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut child = command
         // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
         // printed without a flush would reach the caller only when the verb ends.
         .env("PYTHONUNBUFFERED", "1")
@@ -204,19 +304,7 @@ pub fn run_verb_with(
     // Only after the child ended: its streams are closed then, and `finish` does not wait long.
     let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();
     let stderr_tail = err_tee.map(Tee::finish).unwrap_or_default();
-
-    let text = std::fs::read_to_string(created.path()).unwrap_or_default();
-    Ok(VerbRun {
-        code: exit_code(status),
-        created: text
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        before,
-        stdout_tail,
-        stderr_tail,
-    })
+    Ok((exit_code(status), stdout_tail, stderr_tail))
 }
 /// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
 /// box's readme says `commit: new-entries` and every condition of spec § 6 holds. Returns the
@@ -806,6 +894,53 @@ mod tests {
             &mut String::new(),
         ));
         assert!(reason.contains("\"nope\""), "{reason}");
+    }
+
+    // mutation: set the box variables for a root verb; create the state folder; look the script up in
+    // a box folder instead of the root; accept a script with a core name.
+    #[test]
+    fn a_root_verb_runs_through_py_with_the_project_and_no_box_variables() {
+        let r = repo();
+        std::fs::write(
+            r.path().join(".codescout/scripts/top.py"),
+            "\"\"\"Top.\"\"\"\n",
+        )
+        .unwrap();
+        let exe = stub(r.path(), 0);
+        let ran = run_root_verb(&exe, r.path(), "top", &["{}".to_string()]).unwrap();
+        assert_eq!(ran.code, 0);
+        let record = std::fs::read_to_string(format!("{}.record", exe.display())).unwrap();
+        let lines: Vec<&str> = record.lines().collect();
+        assert_eq!(lines[0], "py");
+        assert_eq!(lines[1], "--project");
+        assert_eq!(lines[2], r.path().to_str().unwrap());
+        assert!(lines[3].ends_with(".codescout/scripts/top.py"), "{lines:?}");
+        assert_eq!(lines[4], "{}");
+        for unset in ["KEY=", "DIR=", "STATE="] {
+            assert!(lines.contains(&unset), "{unset} must be empty: {lines:?}");
+        }
+        assert!(!r.path().join(".codescout/state").exists(), "no box state");
+    }
+
+    #[test]
+    fn a_missing_root_verb_is_refused_and_the_root_verbs_are_named() {
+        let r = repo();
+        std::fs::write(
+            r.path().join(".codescout/scripts/top.py"),
+            "\"\"\"Top.\"\"\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            r.path().join(".codescout/scripts/list.py"),
+            "\"\"\"L.\"\"\"\n",
+        )
+        .unwrap();
+        let exe = stub(r.path(), 0);
+        let why = not_done(run_root_verb(&exe, r.path(), "nope", &[]));
+        assert!(why.contains("\"nope\"") && why.contains("top"), "{why}");
+        // A core name never runs a script, so `list.py` is not a root verb either.
+        let why = not_done(run_root_verb(&exe, r.path(), "list", &[]));
+        assert!(why.contains("\"list\""), "{why}");
     }
 
     fn not_done_code(r: Result<i32>) -> String {
