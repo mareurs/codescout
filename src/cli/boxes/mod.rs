@@ -37,6 +37,7 @@ pub mod check;
 pub mod commit;
 pub mod core;
 pub mod door;
+pub mod flush;
 mod names;
 pub mod new;
 pub mod open;

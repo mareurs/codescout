@@ -56,6 +56,27 @@ pub(super) struct Git<'a> {
     before: Option<&'a dyn Fn(&str)>,
 }
 
+impl<'a> Git<'a> {
+    /// The production value: `git` in `root` with the environment of this process.
+    pub(super) fn new(root: &'a Path) -> Git<'a> {
+        Git {
+            root,
+            set: Vec::new(),
+            unset: Vec::new(),
+            before: None,
+        }
+    }
+
+    /// The same `git` with `hook` called with the first argument before each run.
+    #[cfg(test)]
+    pub(super) fn with_before(self, hook: &'a dyn Fn(&str)) -> Git<'a> {
+        Git {
+            before: Some(hook),
+            ..self
+        }
+    }
+}
+
 impl Git<'_> {
     /// Run `git -C <root> <args>`; `index` becomes `GIT_INDEX_FILE`. An error is a failure to start.
     fn run(&self, args: &[&str], index: Option<&Path>) -> Result<Output> {
@@ -257,13 +278,7 @@ pub fn commit_new_entries(
     verb: &str,
     run: &VerbRun,
 ) -> Result<CommitOutcome> {
-    let git = Git {
-        root,
-        set: Vec::new(),
-        unset: Vec::new(),
-        before: None,
-    };
-    commit_with(&git, dir, schema, key, verb, run)
+    commit_with(&Git::new(root), dir, schema, key, verb, run)
 }
 
 fn commit_with(
@@ -426,7 +441,6 @@ pub struct StagedBlob {
 ///
 /// Paths are relative to the folder `git` runs in. The shared index is brought in line, by blob id
 /// and never from the working file, for each path the history still holds as recorded.
-#[cfg_attr(not(test), allow(dead_code))] // `codescout box flush` is its caller
 pub(super) fn commit_blobs(
     git: &Git,
     staged: &[StagedBlob],
@@ -892,7 +906,7 @@ fn finish_by_hand(sha: &str, why: &str, paths: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::librarian::lifecycle::collection::load_collection;
     #[cfg(unix)]
@@ -905,7 +919,7 @@ mod tests {
     }
 
     /// A readme whose frontmatter ends with `line`: empty, or one `key: value` line.
-    fn readme_line(line: &str) -> String {
+    pub(in crate::cli::boxes) fn readme_line(line: &str) -> String {
         format!(
             "---\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{line}---\n"
         )
@@ -913,13 +927,13 @@ mod tests {
 
     /// A temporary git repository with one commit, a real `git`, its own identity and hooks folder,
     /// and a scratch home so no global git configuration or ignore file reaches the child.
-    struct T {
-        repo: tempfile::TempDir,
-        home: tempfile::TempDir,
+    pub(in crate::cli::boxes) struct T {
+        pub(in crate::cli::boxes) repo: tempfile::TempDir,
+        pub(in crate::cli::boxes) home: tempfile::TempDir,
     }
 
     impl T {
-        fn git(&self) -> Git<'_> {
+        pub(in crate::cli::boxes) fn git(&self) -> Git<'_> {
             Git {
                 root: self.repo.path(),
                 set: vec![
@@ -939,13 +953,13 @@ mod tests {
             }
         }
 
-        fn g(&self, args: &[&str]) -> String {
+        pub(in crate::cli::boxes) fn g(&self, args: &[&str]) -> String {
             let out = self.git().run(args, None).unwrap();
             assert!(out.status.success(), "git {args:?}: {}", said(&out));
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         }
 
-        fn write(&self, rel: &str, text: &str) {
+        pub(in crate::cli::boxes) fn write(&self, rel: &str, text: &str) {
             let p = self.repo.path().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
@@ -981,7 +995,7 @@ mod tests {
         repo_with_readme(&readme(commit))
     }
 
-    fn repo_with_readme(readme_text: &str) -> T {
+    pub(in crate::cli::boxes) fn repo_with_readme(readme_text: &str) -> T {
         let t = T {
             repo: tempfile::tempdir().unwrap(),
             home: tempfile::tempdir().unwrap(),

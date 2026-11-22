@@ -102,7 +102,7 @@ fn check_rel(rel: &str) -> Result<()> {
 }
 
 /// A `git` process in `root`, free of the variables a hook sets for another repository.
-fn git(root: &Path) -> Command {
+pub(super) fn git(root: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(root);
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_INDEX_FILE"] {
