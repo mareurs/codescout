@@ -109,7 +109,9 @@ def import_bug():
     fields, body = parse(text)
     if fields.get("kind") != "bug":
         raise Refusal(f"{paths[0]} is not `kind: bug`; only a bug file moves into this box")
-    title = re.sub(r"^BUG:\s*", "", fields.get("title", "").strip())
+    heading = re.search(r"(?m)^# (.+)$", body)
+    title = fields.get("title", "").strip() or (heading.group(1).strip() if heading else "")
+    title = re.sub(r"^BUG:\s*", "", title)
     if not title:
         raise Refusal("the file has no title")
     wanted = normalise(title)

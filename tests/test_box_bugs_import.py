@@ -6,6 +6,7 @@ verb reads them.
 """
 import importlib.util
 import io
+import re
 import sys
 import types
 from pathlib import Path
@@ -177,6 +178,20 @@ def test_frontmatter_the_verb_cannot_read_is_refused_not_guessed(world, monkeypa
 def test_a_bug_prefix_on_the_title_does_not_travel(world, monkeypatch, capsys, tmp_path):
     run(world, monkeypatch, capsys, legacy(tmp_path, LEGACY.replace("title: '`memory", "title: 'BUG: `memory")))
     assert world.creates[0]["title"] == "`memory(action=\"delete\")` answers ok, and it's wrong"
+
+
+def test_a_file_without_a_title_line_takes_the_title_from_its_heading(world, monkeypatch, capsys, tmp_path):
+    untitled = re.sub(r"(?m)^title: .*\n", "", LEGACY)
+    code, _ = run(world, monkeypatch, capsys, legacy(tmp_path, untitled))
+    assert code == 0
+    assert world.creates[0]["title"] == "`memory(action=\"delete\")` answers ok, and it's wrong"
+
+
+def test_a_file_with_neither_title_line_nor_heading_is_refused(world, monkeypatch, capsys, tmp_path):
+    bare = re.sub(r"(?m)^title: .*\n", "", LEGACY).replace("# BUG: ", "## ")
+    code, out = run(world, monkeypatch, capsys, legacy(tmp_path, bare))
+    assert code == 2 and out == REFUSAL + "the file has no title\n"
+    assert world.creates == []
 
 
 def test_a_run_without_exactly_one_path_is_refused(world, monkeypatch, capsys):
