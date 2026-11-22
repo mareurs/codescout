@@ -1828,6 +1828,43 @@ eq "Z20 with no lease the tier is none, and the changed tracked files are a whol
 eq "Z20b and the run is a --check run" "$(z_field "$zf" check_only)" "1"
 rm -rf "$POOL" "$ZLOG" "$ZR" "$ZW" "$ZE" "$WORK/z-target"
 
+echo "AA. a kept RAM slot over the ceiling is emptied before it is admitted, so one slot cannot grow until the pool is full (bug 1a6ad4aa9d098477)"
+# The pool log of 2026-11-21 and 22: a warm slot grows 8 to 11 GB in one run after a source change, because cargo keeps the
+# old test executables, and slot-0 stood at 30 GB when the 44 GB pool filled (0 MB free, ENOSPC). The fixtures are case U's:
+# a slot of N fills reads 2N+1 MiB.
+RAM_U="$WORK/ram-u"; POOL="$WORK/pool-u"
+U_KNOBS=(CODESCOUT_GATE_RAM_COLD_MB=8 CODESCOUT_GATE_RAM_GROWTH_MB=2)
+ram_src /dev/zram1
+ram_cfg "CODESCOUT_GATE_RAM_POOL=$RAM_U"
+# 10 fills read 21 MiB, over a ceiling of 10: the lease empties the slot and the run builds cold in that same slot.
+u_fresh; u_slot 0 10
+u_run aa1 CODESCOUT_GATE_RAM_CEILING_MB=10
+eq "AA1 an unnamed lease over the ceiling still runs in the RAM slot" "$(s_target aa1)" "$RAM_U/slot-0"
+eq "AA1 its contents are gone" "$(state "$RAM_U/slot-0/f10")" "gone"
+eq "AA1 the message names the size, the ceiling and the knob" \
+    "$(grep -c 'is [0-9]*M, over the 10M ceiling (CODESCOUT_GATE_RAM_CEILING_MB)' "$WORK/out-aa1")" "1"
+eq "AA1 the lease is whole afterwards: the slot carries the lessee stamp" "$(cat "$RAM_U/slot-0/.codescout-lessee" 2>/dev/null)" "$CHECKOUT"
+# 3 fills read 7 MiB, under the ceiling: nothing is emptied and nothing is said.
+u_fresh; u_slot 0 3
+u_run aa2 CODESCOUT_GATE_RAM_CEILING_MB=10
+eq "AA2 a slot under the ceiling keeps its contents" "$(state "$RAM_U/slot-0/f3")" "kept"
+eq "AA2 and the run says nothing about a ceiling" "$(grep -c 'ceiling' "$WORK/out-aa2")" "0"
+# A value that is not a whole number stops the tier by name, like every other key.
+u_fresh
+u_run aa3 CODESCOUT_GATE_RAM_CEILING_MB=lots
+eq "AA3 a bad ceiling sends the run to the disk pool" "$(s_target aa3)" "$POOL/slot-0"
+eq "AA3 and one line names the key" "$(grep -c 'CODESCOUT_GATE_RAM_CEILING_MB' "$WORK/out-aa3")" "1"
+# A named slot is the operator's explicit choice, often to inspect or repair that very tree: never emptied.
+u_fresh; u_slot 0 10
+t_run aa4 "${U_KNOBS[@]}" CODESCOUT_GATE_RAM_CEILING_MB=10 bash "$WITH" --slot ram-0 sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aa4"
+eq "AA4 --slot ram-0 leases that slot" "$(s_target aa4)" "$RAM_U/slot-0"
+eq "AA4 and keeps its contents although it is over the ceiling" "$(state "$RAM_U/slot-0/f10")" "kept"
+# A machine with no ceiling in its config still gets one: 20480 MiB is the full tree (11.3 GB measured) plus one
+# generation of test executables (8 to 9.4 GB), so a third generation cannot pile up.
+eq "AA5 the default ceiling is 20480 MiB" \
+    "$( (unset XDG_CONFIG_HOME; HOME="$WORK/home"; . "$POOLDIR/slot-pool.sh"; CODESCOUT_GATE_RAM_POOL=/x ram_tier_load_config t >/dev/null 2>&1; echo "${RAM_CEILING_MB:-unset}") )" "20480"
+u_fresh
+
 echo
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

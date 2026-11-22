@@ -216,7 +216,7 @@ slot_remove_dir() { rm -rf -- "$1"; }
 #
 # THE CONFIG FILE IS PARSED, NEVER SOURCED. It lives in the operator's home and holds paths, so
 # sourcing it would run whatever a line says (`CODESCOUT_GATE_RAM_SLOTS=$(...)`). Each line is
-# matched against a fixed shape and only the seven CODESCOUT_GATE_RAM_* keys are read; any other
+# matched against a fixed shape and only the eight CODESCOUT_GATE_RAM_* keys are read; any other
 # line is ignored. An environment value of the same name wins over the file's.
 #
 # TEST SEAMS (the suite sets them; CI has no zram device): `findmnt` is resolved through PATH;
@@ -225,7 +225,7 @@ slot_remove_dir() { rm -rf -- "$1"; }
 # ---------------------------------------------------------------------------------------
 
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
-# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV, when a pool is named
+# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB, when a pool is named
 # and every value is valid. Returns 1 otherwise: with RAM_SKIP set when something is wrong
 # (a line that is not KEY=VALUE, a value that is not a whole number, a relative pool path),
 # and RAM_SKIP empty when the tier is simply not configured. A numeric value is read as
@@ -235,7 +235,7 @@ ram_tier_load_config() {
     local who="$1" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}" file=""
     local shape='^CODESCOUT_GATE_RAM_[A-Z_]+=[^[:space:]]*$'
     local -A fromfile=() value=() default=([POOL]="" [SLOTS]=2 [GROWTH_MB]=4096 [COLD_MB]=10240
-        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1)
+        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480)
     local line key name var n=0
     RAM_SKIP=""
     # No XDG_CONFIG_HOME and no HOME (an `env -i` run) leaves no directory, so no file: the
@@ -258,7 +258,7 @@ ram_tier_load_config() {
             fi
         done < "$file"
     fi
-    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV; do
+    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB; do
         var="CODESCOUT_GATE_RAM_$name"
         value[$name]="${default[$name]}"
         [ -z "${fromfile[$var]+set}" ] || value[$name]="${fromfile[$var]}"
@@ -270,7 +270,7 @@ ram_tier_load_config() {
         *) RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_POOL must be an absolute path, got '${value[POOL]}'"
            return 1 ;;
     esac
-    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV; do
+    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB; do
         if ! [[ "${value[$name]}" =~ ^[0-9]{1,12}$ ]]; then
             RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_$name must be a whole number (1 to 12 digits), got '${value[$name]}'"
             return 1
@@ -287,6 +287,7 @@ ram_tier_load_config() {
     RAM_SLOTS=$((10#${value[SLOTS]})); RAM_GROWTH_MB=$((10#${value[GROWTH_MB]}))
     RAM_COLD_MB=$((10#${value[COLD_MB]})); RAM_MEM_FLOOR_MB=$((10#${value[MEM_FLOOR_MB]}))
     RAM_IDLE_MIN=$((10#${value[IDLE_MIN]})); RAM_CARGO_ENV=$((10#${value[CARGO_ENV]}))
+    RAM_CEILING_MB=$((10#${value[CEILING_MB]}))
 }
 
 # ram_mmstat_field <n> — print field <n> (1-based) of the first line of $RAM_MMSTAT.
@@ -415,6 +416,22 @@ ram_pool_fits() {
     # shellcheck disable=SC2086
     gate_pool_event admit who="$who" slot="${SLOT:-}" verdict="$verdict" ${RAM_FITS_FIGURES:-} reason="${RAM_SKIP:-}"
     return "$rc"
+}
+
+# ram_slot_ceiling <who> — call it holding the lease, for an UNNAMED lease only. Empties the own slot when it is over
+# RAM_CEILING_MB, so this run builds cold and the admission test that follows sees the small slot. Cargo never deletes
+# the outputs of a superseded build, and a source change re-links every integration test: a warm slot then grows 8 to
+# 11 GB in one run (pool log, 2026-11-21 and 22: slot-0 reached 30 GB, the 44 GB pool filled to 0 MB free, and a lane
+# died of ENOSPC; bug 1a6ad4aa9d098477). The disk path has this bound in slot_tend; the RAM path had none, and
+# CODESCOUT_SLOT_CEILING_MB (49152) is above the whole RAM pool. A cold RAM run costs about 2.5 minutes more than a warm one.
+ram_slot_ceiling() {
+    local who="$1" size
+    size="$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)"
+    [[ "$size" =~ ^[0-9]+$ ]] || return 0
+    [ "$size" -gt "$RAM_CEILING_MB" ] || return 0
+    echo "$who: $SLOT_DIR is ${size}M, over the ${RAM_CEILING_MB}M ceiling (CODESCOUT_GATE_RAM_CEILING_MB); emptying it, so this run builds cold" >&2
+    gate_pool_event ceiling who="$who" slot="${SLOT:-}" size_mb="$size" ceiling_mb="$RAM_CEILING_MB"
+    rm -rf -- "$SLOT_DIR"
 }
 
 # ram_pool_make_room <who> — empty idle RAM slots until ram_pool_fits holds, the slot leased longest
@@ -646,7 +663,7 @@ lease_ram_target() {
 #   ram-N    exactly RAM slot-N. Returns 2, running nothing, when the tier is not configured or
 #            not admitted, N is outside 0 … RAM_SLOTS-1, or the slot is held or absent: a named
 #            slot never falls back to the other tier.
-# A disk lease is tended; both tiers evict build scripts and workspace crates compiled for
+# A disk lease is tended; an UNNAMED RAM lease empties its own slot over RAM_CEILING_MB (ram_slot_ceiling); both tiers evict build scripts and workspace crates compiled for
 # another checkout. An UNNAMED RAM lease is then admitted against the pool budget (ram_pool_fits), idle
 # RAM slots being emptied oldest lease first to make room; when it still does not fit, it releases the
 # RAM slot and goes to disk, saying why. A named ram-N slot is never budgeted, never empties a
@@ -699,6 +716,7 @@ lease_gate_target() {
     # A NAMED slot (--slot ram-N) is the operator's explicit choice, often to repair or inspect that
     # very tree: it is never budgeted, never empties a neighbour and is never refused for budget.
     if [ "$GATE_TIER" = ram ]; then
+        [ -n "$slot" ] || ram_slot_ceiling "$who"
         lease_evict_lessee "$who"
         if [ -z "$slot" ]; then
             rc=0; ram_pool_fits "$who" || rc=$?

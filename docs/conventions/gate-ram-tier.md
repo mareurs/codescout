@@ -98,6 +98,7 @@ CODESCOUT_GATE_RAM_COLD_MB=10240
 CODESCOUT_GATE_RAM_MEM_FLOOR_MB=12288
 CODESCOUT_GATE_RAM_IDLE_MIN=60
 CODESCOUT_GATE_RAM_CARGO_ENV=1
+CODESCOUT_GATE_RAM_CEILING_MB=20480
 ```
 
 Every `_MB` value is in MiB.
@@ -111,6 +112,7 @@ Every `_MB` value is in MiB.
 | `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | `MemAvailable` below this value skips the RAM tier at lease time. The evictor uses the same value as its pressure limit. |
 | `CODESCOUT_GATE_RAM_IDLE_MIN` | Idle minutes after which the evictor empties a slot. |
 | `CODESCOUT_GATE_RAM_CARGO_ENV` | `1` exports `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in a RAM lease. A variable that the caller already set is left alone. `0` turns this off. Any other whole number also counts as off, and the tier does not warn about it. |
+| `CODESCOUT_GATE_RAM_CEILING_MB` | An unnamed lease empties its own RAM slot when the slot is larger than this, and the run builds cold. The check comes before the pool rule, so the rule sees the small slot. A named `--slot ram-N` is never emptied. Cargo keeps the outputs of a superseded build, and a source change re-links every integration test, so a warm slot grows 8 to 11 GB in one run (pool log, 2026-11-21 and 22). The default is a full tree (11.3 GB measured) plus one such generation. A cold RAM run costs about 2.5 minutes more than a warm one. `CODESCOUT_SLOT_CEILING_MB` does not apply to the RAM tier: its default of 49152 is above the whole pool. |
 
 ### File format
 
