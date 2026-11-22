@@ -2152,10 +2152,16 @@ mod tests {
         let r = Repo::new();
         let v = parse(&call(&r, Some("new"), None, &[], false, true));
         assert_eq!(v["shown"], true);
-        assert_eq!(v["templates"][0]["name"], "issues");
-        assert_eq!(v["templates"][1]["name"], "worklog");
+        let names: Vec<&str> = v["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["issues", "runtime", "worklog"]);
         assert_eq!(v["templates"][0]["origin"], "builtin");
         assert_eq!(v["templates"][1]["origin"], "builtin");
+        assert_eq!(v["templates"][2]["origin"], "builtin");
         assert_eq!(v["broken"], serde_json::json!([]));
     }
 

@@ -1760,6 +1760,21 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
 }
 
 #[test]
+fn box_new_runtime_makes_the_root_ledger() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let readme = std::fs::read_to_string(fx.root.join("docs/trackers/ledgers/runtime/readme.md"))
+        .unwrap_or_else(|e| panic!("the readme is written: {e}\n{shown}"));
+    for needle in ["candidate_min: 5", "template: runtime", "topics:"] {
+        assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
+    }
+    let check = boxed(&fx, &["runtime", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+#[test]
 fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
     assert_eq!(
@@ -1785,7 +1800,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: issues, worklog",
+            "no template named \"nope\"; the templates are: issues, runtime, worklog",
         ),
         (&["new", "worklog", "k"][..], "--title is required"),
         (

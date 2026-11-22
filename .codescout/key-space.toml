@@ -52,7 +52,8 @@ exclude = [
     ".codescout/templates",
     # Built-in box templates: `src/cli/boxes/templates/<name>.md` is a template file, read by
     # `codescout box new`, and not a document. Its stem is a template name, so a template named
-    # `issues` shares a key with `docs/trackers/ecc-integration/issues.md`.
+    # `issues` shares a key with `docs/trackers/ecc-integration/issues.md`, and `runtime.md` would
+    # otherwise hold the key of the singleton box `runtime` that it makes.
     "src/cli/boxes/templates",
     # Persona memory: `.buddy/memory/INDEX.md` shares the key `index` with three trackers.
     ".buddy",

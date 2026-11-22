@@ -111,6 +111,9 @@ pub struct CollectionSchema {
     pub commit: CommitMode,
     /// The name of the template the box was made from; `None` when the readme has no `template` key.
     pub template_name: Option<String>,
+    /// The fewest open entries that share a topic before the root `check` reports the topic as a
+    /// box candidate; `None` when the readme sets none.
+    pub candidate_min: Option<u32>,
 }
 
 /// One problem in a collection schema.
@@ -182,9 +185,11 @@ pub const KEY_STALE_AFTER: &str = "stale_after";
 pub const KEY_COMMIT: &str = "commit";
 /// The readme key that names the template a box was made from.
 pub const KEY_TEMPLATE: &str = "template";
+/// The readme key that sets how many open entries a topic needs to be reported as a box candidate.
+pub const KEY_CANDIDATE_MIN: &str = "candidate_min";
 
 /// Every schema key, in the order a readme lists them.
-pub const SCHEMA_KEYS: [&str; 13] = [
+pub const SCHEMA_KEYS: [&str; 14] = [
     KEY_ENTRY_KINDS,
     KEY_STATUSES,
     KEY_INITIAL_STATUS,
@@ -198,6 +203,7 @@ pub const SCHEMA_KEYS: [&str; 13] = [
     KEY_STALE_AFTER,
     KEY_COMMIT,
     KEY_TEMPLATE,
+    KEY_CANDIDATE_MIN,
 ];
 
 fn malformed(key: &'static str, detail: impl Into<String>) -> SchemaError {
@@ -392,18 +398,29 @@ fn parse_days(fm: &Frontmatter, key: &'static str, errs: &mut Vec<SchemaError>) 
 
 /// A JSON number that is a whole number from 1 to `u32::MAX`.
 fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
-    let raw = present(fm, KEY_HOT_CAP)?;
-    let cap = raw
+    parse_count(fm, KEY_HOT_CAP, errs)
+}
+
+/// A JSON number that is a whole number from 1 to `u32::MAX`.
+fn parse_candidate_min(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
+    parse_count(fm, KEY_CANDIDATE_MIN, errs)
+}
+
+/// The shared reading of the two count keys: absent is `None`, anything but a whole number from
+/// 1 to `u32::MAX` is malformed and names `key`.
+fn parse_count(fm: &Frontmatter, key: &'static str, errs: &mut Vec<SchemaError>) -> Option<u32> {
+    let raw = present(fm, key)?;
+    let n = raw
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n > 0);
-    if cap.is_none() {
+    if n.is_none() {
         errs.push(malformed(
-            KEY_HOT_CAP,
+            key,
             "must be a whole number from 1 to 4294967295, for example `5`",
         ));
     }
-    cap
+    n
 }
 
 /// The string `new-entries` or `batched`, or the key absent.
@@ -501,6 +518,7 @@ pub fn parse_schema(
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
     let commit = parse_commit(fm, &mut errs);
     let template_name = parse_template_key(fm, &mut errs);
+    let candidate_min = parse_candidate_min(fm, &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
     let exit_declared = present(fm, KEY_EXIT_WHEN).is_some();
@@ -529,6 +547,7 @@ pub fn parse_schema(
                 stale_after_days,
                 commit,
                 template_name,
+                candidate_min,
             })
         }
         _ => Err(errs),
@@ -630,8 +649,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_keys_has_thirteen_keys_and_template_is_last() {
-        assert_eq!(SCHEMA_KEYS.len(), 13);
+    fn schema_keys_has_fourteen_keys_and_candidate_min_is_last() {
+        assert_eq!(SCHEMA_KEYS.len(), 14);
+        assert_eq!(SCHEMA_KEYS[13], "candidate_min");
         assert_eq!(SCHEMA_KEYS[12], "template");
         assert_eq!(SCHEMA_KEYS[11], "commit");
     }
@@ -668,6 +688,29 @@ mod tests {
             assert!(
                 errs.iter()
                     .any(|e| matches!(e, SchemaError::Malformed { key: "hot_cap", .. })),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn candidate_min_parses_and_refuses_bad_values() {
+        let text = format!("{LEDGER}candidate_min: 3\n");
+        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        assert_eq!(s.candidate_min, Some(3));
+        let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
+        assert_eq!(s.candidate_min, None);
+        for bad in ["0", "-1", "\"five\""] {
+            let text = format!("{LEDGER}candidate_min: {bad}\n");
+            let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
+            assert!(
+                errs.iter().any(|e| matches!(
+                    e,
+                    SchemaError::Malformed {
+                        key: "candidate_min",
+                        ..
+                    }
+                )),
                 "{bad}: {errs:?}"
             );
         }

@@ -2,7 +2,7 @@
 //!
 //! A template is one Markdown file. Its frontmatter holds the header keys `lifetime`,
 //! `singleton` and `summary`, then the schema keys of a collection readme; its body is the
-//! readme body, which may hold `{title}`. The binary ships `worklog`; a repository adds its own
+//! readme body, which may hold `{title}`. The binary ships `issues`, `runtime` and `worklog`; a repository adds its own
 //! as `.codescout/templates/<name>.md`, and a repository file replaces a built-in one of the
 //! same name. The name of a template is the file stem and is a key.
 //!
@@ -179,7 +179,7 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
     }
 }
 
-/// The templates the binary ships.
+/// The templates the binary ships, in name order (the order [`load`] lists them in).
 pub fn builtin() -> Vec<Template> {
     let issues = parse(
         "issues",
@@ -187,6 +187,12 @@ pub fn builtin() -> Vec<Template> {
         Origin::Builtin,
     )
     .expect("the built-in issues template parses");
+    let runtime = parse(
+        "runtime",
+        include_str!("templates/runtime.md"),
+        Origin::Builtin,
+    )
+    .expect("the built-in runtime template parses");
     let worklog = parse(
         "worklog",
         include_str!("templates/worklog.md"),
@@ -194,7 +200,7 @@ pub fn builtin() -> Vec<Template> {
     )
     .expect("the built-in worklog template parses");
     // Alphabetical: `load` sorts by name, and tests compare its list with this one.
-    vec![issues, worklog]
+    vec![issues, runtime, worklog]
 }
 
 /// The built-in templates and the `*.md` files directly in `<root>/.codescout/templates`, sorted
@@ -324,9 +330,9 @@ mod tests {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["issues", "worklog"]
+            ["issues", "runtime", "worklog"]
         );
-        let w = &all[1];
+        let w = &builtin_named("worklog");
         assert_eq!(
             (w.lifetime, w.singleton, w.origin),
             (Lifetime::Stream, false, Origin::Builtin)
@@ -413,6 +419,31 @@ mod tests {
     fn the_issues_readme_body_is_at_most_2000_bytes() {
         let t = builtin_named("issues");
         assert!(t.body.len() <= 2000, "{} bytes", t.body.len());
+    }
+
+    #[test]
+    fn the_runtime_template_is_built_in_and_parses() {
+        use crate::librarian::lifecycle::schema::{FieldType, StatusClass};
+
+        let all = builtin();
+        let r = all
+            .iter()
+            .find(|t| t.name == "runtime")
+            .expect("`runtime` is a built-in template");
+        assert!(r.singleton);
+        assert_eq!(r.lifetime, Lifetime::Ledger);
+        assert_eq!(r.origin, Origin::Builtin);
+
+        let mut fm = Frontmatter::default();
+        fm.title = Some("Runtime".into());
+        fm.extra = r.extra.clone();
+        let schema = crate::librarian::lifecycle::schema::parse_schema(Lifecycle::Ledger, &fm)
+            .expect("the runtime schema parses");
+        assert_eq!(schema.fields["topics"], FieldType::List);
+        assert!(!schema.fields.contains_key("tags"));
+        assert_eq!(schema.candidate_min, Some(5));
+        assert_eq!(schema.statuses["promoted"], StatusClass::Terminal);
+        assert_eq!(schema.statuses["dropped"], StatusClass::Terminal);
     }
 
     #[test]
@@ -520,7 +551,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes", "worklog"]
+            ["issues", "notes", "runtime", "worklog"]
         );
         let w = loaded
             .templates
@@ -558,7 +589,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes"]
+            ["issues", "notes", "runtime"]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog.md");
