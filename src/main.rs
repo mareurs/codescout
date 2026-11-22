@@ -219,8 +219,8 @@ enum Commands {
     /// the file names and the first docstring line), the hot view and the readme. The root view is
     /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
     /// per box, the box candidates, the root verbs, the templates and one line of state. It is
-    /// capped at 4,000 bytes, and `codescout box --json` is the full view. Exit 0 shown;
-    /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
+    /// capped at 4,000 bytes besides the core card, and `codescout box --json` is the full view.
+    /// Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
     /// Without a key, `codescout box <verb> [args]` acts on the root ledger `runtime` for a core
     /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime

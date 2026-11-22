@@ -2,7 +2,7 @@
 
 The harness is everything under `.codescout/` that makes a session in this repository work: the memories, the verbs, the system prompt and the key space.
 `codescout box` is the entry point: a short view that routes to every box.
-`codescout box add` files anything that no other box takes in `runtime`, the root ledger.
+`codescout box add` files in `runtime`, the root ledger, anything that no other box takes.
 Each box in the view says what it takes.
 
 `codescout box <key>` opens one box, a collection with its readme, hot view and verbs. This file is the index of the root box: it says what lives where, and it lists no entries and no verbs (`codescout box` lists the verbs it finds).

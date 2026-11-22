@@ -163,7 +163,7 @@ pub const ROOT_HELP: &str = concat!(
     "  codescout box new    make a box from a template (codescout box help new)\n",
     "  codescout box decisions | timeline   the same views over every box (codescout box help decisions)\n",
     "  codescout box flush  commit this session's batched entries (codescout box flush --help)\n",
-    "  codescout box add|list|show|now|close ...  act on the root ledger runtime\n",
+    "  codescout box add|list|show|now|close|edit ...  act on the root ledger runtime\n",
     "  codescout box runtime ...  the same ledger, as a normal box view\n",
     "  codescout box find <text>  search every live box\n",
     "  codescout box check  the ledger's findings and the box candidates\n",
@@ -447,6 +447,11 @@ mod tests {
     #[test]
     fn root_help_teaches_the_keyless_form() {
         assert!(ROOT_HELP.contains("codescout box add"), "{ROOT_HELP}");
+        // Every key-less core verb that acts on the ledger is named, as harness.md and main.rs do.
+        assert!(
+            ROOT_HELP.contains("codescout box add|list|show|now|close|edit ..."),
+            "{ROOT_HELP}"
+        );
         assert!(ROOT_HELP.contains("codescout box runtime"), "{ROOT_HELP}");
         assert!(ROOT_HELP.contains("codescout box check"), "{ROOT_HELP}");
         assert!(ROOT_HELP.contains("codescout box new"), "{ROOT_HELP}");
