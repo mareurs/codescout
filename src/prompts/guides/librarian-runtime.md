@@ -42,7 +42,7 @@ blocks. `scope="umbrella"` errors if no umbrella is declared.
   start; otherwise `semantic="..."` falls back to LIKE-match on
   `title` / `topic`.
 
-On a checkout that ignores `/.codescout/derived.db*` in its root `.gitignore`,
+On a derived-index checkout (root `.gitignore` commits `/.codescout/derived.db*`),
 `doc(action="find", semantic=...)` at scope project or repo reads the checkout's own
 vectors. `librarian(action="reindex")` fills them. The page carries
 `semantic_coverage: {embedded, chunks}`; while `embedded < chunks`, run `reindex`.
