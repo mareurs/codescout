@@ -2262,6 +2262,92 @@ mod tests {
             "the citing file is staged with the move; the moved file is already in stage_together"
         );
     }
+    /// `list_checkout_paths` also lists every file under `docs/trackers`, markdown or not. A JSON
+    /// or text file there that spells `[[oldkey]]` is data, and an edit would change it.
+    #[tokio::test]
+    async fn a_non_markdown_file_under_the_trackers_folder_is_left_alone() {
+        let (tmp, ctx) = cleared_fixture().await;
+        let json = "{\"cites\": \"[[2026-09-13-example-bug]]\"}\n";
+        write_citer(&tmp, "docs/trackers/data.json", json);
+        write_citer(&tmp, "docs/a.md", "See [[2026-09-13-example-bug]].\n");
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(read_rel(&tmp, "docs/trackers/data.json"), json);
+        assert_eq!(
+            result["key_citations_rewritten"],
+            serde_json::json!([{ "path": "docs/a.md", "count": 1 }]),
+        );
+    }
+
+    /// A document that LEAVES a subtree outside the key space held no key there, so no citation
+    /// names it. The move reports no old key and rewrites nothing, even though `[[oldkey]]` text
+    /// exists elsewhere (it names whatever document holds that key, if any).
+    #[tokio::test]
+    async fn a_move_out_of_a_subtree_outside_the_key_space_rewrites_nothing() {
+        let (tmp, ctx) = fixture_at(
+            "fixtures/2026-09-13-example-bug.md",
+            "aabbccdd11223366",
+            "# Example Bug\n",
+        )
+        .await;
+        write_citer(
+            &tmp,
+            ".codescout/key-space.toml",
+            "exclude = [\"fixtures\"]\n",
+        );
+        let text = "See [[2026-09-13-example-bug]].\n";
+        write_citer(&tmp, "docs/a.md", text);
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223366",
+            "docs/issues/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert_eq!(result["key_changed"], false);
+        assert!(result["old_key"].is_null(), "{}", result["old_key"]);
+        assert_eq!(read_rel(&tmp, "docs/a.md"), text);
+        assert_eq!(result["key_citations_rewritten"], serde_json::json!([]));
+    }
+
+    /// `git ls-files --cached` still names a tracked file that was deleted from the working tree
+    /// and not yet staged. Such a file holds no key any more, so it must not withhold the rewrite.
+    /// Every other test leaves all files untracked, so only a committed-then-deleted file reaches
+    /// this branch.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tracked_file_that_is_gone_from_disk_is_not_a_holder() {
+        let (tmp, ctx) = cleared_fixture().await;
+        write_citer(&tmp, "docs/other/2026-09-13-example-bug.md", "# Other\n");
+        fixture_git(tmp.path(), &["add", "docs/other/2026-09-13-example-bug.md"]);
+        fixture_git(tmp.path(), &["commit", "-q", "-m", "one"]);
+        std::fs::remove_file(tmp.path().join("docs/other/2026-09-13-example-bug.md")).unwrap();
+        write_citer(&tmp, "docs/a.md", "See [[2026-09-13-example-bug]].\n");
+
+        let result = move_to(
+            &ctx,
+            "aabbccdd11223399",
+            "docs/issues/archive/2026-09-13-renamed-bug.md",
+        )
+        .await;
+
+        assert!(
+            result["key_rewrite_skipped"].is_null(),
+            "a deleted file holds no key: {}",
+            result["key_rewrite_skipped"]
+        );
+        assert_eq!(
+            read_rel(&tmp, "docs/a.md"),
+            "See [[2026-09-13-renamed-bug]].\n"
+        );
+    }
 
     /// `inbound_citations_cleared` is a SUBSET of the capped sample beside it.
     ///
