@@ -30,7 +30,7 @@ path = "docs/trackers/temp/artifact-identity-refactor.md"
 hash = "2e30a5e6a32a9bc35d82f23de5e63c7c646bc3eee20a3f51a0cfcaec75c57a65"
 
 [[anchors]]
-path = "docs/issues/2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-oversubscription-through-wall-clock-windows.md"
+path = "docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md"
 hash = "a354f012c3aaf1e8b1091422d36da928bb538249c53d38e77ea9d312920d2cd6"
 
 [[anchors]]

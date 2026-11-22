@@ -6065,7 +6065,7 @@ impl crate::lsp::LspProvider for FailingStartRecorder {
 /// Branch A of `symbols` asked the manager for a client once per FILE. A server that cannot start
 /// then paid a failed start for every file in the directory: one `symbols` call on a Kotlin
 /// directory ran 104.6 s, with about 58 failed starts recorded in `lsp_events`
-/// (docs/issues/2026-11-08-expired-kotlin-lsp-build-retried-until-the-call-times-out.md).
+/// (docs/trackers/ledgers/bugs/2026-11-22-an-expired-kotlin-lsp-build-is-retried-58-times-in-one.md).
 /// A language whose start failed once must not be started again inside the same call, and the
 /// files it could not read must still be listed, so a zero is not read as an absence.
 #[tokio::test]

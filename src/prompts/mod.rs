@@ -718,14 +718,14 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
 /// archive path. Those results do not name the destination, and the move that does is the
 /// call AFTER the citing is done: serving it there is the late, wrong-call delivery the
 /// section exists to prevent. Left pull-only via `get_guide("tracker-conventions")`.
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 const TRACKER_SECTION_NEEDS_A_WRITE: &str =
     "Unreachable by auto-injection, not unimportant: the call that needs this section is the \
      body write (an update or an append_entry) that cites an archive path, made BEFORE the \
      move; neither result carries the destination, and the move that does comes after the \
      citing is done, so serving it from there would be the late, wrong-call delivery the \
      section exists to prevent. Pull-only via get_guide(\"tracker-conventions\"). See \
-     docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md.";
+     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
 
 /// Why two `tracker-conventions` sections carry no `serves:` declaration: what each explains
 /// is a `doctor` finding, and no write can name which finding it is.
@@ -737,7 +737,7 @@ const TRACKER_SECTION_NEEDS_A_WRITE: &str =
 /// grammar amendment that `guide_index::Shape` says needs the spec amended; serving them from
 /// `doc.append_entry` instead would ship 3.5 KB to a call that neither creates nor reads the
 /// state. Until then they are pull-only via `get_guide("tracker-conventions")`.
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 const TRACKER_SECTION_IS_A_DOCTOR_REMEDY: &str =
     "Unreachable by auto-injection, not unimportant: this section explains a \
      librarian(action=\"doctor\") finding and is remedied by reading that report, not by any \
@@ -745,7 +745,7 @@ const TRACKER_SECTION_IS_A_DOCTOR_REMEDY: &str =
      grammar amendment (see guide_index::Shape); serving it from a write instead would ship it \
      to a call that neither creates nor reads the state. Until then it is pull-only via \
      get_guide(\"tracker-conventions\"). See \
-     docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md.";
+     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
 
 /// Why one `tracker-conventions` section carries no `serves:` declaration: the call that needs
 /// it is a `doc.update` that changes `status`, and routing that call here delays the anti-wipe
@@ -763,7 +763,7 @@ const TRACKER_SECTION_IS_A_DOCTOR_REMEDY: &str =
 /// wholesale `patch.body`, ran with no warning. Safety outranks reachability: `doc.update`
 /// keeps routing to `librarian`. The fix that would serve these is multi-topic emission (one
 /// call shipping the anti-wipe sections AND these), an engine change.
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 const TRACKER_SECTION_NEEDS_A_STATUS_UPDATE: &str =
     "Unreachable by auto-injection, not unimportant: the call that needs this section is an \
      update that changes status (archiving a tracker), and routing that call \
@@ -772,7 +772,7 @@ const TRACKER_SECTION_NEEDS_A_STATUS_UPDATE: &str =
      close, archive, body-edit sequence, and in the anonymous tier a forced wholesale body \
      patch ran with no warning at all. Safety outranks reachability. Needs multi-topic \
      emission, an engine change. Until then it is pull-only via get_guide(\"tracker-conventions\"). \
-     See docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md.";
+     See docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
 
 /// Why two `tracker-conventions` sections carry no `serves:` declaration: they inform body and
 /// index maintenance, not `append_entry`.
@@ -784,14 +784,14 @@ const TRACKER_SECTION_NEEDS_A_STATUS_UPDATE: &str =
 /// 16,344 B against the 16,384 B auto-inject bound (the bound counts the wrapper, the test
 /// summed bodies), and these two do not inform it. Moved off, not deleted; naming `doc.update`
 /// for them is the update-routing decision above.
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 const TRACKER_SECTION_INFORMS_BODY_EDITS: &str =
     "Unreachable by auto-injection, not unimportant: this section informs body and index \
      maintenance (a body_edits update), not append_entry, which first carried it and then \
      measured 16,344 B delivered against the 16,384 B auto-inject bound. An update stays on \
      librarian so its anti-wipe sections are not delayed (see \
      TRACKER_SECTION_NEEDS_A_STATUS_UPDATE). Pull-only via get_guide(\"tracker-conventions\"). \
-     See docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md.";
+     See docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md.";
 
 /// The `librarian.*` census shapes `every_observed_shape_of_a_declaring_topic_has_a_section`
 /// pairs with `tracker-conventions` (a result naming a tracker path routes there), none of
@@ -862,7 +862,7 @@ const TRACKER_DOC_SHAPES_UNSERVED: &str = "These doc.* call shapes route to \
      result naming docs/trackers/ and are served there; the gate's synthetic docs/issues/ probe \
      has no section for them, which is correct (guide_index::tests::tracker_write_shapes_ship_their_sections_and_only_theirs \
      holds the tracker half). The write ones are tracked in \
-     docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md. \
+     docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md. \
      Surfaced 2026-10-17 when the gate began reading census rows renamed from artifact.* to \
      doc.*.";
 

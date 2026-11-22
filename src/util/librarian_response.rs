@@ -110,7 +110,7 @@ mod tests {
     /// (an archive moves FROM `docs/issues/` TO `docs/issues/archive/`, so either would do;
     /// a move out of the tracked directories still routes by its source), and a move that
     /// touches neither names nothing.
-    /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[test]
     fn a_move_result_names_the_paths_it_moved_between() {
         let archive = json!({

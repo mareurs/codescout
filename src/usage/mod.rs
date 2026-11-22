@@ -235,7 +235,7 @@ impl UsageRecorder {
     /// clean) and `wait_ms`, how long the write attempt ran before it failed. A lock that
     /// outlasts the 5 s `busy_timeout` shows as a `wait_ms` near 5000; the build and the pid
     /// say which server process was waiting, which is the half of a lock the log can name.
-    /// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     async fn note_dropped_row(
         &self,
         tool_name: &str,
@@ -1198,7 +1198,7 @@ mod content_tests {
     /// A row that cannot be written leaves a line in `usage-dropped-rows.log`, and the call's
     /// answer is untouched. The control is the same call with a writable database: it leaves
     /// no log, so the first half cannot pass because the file always exists.
-    /// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     #[tokio::test]
     async fn a_row_that_cannot_be_written_leaves_a_line_in_the_dropped_rows_log() {
         let recorder_for = |dir: &std::path::Path| {

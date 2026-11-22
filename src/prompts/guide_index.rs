@@ -1193,7 +1193,7 @@ Body Mu.
     /// the section bodies: `MAX_AUTO_INJECT_GUIDE_BYTES` says "wrapper included", and the first
     /// cut of this test summed bodies, so a call that delivered 16,344 B read as 13.5 KB against
     /// a 16,384 B bound. The per-call ceilings below are measured delivered bytes plus a margin.
-    /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[test]
     fn tracker_write_shapes_ship_their_sections_and_only_theirs() {
         let idx = GuideIndex::try_build().unwrap();

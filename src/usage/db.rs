@@ -356,7 +356,7 @@ pub fn open_db(project_root: &Path) -> Result<Connection> {
     // `latency_ms`. With the index a sweep that finds nothing is one seek to the oldest row.
     // Unconditional and `IF NOT EXISTS` like the indexes above: a file created by a build
     // without it gets it on the next open, at the price of one scan to build it.
-    // docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    // docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tool_calls_called_at ON tool_calls(called_at);",
     )?;
@@ -527,7 +527,7 @@ fn lock_hold_log_threshold_ms() -> u128 {
 /// the holder is the line here whose interval `[started_at, started_at + ms]` covers that
 /// attempt. The file lives beside the database, found from `conn.path()`, so a pinned
 /// project's holds land in that project's `.codescout/`.
-/// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+/// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
 fn note_lock_hold(conn: &Connection, kind: &str, started_at: &str, ms: u128, detail: &str) {
     use std::io::Write;
     if ms < lock_hold_log_threshold_ms() {
@@ -2061,7 +2061,7 @@ mod tests {
     /// sweep. The threshold is dropped to 0 so a fast database logs every hold; the control
     /// raises it out of reach and leaves no file, so the first half cannot pass because the
     /// file always exists.
-    /// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     #[test]
     fn a_long_write_leaves_a_line_in_the_lock_holds_log_and_a_short_one_does_not() {
         // Control: a threshold nothing reaches, the same three statements, no file.
@@ -5560,7 +5560,7 @@ mod tests {
     /// 20 s, 2,478 s in total), nearly all with `deleted=0`. A scan that holds the write lock
     /// for seconds across ~35 server processes is the mechanism the bug names for dropped rows.
     /// Both statements must be served by the index, with and without the pika exemption.
-    /// (docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md, hypothesis 10)
+    /// (docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md, hypothesis 10)
     #[test]
     fn the_retention_sweeps_are_served_by_the_called_at_index() {
         fn plan(conn: &Connection, sql: &str) -> String {
