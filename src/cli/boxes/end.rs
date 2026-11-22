@@ -397,7 +397,7 @@ fn ended(root: &Path, key: &str) -> Result<Moved, Refusal> {
             .collect();
         return Err(Refusal {
             reason: format!(
-                "box `{key}` has {} that is not closed: {}",
+                "box `{key}` has {} not closed: {}",
                 count(items.len(), "entry", "entries"),
                 named(&items)
             ),
