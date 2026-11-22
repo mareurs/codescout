@@ -269,7 +269,7 @@ fn close_commands(olds: &[&Old]) -> String {
         .join("; ")
 }
 
-/// The box and the repo-relative path of each of `olds` that [`box_supersede`] would close, read
+/// The box and the repo-relative path of each of `olds` that [`box_supersede_tracked`] would close, read
 /// before it writes, so that a caller can take the blob each file holds now. Reads only. An error is
 /// the one `box_supersede` gives for the same input.
 pub(crate) async fn supersede_reach(
@@ -285,6 +285,18 @@ pub(crate) async fn supersede_reach(
         .collect())
 }
 
+/// The files a decision verb ([`box_supersede_tracked`], [`box_reaffirm_tracked`]) has written, as a
+/// box key and a repo-relative path, kept up to date as the verb goes, so that a caller still reads
+/// them when the verb fails after its first write. A file counts once its write returned: a write
+/// that fails half-way is not listed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Written {
+    /// The decision the verb filed: a file that did not exist before.
+    pub(crate) new: Option<(String, String)>,
+    /// The files that existed, in the order the verb wrote them.
+    pub(crate) changed: Vec<(String, String)>,
+}
+
 /// Files a decision in the box `box_key` that replaces each of `olds` (an entry key, in any box),
 /// and closes each as `superseded`.
 ///
@@ -297,14 +309,16 @@ pub(crate) async fn supersede_reach(
 /// reason already there stays). Nothing is committed.
 ///
 /// A failure after the entry is filed leaves a decision whose target may still be in force: the
-/// error names the new key, what was closed and the command that closes the rest. Answers
+/// error names the new key, what was closed and the command that closes the rest. `written` lists
+/// each file the call wrote, whether it succeeds or fails. Answers
 /// `{"key", "rel_path", "anchors": <count>, "closed": [{"key", "rel_path", "collection"}]}`.
-pub(crate) async fn box_supersede(
+pub(crate) async fn box_supersede_tracked(
     door: &dyn DocDoor,
     box_key: &str,
     olds: &[&str],
     entry: &NewBoxEntry<'_>,
     anchors: &[String],
+    written: &mut Written,
 ) -> Result<Value> {
     let root = door.root();
     let mut distinct: Vec<&str> = Vec::new();
@@ -367,6 +381,7 @@ pub(crate) async fn box_supersede(
     // From here on a write was made.
     let abs = created["abs_path"].as_str().unwrap_or_default();
     let new_rel = rel_of(root, abs);
+    written.new = Some((box_key.to_string(), new_rel.clone()));
     let new_key = key_of_created(&created, &new_rel);
     let id = created["id"].as_str().unwrap_or_default();
     let all: Vec<&Old> = resolved.iter().collect();
@@ -425,6 +440,9 @@ pub(crate) async fn box_supersede(
                 ),
             ));
         }
+        written
+            .changed
+            .push((old.box_key.clone(), old.rel_path.clone()));
         closed.push(json!({
             "key": old.key,
             "rel_path": old.rel_path,
@@ -437,6 +455,19 @@ pub(crate) async fn box_supersede(
         "anchors": hashed.len(),
         "closed": closed,
     }))
+}
+
+/// [`box_supersede_tracked`] for a caller that does not need to know what a failed call wrote. The
+/// tests use it; the command line reads `written`.
+#[cfg(test)]
+pub(crate) async fn box_supersede(
+    door: &dyn DocDoor,
+    box_key: &str,
+    olds: &[&str],
+    entry: &NewBoxEntry<'_>,
+    anchors: &[String],
+) -> Result<Value> {
+    box_supersede_tracked(door, box_key, olds, entry, anchors, &mut Written::default()).await
 }
 
 /// The refusal for a decision whose stored `anchors` list does not read.
@@ -463,14 +494,16 @@ fn corrupt_list(box_key: &str, key: &str) -> anyhow::Error {
 /// committed.
 ///
 /// The anchors are written first and the status second, so a failure of the status write leaves
-/// the anchors re-hashed; the same call again finishes the job. Answers `{"key", "rel_path",
-/// "status", "anchors": <count>}`.
-pub(crate) async fn box_reaffirm(
+/// the anchors re-hashed; the same call again finishes the job. `written` lists the file once the
+/// anchors are written, so a caller that records it on a failure keeps the pre-image it read before
+/// this call. Answers `{"key", "rel_path", "status", "anchors": <count>}`.
+pub(crate) async fn box_reaffirm_tracked(
     door: &dyn DocDoor,
     box_key: &str,
     subject: &str,
     anchors: Option<&[String]>,
     reason: Option<&str>,
+    written: &mut Written,
 ) -> Result<Value> {
     let root = door.root();
     let at = locate_entry(door, box_key, subject).await?;
@@ -555,6 +588,9 @@ pub(crate) async fn box_reaffirm(
                 e
             }
         })?;
+        written
+            .changed
+            .push((box_key.to_string(), at.rel_path.clone()));
     }
     let paragraph = reason.map(|r| format!("{}: {}", chrono::Utc::now().date_naive(), r.trim()));
     rewrite_entry(
@@ -582,12 +618,38 @@ pub(crate) async fn box_reaffirm(
             ),
         )
     })?;
+    if written.changed.is_empty() {
+        written
+            .changed
+            .push((box_key.to_string(), at.rel_path.clone()));
+    }
     Ok(json!({
         "key": at.key,
         "rel_path": at.rel_path,
         "status": meta.status,
         "anchors": hashed.len(),
     }))
+}
+
+/// [`box_reaffirm_tracked`] for a caller that does not need to know what a failed call wrote. The
+/// tests use it; the command line reads `written`.
+#[cfg(test)]
+pub(crate) async fn box_reaffirm(
+    door: &dyn DocDoor,
+    box_key: &str,
+    subject: &str,
+    anchors: Option<&[String]>,
+    reason: Option<&str>,
+) -> Result<Value> {
+    box_reaffirm_tracked(
+        door,
+        box_key,
+        subject,
+        anchors,
+        reason,
+        &mut Written::default(),
+    )
+    .await
 }
 
 /// Files the decision `entry` in the box `box_key` with `anchors` (targets, as `--anchor` gives
