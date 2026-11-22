@@ -224,4 +224,40 @@ Intentional differences, for the controller and the operator (the core is the co
 
 Real-binary run of the core `add` on scratch copies of both boxes, and the `check` of each after the scripts were deleted, are in `.superpowers/sdd/2026-11-21-box-core-part-2-writes/task-7-report.md`.
 
-(The rest of the Outcome is filled at the end of Task 10.)
+### Task 10: integration (Steps 1-3; the merge and Steps 4-6 wait for the operator)
+
+**What ran.**
+
+- **Rebase** (Step 1) of the 38 commits onto `experiments` `d91d550eb`, then once more onto `d2e586523` after the first gate (that delta touched code: `src/librarian/tools/mv.rs`, `src/memory/`, `src/tools/memory/`, `src/prompts/`). The second rebase had no conflict. `git cherry -v` lists every commit with `+`. The first rebase had four conflicts: `tests/cli_box.rs` (the peer's `box_command` helper beside this branch's `boxed_at_with`: both are kept, as `box_command_with` and `boxed_at_with`), `docs/TAXONOMY.md` twice (this branch's FR-N row beside the peer's BUG row for the bugs box, `58b761cd5`), and the frictions readme (this branch's short body with the peer's rename of the verb `promote` to `admit`, `8f9748106`). The rename also reached three texts of this branch, which are now fixed: `docs/trackers/frictions/entry-template.md`, the TAXONOMY FR-N row, and a comment in `tests/test_box_frictions_schema.py`. The plan's Task 3 Step 3 names `admit.py`. Peer `1e35fbe76` moved `RESERVED_KEYS` to `new.rs`, so `check.rs` imports `super::new::RESERVED_KEYS`. This change is folded into the Task 9 commit, so that every commit compiles. The batched-commits rename (`commit_new_entries` to `CommitMode`) is not on `experiments`: no reader changed.
+- **Gate** (Step 2). Targeted tests first: lib `cli::boxes:: memory::intent::boxes:: tools::memory::` 503 passed, `cli_box` 89 passed, Python box tests 318 passed. The first `./scripts/gate.sh` exited 1 with two failures. (a) `result_caps::every_cap_constant_is_classified` failed because `README_BODY_BUDGET` (Task 9) had no `cap-class` line. This branch's fix gives it `NOT_A_CAP`. (b) `prompts::guide_index::tests::every_section_of_a_declaring_topic_is_reachable` failed on the section "Key citations — the move rewrites them". That red came from a peer (`dac695397`) and is fixed on `experiments` by `3ac102560`. This branch touches neither file. After the rebase onto `d2e586523`, the second gate run exited 0: FMT 0, CLIPPY 0, LEAN 12,455 passed (64 skipped), DEFAULT 12,553 passed (69 skipped), doc tests green, Python light lane 2,392 passed (7 skipped). It took 544 s.
+- **Live run** (Step 3). The binary was built at the gated tip and run in one call, in a throwaway repository with two boxes: `alpha` declares `commit: new-entries` and has two kinds, `beta` has neither. The transcript is in the SDD ledger's `task-10-report.md`.
+  - `add` in JSON form and in `--text body -` form: one commit each, holding one file. Tabs and backslashes stay raw. In `beta`, `add` makes no commit and leaves the entry untracked.
+  - `now`, `edit` and `close` each print one `git add -- … && git commit -m … -- …` line. Running that line made one commit holding that one file. This includes the untracked `beta` entry, which the line adds first.
+  - `find <text>` reads the folder. `find --meaning` with no embedder refuses and names its scope: the query, the box and its folder, and that no index answered.
+  - Every refusal was `NOT DONE — …` with exit 2, and none wrote a file or made a commit. Refused cases: an unknown box, an unknown entry for `now`, `edit` and `close`, an unknown top-level JSON key, a live title, a missing kind, `old` not found, a status that is not terminal, an entry already closed, a held `.codescout/write.lock` (the refusal names the holder) for `now`, `add`, `close` and `edit`, and a linked worktree for `add` and `now`. In the worktree, `find` still reads.
+  - `codescout box <key> check` ran with the real catalog (`~/.local/share/librarian/catalog.db`) on the six boxes and on the new `bugs` box.
+
+| box | body bytes | budget finding | exit |
+|---|---|---|---|
+| albert-feedback | 1,981 | no | 0 |
+| context-migration | 1,126 | no | 0 |
+| frictions | 1,990 | no | 1: its own `check.py`, "`2026-11-21-codescout-box-key-verb-help-prints-the-help-of-box-and-a` is fixed-verified and has no FR-N" (Ruling 22: owner data). With the real catalog the finding shows; Task 9's exit 0 came from an empty catalog |
+| horizon | 1,965 | no | 0 |
+| residuals | 1,832 | no | 0 |
+| work-streams | 1,457 | no | 0 |
+| bugs (peer box, landed after Task 9) | 2,319 | **yes** | 1 |
+
+- **MCP route.** The MCP server that a session reaches runs the installed binary, not this branch, so the live call would not test this code. The lib test `tools::memory::tests::intent::with_a_doc_tool::list_with_a_box_counts_the_closed_entries_it_leaves_out` passed in both test lanes of the gate. It runs `memory(action="list", box=…)` on a box with closed entries and asserts `not_listed`.
+
+**What differed from the plan.**
+
+- The plan names six boxes. `experiments` now has a seventh, `bugs` (`58b761cd5`), and its readme body of 2,319 bytes is a budget finding: `codescout box bugs check` exits 1 once this branch merges. By Task 9, the finding belongs to the box's owner, and this branch did not raise the limit or edit the readme.
+- The gate ran twice. A peer red and a gap of this branch made the first run red, and `experiments` moved with code between the two runs.
+- An input refusal comes before the lookup of the box. `codescout box nosuch add --title x` (no body) answers "`body` is missing or empty", and `now` with no text answers "no text was given". With a valid input, the unknown box is named.
+
+**What stays open.**
+
+- Step 4, `git merge --ff-only`, waits for the operator. `experiments` moved again after the gate, to `f4005fa83`. That delta touches `src/librarian/` (`6ec445696`) and no file of this branch, and `git merge-tree` reports it clean. `docs/RELEASE.md` step 5 still asks for a rebase and a gate before the fast-forward.
+- Steps 5 and 6 run from the main checkout after the merge: the horizon idea, the reserved-key residual line and the residuals of the final review.
+- The owner of the bugs box decides on its readme budget.
+- Ruling 15 (close of a closed entry: the CLI refuses, MCP re-closes) is the operator's either/or.
