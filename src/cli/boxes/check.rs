@@ -10,7 +10,10 @@
 //! not start). A `check.py` that exits 1 or 2 cannot be told apart from "findings" or from a
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
 //! log disagrees with its status is reported. An entry file that cannot be read does not stop the
-//! check: the rest of the box is checked, and each unread file is a finding (exit 1). With
+//! check: the rest of the box is checked, and each unread file is a finding (exit 1). A readme body
+//! above 2,000 bytes and a box keyed `help` or `new` (the binary answers those words before it looks
+//! for a box) are findings too. A box keyed `scratch` opens today: that is a note, which leaves the
+//! exit code alone. With
 //! `--json`, the script's stdout goes to stderr so stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
@@ -19,13 +22,27 @@ use std::io::Write;
 use std::path::Path;
 
 use super::names::{plain_name, script, shadowed};
+use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, Unread};
 use crate::librarian::lifecycle::log::log_disagreement;
+
+/// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
+/// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
+/// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims the
+/// body, so it measures 2 bytes less for a body that ends in `\n` and begins at the closing line.
+const README_BODY_BUDGET: usize = 2000;
+
+/// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
+/// scratch boxes live under and has no meaning for `codescout box` yet, so a box with that key
+/// still opens. `help` and `new` are answered by the dispatcher before any box is looked up.
+const SCRATCH_KEY: &str = "scratch";
 
 /// What the check found in the collection folder and among the box's scripts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,15 +59,53 @@ pub struct Findings {
     /// an unread file is incomplete, so each is a finding. The text report says
     /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
     pub unread: Vec<Unread>,
+    /// The repo-relative readme file whose body [`readme_over_budget`](Self::readme_over_budget)
+    /// measured; empty when the box has no readable readme to measure.
+    pub readme_path: String,
+    /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
+    /// [`readme_body_bytes`] for the span.
+    pub readme_over_budget: Option<usize>,
+    /// The box's key when it is `help` or `new`: the binary answers those words before it looks
+    /// for a box, so such a box cannot be opened by its key.
+    pub reserved_key: Option<String>,
+    /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
+    /// `scratch`.
+    pub notes: Vec<String>,
 }
 
 impl Findings {
+    /// No finding. The `notes` are not findings and do not count.
     pub fn is_empty(&self) -> bool {
         self.problems.is_empty()
             && self.log_disagreements.is_empty()
             && self.shadowed.is_empty()
             && self.unread.is_empty()
+            && self.readme_over_budget.is_none()
+            && self.reserved_key.is_none()
     }
+}
+
+/// The repo-relative readme of the collection folder `dir` and the bytes of its body: the bytes
+/// after the frontmatter's closing `\n---\n`, untrimmed. A readme with no frontmatter is measured
+/// whole, as the open view reads it. `None` when the folder has no readme or it cannot be read as
+/// text: the load that precedes this refuses those, so `None` guards a race and never stops the
+/// check.
+fn readme_body_bytes(root: &Path, dir: &str) -> Option<(String, usize)> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(dir))
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| is_folder_index(n))
+        .collect();
+    names.sort();
+    let name = names.into_iter().next()?;
+    let text = std::fs::read_to_string(root.join(dir).join(&name)).ok()?;
+    let bytes = match frontmatter::parse(&text) {
+        Ok((_, body)) => body.len(),
+        Err(_) => text.len(),
+    };
+    Some((format!("{dir}/{name}"), bytes))
 }
 
 /// The findings for the live collection `key`.
@@ -73,6 +128,17 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
         .collect();
+    let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
+    // `help` and `new` make a box unreachable (a finding); `scratch` is only noted.
+    let reserved = RESERVED_KEYS.contains(&key);
+    let reserved_key = (reserved && key != SCRATCH_KEY).then(|| key.to_string());
+    let notes = if reserved && key == SCRATCH_KEY {
+        vec![format!(
+            "the key `{key}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
+        )]
+    } else {
+        Vec::new()
+    };
     Ok(Findings {
         scope: format!(
             "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked.",
@@ -82,6 +148,10 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
         log_disagreements,
         shadowed: shadowed(root, key),
         unread: loaded.unread,
+        readme_path: readme_path.unwrap_or_default(),
+        readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
+        reserved_key,
+        notes,
     })
 }
 
@@ -90,6 +160,7 @@ fn render_text(f: &Findings) -> String {
     let mut text = format!("{}\n", f.scope);
     if f.is_empty() {
         text.push_str("no findings.\n");
+        push_list(&mut text, "notes", &f.notes);
         return text;
     }
     let shadowed: Vec<String> = f
@@ -112,20 +183,47 @@ fn render_text(f: &Findings) -> String {
             )
         })
         .collect();
+    let over_budget: Vec<String> = f
+        .readme_over_budget
+        .iter()
+        .map(|bytes| {
+            format!(
+                "{}: the body is {bytes} bytes, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes",
+                f.readme_path
+            )
+        })
+        .collect();
+    let reserved: Vec<String> = f
+        .reserved_key
+        .iter()
+        .map(|key| {
+            format!(
+                "`{key}`: the binary answers `codescout box {key}` itself, so this box cannot be opened by its key; give the box another key"
+            )
+        })
+        .collect();
     for (label, list) in [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
         ("unread files", &unread),
         ("shadowed scripts", &shadowed),
+        ("readme over budget", &over_budget),
+        ("reserved key", &reserved),
     ] {
-        if !list.is_empty() {
-            text.push_str(&format!("{label} ({}):\n", list.len()));
-            for item in list {
-                text.push_str(&format!("- {item}\n"));
-            }
+        push_list(&mut text, label, list);
+    }
+    push_list(&mut text, "notes", &f.notes);
+    text
+}
+
+/// `<label> (<n>):` and one `- <item>` line each; nothing for an empty list.
+fn push_list(text: &mut String, label: &str, list: &[String]) {
+    if !list.is_empty() {
+        text.push_str(&format!("{label} ({}):\n", list.len()));
+        for item in list {
+            text.push_str(&format!("- {item}\n"));
         }
     }
-    text
 }
 
 /// Check the box `key`: print the findings to `out`, run its `check.py` if it has one, and decide
@@ -186,6 +284,13 @@ pub fn check_box(
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
                 "unread": unread_json(&f.unread),
+                "readme_over_budget": f.readme_over_budget.map(|bytes| json!({
+                    "path": f.readme_path,
+                    "bytes": bytes,
+                    "limit": README_BODY_BUDGET,
+                })),
+                "reserved_key": f.reserved_key,
+                "notes": f.notes,
                 "box_check": {"code": script_code, "ran": script_code.is_some()},
             })
         )
@@ -206,6 +311,11 @@ mod tests {
 
     impl Repo {
         fn new() -> Repo {
+            Repo::with_key("l")
+        }
+
+        /// A repository with the one box `key`, whose readme is [`README`].
+        fn with_key(key: &str) -> Repo {
             let repo = Repo(tempfile::tempdir().unwrap());
             let mut init = std::process::Command::new("git");
             init.arg("init").arg("-q").arg(repo.0.path());
@@ -214,8 +324,16 @@ mod tests {
             }
             let init = init.status().unwrap();
             assert!(init.success());
-            repo.write("docs/trackers/ledgers/l/readme.md", README);
+            repo.write(&format!("docs/trackers/ledgers/{key}/readme.md"), README);
             repo
+        }
+
+        /// Replace the readme of the box `l` by [`README`]'s frontmatter and `body`.
+        fn body(&self, body: &str) {
+            self.write(
+                "docs/trackers/ledgers/l/readme.md",
+                &README.replace("Body.\n", body),
+            );
         }
 
         fn write(&self, rel: &str, text: &str) {
@@ -241,8 +359,13 @@ mod tests {
 
         /// Run the check with no `check.py` and no binary; the report as text, and the outcome.
         fn check(&self, json: bool) -> (String, Outcome) {
+            self.check_key("l", json)
+        }
+
+        /// [`Repo::check`] for the box `key`.
+        fn check_key(&self, key: &str, json: bool) -> (String, Outcome) {
             let mut out = Vec::new();
-            let o = check_box(Err("none"), self.0.path(), "l", json, &[], &mut out).unwrap();
+            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
             (String::from_utf8(out).unwrap(), o)
         }
     }
@@ -255,6 +378,152 @@ mod tests {
         assert_eq!(o.code, 0, "{text}");
         assert!(text.contains("no findings."), "{text}");
         assert_eq!(o.stdout, "");
+    }
+    /// A readme body of exactly `bytes` bytes: `x` and a closing newline.
+    fn body_of(bytes: usize) -> String {
+        format!("{}\n", "x".repeat(bytes - 1))
+    }
+
+    // The span the budget measures: the bytes after the frontmatter's closing `\n---\n`,
+    // untrimmed. `body_of(n)` is exactly that span, so `n` is the number the finding names.
+    #[test]
+    fn a_readme_body_of_2001_bytes_is_a_finding() {
+        let r = Repo::new();
+        r.body(&body_of(2001));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2001), "{f:?}");
+        assert!(!f.is_empty(), "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
+        assert!(
+            text.contains(
+                "readme over budget (1):\n- docs/trackers/ledgers/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn a_readme_body_of_2000_bytes_is_clean() {
+        let r = Repo::new();
+        r.body(&body_of(2000));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn the_finding_is_in_json_and_names_the_size() {
+        let r = Repo::new();
+        r.body(&body_of(2001));
+        let (text, o) = r.check(true);
+        assert_eq!(text, "");
+        assert_eq!(o.code, 1);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(
+            v["readme_over_budget"],
+            json!({"path": "docs/trackers/ledgers/l/readme.md", "bytes": 2001, "limit": 2000}),
+            "{v}"
+        );
+        // Within the budget the key is there and null.
+        r.body(&body_of(2000));
+        let (_, o) = r.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["readme_over_budget"], Value::Null, "{v}");
+        assert_eq!(o.code, 0);
+    }
+
+    #[test]
+    fn the_budget_counts_bytes_not_characters() {
+        let r = Repo::new();
+        // 1,000 two-byte characters, no newline: 1,000 chars, 2,000 bytes.
+        r.body(&"é".repeat(1000));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "2000 bytes, 1000 chars: {f:?}");
+        r.body(&"é".repeat(1001));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2002), "1001 chars: {f:?}");
+    }
+
+    #[test]
+    fn a_crlf_counts_as_two_bytes() {
+        let r = Repo::new();
+        r.body(&format!("{}\r\n", "x".repeat(1998)));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "1998 + CRLF = 2000 bytes");
+        r.body(&format!("{}\r\n", "x".repeat(1999)));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2001), "1999 + CRLF = 2001 bytes");
+    }
+
+    #[test]
+    fn a_readme_without_frontmatter_or_unreadable_never_crashes_the_measure() {
+        let r = Repo::new();
+        let dir = "docs/trackers/ledgers/l";
+        // No frontmatter: the whole text is the body, as the open view reads it.
+        r.write(&format!("{dir}/readme.md"), &body_of(2500));
+        let (path, bytes) = readme_body_bytes(r.0.path(), dir).unwrap();
+        assert_eq!(path, format!("{dir}/readme.md"));
+        assert_eq!(bytes, 2500);
+        // Not UTF-8, or no readme at all: nothing to measure, no panic.
+        std::fs::write(r.0.path().join(dir).join("readme.md"), [0xffu8, 0xfe]).unwrap();
+        assert_eq!(readme_body_bytes(r.0.path(), dir), None);
+        assert_eq!(readme_body_bytes(r.0.path(), "docs/nowhere"), None);
+        // `check` of such a box is the refusal it always was (`NOT SHOWN`), not a panic.
+        let mut out = Vec::new();
+        assert!(check_box(Err("none"), r.0.path(), "l", false, &[], &mut out).is_err());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_box_keyed_help_or_new_is_a_finding() {
+        for key in ["help", "new"] {
+            let r = Repo::with_key(key);
+            let f = findings(r.0.path(), key).unwrap();
+            assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");
+            assert!(f.notes.is_empty(), "{f:?}");
+            assert!(!f.is_empty(), "{f:?}");
+            let (text, o) = r.check_key(key, false);
+            assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
+            assert!(
+                text.contains(&format!("reserved key (1):\n- `{key}`: ")),
+                "{text}"
+            );
+            assert!(text.contains("give the box another key"), "{text}");
+            let (_, o) = r.check_key(key, true);
+            let v: Value = serde_json::from_str(&o.stdout).unwrap();
+            assert_eq!(v["reserved_key"], key, "{v}");
+            assert_eq!(o.code, 1);
+        }
+    }
+
+    #[test]
+    fn a_box_keyed_scratch_is_not_a_finding_yet() {
+        let r = Repo::with_key("scratch");
+        let f = findings(r.0.path(), "scratch").unwrap();
+        assert_eq!(f.reserved_key, None, "{f:?}");
+        assert!(f.is_empty(), "a note is not a finding: {f:?}");
+        assert_eq!(f.notes.len(), 1, "{f:?}");
+        let (text, o) = r.check_key("scratch", false);
+        assert_eq!(o.code, 0, "a note alone leaves the exit at 0: {text}");
+        assert!(text.contains("no findings."), "{text}");
+        assert!(
+            text.contains("notes (1):\n- the key `scratch` is reserved"),
+            "{text}"
+        );
+        let (_, o) = r.check_key("scratch", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["reserved_key"], Value::Null, "{v}");
+        assert_eq!(o.code, 0);
+        // An ordinary box has neither.
+        let (_, o) = Repo::new().check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["notes"], json!([]), "{v}");
+        assert_eq!(v["reserved_key"], Value::Null, "{v}");
     }
 
     #[test]

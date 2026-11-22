@@ -779,6 +779,63 @@ fn findings_with_a_failing_check_py_exit_with_the_script_code() {
     assert_eq!(out.status.code(), Some(3), "{stdout}");
 }
 
+/// The ledger `key` with a readme body of `body_bytes` bytes (after the frontmatter, untrimmed).
+fn ledger_with_body(fx: &Fixture, key: &str, body_bytes: usize) {
+    let dir = fx.root.join("docs/trackers/ledgers").join(key);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readme = LEDGER.replace("Body.\n", &format!("{}\n", "x".repeat(body_bytes - 1)));
+    std::fs::write(dir.join("readme.md"), readme).unwrap();
+}
+
+#[test]
+fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
+    let fx = fixture();
+    ledger_with_body(&fx, "l", 2001);
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("readme over budget (1):\n- docs/trackers/ledgers/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["readme_over_budget"],
+        serde_json::json!({"path": "docs/trackers/ledgers/l/readme.md", "bytes": 2001, "limit": 2000}),
+        "{v}"
+    );
+    // 2,000 bytes is within the budget.
+    ledger_with_body(&fx, "l", 2000);
+    let out = boxed(&fx, &["l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("no findings."));
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+
+#[test]
+fn check_notes_a_box_keyed_scratch_and_exits_0_through_the_binary() {
+    let fx = fixture();
+    ledger_with_body(&fx, "scratch", 100);
+    let out = boxed(&fx, &["scratch", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("no findings.\n"), "{stdout}");
+    assert!(
+        stdout.contains("notes (1):\n- the key `scratch` is reserved"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["--json", "scratch", "check"]);
+    assert_eq!(out.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["reserved_key"], serde_json::Value::Null, "{v}");
+}
+
 #[test]
 fn a_box_without_check_py_reports_ran_false_and_an_unknown_box_is_not_shown() {
     let fx = fixture();
