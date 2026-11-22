@@ -18,10 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def missing_tests(scripts, tests):
-    """The test file names that a verb of `scripts` needs and `tests` does not hold."""
+    """The test file names that a verb of `scripts` needs and `tests` does not hold.
+
+    A verb of a box is `scripts/<key>/<verb>.py` and needs `test_box_<key>_<verb>.py`. A root verb
+    is `scripts/<verb>.py` and needs `test_box_root_<verb>.py`.
+    """
     missing = []
-    for verb in sorted(Path(scripts).glob("*/*.py")):
-        name = f"test_box_{verb.parent.name}_{verb.stem}.py".replace("-", "_")
+    verbs = [(v.parent.name, v) for v in Path(scripts).glob("*/*.py")]
+    verbs += [("root", v) for v in Path(scripts).glob("*.py")]
+    for owner, verb in sorted(verbs, key=lambda item: str(item[1])):
+        name = f"test_box_{owner}_{verb.stem}.py".replace("-", "_")
         if not (Path(tests) / name).is_file():
             missing.append(name)
     return missing
@@ -40,3 +46,12 @@ def test_the_scanner_finds_a_verb_without_a_test_and_accepts_one_with_it(tmp_pat
     assert missing_tests(scripts, tests) == ["test_box_box_one_do_it.py"]
     (tests / "test_box_box_one_do_it.py").write_text("")
     assert missing_tests(scripts, tests) == []
+def test_a_root_verb_needs_a_test_named_for_the_root(tmp_path):
+    scripts, tests = tmp_path / "scripts", tmp_path / "tests"
+    scripts.mkdir()
+    tests.mkdir()
+    (scripts / "re-point.py").write_text("")
+    assert missing_tests(scripts, tests) == ["test_box_root_re_point.py"]
+    (tests / "test_box_root_re_point.py").write_text("")
+    assert missing_tests(scripts, tests) == []
+
