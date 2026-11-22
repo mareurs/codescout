@@ -5241,6 +5241,14 @@ fn box_flush_is_not_a_first_box_call() {
 #[test]
 fn two_flushes_at_once_commit_once() {
     let fx = flush_fixture();
+    // The shared fixture waits one second for the write lock. Two flushes of 20 records run in
+    // parallel here, and under a loaded machine the second one waits longer than that and exits 1
+    // ("write lock held ... Held for 1s"). This test is about the commit count, not the wait.
+    std::fs::write(
+        fx.root.join(".codescout/project.toml"),
+        "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 30\n",
+    )
+    .unwrap();
     for i in 0..20u32 {
         recorded_write(
             &fx,
