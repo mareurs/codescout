@@ -7,10 +7,12 @@
 //! document of the checkout. It counts the matches of the whole checkout as well, so `more_in_repo`
 //! at `project` is the count `repo` delivers (E4b2-R11). [`derived_page_scoped`] lists the member
 //! checkouts of scope `umbrella` (which `all` aliases) the same way, merged into one order, under
-//! the fan-out deadline (E4b2-R10). Everything else of `find` stays on the old catalog: `semantic`,
-//! an umbrella with a member that has not opted in, the other widening hints, the `augmented` id
-//! list (E4a-R8), and the claim hint. The page's ids are the old ids (E4a-R8), so those facts are
-//! read by them.
+//! the fan-out deadline (E4b2-R10). A `semantic` call at `project` or `repo` reads the checkout's
+//! vector store beside this index ([`super::find_semantic_derived`], E5a-R6), filtered by the same
+//! [`match_checkout`]. Everything else of `find` stays on the old catalog: `semantic` at the wider
+//! scopes, an umbrella with a member that has not opted in, the other widening hints, the
+//! `augmented` id list (E4a-R8), and the claim hint. The page's ids are the old ids (E4a-R8), so
+//! those facts are read by them.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -480,20 +482,21 @@ pub(super) fn member_opener() -> fn(&Path) -> Result<Fresh> {
 }
 
 /// What one checkout's documents give a page.
-struct CheckoutMatches {
+pub(super) struct CheckoutMatches {
     /// The documents in scope that the page's filter matches, with their old ids, unordered.
-    matched: Vec<(DocumentRow, String)>,
+    pub matched: Vec<(DocumentRow, String)>,
     /// How many documents in scope the caller's filter without the archived-hide matches (0 when
     /// nothing is hidden).
-    unhidden: usize,
+    pub unhidden: usize,
     /// How many documents of the whole checkout the page's filter matches.
-    in_repo: usize,
+    pub in_repo: usize,
 }
 
 /// Match `documents` of the checkout at `root` against `filter` (and `unhidden`, the caller's
 /// filter without the archived-hide, when the page hides archived documents), each shaped by
-/// [`document_json`] with its old id from `ids`; `in_scope` keeps the documents of the scope.
-fn match_checkout(
+/// [`document_json`] with its old id from `ids`; `in_scope` keeps the documents of the scope. The
+/// one filter evaluation of the derived `find` pages, structured and semantic alike.
+pub(super) fn match_checkout(
     documents: Vec<DocumentRow>,
     root: &Path,
     ids: &OldIds,
@@ -599,7 +602,7 @@ fn document_json(document: &DocumentRow, id: &str, abs_path: &Path) -> Map<Strin
 /// [`DerivedFacts`] instead); `repo` names its checkout on a page of several (E4b2-R11). `holders`
 /// counts the keys of every document of that checkout ([`key_holders`]); `foreign` says that the
 /// checkout is not the session's.
-fn page_item(
+pub(super) fn page_item(
     root: &Path,
     document: DocumentRow,
     id: String,
@@ -646,7 +649,7 @@ fn page_item(
 
 /// How many documents of `documents` (every document of one checkout) hold each key: the
 /// documents are in memory already, so the count costs no query (E4c2-R4).
-fn key_holders(documents: &[DocumentRow]) -> HashMap<String, usize> {
+pub(super) fn key_holders(documents: &[DocumentRow]) -> HashMap<String, usize> {
     let mut holders = HashMap::new();
     for key in documents.iter().filter_map(|d| d.key.as_deref()) {
         *holders.entry(key.to_owned()).or_insert(0) += 1;

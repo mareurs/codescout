@@ -896,6 +896,9 @@ pub(crate) mod derived_read;
 // Not a registered `Tool`: the page of a structured `find` at scope `project` over the checkout's
 // derived index, called from `find::call`.
 pub(crate) mod find_derived;
+// Not a registered `Tool`: the page of a semantic `find` at scope `project` or `repo` over the
+// checkout's derived index and its vector store (E5a-R6), called from `find::call`.
+pub(crate) mod find_semantic_derived;
 pub mod update;
 
 pub mod link;

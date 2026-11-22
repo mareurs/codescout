@@ -15,6 +15,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::scan::Skip;
+use crate::librarian::catalog::find::ChunkHit;
 use crate::librarian::identity::key::key_of;
 
 /// One `document` row, with the times its history gives and whether the working tree changed it.
@@ -126,6 +127,54 @@ pub fn chunks_for_embed(conn: &Connection) -> anyhow::Result<Vec<ChunkForEmbed>>
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
+}
+
+/// The chunks of `ids` that the index holds, each with its document's path, in the order of `ids`;
+/// an id with no `chunk` row (a stale vector's) is left out, so the caller counts it.
+pub fn chunks_by_ids(conn: &Connection, ids: &[String]) -> anyhow::Result<Vec<(String, ChunkHit)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT rel_path, chunk_ix, start_line, end_line, entry_token, entry_part, entry_parts, \
+         content FROM chunk WHERE chunk_id = ?1",
+    )?;
+    let mut found = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = stmt
+            .query_row(params![id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    ChunkHit {
+                        chunk_id: id.clone(),
+                        chunk_ix: r.get::<_, i64>(1)? as usize,
+                        start_line: r.get::<_, i64>(2)? as usize,
+                        end_line: r.get::<_, i64>(3)? as usize,
+                        entry_token: r.get(4)?,
+                        entry_part: r.get::<_, Option<i64>>(5)?.map(|v| v as usize),
+                        entry_parts: r.get::<_, Option<i64>>(6)?.map(|v| v as usize),
+                        content: r.get(7)?,
+                    },
+                ))
+            })
+            .optional()?;
+        found.extend(row);
+    }
+    Ok(found)
+}
+
+/// The ids of the chunks with text to embed: the chunks the embed pass of a derived `reindex`
+/// embeds (it skips a chunk whose content is blank).
+pub fn embeddable_chunk_ids(
+    conn: &Connection,
+) -> anyhow::Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare_cached("SELECT chunk_id, content FROM chunk")?;
+    let mut ids = std::collections::HashSet::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let content = row.get_ref(1)?.as_str()?;
+        if !content.trim().is_empty() {
+            ids.insert(row.get(0)?);
+        }
+    }
+    Ok(ids)
 }
 
 /// The paths in `skipped` with reason `outside_key_space` whose key would be `key`, sorted: the

@@ -752,6 +752,19 @@ fn unresolved_hint_text(unresolved: usize) -> String {
     )
 }
 
+/// The `unresolved_hint` of a semantic page over the checkout's derived index (E5a-R6): unlike the
+/// old catalog's ([`unresolved_hint_text`]), a derived `reindex` removes the vectors of chunks that
+/// are gone from the index, so the remedy is named.
+fn derived_unresolved_hint_text(unresolved: usize) -> String {
+    format!(
+        "{unresolved} of this query's candidate vector(s) belong to chunks that are no longer in \
+         this checkout's derived index (their documents changed since they were embedded) and \
+         were discarded before ranking. This count is per query, not a store total. Run \
+         librarian(action=\"reindex\", scope=\"project\"): it removes the vectors of the chunks \
+         that are gone and embeds the current ones."
+    )
+}
+
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let mut a: Args = serde_json::from_value(args)?;
     // Repair-and-continue: fix the deterministic inverted-leaf filter mistake
@@ -933,17 +946,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
 
     // E4a-R9: a structured `find` at effective scope `project` lists the checkout's committed
     // files and working tree from its derived index when the call reads it; at scope `repo` it
-    // lists the whole checkout from the same index (E4b2-R9). `semantic` stays on the old catalog
-    // at both (E4b2-R11). The page is filtered by `base`, not `scoped_filter`: the scope's
-    // `abs_path` prefixes and worktree exclusion describe the old catalog's rows, and the index
-    // holds this checkout's documents only. Built here, before any catalog lock is taken: a
-    // refresh can take seconds (E4a-R20).
+    // lists the whole checkout from the same index (E4b2-R9). A `semantic` call reads it at both
+    // only through the checkout's vector store (E5a-R6, below). The page is filtered by `base`, not
+    // `scoped_filter`: the scope's `abs_path` prefixes and worktree exclusion describe the old
+    // catalog's rows, and the index holds this checkout's documents only. Built here, before any
+    // catalog lock is taken: a refresh can take seconds (E4a-R20).
     let derived_project =
         if a.semantic.is_none() && matches!(effective_scope, Scope::Project | Scope::Repo) {
             super::derived_checkout(ctx)?
         } else {
             None
         };
+    // E5a-R6: a semantic `find` at scope `project` or `repo` reads the checkout's vector store beside
+    // its derived index when the call reads that index and has a derived vector store and an
+    // embedder. Every other semantic call (scope `umbrella` or `all`, a context without all three)
+    // stays on the old catalog, unchanged. A checkout whose store lacks vectors answers from what it
+    // has, with its coverage: never from the old catalog. Decided before any catalog lock is taken.
+    let derived_semantic = if semantic_vec.is_some()
+        && matches!(effective_scope, Scope::Project | Scope::Repo)
+        && ctx.derived_vectors.is_some()
+        && ctx.embedding.is_some()
+    {
+        super::derived_checkout(ctx)?
+    } else {
+        None
+    };
     // E4b2-R9: at scope `umbrella` (which `all` is aliased to when the project has one) a call of
     // a context that reads derived reads the indexes of the umbrella's member checkouts, when every
     // one of them has opted in. One that has not (no git, an unborn `HEAD`, no committed ignore
@@ -1002,9 +1029,31 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // still answers a filter and counts (the accepted window, stated in the issue); the page
     // below drops such a row as before, which costs one judgement per row on the page.
 
+    // The derived semantic page (E5a-R6): filtered by `base`, as the derived structured page is, and
+    // capped at the same two chunks per document as the old path below (BL-72).
+    let derived_semantic_page = match (&semantic_vec, derived_semantic) {
+        (Some(vec), Some(project)) => Some(
+            super::find_semantic_derived::semantic_page(
+                ctx,
+                project,
+                effective_scope,
+                vec,
+                base.as_ref(),
+                2,
+                limit,
+                offset,
+            )
+            .await?,
+        ),
+        _ => None,
+    };
+    let semantic_coverage = derived_semantic_page
+        .as_ref()
+        .map(|page| (page.embedded, page.chunks));
+
     // Semantic path runs the async store-backed coordinator (it manages its own
     // catalog locking); the sync `find` below handles the non-semantic case.
-    let semantic_page = if let Some(vec) = semantic_vec {
+    let semantic_page = if let Some(vec) = semantic_vec.filter(|_| derived_semantic.is_none()) {
         let store = ctx.artifact_store.as_ref().ok_or_else(|| {
             LibrarianRecoverableError::new(
                 "artifact semantic search backend unavailable — the configured Qdrant is \
@@ -1104,35 +1153,42 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         //
         // This replaces two `HashMap<artifact_id, _>` side maps that were only
         // correct while this caller passed `max_per_artifact = 1`; see `PageItem`.
-        let (semantic_items, starvation, cap_suppressed, unresolved) = match semantic_page {
-            Some(page) => {
-                let starvation = (page.widenings, page.exhausted);
-                let cap_suppressed = page.cap_suppressed;
-                let unresolved = page.unresolved;
-                let items: Vec<PageItem> = page
-                    .hits
-                    .into_iter()
-                    .map(|hit| PageItem {
-                        row: hit.row,
-                        distance: Some(hit.distance),
-                        chunk: hit.chunk,
-                        derived: None,
-                    })
-                    .collect();
-                (Some(items), Some(starvation), cap_suppressed, unresolved)
-            }
-            None => (None, None, 0usize, 0usize),
-        };
+        let (semantic_items, starvation, cap_suppressed, unresolved) =
+            match (semantic_page, derived_semantic_page) {
+                (Some(page), _) => {
+                    let starvation = (page.widenings, page.exhausted);
+                    let cap_suppressed = page.cap_suppressed;
+                    let unresolved = page.unresolved;
+                    let items: Vec<PageItem> = page
+                        .hits
+                        .into_iter()
+                        .map(|hit| PageItem {
+                            row: hit.row,
+                            distance: Some(hit.distance),
+                            chunk: hit.chunk,
+                            derived: None,
+                        })
+                        .collect();
+                    (Some(items), Some(starvation), cap_suppressed, unresolved)
+                }
+                (None, Some(page)) => (
+                    Some(page.items),
+                    Some((page.widenings as usize, page.exhausted)),
+                    page.cap_suppressed,
+                    page.unresolved,
+                ),
+                (None, None) => (None, None, 0usize, 0usize),
+            };
 
         // The (main id, shadow id) pairs of THIS worktree session; `None` outside one, so a plain
         // session builds no exclusion and its query is unchanged. The non-semantic page below
         // leaves the twins out in SQL, so `limit`, `offset` and the count `build_hints` reports
         // against are all in one frame (bug 1e665fdadfd8bf4d). `None` on the derived path too
-        // (E4a-R9): there a worktree is its own checkout, whose index holds its own documents
-        // only, so there is no main twin to drop.
+        // (E4a-R9), structured or semantic (E5a-R6): there a worktree is its own checkout, whose
+        // index holds its own documents only, so there is no main twin to drop.
         let worktree_pairs: Option<Vec<(String, String)>> = match current
             .filter(|c| c.main_root.is_some())
-            .filter(|_| derived_total.is_none())
+            .filter(|_| derived_total.is_none() && semantic_coverage.is_none())
         {
             Some(cp) => {
                 let wt = crate::util::fs::RepoPath::from(cp.git_root.as_path()).into_string();
@@ -1337,10 +1393,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     // it survives every edit above it — which is exactly the class
                     // of change that breaks a line number. Cheap, too: no title
                     // text, so this is ~55 chars whatever the entry is called.
+                    // Named as the item names its document: the old id, or on the derived path
+                    // the key where the item drops `id` for it (E4c2-R3).
                     if let Some(tok) = &chunk.entry_token {
                         item["matched"]["retrieve"] = json!(format!(
                             "doc(action=\"get\", id=\"{}\", heading=\"{tok}\")",
-                            item["id"].as_str().unwrap_or_default()
+                            super::derived_read::reference_of(&item).unwrap_or_default()
                         ));
                     }
                 }
@@ -1409,10 +1467,12 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             // where to look rather than what to retype.
             if unresolved > 0 {
                 h.insert("unresolved".into(), json!(unresolved));
-                h.insert(
-                    "unresolved_hint".into(),
-                    json!(unresolved_hint_text(unresolved)),
-                );
+                let text = if semantic_coverage.is_some() {
+                    derived_unresolved_hint_text(unresolved)
+                } else {
+                    unresolved_hint_text(unresolved)
+                };
+                h.insert("unresolved_hint".into(), json!(text));
             }
             Value::Object(h)
         } else {
@@ -1472,6 +1532,22 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     });
     if let Some(cat_val) = catalog_value {
         response["catalog"] = cat_val;
+    }
+    // E5a-R6: a derived semantic page carries the coverage of the checkout's store, and names the
+    // remedy when the store lacks vectors for some chunks: those chunks cannot be on any page, so
+    // a short or empty page is not the checkout's whole answer (negative results name their scope,
+    // ADR 2026-08-27). Silent when every chunk is embedded.
+    if let Some((embedded, chunks)) = semantic_coverage {
+        response["semantic_coverage"] = json!({"embedded": embedded, "chunks": chunks});
+        if embedded < chunks {
+            response["hints"]["semantic_coverage_hint"] = json!(format!(
+                "{embedded} of the {chunks} chunks of this checkout's derived index have a \
+                 vector in its vector store under this embedding model; the other {} cannot \
+                 appear in a semantic search, so this page ranks the embedded chunks only. Run \
+                 librarian(action=\"reindex\", scope=\"project\") to embed them.",
+                chunks - embedded
+            ));
+        }
     }
     // E4b2-R9: an umbrella answered by the old catalog because a member has not opted in says
     // so, and names those members by repo name (a member with no git by its directory name). A
