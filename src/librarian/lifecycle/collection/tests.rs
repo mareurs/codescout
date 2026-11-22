@@ -784,7 +784,11 @@ fn a_collection_readme_can_carry_commit() {
     let text = collection_readme(Lifecycle::Ledger, "Frictions", &extra, "").unwrap();
     let (fm, _) = frontmatter::parse(&text).unwrap();
     let schema = parse_schema(Lifecycle::Ledger, &fm.unwrap()).unwrap();
-    assert!(schema.commit_new_entries, "{text}");
+    assert_eq!(
+        schema.commit,
+        crate::librarian::lifecycle::schema::CommitMode::NewEntries,
+        "{text}"
+    );
 }
 
 #[test]

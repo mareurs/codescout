@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 use anyhow::{Context, Result};
 
 use super::run_verb::VerbRun;
-use crate::librarian::lifecycle::schema::CollectionSchema;
+use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 
 /// What the commit step did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,11 +189,13 @@ fn commit_with(
         })
     };
 
-    if !schema.commit_new_entries {
-        return no(
-            "the box's readme does not say commit: new-entries".into(),
-            &paths,
-        );
+    if schema.commit != CommitMode::NewEntries {
+        let reason = if schema.commit == CommitMode::Batched {
+            "the box's readme says commit: batched; codescout box flush commits it"
+        } else {
+            "the box's readme does not say commit: new-entries"
+        };
+        return no(reason.into(), &paths);
     }
     let veto = git.run(&["config", "--get", "codescout.boxCommit"], None)?;
     let value = String::from_utf8_lossy(&veto.stdout).trim().to_lowercase();
@@ -557,7 +559,11 @@ mod tests {
     const DIR: &str = "docs/trackers/ledgers/l";
 
     fn readme(commit: bool) -> String {
-        let line = if commit { "commit: new-entries\n" } else { "" };
+        readme_line(if commit { "commit: new-entries\n" } else { "" })
+    }
+
+    /// A readme whose frontmatter ends with `line`: empty, or one `key: value` line.
+    fn readme_line(line: &str) -> String {
         format!(
             "---\ntitle: L\nentry_kinds: [f]\nstatuses: {{open: open, fixed: terminal}}\ninitial_status: open\n{line}---\n"
         )
@@ -630,6 +636,10 @@ mod tests {
     }
 
     fn repo(commit: bool) -> T {
+        repo_with_readme(&readme(commit))
+    }
+
+    fn repo_with_readme(readme_text: &str) -> T {
         let t = T {
             repo: tempfile::tempdir().unwrap(),
             home: tempfile::tempdir().unwrap(),
@@ -640,7 +650,7 @@ mod tests {
         t.g(&["config", "commit.gpgsign", "false"]);
         let hooks = t.repo.path().join(".git/hooks");
         t.g(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
-        t.write(&format!("{DIR}/readme.md"), &readme(commit));
+        t.write(&format!("{DIR}/readme.md"), readme_text);
         t.write(&format!("{DIR}/old.md"), "old\n");
         t.write("other.txt", "one\n");
         t.g(&["add", "-A"]);
@@ -715,6 +725,15 @@ mod tests {
         let before = t.state();
         let reason = not_committed(t.commit(&[&entry], &[]));
         assert!(reason.contains("commit: new-entries"), "{reason}");
+        assert_eq!(t.state(), before);
+    }
+    #[test]
+    fn it_does_not_commit_a_batched_box() {
+        let t = repo_with_readme(&readme_line("commit: batched\n"));
+        let entry = new_entry(&t, "n.md");
+        let before = t.state();
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(reason.contains("batched"), "{reason}");
         assert_eq!(t.state(), before);
     }
 

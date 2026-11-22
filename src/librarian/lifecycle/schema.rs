@@ -48,6 +48,18 @@ pub enum KeyStyle {
     Name,
 }
 
+/// What the readme key `commit` says about committing a box's entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CommitMode {
+    /// The key is absent: codescout commits nothing for the box.
+    #[default]
+    Never,
+    /// `commit: new-entries`: a write that creates an entry is committed.
+    NewEntries,
+    /// `commit: batched`: `codescout box flush` commits the box's entries.
+    Batched,
+}
+
 /// The type of one declared entry field.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,8 +107,8 @@ pub struct CollectionSchema {
     /// than this many days have passed since its `status_since` (not since `created`). `None`
     /// means no stale flag.
     pub stale_after_days: Option<u32>,
-    /// Whether a write that creates an entry is committed (`commit: new-entries`).
-    pub commit_new_entries: bool,
+    /// What the readme key `commit` says about committing the box's entries.
+    pub commit: CommitMode,
     /// The name of the template the box was made from; `None` when the readme has no `template` key.
     pub template_name: Option<String>,
 }
@@ -394,16 +406,21 @@ fn parse_hot_cap(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<u32> {
     cap
 }
 
-/// The string `new-entries`, or the key absent.
-fn parse_commit(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> bool {
+/// The string `new-entries` or `batched`, or the key absent.
+fn parse_commit(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> CommitMode {
     let Some(raw) = present(fm, KEY_COMMIT) else {
-        return false;
+        return CommitMode::Never;
     };
-    if raw.as_str() == Some("new-entries") {
-        return true;
+    match raw.as_str() {
+        Some("new-entries") => return CommitMode::NewEntries,
+        Some("batched") => return CommitMode::Batched,
+        _ => {}
     }
-    errs.push(malformed(KEY_COMMIT, "must be `new-entries`, or absent"));
-    false
+    errs.push(malformed(
+        KEY_COMMIT,
+        "must be `new-entries` or `batched`, or absent",
+    ));
+    CommitMode::Never
 }
 /// The name of the template a box was made from: a string that `Key::parse` accepts.
 fn parse_template_key(fm: &Frontmatter, errs: &mut Vec<SchemaError>) -> Option<String> {
@@ -482,7 +499,7 @@ pub fn parse_schema(
     let review_every_days = parse_days(fm, KEY_REVIEW_EVERY, &mut errs);
     let hot_cap = parse_hot_cap(fm, &mut errs);
     let stale_after_days = parse_days(fm, KEY_STALE_AFTER, &mut errs);
-    let commit_new_entries = parse_commit(fm, &mut errs);
+    let commit = parse_commit(fm, &mut errs);
     let template_name = parse_template_key(fm, &mut errs);
 
     // A malformed `exit_when` still counts as declared; it is reported as malformed above.
@@ -510,7 +527,7 @@ pub fn parse_schema(
                 review_every_days,
                 hot_cap,
                 stale_after_days,
-                commit_new_entries,
+                commit,
                 template_name,
             })
         }
@@ -569,25 +586,43 @@ mod tests {
     #[test]
     fn commit_is_absent_by_default() {
         let s = parse_schema(Lifecycle::Ledger, &fm(LEDGER)).unwrap();
-        assert!(!s.commit_new_entries);
+        assert_eq!(s.commit, CommitMode::Never);
     }
 
     #[test]
     fn commit_new_entries_is_read() {
         let text = format!("{LEDGER}commit: new-entries\n");
         let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
-        assert!(s.commit_new_entries);
+        assert_eq!(s.commit, CommitMode::NewEntries);
     }
 
     #[test]
-    fn commit_takes_only_new_entries() {
-        for bad in ["true", "yes", "all", "5", "New-Entries", "[new-entries]"] {
+    fn commit_batched_is_read() {
+        let text = format!("{LEDGER}commit: batched\n");
+        let s = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap();
+        assert_eq!(s.commit, CommitMode::Batched);
+    }
+
+    #[test]
+    fn commit_takes_only_new_entries_or_batched() {
+        for bad in [
+            "true",
+            "yes",
+            "all",
+            "5",
+            "New-Entries",
+            "[new-entries]",
+            "Batched",
+            "batch",
+            "[batched]",
+        ] {
             let text = format!("{LEDGER}commit: {bad}\n");
             let errs = parse_schema(Lifecycle::Ledger, &fm(&text)).unwrap_err();
             assert!(
                 errs.iter().any(|e| matches!(
                     e,
-                    SchemaError::Malformed { key: "commit", detail } if detail.contains("new-entries")
+                    SchemaError::Malformed { key: "commit", detail }
+                        if detail.contains("new-entries") && detail.contains("batched")
                 )),
                 "{bad}: {errs:?}"
             );
