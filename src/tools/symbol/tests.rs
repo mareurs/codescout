@@ -19,8 +19,8 @@ use crate::fs::{
 };
 use crate::lsp::SymbolInfo;
 use crate::symbol::edit::{
-    apply_text_edits, clamp_range_to_parent, editing_end_line, editing_end_line_strict,
-    editing_start_line, find_insert_before_line, text_sweep, write_lines,
+    apply_text_edits, blank_follows_insert, clamp_range_to_parent, editing_end_line,
+    editing_end_line_strict, editing_start_line, find_insert_before_line, text_sweep, write_lines,
 };
 use crate::symbol::query::{
     collect_matching, filter_variable_symbols, find_matching_symbol, find_symbol_by_name_path,
@@ -3424,6 +3424,54 @@ fn find_insert_before_line_walks_past_kdoc_bare_asterisk_line() {
 fn find_insert_before_line_at_start_of_file() {
     let lines = vec!["/// Doc", "fn foo() {}"];
     assert_eq!(find_insert_before_line(&lines, 1), 0);
+}
+
+// mutation: always push the blank line for `before`; accept a body that holds one non-attribute line
+// next to attributes; treat `after` like `before`.
+#[test]
+fn a_body_of_attributes_only_is_not_cut_from_the_symbol_it_precedes() {
+    for body in [
+        vec!["#[cfg(unix)]"],
+        vec!["#[cfg(unix)] // a symbolic link needs the unix `symlink` call"],
+        vec!["#[test]", "#[ignore]"],
+        vec!["@pytest.fixture"],
+        vec!["/// Doc line.", "#[inline]"],
+    ] {
+        assert!(
+            !blank_follows_insert("before", &body, Some("fn foo() {}")),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn a_body_with_code_or_nothing_still_gets_a_blank_line_before_the_symbol() {
+    for body in [
+        vec!["fn extra() {}"],
+        vec!["#[test]", "fn extra() {}"],
+        vec!["// a note"],
+        vec![""],
+        vec![],
+    ] {
+        assert!(
+            blank_follows_insert("before", &body, Some("fn foo() {}")),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn after_gets_a_blank_line_only_when_the_next_line_holds_text() {
+    let body = ["fn extra() {}"];
+    assert!(blank_follows_insert("after", &body, Some("fn next() {}")));
+    assert!(!blank_follows_insert("after", &body, Some("   ")));
+    assert!(!blank_follows_insert("after", &body, None));
+    // An attribute body keeps the rule of `after`: it is not an `after` case at all.
+    assert!(blank_follows_insert(
+        "after",
+        &["#[cfg(unix)]"],
+        Some("fn next() {}")
+    ));
 }
 
 #[test]
