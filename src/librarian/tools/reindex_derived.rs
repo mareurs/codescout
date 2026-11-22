@@ -44,8 +44,8 @@ pub struct DerivedEmbedReport {
 }
 
 impl DerivedEmbedReport {
-    /// The report of a phase that could not start (the derived index could not be read, the
-    /// store or the sidecar could not be opened): nothing done, and why.
+    /// The report of a phase that could not start (the opt-in could not be read, the derived index
+    /// could not be read, the store or the sidecar could not be opened): nothing done, and why.
     pub fn did_not_run(e: &anyhow::Error) -> Self {
         Self {
             errors: vec![format!("the derived embed did not run: {e}")],
@@ -66,7 +66,14 @@ impl serde::Serialize for DerivedEmbedReport {
         st.serialize_field("up_to_date", &self.up_to_date)?;
         st.serialize_field("removed", &self.removed)?;
         st.serialize_field("error_count", &self.errors.len())?;
-        st.serialize_field("errors", &self.errors.iter().take(20).collect::<Vec<_>>())?;
+        st.serialize_field(
+            "errors",
+            &self
+                .errors
+                .iter()
+                .take(super::reindex::ERROR_SAMPLE)
+                .collect::<Vec<_>>(),
+        )?;
         st.end()
     }
 }
@@ -246,6 +253,9 @@ pub async fn run(
     let model_key = svc.model_key().map_or("", |k| k.as_str()).to_owned();
     let mut sidecar = vectors::open_in(&root)?;
     let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
+    // Every chunk this store may hold a vector for, under any model: the markers are keyed by
+    // `(chunk_id, store_id)`, so a chunk that died under an older model has a marker only here.
+    let marked_any_model = vectors::marked_ids(&sidecar, &store_id)?;
 
     let mut report = DerivedEmbedReport {
         chunks: items.len(),
@@ -342,13 +352,13 @@ pub async fn run(
     .await;
     let _ = svc.flush_cache();
 
-    // The vectors and markers of every marked chunk that is no longer live. The markers go only
-    // once the store has dropped the vectors, so a failed remove is retried next run.
+    // The vectors and markers of every marked chunk, under any model, that is no longer live. The
+    // markers go only once the store has dropped the vectors, so a failed remove is retried next
+    // run.
     let live: HashSet<&str> = items.iter().map(|item| item.chunk_id.as_str()).collect();
-    let mut stale: Vec<String> = marked
-        .keys()
+    let mut stale: Vec<String> = marked_any_model
+        .into_iter()
         .filter(|id| !live.contains(id.as_str()))
-        .cloned()
         .collect();
     stale.sort();
     if !stale.is_empty() {
@@ -766,6 +776,11 @@ mod tests {
             "markers only for the batch that landed"
         );
         assert!(!errors(&d).is_empty(), "the failed batch is reported: {d}");
+        assert_eq!(
+            n(&d, "error_count"),
+            batches[1].len(),
+            "one error per chunk of the failed batch: {d}"
+        );
         assert_eq!(n(&d, "embedded"), batch, "{d}");
 
         // The rerun finishes the rest.
@@ -810,6 +825,291 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             live
         );
+    }
+
+    /// Every marker of `store_id`, whatever its model, read with SQL straight from the sidecar.
+    fn all_markers_of(root: &Path, store_id: &str) -> BTreeSet<String> {
+        let conn = vectors::open_in(root).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT chunk_id FROM marker WHERE store_id = ?1")
+            .unwrap();
+        let ids: BTreeSet<String> = stmt
+            .query_map([store_id], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        ids
+    }
+
+    fn commit_all(root: &Path, message: &str) {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    /// A chunk that died while its vector was made under an older model is still removed: the stale
+    /// set is every marker of the store, whatever its model, not only the current model's.
+    #[tokio::test]
+    async fn a_chunk_gone_under_an_old_model_loses_its_vector_under_the_new_one() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let before = fx.live();
+
+        std::fs::remove_file(fx.root.join("docs/notes.md")).unwrap();
+        commit_all(&fx.root, "drop notes");
+
+        // Same dimension (4), another model key.
+        let other = service(&fx.emb, &fx.cache, "other-model");
+        let project = fx.ctx.current_project.as_deref().unwrap();
+        let r = run(&fx.ctx, project, &other, false).await.unwrap();
+        let after = fx.live();
+        let gone: BTreeSet<String> = before.difference(&after).cloned().collect();
+        assert!(
+            !gone.is_empty(),
+            "precondition: the deleted document had chunks"
+        );
+        assert_eq!(r.removed, gone.len(), "{r:?}");
+        assert!(r.errors.is_empty(), "{r:?}");
+        assert_eq!(fx.stored(), after, "the store holds only live chunks");
+        assert_eq!(
+            all_markers_of(&fx.root, IN_MEMORY),
+            after,
+            "the sidecar marks only live chunks, under any model"
+        );
+    }
+
+    /// The hash half of "up to date": an input that changes a chunk's `input_hash` but not its id (the
+    /// document title, which every chunk's input carries) re-embeds every chunk of that document, with
+    /// nothing removed.
+    #[tokio::test]
+    async fn a_renamed_document_title_re_embeds_its_chunks_under_the_same_ids() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let model = fx.model_key();
+        let before = fx.markers(IN_MEMORY, &model);
+
+        let path = fx.root.join("docs/ledger.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            text.replace("title: Ledger\n", "title: Ledger Renamed\n"),
+        )
+        .unwrap();
+        commit_all(&fx.root, "rename the title");
+
+        let d = fx.derived(project_args()).await;
+        let after = fx.markers(IN_MEMORY, &model);
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>(),
+            "precondition: the title is not part of any chunk id"
+        );
+        let changed = before
+            .iter()
+            .filter(|(id, hash)| after.get(*id) != Some(*hash))
+            .count();
+        assert!(
+            changed >= 3,
+            "every ledger chunk's input changed: {changed}"
+        );
+        assert_eq!(n(&d, "embedded"), changed, "{d}");
+        assert_eq!(n(&d, "removed"), 0, "{d}");
+        assert_eq!(n(&d, "up_to_date"), before.len() - changed, "{d}");
+    }
+
+    /// The hash half again, through an entry title: renaming the `F-3` heading changes the heading
+    /// chunk's bytes (a new id) and the continuation chunk's input only (same id, new hash, read from
+    /// the working-tree file).
+    #[tokio::test]
+    async fn a_renamed_entry_heading_re_embeds_its_continuation_under_the_same_id() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let model = fx.model_key();
+        let before = fx.markers(IN_MEMORY, &model);
+
+        let path = fx.root.join("docs/ledger.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(
+            &path,
+            text.replace("## F-3 — the long entry", "## F-3 — the renamed entry"),
+        )
+        .unwrap();
+        commit_all(&fx.root, "rename the heading");
+
+        let d = fx.derived(project_args()).await;
+        let after = fx.markers(IN_MEMORY, &model);
+        let new_ids = after.keys().filter(|id| !before.contains_key(*id)).count();
+        let gone = before.keys().filter(|id| !after.contains_key(*id)).count();
+        let same_id_new_hash = before
+            .iter()
+            .filter(|(id, hash)| after.get(*id).is_some_and(|h| h != *hash))
+            .count();
+        assert!(
+            same_id_new_hash >= 1,
+            "precondition: the continuation keeps its id and changes its input"
+        );
+        assert_eq!(n(&d, "embedded"), new_ids + same_id_new_hash, "{d}");
+        assert_eq!(n(&d, "removed"), gone, "{d}");
+        assert!(
+            fx.emb
+                .seen()
+                .iter()
+                .any(|t| t.contains("\n\nF-3 — the renamed entry\n\naaaa")),
+            "the continuation embeds with the new title"
+        );
+    }
+
+    /// Refuses any text that holds `marker` until `accept` is set; embeds the rest as unit vectors.
+    struct Rejecting {
+        marker: &'static str,
+        accept: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl codescout_embed::Embedder for Rejecting {
+        fn dimensions(&self) -> usize {
+            4
+        }
+        async fn embed(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+            let accept = self.accept.load(std::sync::atomic::Ordering::SeqCst);
+            if !accept && texts.iter().any(|t| t.contains(self.marker)) {
+                anyhow::bail!("fixture embedder rejected the input");
+            }
+            Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chunk_the_embedder_refuses_gets_no_marker_and_a_rerun_lands_it() {
+        let ledger = ledger(2);
+        let (_tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let emb = Arc::new(Rejecting {
+            marker: "beta paragraph",
+            accept: std::sync::atomic::AtomicBool::new(false),
+        });
+        let cache = Arc::new(VectorCache::in_memory());
+        let store = Arc::new(InMemoryDerivedStore::new());
+        let svc = EmbeddingService::new(emb.clone()).with_vector_cache("test-model", cache.clone());
+        let model = svc.model_key().unwrap().as_str().to_owned();
+        let ctx = ctx_for(
+            plain(&root),
+            svc,
+            Some(store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        let live = live_of(&root);
+        let refused: String = {
+            let fresh = crate::librarian::derived::reader::open_fresh(&root).unwrap();
+            fresh
+                .conn
+                .query_row(
+                    "SELECT chunk_id FROM chunk WHERE content LIKE '%beta paragraph%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        let d = &v["derived_embed"];
+        assert_eq!(n(d, "embedded"), live.len() - 1, "{d}");
+        assert_eq!(n(d, "error_count"), 1, "{d}");
+        let errs = errors(d);
+        assert!(
+            errs[0].starts_with(&format!("{refused}: embed failed")),
+            "{errs:?}"
+        );
+        let markers = markers_of(&root, IN_MEMORY, &model);
+        assert!(
+            !markers.contains_key(&refused),
+            "no marker for the refused chunk"
+        );
+        assert_eq!(markers.len(), live.len() - 1);
+        assert!(!store.chunk_ids().contains(&refused));
+
+        emb.accept.store(true, std::sync::atomic::Ordering::SeqCst);
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        let d = &v["derived_embed"];
+        assert!(errors(d).is_empty(), "{d}");
+        assert_eq!(n(d, "embedded"), 1, "{d}");
+        assert_eq!(n(d, "up_to_date"), live.len() - 1, "{d}");
+        assert_eq!(
+            markers_of(&root, IN_MEMORY, &model)
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            live
+        );
+    }
+
+    /// A checkout whose repository git cannot open (its config does not parse): `derived_checkout`
+    /// refuses, and the reindex still returns the old phase's output, with the cause in
+    /// `derived_embed.errors`.
+    #[tokio::test]
+    async fn a_checkout_git_cannot_open_keeps_the_old_output_and_names_the_cause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        committed_checkout(&root, &[("docs/notes.md", NOTES)]);
+        std::fs::write(
+            root.join(".git/config"),
+            "[core\n\trepositoryformatversion = x\n",
+        )
+        .unwrap();
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let store = Arc::new(InMemoryDerivedStore::new());
+        let wired = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        assert!(
+            crate::librarian::tools::derived_checkout(&wired).is_err(),
+            "precondition: the opt-in cannot be read"
+        );
+        let base = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            None,
+            Catalog::open_in_memory().unwrap(),
+        );
+        let base_out = super::super::reindex::call(&base, project_args())
+            .await
+            .unwrap();
+        let mut wired_out = super::super::reindex::call(&wired, project_args())
+            .await
+            .expect("a refused opt-in must not fail the reindex");
+        let d = wired_out
+            .as_object_mut()
+            .unwrap()
+            .remove("derived_embed")
+            .expect("the cause is reported in derived_embed");
+        let errs = errors(&d);
+        assert_eq!(errs.len(), 1, "{d}");
+        assert!(errs[0].contains("git cannot open the repository"), "{d}");
+        assert_eq!(n(&d, "chunks"), 0, "{d}");
+        assert_eq!(
+            serde_json::to_string(&wired_out).unwrap(),
+            serde_json::to_string(&base_out).unwrap(),
+            "the old phase's output is intact"
+        );
+        assert!(store.upsert_batches().is_empty());
     }
 
     /// An [`InMemoryDerivedStore`] under another store id: the store of one checkout.

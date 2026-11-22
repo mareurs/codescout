@@ -1,7 +1,7 @@
 //! The vectors sidecar `.codescout/derived.db.vectors`, beside `derived.db`: which chunk was
 //! embedded under which model and input hash (the markers). `derived.db`'s schema is not touched.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
@@ -101,6 +101,14 @@ pub fn markers(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The chunk ids of every marker of `store_id`, whatever model made it: what the store may hold a
+/// vector for, so a chunk that died under an older model is still found and its vector removed.
+pub fn marked_ids(conn: &Connection, store_id: &str) -> anyhow::Result<HashSet<String>> {
+    let mut stmt = conn.prepare_cached("SELECT chunk_id FROM marker WHERE store_id = ?1")?;
+    let rows = stmt.query_map([store_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Upsert `rows` (chunk id, input hash) as markers of `store_id` under `model_key`, in one
 /// transaction.
 pub fn record(
@@ -191,6 +199,25 @@ mod tests {
         let got = markers(&conn, "s1", "m1").unwrap();
         assert_eq!(got.len(), 1);
         assert!(got.contains_key("c"));
+    }
+
+    // mutation: filter by a model too, or drop the store_id filter.
+    #[test]
+    fn marked_ids_are_every_marker_of_the_store_whatever_its_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = open(&dir.path().join("v")).unwrap();
+        record(&mut conn, "s1", "m1", &[row("a", "h")]).unwrap();
+        record(&mut conn, "s1", "m2", &[row("b", "h")]).unwrap();
+        record(&mut conn, "s2", "m1", &[row("c", "h")]).unwrap();
+        let got = marked_ids(&conn, "s1").unwrap();
+        assert_eq!(
+            got,
+            ["a", "b"]
+                .into_iter()
+                .map(String::from)
+                .collect::<HashSet<_>>()
+        );
+        assert!(marked_ids(&conn, "s3").unwrap().is_empty());
     }
 
     // mutation: forget deletes across stores, or record inserts instead of upserting.

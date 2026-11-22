@@ -10,6 +10,11 @@ use crate::librarian::reindex_progress::{self, ReindexProgress};
 
 use super::ToolContext;
 
+/// How many entries the `embed_errors` sample shows (in the response and in the persisted
+/// `last_reindex_embed_errors_sample`), and the derived phase's `errors` with it, so the two caps
+/// cannot drift. The count beside each sample is exact.
+pub(super) const ERROR_SAMPLE: usize = 20;
+
 #[derive(Deserialize)]
 struct Args {
     repo: Option<String>,
@@ -828,7 +833,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // docs/issues/archive/2026-08-26-catalog-reindex-fails-closed-on-embedding-error.md
     if want_embeddings {
         let cat = ctx.catalog.lock();
-        let embed_error_sample: Vec<&String> = embed_errors.iter().take(20).collect();
+        let embed_error_sample: Vec<&String> = embed_errors.iter().take(ERROR_SAMPLE).collect();
         crate::librarian::catalog::gc::set_meta(
             &cat.conn,
             "last_reindex_embed_error_count",
@@ -844,23 +849,26 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     // The derived phase (E5a): after the old phase, which it leaves exactly as it was. It runs for
     // a checkout that has opted in to the derived index, at a scope that names that one checkout,
     // with an embedder and a derived store attached; otherwise `derived_embed` is absent and the
-    // output is the old phase's alone. A phase that cannot start is reported in its own `errors`,
-    // never as a failed reindex: the old phase's writes are committed by now, and its counts must
-    // reach the caller (the reason `embed_errors` collects rather than propagates).
+    // output is the old phase's alone. A phase that cannot start, and an opt-in that cannot be
+    // read (git cannot open the repository, or read its `HEAD` or committed `.gitignore`), are
+    // reported in `derived_embed.errors`, never as a failed reindex: the old phase's writes are
+    // committed by now, and its counts must reach the caller (the reason `embed_errors` collects
+    // rather than propagates).
     let derived_embed = match (
         effective_scope,
         ctx.embedding.as_ref(),
         ctx.derived_vectors.as_ref(),
     ) {
-        (Scope::Project | Scope::Repo, Some(svc), Some(_)) => match super::derived_checkout(ctx)? {
-            Some(project) => Some(
+        (Scope::Project | Scope::Repo, Some(svc), Some(_)) => match super::derived_checkout(ctx) {
+            Ok(Some(project)) => Some(
                 super::reindex_derived::run(ctx, project, svc, a.reembed.unwrap_or(false))
                     .await
                     .unwrap_or_else(|e| {
                         super::reindex_derived::DerivedEmbedReport::did_not_run(&e)
                     }),
             ),
-            None => None,
+            Ok(None) => None,
+            Err(e) => Some(super::reindex_derived::DerivedEmbedReport::did_not_run(&e)),
         },
         _ => None,
     };
@@ -1025,7 +1033,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         "embed_error_count": embed_errors.len(),
         // Capped at the same 20 as `unknown_sample`, and for the same reason: one
         // entry per queued artifact could be thousands. The COUNT is exact.
-        "embed_errors": embed_errors.iter().take(20).collect::<Vec<_>>(),
+        "embed_errors": embed_errors.iter().take(ERROR_SAMPLE).collect::<Vec<_>>(),
         "vector_delete_error_count": vector_delete_errors.len(),
         // Capped at 20 like `embed_errors`; the COUNT is exact.
         "vector_delete_errors": vector_delete_errors.iter().take(20).collect::<Vec<_>>(),
