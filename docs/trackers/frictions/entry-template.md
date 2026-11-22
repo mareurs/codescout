@@ -17,8 +17,11 @@ This tracker holds the template of a friction entry and the vocabularies of its 
 `param-confusion` · `missing-capability` · `silent-failure` · `discoverability` ·
 `hint-ineffective` · `latency` · `other`.
 
-**Status:** the statuses and what each means are in "Statuses and severity" of
-[the frictions ledger](../ledgers/frictions/readme.md).
+**Status:** the statuses are declared in the frontmatter of [the frictions ledger](../ledgers/frictions/readme.md),
+and its "Statuses and severity" section says what most of them mean. `fixed-verified` is a terminal
+status declared only in the frontmatter: a fix shipped and a re-measurement by
+`scripts/friction-probe.py` shows it, with the commit SHA (rule 4 of "Rules for entries" in the
+readme). The ledger's `check` requires an `FR-N` on an entry with that status.
 
 **Severity** (anchored on recovery cost, not on volume): `low` — recovers in one call;
 `med` — needs two or more calls, or routes around the tool; `high` — silent wrong result,

@@ -16,8 +16,8 @@
 //! `--old T --new T` or `{"old": …, "new": …}`; `close` takes the status after the entry and
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is
 //! closed already being refused. All take `--text FIELD SOURCE` and `--encoded` as `add` does. None
-//! commits: the answer is the key and the one `git add -- ':(literal)<path>' && git commit -m … --
-//! ':(literal)<path>'` line to run ([`commit_line`]).
+//! commits: the answer is the key and the one `git add -- <path> && git commit -m … -- <path>` line
+//! to run ([`commit_line`]).
 //!
 //! Input: `--title T`, `--kind K`, `--status S`, `--text <field> <source>` (repeatable, `-` is
 //! stdin), `--encoded`, or one JSON object as the first argument or on stdin, with the keys
@@ -1002,16 +1002,24 @@ pub async fn close(
     rewrite_run(root, key, RewriteVerb::Close, args, json, stdin).await
 }
 
-/// The line that commits a changed entry, as one line: `git add -- ':(literal)<path>' && git commit
-/// -m <message> -- ':(literal)<path>'`. The `add` is for an entry git does not track yet (a box
-/// whose readme does not say `commit: new-entries` leaves its entries untracked), and the pathspec
-/// after `--` commits that file alone, whatever else is staged. The `:(literal)` magic makes git
-/// read the path as a file name and not as a glob (`e[x].md` is not `ex.md`) or as pathspec magic
-/// (a name that starts with `:`). The verb prints the line and runs none of it. The message and the
-/// pathspec hold user text (the key of the box, the file stem of the entry), so each goes through
-/// [`shell_quote`] (the colon and the parentheses of the magic force the quotes); a text that
-/// cannot be one shell word on one line (a line break, a carriage return, a NUL) gives the reason
-/// there is no line.
+/// The line that commits a changed entry, as one line: `git add -- <path> && git commit -m <message>
+/// -- <path>`. The `add` is for an entry git does not track yet (a box whose readme does not say
+/// `commit: new-entries` leaves its entries untracked), and the pathspec after `--` commits that file
+/// alone, whatever else is staged. The verb prints the line and runs none of it. The message and the
+/// path hold user text (the key of the box, the file stem of the entry), so each goes through
+/// [`shell_quote`], which single-quotes a word that has a character outside `[A-Za-z0-9_@%+=:,./-]`;
+/// a text that cannot be one shell word on one line (a line break, a carriage return, a NUL) gives
+/// the reason there is no line.
+///
+/// The path is a pathspec as git reads it: a file name with glob characters (`e[x].md`) also
+/// matches the files the glob names. An entry key is a slug (`^[a-z0-9]+(-[a-z0-9]+)*$`), so the file
+/// of an entry made by a verb holds none; a file named by hand with glob characters is committed by
+/// hand. The line stays the plain form because the repository's own commit guards read it as typed:
+/// `scripts/post-index-change-stage-log.sh` compares the paths of the `git add` command line with the
+/// staged path as strings, so a `:(literal)` prefix leaves the staged path with no owner, and the
+/// guard then refuses the commit; and `GIT_LITERAL_PATHSPECS=1` in front of `git commit` reaches the
+/// hooks, where `pre-commit-dead-artifact-ids.sh` and `pre-commit-orphaned-citations.sh` list the
+/// staged files with the glob `-- '*.md'` and find none.
 fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, String> {
     let quoted = |what: &str, text: &str| {
         shell_quote(text).ok_or_else(|| {
@@ -1022,7 +1030,7 @@ fn commit_line(key: &str, verb: &str, entry: &str, rel: &str) -> Result<String, 
         "box key or entry key",
         &format!("docs(trackers): {key}: {verb} {entry}"),
     )?;
-    let path = quoted("path of the entry", &format!(":(literal){rel}"))?;
+    let path = quoted("path of the entry", rel)?;
     Ok(format!(
         "git add -- {path} && git commit -m {message} -- {path}"
     ))
@@ -1788,7 +1796,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             format!(
-                "2026-11-05-cache-policy\ngit add -- ':(literal){CACHE}' && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- ':(literal){CACHE}'\n"
+                "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}\n"
             )
         );
         let text = file_text(&r, CACHE);
@@ -1810,7 +1818,7 @@ mod tests {
             v,
             json!({
                 "done": true, "box": "k", "key": "2026-11-05-cache-policy", "path": CACHE,
-                "commit": format!("git add -- ':(literal){CACHE}' && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- ':(literal){CACHE}'"),
+                "commit": format!("git add -- {CACHE} && git commit -m 'docs(trackers): k: now 2026-11-05-cache-policy' -- {CACHE}"),
             })
         );
     }
@@ -1854,7 +1862,7 @@ mod tests {
         assert_eq!(
             out.stdout,
             format!(
-                "2026-11-05-cache-policy\ngit add -- ':(literal){CACHE}' && git commit -m 'docs(trackers): k: edit 2026-11-05-cache-policy' -- ':(literal){CACHE}'\n"
+                "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: edit 2026-11-05-cache-policy' -- {CACHE}\n"
             )
         );
         assert_eq!(
@@ -2229,7 +2237,7 @@ mod tests {
     fn the_commit_line_is_one_line_that_adds_then_commits_the_one_path() {
         assert_eq!(
             commit_line("k", "now", "2026-11-05-a", "docs/k/2026-11-05-a.md").unwrap(),
-            "git add -- ':(literal)docs/k/2026-11-05-a.md' && git commit -m 'docs(trackers): k: now 2026-11-05-a' -- ':(literal)docs/k/2026-11-05-a.md'"
+            "git add -- docs/k/2026-11-05-a.md && git commit -m 'docs(trackers): k: now 2026-11-05-a' -- docs/k/2026-11-05-a.md"
         );
     }
 
@@ -2290,43 +2298,86 @@ mod tests {
         );
     }
 
+    /// The repository's own commit guards read the printed line as typed: the recorder of
+    /// `git add` compares the paths on its command line with the staged path as strings, and the
+    /// foreign-index guard refuses a pathspec commit that captures a path with no owner. A peer's
+    /// staged file is in the index when the line runs.
+    // mutation: print `:(literal)<path>` in `commit_line`; the recorder then owns the path to no
+    // one, and the guard refuses the commit.
     #[test]
-    fn the_printed_line_commits_the_one_file_whose_name_git_would_read_as_a_glob_or_as_magic() {
-        // `e[x].md` as a glob is `ex.md`, and a name that starts with `:` is pathspec magic.
-        // Beside each: an untracked file the glob matches, and a file a peer staged.
-        for (rel, neighbour) in [("e[x].md", "ex.md"), (":colon.md", "colon.md")] {
-            let r = Repo::new();
-            committed_empty(&r);
-            r.write(rel, "text\n");
-            r.write(neighbour, "not mine\n");
-            r.write("peer.txt", "a peer's file\n");
-            git(r.path(), &["add", "peer.txt"]);
-            let line = commit_line("k", "now", "e-1", rel).unwrap();
-            let out = sh(r.path(), &line);
-            assert!(
-                out.status.success(),
-                "{line}\n{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert_eq!(
-                git(
-                    r.path(),
-                    &["show", "-z", "--name-only", "--format=", "HEAD"]
-                )
-                .trim_end_matches('\0'),
-                rel,
-                "{line}: the commit holds the one file"
-            );
-            assert_eq!(
-                git(r.path(), &["diff", "--cached", "--name-only"]),
-                "peer.txt",
-                "{line}: only the peer's file stays staged"
-            );
-            assert!(
-                git(r.path(), &["status", "--porcelain", "--", neighbour]).starts_with("??"),
-                "{line}: {neighbour} stays untracked"
-            );
+    #[cfg(target_os = "linux")]
+    fn the_printed_line_commits_through_the_repos_own_commit_guard() {
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+        let guard = scripts.join("pre-commit-foreign-index.sh");
+        let recorder = scripts.join("post-index-change-stage-log.sh");
+        assert!(
+            guard.exists() && recorder.exists(),
+            "the repo's two hook scripts"
+        );
+        let r = Repo::new();
+        let root = r.path();
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(root, &["config", k, v]);
         }
+        r.write("first.txt", "1\n");
+        git(root, &["add", "first.txt"]);
+        git(root, &["commit", "-q", "-m", "first"]);
+        // The scripts and what they source, behind the two hooks, as `install-hooks.sh` wires them.
+        let copy = std::process::Command::new("cp")
+            .arg("-r")
+            .arg(&scripts)
+            .arg(root.join("scripts"))
+            .status()
+            .unwrap();
+        assert!(copy.success(), "cp -r scripts");
+        for (hook, script) in [
+            ("post-index-change", "post-index-change-stage-log.sh"),
+            ("pre-commit", "pre-commit-foreign-index.sh"),
+        ] {
+            let path = root.join(".git/hooks").join(hook);
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let as_session = |sid: &str, line: &str| {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", line])
+                .current_dir(root)
+                .env("CLAUDE_CODE_SESSION_ID", sid);
+            for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(var);
+            }
+            cmd.output().unwrap()
+        };
+        let rel = "docs/k/2026-11-05-a.md";
+        r.write(rel, "text\n");
+        r.write("peer.txt", "a peer's file\n");
+        let peer = as_session("sid-peer", "git add -- peer.txt");
+        assert!(peer.status.success());
+
+        let line = commit_line("k", "now", "2026-11-05-a", rel).unwrap();
+        let out = as_session("sid-a", &line);
+
+        assert!(
+            out.status.success(),
+            "{line}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            git(root, &["show", "--name-only", "--format=", "HEAD"]),
+            rel
+        );
+        assert_eq!(git(root, &["diff", "--cached", "--name-only"]), "peer.txt");
     }
 
     #[test]
@@ -2396,7 +2447,7 @@ mod tests {
         assert_eq!(
                 out.stdout,
                 format!(
-                    "2026-11-05-cache-policy\ngit add -- ':(literal){CACHE}' && git commit -m 'docs(trackers): k: close 2026-11-05-cache-policy' -- ':(literal){CACHE}'\n"
+                    "2026-11-05-cache-policy\ngit add -- {CACHE} && git commit -m 'docs(trackers): k: close 2026-11-05-cache-policy' -- {CACHE}\n"
                 )
             );
         let text = file_text(&r, CACHE);
@@ -2437,7 +2488,7 @@ mod tests {
             v,
             json!({
                 "done": true, "box": "k", "key": "2026-11-06-retry-budget", "path": retry,
-                "commit": format!("git add -- ':(literal){retry}' && git commit -m 'docs(trackers): k: close 2026-11-06-retry-budget' -- ':(literal){retry}'"),
+                "commit": format!("git add -- {retry} && git commit -m 'docs(trackers): k: close 2026-11-06-retry-budget' -- {retry}"),
             })
         );
         let text = file_text(&r, retry);

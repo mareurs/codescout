@@ -27,7 +27,7 @@ Already done by part 1, so not in this plan: the shadowed-verb finding of `check
 - A `check` finding for a readme body above 2,000 bytes.
 - A refusal prints `NOT DONE — <reason>` and exits 2.
 - Core names are reserved: a script with a core name is never run.
-- `add` commits the entry it created when the readme says `commit: new-entries`, through `commit::commit_new_entries`. `now`, `edit` and `close` do not commit: each prints the one line `git add -- ':(literal)<path>' && git commit -m <msg> -- ':(literal)<path>'` to run (`:(literal)` makes git read the path as a file name, not a glob or pathspec magic; the message and the pathspec go through `util::text::shell_quote`; the entry may be untracked, and `git commit -- <untracked>` fails).
+- `add` commits the entry it created when the readme says `commit: new-entries`, through `commit::commit_new_entries`. `now`, `edit` and `close` do not commit: each prints the one line `git add -- <path> && git commit -m <msg> -- <path>` to run (the plain form, because the repository's own commit guards read the command as typed: a `:(literal)` prefix leaves the staged path with no owner in `post-index-change-stage-log.sh`, and `GIT_LITERAL_PATHSPECS=1` reaches the hooks and disarms the `-- '*.md'` listings of two pre-commit guards; the message and the path go through `util::text::shell_quote`; an entry key is a slug, so a file name made by a verb has no glob character, and a hand-written one is committed by hand; the entry may be untracked, and `git commit -- <untracked>` fails).
 - Each core verb run writes one `call:box` row (`usage_input` in `src/cli/boxes/mod.rs`) with the box key, the verb, the outcome and the error text of a refusal.
 - `<entry>` is a key, a fragment of a key, or a title that fits exactly one live entry (`read::resolve`).
 - Agent-facing text states the current situation only: no "no longer", "formerly", "was" (`src/prompts/README.md` rule 9).
@@ -106,13 +106,13 @@ Input classes the spec implies and no single task would think of. The task that 
 - Produces: `pub fn now(...)`, `pub fn edit(...)` in `write.rs`, same parameter shape as `add`. `now <entry> --text body -` or `{"text": "..."}`; `edit <entry> --old T --new T`, or the JSON `{"old":…,"new":…}`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `now_replaces_the_now_section_and_prints_the_commit_line` — the printed line is `git add -- ':(literal)<path>' && git commit -m <msg> -- ':(literal)<path>'`, one line, with the entry's repo-relative path; the file changed; nothing is staged.
+  - `now_replaces_the_now_section_and_prints_the_commit_line` — the printed line is `git add -- <path> && git commit -m <msg> -- <path>`, one line, with the entry's repo-relative path; the file changed; nothing is staged.
   - `now_adds_the_section_to_an_entry_that_has_none`. (Review Focus 4)
   - `edit_replaces_one_occurrence`; `edit_with_old_found_zero_times_refuses_and_says_so`; `edit_with_old_found_twice_refuses_and_says_how_many`. (Review Focus 4)
   - `now_and_edit_name_the_candidates_when_the_entry_fits_two_live_entries` (the `read::resolve` tie text passes through).
   - `now_in_a_linked_worktree_is_refused`. (Review Focus 1)
 - [ ] **Step 2: Run to see FAIL.** `scripts/with-slot.sh cargo test --lib -- cli::boxes::write::` — FAIL.
-- [ ] **Step 3: Implement `now` and `edit`** over `resolve` and `box_now`/`box_edit`. The commit line prints through the same function `promote` uses today (read `.codescout/scripts/frictions/promote.py` for its exact text; do not invent a new form).
+- [ ] **Step 3: Implement `now` and `edit`** over `resolve` and `box_now`/`box_edit`. The commit line is one line, `git add -- <path> && git commit -m <msg> -- <path>`, built by `commit_line` in `write.rs`; `promote.py` prints the same two commands on two lines (`git add -- {path}` and `git commit -m "..." -- {path}`), so the guards see the same form from both.
 - [ ] **Step 4: Add both to `CORE`; add their lines to `CARD`.** 800-byte test stays green.
 - [ ] **Step 5: Run, then commit** `feat(box): core now and edit`.
 

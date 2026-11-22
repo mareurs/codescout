@@ -440,7 +440,7 @@ fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
     let path = format!("docs/trackers/ledgers/l/{key}.md");
     for verb in ["now", "edit", "close"] {
         let line = format!(
-            "git add -- ':(literal){path}' && git commit -m 'docs(trackers): l: {verb} {key}' -- ':(literal){path}'"
+            "git add -- {path} && git commit -m 'docs(trackers): l: {verb} {key}' -- {path}"
         );
         assert_eq!(
             stderr.lines().filter(|l| *l == line).count(),
@@ -2808,7 +2808,7 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let lines: Vec<&str> = stdout.lines().collect();
     let commit = format!(
-        "git add -- ':(literal){rel}' && git commit -m 'docs(trackers): residuals: now {key}' -- ':(literal){rel}'"
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: now {key}' -- {rel}"
     );
     assert_eq!(lines, [key.as_str(), commit.as_str()], "{stdout}");
     let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
@@ -2844,7 +2844,7 @@ fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() 
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let commit = format!(
-        "git add -- ':(literal){rel}' && git commit -m 'docs(trackers): residuals: edit {key}' -- ':(literal){rel}'"
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: edit {key}' -- {rel}"
     );
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
@@ -2924,7 +2924,7 @@ fn the_printed_line_commits_an_entry_that_git_does_not_track_yet() {
         let line = stdout.lines().nth(1).unwrap();
         assert_eq!(stdout.lines().count(), 2, "one line: {stdout}");
         assert!(
-            line.starts_with(&format!("git add -- ':(literal){rel}' && git commit -m ")),
+            line.starts_with(&format!("git add -- {rel} && git commit -m ")),
             "{line}"
         );
         // A file that a peer staged stays out of the commit.
@@ -3088,7 +3088,7 @@ fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     let commit = format!(
-        "git add -- ':(literal){rel}' && git commit -m 'docs(trackers): residuals: close {key}' -- ':(literal){rel}'"
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: close {key}' -- {rel}"
     );
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
