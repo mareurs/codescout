@@ -10,15 +10,20 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde::Serialize;
 
 use super::batch::{self, BatchRecord, Chain, RecordSet, Verdict, BATCH_DIR};
 use super::commit::{commit_blobs, head_moved, CommitOutcome, Git, StagedBlob};
-use crate::librarian::session_registry::ClaimLiveness;
+use super::{BoxArgs, Evaluated, Session};
+use crate::cli::hot_view::{one_line, Outcome};
+use crate::librarian::session_registry::{
+    default_profile_dirs, ClaimLiveness, RealProcProbe, SessionRegistry,
+};
 
 /// Who runs a flush, and so which chains it takes. A chain is taken whole, whatever sessions it
 /// holds.
@@ -63,6 +68,8 @@ pub struct FlushReport {
     pub sha: Option<String>,
     /// The paths the commit carries; their records are gone.
     pub committed: Vec<String>,
+    /// The boxes of the committed paths, sorted, each once.
+    pub boxes: Vec<String>,
     /// The paths whose working file already matches `HEAD`: their records are gone, nothing was
     /// committed for them.
     pub done: Vec<String>,
@@ -269,10 +276,7 @@ fn head_commit(root: &Path) -> Result<String> {
         .output()
         .context("cannot run git rev-parse")?;
     if !out.status.success() {
-        bail!(
-            "HEAD names no commit: the repository has no commit yet, and a flush commits on top \
-             of HEAD; make the first commit, then run the flush again"
-        );
+        return Err(NoCommit.into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -334,6 +338,15 @@ fn commit_eligible(
             report.failed = Some(reason)
         }
     }
+    let committed: BTreeSet<&str> = report.committed.iter().map(String::as_str).collect();
+    report.boxes = eligible
+        .iter()
+        .filter(|c| committed.contains(c.path.as_str()))
+        .filter_map(|c| c.records.last())
+        .map(|r| r.box_key.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     Ok(())
 }
 
@@ -384,6 +397,331 @@ fn co_authors(who: &Flusher, chains: &[&Chain]) -> Vec<String> {
         Flusher::DeadSweep => {}
     }
     sessions.into_iter().collect()
+}
+
+/// The repository has no commit yet: a refusal of the flush, which commits on top of `HEAD`.
+#[derive(Debug)]
+pub struct NoCommit;
+
+impl fmt::Display for NoCommit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "HEAD names no commit: the repository has no commit yet, and a flush commits on top \
+             of HEAD; make the first commit, then run the flush again",
+        )
+    }
+}
+
+impl std::error::Error for NoCommit {}
+
+// ---- the command line ---------------------------------------------------------------------
+
+/// The usage of `codescout box flush`.
+pub const FLUSH_USAGE: &str = concat!(
+    "codescout box flush [--session <id>] [--json]\n",
+    "  commit the entries this session wrote in batched boxes in one commit, and the entries of\n",
+    "  sessions that are gone in another\n",
+    "  the session is CLAUDE_CODE_SESSION_ID; --session must name the same id\n",
+    "  exit 0 flush ran (stuck paths are printed, not errors); 1 the commit step failed; 2 NOT DONE\n",
+);
+
+/// Whether the call is `codescout box flush`.
+pub(super) fn is_flush(args: &BoxArgs) -> bool {
+    args.key.as_deref() == Some("flush")
+}
+
+/// What the words after `flush` ask for.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Ask {
+    /// The usage, and no flush.
+    Help,
+    /// A flush, for the id of `--session` when given.
+    Flush { session: Option<String> },
+}
+
+/// The words after `flush`: `--session <id>` (or `--session=<id>`), `--json` (the call's own, read
+/// elsewhere) and a request for help. Anything else is an error text, one line.
+pub(super) fn parse_words(words: &[String]) -> Result<Ask, String> {
+    let mut session: Option<String> = None;
+    let mut help = false;
+    let mut it = words.iter();
+    while let Some(w) = it.next() {
+        let given = match w.as_str() {
+            "--json" => continue,
+            "--help" | "-h" => {
+                help = true;
+                continue;
+            }
+            "--session" => it.next().cloned().unwrap_or_default(),
+            _ => match w.strip_prefix("--session=") {
+                Some(id) => id.to_string(),
+                None => {
+                    return Err(format!(
+                        "flush takes --session <id>, --json and --help only; {w:?} is none of them"
+                    ))
+                }
+            },
+        };
+        if given.is_empty() {
+            return Err("--session needs a session id".into());
+        }
+        if session.replace(given).is_some() {
+            return Err("--session is given twice".into());
+        }
+    }
+    Ok(if help {
+        Ask::Help
+    } else {
+        Ask::Flush { session }
+    })
+}
+
+/// The session the flush is for: the id of the environment. The repository's commit hooks stamp
+/// `Session-Id` from the environment, so a flush for another id would name that session nowhere:
+/// `--session` may only repeat the environment id. The error is the reason of a `NOT DONE` line.
+pub(super) fn session_for(flag: Option<&str>, env_id: Option<&str>) -> Result<String, String> {
+    match (flag, env_id) {
+        (None, Some(env)) => Ok(env.to_string()),
+        (Some(flag), Some(env)) if flag == env => Ok(env.to_string()),
+        (Some(flag), Some(env)) => Err(format!(
+            "flush needs a session id; --session {flag} differs from CLAUDE_CODE_SESSION_ID {env}, \
+             and the commit hooks stamp Session-Id from the environment, so a flush for {flag} \
+             would name that session nowhere"
+        )),
+        (Some(flag), None) => Err(format!(
+            "flush needs a session id; CLAUDE_CODE_SESSION_ID is not set, and --session {flag} \
+             cannot stand in for it: the commit hooks stamp Session-Id from the environment"
+        )),
+        (None, None) => Err(
+            "flush needs a session id; CLAUDE_CODE_SESSION_ID is not set, so run \
+                             it inside a Claude Code session"
+                .into(),
+        ),
+    }
+}
+
+/// The flush of the session `id`, then a sweep of the sessions that are gone. The sweep runs only
+/// when the first run returned, and its result never replaces the first one.
+async fn run_both(
+    root: &Path,
+    id: &str,
+    pid: Option<i64>,
+    liveness: &dyn Fn(&str) -> Liveness,
+    held: &dyn Fn(&str) -> bool,
+    now: SystemTime,
+) -> (Result<FlushReport>, Option<Result<FlushReport>>) {
+    let who = Flusher::Session {
+        id: id.to_string(),
+        pid,
+    };
+    let own = flush(root, &who, liveness, held, now).await;
+    if own.is_err() {
+        return (own, None);
+    }
+    let swept = flush(root, &Flusher::DeadSweep, liveness, held, now).await;
+    (own, Some(swept))
+}
+
+/// The seven leading characters of a commit id.
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+/// The lines one run prints: the commit, what stands, what moved, what failed, the stuck chains.
+/// `swept` marks the sweep, whose failed commit step is a `sweep:` line, never the command's.
+fn run_lines(r: &FlushReport, swept: bool, lines: &mut Vec<String>) {
+    if !r.committed.is_empty() {
+        let id = r.sha.as_deref().map_or("commit id unknown", short);
+        let of = if swept {
+            " (sessions that are gone)"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "committed {} entries in {}: {id}{of}",
+            r.committed.len(),
+            r.boxes.join(", ")
+        ));
+        lines.extend(r.committed.iter().map(|p| format!("  {p}")));
+    }
+    if let Some(stands) = &r.stands {
+        lines.push(format!("stands: {stands}"));
+    }
+    if let Some(moved) = &r.moved {
+        lines.push(format!("NOT COMMITTED — {moved}"));
+    }
+    if let Some(failed) = &r.failed {
+        lines.push(if swept {
+            format!("sweep: {failed}")
+        } else {
+            format!("failed: {failed}")
+        });
+    }
+    lines.extend(r.stuck.iter().map(|(p, why)| format!("stuck: {p}: {why}")));
+}
+
+/// The text of a flush that ran: the lines of each run, the torn lines of both once, the count of
+/// dropped chains, `nothing to commit` when no run had anything, and the sweep's error.
+fn render(own: &FlushReport, swept: Option<&FlushReport>, sweep_error: Option<&str>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    run_lines(own, false, &mut lines);
+    if let Some(s) = swept {
+        run_lines(s, true, &mut lines);
+    }
+    let torn: BTreeSet<&(String, usize)> = own
+        .torn
+        .iter()
+        .chain(swept.iter().flat_map(|s| s.torn.iter()))
+        .collect();
+    lines.extend(
+        torn.into_iter()
+            .map(|(file, line)| format!("torn: {file}:{line} skipped")),
+    );
+    let dropped = own.done.len() + swept.map_or(0, |s| s.done.len());
+    if dropped > 0 {
+        lines.push(format!(
+            "dropped the records of {dropped} paths the working tree already matches"
+        ));
+    }
+    let nothing = |r: &FlushReport| {
+        r.committed.is_empty()
+            && r.done.is_empty()
+            && r.stuck.is_empty()
+            && r.stands.is_none()
+            && r.moved.is_none()
+            && r.failed.is_none()
+    };
+    if nothing(own) && swept.is_none_or(nothing) {
+        lines.push("nothing to commit".into());
+    }
+    if let Some(e) = sweep_error {
+        lines.push(format!("sweep: {e}"));
+    }
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// What the command prints and exits with, from the result of the flush and of the sweep, and the
+/// reason of a refusal or failure for the usage row. Exit 0: the flush ran (stuck paths and a
+/// moved `HEAD` are printed, not errors). Exit 1: the commit step failed, or the flush returned an
+/// error. Exit 2: the repository has no commit. The sweep's errors are a `sweep:` line.
+pub(super) fn conclude(
+    own: Result<FlushReport>,
+    swept: Option<Result<FlushReport>>,
+    json: bool,
+) -> (Outcome, String) {
+    let own = match own {
+        Ok(r) => r,
+        Err(e) => {
+            let reason = one_line(&e);
+            if e.downcast_ref::<NoCommit>().is_some() {
+                return (super::not_done(json, &reason), reason);
+            }
+            let stdout = if json {
+                format!("{}\n", serde_json::json!({"flush": null, "error": reason}))
+            } else {
+                format!("failed: {reason}\n")
+            };
+            return (Outcome { code: 1, stdout }, reason);
+        }
+    };
+    let (swept, sweep_error) = match swept {
+        Some(Ok(r)) => (Some(r), None),
+        Some(Err(e)) => (None, Some(one_line(&e))),
+        None => (None, None),
+    };
+    let stdout = if json {
+        format!(
+            "{}\n",
+            serde_json::json!({"flush": own, "sweep": swept, "sweep_error": sweep_error})
+        )
+    } else {
+        render(&own, swept.as_ref(), sweep_error.as_deref())
+    };
+    let reason = own
+        .failed
+        .as_deref()
+        .map(|f| f.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    let code = i32::from(own.failed.is_some());
+    (Outcome { code, stdout }, reason)
+}
+
+/// `codescout box flush` below the project lookup: parse the words, take the session id from
+/// `env_id`, flush for it and sweep, and decide the answer ([`conclude`]). A refusal is `NOT DONE`.
+pub(super) async fn flush_command(
+    root: &Path,
+    words: &[String],
+    env_id: Option<&str>,
+    json: bool,
+    liveness: &dyn Fn(&str) -> Liveness,
+    held: &dyn Fn(&str) -> bool,
+    now: SystemTime,
+) -> (Outcome, String) {
+    let refuse = |reason: String| (super::not_done(json, &reason), reason);
+    let flag = match parse_words(words) {
+        Err(e) => return refuse(e),
+        Ok(Ask::Help) => {
+            let stdout = super::help_stdout(json, FLUSH_USAGE.to_string());
+            return (Outcome { code: 0, stdout }, String::new());
+        }
+        Ok(Ask::Flush { session }) => session,
+    };
+    let id = match session_for(flag.as_deref(), env_id) {
+        Ok(id) => id,
+        Err(e) => return refuse(e),
+    };
+    // The pid of the process that owns the session, when the registry names it: a record written
+    // before a `/clear` carries another id and the same pid.
+    let pid = match liveness(&id) {
+        Liveness::Live { pid } => Some(pid),
+        Liveness::Dead | Liveness::Unknown => None,
+    };
+    let (own, swept) = run_both(root, &id, pid, liveness, held, now).await;
+    conclude(own, swept, json)
+}
+
+/// Run `codescout box flush`. It is not a session's first box call: no card is printed and no first
+/// call is recorded, so the core is never asked. The root is the git root of the call, the
+/// registry is the machine's, and a hold is `refs/holds/<id>` of the repository.
+pub(super) async fn flush_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let json = super::wants_json(args);
+    let root = match super::project_root(args, cwd) {
+        Ok(root) => root,
+        Err(e) => {
+            let reason = one_line(&e);
+            return Evaluated {
+                outcome: super::not_done(json, &reason),
+                root: None,
+                reason,
+            };
+        }
+    };
+    let mut words: Vec<String> = args.verb.iter().chain(args.args.iter()).cloned().collect();
+    if args.help {
+        words.push("--help".into());
+    }
+    let registry =
+        crate::platform::home_dir().map(|home| SessionRegistry::load(&default_profile_dirs(&home)));
+    let liveness = |sid: &str| match &registry {
+        Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
+        None => Liveness::Unknown,
+    };
+    let held = |sid: &str| hold_exists(&root, sid);
+    let (outcome, reason) = flush_command(
+        &root,
+        &words,
+        session.id.as_deref(),
+        json,
+        &liveness,
+        &held,
+        SystemTime::now(),
+    )
+    .await;
+    Evaluated {
+        outcome,
+        root: Some(root),
+        reason,
+    }
 }
 
 #[cfg(test)]
@@ -1206,5 +1544,481 @@ mod tests {
             reason: crate::librarian::session_registry::DeadReason::ProcessGone,
         };
         assert_eq!(liveness_of(&dead), Liveness::Dead);
+    }
+
+    // ---- the command line ----------------------------------------------------------------------
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn flush_for(session: Option<&str>) -> Result<Ask, String> {
+        Ok(Ask::Flush {
+            session: session.map(str::to_string),
+        })
+    }
+
+    // mutation: take a word that is neither --session, --json nor help as a session id.
+    #[test]
+    fn the_words_after_flush_are_session_json_and_help_only() {
+        assert_eq!(parse_words(&words(&[])), flush_for(None));
+        assert_eq!(
+            parse_words(&words(&["--session", "s1"])),
+            flush_for(Some("s1"))
+        );
+        assert_eq!(
+            parse_words(&words(&["--session=s1", "--json"])),
+            flush_for(Some("s1"))
+        );
+        assert_eq!(
+            parse_words(&words(&["--json", "--session", "s1"])),
+            flush_for(Some("s1"))
+        );
+        assert_eq!(parse_words(&words(&["--json"])), flush_for(None));
+        assert_eq!(parse_words(&words(&["--help"])), Ok(Ask::Help));
+        assert_eq!(parse_words(&words(&["-h"])), Ok(Ask::Help));
+        for bad in [
+            &["--session"][..],
+            &["--session", ""],
+            &["--session="],
+            &["--session", "a", "--session", "b"],
+            &["--sesion", "a"],
+            &["s1"],
+        ] {
+            let err = parse_words(&words(bad)).expect_err(&format!("{bad:?}"));
+            assert!(!err.contains('\n'), "one line: {err}");
+        }
+    }
+
+    // mutation: drop the equality check, or accept a flag when the environment id is unset.
+    #[test]
+    fn the_session_id_is_the_environment_id_and_a_flag_may_only_repeat_it() {
+        assert_eq!(session_for(None, Some("s1")), Ok("s1".to_string()));
+        assert_eq!(session_for(Some("s1"), Some("s1")), Ok("s1".to_string()));
+        let unset = session_for(None, None).unwrap_err();
+        assert!(unset.starts_with("flush needs a session id; "), "{unset}");
+        assert!(unset.contains("CLAUDE_CODE_SESSION_ID"), "{unset}");
+        // A flag cannot stand in for the environment: the hooks stamp `Session-Id` from it.
+        let flag_only = session_for(Some("s1"), None).unwrap_err();
+        assert!(
+            flag_only.starts_with("flush needs a session id; "),
+            "{flag_only}"
+        );
+        assert!(flag_only.contains("s1"), "{flag_only}");
+        let differ = session_for(Some("s2"), Some("s1")).unwrap_err();
+        assert!(differ.starts_with("flush needs a session id; "), "{differ}");
+        assert!(differ.contains("s1") && differ.contains("s2"), "{differ}");
+    }
+
+    fn committed_report() -> FlushReport {
+        FlushReport {
+            sha: Some("0123456789abcdef0123456789abcdef01234567".into()),
+            committed: vec![A.into(), OLD.into()],
+            boxes: vec!["bugs".into(), "frictions".into()],
+            ..FlushReport::default()
+        }
+    }
+
+    // mutation: print the full id, or the paths unindented, or drop the box list.
+    #[test]
+    fn a_commit_prints_its_count_boxes_short_id_and_paths() {
+        let (out, reason) = conclude(Ok(committed_report()), None, false);
+        assert_eq!(out.code, 0);
+        assert_eq!(
+            out.stdout,
+            format!("committed 2 entries in bugs, frictions: 0123456\n  {A}\n  {OLD}\n")
+        );
+        assert_eq!(reason, "");
+    }
+
+    // mutation: print a line when nothing is pending, or none when something is.
+    #[test]
+    fn a_flush_with_nothing_pending_says_so() {
+        let (out, _) = conclude(Ok(FlushReport::default()), None, false);
+        assert_eq!((out.code, out.stdout.as_str()), (0, "nothing to commit\n"));
+        // Records that only the working tree already settled are something.
+        let done = FlushReport {
+            done: vec![A.into()],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(done), None, false);
+        assert!(!out.stdout.contains("nothing to commit"), "{}", out.stdout);
+    }
+
+    // mutation: print the done paths one by one, or print the dropped line for none.
+    #[test]
+    fn done_stuck_and_torn_chains_are_one_line_each_and_exit_0() {
+        let report = FlushReport {
+            done: vec![A.into(), B.into()],
+            stuck: vec![(OLD.into(), "HEAD holds a version nobody recorded".into())],
+            torn: vec![("s1.jsonl".into(), 2)],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(report), None, false);
+        assert_eq!(out.code, 0, "stuck paths are printed, not errors");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(
+            lines.contains(&"dropped the records of 2 paths the working tree already matches"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&format!("stuck: {OLD}: HEAD holds a version nobody recorded").as_str()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"torn: s1.jsonl:2 skipped"), "{lines:?}");
+        assert!(
+            !out.stdout.contains(A),
+            "a done path is not listed: {lines:?}"
+        );
+        assert_eq!(lines.len(), 3, "{lines:?}");
+    }
+
+    // mutation: print a committed line for a moved HEAD, or exit non-zero.
+    #[test]
+    fn a_moved_head_is_its_own_line_with_no_committed_line_and_exit_0() {
+        let report = FlushReport {
+            moved: Some("HEAD moved during the commit (it was abc); nothing was committed".into()),
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(report), None, false);
+        assert_eq!(out.code, 0);
+        assert_eq!(
+            out.stdout,
+            "NOT COMMITTED — HEAD moved during the commit (it was abc); nothing was committed\n"
+        );
+    }
+
+    // mutation: exit 0 for a failed commit step, or print its reason without the reason row.
+    #[test]
+    fn a_failed_commit_step_exits_1_and_names_the_reason() {
+        let report = FlushReport {
+            failed: Some("git commit refused: no commits today".into()),
+            ..FlushReport::default()
+        };
+        let (out, reason) = conclude(Ok(report), None, false);
+        assert_eq!(out.code, 1);
+        assert_eq!(out.stdout, "failed: git commit refused: no commits today\n");
+        assert_eq!(reason, "git commit refused: no commits today");
+    }
+
+    // mutation: drop the stands text, or exit non-zero for it.
+    #[test]
+    fn a_commit_that_stands_prints_its_note_and_the_commit_line() {
+        let report = FlushReport {
+            sha: None,
+            committed: vec![A.into()],
+            boxes: vec!["bugs".into()],
+            stands: Some("git commit succeeded but its commit cannot be identified".into()),
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(report), None, false);
+        assert_eq!(out.code, 0);
+        assert!(
+            out.stdout.contains("stands: git commit succeeded but"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.starts_with("committed 1 entries in bugs: "),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: let the sweep's error fail the command or hide the flush's result.
+    #[test]
+    fn a_sweep_that_fails_is_a_line_and_never_a_failure_of_the_command() {
+        let (out, reason) = conclude(
+            Ok(committed_report()),
+            Some(Err(anyhow::anyhow!("a session file is unreadable"))),
+            false,
+        );
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.starts_with("committed 2 entries"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|l| l == "sweep: a session file is unreadable"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(reason, "");
+        // The sweep's own failed commit step is a line too.
+        let failed = FlushReport {
+            failed: Some("git commit refused".into()),
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(committed_report()), Some(Ok(failed)), false);
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            out.stdout.lines().any(|l| l == "sweep: git commit refused"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: read a repository with no commit as a failure (exit 1), or any error as a refusal.
+    #[test]
+    fn an_error_of_the_flush_exits_1_and_a_missing_commit_is_a_refusal() {
+        let (out, reason) = conclude(Err(anyhow::anyhow!("the lock is busy")), None, false);
+        assert_eq!(out.code, 1);
+        assert_eq!(out.stdout, "failed: the lock is busy\n");
+        assert_eq!(reason, "the lock is busy");
+        let (out, reason) = conclude(Err(NoCommit.into()), None, false);
+        assert_eq!(out.code, 2);
+        assert!(
+            out.stdout.starts_with("NOT DONE — HEAD names no commit"),
+            "{}",
+            out.stdout
+        );
+        assert!(reason.starts_with("HEAD names no commit"), "{reason}");
+    }
+
+    // mutation: print the torn lines of both runs, or omit the sweep from --json.
+    #[test]
+    fn json_carries_the_report_of_each_run() {
+        let sweep = FlushReport {
+            committed: vec![B.into()],
+            torn: vec![("s1.jsonl".into(), 2)],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(committed_report()), Some(Ok(sweep)), true);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(
+            v["flush"]["sha"],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+        assert_eq!(v["flush"]["committed"], serde_json::json!([A, OLD]));
+        assert_eq!(v["sweep"]["committed"], serde_json::json!([B]));
+        assert!(v["sweep_error"].is_null(), "{v}");
+        let (out, _) = conclude(
+            Ok(FlushReport::default()),
+            Some(Err(anyhow::anyhow!("boom"))),
+            true,
+        );
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert!(v["sweep"].is_null(), "{v}");
+        assert_eq!(v["sweep_error"], "boom");
+        assert_eq!(out.code, 0);
+    }
+
+    // The same torn line is in both runs' reports and is printed once.
+    #[test]
+    fn a_torn_line_both_runs_saw_is_printed_once() {
+        let torn = FlushReport {
+            torn: vec![("s1.jsonl".into(), 2)],
+            ..FlushReport::default()
+        };
+        let (out, _) = conclude(Ok(torn.clone()), Some(Ok(torn)), false);
+        assert_eq!(out.stdout.matches("torn: s1.jsonl:2 skipped").count(), 1);
+    }
+
+    fn command(
+        t: &T,
+        w: &[&str],
+        env_id: Option<&str>,
+        liveness: &dyn Fn(&str) -> Liveness,
+        now: SystemTime,
+    ) -> (crate::cli::hot_view::Outcome, String) {
+        futures_block(flush_command(
+            t.repo.path(),
+            &words(w),
+            env_id,
+            w.contains(&"--json"),
+            liveness,
+            &never,
+            now,
+        ))
+    }
+
+    fn futures_block<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    // mutation: flush for the flag's id, or without an environment id.
+    #[test]
+    fn the_command_refuses_without_a_session_id_or_with_a_flag_that_differs() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        let records = file_text(&t, "s1").unwrap();
+        let before = head(&t);
+        for (w, env_id, needle) in [
+            (&[][..], None, "CLAUDE_CODE_SESSION_ID"),
+            (&["--session", "s1"][..], None, "s1"),
+            (&["--session", "s2"][..], Some("s1"), "s2"),
+            (&["extra"][..], Some("s1"), "\"extra\""),
+        ] {
+            let (out, reason) = command(&t, w, env_id, &live, SystemTime::now());
+            assert_eq!(out.code, 2, "{w:?}: {}", out.stdout);
+            assert!(
+                out.stdout.starts_with("NOT DONE — "),
+                "{w:?}: {}",
+                out.stdout
+            );
+            assert!(out.stdout.contains(needle), "{w:?}: {}", out.stdout);
+            assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
+            assert!(!reason.is_empty());
+        }
+        assert_eq!(head(&t), before, "nothing was committed");
+        assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+        // Under --json the refusal is one object.
+        let (out, _) = command(&t, &["--json"], None, &live, SystemTime::now());
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(out.code, 2);
+        assert!(
+            v["not_done"].as_str().unwrap().starts_with("flush needs"),
+            "{v}"
+        );
+    }
+
+    // mutation: skip the sweep, or give the flusher a pid the registry did not name.
+    #[test]
+    fn the_command_flushes_the_session_then_sweeps_the_sessions_that_are_gone() {
+        let t = repo();
+        add(&t, "mine", A, "a\n", 1);
+        write_as(&t, "gone", Some(9), "bugs", "new", B, Some("b\n"), 2);
+        let before = commits(&t);
+        let registry = |s: &str| match s {
+            "mine" => Liveness::Live { pid: 7 },
+            _ => Liveness::Dead,
+        };
+        // An hour and a bit on, so the quiet rule of the sweep holds for the session file.
+        let later = SystemTime::now() + SWEEP_QUIET + Duration::from_secs(60);
+        let (out, _) = command(&t, &[], Some("mine"), &registry, later);
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(
+            commits(&t),
+            before + 2,
+            "one commit per run: {}",
+            out.stdout
+        );
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(show(&t, B), "b");
+        assert_eq!(file_text(&t, "mine"), None);
+        assert_eq!(file_text(&t, "gone"), None);
+        assert_eq!(
+            out.stdout.matches("committed 1 entries in bugs: ").count(),
+            2,
+            "{}",
+            out.stdout
+        );
+    }
+
+    // mutation: pass the flusher no pid when the registry names one.
+    #[test]
+    fn the_flusher_carries_the_pid_the_registry_names() {
+        let t = repo();
+        // Records of the id from before a `/clear`: another id, the pid of the live process.
+        write_as(
+            &t,
+            "before-clear",
+            Some(7),
+            "bugs",
+            "new",
+            A,
+            Some("a\n"),
+            1,
+        );
+        let registry = |s: &str| match s {
+            "after-clear" => Liveness::Live { pid: 7 },
+            _ => Liveness::Unknown,
+        };
+        let (out, _) = command(&t, &[], Some("after-clear"), &registry, SystemTime::now());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(file_text(&t, "before-clear"), None);
+    }
+
+    fn flush_args(rest: &[&str]) -> BoxArgs {
+        BoxArgs {
+            key: Some("flush".into()),
+            verb: rest.first().map(|s| s.to_string()),
+            args: rest.iter().skip(1).map(|s| s.to_string()).collect(),
+            project: None,
+            json: false,
+            help: false,
+        }
+    }
+
+    // mutation: leave `flush` out of the root commands, so a box of that name could be opened.
+    #[test]
+    fn flush_is_routed_as_the_binarys_own_command() {
+        use super::super::{answer_of, evaluate, is_root_command, usage_input, wants_json, Answer};
+        let args = flush_args(&["--session", "s1", "--json"]);
+        assert!(is_flush(&args));
+        assert!(is_root_command(&args));
+        assert_eq!(answer_of(&args), Answer::Whole);
+        assert!(wants_json(&args), "a --json after the first word counts");
+        assert!(!is_flush(&BoxArgs {
+            key: Some("bugs".into()),
+            ..flush_args(&[])
+        }));
+        // One row of the usage log, as the verb `flush` of no box, with the words it took.
+        let row = usage_input(&args).unwrap();
+        assert_eq!(row["key"], serde_json::Value::Null);
+        assert_eq!(row["verb"], "flush");
+        assert_eq!(row["args"], serde_json::json!(["--session", "s1"]));
+        // The synchronous path never flushes.
+        let t = repo();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 22).unwrap();
+        let out = evaluate(
+            &flush_args(&[]),
+            t.repo.path(),
+            day,
+            Err("no binary in a test"),
+        );
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
+    }
+
+    // mutation: ask `first_box_call` in `flush_run`, which records the call and prints a card.
+    #[test]
+    fn a_flush_is_not_a_first_box_call() {
+        use super::super::core::first_box_call;
+        let t = repo();
+        add(&t, "flush-first-call", A, "a\n", 1);
+        let hints = tempfile::tempdir().unwrap();
+        let session = Session::new(
+            Some("flush-first-call".into()),
+            Some(hints.path().to_path_buf()),
+        );
+        let done = futures_block(flush_run(&flush_args(&[]), t.repo.path(), &session));
+        assert_eq!(done.outcome.code, 0, "{}", done.outcome.stdout);
+        assert!(
+            done.outcome
+                .stdout
+                .starts_with("committed 1 entries in bugs: "),
+            "no card first: {}",
+            done.outcome.stdout
+        );
+        assert_eq!(show(&t, A), "a");
+        assert_eq!(
+            done.root.as_deref(),
+            Some(t.repo.path().canonicalize().unwrap().as_path())
+        );
+        // The call recorded nothing: the next box call is still the first one.
+        assert!(first_box_call(&session), "flush recorded a first call");
+    }
+
+    // mutation: print the usage and then flush, or flush for a help request.
+    #[test]
+    fn help_prints_the_usage_and_flushes_nothing() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        let before = head(&t);
+        for w in [&["--help"][..], &["-h"]] {
+            let (out, _) = command(&t, w, Some("s1"), &live, SystemTime::now());
+            assert_eq!((out.code, out.stdout.as_str()), (0, FLUSH_USAGE), "{w:?}");
+        }
+        assert_eq!(head(&t), before);
+        assert!(file_text(&t, "s1").is_some());
     }
 }

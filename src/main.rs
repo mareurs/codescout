@@ -243,6 +243,11 @@ enum Commands {
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
     /// prints the commit line. `codescout box new -h` prints its usage.
     ///
+    /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
+    /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.
+    /// The session is `CLAUDE_CODE_SESSION_ID`; `--session` must name the same id. Exit 0 flush
+    /// ran (stuck paths are printed, not errors); 1 the commit step failed; 2 `NOT DONE`.
+    ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.
     #[command(name = "box")]

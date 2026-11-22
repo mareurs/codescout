@@ -1724,15 +1724,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (help, new, scratch, decisions, timeline)",
+            "the key \"new\" is reserved (decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (help, new, scratch, decisions, timeline)",
+            "the key \"help\" is reserved (decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (help, new, scratch, decisions, timeline)",
+            "the key \"scratch\" is reserved (decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -2325,7 +2325,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (help, new, scratch, decisions, timeline); give another key",
+        "the key \"new\" is reserved (decisions, flush, help, new, scratch, timeline); give another key",
         "{v}"
     );
 }
@@ -4829,4 +4829,309 @@ fn the_decision_boxes_of_this_repository_declare_superseded() {
             "{readme} does not declare the kind decision"
         );
     }
+}
+
+// ---- `codescout box flush` -------------------------------------------------------------------
+
+/// A fixture whose `.git` is a real repository with one commit and the identity a commit needs
+/// (HOME is a scratch directory, so there is no global one). The commit holds `old.md` of a box.
+fn flush_fixture() -> Fixture {
+    let fx = repo_fixture();
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    let dir = fx.root.join("docs/trackers/ledgers/bugs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("old.md"), "old\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+const BUG_A: &str = "docs/trackers/ledgers/bugs/a.md";
+const FRICTION_F: &str = "docs/trackers/ledgers/frictions/f.md";
+const BUG_OLD: &str = "docs/trackers/ledgers/bugs/old.md";
+
+/// What the batched verbs do for one write: put `text` in `rel`, and append the record of the
+/// write to the file of `session` under `.codescout/state/batched/`. The blob is written with
+/// `git hash-object -w`, as the record format wants; `at` is the fixed 27-character form, and
+/// `n` (under 60) orders the records.
+fn recorded_write(fx: &Fixture, session: &str, box_key: &str, rel: &str, text: &str, n: u32) {
+    let file = fx.root.join(rel);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let pre = if file.exists() {
+        git(&fx.root, &["hash-object", "-w", rel])
+    } else {
+        "absent".to_string()
+    };
+    std::fs::write(&file, text).unwrap();
+    let post = git(&fx.root, &["hash-object", "-w", rel]);
+    let dir = fx.root.join(".codescout/state/batched");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".gitignore"), "*\n").unwrap();
+    let record = serde_json::json!({
+        "box": box_key,
+        "path": rel,
+        "verb": if pre == "absent" { "new" } else { "edit" },
+        "pre": pre,
+        "post": post,
+        "session": session,
+        "pid": null,
+        "at": format!("2026-11-22T06:25:{n:02}.000000Z"),
+    });
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{session}.jsonl")))
+        .unwrap();
+    writeln!(f, "{record}").unwrap();
+}
+
+fn session_records(fx: &Fixture, session: &str) -> Option<String> {
+    std::fs::read_to_string(
+        fx.root
+            .join(".codescout/state/batched")
+            .join(format!("{session}.jsonl")),
+    )
+    .ok()
+}
+
+fn commit_count(fx: &Fixture) -> usize {
+    git(&fx.root, &["rev-list", "--count", "HEAD"])
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn box_flush_commits_pending_entries_once() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    recorded_write(&fx, "s1", "frictions", FRICTION_F, "f\n", 2);
+    let before = commit_count(&fx);
+
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown} {}", text(&out.stderr));
+    let sha7 = git(&fx.root, &["rev-parse", "--short=7", "HEAD"]);
+    assert_eq!(
+        shown,
+        format!("committed 2 entries in bugs, frictions: {sha7}\n  {BUG_A}\n  {FRICTION_F}\n")
+    );
+    assert_eq!(commit_count(&fx), before + 1, "one commit");
+    assert_eq!(git(&fx.root, &["show", &format!("HEAD:{BUG_A}")]), "a");
+    assert_eq!(git(&fx.root, &["show", &format!("HEAD:{FRICTION_F}")]), "f");
+    assert_eq!(session_records(&fx, "s1"), None, "the records are gone");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        "",
+        "the shared index holds the committed blobs"
+    );
+
+    // A second flush finds nothing.
+    let again = boxed_in(&fx, Some("s1"), &["flush"]);
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(text(&again.stdout), "nothing to commit\n");
+    assert_eq!(commit_count(&fx), before + 1);
+}
+
+#[test]
+fn box_flush_is_not_a_first_box_call() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        !text(&out.stdout).contains("box core:"),
+        "flush prints no card: {}",
+        text(&out.stdout)
+    );
+    // The next box call is still the session's first: it carries the card.
+    let next = boxed_in(&fx, Some("s1"), &[]);
+    assert!(
+        text(&next.stdout).starts_with("box core:"),
+        "flush recorded a first call: {}",
+        text(&next.stdout)
+    );
+}
+
+#[test]
+fn two_flushes_at_once_commit_once() {
+    let fx = flush_fixture();
+    for i in 0..20u32 {
+        recorded_write(
+            &fx,
+            "s1",
+            "bugs",
+            &format!("docs/trackers/ledgers/bugs/n{i}.md"),
+            "x\n",
+            i,
+        );
+    }
+    let before = commit_count(&fx);
+    let spawn = || {
+        box_command(&fx, &fx.root, Some("s1"), &["flush"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (one, two) = (spawn(), spawn());
+    let outs = [
+        one.wait_with_output().unwrap(),
+        two.wait_with_output().unwrap(),
+    ];
+    for o in &outs {
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "neither fails: {} {}",
+            text(&o.stdout),
+            text(&o.stderr)
+        );
+    }
+    assert_eq!(commit_count(&fx), before + 1, "one commit in git log");
+    let shown: Vec<String> = outs.iter().map(|o| text(&o.stdout)).collect();
+    let committed = shown
+        .iter()
+        .filter(|s| s.starts_with("committed 20 entries in bugs: "))
+        .count();
+    let nothing = shown.iter().filter(|s| *s == "nothing to commit\n").count();
+    assert_eq!((committed, nothing), (1, 1), "{shown:?}");
+    assert_eq!(session_records(&fx, "s1"), None);
+}
+
+#[test]
+fn box_flush_without_a_session_id_is_not_done() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let records = session_records(&fx, "s1");
+    let before = commit_count(&fx);
+    let out = boxed(&fx, &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — flush needs a session id; "),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert_eq!(commit_count(&fx), before);
+    assert_eq!(session_records(&fx, "s1"), records);
+    // A flag cannot stand in for the missing environment id.
+    let flag = boxed(&fx, &["flush", "--session", "s1"]);
+    assert_eq!(flag.status.code(), Some(2), "{}", text(&flag.stdout));
+    assert_eq!(commit_count(&fx), before);
+    // Under --json the refusal is one object.
+    let json = boxed(&fx, &["flush", "--json"]);
+    assert_eq!(json.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_str(&text(&json.stdout)).unwrap();
+    assert!(v["not_done"]
+        .as_str()
+        .unwrap()
+        .starts_with("flush needs a session id; "));
+}
+
+#[test]
+fn box_flush_refuses_a_session_flag_that_differs_from_the_environment() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    recorded_write(&fx, "s2", "bugs", BUG_OLD, "old two\n", 2);
+    let before = commit_count(&fx);
+    let out = boxed_in(&fx, Some("s1"), &["flush", "--session", "s2"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — flush needs a session id; "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("s1") && shown.contains("s2"),
+        "both ids: {shown}"
+    );
+    assert_eq!(commit_count(&fx), before, "nothing is committed");
+    assert!(session_records(&fx, "s1").is_some() && session_records(&fx, "s2").is_some());
+
+    // The flag that repeats the environment id is accepted, in either spelling.
+    let same = boxed_in(&fx, Some("s1"), &["flush", "--session", "s1"]);
+    assert_eq!(same.status.code(), Some(0), "{}", text(&same.stdout));
+    assert!(text(&same.stdout).starts_with("committed 1 entries in bugs: "));
+    let equals = boxed_in(&fx, Some("s2"), &["flush", "--session=s2", "--json"]);
+    assert_eq!(equals.status.code(), Some(0), "{}", text(&equals.stdout));
+    assert_eq!(commit_count(&fx), before + 2);
+}
+
+#[test]
+fn flush_is_a_reserved_key() {
+    let fx = repo_fixture();
+    let before = git(&fx.root, &["status", "--porcelain"]);
+    let out = boxed(&fx, &["new", "worklog", "flush", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the key \"flush\" is reserved (flush, help, new, scratch)"),
+        "{shown}"
+    );
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain"]),
+        before,
+        "nothing was written"
+    );
+}
+
+#[test]
+fn box_flush_prints_stuck_paths_and_exits_0() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    // A write by hand after the record: the working file is not what the chain ends with.
+    recorded_write(&fx, "s1", "bugs", BUG_OLD, "old edited\n", 2);
+    std::fs::write(fx.root.join(BUG_OLD), "old edited by hand\n").unwrap();
+    let records = session_records(&fx, "s1").unwrap();
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stuck paths are not errors: {shown}"
+    );
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].starts_with("committed 1 entries in bugs: "),
+        "{shown}"
+    );
+    assert_eq!(lines[1], format!("  {BUG_A}"), "{shown}");
+    let stuck: Vec<&&str> = lines
+        .iter()
+        .filter(|l| l.starts_with(&format!("stuck: {BUG_OLD}: ")))
+        .collect();
+    assert_eq!(stuck.len(), 1, "{shown}");
+    assert_eq!(lines.len(), 3, "{shown}");
+    // Only the committed path's record is gone.
+    let left = session_records(&fx, "s1").unwrap();
+    assert!(left.contains(BUG_OLD) && !left.contains(BUG_A), "{left}");
+    assert!(records.contains(BUG_A));
+}
+
+#[test]
+fn box_flush_json_carries_the_report() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let out = boxed_in(&fx, Some("s1"), &["flush", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    assert_eq!(v["flush"]["sha"], head.as_str(), "{v}");
+    assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_A]));
+    assert_eq!(v["flush"]["boxes"], serde_json::json!(["bugs"]));
+    assert_eq!(v["flush"]["stuck"], serde_json::json!([]));
+    assert_eq!(
+        v["sweep"]["committed"],
+        serde_json::json!([]),
+        "the sweep ran: {v}"
+    );
+    assert!(v["sweep_error"].is_null(), "{v}");
+    // `--json` before the session flag is the same call.
+    recorded_write(&fx, "s1", "bugs", BUG_OLD, "old two\n", 3);
+    let before = boxed_in(&fx, Some("s1"), &["flush", "--json", "--session", "s1"]);
+    assert_eq!(before.status.code(), Some(0), "{}", text(&before.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&before.stdout)).unwrap();
+    assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_OLD]));
 }

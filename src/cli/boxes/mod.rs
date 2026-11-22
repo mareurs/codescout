@@ -20,8 +20,9 @@
 //! folder in the sync path. A script with a core name is never run,
 //! except `check.py`, which runs after the core `check`; the open view lists the others as
 //! `shadowed scripts, never run:`. The keys `help` (`codescout box help`), `new` (`codescout box
-//! new`), `scratch` (the folder scratch boxes live under), `decisions` and `timeline` (the same
-//! two verbs over every box, with no key) are reserved: no box has them.
+//! new`), `flush` (`codescout box flush`), `scratch` (the folder scratch boxes live under),
+//! `decisions` and `timeline` (the same two verbs over every box, with no key) are reserved: no
+//! box has them.
 //!
 //! `codescout box new` lists the templates, built in or files `.codescout/templates/<name>.md` of
 //! the repository; `codescout box new <template> <key> --title "<title>"` writes the readme of a
@@ -69,9 +70,9 @@ pub struct BoxArgs {
     pub key: Option<String>,
     /// The verb to run in the box. The core verbs `add`, `check`, `close`, `decisions`, `edit`,
     /// `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede` and `timeline` are the box's
-    /// own commands, answered by the binary before any script is looked for. A hyphen value is taken so that the root views,
-    /// which have no key (`codescout box decisions --at <date>`), find their flag among the
-    /// arguments.
+    /// own commands, answered by the binary before any script is looked for. A hyphen value is
+    /// taken so that the root views and `flush`, which have no box key (`codescout box decisions
+    /// --at <date>`, `codescout box flush --session <id>`), find their flag among the arguments.
     #[arg(allow_hyphen_values = true)]
     pub verb: Option<String>,
     /// Arguments for the verb, passed as they are (hyphen values included).
@@ -124,6 +125,11 @@ fn show(
         (None, None) => open::open_root(root, exe, today, json),
         // `help` is a reserved key: `codescout box help [verb]`.
         (Some("help"), verb) => help(json, root, None, verb),
+        // A flush is async and runs in `run` (`flush::flush_run`), never here.
+        (Some("flush"), _) => Ok(not_done(
+            json,
+            "a flush runs in `run`, not in `evaluate`: nothing is flushed here",
+        )),
         // `new` is a reserved key too: `codescout box new` lists the templates, and its help in any
         // spelling is the usage of `new`. `box <key> help new` stays the lookup of a script verb.
         (Some("new"), _) if new_asks_for_help(args) => help(json, root, None, Some("new")),
@@ -332,13 +338,13 @@ fn wants_json(args: &BoxArgs) -> bool {
     args.json || binarys_own && args.args.iter().any(|a| a == "--json")
 }
 
-/// Whether the key of the call is `help`, `new`, `decisions` or `timeline`: the binary's own
-/// commands, which take no box. Everything that follows such a key is the binary's, so a `--json`
-/// among it counts.
+/// Whether the key of the call is `flush`, `help`, `new`, `decisions` or `timeline`: the binary's
+/// own commands, which take no box. Everything that follows such a key is the binary's, so a
+/// `--json` among it counts.
 fn is_root_command(args: &BoxArgs) -> bool {
     matches!(
         args.key.as_deref(),
-        Some("help" | "new" | "decisions" | "timeline")
+        Some("flush" | "help" | "new" | "decisions" | "timeline")
     )
 }
 
@@ -705,6 +711,12 @@ fn usage_input(args: &BoxArgs) -> Option<serde_json::Value> {
         match (args.key.as_deref(), args.verb.as_deref()) {
             (None, None) if args.help => (None, "help", rest()),
             (None, None) => (None, "open", rest()),
+            // `flush` is the binary's own command: no box key, and its words are its own.
+            (Some("flush"), verb) => (
+                None,
+                "flush",
+                verb.map(str::to_string).into_iter().chain(rest()).collect(),
+            ),
             // `codescout box help show`: the verb the help is asked for is the first argument.
             (Some("help"), verb) => (
                 None,
@@ -816,6 +828,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         write_run(&args, &cwd, &session).await
     } else if is_meaning(&args) {
         meaning_run(&args, &cwd, &session).await
+    } else if flush::is_flush(&args) {
+        flush::flush_run(&args, &cwd, &session).await
     } else {
         evaluate_run(
             &args,
