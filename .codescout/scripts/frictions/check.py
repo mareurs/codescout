@@ -7,11 +7,16 @@ then). Read-only: it writes nothing.
 Findings:
   - one `FR-N` held by two entries, in the `fr` field or the first `## FR-N — ` heading;
   - an entry whose `fr` field and first-heading token differ;
-  - an entry with status `open`, `fixing` or `fixed-verified` and no `FR-N` in either place.
+  - an entry with status `open`, `fixing` or `fixed-verified` and no `FR-N` in either place;
+  - two tags that differ only in case, `-`, `_`, `/` or a trailing `s` (the tags of the entries and of
+    `## Known tags` in the entry template count together);
+  - a tag used by one entry that `## Known tags` does not list (skipped when the template or its
+    section is missing).
 An `inbox`, `wontfix`, `not-a-friction` or `duplicate` entry may have no `FR-N`.
 """
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,11 +61,47 @@ def findings(docs):
     return found
 
 
+def tag_key(tag):
+    """What two spellings of one tag share: lower case, no `-`, `_` or `/`, one trailing `s` dropped."""
+    key = re.sub(r"[-_/]", "", tag.lower())
+    return key[:-1] if key.endswith("s") and len(key) > 1 else key
+
+
+def tag_findings(docs, known):
+    """Tags that differ only in spelling, and a tag used by one entry that `known` does not list.
+
+    `docs` are the entries read in full; `known` is `note.known_tags(root)`: None when the
+    vocabulary is missing, which skips the second finding. The tags the vocabulary lists count as
+    spellings, so `Systems` in an entry drifts from a listed `system`.
+    """
+    users = {}
+    for doc in docs:
+        for tag in dict.fromkeys(doc.get("tags") or []):
+            users.setdefault(tag, []).append(admit.key_of(doc))
+    spellings = {}
+    for tag in [*users, *(known or {})]:
+        spellings.setdefault(tag_key(tag), set()).add(tag)
+    found = []
+    for _, group in sorted(spellings.items()):
+        if len(group) > 1:
+            names = " and ".join(repr(s) for s in sorted(group))
+            found.append(f"tags {names} differ only in spelling; keep one")
+    if known is not None:
+        for tag, keys in sorted(users.items()):
+            if len(keys) == 1 and tag not in known:
+                found.append(
+                    f"tag {tag!r} is used once, by {keys[0]}, and is not in Known tags "
+                    f"({admit.note.TEMPLATE_REL})"
+                )
+    return found
+
+
+
 def main(argv=None):
     root = os.environ.get("CODESCOUT_PROJECT", "")
     try:
         docs = [codescout.doc.get(id=r["id"], full=True) for r in admit.entry_rows(root)]
-        found = findings(docs)
+        found = findings(docs) + tag_findings(docs, admit.note.known_tags(root))
     except codescout.CodescoutError as e:
         print(f"{REFUSAL}codescout failed: {e}")
         return 2
