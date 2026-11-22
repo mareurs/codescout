@@ -1,0 +1,99 @@
+# E7 / E8 re-scout, 2026-11-22
+
+Trees: INT = `/home/marius/work/claude/codescout/.worktrees/e5e8-rescout-20261122` (head 98bd24d4a). EXP = `/home/marius/work/claude/codescout` (experiments 66f18e752 + uncommitted). Every fact is marked INT or EXP. All counts come from commands run in this session.
+
+## Q1 Overlay on INT: every item still exists (E7 has not started)
+
+- `resolve_write_target`: `src/librarian/tools/worktree.rs:239-315` (file 853 lines). Non-test callers (references): `append_entry.rs:350,473`, `link.rs:169,182`, `augment.rs:386`, `event_create.rs:463`, `rekey_prefix.rs:64`, `update.rs:580`, `update_entry.rs:75`. The remaining references (find.rs, get.rs, merge_worktree.rs, worktree.rs tests, append_entry tests) are tests.
+- Shadow rows: created in `resolve_write_target` (`worktree.rs:268-275`, `artifact::upsert`). Helpers in the same file: `is_main_checkout_artifact`, `has_fork_record`, `is_worktree_shadow`, `shadow_coordinates`, `peek_write_target`, `require_shadow_file`, `shadow_file_missing`, `shadow_main_pairs`, `shadowed_main_ids`, `overlay_exclusions`. `overlay_exclusions` is read by `context.rs:642`, `link_scan/mod.rs:357`, `workspace_state_at.rs:181`. `catalog::worktree::active_roots` is read by `find.rs:921`.
+- `worktree_registration`: table in `catalog/schema.sql`. Accessors in `catalog/worktree.rs` (182 lines: `upsert_active`, `get`, `covering`, `covering_conn`, `active_roots`, `set_status`). `ensure_registration` is called from `create.rs:577` (a worktree-born artifact), so `doc(create)` in a worktree writes a registration. It is also listed as an audited table (`catalog/audit/mod.rs:72`, `audit/shard.rs:352`).
+- `merge_worktree`: `tools/merge_worktree.rs` (1,879 lines), dispatched from `tools/librarian.rs:178`, listed in the `librarian` enum (`librarian.rs:75`) and in the adapter destructive-call list (`adapter.rs:581`). `reseat_one` (`merge_worktree.rs:711`) also lives there.
+- `reseat_worktree`: `doctor.rs:2667` (fn), arm `doctor.rs:2371` in `run_fix`, enum entry `librarian.rs:125`, CLI help `src/cli/doctor.rs:38,52`.
+- `append_entry` worktree refusal: `refuse_allocation_off_the_main_ledger` (`append_entry.rs:~98-129`). It uses `is_main_checkout_artifact`, `is_worktree_shadow` and `has_fork_record`, so it is coupled to the overlay.
+- Doctor worktree checks: `Check::ActiveWorktreeRegistrationRootMissing` (`doctor.rs:422`), `Check::WorktreeScopedRow` (`:468`, `:676`), `scan_worktree_scoped` (`:3837`), `covering_conn` callers at `doctor.rs:2057,2109,2318,2348,3876`. The allow-list tests that pin them are `doctor.rs:~17201-17234`.
+- Indexer refusal of a linked worktree: `indexer.rs:401`, `if is_linked_worktree(abs_root)`. Tests at `indexer.rs:5219,5248`. `is_linked_worktree` has other, non-overlay users (`path_security.rs:1278`, `current_project.rs:20`, `identity/repo_name.rs`, `tools/memory`, `usage/door.rs`, `tools/config`, `adapter.rs:688`, `doctor.rs:3740,3853`), so it stays after E7.
+- Size: names `shadow|worktree_registration|resolve_write_target|merge_worktree|reseat_worktree` match 942 times in 83 files in `src/` (INT). The scout counted 337 in 35 files with a narrower pattern. The two numbers are not comparable. The pattern here also matches test fixtures and the unrelated word "shadow" (retrieval config, `derive-shadow`).
+- Not part of the overlay: `adapter.rs` "worktree write guard" (`adapter.rs:3167-3464`, tests). It refuses writes when the repo has worktrees and no project was activated. It is a workspace-pinning guard and does not use shadow rows. E7 does not list it.
+
+## Q2 Move
+
+All present on INT, unchanged by E1..E4d:
+- `tools/mv.rs` (3,426 lines; `call` L170-748; `repair_frontmatter_id` L779). Dispatch `artifact.rs:651`, preflight `:103`.
+- `doc(graft)`: `tools/graft.rs` (182) + `catalog/graft.rs` (1,508), dispatched at `artifact.rs:653`, preflight `:105`.
+- doctor fixes (`doctor.rs` `run_fix` arms): `prune_missing` (:2294), `reseat_worktree` (:2371), `repair_frontmatter_id`, `rehome` (:2472), `mint_slugs`, `export_augmentations`. Enum at `librarian.rs:125`. E8 lists the same six.
+- `cutover/rename.rs` (875 lines) and `cutover/rewrite.rs` (1,910) are still under `src/librarian/cutover/`. Importers: `cutover/plan.rs:21,24,1631` only. `tracker_migration/` has its own `rewrite.rs` and its own use (`tracker_migration/plan.rs:35`, `rewrite_record_citations`). It is a separate module (7,927 lines in total) and does not import cutover's rename or rewrite. Unchanged since the scout.
+
+## Q3 Guard and sync
+
+- `util/librarian_guard.rs` (1,474 lines), `guard_with_oracle` (L126-290). Three independent signals, in this order: `augmented` (an oracle from `AugmentedArtifactOracle`, installed at `adapter.rs:72` only), `stamped` (`is_librarian_artifact`: frontmatter `id:`), `ledger` (`declared_entry_prefixes` non-empty, i.e. `entry_prefix`). `stamped` alone refuses only frontmatter writes (reads and body edits are allowed). `ledger` refuses all access. Same shape as the scout. E7's "keep only entry_prefix" removes `augmented` (oracle, `install_augmented_oracle`) and `stamped` (and `Access::FrontmatterWrite`).
+- `util/librarian_sync.rs` (193 lines): `CatalogFrontmatterSync` hook. Sole caller is `tools/markdown/edit_markdown.rs:1703` (`sync_after_frontmatter_write`). The hook is installed at `adapter.rs:168` and in `tests/edit_markdown_catalog_sync.rs:29,84`. Other files that merely mention the guard or sync (grep names): `catalog/augmentation.rs`, `catalog/rekey.rs`, `tools/append_entry.rs`, `tools/doctor.rs`, `tools/link_scan/extract.rs`, `tools/mv.rs`, `tools/update.rs`, `tools/edit_file/*`, `tools/markdown/read_markdown.rs`, `tools/read_file.rs`, `util/librarian_response.rs`, `scripts/probe-ledger-entry-loss.py`, `src/prompts/guides/librarian.md`. Not read in detail.
+
+## Q4 Deletion tail on INT (wc -l)
+
+| Item | Now (INT) | Scout | Note |
+|---|---|---|---|
+| `src/librarian/catalog/` all .rs | 30,482 | 24,719 | basis of the scout number unknown |
+| ... without `catalog/audit/` | 25,854 | | closest to 24,719 but not equal |
+| `catalog/audit/` (mod 1,280, shard 2,553, host 795) | 4,628 | | |
+| `catalog/augmentation.rs` | 7,943 | | largest file |
+| `catalog/rekey.rs` / `graft.rs` / `gc.rs` / `migrate_v6.rs` | 2,380 / 1,508 / 1,331 / 907 | | gc and migrate_v6 live in `catalog/`, not `librarian/` |
+| `librarian/ids.rs` | 46 | | |
+| `derived/diff.rs` | 2,477 | | |
+| `derived/old_catalog.rs` | 394 | | exists on INT and EXP |
+| `tools/audit_log.rs` | 876 | | audit module also 43+36+28 matching lines in 22 files |
+| `cutover/` | 12,447 (14 files; plan.rs 4,007, rewrite 1,910, entries 1,531, rename 875) | | |
+| `cli/cutover.rs` / `tests/cli_cutover.rs` | 2,402 / 604 | | |
+| `cli/derive_shadow.rs` / `cli/backfill_chunks.rs` | 949 / 371 | | |
+| `tools/merge_worktree.rs` / `tools/worktree.rs` / `catalog/worktree.rs` | 1,879 / 853 / 182 | | |
+| `tools/mv.rs` / `tools/graft.rs` | 3,426 / 182 | | |
+| `util/librarian_guard.rs` / `util/librarian_sync.rs` | 1,474 / 193 | | |
+| `tools/doctor.rs` | 25,357 | | (EXP 25,341 before its +269 diff merges) |
+
+On EXP: catalog is 30,351 (+131 lines on INT), cutover 12,447, `cli/cutover.rs` 2,612 (INT 2,402), `cli/trackers.rs` 1,930 (INT 1,931). `src/librarian/derived/` on EXP lacks the E4 files (`at_commit`, `fanout`, `guard`, `query`, `reader`, `refresh`, `seed`, `changes`).
+
+Hidden coupling (re-checked on INT): `derived::diff::{scope_of, Scope}` is imported by `catalog/augmentation.rs:7`, `catalog/cite_text.rs:11`, AND `tools/doc_ref.rs:27` (the scout names only the first two). `diff.rs:145` now re-exports them from `old_catalog.rs` (`pub(crate) use super::old_catalog::{scope_of, Scope}`), so moving them out only needs `old_catalog.rs` to keep them, but E8 deletes `old_catalog.rs` too: `scope_of`/`Scope` need a new home (identity/ or util) first. `old_catalog` users: `cli/cutover.rs:42`, `cli/derive_shadow.rs:47`, `cli/trackers.rs:31`, `derived/guard.rs:258`, `diff.rs`. `diff` users outside derived/: `cli/cutover.rs:36`, `cli/derive_shadow.rs:43`, `cli/trackers.rs:30` (`NoOldRowsUnderRoot`), `cutover/old_rows.rs:19`, `cutover/testkit.rs:10`.
+
+## Q5 Cutover dependence (INT; EXP has the same cutover code, diff src shows no cutover change on experiments)
+
+The scout's claim "no other code reference outside `cutover/` and `cli/cutover.rs`" is no longer true. Verified by `grep cutover src`:
+- `src/cli/trackers.rs:23` imports `cli::cutover::{load_and_plan, CommonArgs}`, `:27` `cutover::code_refs::{CodeRefs, AUDIT_DIR, DATA_EXTENSIONS, LINK_MODE}`, `:28` `cutover::plan::{Class, Status}`; `:30-31` `derived::diff::NoOldRowsUnderRoot`, `old_catalog::resolve_old_catalog`. `trackers apply|inventory|check` therefore run the cutover plan of HEAD as precondition (a) (`trackers.rs:1206-1291`), and the refusal text tells the user to run `codescout cutover export` (`:1291`). Flag `--no-old-catalog` (`:105`) skips the old-catalog read.
+- `src/librarian/tracker_migration/inventory.rs:22` uses `cutover::code_refs::paths_named_in`.
+- `src/cli/trackers/tests.rs:2` uses `cutover::testkit::{add_doc, add_event, old_catalog_file}` (tests of apply stand on the cutover test kit).
+- `cutover/entries.rs:1220` uses `tracker_migration::records` (reverse dependency, so the two modules are cross-linked).
+- Skill `claude-plugins/codescout-companion/skills/migrating-trackers/SKILL.md:26` tells the agent to run `codescout cutover plan` when `apply` refuses, and `migrating-trackers.test.sh` mentions cutover.
+- Not dependent on the cutover: `.codescout/scripts/bugs/import.py` (EXP; no `cutover` text; it files an entry through `codescout.doc.create` and `codescout.doc.find_iter`), other box verbs (`src/cli/boxes/*` import only `lifecycle::*`), hooks (grep of `scripts/`, `.codescout/scripts`, `tests/*.py` finds only a comment in `scripts/probe-predicate-candidates.py:67`).
+- If E8 deletes `cutover/`, `cli/cutover.rs` and the old-catalog readers: `trackers apply|inventory|check` fail to build (3 imports above, `load_and_plan`, `CodeRefs`, `plan::Class/Status`, `NoOldRowsUnderRoot`, `resolve_old_catalog`, `catalog_facts`), `tracker_migration/inventory.rs` loses `paths_named_in`, the trackers tests lose their testkit, the migrating-trackers skill and its test script go stale, and precondition (a) has to go (apply could not check "cutover has nothing left to do"). `code_refs.rs` (408 lines) is the piece with a non-cutover purpose (path/ref lookup), so it needs a new home, not deletion. E8's "finally the cutover" is only safe after the migration of flat trackers ends or `trackers apply` is cut loose from the old catalog.
+- Migration state (EXP): 83 flat `docs/trackers/*.md` files remain (includes `resume-*`, handoffs, session logs; not classified as migration candidates here). Box or collection folders: albert-feedback, archive, bistriceanu, ecc-integration, effort-steering, frictions, issue-clusters, ledgers, mechanisms, streams. The latest migration in the git history after 2026-11-15 is `669c76ebc` (frictions ledger, 2026-11-21, a hand refactor commit; I did not verify that it ran `trackers apply`). Since `fa6eae7db` the box work imports bugs from `docs/issues` via `bugs import` (ten pilot, then 50 more), which does not use the cutover. So the flat-tracker migration is NOT finished; the number of further runs of `trackers apply` is unknown (plan docs not read).
+- A peer's `cutover export --path` idea: unverified; no such flag found in `src/cli/cutover.rs` (flags not enumerated).
+
+## Q6 Box interactions
+
+- `src/librarian/lifecycle/` (INT): grep for `catalog::|Catalog|resolve_write_target|librarian_guard|audit|is_linked_worktree|worktree_registration|shadow|derived::` returns nothing (testkit excluded). So the lifecycle module does not read the overlay, shadow rows, guard or audit.
+- But the box WRITE path via MCP goes through the old tools: `doc(update)` calls `resolve_write_target` at `update.rs:580` before the lifecycle branch; `update_entry.rs:75` calls it; `create.rs:577` registers a worktree; `create_lifecycle.rs` is called from `create.rs`; `lifecycle_update.rs` is reached from `update.rs`. A box entry written from a linked worktree via `doc` therefore forks a shadow row of the main entry (the overlay applies to it). The box CLI/Python verbs (`src/cli/boxes/*`, `.codescout/scripts/*`) do not use the catalog (they use `codescout.doc.create` via the door; unchecked what the door calls).
+- Linked-worktree refusal for box write verbs: NOT found in code on EXP or INT. `grep -i worktree src/cli/boxes` finds only a test about the repo name (`mod.rs:1064-1067`). The refusal is written in specs only: `docs/superpowers/specs/2026-11-22-box-batched-commits-design.md:42,91,174-176` ("each write verb is refused in a linked worktree", planned in box core part 2, branch `feat/box-core-part-2-20261121`, plan `2026-11-21-box-core-part-2-writes.md`). Not landed on experiments by my check. So the refusal is design/branch only.
+- Effect on E7: nothing in the box line makes an E7 item obsolete. The overlay stays reachable from box entries through `doc` until E7 lands. The box design (record files only in the main checkout, writes refused in linked worktrees) matches the end state E7 wants (no shadows): it makes the overlay removal MORE attractive for box entries, and more urgent in one way: box entries now live in files with one file per entry, so a shadow fork of a box entry copies a file and `merge_worktree` would have to merge per-entry files; I did not find any test of that. The `append_entry` refusal and `is_worktree_shadow` cover ledgers by `entry_prefix`; box ledgers declare `entry_prefix`-like schema through `lifecycle`, not verified.
+
+## Q7 New old-catalog readers/writers on EXP since `fa6eae7db`
+
+`git diff fa6eae7db experiments -- src` touches: `cli/boxes/{mod,new,templates}.rs`, `templates/issues.md`, `librarian/tools/{doctor,update,lifecycle_update_tests}.rs`, `prompts/mod.rs`. Added lines of doctor.rs and update.rs and the cli/prompts diff, grep for `Catalog|catalog::|cat.|conn|artifact::|derived|worktree|librarian_guard|audit`: no match. So none adds an old-catalog reader or writer.
+- `doctor.rs`: `closing_advisory` gets an `abs_path` parameter (callers must pass it); new `is_bug_record(kind, content)` (frontmatter `entry_kind == bug`), `box_key_of`, `box_readme_pointer` (use `lifecycle::layout::place`); the archive guard (`refuse_unanchored_archive`) takes `is_bug_record` too. Pure functions plus tests.
+- `update.rs`: 3 lines (`requested_status` saved from `a.patch.status` before `update_entry` clears it, passed to the closing advisory). It sits after the existing `resolve_write_target` call at `update.rs:580`, inside the overlay path, so E6/E7 edits of `update.rs` collide textually with it.
+- Merge cost into INT: textual conflicts possible in `doctor.rs` (INT has E4d scanner work, +16 lines vs EXP) and `update.rs`; the signature change of `closing_advisory` has to be applied to its callers on INT. No semantic conflict with the old-catalog removal.
+
+## Changed since the 2026-11-15 scout
+
+- E1..E4d landed (INT). `derived/` has the E4 reader, `at_commit`, `seed`, `fanout`; `derived/old_catalog.rs` was split out of `diff.rs` (scope_of, Scope, old SQL).
+- The cutover has a second life as the engine of `codescout trackers apply|inventory|check` (new on EXP/INT since the scout): `cli/trackers.rs` (1,931), `tracker_migration/` (7,927 lines). E8's final step has to deal with it.
+- A third importer of `diff::scope_of` (`tools/doc_ref.rs:27`).
+- Box line: `lifecycle/` is catalog-free; box specs plan write refusal in linked worktrees (not in code); `bugs import` is a Python verb outside the cutover.
+- Numbers: catalog 30,482 lines on INT (scout 24,719, basis unknown); cutover 12,447.
+
+## Not verified
+
+- Basis of the scout's 24,719 and 337/35 counts.
+- What `codescout.doc.create` / the Python door call in terms of the overlay (not read).
+- Whether `trackers apply` was run for the 2026-11-21 frictions migration; how many flat trackers are migration candidates (83 files are not classified).
+- `cutover export --path`: whether a branch exists with it.
+- Whether the box-core-part-2 branch with the worktree refusal has landed anywhere.
+- Tests behaviour: no build or test was run. `references` on `merge_worktree::call` timed out (LSP 30 s); the callers were found by grep instead (`librarian.rs:178`, tests in `link_dir_tests.rs`, `read_door_tests.rs`, `mod.rs`).
+- No reconnaissance tracker entry was appended (instructed).

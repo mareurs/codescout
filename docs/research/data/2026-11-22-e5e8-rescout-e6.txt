@@ -1,0 +1,77 @@
+# E6 re-scout (write flip: files only), 2026-11-22
+
+Trees: INT = `/home/marius/work/claude/codescout/.worktrees/e5e8-rescout-20261122` (98bd24d4a, integration head). EXP = main checkout `/home/marius/work/claude/codescout` (experiments; `codescout box` printed head 0c605e234, 367 dirty paths). P2 = `.worktrees/box-core-part-2-20261121` (61173d373). All read-only; I ran only `codescout box`, `codescout trackers inventory` (refused, see Q3) and greps.
+
+## Answer in one paragraph
+Boxes did not touch the old-catalog writers: every box write goes through the librarian `doc` tool (`doc.create`, `doc.update`, plus get/find), and that tool still writes file AND old-catalog row. So E6 is NOT obsolete as a whole. Three items shrink or vanish: (a) "update the derived index" is unneeded because the derived index refreshes itself at read time from the working tree; (b) `entry_reservation`/`append_entry` is still load-bearing only for the 50 flat trackers (session logs etc.), no box uses it; (c) `event_create`'s text twin and `doc(link)`'s twin are small, but both are still called in the last 3 days. The write-door items (`create`, `update`, `delete`) are the larger part and are exactly what boxes use, so they are the ones E6 can break.
+
+## Q1. Writers of the old catalog on INT (98bd24d4a)
+Verified by reading call bodies / grepping `dual_write`, `artifact::`, `augmentation::`, `write_catalogued_file`.
+
+| Writer | Where | Writes today |
+|---|---|---|
+| append_entry | `src/librarian/tools/append_entry.rs` `call` (L148-536) -> `catalog/augmentation.rs` `allocate_entry_id_with_cites` (reads/writes `entry_reservation`, L1944-1992) and `append_entry`; file via `dual_write::write_entry_into_ledger` (L120-183, aug.rs L1126, L2073) | BOTH, one old-catalog transaction; `refuse_allocation_off_the_main_ledger` (L100) and `resolve_write_target` (aug-overlay, worktree shadow) still in the path |
+| update_entry | `tools/update_entry.rs` `call` L71-121 -> `augmentation::update_entry`; `resync_snapshot_row` (aug.rs ~L2396-2403 uses `record_written_file`) | params row first; file only through the snapshot-row resync. Params is the store. |
+| augment | `tools/augment.rs` `create_or_replace_augmentation` L209-278, `call` L327+; `augmentation::upsert` L249/L456; `sidecar_write_through` (`augmentation_sidecar::write_through`) | catalog row; sidecar file for shape only |
+| event_create | `tools/event_create.rs` `call` L458-720: `events::insert_with` L610, `event_edges`, `links::insert_with` L608; text twin via `write_catalogued_file` L655 + `dual_write::record_written_file` L677 (single-writer docs only); `observations::insert` L707 for `note` | catalog rows always; file twin only sometimes. 9 kinds (note, reviewed, status_change, field_patch, superseded_by, external_signal, intent, verdict ...) |
+| doc(link) | `tools/link.rs` `call` L146+; twin `write_catalogued_file` L248, `record_written_file` L261, `links::insert_with` L284, `events::insert` L305 | BOTH (line + `artifact_link` row + event) |
+| doc(update) | `tools/update.rs` `call` L539; file `write_catalogued_file` L895 then `artifact::upsert_and_mint_slug` L951, `augmentation::merge_params`/`commit_refresh` L960-1008. Lifecycle entries: `tools/lifecycle_update.rs` `entry_update` L113-202 returns new TEXT only (pure), update.rs then writes file + upserts the row | BOTH |
+| doc(create) | `tools/create.rs` `write_new` L590-795: `artifact::upsert_and_mint_slug` L76 / `insert_and_create_exclusive_with`, then `write_new_utf8`; entry mode `tools/create_lifecycle.rs` `entry_mode` L238-301 calls it | BOTH (row inserted, file created exclusively, row rolled back if file fails) |
+| doc(delete) | `tools/delete.rs` `call` L55+: `std::fs::remove_file` L191, `artifact::delete` L202 (cascade), vector delete after | BOTH (file + row) |
+| doc(graft), rekey_prefix, move | `catalog/graft.rs` (folds `entry_reservation`, L302), `catalog/rekey.rs` L510, `tools/mv.rs` | not in the E6 list (E7 per the scout) |
+| indexer | `src/librarian/indexer.rs` `index_repo_sync` L385 (file->catalog), `index_repo` L2151; non-test callers: `tools/reindex.rs:484`, `librarian/mod.rs:830` (reindex over roots) | catalog from files, still live |
+| `dual_write` callers (non-test, outside dual_write.rs) | augmentation.rs L947-951, 1126, 1145, 1880-1889, 1944, 2065, 2073, 2396-2403; event_create.rs L7, L422, L654-677; link.rs L56, 112, 143, 218, 247, 261; graft.rs L578; rekey.rs L660; merge_worktree.rs L373; util.rs L74, L419; cutover/entries.rs L18 (`frontmatter_mark`, read only) | `document_label`/`without_path`/`with_sentence` are pure text helpers that outlive the dual write; `write_entry_into_ledger`, `record_written_file`, `commit_after_file_write`, `restore_section_after_failed_commit`, `TwinWrite` are the dual-write core |
+
+`util::write_catalogued_file` (the atomic write door) is file-safe already, as the scout said.
+
+## Q2. Callers today
+EXP:
+- Box core verbs (`src/cli/boxes/core.rs`) are `check, find, help, list, show` only (core.rs L24-52). All read the folder; no write verb exists on EXP. `src/librarian/lifecycle/write.rs` has pure functions (`new_entry`, `update_entry`, `change_status`, `render_entry`); its non-test callers are `tools/create_lifecycle.rs`, `tools/lifecycle_update.rs`, `tracker_migration/*`, `cli/boxes/templates.rs` (`entry_template`). Nothing calls them to write files directly.
+- Box scripts (`.codescout/scripts/**/*.py`, grep): `codescout.doc.create` (albert-feedback/file.py:229, residuals/add.py:91, residuals/measure-usage.py:436, horizon/add.py:91, frictions/note.py:359, bugs/import.py:137), `codescout.doc.update` (frictions/admit.py:157, repoint.py:141), `doc.get`, `doc.find_iter`. No script calls append_entry, event_create, link, augment.
+- MCP `memory(box=...)` route: `src/memory/intent/boxes.rs` calls doc `create` (L67, L779), `get` (L145, L616), `find` (L240), `update` (L654, force=true).
+- Other tools/hooks: the reconnaissance skill instructs `doc(action="append_entry")` for session logs (skill text); spec-drift SKILL.md:68 uses `event_create` kind `verdict`; `goal-stop-hook.mjs` reads `doc event list`; CLI `src/cli/doc_event.rs` stamps `event_create`; `src/cli/doc.rs:784` link.
+- Audit log (`.codescout/audit/ripper-65e654-202611.jsonl`, this machine only, 1-22 Nov, `verb` field): doc.update 3479, doc.create 1732, doc.move 1015, doc.delete 268, doc.graft 152, doc.event_create 43, doc.augment 15, doc.append_entry 11, doc.update_entry 10, doc.link 5; also librarian.link_scan 21328, reindex 2835. Last use dates: event_create 11-21 (13 on 11-20, 2 on 11-21), append_entry 11-20 (2), update_entry 11-12, augment 11-18, link 11-19. October file: append_entry 0 (probably not stamped then; unverified), update_entry 12, event_create 3, augment 5.
+
+P2 (box-core-part-2, 61173d373): `src/cli/boxes/write.rs` header: "A write goes through the `doc` door (`DocDoor`) ... the box functions the memory route runs too". `src/cli/boxes/door.rs` = `LibrarianDoor`, "the librarian `doc` tool on the context of `cli::open_ctx`" (door.rs L1-21). So core add/now/edit/close use the LIBRARIAN DOOR (doc create/get/find/update, old catalog included), not direct file writes. Direct file writes are only planned for scratch boxes (lifetimes spec L273: "do not go through the doc door ... write the file themselves").
+
+## Q3. Tracker population on EXP (counted)
+- Boxes (folder with `readme.md`): 7. ledgers: albert-feedback, bugs, frictions, horizon; streams: context-migration, residuals, work-streams (`codescout box` output: 3/61/48/16/4/8/4 hot entries; `find` file counts 26/62/51/18/5/52/5). `docs/trackers/temp/` has 1 flat file (artifact-identity-refactor.md), no temp box.
+- Flat files declaring `entry_prefix` in frontmatter (awk over first frontmatter block of `docs/trackers/*.md` + `temp/*.md`): 50. Another 8 in `docs/trackers/archive/` match `entry_prefix` anywhere (not checked for frontmatter).
+- Other flat tracker files in `docs/trackers/*.md`: 83 total, so 33 without `entry_prefix`. Plus subfolders `albert-feedback/` 3, `bistriceanu/` 3, `ecc-integration/` 7, `effort-steering/` 3, `frictions/` 17, `issue-clusters/` 24, `mechanisms/` 4, `archive/` 66 files.
+- `codescout trackers inventory --json docs/trackers` refused ("is not a file"); with the 50 files it refused ("sources ... both have a sidecar; fold ... one at a time"). It takes single files, so I did not use it.
+
+## Q4. Per item
+- `append_entry` + `entry_reservation`: STILL NEEDED, for the 50 flat trackers (session logs; the reconnaissance skill's documented path). No box uses it (boxes allocate by filename key). Becomes obsolete per tracker only as that tracker migrates to a box (`migrating-trackers` skill). Shrink option: E6 keeps `append_entry` for flat ledgers but moves the allocator to `max(body, frontmatter mark)+1` under an advisory file lock; `entry_reservation` can then be deleted (also used by graft.rs L302, rekey.rs, mv.rs, gc.rs, which are E7 neighbours).
+- `update_entry`: smaller. Used 10x in Nov. Boxes use `doc.update` on an entry file (frontmatter path via `lifecycle_update`), not `update_entry`. Needs only the "patch markdown, not params" change for flat ledgers.
+- `augment`: smaller; 15 calls in Nov (11 on 11-13). Sidecar-only plus refuse params as a store.
+- `event_create`: STILL USED (43 calls in Nov, 15 on 11-20/21; spec-drift verdicts, goal events, notes). Not used by any box script or by box core. Still needed, but the Q3 shared-document case from the scout is unresolved. The catalog-only `observations` insert (L707) and `events`/`event_edges` rows have no file target for non-single-writer docs: unverified what E6 would write there.
+- `doc(link)`: smaller; line-only write. 5 calls in Nov; `link_scan` is the main producer of edges (21328 audit rows).
+- `doc(update)`, `doc(create)`, `doc(delete)`: still needed and are the door boxes use; they are the ones that must keep working. `create` and `delete` become file-only (drop `upsert_and_mint_slug`, `artifact::delete`); `update` drops `merge_params`/`commit_refresh`.
+- "updates the derived index": OBSOLETE as written. `derived/reader.rs:214` calls `update_with_working_tree`, so a read refreshes the index from the working-tree layer (`derived/refresh.rs` header). Writers need not push.
+- "the old indexer stops": still needed work: `reindex.rs:484` and `librarian/mod.rs:830` are live callers; it can stop only after E5 (nothing reads the catalog).
+- doctor catalog-only checks go: still needed; doctor.rs is 25357 lines (production to L9349), 25 `fn check_*`-shaped matches; which are catalog-only was NOT enumerated.
+
+## Q5. Do batched commits / box-core-part-2 assume the old catalog?
+- Batched commits spec (`2026-11-22-box-batched-commits-design.md`): grep for `catalog|derived` returned nothing; it works on git paths and blob hashes. No dependency.
+- Box core part 2 (P2): YES, it depends on `doc` create/get/find/update continuing to resolve a key and write a file. E6 breaks it only if E6 changes the door's key resolution before E5. The core-verbs spec L111 and L169 already flag `open_box` resolving the key through the catalog (the 2026-11-21 failure, frictions entry "memory-box-frictions-refuses-every-action-a-vanished-catalog"); the body of `open_box` was not read by the spec's author or by me. Spec L53 lists "identity of documents and the catalog (plans E4 to E8)" as a non-goal, so the box work assumes the catalog stays until E6.
+- Lifetimes spec L273: scratch boxes write files themselves with the pure `lifecycle/write.rs` functions, no catalog. That is the shape E6 moves the tools toward; it adds no dependency on E6.
+
+## Q6. Size and dependencies
+Production-code size of the files E6 touches (line counts up to the first `#[cfg(test)]`, so upper bounds on edit size): append_entry 536, update_entry 122, augment 545, event_create 721, link 352, delete 365, update 1184, create 956, dual_write 645, augmentation 3148, indexer 1257 (index_repo is beyond that, so not all), doctor 9349. Test code is far larger (append_entry.rs 6420 total, augmentation.rs 7943, update.rs 4708, doctor.rs 25357) and holds the old-catalog assertions (`entry_reservation` asserts at aug.rs L3294, L5505, L6173, L7235-7483), so E6 is dominated by test rewrites. Rough, unmeasured: low thousands of changed production lines, 10k+ of test churn. This is an estimate, not a count.
+Dependencies: E5 must still come first (nothing may read the old catalog; E5 not re-verified here). Before E6 also: the KeyUse::Write guard (`catalog/cite_text.rs:175,249`, `tools/doc_ref.rs:154,168,204`) resolves write keys over the old catalog and must move at E6. Box part 2 depends on the door continuing to work, so E6 should land the door (`create`/`update`/`get`/`find`) in one slice and keep the flat-ledger tools (`append_entry`, `update_entry`) in a later one. Splitting E6 into E6a (door: create/update/delete/link/augment) and E6b (append_entry allocator, event_create, doctor, indexer) matches what the box work exercises.
+
+## Changed since the 2026-11-15 scout
+- Boxes exist: 7 on EXP, all writing only via `doc.create`/`doc.update` (door); no new use of append_entry/event_create. Two pre-box ledgers (frictions, bugs) left `append_entry` for `doc.create`.
+- Derived index reads refresh from the working tree (`derived/reader.rs:214`), which removes "update the derived index" from every writer.
+- `create` returns `{key, rel_path}` on the derived path (`derived_checkout_for_result`), `key_is_unique` field added to `NewArtifact` on INT (E4c/E4d); EXP lacks both.
+- Box core part 2 adds `src/cli/boxes/write.rs` (2730 lines) and `door.rs` (162) on P2; both go through the librarian door.
+- Scratch-box design plans file writes outside the door.
+
+## Not verified
+- Which flat trackers received the 11 append_entry and 43 event_create calls in Nov (audit rows carry no artifact id), and which documents event_create targets.
+- Whether E5's readers are all off the old catalog on INT; E5 was not re-read.
+- Which doctor checks are catalog-only (count not taken).
+- Whether `open_box` on P2 still resolves the key through the catalog.
+- The October audit zero for append_entry may reflect missing stamping, not no use.
+- The 8 archive files and the 33 flat files without `entry_prefix` were not classified.
+- Line estimates for E6 are upper bounds, not counts of needed edits.

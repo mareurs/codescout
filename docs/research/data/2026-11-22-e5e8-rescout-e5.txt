@@ -1,0 +1,92 @@
+# E5 re-scout (2026-11-22) — search and reindex flip
+
+Tree legend: INT = worktree `.worktrees/e5e8-rescout-20261122` (integration head 98bd24d4a). EXP = main checkout (experiments 66f18e752). Read-only; nothing built or run.
+
+## Verdict
+
+E5 as written in the 2026-11-15 scout is almost entirely still to do. E4a-E4d moved structured reads (find without `semantic`, get, graph, state_at, timeline, workspace_state_at, doctor file-grain checks, audit_doc_refs, link_scan reporting) to the derived index. NONE of the vector, embed, reindex, semantic-find, refile or status paths moved. The derived index has no embedding concept at all.
+
+## Q1 — Paths that still read or write the OLD catalog (INT)
+
+- `src/librarian/tools/reindex.rs` `call` (L290-1065): zero references to `derived` outside a test fixture (grep: only L33 doc word and L3938 test). It calls `indexer::index_repo_sync(&cat, ...)` under `ctx.catalog.lock()` per target (body ~L170 of the call), `delete_orphan_repos(&cat, ...)`, `temp_write_guard` against `cat.conn`, `reindex_progress::prune_dead(&cat.conn)`, marks embedded chunks in the catalog (`marks`, written "to the catalog after the loop"), `restore_declared_augmentations(catalog)` and `backfill_commits(catalog)` (L128-245). Vector deletes call `store.delete(artifact_id)` (artifact-grain, ids from `report.removed_ids`).
+- `src/librarian/artifact_store.rs`: trait `ArtifactVectorStore` L207-312, methods `upsert(project_id, chunk_id, artifact_id, vector)`, `upsert_many`, `delete(artifact_id)`, `refile(old_artifact_id, new_artifact_id)`, `knn`, `retired_collections`. `SqliteVecArtifactStore` holds `Arc<Mutex<Catalog>>` (L598-600): its vectors live in the OLD catalog table `artifact_vec_v2` (vec0), it deletes via `artifact_chunk` join, refile is `UPDATE artifact_chunk SET artifact_id`, knn is `SELECT id, distance FROM artifact_vec_v2`. A sqlite-vec backend therefore has no home once the catalog is retired; derived.db has no vec0 table (grep of `src/librarian/derived` for `vec0|sqlite_vec|vec_f32|embed_queue|EmbedQueue` = 0 matches). Default backend: Qdrant under `server-stack` feature, else SqliteVec (`resolve_with` L52-85).
+- Qdrant collection name (L112-125): `{prefix}{sanitized basename}_{artifact_id_from_abs(project_root)}`, i.e. a hash of the ABSOLUTE project path. Machine-specific, one collection per checkout path.
+- `src/librarian/tools/find.rs` `call` (L755-1564): `derived_project` / `derived_members` are only taken when `a.semantic.is_none()` (comment at ~L190: "`semantic` stays on the old catalog at both (E4b2-R11)"). The semantic branch (~L261-330) calls `catalog::find::semantic_find(store, &ctx.catalog, project_id, &vec, scoped_filter, 2, limit, offset, cutoff_ms)`. `cutoff_ms` comes from `catalog::gc::visibility_cutoff_ms`. `PageItem.row` is the old `ArtifactRow`, and `catalog_summary`, `build_hints` (takes `&Catalog`) still read the catalog.
+- `src/librarian/catalog/find.rs` `semantic_find` (L339+): knn returns chunk ids, hydrated through `artifact_chunk` (`rows_by_chunk_ids`) and `artifact` rows under `catalog.lock()` (L371, L436). Count of candidates with no chunk row is reported as `unresolved`.
+- Old chunk ids are random: `catalog/chunk.rs:503` `stored.chunk_id = uuid::Uuid::new_v4()`; unchanged chunks keep their id (`replace_chunks` L485). Derived chunk ids are content-derived: `derived/build.rs:969-971` `sha256(rel_path "\n" chunk_ix "\n" content_hash)`. So no existing vector (sqlite or Qdrant) is addressable by a derived chunk id. Every chunk must be re-embedded or fed from the cache.
+- Embedded marker: `artifact_chunk.embedded_input_hash` (catalog/chunk.rs:676 `mark_embedded`, indexer.rs:1460). Derived `chunk` table (derived/schema.rs:135-145) has chunk_id, rel_path, chunk_ix, start_line, end_line, entry_token, entry_part(s), content, content_hash. No embedded marker. Adding one means `SCHEMA_VERSION` 3 -> 4 (schema.rs:10) and the V1/V2 refuse/rebuild machinery (`V2_TABLES`, `refuse_older`).
+- Derived `document` has `title` (schema.rs document table), so the embed input `(title, text)` is derivable from derived rows (not verified that the title the old path uses equals `document.title`).
+- `src/librarian/tools/status.rs` L48-49: `reindex_progress::read_all(&cat.conn)` — reads progress rows in the old catalog. Moved by nothing. Handoff doc says it reads no artifact identity (E4b-2 R1 left it to E5).
+- `src/librarian/tools/context.rs`: all modes on old catalog; per `docs/research/2026-11-19-artifact-identity-e4b3-context-scout.md`, mode A has no derived source (no entry-grain edge reader; slug vs key identity), mode C `topic` is semantic when an embedder exists (stays on old catalog until semantic moves), mode B needs a new incoming-edge query, augmentation stays on old catalog. Recommendation there: defer whole to E5. Not re-measured here beyond reading that note.
+- Write tools that touch the vector store: `tools/delete.rs:218` `store.delete(artifact_id)`; `tools/mv.rs:504-517` `store.refile(&a.id, &new_id)` (the only production caller of `refile`; other hits are trait impls and test doubles). Write tools do not embed (grep of create/update/append_entry/update_entry/mv/delete/event_create for `embedding.|index_repo|embed_queue` hits only tests): vectors are produced only by `reindex`, `index_repo`/`reindex_cli` (mod.rs:713) and `backfill_chunks` (`indexer::backfill_chunk_vectors_with`, cli/backfill_chunks.rs).
+- Moved to derived by E4a-E4d (structured, not vector): `find` non-semantic (`find_derived.rs`), `get` (`get_derived.rs`), `graph`, `state_at`, `timeline`, `workspace_state_at`, `doc_ref.rs` key resolution (23 hits of `derived_checkout|derived::reader|derived::refresh`), doctor file-grain checks and key collisions (`doctor/population.rs`), audit_doc_refs hex lint, link_scan derived report. Derived module grew 8,374 -> 26,942 lines (wc of `src/librarian/derived/*.rs`).
+
+## Q2 — C3 vector cache state (INT)
+
+- Exists: `src/librarian/vector_cache.rs` (911 lines). SQLite table `vec(model_key, input_hash, dim, vector BLOB, PRIMARY KEY(model_key, input_hash))`, `FORMAT_VERSION` 1, `COMPOSITION_VERSION` 1, 250 ms busy timeout, never fails a call (miss/failed/hit tally).
+- Location: `vector-cache.db` in the machine librarian dir (`LIBRARIAN_DB` parent, else `<data dir>/librarian`), via `MachinePaths` (`src/librarian/mod.rs:115-155`; E1-R5 commit a55a875fa made it independent of the catalog path). Opened at `mod.rs:412` (`build_tool_context_with`) and `mod.rs:713` (`reindex_cli`).
+- Wiring: `EmbeddingService::with_vector_cache` (embedding.rs:128), `embed_artifact_cached(title, body, read_cache)` (embedding.rs:172). Key = model key + hash of the embed input (title+body composition).
+- Reindex use today: reindex.rs already embeds through the cache (`svc.embed_artifact_cached(item.title, &item.text, !reembed)`), flushes per store batch, reports `embed_cache` tally; tests cover moved file / rebuilt catalog reuse (reindex.rs tests ~L2210, L2276).
+- Seeding: NOT implemented. Grep for `seed` in `vector_cache.rs`, `embedding.rs`, `indexer.rs` (non-test), `cli/backfill_chunks.rs` finds only test helpers (`seed()` in embedding.rs tests, `seed_vectors` test flag). `derived/seed.rs` is the unrelated linked-worktree index seeder. C3 state doc (`docs/research/2026-11-14-artifact-identity-plan-c3-execution-state.md` L29, L66-76) lists seeding as follow-up 1: sqlite via one SELECT over `artifact_vec_v2`; Qdrant has no read-back code; needs a second sanctioned writer.
+- Cache content today: not measured (I did not open the machine file). By the C3 doc it holds only text embedded after C3 shipped (new/changed files, or `reembed=true`). Not verified on this host.
+- `reembed=true` today: reindex.rs `Args.reembed` ("ignores every marker", ~L1 of the loop): for each queue item `if item.up_to_date && !reembed { None } else { embed_artifact_cached(..., read_cache = !reembed) }`. It skips the cache READ and every marker, and still stages the fresh vector so it refreshes the cache row (C3-R9). So one `reembed=true` pass per project fills the cache (about 29-48 minutes for this corpus per the C3 doc; not re-measured).
+- Because old chunk ids are uuid and derived ids are sha256, a "vector seed" from old `artifact_vec_v2` rows must be keyed by the embed-input hash, which needs the old chunk text + title (available in `artifact_chunk.content`). Feasible on sqlite, no Qdrant read-back.
+
+## Q3 — Is E5 independent of E6/E7?
+
+Partly. Reading side: yes — a derived chunk embedder plus a derived-backed `knn` hydrate path needs only derived rows plus the cache; dual-write keeps the old rows true for unflipped tools. Dependencies found:
+
+1. `refile` deletion depends on `doc(move)`, which is E7 (move-as-rename). `mv.rs:517` is the only production caller; E5 cannot delete `refile` while `mv` is unflipped. Likewise `delete.rs:218` `store.delete(artifact_id)` (an E6 write tool) needs an id the new store no longer keys by if the payload carries a key instead of `artifact_id`. Options: keep both id grains in the store until E6/E7, or keep E5 additive (a second chunk-keyed index alongside the old one).
+2. Freshness: writes never embed. A flipped `find(semantic)` would only see docs written since the last `reindex` if reindex is what embeds derived chunks. Today that is already true for the old path, so not a new regression, but until E6 the old catalog and derived index are both authoritative-ish; `reindex` must refresh the derived index (incremental update) before embedding its chunks, which is a new dependency on `derived::refresh::update` from a tool that currently never calls it.
+3. `semantic_find` hydration returns old `ArtifactRow`s (`PageItem.row`), and `find.rs` hint/summary code (`build_hints(&Catalog, ...)`, `catalog_summary`) takes the old catalog. A semantic page from the derived index needs the derived page types (`find_derived.rs` `DerivedFacts`/`DerivedCounts`) to carry distance and chunk. Reachable inside E5 but it touches `find_derived.rs` and the 3,658-line find.rs.
+4. `context` (mode C topic) and `status` were pushed to E5 by the E4b-3 drop; context's other modes need an entry-grain graph reader and a slug-to-key decision (E4/E6 style questions), so only the topic/semantic part is E5-natural.
+5. `reindex` itself also does catalog housekeeping (orphan sweep, progress rows, `restore_declared_augmentations`, `backfill_commits`, temp guard) whose catalog rows are owned by E6/E8; E5 must either leave those in place or fork the tool. Q4 of the scout (no activation before cutover) is unchanged.
+6. Sqlite-vec backend: its tables live in the old catalog. If E5 keeps `SqliteVecArtifactStore`, it keeps a hard dependency on `catalog.db` that E8 deletes. A new home (derived.db with vec0, or a separate vector db) is a design decision not in the plan. Qdrant default has no such problem, but its collection name is an absolute-path hash.
+
+No dependency on E6 for a purely additive E5 was found in code; the deletions (`refile`, artifact-grain `delete`) are what couple it to E6/E7.
+
+## Q4 — Boxes and box scripts on EXP
+
+- `src/cli/boxes/read.rs` header (L1-6): the read verbs `list`, `show`, `find` "read the folder of the collection through `load_collection_lenient` ... so they need no catalog, no server and no Python". Imports in boxes/{read,open,check,commit,run_verb,templates,new}.rs are `librarian::lifecycle::*`, `frontmatter`, `identity::*`, `read_door`. Grep for `semantic|vector|embed|catalog|artifact_store|knn|reindex` over `src/cli/boxes` finds no use except doc comments (read.rs L4, commit.rs L1563 test comment, run_verb.rs L77 "Unlike the vector-index stores"). So box `find` is not semantic and does not touch the catalog or vector store.
+- Box scripts `.codescout/scripts/{albert-feedback,bugs,frictions,horizon,residuals}`: `frictions/note.py:198`, `frictions/recent.py:142`, `residuals/measure-usage.py:29` use `sqlite3` read-only on the USAGE database (`note.usage_db_path`), not the librarian catalog. `albert-feedback/file.py:160` and `frictions/note.py:297` mention "the catalog has no entry_kind column" in a docstring; they read the bugs box by folder. `measure-usage.py:311` mentions the `--semantic` embedder check only as a counted failure category. No script uses the vector store or catalog.db.
+- The `codescout doc find --semantic` CLI path (`src/cli/doc.rs:62-65,142-150`) is the only user-facing semantic entry on the CLI, and it is not a box verb.
+- EXP vs INT: EXP changed only src/cli/boxes/{mod,new,templates}.rs (+templates/issues.md), `librarian/tools/{doctor,update}.rs`, `lifecycle_update_tests.rs`, `prompts/mod.rs` since merge base (git diff --stat fa6eae7db HEAD -- src, 8 files). Grep of the doctor/update diff for `vector|embed|reindex|semantic|derived` is empty. INT vs merge base changed only 2 lines each in `tools/reindex.rs` and `tools/mv.rs`, and `librarian/mod.rs` +6 lines.
+
+## Q5 — Gate risks
+
+Still real:
+- Cap-name gate: `tests/result_caps.rs` (names `RESULT_CAP` / `NOT_A_CAP` classification; each `// cap-class:` line is probed). `UPSERT_BATCH` (artifact_store.rs:170) has no cap-class line today, so the gate does not flag it as it stands; a new batch-size or result-bounding constant would need a class line. Whether the scanner would flag a new constant by name pattern: not verified.
+- `retired_vector_collection_present`: doctor.rs:255, :458, scan at :829-835 (`scan_retired_vector_collections`, uses `store.retired_collections()`). Pinned in doctor tests: `doctor/derived_tests.rs:159, :839, :996` (check-key set, byte-identical old report, `CATALOG_AND_NO_CATALOG_CHECKS`). Any collection renaming makes the old name look "retired" and these tests need to move with it. `retired_collection_names` (artifact_store.rs:150) is name-prefix based.
+- Embedding tests: reindex.rs tests (~3,100 lines of 4,177), indexer.rs tests (7,769 lines file), embedding.rs, vector_cache.rs, `catalog/find.rs` semantic tests, `tests/librarian/reindex_concurrency.rs` (implements the trait). Eight+ trait impls/test doubles implement `refile` and `delete` (artifact_store.rs x4, reindex.rs x2, doctor.rs x2, mv.rs, indexer.rs, reindex_concurrency.rs) — changing the trait signature touches all.
+New:
+- Schema version gate: derived `SCHEMA_VERSION` is 3 (schema.rs:10) with V1/V2 refuse/rebuild logic and dump tests (`dump_all`); any added column (embedded marker) bumps it and touches those tests.
+- E4d's guard that keeps test modules below the code that source-text tests cut (commit a3031f0ca) and the schema-read pin (ef5d1936e): new tests in files with source-text tests must respect module placement.
+- Read-door audit entries and tool-surface budget: E5 does not remove tools, but changes to the `reindex` args text or `doc find` descriptions hit the tool-surface byte budget and prompt surfaces (README in src/prompts); not measured.
+- `ONBOARDING_VERSION` / prompt surfaces if semantic-search guidance text changes.
+- Test-env isolation (`docs/conventions/test-env-isolation.md`) for any test touching `CODESCOUT_ARTIFACT_BACKEND` or the machine cache path.
+
+## Q6 — Size
+
+Existing files E5 would touch (INT, wc -l incl. tests): reindex.rs 4,177; artifact_store.rs 1,354; embedding.rs 1,266; vector_cache.rs 911; tools/find.rs 3,658; catalog/find.rs 1,393; indexer.rs 7,769 (embed queue, backfill, `write_embeddings_v2`, `delete_chunk_vectors`); status.rs 224; context.rs 2,988; retrieval/artifact.rs 357 (doc comment only per old scout); cli/backfill_chunks.rs 371; mv.rs 3,426 and delete.rs (only for refile/delete coupling). Plus new code: derived chunk embed driver, derived-backed semantic page and hydrate (in `find_derived.rs`), seeding or reembed pass, a progress-row home outside the catalog.
+Rough estimate (judgement, not measured): 8-12 source files, production edits 800-1,500 lines, test edits/new tests 2,000-3,000 lines. If the sqlite-vec backend is retained with a new home, add a store implementation (about 150-250 lines plus tests).
+Deletes in E5 proper: little. Safe: nothing until E6/E7. The scout's "deletes `refile`" is blocked by `mv.rs:517` (E7). Deferred deletes (after E6/E8): artifact-grain `delete`, `SqliteVecArtifactStore` catalog coupling, `catalog/find.rs::semantic_find` (about 1,393 lines file, mostly tests + `catalog_summary`), the embedded-marker columns, `backfill_chunks` if it serves only old chunks.
+
+## Changed since the 2026-11-15 scout
+
+- Derived index is now schema v3 (14 tables: adds augmentation, doc_history, entry_doc, event, history_meta, worktree_layer) and 26,942 lines; E4a-E4d serve most structured reads, with working-tree layer, fan-out across members, linked-worktree seeding (`derived/seed.rs`) and history. None of it involves chunks beyond storing them (chunk table + build_chunks reuse from `catalog::chunk`).
+- Vector cache path is decoupled from the catalog (E1-R5): scout's "Before it: E1 (cache location)" is satisfied; the Plan D open item 5 is closed.
+- `context` and `status` moved to E5 by the E4b-3 drop.
+- `find` has an explicit derived/old split keyed on `semantic.is_none()`; semantic is the only structured-find remnant on the old catalog.
+- Doctor E4d work: `retired_vector_collection_present` unchanged and still pinned in new `derived_tests.rs`.
+- EXP changes since merge base are irrelevant to E5 (box templates, doctor/update tweaks, prompts).
+
+## Not verified
+
+- Content/size of the machine `vector-cache.db` on this host (file not opened).
+- Whether the old embed input title equals derived `document.title`.
+- Whether `tests/result_caps.rs` would flag a new batch constant by name alone.
+- Whether `reembed=true` per project, or seeding, is the cheaper route; timing figures are the C3 doc's, not re-measured.
+- Exact line counts E5 would change (estimate above is judgement).
+- `context.rs` semantic call sites and `retrieval/artifact.rs` were not re-read; context claims rest on the 2026-11-19 handoff note.
+- I did not read `derived::refresh::update` as a callable from `reindex` (signature, locking, cost), nor how Qdrant payload would carry a key (no read-back code in `QdrantArtifactStore`; only the C3 doc says so).
+- An unintended no-op sub-agent (Explore, "noop") was launched by mistake during this scout; it does no work on the repo.
