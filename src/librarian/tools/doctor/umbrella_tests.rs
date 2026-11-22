@@ -271,6 +271,45 @@ async fn doctor_in_a_linked_worktree_scope_project_corpus_adds_the_main_checkout
         pairs(&[("feat", "derived"), ("checkout", "derived")])
     );
 }
+/// t3cm3: in a worktree session the worktree copy and the main copy of a home have one old id
+/// (both are the hash of the main checkout's path while the worktree has no catalog row), so a
+/// `TRACKED` home named by hex is judged in the citing record's own checkout. Here the home is
+/// open in the main checkout and closed in the worktree: the main copy of the record is silent,
+/// the worktree's is reported.
+// mutation: look the old id up in every member, the session's first (ignore `doc.member`).
+#[tokio::test]
+async fn a_tracked_home_named_by_hex_is_judged_in_the_citing_records_own_checkout() {
+    const HOME: &str = "docs/plans/home.md";
+    const BUG: &str = "docs/issues/2026-02-01-tracked.md";
+    let open = doc("plan", "active", "Home", "", "Work.\n");
+    let (_tmp, main, wt, project) = linked_worktree(&[(HOME, open.as_str())]);
+    let id = OldIds::for_root(&main).id_for(HOME);
+    let bug = doc(
+        "bug",
+        "fixed",
+        "Tracked",
+        &format!("unverified: \"TRACKED {id}\"\n"),
+        "Body.\n",
+    );
+    commit_in(&main, &[(BUG, bug.as_str())]);
+    std::fs::create_dir_all(wt.join("docs/issues")).unwrap();
+    std::fs::write(wt.join(BUG), &bug).unwrap();
+    std::fs::write(wt.join(HOME), doc("plan", "done", "Home", "", "Done.\n")).unwrap();
+    let ctx = derived_ctx(project, &[]);
+
+    let report = call(&ctx, json!({})).await.unwrap();
+
+    assert_eq!(
+        located(&report, "terminal_status_with_caveat"),
+        pairs(&[("-", BUG)]),
+        "{report:#}"
+    );
+    let row = rows(&report, "terminal_status_with_caveat")[0];
+    assert!(
+        row["detail"].as_str().is_some_and(|d| d.contains("`done`")),
+        "the worktree's record is judged against the worktree's home: {row:#}"
+    );
+}
 
 /// E4d-R16: a member that has opted in is served from its index (an old-catalog row of it is
 /// replaced, and its index-only document is reported by key and checkout), and a member that has

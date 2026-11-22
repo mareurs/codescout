@@ -7237,14 +7237,17 @@ fn scan_terminal_status_with_caveat(
             },
             Some(Some(home)) => {
                 // Ruling P14: a 16-hex id is an old id by definition. On the derived path it
-                // resolves first to the document of this checkout whose old id it is
-                // (`OldIds`), and failing that through the old catalog by id, which is all the
-                // old path asks (a home in another checkout, or a row whose id is not its
-                // path's). Found by neither, the home is gone on both paths.
+                // resolves first to the document with that old id (`OldIds`) in the record's own
+                // checkout (`doc.member`; in a worktree session both copies of a document have one
+                // old id), then in another member, and failing that through the old catalog by
+                // id, which is all the old path asks (a home in another checkout, or a row whose
+                // id is not its path's). Found by neither, the home is gone on both paths.
                 // A home found among the derived documents is named by its key too, beside the
                 // hex the caveat holds (the old path names it by the hex alone).
                 let mut home_key = String::new();
-                let home_status: Option<Option<String>> = match derived.doc_of_old_id(home) {
+                let home_status: Option<Option<String>> = match derived
+                    .doc_of_old_id(home, doc.member)
+                {
                     Some((s, key)) => {
                         if let Some(key) = key {
                             home_key = format!(" (`{key}`)");

@@ -272,13 +272,27 @@ impl DocSource {
     }
 
     /// The status and key of the derived document whose old id is `id` (a hex id is an old id),
-    /// in any member served from its index; `None` on `Old` or when no document has that old id.
-    pub(super) fn doc_of_old_id(&self, id: &str) -> Option<(&str, Option<&str>)> {
+    /// looked up first in the checkout of `member` (else the session's own checkout), then in every
+    /// other member served from its index; `None` on `Old` or when no document has that old id.
+    /// The citer's checkout comes first because in a worktree session the worktree's copy and the
+    /// main checkout's copy of a document have one old id (both hash the main checkout's path while
+    /// the worktree has no catalog row): a record is judged against its own checkout's copy. An old
+    /// id hashes an absolute path, so a home in another member is still found by it.
+    pub(super) fn doc_of_old_id(
+        &self,
+        id: &str,
+        member: Option<usize>,
+    ) -> Option<(&str, Option<&str>)> {
         let DocSource::Derived { members, .. } = self else {
             return None;
         };
-        members
-            .iter()
+        let owner = match member {
+            Some(index) => members.get(index),
+            None => members.iter().find(|m| m.session),
+        };
+        owner
+            .into_iter()
+            .chain(members.iter())
             .flat_map(|m| &m.docs)
             .find(|d| d.old_id == id)
             .map(|d| (d.status.as_str(), d.key.as_deref()))
