@@ -2,7 +2,9 @@
 //!
 //! A write goes through the `doc` door ([`DocDoor`]) and runs the box function that the memory route
 //! runs too ([`file_entry`], [`box_now`], [`box_edit`], [`box_close_with`]), so both routes write one
-//! way. The dispatcher runs a write in the async path of `run` (`src/cli/boxes/mod.rs`); each verb
+//! way, except that `close` refuses an entry that is closed already while `memory(action="close")`
+//! closes it again. The dispatcher runs a write in the async path of `run`
+//! (`src/cli/boxes/mod.rs`); each verb
 //! takes the project write lock once for every door call of the verb, and refuses a root inside a
 //! linked git worktree before it opens anything ([`linked_worktree`]).
 //!
@@ -916,7 +918,7 @@ fn located_by(root: &Path, answer: &Value) -> (String, String) {
     (key, rel)
 }
 
-/// The answer of a `now` or `edit` that wrote: the key of the entry and the line to commit it
+/// The answer of a `now`, `edit` or `close` that wrote: the key of the entry and the line to commit it
 /// ([`commit_line`]). The write is done, so a path or key that no one-line command can carry is
 /// said, not printed broken.
 fn changed(json: bool, key: &str, verb: &str, entry_key: &str, rel: &str) -> Outcome {
