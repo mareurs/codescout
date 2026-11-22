@@ -139,7 +139,22 @@ const VEC_TABLE: &str = "chunk_vec";
 /// at the first operation, through the guarded [`vectors::open_in`], never at construction.
 pub struct SqliteVecDerivedStore {
     root: PathBuf,
-    conn: parking_lot::Mutex<Option<Connection>>,
+    conn: Arc<parking_lot::Mutex<Option<Connection>>>,
+}
+/// Run `f` on the sidecar connection of the checkout at `root`, opening it (guarded) on first use.
+fn run_on_conn<T>(
+    conn: &parking_lot::Mutex<Option<Connection>>,
+    root: &Path,
+    f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let mut guard = conn.lock();
+    if guard.is_none() {
+        *guard = Some(vectors::open_in(root)?);
+    }
+    match guard.as_mut() {
+        Some(conn) => f(conn),
+        None => unreachable!("the connection was opened above"),
+    }
 }
 
 impl SqliteVecDerivedStore {
@@ -147,7 +162,7 @@ impl SqliteVecDerivedStore {
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            conn: parking_lot::Mutex::new(None),
+            conn: Arc::new(parking_lot::Mutex::new(None)),
         }
     }
 
@@ -155,14 +170,23 @@ impl SqliteVecDerivedStore {
         &self,
         f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut guard = self.conn.lock();
-        if guard.is_none() {
-            *guard = Some(vectors::open_in(&self.root)?);
-        }
-        match guard.as_mut() {
-            Some(conn) => f(conn),
-            None => unreachable!("the connection was opened above"),
-        }
+        run_on_conn(&self.conn, &self.root, f)
+    }
+
+    /// [`Self::with_conn`] on a blocking-pool thread: the open, the guards and the query are
+    /// synchronous, and an async caller that polls several stores in one task (the umbrella
+    /// fan-out) would otherwise run them one after another, past the deadline that can only be
+    /// checked between polls. A panic or cancellation of the thread is an error that names no
+    /// path.
+    async fn with_conn_blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let conn = Arc::clone(&self.conn);
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || run_on_conn(&conn, &root, f))
+            .await
+            .map_err(|e| anyhow::anyhow!("the derived vector store's query did not finish: {e}"))?
     }
 }
 
@@ -280,7 +304,8 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
         if k == 0 {
             return Ok(Vec::new());
         }
-        self.with_conn(|conn| {
+        let query = query.to_vec();
+        self.with_conn_blocking(move |conn| {
             if table_dim(conn)?.is_none() {
                 return Ok(Vec::new());
             }
@@ -290,12 +315,13 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
                  ORDER BY distance LIMIT ?2"
             ))?;
             let hits = stmt
-                .query_map(rusqlite::params![blob(query), k as i64], |row| {
+                .query_map(rusqlite::params![blob(&query), k as i64], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)? as f32))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(hits)
         })
+        .await
     }
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {
         self.with_conn(|conn| table_dim(conn))
@@ -538,6 +564,48 @@ mod tests {
         assert!(
             hits[0].1 <= hits[1].1 && hits[1].1 <= hits[2].1,
             "lower is closer"
+        );
+    }
+    /// The sqlite-vec store's `knn` waits for its connection off the async worker: on a one-thread
+    /// runtime a sibling task keeps running while the connection is held elsewhere (the umbrella
+    /// fan-out polls every member's store in one task and bounds them by one deadline, which a
+    /// query blocking the polling thread would defeat). The ordering is the proof, not a duration:
+    /// the sibling wakes after 20 ms, the connection is held for 800 ms.
+    // mutation: run the query body directly on the async task (no `spawn_blocking`).
+    #[tokio::test]
+    async fn knn_waits_for_the_connection_off_the_async_worker() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        let held = Arc::clone(&store.conn);
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = held.lock();
+            locked_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(800));
+        });
+        locked_rx.recv().unwrap();
+
+        let knn_done = AtomicBool::new(false);
+        let (hits, done_when_sibling_woke) = tokio::join!(
+            async {
+                let hits = store.knn(&[1.0, 0.0], 3).await;
+                knn_done.store(true, Ordering::SeqCst);
+                hits
+            },
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                knn_done.load(Ordering::SeqCst)
+            },
+        );
+        holder.join().unwrap();
+        assert!(
+            hits.unwrap().is_empty(),
+            "a store with no table answers nothing"
+        );
+        assert!(
+            !done_when_sibling_woke,
+            "the sibling task ran while the query waited: the wait is off the async worker"
         );
     }
 

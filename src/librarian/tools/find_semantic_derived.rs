@@ -1266,6 +1266,9 @@ mod tests {
         inner: InMemoryDerivedStore,
         metric: DistanceMetric,
         delay: Option<std::time::Duration>,
+        /// `delay` blocks a thread (on the blocking pool, as the production sqlite store's query
+        /// does) instead of yielding.
+        blocking: bool,
         fail: Option<&'static str>,
     }
 
@@ -1279,7 +1282,19 @@ mod tests {
                 inner: InMemoryDerivedStore::new(),
                 metric,
                 delay,
+                blocking: false,
                 fail,
+            })
+        }
+        /// A store whose query occupies a blocking-pool thread for `delay`: what the sqlite-vec
+        /// store's query does. The thread is blocked, the polling task is not.
+        fn blocking(delay: std::time::Duration) -> Arc<Self> {
+            Arc::new(Self {
+                inner: InMemoryDerivedStore::new(),
+                metric: DistanceMetric::L2,
+                delay: Some(delay),
+                blocking: true,
+                fail: None,
             })
         }
         fn l2() -> Arc<Self> {
@@ -1312,7 +1327,13 @@ mod tests {
         }
         async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
             if let Some(delay) = self.delay {
-                tokio::time::sleep(delay).await;
+                if self.blocking {
+                    tokio::task::spawn_blocking(move || std::thread::sleep(delay))
+                        .await
+                        .unwrap();
+                } else {
+                    tokio::time::sleep(delay).await;
+                }
             }
             if let Some(message) = self.fail {
                 anyhow::bail!("{message}");
@@ -1655,6 +1676,54 @@ mod tests {
             json!({"embedded": eb, "chunks": eb}),
             "{v}"
         );
+    }
+    /// R5: members whose queries occupy a thread each are asked concurrently: two 1 s members
+    /// answer in about 1 s, not 2 s. The doubles block a blocking-pool thread (as the sqlite-vec
+    /// store's query does); a store that blocked the polling task itself would serialise the fan-out,
+    /// which `knn_waits_for_the_connection_off_the_async_worker` rules out for the real store. The
+    /// bound sits well between the concurrent and the serial time, for a loaded gate.
+    // mutation: await the members one after another.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn members_whose_queries_block_a_thread_are_asked_concurrently() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let hold = std::time::Duration::from_millis(1000);
+        let (a, b) = (Double::blocking(hold), Double::blocking(hold));
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(30));
+
+        let started = std::time::Instant::now();
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(1800),
+            "the members' waits add up: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(rel_paths(&v), ["docs/beta1.md", "docs/alpha1.md"], "{v}");
+    }
+
+    /// R5: a member whose query occupies a thread past the deadline is pending and left out while
+    /// the other answers, and the call returns at the deadline, not when that thread is free.
+    // mutation: wait for every member's thread; drop the deadline.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_member_blocking_a_thread_past_the_deadline_is_pending_and_the_other_answers() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let a = Double::blocking(std::time::Duration::from_secs(6));
+        let b = Double::blocking(std::time::Duration::from_millis(50));
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        // A tool timeout of 2 s: the fan-out waits 1 s.
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), true, false, Some(2));
+
+        let started = std::time::Instant::now();
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "the call returned at the deadline: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(rel_paths(&v), ["docs/beta1.md"], "{v}");
+        assert_eq!(v["hints"]["checkouts_pending"], json!(["alpha"]), "{v}");
     }
 
     /// R5: only when every member fails does the call fail, with the first member's error.
