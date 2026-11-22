@@ -359,8 +359,8 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     if let Some(r) = chain.records.iter().find(|r| held(&r.session)) {
         let sid: String = r.session.chars().take(8).collect();
         return Verdict::Stuck(format!(
-            "session {sid} holds a publish hold; release the hold, or commit {path} by hand to \
-             settle it"
+            "the hold of session {sid} keeps {path}; it commits after \
+                 `scripts/hold-publish.sh release`, and no other session may commit it"
         ));
     }
     for pair in chain.records.windows(2) {
@@ -562,8 +562,13 @@ mod tests {
             !reason.contains("abcdef012"),
             "only the first 8 characters: {reason}"
         );
-        assert!(reason.contains("publish hold"), "{reason}");
-        assert!(reason.contains("commit d/a.md by hand"), "{reason}");
+        assert!(reason.contains("hold of session abcdef01"), "{reason}");
+        assert!(!reason.contains("by hand"), "{reason}");
+        assert!(
+            reason.contains("scripts/hold-publish.sh release")
+                && reason.contains("no other session may commit it"),
+            "{reason}"
+        );
         // Without the hold the same chain is stuck on the gap.
         let reason = stuck(judge(&c, &Blob::Absent, &id("a3"), &never));
         assert!(reason.contains("previous post"), "{reason}");

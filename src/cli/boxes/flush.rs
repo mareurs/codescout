@@ -231,7 +231,7 @@ pub(super) fn verdict_of(
     match (batch::head_blob(root, base, path), work_blob(root, path)) {
         (Ok(head), Ok(work)) => batch::judge(chain, &head, &work, held),
         (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
-            "{path} cannot be read ({e:#}); commit it by hand to settle it"
+            "{path} cannot be read ({e:#}); replace or remove {path} to settle it"
         )),
     }
 }
