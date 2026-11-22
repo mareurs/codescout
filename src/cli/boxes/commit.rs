@@ -149,6 +149,101 @@ fn message(key: &str, verb: &str, paths: &[String], nonce: &str) -> String {
     )
 }
 
+/// Why a commit is refused when `HEAD` does not resolve.
+const NO_HEAD: &str = "HEAD does not resolve: no commit yet, or not a git repository";
+
+/// The commit `HEAD` names, or `None` when it does not resolve. An error is a failure to start
+/// `git`. A commit is built on this value, read once; nothing below reads `HEAD` for a base again:
+/// a peer's commit during the run must not be mistaken for the base.
+fn resolve_head(git: &Git) -> Result<Option<String>> {
+    let head = git.run(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], None)?;
+    Ok(head
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&head.stdout).trim().to_string()))
+}
+
+/// The reason when the cheap pre-check finds `HEAD` away from `base`, before the commit starts.
+fn moved_before_commit(base: &str) -> String {
+    format!("HEAD moved during the commit (it was {base}); nothing was committed")
+}
+
+/// Where a commit that `git commit` made stands, relative to the `base` it was built on.
+enum Landed {
+    /// Our commit sits directly on `base`.
+    OnBase { sha: String },
+    /// It was built on a `HEAD` that moved, and the undo put the peer's tip back.
+    Undone { reason: String },
+    /// Our commit is in the history and something went wrong: it cannot be identified, a `git`
+    /// run could not start, or the undo found a later peer commit on top.
+    Stands { reason: String },
+}
+
+/// Find the commit carrying the nonce trailer `nonce` and undo it when it is not built on `base`.
+///
+/// From the first call the commit stands (or may stand): a `git` that cannot start must not read
+/// as "not committed". `HEAD` may by now be a peer's later commit, and `git commit` cannot print
+/// the full id of what it made, so OUR commit is the one carrying the nonce trailer, and only that.
+fn land(git: &Git, base: &str, nonce: &str) -> Landed {
+    let stood = |what: &str, e: anyhow::Error| Landed::Stands {
+        reason: format!("git commit succeeded; then {what} could not run: {e:#}; check git log"),
+    };
+    let log = match git.run(&["log", "-n", "50", "--format=%x01%H%x09%P%n%B"], None) {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(e) => return stood("git log", e),
+    };
+    let trailer = format!("{NONCE_KEY}: {nonce}");
+    let ours = log.split('\x01').find_map(|record| {
+        let (head, body) = record.split_once('\n')?;
+        body.lines().any(|l| l.trim_end() == trailer).then(|| {
+            let (sha, parents) = head.split_once('\t').unwrap_or((head, ""));
+            let first_parent = parents.split(' ').next().unwrap_or("");
+            (sha.to_string(), first_parent.to_string())
+        })
+    });
+    let Some((sha, parent)) = ours else {
+        return Landed::Stands {
+            reason: "git commit succeeded but its commit cannot be identified (a hook may have \
+                     rewritten the message); check git log"
+                .into(),
+        };
+    };
+    if parent == base {
+        return Landed::OnBase { sha };
+    }
+    // Built on a HEAD that moved after the private index was read: the tree lacks the peer's
+    // work. Put the peer's tip back, only while HEAD is still our commit.
+    let undo = match git.run(
+        &[
+            "update-ref",
+            "-m",
+            "codescout box: undo a commit built on a stale HEAD",
+            "HEAD",
+            &parent,
+            &sha,
+        ],
+        None,
+    ) {
+        Ok(out) => out,
+        Err(e) => return stood("the undo", e),
+    };
+    if undo.status.success() {
+        return Landed::Undone {
+            reason: format!(
+                "HEAD moved during the commit (expected parent {base}, found {parent}); \
+                 commit {sha} was undone"
+            ),
+        };
+    }
+    let outcome = not_undone(git, base, &parent, &sha, &said(&undo));
+    Landed::Stands {
+        reason: format!(
+            "HEAD moved during the commit (expected parent {base}, found {parent}); \
+             commit {sha} was {outcome}"
+        ),
+    }
+}
+
 /// Commit the files `run` created, when every condition of spec § 6 holds. `dir` is the box folder
 /// (repo-relative). See the module doc.
 pub fn commit_new_entries(
@@ -222,15 +317,9 @@ fn commit_with(
     }
     // The commit this one is built on. Everything below reads it, never `HEAD` again: a peer's
     // commit during this function must not be mistaken for the base.
-    let resolve = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
-    let head = git.run(&resolve, None)?;
-    if !head.status.success() {
-        return no(
-            "HEAD does not resolve: no commit yet, or not a git repository".into(),
-            &paths,
-        );
-    }
-    let base = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    let Some(base) = resolve_head(git)? else {
+        return no(NO_HEAD.into(), &paths);
+    };
     for p in &paths {
         if git.succeeds(&["cat-file", "-e", &format!("{base}:./{p}")], None)? {
             return no(format!("{p} is already in HEAD"), &paths);
@@ -290,11 +379,8 @@ fn commit_with(
     };
 
     // Cheap pre-check; it narrows the window, the check after the commit closes it.
-    let now = git.run(&resolve, None)?;
-    if String::from_utf8_lossy(&now.stdout).trim() != base {
-        return failed(format!(
-            "HEAD moved during the commit (it was {base}); nothing was committed"
-        ));
+    if resolve_head(git)?.as_deref() != Some(base.as_str()) {
+        return failed(moved_before_commit(&base));
     }
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let msg = message(key, verb, &paths, &nonce);
@@ -303,63 +389,11 @@ fn commit_with(
         return failed(format!("git commit refused: {}", said(&committed)));
     }
 
-    // From here the commit stands (or may stand): a `git` that cannot start must not read as "not
-    // committed". `HEAD` may by now be a peer's later commit, and `git commit` cannot print the
-    // full id of what it made, so OUR commit is the one carrying the nonce trailer, and only that.
-    let stood = |what: &str, e: anyhow::Error| {
-        stands(format!(
-            "git commit succeeded; then {what} could not run: {e:#}; check git log"
-        ))
+    let sha = match land(git, &base, &nonce) {
+        Landed::OnBase { sha } => sha,
+        Landed::Undone { reason } => return failed(reason),
+        Landed::Stands { reason } => return stands(reason),
     };
-    let log = match git.run(&["log", "-n", "50", "--format=%x01%H%x09%P%n%B"], None) {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
-        Err(e) => return stood("git log", e),
-    };
-    let trailer = format!("{NONCE_KEY}: {nonce}");
-    let ours = log.split('\x01').find_map(|record| {
-        let (head, body) = record.split_once('\n')?;
-        body.lines().any(|l| l.trim_end() == trailer).then(|| {
-            let (sha, parents) = head.split_once('\t').unwrap_or((head, ""));
-            let first_parent = parents.split(' ').next().unwrap_or("");
-            (sha.to_string(), first_parent.to_string())
-        })
-    });
-    let Some((sha, parent)) = ours else {
-        return stands(
-            "git commit succeeded but its commit cannot be identified (a hook may have rewritten \
-             the message); check git log"
-                .into(),
-        );
-    };
-    if parent != base {
-        // Built on a HEAD that moved after the private index was read: the tree lacks the peer's
-        // work. Put the peer's tip back, only while HEAD is still our commit.
-        let undo = match git.run(
-            &[
-                "update-ref",
-                "-m",
-                "codescout box: undo a commit built on a stale HEAD",
-                "HEAD",
-                &parent,
-                &sha,
-            ],
-            None,
-        ) {
-            Ok(out) => out,
-            Err(e) => return stood("the undo", e),
-        };
-        if undo.status.success() {
-            return failed(format!(
-                "HEAD moved during the commit (expected parent {base}, found {parent}); \
-                 commit {sha} was undone"
-            ));
-        }
-        let outcome = not_undone(git, &base, &parent, &sha, &said(&undo));
-        return stands(format!(
-            "HEAD moved during the commit (expected parent {base}, found {parent}); \
-             commit {sha} was {outcome}"
-        ));
-    }
 
     // The commit stands. The shared index gets the same entries so `git status` shows them clean:
     // only the paths `HEAD` holds, a peer's commit may have removed one since. When it fails the
