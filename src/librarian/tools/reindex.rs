@@ -280,7 +280,7 @@ fn project_root(ctx: &ToolContext) -> Option<std::path::PathBuf> {
 /// Scoping the lock inside this function is load-bearing, not style — the
 /// caller is an `async` loop, and a `parking_lot` guard held across an `.await`
 /// does not compile. Keeping the guard here makes that impossible by shape.
-fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
+pub(super) fn publish_progress(ctx: &ToolContext, p: &ReindexProgress) {
     let cat = ctx.catalog.lock();
     if let Err(e) = reindex_progress::publish(&cat.conn, p) {
         tracing::warn!("publishing reindex progress failed: {e}");
@@ -841,6 +841,30 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         )?;
     }
 
+    // The derived phase (E5a): after the old phase, which it leaves exactly as it was. It runs for
+    // a checkout that has opted in to the derived index, at a scope that names that one checkout,
+    // with an embedder and a derived store attached; otherwise `derived_embed` is absent and the
+    // output is the old phase's alone. A phase that cannot start is reported in its own `errors`,
+    // never as a failed reindex: the old phase's writes are committed by now, and its counts must
+    // reach the caller (the reason `embed_errors` collects rather than propagates).
+    let derived_embed = match (
+        effective_scope,
+        ctx.embedding.as_ref(),
+        ctx.derived_vectors.as_ref(),
+    ) {
+        (Scope::Project | Scope::Repo, Some(svc), Some(_)) => match super::derived_checkout(ctx)? {
+            Some(project) => Some(
+                super::reindex_derived::run(ctx, project, svc, a.reembed.unwrap_or(false))
+                    .await
+                    .unwrap_or_else(|e| {
+                        super::reindex_derived::DerivedEmbedReport::did_not_run(&e)
+                    }),
+            ),
+            None => None,
+        },
+        _ => None,
+    };
+
     let unknown_count = all_unknown_ids.len();
     const UNKNOWN_SAMPLE: usize = 20;
     let sample: Vec<&String> = all_unknown_ids.iter().take(UNKNOWN_SAMPLE).collect();
@@ -915,7 +939,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             svc.cache_status()
         });
 
-    Ok(json!({
+    let mut out = json!({
         "added": total_added,
         "updated": total_updated,
         "removed": total_removed,
@@ -1061,7 +1085,11 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Scope::All => "all",
         },
         "targets": targets.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(report) = derived_embed {
+        out["derived_embed"] = serde_json::to_value(report)?;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

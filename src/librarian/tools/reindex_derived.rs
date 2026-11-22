@@ -1,0 +1,1067 @@
+//! The derived phase of `reindex` (E5a-R2, R7, R8): embed the chunks of the checkout's derived
+//! index into the checkout's [`DerivedVectorStore`], and record in the vectors sidecar which input
+//! each landed vector was made from.
+//!
+//! No catalog lock is held across a derived read, a sidecar access or a store call: the old
+//! catalog is touched only for the progress row, under a lock that ends inside each statement.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use futures::{stream, StreamExt};
+use rusqlite::Connection;
+
+use crate::librarian::artifact_store::UPSERT_BATCH;
+use crate::librarian::catalog::chunk::embed_input_hash;
+use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::query::{self, ChunkForEmbed};
+use crate::librarian::derived::vectors;
+use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
+use crate::librarian::embedding::{CachedEmbed, EmbeddingService};
+use crate::librarian::reindex_progress::{self, ReindexProgress};
+
+use super::reindex::publish_progress;
+use super::ToolContext;
+
+/// The `scope` of the progress row the derived phase publishes (E5a-R8).
+const PROGRESS_SCOPE: &str = "derived";
+
+/// What the derived phase did. Serialised as the `reindex` output field `derived_embed`.
+///
+/// `chunks` counts the chunks with text to embed (a blank chunk is skipped, as the old embed
+/// queue skips it); each of them is `embedded`, `from_cache`, `up_to_date`, or named in `errors`.
+/// `embedded` counts the vectors the embedder made and `from_cache` those the vector cache
+/// supplied, both once they landed in the store. `removed` counts the vectors of chunks that are
+/// gone, dropped from the store.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct DerivedEmbedReport {
+    pub chunks: usize,
+    pub embedded: usize,
+    pub from_cache: usize,
+    pub up_to_date: usize,
+    pub removed: usize,
+    pub errors: Vec<String>,
+}
+
+impl DerivedEmbedReport {
+    /// The report of a phase that could not start (the derived index could not be read, the
+    /// store or the sidecar could not be opened): nothing done, and why.
+    pub fn did_not_run(e: &anyhow::Error) -> Self {
+        Self {
+            errors: vec![format!("the derived embed did not run: {e}")],
+            ..Self::default()
+        }
+    }
+}
+
+/// `errors` is capped at the same 20 as `reindex`'s `embed_errors`, and `error_count` beside it is
+/// exact, so the list never reads as the whole set.
+impl serde::Serialize for DerivedEmbedReport {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = s.serialize_struct("DerivedEmbedReport", 7)?;
+        st.serialize_field("chunks", &self.chunks)?;
+        st.serialize_field("embedded", &self.embedded)?;
+        st.serialize_field("from_cache", &self.from_cache)?;
+        st.serialize_field("up_to_date", &self.up_to_date)?;
+        st.serialize_field("removed", &self.removed)?;
+        st.serialize_field("error_count", &self.errors.len())?;
+        st.serialize_field("errors", &self.errors.iter().take(20).collect::<Vec<_>>())?;
+        st.end()
+    }
+}
+
+/// One chunk to embed: what the store keys it by and the exact input its vector is made from.
+struct Item {
+    chunk_id: String,
+    rel_path: String,
+    title: Option<String>,
+    text: String,
+    input_hash: String,
+}
+
+/// The embed inputs of `chunks`, blank ones skipped. The entry titles come from the working-tree
+/// file at `root` (E5a-R2), read once per document that has an entry token; the marker stores the
+/// input hash, so a read that raced an edit is a hash mismatch and a re-embed at the next run. A
+/// file the read door refuses or cannot read gives no titles, and its mid-entry chunks keep the
+/// bare-token form of [`compose`](crate::librarian::embed_text::compose).
+fn embed_items(
+    root: &Path,
+    chunks: Vec<ChunkForEmbed>,
+    titles: &HashMap<String, Option<String>>,
+) -> Vec<Item> {
+    let door = crate::librarian::read_door::ReadDoor::new(vec![root.to_path_buf()]);
+    let mut entry_titles: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for chunk in chunks.iter().filter(|c| c.entry_token.is_some()) {
+        if entry_titles.contains_key(&chunk.rel_path) {
+            continue;
+        }
+        let by_token = match door.text(&root.join(&chunk.rel_path)) {
+            Ok(text) => {
+                // Over the body, as the old embed queue builds it: the frontmatter holds no entry.
+                let body = crate::librarian::frontmatter::parse(&text)
+                    .map(|(_, body)| body)
+                    .unwrap_or(text.as_str());
+                crate::librarian::entry_token::entry_titles_by_token(body)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "derived embed: {} could not be read for its entry titles: {e}",
+                    chunk.rel_path
+                );
+                HashMap::new()
+            }
+        };
+        entry_titles.insert(chunk.rel_path.clone(), by_token);
+    }
+    chunks
+        .into_iter()
+        .filter(|c| !c.content.trim().is_empty())
+        .map(|c| {
+            let entry_title = c
+                .entry_token
+                .as_deref()
+                .and_then(|tok| entry_titles.get(&c.rel_path)?.get(tok))
+                .map(String::as_str);
+            let text = crate::librarian::embed_text::compose(
+                c.entry_token.as_deref(),
+                entry_title,
+                &c.content,
+            );
+            let title = titles.get(&c.rel_path).cloned().flatten();
+            let input_hash = embed_input_hash(title.as_deref(), &text);
+            Item {
+                chunk_id: c.chunk_id,
+                rel_path: c.rel_path,
+                title,
+                text,
+                input_hash,
+            }
+        })
+        .collect()
+}
+
+/// Write the buffered `(item, vector, from_cache)` triples to `store` in one upsert, then, only if
+/// it landed, their markers, and fold the outcome into `report`, leaving `unwritten` empty.
+///
+/// A failed upsert names every chunk of the batch in `errors` and records no marker, so the next
+/// run embeds them again (from the cache when the cache holds them). It is not retried item by
+/// item: a store that refuses a batch is reported, and the rerun finishes the rest. A marker that
+/// cannot be recorded is an error too, and costs only a re-embed next run.
+async fn flush_batch(
+    store: &dyn DerivedVectorStore,
+    sidecar: &mut Connection,
+    store_id: &str,
+    model_key: &str,
+    unwritten: &mut Vec<(&Item, Vec<f32>, bool)>,
+    report: &mut DerivedEmbedReport,
+) {
+    if unwritten.is_empty() {
+        return;
+    }
+    let upserted = {
+        let batch: Vec<DerivedVector<'_>> = unwritten
+            .iter()
+            .map(|(item, vector, _)| DerivedVector {
+                chunk_id: &item.chunk_id,
+                rel_path: &item.rel_path,
+                vector,
+            })
+            .collect();
+        store.upsert(&batch).await
+    };
+    match upserted {
+        Ok(()) => {
+            for (_, _, from_cache) in unwritten.iter() {
+                if *from_cache {
+                    report.from_cache += 1;
+                } else {
+                    report.embedded += 1;
+                }
+            }
+            // Recorded only now that the vectors are in the store, and for this batch only.
+            let rows: Vec<(String, String)> = unwritten
+                .iter()
+                .map(|(item, _, _)| (item.chunk_id.clone(), item.input_hash.clone()))
+                .collect();
+            if let Err(e) = vectors::record(sidecar, store_id, model_key, &rows) {
+                report.errors.push(format!(
+                    "derived embed markers not recorded for {} chunk(s): {e}",
+                    rows.len()
+                ));
+            }
+        }
+        Err(e) => {
+            for (item, _, _) in unwritten.iter() {
+                report
+                    .errors
+                    .push(format!("{}: upsert failed: {e}", item.chunk_id));
+            }
+        }
+    }
+    unwritten.clear();
+}
+
+/// Embed the derived chunks of `project`'s checkout into its vector store.
+///
+/// The order is the contract: read the derived index fresh, compose each chunk's input, open the
+/// store and the sidecar, take the markers of this store under `svc`'s model key, embed every
+/// chunk whose marker does not hold its input hash (all of them when `reembed`), write per
+/// [`UPSERT_BATCH`] (store, then the batch's markers, then the vector cache), drop the vectors and
+/// markers of chunks that are gone, and publish a progress row with `scope = "derived"` for the
+/// extent of the embed loop.
+///
+/// An `Err` means the phase could not start (no store, an unreadable derived index, a store or a
+/// sidecar that does not open). Once it has started, an embedder, store or sidecar failure is
+/// named in `errors` and the phase goes on.
+///
+/// A service without a vector cache has no model key; its markers are kept under the empty key, as
+/// the old catalog's markers carry no model at all.
+pub async fn run(
+    ctx: &ToolContext,
+    project: &CurrentProject,
+    svc: &EmbeddingService,
+    reembed: bool,
+) -> anyhow::Result<DerivedEmbedReport> {
+    let factory = ctx
+        .derived_vectors
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no derived vector store is configured"))?;
+
+    // On a blocking thread with no catalog lock (`read_fresh`): the chunks, the document titles
+    // and the working-tree entry titles, composed into the embed inputs.
+    let (root, items) = super::get_derived::read_fresh(project, |fresh| {
+        let chunks = query::chunks_for_embed(&fresh.conn)?;
+        let titles: HashMap<String, Option<String>> = query::documents(&fresh.conn)?
+            .into_iter()
+            .map(|d| (d.rel_path, d.title))
+            .collect();
+        let items = embed_items(&fresh.root, chunks, &titles);
+        Ok((fresh.root, items))
+    })
+    .await?;
+
+    let store = factory.for_checkout(&root)?;
+    let store_id = store.store_id();
+    let model_key = svc.model_key().map_or("", |k| k.as_str()).to_owned();
+    let mut sidecar = vectors::open_in(&root)?;
+    let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
+
+    let mut report = DerivedEmbedReport {
+        chunks: items.len(),
+        ..DerivedEmbedReport::default()
+    };
+    // `reembed=true` ignores every marker, as in the old phase: the escape for a marker that lies.
+    let todo: Vec<&Item> = items
+        .iter()
+        .filter(|item| reembed || marked.get(&item.chunk_id) != Some(&item.input_hash))
+        .collect();
+    report.up_to_date = items.len() - todo.len();
+
+    // The progress row, as the old phase publishes it: dead rows pruned, published before the
+    // first embed, throttled in the loop, cleared when the loop and its writes are over.
+    let pid = std::process::id();
+    let started_ms = reindex_progress::now_ms();
+    let total = u32::try_from(items.len()).unwrap_or(u32::MAX);
+    let progress_row = |done: u32, at: i64| ReindexProgress {
+        pid,
+        started_ms,
+        heartbeat_ms: at,
+        done,
+        total,
+        scope: PROGRESS_SCOPE.to_string(),
+    };
+    {
+        let cat = ctx.catalog.lock();
+        if let Err(e) = reindex_progress::prune_dead(&cat.conn) {
+            tracing::warn!("pruning dead reindex-progress rows failed: {e}");
+        }
+    }
+    let mut done = u32::try_from(report.up_to_date).unwrap_or(u32::MAX);
+    let mut last_published_ms = started_ms;
+    publish_progress(ctx, &progress_row(done, started_ms));
+
+    // Nothing from here to the clear below returns early, so the row never outlives the loop.
+    let mut unwritten: Vec<(&Item, Vec<f32>, bool)> = Vec::new();
+    // Indices, not `&Item`s, into the stream, as the old phase does: a closure over a reference
+    // argument is not general enough for the `Send` bound on the tool's future.
+    let todo = &todo;
+    let embeddings = stream::iter(0..todo.len())
+        .map(|ix| async move {
+            let item: &Item = todo[ix];
+            // `reembed=true` skips the cache read; the fresh vector still refreshes the row.
+            let embedded = svc
+                .embed_artifact_cached(item.title.as_deref(), &item.text, !reembed)
+                .await;
+            (item, embedded)
+        })
+        .buffer_unordered(svc.concurrency());
+    futures::pin_mut!(embeddings);
+    while let Some((item, embedded)) = embeddings.next().await {
+        let CachedEmbed {
+            vector, from_cache, ..
+        } = embedded;
+        match vector {
+            Ok(vector) => {
+                unwritten.push((item, vector, from_cache));
+                if unwritten.len() >= UPSERT_BATCH {
+                    flush_batch(
+                        store.as_ref(),
+                        &mut sidecar,
+                        &store_id,
+                        &model_key,
+                        &mut unwritten,
+                        &mut report,
+                    )
+                    .await;
+                    // One cache transaction beside each store batch, as the old phase does.
+                    let _ = svc.flush_cache();
+                }
+            }
+            Err(e) => report
+                .errors
+                .push(format!("{}: embed failed: {e}", item.chunk_id)),
+        }
+        // Per item processed, failed ones included, as the old phase counts.
+        done = done.saturating_add(1);
+        let now = reindex_progress::now_ms();
+        if reindex_progress::should_publish(last_published_ms, now) {
+            last_published_ms = now;
+            publish_progress(ctx, &progress_row(done, now));
+        }
+    }
+    // The last, partial batch.
+    flush_batch(
+        store.as_ref(),
+        &mut sidecar,
+        &store_id,
+        &model_key,
+        &mut unwritten,
+        &mut report,
+    )
+    .await;
+    let _ = svc.flush_cache();
+
+    // The vectors and markers of every marked chunk that is no longer live. The markers go only
+    // once the store has dropped the vectors, so a failed remove is retried next run.
+    let live: HashSet<&str> = items.iter().map(|item| item.chunk_id.as_str()).collect();
+    let mut stale: Vec<String> = marked
+        .keys()
+        .filter(|id| !live.contains(id.as_str()))
+        .cloned()
+        .collect();
+    stale.sort();
+    if !stale.is_empty() {
+        match store.remove(&stale).await {
+            Ok(()) => {
+                report.removed = stale.len();
+                if let Err(e) = vectors::forget(&mut sidecar, &store_id, &stale) {
+                    report.errors.push(format!(
+                        "the markers of {} removed chunk(s) were not forgotten: {e}",
+                        stale.len()
+                    ));
+                }
+            }
+            Err(e) => report.errors.push(format!(
+                "{} stale derived vector(s) not removed: {e}",
+                stale.len()
+            )),
+        }
+    }
+
+    {
+        let cat = ctx.catalog.lock();
+        if let Err(e) = reindex_progress::clear(&cat.conn, pid) {
+            tracing::warn!("clearing reindex progress row failed: {e}");
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::librarian::catalog::chunk::embed_input_hash;
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree, opted_in};
+    use crate::librarian::derived::vectors;
+    use crate::librarian::derived_vectors::test_support::{
+        InMemoryDerivedFactory, InMemoryDerivedStore,
+    };
+    use crate::librarian::derived_vectors::{DerivedVector, DerivedVectorStore};
+    use crate::librarian::embedding::test_support::CountingEmbedder;
+    use crate::librarian::tools::testfixture::plain;
+    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::vector_cache::VectorCache;
+    use crate::librarian::workspace::Root;
+    use serde_json::{json, Value};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    /// The store id of [`InMemoryDerivedStore`].
+    const IN_MEMORY: &str = "in-memory";
+
+    const NOTES: &str = "---\ntitle: Notes\n---\n\n# Notes\n\nalpha paragraph\n\n\
+                         ## Second section\n\nbeta paragraph\n";
+
+    /// A document with `entries` short entries and one long last entry. LOAD-BEARING: the long
+    /// entry is above the chunk budget, so its continuation chunk opens without a heading and
+    /// takes the prefix arm of `compose`, the one arm that reads the working-tree entry titles.
+    fn ledger(entries: usize) -> String {
+        let mut s = String::from("---\ntitle: Ledger\n---\n\n# Ledger\n\n");
+        for n in 1..=entries {
+            s.push_str(&format!(
+                "## F-{n} — entry number {n}\n\nbody of entry {n}\n\n"
+            ));
+        }
+        s.push_str(&format!(
+            "## F-{} — the long entry\n\n{}",
+            entries + 1,
+            "aaaa bbbb cccc dddd eeee\n".repeat(120)
+        ));
+        s
+    }
+
+    fn service(
+        emb: &Arc<CountingEmbedder>,
+        cache: &Arc<VectorCache>,
+        model: &str,
+    ) -> EmbeddingService {
+        EmbeddingService::new(emb.clone()).with_vector_cache(model, cache.clone())
+    }
+
+    /// A context that reads `project`'s derived index, with an embedder and, when given, the
+    /// derived store. No old artifact store: the old phase walks the catalog and embeds nothing,
+    /// so every embed the counting embedder sees is the derived phase's.
+    fn ctx_for(
+        project: crate::librarian::current_project::CurrentProject,
+        svc: EmbeddingService,
+        store: Option<Arc<dyn DerivedVectorStore>>,
+        catalog: Catalog,
+    ) -> ToolContext {
+        let mut b = TestToolContextBuilder::new(catalog)
+            .with_root(Root {
+                name: "r".into(),
+                path: project.git_root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads()
+            .with_embedding(Arc::new(svc));
+        if let Some(store) = store {
+            b = b.with_derived_vectors(Arc::new(InMemoryDerivedFactory::new(store)));
+        }
+        b.build()
+    }
+
+    struct Fx {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+        emb: Arc<CountingEmbedder>,
+        cache: Arc<VectorCache>,
+        store: Arc<InMemoryDerivedStore>,
+        ctx: ToolContext,
+    }
+
+    fn fx_with(store: InMemoryDerivedStore, entries: usize) -> Fx {
+        let ledger = ledger(entries);
+        let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let store = Arc::new(store);
+        let ctx = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        Fx {
+            _tmp: tmp,
+            root,
+            emb,
+            cache,
+            store,
+            ctx,
+        }
+    }
+
+    fn fx() -> Fx {
+        fx_with(InMemoryDerivedStore::new(), 2)
+    }
+
+    impl Fx {
+        /// `reindex` at `args`, and its `derived_embed` field.
+        async fn derived(&self, args: Value) -> Value {
+            let v = super::super::reindex::call(&self.ctx, args).await.unwrap();
+            v.get("derived_embed")
+                .cloned()
+                .unwrap_or_else(|| panic!("no derived_embed field: {v}"))
+        }
+
+        fn model_key(&self) -> String {
+            self.ctx
+                .embedding
+                .as_ref()
+                .unwrap()
+                .model_key()
+                .unwrap()
+                .as_str()
+                .to_owned()
+        }
+
+        /// The chunk ids of the derived index that have content to embed: the oracle, read with
+        /// SQL straight from `derived.db`, not through the phase's own reader.
+        fn live(&self) -> BTreeSet<String> {
+            live_of(&self.root)
+        }
+
+        fn markers(&self, store_id: &str, model_key: &str) -> BTreeMap<String, String> {
+            markers_of(&self.root, store_id, model_key)
+        }
+
+        fn stored(&self) -> BTreeSet<String> {
+            self.store.chunk_ids().into_iter().collect()
+        }
+    }
+
+    fn live_of(root: &Path) -> BTreeSet<String> {
+        let fresh = crate::librarian::derived::reader::open_fresh(root).unwrap();
+        let mut stmt = fresh
+            .conn
+            .prepare("SELECT chunk_id, content FROM chunk")
+            .unwrap();
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.into_iter()
+            .filter(|(_, content)| !content.trim().is_empty())
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    fn markers_of(root: &Path, store_id: &str, model_key: &str) -> BTreeMap<String, String> {
+        let conn = vectors::open_in(root).unwrap();
+        vectors::markers(&conn, store_id, model_key)
+            .unwrap()
+            .into_iter()
+            .collect()
+    }
+
+    fn n(v: &Value, key: &str) -> usize {
+        v[key]
+            .as_u64()
+            .unwrap_or_else(|| panic!("`{key}` is not a count: {v}")) as usize
+    }
+
+    fn errors(v: &Value) -> Vec<String> {
+        v["errors"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no errors array: {v}"))
+            .iter()
+            .map(|e| e.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn project_args() -> Value {
+        json!({"scope": "project"})
+    }
+
+    #[tokio::test]
+    async fn the_first_run_embeds_every_chunk_and_records_markers() {
+        let fx = fx();
+        let d = fx.derived(project_args()).await;
+        let live = fx.live();
+        assert!(
+            live.len() >= 5,
+            "the fixture must hold several chunks: {live:?}"
+        );
+        assert_eq!(n(&d, "chunks"), live.len(), "{d}");
+        assert_eq!(n(&d, "embedded"), live.len(), "{d}");
+        assert_eq!(n(&d, "from_cache"), 0, "{d}");
+        assert_eq!(n(&d, "up_to_date"), 0, "{d}");
+        assert_eq!(n(&d, "removed"), 0, "{d}");
+        assert!(errors(&d).is_empty(), "{d}");
+        assert_eq!(fx.emb.calls(), live.len());
+        assert_eq!(fx.stored(), live, "every chunk has a vector in the store");
+        let markers = fx.markers(IN_MEMORY, &fx.model_key());
+        assert_eq!(
+            markers.keys().cloned().collect::<BTreeSet<_>>(),
+            live,
+            "every landed vector has its marker"
+        );
+        // R2: the continuation of the long entry carries the title its heading has in the
+        // working-tree file, not a bare token.
+        assert!(
+            fx.emb
+                .seen()
+                .iter()
+                .any(|t| t.contains("\n\nF-3 — the long entry\n\naaaa")),
+            "a mid-entry chunk embeds with its entry's title: {:?}",
+            fx.emb.seen()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_run_embeds_nothing() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let calls = fx.emb.calls();
+        let batches = fx.store.upsert_batches().len();
+
+        let d = fx.derived(project_args()).await;
+        let live = fx.live();
+        assert_eq!(n(&d, "up_to_date"), live.len(), "{d}");
+        assert_eq!(n(&d, "chunks"), live.len(), "{d}");
+        assert_eq!(n(&d, "embedded"), 0, "{d}");
+        assert_eq!(n(&d, "from_cache"), 0, "{d}");
+        assert_eq!(fx.emb.calls(), calls, "the embedder is not called again");
+        assert_eq!(
+            fx.store.upsert_batches().len(),
+            batches,
+            "nothing is written to the store again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chunk_the_cache_holds_is_not_sent_to_the_embedder() {
+        let fx = fx();
+        // The input of the first chunk of `docs/notes.md`: no entry token, so its embedded text is
+        // its content, under the document's title.
+        let (title, content): (Option<String>, String) = {
+            let fresh = crate::librarian::derived::reader::open_fresh(&fx.root).unwrap();
+            let mut stmt = fresh
+                .conn
+                .prepare(
+                    "SELECT d.title, c.content FROM chunk c JOIN document d \
+                     ON d.rel_path = c.rel_path WHERE c.rel_path = 'docs/notes.md' \
+                     AND c.entry_token IS NULL ORDER BY c.chunk_ix",
+                )
+                .unwrap();
+            let rows: Vec<(Option<String>, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            rows.into_iter()
+                .find(|(_, content)| !content.trim().is_empty())
+                .expect("precondition: notes.md has a chunk with content")
+        };
+        let key = fx
+            .ctx
+            .embedding
+            .as_ref()
+            .unwrap()
+            .model_key()
+            .unwrap()
+            .clone();
+        let hash = embed_input_hash(title.as_deref(), &content);
+        assert!(fx.cache.stage(&key, &hash, &[0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(fx.cache.flush().stored, 1);
+
+        let d = fx.derived(project_args()).await;
+        let live = fx.live();
+        assert_eq!(n(&d, "from_cache"), 1, "{d}");
+        assert_eq!(n(&d, "embedded"), live.len() - 1, "{d}");
+        assert_eq!(
+            fx.emb.calls(),
+            live.len() - 1,
+            "the cached chunk never reaches the embedder"
+        );
+        assert_eq!(fx.stored(), live);
+        assert_eq!(
+            fx.markers(IN_MEMORY, &fx.model_key()).len(),
+            live.len(),
+            "a vector the cache supplied is marked too"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edited_document_re_embeds_only_its_changed_chunks_and_removes_the_stale_ones() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let before = fx.stored();
+
+        let edited = NOTES.replace("beta paragraph", "gamma paragraph, rewritten");
+        std::fs::write(fx.root.join("docs/notes.md"), edited).unwrap();
+        git(
+            &fx.root,
+            &[
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "-am",
+                "edit",
+            ],
+        );
+
+        let d = fx.derived(project_args()).await;
+        let after = fx.live();
+        let stale: BTreeSet<String> = before.difference(&after).cloned().collect();
+        let fresh: BTreeSet<String> = after.difference(&before).cloned().collect();
+        assert!(
+            !stale.is_empty(),
+            "precondition: the edit changed a chunk id"
+        );
+        assert!(n(&d, "removed") >= 1, "{d}");
+        assert_eq!(n(&d, "removed"), stale.len(), "{d}");
+        assert_eq!(
+            n(&d, "embedded"),
+            fresh.len(),
+            "only the changed chunks: {d}"
+        );
+        assert_eq!(n(&d, "up_to_date"), after.len() - fresh.len(), "{d}");
+        assert_eq!(fx.stored(), after, "the store no longer holds the old ids");
+        assert!(
+            fx.markers(IN_MEMORY, &fx.model_key())
+                .keys()
+                .all(|id| after.contains(id)),
+            "no marker outlives its chunk"
+        );
+    }
+
+    #[tokio::test]
+    async fn reembed_re_embeds_every_chunk_without_reading_the_cache() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+        assert!(
+            fx.cache.len() >= live.len(),
+            "precondition: the cache holds every chunk"
+        );
+
+        let d = fx
+            .derived(json!({"scope": "project", "reembed": true}))
+            .await;
+        assert_eq!(n(&d, "embedded"), live.len(), "{d}");
+        assert_eq!(n(&d, "from_cache"), 0, "{d}");
+        assert_eq!(n(&d, "up_to_date"), 0, "{d}");
+        assert_eq!(fx.emb.calls(), 2 * live.len());
+    }
+
+    #[tokio::test]
+    async fn a_failing_batch_leaves_no_marker_for_its_chunks() {
+        // More chunks than one store batch, so the second upsert has chunks of its own.
+        let fx = fx_with(InMemoryDerivedStore::failing_on_upsert(2), 70);
+        let d = fx.derived(project_args()).await;
+        let live = fx.live();
+        let batch = crate::librarian::artifact_store::UPSERT_BATCH;
+        assert!(
+            live.len() > batch,
+            "precondition: two batches, got {}",
+            live.len()
+        );
+
+        let batches = fx.store.upsert_batches();
+        assert_eq!(batches[0].len(), batch);
+        let first: BTreeSet<String> = batches[0].iter().cloned().collect();
+        let markers = fx.markers(IN_MEMORY, &fx.model_key());
+        assert_eq!(
+            markers.keys().cloned().collect::<BTreeSet<_>>(),
+            first,
+            "markers only for the batch that landed"
+        );
+        assert!(!errors(&d).is_empty(), "the failed batch is reported: {d}");
+        assert_eq!(n(&d, "embedded"), batch, "{d}");
+
+        // The rerun finishes the rest.
+        let d = fx.derived(project_args()).await;
+        assert!(errors(&d).is_empty(), "{d}");
+        assert_eq!(n(&d, "up_to_date"), batch, "{d}");
+        assert_eq!(
+            n(&d, "embedded") + n(&d, "from_cache"),
+            live.len() - batch,
+            "{d}"
+        );
+        assert_eq!(fx.stored(), live);
+        assert_eq!(
+            fx.markers(IN_MEMORY, &fx.model_key())
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            live
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_model_key_counts_nothing_as_up_to_date() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+
+        let other = service(&fx.emb, &fx.cache, "other-model");
+        let project = fx.ctx.current_project.as_deref().unwrap();
+        let r = run(&fx.ctx, project, &other, false).await.unwrap();
+        assert_eq!(r.up_to_date, 0, "{r:?}");
+        assert_eq!(
+            r.embedded,
+            live.len(),
+            "the cache is keyed by model too: {r:?}"
+        );
+        let other_key = other.model_key().unwrap().as_str().to_owned();
+        assert_eq!(
+            fx.markers(IN_MEMORY, &other_key)
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            live
+        );
+    }
+
+    /// An [`InMemoryDerivedStore`] under another store id: the store of one checkout.
+    struct Named {
+        id: &'static str,
+        inner: InMemoryDerivedStore,
+    }
+
+    #[async_trait::async_trait]
+    impl DerivedVectorStore for Named {
+        fn store_id(&self) -> String {
+            self.id.to_string()
+        }
+        fn max_knn_k(&self) -> usize {
+            self.inner.max_knn_k()
+        }
+        async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            self.inner.upsert(items).await
+        }
+        async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+            self.inner.remove(chunk_ids).await
+        }
+        async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            self.inner.knn(query, k).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_seeded_worktree_embeds_into_its_own_store() {
+        let ledger = ledger(2);
+        let (_tmp, main, wt, wt_project) =
+            linked_worktree(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::in_memory());
+
+        let main_store = Arc::new(Named {
+            id: "derived_chunks_main",
+            inner: InMemoryDerivedStore::new(),
+        });
+        let main_ctx = ctx_for(
+            plain(&main),
+            service(&emb, &cache, "test-model"),
+            Some(main_store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        super::super::reindex::call(&main_ctx, project_args())
+            .await
+            .unwrap();
+        let model = main_ctx
+            .embedding
+            .as_ref()
+            .unwrap()
+            .model_key()
+            .unwrap()
+            .as_str()
+            .to_owned();
+
+        // The worktree's sidecar is a copy of the main checkout's.
+        std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+        std::fs::copy(vectors::vectors_in(&main), vectors::vectors_in(&wt)).unwrap();
+        let wt_live = live_of(&wt);
+        let copied = markers_of(&wt, "derived_chunks_main", &model);
+        assert!(
+            wt_live.iter().all(|id| copied.contains_key(id)),
+            "precondition: the copied sidecar marks every chunk of the worktree, under the main \
+             checkout's store"
+        );
+
+        let wt_store = Arc::new(Named {
+            id: "derived_chunks_wt",
+            inner: InMemoryDerivedStore::new(),
+        });
+        let wt_ctx = ctx_for(
+            wt_project,
+            service(&emb, &cache, "test-model"),
+            Some(wt_store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        let v = super::super::reindex::call(&wt_ctx, project_args())
+            .await
+            .unwrap();
+        let d = &v["derived_embed"];
+        assert_eq!(n(d, "up_to_date"), 0, "{d}");
+        assert_eq!(n(d, "embedded") + n(d, "from_cache"), wt_live.len(), "{d}");
+        assert_eq!(
+            wt_store
+                .inner
+                .chunk_ids()
+                .into_iter()
+                .collect::<BTreeSet<_>>(),
+            wt_live,
+            "every chunk lands in the worktree's own store"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_checkout_that_has_not_opted_in_has_no_derived_embed_field() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("checkout");
+        // No ignore line: the repository has not opted in.
+        committed_checkout(&root, &[("docs/notes.md", NOTES)]);
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let store = Arc::new(InMemoryDerivedStore::new());
+
+        let wired = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store.clone()),
+            Catalog::open_in_memory().unwrap(),
+        );
+        let base = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            None,
+            Catalog::open_in_memory().unwrap(),
+        );
+        let base_out = super::super::reindex::call(&base, project_args())
+            .await
+            .unwrap();
+        let wired_out = super::super::reindex::call(&wired, project_args())
+            .await
+            .unwrap();
+        assert!(wired_out.get("derived_embed").is_none(), "{wired_out}");
+        assert_eq!(
+            serde_json::to_string(&wired_out).unwrap(),
+            serde_json::to_string(&base_out).unwrap(),
+            "the output is the base's, byte for byte"
+        );
+        assert!(store.upsert_batches().is_empty());
+        assert_eq!(emb.calls(), 0);
+
+        // Opted in, the base fields stay the base's: the phase only adds its own.
+        let fx = fx();
+        let base = ctx_for(
+            plain(&fx.root),
+            service(&fx.emb, &fx.cache, "test-model"),
+            None,
+            Catalog::open_in_memory().unwrap(),
+        );
+        let base_out = super::super::reindex::call(&base, project_args())
+            .await
+            .unwrap();
+        assert!(base_out.get("derived_embed").is_none(), "{base_out}");
+        let mut derived_out = super::super::reindex::call(&fx.ctx, project_args())
+            .await
+            .unwrap();
+        assert!(
+            derived_out
+                .as_object_mut()
+                .unwrap()
+                .remove("derived_embed")
+                .is_some(),
+            "{derived_out}"
+        );
+        assert_eq!(
+            serde_json::to_string(&derived_out).unwrap(),
+            serde_json::to_string(&base_out).unwrap()
+        );
+    }
+
+    /// Wraps the store and, at each upsert, reads `status` over a separate catalog connection and
+    /// checks that the phase holds no catalog lock across the store call.
+    struct Observing {
+        inner: InMemoryDerivedStore,
+        db: PathBuf,
+        catalog: std::sync::OnceLock<Arc<parking_lot::Mutex<Catalog>>>,
+        seen: parking_lot::Mutex<Vec<Value>>,
+        lock_free: parking_lot::Mutex<Vec<bool>>,
+    }
+
+    #[async_trait::async_trait]
+    impl DerivedVectorStore for Observing {
+        fn store_id(&self) -> String {
+            self.inner.store_id()
+        }
+        fn max_knn_k(&self) -> usize {
+            self.inner.max_knn_k()
+        }
+        async fn upsert(&self, items: &[DerivedVector<'_>]) -> anyhow::Result<()> {
+            if let Some(cat) = self.catalog.get() {
+                self.lock_free.lock().push(cat.try_lock().is_some());
+            }
+            let reader = TestToolContextBuilder::new(Catalog::open(&self.db).unwrap()).build();
+            let status = super::super::status::call(&reader, json!({}))
+                .await
+                .unwrap();
+            self.seen.lock().push(status);
+            self.inner.upsert(items).await
+        }
+        async fn remove(&self, chunk_ids: &[String]) -> anyhow::Result<()> {
+            self.inner.remove(chunk_ids).await
+        }
+        async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>> {
+            self.inner.knn(query, k).await
+        }
+    }
+
+    #[tokio::test]
+    async fn the_derived_phase_publishes_a_progress_row_with_scope_derived() {
+        let ledger = ledger(2);
+        let (tmp, root) = opted_in(&[("docs/notes.md", NOTES), ("docs/ledger.md", &ledger)]);
+        // On disk, beside the checkout, so a separate connection reads what the phase wrote.
+        let db = std::fs::canonicalize(tmp.path())
+            .unwrap()
+            .join("catalog.db");
+        let store = Arc::new(Observing {
+            inner: InMemoryDerivedStore::new(),
+            db: db.clone(),
+            catalog: std::sync::OnceLock::new(),
+            seen: parking_lot::Mutex::new(Vec::new()),
+            lock_free: parking_lot::Mutex::new(Vec::new()),
+        });
+        let emb = CountingEmbedder::new(4);
+        let cache = Arc::new(VectorCache::in_memory());
+        let ctx = ctx_for(
+            plain(&root),
+            service(&emb, &cache, "test-model"),
+            Some(store.clone()),
+            Catalog::open(&db).unwrap(),
+        );
+        assert!(store.catalog.set(ctx.catalog.clone()).is_ok());
+
+        let v = super::super::reindex::call(&ctx, project_args())
+            .await
+            .unwrap();
+        let chunks = n(&v["derived_embed"], "chunks");
+
+        let seen = store.seen.lock().clone();
+        assert!(!seen.is_empty(), "precondition: the store was written");
+        let rows: Vec<&Value> = seen
+            .iter()
+            .flat_map(|s| s["running"].as_array().unwrap().iter())
+            .collect();
+        assert!(
+            rows.iter().any(|r| r["scope"] == "derived"
+                && r["pid"] == std::process::id()
+                && n(r, "total") == chunks),
+            "status shows the derived phase while it writes: {seen:?}"
+        );
+        assert!(
+            store.lock_free.lock().iter().all(|free| *free),
+            "no catalog lock is held across a store call"
+        );
+
+        let reader = TestToolContextBuilder::new(Catalog::open(&db).unwrap()).build();
+        let after = super::super::status::call(&reader, json!({}))
+            .await
+            .unwrap();
+        assert!(
+            after["running"].as_array().unwrap().is_empty(),
+            "the row is cleared when the phase ends: {after}"
+        );
+    }
+}

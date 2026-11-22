@@ -99,6 +99,35 @@ pub(crate) fn documents(conn: &Connection) -> rusqlite::Result<Vec<DocumentRow>>
         .collect()
 }
 
+/// One chunk as the embed pass of a derived `reindex` reads it: its id, its document, the entry
+/// it lies in, and its text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChunkForEmbed {
+    pub chunk_id: String,
+    pub rel_path: String,
+    pub entry_token: Option<String>,
+    pub content: String,
+}
+
+/// Every chunk, ordered by path (byte order), then by position in its document.
+pub fn chunks_for_embed(conn: &Connection) -> anyhow::Result<Vec<ChunkForEmbed>> {
+    let rows = conn
+        .prepare_cached(
+            "SELECT chunk_id, rel_path, entry_token, content FROM chunk \
+             ORDER BY rel_path, chunk_ix",
+        )?
+        .query_map([], |r| {
+            Ok(ChunkForEmbed {
+                chunk_id: r.get(0)?,
+                rel_path: r.get(1)?,
+                entry_token: r.get(2)?,
+                content: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// The paths in `skipped` with reason `outside_key_space` whose key would be `key`, sorted: the
 /// files the key space keeps out of the index under that key.
 pub(crate) fn skipped_with_key(conn: &Connection, key: &str) -> rusqlite::Result<Vec<String>> {
