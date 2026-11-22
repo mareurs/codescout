@@ -338,11 +338,15 @@ def command_failures(db: Path, days: int | None):
         # A success row with no exit is "not recorded", and the recorder is not always the cause: a
         # background start has no exit yet, and a `pending_ack` refusal ran no command. The first
         # branch comes first because a row of a server without the columns cannot say anything.
+        held_when = "WHEN command_held = 1 THEN 'pending_ack refusal' " if "command_held" in cols else ""
         causes = None
         if columns is not None and {"input_json", "output_json", "client_name", "output_bytes"} <= cols:
             causes = dict(conn.execute(
                 "SELECT CASE "
                 "WHEN client_name IS NULL AND output_bytes IS NULL THEN 'server without the columns (older build)' "
+                # `command_held` comes before the background test: a held command that asked for
+                # the background ran nothing, and it needs no stored output to be named.
+                f"{held_when}"
                 "WHEN CASE WHEN json_valid(input_json) THEN json_extract(input_json, '$.run_in_background') END = 1 "
                 "THEN 'background start' "
                 "WHEN output_json LIKE '%pending_ack%' THEN 'pending_ack refusal' "

@@ -164,9 +164,11 @@ BASH_WRITE_PATTERNS = [
 # confident wrong name is what it exists to avoid. Asserted in the suite so that widening it
 # is a deliberate edit.
 #
-# RESIDUE this does not close: a relocation at the START of a line inside a heredoc body is,
-# to a line-oriented scanner, indistinguishable from a command. Closing that needs heredoc
-# extent tracking -- a parser, not a tighter pattern.
+# RESIDUE, closed 2026-11-22: a relocation at the START of a line inside a heredoc body is, to a
+# line-oriented pattern, indistinguishable from a command. `relocation_targets` and the write patterns
+# of `static_targets` now keep a match only where `_is_command_text` says it is shell syntax, which
+# tracks quotes, comments and heredoc extent (`_in_shell_syntax`). The known loss: a write inside a
+# quoted `bash -c '...'` string is text, so it reads as UNKNOWN.
 #
 # Measured 2026-09-15; every clause above is guarded in tests/file-provenance.sh, one case
 # per bound, because each bound alone prevents the others' symptom and they would otherwise
@@ -184,9 +186,23 @@ def _operands(rest: str) -> list[str]:
     return [t for t in toks if not t.startswith("-")]
 
 
+_TEXT_MARKS = re.compile(r"['\"#]|<<")
+
+
+def _is_command_text(cmd: str, pos: int) -> bool:
+    """True when the character at `pos` of `cmd` is shell syntax, False when it is text: inside a
+    quoted string, a comment, or a heredoc body (`_in_shell_syntax`). A write pattern that matches
+    inside text is an example or a message, not a write, and must not name an author. A command with
+    no quote, no `#` and no `<<` has no text in it, so the prefix scan is skipped for it.
+    """
+    return _TEXT_MARKS.search(cmd) is None or _in_shell_syntax(cmd, pos)
+
+
 def relocation_targets(cmd: str):
     """Paths a relocating verb writes. Source is included only when it disappears."""
     for m in RELOCATORS.finditer(cmd):
+        if not _is_command_text(cmd, m.start(1)):
+            continue
         verb = " ".join(m.group(1).split())
         ops = _operands(m.group(2))
         if not ops:
@@ -489,7 +505,8 @@ def static_targets(name: str, inp: object) -> Iterator[str]:
         if isinstance(cmd, str):
             for pat in BASH_WRITE_PATTERNS:
                 for m in pat.finditer(cmd):
-                    yield m.group(1)
+                    if _is_command_text(cmd, m.start()):
+                        yield m.group(1)
             yield from relocation_targets(cmd)
             yield from python_write_targets(cmd)
             # `codescout call doc '{...}'` is a `doc` write issued through the shell: see `_DOOR`.

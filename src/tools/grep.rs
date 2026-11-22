@@ -946,7 +946,26 @@ pub(super) fn format_grep(val: &Value) -> String {
             (1, false) => "match",
             (_, false) => "matches",
         };
-        out.push_str(&format!("{total} {match_word}\n"));
+        // `total` counts blocks here, but each file line below counts matching lines. The
+        // header takes the file line's unit and names the blocks when the two differ.
+        // (FR 2026-11-21: `9 matches` over a file line `(20)`.)
+        let match_line_count: usize = flat
+            .iter()
+            .filter_map(|m| m["match_lines"].as_array())
+            .map(Vec::len)
+            .sum();
+        if match_line_count > 0 && match_line_count != total {
+            // More matching lines than blocks, so the line count is at least 2: plural.
+            let word = if match_word == "match" {
+                "matches"
+            } else {
+                match_word
+            };
+            let blocks = if total == 1 { "block" } else { "blocks" };
+            out.push_str(&format!("{match_line_count} {word} in {total} {blocks}\n"));
+        } else {
+            out.push_str(&format!("{total} {match_word}\n"));
+        }
         format_search_context_mode(&mut out, flat);
     } else if let Some(files_arr) = val["files"].as_array() {
         let files_count = val["files_count"]
@@ -4031,6 +4050,40 @@ mod tests {
         let out = format_grep(&json!({ "total": 0 }));
         assert_eq!(out, "0 matches");
     }
+    /// FR 2026-11-21 (`grep` with `context_lines` says `9 matches` for 20 matching lines): in
+    /// context mode `total` counts blocks, while each file line counts matching lines. The header
+    /// must use the file line's unit and name the block count when the two differ.
+    #[test]
+    fn format_grep_context_header_counts_matching_lines_not_blocks() {
+        let out = format_grep(&json!({
+            "total": 2,
+            "context_lines": 1,
+            "matches": [
+                { "file": "a.rs", "match_lines": [2, 3, 4], "start_line": 1, "content": "x\nm\nm\nm\nx" },
+                { "file": "a.rs", "match_lines": [10], "start_line": 9, "content": "x\nm\nx" },
+            ],
+        }));
+        assert!(
+            out.starts_with("4 matches in 2 blocks\n"),
+            "header must count the 4 matching lines and name the 2 blocks: {out}"
+        );
+        assert!(out.contains("a.rs (4)"), "{out}");
+    }
+
+    /// When every block holds one matching line the two units agree, so the header stays bare.
+    #[test]
+    fn format_grep_context_header_stays_bare_when_blocks_equal_matches() {
+        let out = format_grep(&json!({
+            "total": 2,
+            "context_lines": 1,
+            "matches": [
+                { "file": "a.rs", "match_lines": [2], "start_line": 1, "content": "x\nm\nx" },
+                { "file": "a.rs", "match_lines": [10], "start_line": 9, "content": "x\nm\nx" },
+            ],
+        }));
+        assert!(out.starts_with("2 matches\n"), "{out}");
+    }
+
     #[tokio::test]
     async fn a_pruned_directory_survives_truncation_of_the_hidden_list() {
         // Regression for a live-tree failure the earlier tests could not see: each of them had

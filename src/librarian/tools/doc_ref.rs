@@ -3,7 +3,8 @@
 //! `id`, `src_id` and `dst_id`, where the action reads them ([`key_fields`]), and `event_create`'s
 //! `event.also_mutates[]` and `superseded_by` `event.payload.target_artifact_id`
 //! ([`resolve_event_refs`]) take a 16-hex id, a bare key (`conventions`) or a key in the citation
-//! grammar (`[[conventions]]`).
+//! grammar (`[[conventions]]`); so does `artifact_id`, the internal spelling of `id` for
+//! `event_list` and `state_at` ([`id_aliases`]).
 //! [`resolve_doc_refs`] turns the second and third into the id before any verb runs, so a verb
 //! only ever sees an id and a hex id is read exactly as it was. The key is resolved in the
 //! repository of the session's current project, from the old catalog's rows
@@ -93,7 +94,7 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
         .unwrap_or_default()
         .to_string();
     let mut resolved: Vec<(&str, String)> = Vec::new();
-    for &field in key_fields(&action) {
+    for &field in key_fields(&action).iter().chain(id_aliases(&action)) {
         let Some(text) = fields.get(field).and_then(Value::as_str) else {
             continue;
         };
@@ -101,8 +102,8 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
             continue;
         }
         // E4a-R14, E4b2-R3: with the derived read active, a derived-read action resolves its own
-        // `id` (`get::call`; the others through `derived_read::with_subject`).
-        if field == "id"
+        // `id` (`get::call`; the others through `derived_read::with_subject`), and so its alias.
+        if (field == "id" || id_aliases(&action).contains(&field))
             && DERIVED_READ_ACTIONS.contains(&action.as_str())
             && super::derived_checkout(ctx)?.is_some()
         {
@@ -121,6 +122,18 @@ pub(crate) fn resolve_doc_refs(ctx: &ToolContext, args: &mut Value) -> Result<()
     }
     event_refs.apply(fields.get_mut("event"));
     Ok(())
+}
+/// The internal spellings of `id` that `action` reads as the document it names, beside
+/// [`key_fields`]: `artifact_id` for `event_list` and `state_at` (the door copies `id` into it,
+/// `state_at::Args` takes `id` as its alias, and `timeline` and `state_at` read it). The schema does
+/// not advertise it, but a key there takes the rule `id` has: with the old catalog serving the call,
+/// a key left as given was read as a raw id, so `event_list` answered an empty page and `state_at`
+/// "artifact not found" (bug `2026-11-22-event-list-with-a-document-key-in-artifact-id-answers-count`).
+fn id_aliases(action: &str) -> &'static [&'static str] {
+    match action {
+        "event_list" | "state_at" => &["artifact_id"],
+        _ => &[],
+    }
 }
 
 /// The ids the document fields nested in `event_create`'s `event` name, each once it resolved
@@ -1622,6 +1635,161 @@ mod tests {
                 && wrong_item.contains("invalid type"),
             "{wrong_item}"
         );
+    }
+    /// The id of the `mutates` edges that `event_id` wrote, from the catalog.
+    fn mutates_targets(ctx: &ToolContext, event_id: &str) -> Vec<String> {
+        let cat = ctx.catalog.lock();
+        crate::librarian::catalog::event_edges::outgoing(&cat, event_id)
+            .unwrap()
+            .into_iter()
+            .filter(|edge| edge.rel == "mutates")
+            .filter_map(|edge| edge.dst_artifact_id)
+            .collect()
+    }
+
+    /// `event.also_mutates` names documents, so it takes a key like `id` does: `[[dst]]`, `dst`
+    /// and the hex id write the same `mutates` edge.
+    #[tokio::test]
+    async fn an_also_mutates_key_writes_the_same_edge_as_its_hex_id() {
+        let (_tmp, _root, ctx, src, dst) = two_docs().await;
+        for target in ["[[dst]]", "dst", dst.as_str()] {
+            let written = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "event_create", "id": src,
+                           "event": {"kind": "note", "payload": {"text": "m"},
+                                     "also_mutates": [target]}}),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("also_mutates={target:?} was refused: {e:#}"));
+            let event_id = written["event_id"].as_str().unwrap();
+            assert_eq!(
+                mutates_targets(&ctx, event_id),
+                std::slice::from_ref(&dst),
+                "{target}"
+            );
+        }
+    }
+
+    /// The `target_artifact_id` of a `superseded_by` event names a document too.
+    #[tokio::test]
+    async fn a_superseded_by_target_key_writes_the_same_link_as_its_hex_id() {
+        let (_tmp, root, ctx, src, _dst) = two_docs().await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": src,
+                       "event": {"kind": "superseded_by",
+                                 "payload": {"target_artifact_id": "[[dst]]"}}}),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("target_artifact_id=\"[[dst]]\" was refused: {e:#}"));
+        let links = link_rows(&ctx, &root);
+        assert!(
+            links.iter().any(|(s, d, _)| s == "src.md" && d == "dst.md"),
+            "no link src.md -> dst.md in {links:?}"
+        );
+    }
+
+    /// A key that names no document is refused by the field that holds it, as a recoverable
+    /// error, and the refused call records no event.
+    #[tokio::test]
+    async fn an_unknown_nested_key_is_refused_by_field_name_and_records_nothing() {
+        let (_tmp, _root, ctx, src, _dst) = two_docs().await;
+        let events_before = Artifact
+            .call(&ctx, json!({"action": "event_list", "id": src}))
+            .await
+            .unwrap()
+            .to_string();
+        for (event, field) in [
+            (
+                json!({"kind": "note", "payload": {"text": "m"},
+                       "also_mutates": ["dst", "no-such-key"]}),
+                "event.also_mutates[1]",
+            ),
+            (
+                json!({"kind": "superseded_by",
+                       "payload": {"target_artifact_id": "no-such-key"}}),
+                "event.payload.target_artifact_id",
+            ),
+        ] {
+            let refusal = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": "event_create", "id": src, "event": event}),
+                )
+                .await
+                .expect_err("an unknown key must be refused")
+                .to_string();
+            assert!(refusal.contains(field), "{field}: {refusal}");
+            assert!(!refusal.contains("FOREIGN KEY"), "{field}: {refusal}");
+        }
+        let events_after = Artifact
+            .call(&ctx, json!({"action": "event_list", "id": src}))
+            .await
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            events_before, events_after,
+            "a refused call records nothing"
+        );
+    }
+
+    /// `artifact_id` is the internal spelling of `id` for `event_list` and `state_at` (`timeline`
+    /// and `state_at` read it; the door copies `id` into it). A key there takes the rule `id` has
+    /// ([`id_aliases`]): before that, `event_list` answered an empty page and `state_at` answered
+    /// "artifact not found" for a key that names a document with events.
+    #[tokio::test]
+    async fn a_key_in_artifact_id_answers_like_the_hex_id_for_event_list_and_state_at() {
+        let (_tmp, _root, ctx) = fixture();
+        let id = make(&ctx, "probe.md", "## Probe\n\noriginal\n").await;
+        Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_create", "id": id,
+                       "event": {"kind": "note", "payload": {"text": "by-alias-marker"}}}),
+            )
+            .await
+            .unwrap();
+
+        for action in ["event_list", "state_at"] {
+            let args = |field: &str, value: &str| json!({"action": action, field: value, "timestamp": i64::MAX});
+            let by_hex = Artifact.call(&ctx, args("id", &id)).await.unwrap();
+            for value in ["probe", "[[probe]]"] {
+                let by_key = Artifact
+                    .call(&ctx, args("artifact_id", value))
+                    .await
+                    .unwrap_or_else(|e| {
+                        panic!("{action} artifact_id={value:?} was refused: {e:#}")
+                    });
+                assert_eq!(by_key.to_string(), by_hex.to_string(), "{action} {value}");
+            }
+        }
+        let listed = Artifact
+            .call(
+                &ctx,
+                json!({"action": "event_list", "artifact_id": "probe"}),
+            )
+            .await
+            .unwrap();
+        assert!(listed.to_string().contains("by-alias-marker"), "{listed}");
+    }
+
+    /// A key that names no document in `artifact_id` is refused by that field, as `id` is.
+    #[tokio::test]
+    async fn an_unknown_key_in_artifact_id_is_refused_by_field_name() {
+        let (_tmp, _root, ctx) = fixture();
+        for action in ["event_list", "state_at"] {
+            let refusal = Artifact
+                .call(
+                    &ctx,
+                    json!({"action": action, "artifact_id": "no-such-key", "timestamp": 1}),
+                )
+                .await
+                .expect_err("an unknown key must be refused")
+                .to_string();
+            assert!(refusal.contains("`artifact_id`"), "{action}: {refusal}");
+        }
     }
 
     /// `doc(find, rel_path="probe.md")` with the fields of `extra` added.

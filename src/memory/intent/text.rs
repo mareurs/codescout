@@ -29,7 +29,7 @@ use crate::tools::file_summary::{
 };
 use crate::tools::markdown::edit_markdown::{perform_scoped_edit, perform_section_edit_ext};
 use crate::tools::RecoverableError;
-use crate::util::markdown_fence::{code_lines, fences_balanced, unclosed_fence_line};
+use crate::util::markdown_fence::{fences_balanced, unclosed_fence_line};
 
 /// What a section function did: the whole new document and the matched section's text before and
 /// after. A section's text runs from its heading line through the line before the next heading of
@@ -590,8 +590,8 @@ fn check_whole(
     let Some(section) = whole else {
         return Err(split_refusal(
             doc,
-            &headings,
-            (heading_line, level),
+            (content, &headings),
+            (heading_line, level, expected_end),
             is,
             written,
         ));
@@ -683,26 +683,6 @@ fn extent_refusal(
     )
 }
 
-/// The first line of `text` that is a heading of level `level` or shallower, as its index, its
-/// level and the line. With `own_fences`, the lines inside the text's own balanced fences are code
-/// and skipped; without, every line counts (the topic's fences do not balance, so none does).
-fn text_heading(text: &str, level: usize, own_fences: bool) -> Option<(usize, usize, &str)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let code = if own_fences {
-        code_lines(lines.iter().copied())
-    } else {
-        vec![false; lines.len()]
-    };
-    lines
-        .iter()
-        .zip(&code)
-        .enumerate()
-        .find_map(|(i, (line, is_code))| {
-            let found = heading_level(line).filter(|found| !is_code && *found <= level)?;
-            Some((i, found, line.trim_end()))
-        })
-}
-
 /// The refusal of a write that leaves open a code fence in a document whose fences balanced. Either
 /// the text opens a fence it does not close itself, or, when its own fence lines are balanced or it
 /// has none, the write adds or removes fence lines so that the document's fence lines pair
@@ -718,14 +698,14 @@ fn unclosed_refusal(written: &Written<'_>) -> anyhow::Error {
     match unclosed_fence_line(lines.iter().copied()) {
         Some(i) => refuse(
             format!(
-                "the {what} {section:?} opens a code fence on its line {} ({}) that it does not \
-                 close, so the document's fences would no longer balance and every fence line in \
+                "the {what} {section:?} has a code fence line on its line {} ({}) with no partner \
+                 in the text, so the document's fences would no longer balance and every fence line in \
                  it would read as text",
                 i + 1,
                 lines[i].trim_end()
             ),
-            "close the fence in the text with a matching fence line (the same character, at least \
-             as long), or remove it",
+            "give the fence line a partner in the text (a matching fence line: the same character, \
+             at least as long), or remove it",
         ),
         None => refuse(
             format!(
@@ -776,30 +756,62 @@ fn heading_refusal(
 }
 
 /// The refusal of a write that would not keep its level-`level` section, whose heading is on
-/// `heading_line`, whole, in a document whose fence balance (`balanced`) the write keeps; `headings`
-/// are the headings of the written content. It names, in this order:
+/// `heading_line`, whole, in a document whose fence balance (`balanced`) the write keeps;
+/// `content` is the written document, `headings` its headings, and `expected_end` the line the
+/// section would end on if it stayed whole. It names, in this order:
 ///
-/// - the first line of the text that is a heading ending the section (in a document whose own
-///   fences do not balance, it also names the fence left open and says that the text's fence lines
-///   read as text for that reason);
-/// - an edit of the section's own heading line (`## S` to `### S`), which is the only way the
-///   heading on `heading_line` can stop being a level-`level` heading: the lines above the text
-///   are not touched;
-/// - otherwise a fence change: with no heading in the text and the section's heading in place, the
+/// - an edit of the section's own heading line (`## S` to `### S`): the heading on `heading_line`
+///   is no longer a level-`level` heading, and the lines above the text are not touched;
+/// - the first heading of the result inside the section's extent, of its level or shallower, which
+///   would split it. When a line of the text is that heading, the refusal names the line of the
+///   text (in a document whose own fences do not balance it also names the fence left open and
+///   says that the text's fence lines read as text for that reason). When no line of the text is
+///   (an edit that joins its text to the lines around it can make one), it names the line of the
+///   result;
+/// - otherwise a fence change: with no such heading and the section's heading in place, the
 ///   headings outside change only when a fence line the write adds or removes makes lines of a
 ///   balanced document code or text. In an unbalanced document every fence line reads as text
-///   before and after, so there only a heading of the text, or of the edited heading line, changes
-///   them.
+///   before and after, so there only a heading inside the extent, or the edited heading line,
+///   changes them.
 fn split_refusal(
     doc: &str,
-    headings: &[HeadingInfo],
-    (heading_line, level): (usize, usize),
+    (content, headings): (&str, &[HeadingInfo]),
+    (heading_line, level, expected_end): (usize, usize, usize),
     balanced: bool,
     written: &Written<'_>,
 ) -> anyhow::Error {
     let Written { section, what, .. } = written;
-    if let Some(at) = text_heading(written.text, level, balanced) {
-        let (message, hint) = heading_refusal(written, level, at);
+    if !headings
+        .iter()
+        .any(|h| h.line == heading_line && h.level == level)
+    {
+        return refuse(
+            format!(
+                "the {what} {section:?} changes the section's own heading on line {heading_line}: \
+                 it would no longer be the level-{level} heading of this section"
+            ),
+            "leave the heading line out of `old_string`; to change a section's level, `drop` it \
+             and `add` it under the new subject",
+        );
+    }
+    let splitter = headings
+        .iter()
+        .find(|h| h.line > heading_line && h.line <= expected_end && h.level <= level);
+    if let Some(h) = splitter {
+        let line = content
+            .lines()
+            .nth(h.line - 1)
+            .unwrap_or_default()
+            .trim_end();
+        let in_text = written
+            .text
+            .lines()
+            .position(|t| t.trim_end() == line)
+            .map(|i| (i, h.level, line));
+        let (message, hint) = match in_text {
+            Some(at) => heading_refusal(written, level, at),
+            None => joined_heading_refusal(written, level, (h.level, h.line, line)),
+        };
         if balanced {
             return refuse(message, hint);
         }
@@ -816,19 +828,6 @@ fn split_refusal(
             ),
         );
     }
-    if !headings
-        .iter()
-        .any(|h| h.line == heading_line && h.level == level)
-    {
-        return refuse(
-            format!(
-                "the {what} {section:?} changes the section's own heading on line {heading_line}: \
-                 it would no longer be the level-{level} heading of this section"
-            ),
-            "leave the heading line out of `old_string`; to rename a section or change its level, \
-             `drop` it and `add` it under the new subject",
-        );
-    }
     refuse(
         format!(
             "the {what} {section:?} changes the headings outside the section: a fence line it adds \
@@ -836,6 +835,33 @@ fn split_refusal(
              or vanish"
         ),
         FENCE_PAIRS,
+    )
+}
+
+/// The message and hint for a heading of the result that no line of the text is: the text joins
+/// the lines around it into a heading on `line` of the result.
+fn joined_heading_refusal(
+    written: &Written<'_>,
+    level: usize,
+    (found, number, line): (usize, usize, &str),
+) -> (String, String) {
+    let Written { section, what, .. } = written;
+    let deeper = if level < 6 {
+        let name = line.trim_start_matches('#').trim();
+        format!(" or a deeper heading (`{} {name}`)", "#".repeat(level + 1))
+    } else {
+        String::new()
+    };
+    (
+        format!(
+            "the {what} {section:?} leaves a level-{found} heading on line {number} of the result \
+             (`{line}`), which would split the section: the text joins the lines around it into \
+             that heading"
+        ),
+        format!(
+            "keep the text from forming that line: make it plain text{deeper}; to add a section \
+             beside this one, `add` it under its own subject"
+        ),
     )
 }
 
@@ -1519,14 +1545,14 @@ mod tests {
                     .downcast_ref::<RecoverableError>()
                     .unwrap_or_else(|| panic!("not a RecoverableError: {err:#}"));
                 assert!(
-                    refusal
-                        .message
-                        .contains("opens a code fence on its line 3 (```) that it does not close"),
+                    refusal.message.contains(
+                        "code fence line on its line 3 (```) with no partner in the text"
+                    ),
                     "{refusal}"
                 );
                 let hint = refusal.hint().unwrap_or_default();
                 assert!(
-                    hint.contains("close the fence in the text") && hint.contains("or remove it"),
+                    hint.contains("a partner in the text") && hint.contains("or remove it"),
                     "{refusal}"
                 );
             }
@@ -1807,6 +1833,82 @@ mod tests {
                     && h.contains("memory(action=\"edit\", box=")),
             "{refusal}"
         );
+    }
+    /// The message of the refusal that `edit_in_section` gives on `doc`.
+    fn edit_refusal(doc: &str, old: &str, new: &str) -> RecoverableError {
+        let err = edit_in_section(doc, "S", old, new).expect_err("the edit must be refused");
+        err.downcast::<RecoverableError>()
+            .unwrap_or_else(|e| panic!("not a RecoverableError: {e:#}"))
+    }
+
+    /// A text whose one fence line closes a fence of the document does not open a fence: the
+    /// refusal names the line as one with no partner in the text, which is true of both the
+    /// closing and the opening case.
+    #[test]
+    fn a_fence_line_that_closes_a_fence_of_the_document_is_not_said_to_open_one() {
+        let refusal = edit_refusal("## S\n\n```\ncode\n```", "code", "code\n```");
+        assert!(
+            refusal
+                .message
+                .contains("code fence line on its line 2 (```)")
+                && refusal.message.contains("no partner in the text")
+                && !refusal.message.contains("opens a code fence"),
+            "{refusal}"
+        );
+    }
+
+    /// An edit that joins its text to the line around it can make a heading no line of the text
+    /// is: the refusal names the heading of the result, not a fence change.
+    #[test]
+    fn an_edit_that_leaves_a_heading_by_joining_lines_names_that_heading_not_a_fence() {
+        let refusal = edit_refusal("## S\n\nx## y\n", "x", "");
+        assert!(
+            refusal.message.contains("level-2 heading")
+                && refusal.message.contains("`## y`")
+                && refusal.message.contains("line 3")
+                && !refusal.message.contains("fence line it adds"),
+            "{refusal}"
+        );
+    }
+
+    /// The first line of the text lands in the middle of a line, so it is no heading: the heading
+    /// that splits the section is the next one, and the refusal names it, on its line of the text.
+    #[test]
+    fn a_text_whose_first_line_lands_mid_line_is_refused_for_the_heading_that_splits() {
+        let refusal = edit_refusal("## S\n\na foo\n", "foo", "## x\n## y");
+        assert!(
+            refusal.message.contains("`## y`")
+                && refusal.message.contains("on its line 2")
+                && !refusal.message.contains("opens with"),
+            "{refusal}"
+        );
+    }
+
+    /// Turning the section's own heading into a shallower one is a change of that heading, not a
+    /// text that opens with a heading; the hint does not call a level change a rename.
+    #[test]
+    fn promoting_the_sections_own_heading_is_refused_as_a_change_of_that_heading() {
+        let refusal = edit_refusal("## S\n\nbody\n", "## S", "# S");
+        assert!(
+            refusal
+                .message
+                .contains("changes the section's own heading on line 1")
+                && !refusal.message.contains("opens with"),
+            "{refusal}"
+        );
+        let hint = refusal.hint().unwrap_or_default();
+        assert!(
+            hint.contains("change a section's level") && !hint.contains("rename"),
+            "{refusal}"
+        );
+    }
+
+    /// A heading in the text that is code inside a fence of the document splits nothing.
+    #[test]
+    fn a_heading_in_the_text_that_is_code_in_a_fence_of_the_document_is_accepted() {
+        let doc = "## S\n\n```\nfoo\n```\n\n```\nbar\n```\n";
+        let change = edit_in_section(doc, "S", "foo", "foo\n## h").unwrap();
+        assert!(change.content.contains("foo\n## h\n```"), "{change:?}");
     }
 
     #[test]

@@ -900,6 +900,9 @@ pub mod create;
 pub(crate) mod create_lifecycle;
 // Not a registered `Tool`: `update` on a lifecycle entry, called from `update::call`.
 pub(crate) mod lifecycle_update;
+// Not a registered `Tool`: the one writer of an entry's `anchors`, called by the command-line door
+// (`cli::boxes::door::LibrarianDoor::set_anchors`).
+pub(crate) mod lifecycle_anchors;
 // Not a registered `Tool`: the entry table of `get` on a lifecycle collection readme, called from
 // `get::call`.
 pub(crate) mod get_table;

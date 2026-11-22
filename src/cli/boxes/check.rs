@@ -10,7 +10,11 @@
 //! not start). A `check.py` that exits 1 or 2 cannot be told apart from "findings" or from a
 //! refusal. The scope is the whole collection folder, `archive/` included: an archived entry whose
 //! log disagrees with its status is reported. An entry file that cannot be read does not stop the
-//! check: the rest of the box is checked, and each unread file is a finding (exit 1). With
+//! check: the rest of the box is checked, and each unread file is a finding (exit 1). A readme body
+//! above 2,000 bytes is a finding too. So is a box keyed `help`, `new`, `decisions` or `timeline`,
+//! but only `findings()` and `check_box()` show it: the binary answers `codescout box <that key>`
+//! before it looks up a box, so no command line reaches `check` of a box with such a key. A box keyed
+//! `scratch` opens today: that is a note, which leaves the exit code alone. With
 //! `--json`, the script's stdout goes to stderr so stdout stays one JSON document.
 
 use anyhow::{anyhow, Result};
@@ -19,20 +23,45 @@ use std::io::Write;
 use std::path::Path;
 
 use super::names::{plain_name, script, shadowed};
+use super::new::RESERVED_KEYS;
 use super::read::{clipped, clipped_to, unread_json, UNREAD_PATH_CLIP};
 use super::run_verb::{run_verb_with, NotDone};
+use super::timeline::judge_box;
 use super::{not_done, Outcome};
 use crate::cli::hot_view::one_line;
 use crate::cli::tee::Sink;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, Unread};
+use crate::librarian::frontmatter;
+use crate::librarian::identity::key::is_folder_index;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::log::log_disagreement;
+use crate::librarian::lifecycle::relations::relation_labels;
 
-/// What the check found in the collection folder and among the box's scripts.
+/// The status `promote` writes, and the label of the line that names where the entry went.
+const PROMOTED: &str = "promoted";
+const PROMOTED_TO: &str = "Promoted to";
+
+/// The most bytes a readme body may hold before `check` reports it. The span measured is the bytes
+/// after the frontmatter's closing `---` line (`\n---\n`), untrimmed and counted in bytes, not
+/// characters: it is what [`readme_body_bytes`] returns. The open view's `readme_body` trims
+/// leading and trailing whitespace, so it shows fewer bytes than this measure.
+// cap-class: NOT_A_CAP — a threshold that turns a readme body above it into a `check` finding naming the size; nothing is read, shown or returned in part because of it
+const README_BODY_BUDGET: usize = 2000;
+
+/// The one key of [`RESERVED_KEYS`] that is a note and not a finding: `scratch` is the folder
+/// scratch boxes live under and has no meaning for `codescout box` yet, so a box with that key
+/// still opens. `help`, `new`, `decisions` and `timeline` are answered by the dispatcher before any
+/// box is looked up.
+const SCRATCH_KEY: &str = "scratch";
+
+/// What the check found in the collection folder and among the box's scripts, and in the decisions
+/// of the box (judged against the working tree and the documents they cite).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Findings {
     /// The first line of the report: the box and what the check covers.
     pub scope: String,
-    /// Tree problems: a file the lifecycle tree could not place, parse or validate.
+    /// Tree problems: a file the lifecycle tree could not place, parse or validate. A box with
+    /// decisions whose documents could not be listed or read also has one line here, saying that
+    /// its decisions were not judged.
     pub problems: Vec<String>,
     /// `<entry path>: <complaint>` for each entry (archived ones included) whose log ends at another status.
     pub log_disagreements: Vec<String>,
@@ -42,22 +71,132 @@ pub struct Findings {
     /// an unread file is incomplete, so each is a finding. The text report says
     /// `<path>: not read: <reason>`; `--json` gives `{path, reason}`, as `list` does.
     pub unread: Vec<Unread>,
+    /// `<entry path>: supersedes [[<target>]], which is still in force; run <the close command>`
+    /// for each decision of this box with a `**Supersedes:**` line whose target is a decision still
+    /// in force (the supersession was written by hand and the old decision was not closed).
+    pub supersedes_target_live: Vec<String>,
+    /// `<entry path>: suspect: <reasons>` for each decision of this box in force that is suspect.
+    pub suspect: Vec<String>,
+    /// The repo-relative readme file whose body [`readme_over_budget`](Self::readme_over_budget)
+    /// measured; empty when the box has no readable readme to measure.
+    pub readme_path: String,
+    /// The bytes of the readme body when they are above [`README_BODY_BUDGET`], else `None`. See
+    /// [`readme_body_bytes`] for the span.
+    pub readme_over_budget: Option<usize>,
+    /// The box's key when it is `help`, `new`, `decisions` or `timeline`. Only `findings()` and
+    /// `check_box()` show it: the binary answers `codescout box <that key>` before it looks up a
+    /// box, so no command line reaches `check` of such a box.
+    pub reserved_key: Option<String>,
+    /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
+    /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
+    pub promoted_without_target: Vec<String>,
+    /// What is worth saying and is not a finding: it does not change the exit code. Today: the key
+    /// `scratch`.
+    pub notes: Vec<String>,
+    /// One line for each set of tags that differ only in spelling (case, `-`, `_`, `/` or one
+    /// trailing `s`): `tags 'a' and 'b' differ only in spelling; keep one`. The tags of every entry
+    /// of the folder count, archived ones included.
+    pub tag_drift: Vec<String>,
 }
 
 impl Findings {
+    /// No finding. The `notes` are not findings and do not count.
     pub fn is_empty(&self) -> bool {
         self.problems.is_empty()
             && self.log_disagreements.is_empty()
             && self.shadowed.is_empty()
             && self.unread.is_empty()
+            && self.supersedes_target_live.is_empty()
+            && self.suspect.is_empty()
+            && self.readme_over_budget.is_none()
+            && self.reserved_key.is_none()
+            && self.tag_drift.is_empty()
+            && self.promoted_without_target.is_empty()
     }
+}
+
+/// What two spellings of one tag share: lower case, no `-`, `_` or `/`, one trailing `s` dropped.
+fn tag_key(tag: &str) -> String {
+    let key: String = tag
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | '/'))
+        .collect();
+    match key.strip_suffix('s') {
+        Some(stem) if !stem.is_empty() => stem.to_string(),
+        _ => key,
+    }
+}
+
+/// The lines of [`Findings::tag_drift`] for the tags `tags` (repeats do not matter): one for each
+/// group of two or more spellings that share a [`tag_key`], in the order of the key.
+fn tag_drift<'a>(tags: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut groups: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> =
+        std::collections::BTreeMap::new();
+    for tag in tags {
+        groups.entry(tag_key(tag)).or_default().insert(tag);
+    }
+    groups
+        .into_values()
+        .filter(|spellings| spellings.len() > 1)
+        .map(|spellings| {
+            let names: Vec<String> = spellings.iter().map(|s| format!("'{s}'")).collect();
+            format!(
+                "tags {} differ only in spelling; keep one",
+                names.join(" and ")
+            )
+        })
+        .collect()
+}
+
+/// The repo-relative readme of the collection folder `dir` and the bytes of its body: the bytes
+/// after the frontmatter's closing `\n---\n`, untrimmed. A readme with no frontmatter is measured
+/// whole, as the open view reads it. `None` when the folder has no readme or it cannot be read as
+/// text: the load that precedes this refuses those, so `None` guards a race and never stops the
+/// check.
+fn readme_body_bytes(root: &Path, dir: &str) -> Option<(String, usize)> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(dir))
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| is_folder_index(n))
+        .collect();
+    names.sort();
+    let name = names.into_iter().next()?;
+    let text = std::fs::read_to_string(root.join(dir).join(&name)).ok()?;
+    let bytes = match frontmatter::parse(&text) {
+        Ok((_, body)) => body.len(),
+        Err(_) => text.len(),
+    };
+    Some((format!("{dir}/{name}"), bytes))
+}
+
+/// The key of each entry of the collection (archived ones included) whose status is `promoted` and
+/// whose text has no `**Promoted to:**` line (D2 of the box lifetimes design). An entry file that
+/// cannot be read is already an `unread` finding, so it is skipped here.
+fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    loaded
+        .tree
+        .collections
+        .iter()
+        .filter(|c| c.dir == loaded.dir)
+        .flat_map(|c| &c.entries)
+        .filter(|e| e.meta.status == PROMOTED)
+        .filter(|e| {
+            std::fs::read_to_string(root.join(&e.rel_path))
+                .map(|text| !relation_labels(&text).values().any(|l| l == PROMOTED_TO))
+                .unwrap_or(false)
+        })
+        .map(|e| e.key.to_string())
+        .collect()
 }
 
 /// The findings for the live collection `key`.
 pub fn findings(root: &Path, key: &str) -> Result<Findings> {
     plain_name(key).map_err(|e| anyhow!(e))?;
     let loaded = load_collection_lenient(root, key)?;
-    let problems = loaded
+    let mut problems: Vec<String> = loaded
         .tree
         .problems
         .iter()
@@ -73,24 +212,98 @@ pub fn findings(root: &Path, key: &str) -> Result<Findings> {
             log_disagreement(&e.meta.status, &e.meta.log).map(|l| format!("{}: {l}", e.rel_path))
         })
         .collect();
+    // The box's own decisions, judged: a box with none reads no repository listing. When the
+    // documents cannot be listed or read, the decisions are not judged and a finding says so (a
+    // check that skipped them would pass them).
+    let judged = judge_box(root, &loaded).unwrap_or_else(|e| {
+        problems.push(format!("the decisions of this box were not judged: {e}"));
+        Vec::new()
+    });
+    let supersedes_target_live = judged
+        .iter()
+        .flat_map(|j| {
+            j.live_targets.iter().map(move |(target, holder)| {
+                format!(
+                    "{}: supersedes [[{target}]], which is still in force; run `codescout box {holder} close {target} superseded`",
+                    j.rel_path
+                )
+            })
+        })
+        .collect();
+    let suspect = judged
+        .iter()
+        .filter(|j| !j.reasons.is_empty())
+        .map(|j| format!("{}: suspect: {}", j.rel_path, j.reasons.join("; ")))
+        .collect();
+    let tag_drift = tag_drift(
+        loaded
+            .tree
+            .collections
+            .iter()
+            .filter(|c| c.dir == loaded.dir)
+            .flat_map(|c| &c.entries)
+            .flat_map(|e| e.meta.tags.iter().map(String::as_str)),
+    );
+    let (readme_path, readme_bytes) = readme_body_bytes(root, &loaded.dir).unzip();
+    // `help`, `new`, `decisions`, `timeline` and `batched` make a box unreachable or share its
+    // folder (a finding); `scratch` is only noted.
+    let reserved = RESERVED_KEYS.contains(&key);
+    let reserved_key = (reserved && key != SCRATCH_KEY).then(|| key.to_string());
+    let notes = if reserved && key == SCRATCH_KEY {
+        vec![format!(
+            "the key `{key}` is reserved: this box opens today, but the key is kept for scratch boxes; give the box another key"
+        )]
+    } else {
+        Vec::new()
+    };
+    let promoted_without_target = promoted_without_target(root, &loaded);
     Ok(Findings {
         scope: format!(
-            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked.",
+            "check: {key} ({}). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders.",
             loaded.dir
         ),
         problems,
         log_disagreements,
         shadowed: shadowed(root, key),
         unread: loaded.unread,
+        supersedes_target_live,
+        suspect,
+        readme_path: readme_path.unwrap_or_default(),
+        readme_over_budget: readme_bytes.filter(|&n| n > README_BODY_BUDGET),
+        reserved_key,
+        promoted_without_target,
+        notes,
+        tag_drift,
     })
 }
 
-/// The report as text: the scope line, then each finding, or that there is none.
-fn render_text(f: &Findings) -> String {
-    let mut text = format!("{}\n", f.scope);
-    if f.is_empty() {
+/// What the root check adds to the findings of the ledger `runtime`: more lists of findings, notes
+/// that are no finding (the candidates), and the keys of the `--json` object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Addendum {
+    /// The first line of the report in place of the box's own scope line: what the root check read.
+    pub scope: String,
+    /// `(label, items)`: each non-empty list is a finding, printed after those of the ledger.
+    pub lists: Vec<(&'static str, Vec<String>)>,
+    /// Text printed after the findings, whole lines: it never makes the check exit 1.
+    pub notes: String,
+    /// Keys of the JSON object, beside `scope`, `findings` (the ledger's own report) and `box_check`.
+    pub json: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Addendum {
+    fn has_findings(&self) -> bool {
+        self.lists.iter().any(|(_, items)| !items.is_empty())
+    }
+}
+
+/// The report as text: the scope line, then each finding, or that there is none, then the notes
+/// of the findings and those of the addendum.
+fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
+    let scope = extra.map_or(f.scope.as_str(), |e| e.scope.as_str());
+    let mut text = format!("{scope}\n");
+    if f.is_empty() && !extra.is_some_and(Addendum::has_findings) {
         text.push_str("no findings.\n");
-        return text;
     }
     let shadowed: Vec<String> = f
         .shadowed
@@ -112,20 +325,68 @@ fn render_text(f: &Findings) -> String {
             )
         })
         .collect();
-    for (label, list) in [
+    let over_budget: Vec<String> = f
+        .readme_over_budget
+        .iter()
+        .map(|bytes| {
+            format!(
+                "{}: the body is {bytes} bytes, above the limit of {README_BODY_BUDGET} bytes (the bytes after the frontmatter, untrimmed); cut the readme body to {README_BODY_BUDGET} bytes",
+                f.readme_path
+            )
+        })
+        .collect();
+    let reserved: Vec<String> = f
+        .reserved_key
+        .iter()
+        .map(|key| {
+            format!(
+                "`{key}`: the binary answers `codescout box {key}` itself, so this box cannot be opened by its key; give the box another key"
+            )
+        })
+        .collect();
+    let promoted: Vec<String> = f
+        .promoted_without_target
+        .iter()
+        .map(|key| {
+            format!(
+                "{key} has the status promoted and no **Promoted to:** line; add the line or set another status"
+            )
+        })
+        .collect();
+    let own = [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
         ("unread files", &unread),
+        ("supersedes with a live target", &f.supersedes_target_live),
+        ("suspect decisions", &f.suspect),
         ("shadowed scripts", &shadowed),
-    ] {
-        if !list.is_empty() {
-            text.push_str(&format!("{label} ({}):\n", list.len()));
-            for item in list {
-                text.push_str(&format!("- {item}\n"));
-            }
-        }
+        ("readme over budget", &over_budget),
+        ("reserved key", &reserved),
+        ("tag drift", &f.tag_drift),
+        ("promoted without a target", &promoted),
+    ];
+    let more = extra.map_or(&[][..], |e| &e.lists[..]);
+    let lists = own
+        .into_iter()
+        .chain(more.iter().map(|(label, items)| (*label, items)));
+    for (label, list) in lists {
+        push_list(&mut text, label, list);
+    }
+    push_list(&mut text, "notes", &f.notes);
+    if let Some(e) = extra {
+        text.push_str(&e.notes);
     }
     text
+}
+
+/// `<label> (<n>):` and one `- <item>` line each; nothing for an empty list.
+fn push_list(text: &mut String, label: &str, list: &[String]) {
+    if !list.is_empty() {
+        text.push_str(&format!("{label} ({}):\n", list.len()));
+        for item in list {
+            text.push_str(&format!("- {item}\n"));
+        }
+    }
 }
 
 /// Check the box `key`: print the findings to `out`, run its `check.py` if it has one, and decide
@@ -142,6 +403,22 @@ pub fn check_box(
     args: &[String],
     out: &mut dyn Write,
 ) -> Result<Outcome> {
+    check_with(exe, root, key, json, args, out, None)
+}
+
+/// [`check_box`] with an `extra` that adds findings, notes and JSON keys after those of the box
+/// (the root check), and whose scope line stands first. Its findings count toward the exit code;
+/// with an `extra`, the JSON object is `{"shown": true, "scope", "findings": <the box's object
+/// without `shown` and `box_check`>, "box_check", …the extra's keys}`.
+pub(super) fn check_with(
+    exe: std::result::Result<&Path, &str>,
+    root: &Path,
+    key: &str,
+    json: bool,
+    args: &[String],
+    out: &mut dyn Write,
+    extra: Option<&Addendum>,
+) -> Result<Outcome> {
     let f = findings(root, key)?;
     let has_script = script(root, Some(key), "check").is_some();
     let exe = match (has_script, exe) {
@@ -152,7 +429,7 @@ pub fn check_box(
         (false, _) => None,
     };
     if !json {
-        let _ = out.write_all(render_text(&f).as_bytes());
+        let _ = out.write_all(render_text(&f, extra).as_bytes());
         let _ = out.flush();
     }
     let script_code = match exe {
@@ -171,24 +448,63 @@ pub fn check_box(
             }
         }
     };
+    let found = !f.is_empty() || extra.is_some_and(Addendum::has_findings);
     let code = match script_code {
         Some(c) if c != 0 => c,
-        _ if !f.is_empty() => 1,
+        _ if found => 1,
         _ => 0,
     };
     let stdout = if json {
-        format!(
-            "{}\n",
+        let box_check = json!({"code": script_code, "ran": script_code.is_some()});
+        let readme_over_budget = f.readme_over_budget.map(|bytes| {
             json!({
+                "path": f.readme_path,
+                "bytes": bytes,
+                "limit": README_BODY_BUDGET,
+            })
+        });
+        let object = match extra {
+            None => json!({
                 "shown": true,
                 "scope": f.scope,
                 "problems": f.problems,
                 "log_disagreements": f.log_disagreements,
                 "shadowed": f.shadowed,
                 "unread": unread_json(&f.unread),
-                "box_check": {"code": script_code, "ran": script_code.is_some()},
-            })
-        )
+                "supersedes_target_live": f.supersedes_target_live,
+                "suspect": f.suspect,
+                "readme_over_budget": readme_over_budget,
+                "reserved_key": f.reserved_key,
+                "tag_drift": f.tag_drift,
+                "promoted_without_target": f.promoted_without_target,
+                "notes": f.notes,
+                "box_check": box_check,
+            }),
+            Some(e) => {
+                let own = json!({
+                    "scope": f.scope,
+                    "problems": f.problems,
+                    "log_disagreements": f.log_disagreements,
+                    "shadowed": f.shadowed,
+                    "unread": unread_json(&f.unread),
+                    "supersedes_target_live": f.supersedes_target_live,
+                    "suspect": f.suspect,
+                    "readme_over_budget": readme_over_budget,
+                    "reserved_key": f.reserved_key,
+                    "tag_drift": f.tag_drift,
+                    "promoted_without_target": f.promoted_without_target,
+                    "notes": f.notes,
+                });
+                let mut object = serde_json::Map::new();
+                object.insert("shown".to_string(), json!(true));
+                object.insert("scope".to_string(), json!(e.scope));
+                object.insert("findings".to_string(), own);
+                object.insert("box_check".to_string(), box_check);
+                object.extend(e.json.clone());
+                serde_json::Value::Object(object)
+            }
+        };
+        format!("{object}\n")
     } else {
         String::new()
     };
@@ -206,6 +522,11 @@ mod tests {
 
     impl Repo {
         fn new() -> Repo {
+            Repo::with_key("l")
+        }
+
+        /// A repository with the one box `key`, whose readme is [`README`].
+        fn with_key(key: &str) -> Repo {
             let repo = Repo(tempfile::tempdir().unwrap());
             let mut init = std::process::Command::new("git");
             init.arg("init").arg("-q").arg(repo.0.path());
@@ -214,8 +535,16 @@ mod tests {
             }
             let init = init.status().unwrap();
             assert!(init.success());
-            repo.write("docs/trackers/ledgers/l/readme.md", README);
+            repo.write(&format!("docs/trackers/ledgers/{key}/readme.md"), README);
             repo
+        }
+
+        /// Replace the readme of the box `l` by [`README`]'s frontmatter and `body`.
+        fn body(&self, body: &str) {
+            self.write(
+                "docs/trackers/ledgers/l/readme.md",
+                &README.replace("Body.\n", body),
+            );
         }
 
         fn write(&self, rel: &str, text: &str) {
@@ -241,10 +570,79 @@ mod tests {
 
         /// Run the check with no `check.py` and no binary; the report as text, and the outcome.
         fn check(&self, json: bool) -> (String, Outcome) {
+            self.check_key("l", json)
+        }
+
+        /// [`Repo::check`] for the box `key`.
+        fn check_key(&self, key: &str, json: bool) -> (String, Outcome) {
             let mut out = Vec::new();
-            let o = check_box(Err("none"), self.0.path(), "l", json, &[], &mut out).unwrap();
+            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
             (String::from_utf8(out).unwrap(), o)
         }
+    }
+
+    /// An entry `name` with these `tags` (a YAML flow sequence body, e.g. `a, b`).
+    fn tagged(r: &Repo, name: &str, tags: &str) {
+        r.write(
+            &format!("docs/trackers/ledgers/l/{name}.md"),
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\n\
+                 created: 2026-11-10\ntags: [{tags}]\n---\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn tags_that_differ_only_in_spelling_are_a_finding() {
+        for (one, other) in [
+            ("python-env", "python_env"),
+            ("Env", "env"),
+            ("os-package", "os-packages"),
+            ("a/b", "ab"),
+        ] {
+            let r = Repo::new();
+            tagged(&r, "a", one);
+            tagged(&r, "b", other);
+            let (text, o) = r.check(false);
+            assert_eq!(o.code, 1, "{one} {other}: {text}");
+            let mut names = [one, other];
+            names.sort_unstable();
+            assert!(
+                text.contains(&format!(
+                    "tag drift (1):\n- tags '{}' and '{}' differ only in spelling; keep one\n",
+                    names[0], names[1]
+                )),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn tags_that_agree_or_that_are_absent_are_clean() {
+        let r = Repo::new();
+        tagged(&r, "a", "system, harness-script");
+        tagged(&r, "b", "system");
+        tagged(&r, "c", "");
+        r.entry("d", "open", &[]);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn the_tag_drift_is_in_json() {
+        let r = Repo::new();
+        tagged(&r, "a", "python-env");
+        tagged(&r, "b", "python_env");
+        let (_, o) = r.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(
+            v["tag_drift"],
+            serde_json::json!([
+                "tags 'python-env' and 'python_env' differ only in spelling; keep one"
+            ])
+        );
+        assert_eq!(o.code, 1);
     }
 
     #[test]
@@ -255,6 +653,152 @@ mod tests {
         assert_eq!(o.code, 0, "{text}");
         assert!(text.contains("no findings."), "{text}");
         assert_eq!(o.stdout, "");
+    }
+    /// A readme body of exactly `bytes` bytes: `x` and a closing newline.
+    fn body_of(bytes: usize) -> String {
+        format!("{}\n", "x".repeat(bytes - 1))
+    }
+
+    // The span the budget measures: the bytes after the frontmatter's closing `\n---\n`,
+    // untrimmed. `body_of(n)` is exactly that span, so `n` is the number the finding names.
+    #[test]
+    fn a_readme_body_of_2001_bytes_is_a_finding() {
+        let r = Repo::new();
+        r.body(&body_of(2001));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2001), "{f:?}");
+        assert!(!f.is_empty(), "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
+        assert!(
+            text.contains(
+                "readme over budget (1):\n- docs/trackers/ledgers/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn a_readme_body_of_2000_bytes_is_clean() {
+        let r = Repo::new();
+        r.body(&body_of(2000));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "{f:?}");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn the_finding_is_in_json_and_names_the_size() {
+        let r = Repo::new();
+        r.body(&body_of(2001));
+        let (text, o) = r.check(true);
+        assert_eq!(text, "");
+        assert_eq!(o.code, 1);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(
+            v["readme_over_budget"],
+            json!({"path": "docs/trackers/ledgers/l/readme.md", "bytes": 2001, "limit": 2000}),
+            "{v}"
+        );
+        // Within the budget the key is there and null.
+        r.body(&body_of(2000));
+        let (_, o) = r.check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["readme_over_budget"], Value::Null, "{v}");
+        assert_eq!(o.code, 0);
+    }
+
+    #[test]
+    fn the_budget_counts_bytes_not_characters() {
+        let r = Repo::new();
+        // 1,000 two-byte characters, no newline: 1,000 chars, 2,000 bytes.
+        r.body(&"é".repeat(1000));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "2000 bytes, 1000 chars: {f:?}");
+        r.body(&"é".repeat(1001));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2002), "1001 chars: {f:?}");
+    }
+
+    #[test]
+    fn a_crlf_counts_as_two_bytes() {
+        let r = Repo::new();
+        r.body(&format!("{}\r\n", "x".repeat(1998)));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, None, "1998 + CRLF = 2000 bytes");
+        r.body(&format!("{}\r\n", "x".repeat(1999)));
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.readme_over_budget, Some(2001), "1999 + CRLF = 2001 bytes");
+    }
+
+    #[test]
+    fn a_readme_without_frontmatter_or_unreadable_never_crashes_the_measure() {
+        let r = Repo::new();
+        let dir = "docs/trackers/ledgers/l";
+        // No frontmatter: the whole text is the body, as the open view reads it.
+        r.write(&format!("{dir}/readme.md"), &body_of(2500));
+        let (path, bytes) = readme_body_bytes(r.0.path(), dir).unwrap();
+        assert_eq!(path, format!("{dir}/readme.md"));
+        assert_eq!(bytes, 2500);
+        // Not UTF-8, or no readme at all: nothing to measure, no panic.
+        std::fs::write(r.0.path().join(dir).join("readme.md"), [0xffu8, 0xfe]).unwrap();
+        assert_eq!(readme_body_bytes(r.0.path(), dir), None);
+        assert_eq!(readme_body_bytes(r.0.path(), "docs/nowhere"), None);
+        // `check` of such a box is the refusal it always was (`NOT SHOWN`), not a panic.
+        let mut out = Vec::new();
+        assert!(check_box(Err("none"), r.0.path(), "l", false, &[], &mut out).is_err());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_box_keyed_help_or_new_is_a_finding() {
+        for key in ["batched", "help", "new", "decisions", "timeline"] {
+            let r = Repo::with_key(key);
+            let f = findings(r.0.path(), key).unwrap();
+            assert_eq!(f.reserved_key.as_deref(), Some(key), "{f:?}");
+            assert!(f.notes.is_empty(), "{f:?}");
+            assert!(!f.is_empty(), "{f:?}");
+            let (text, o) = r.check_key(key, false);
+            assert_eq!(o.code, 1, "the finding alone exits 1: {text}");
+            assert!(
+                text.contains(&format!("reserved key (1):\n- `{key}`: ")),
+                "{text}"
+            );
+            assert!(text.contains("give the box another key"), "{text}");
+            let (_, o) = r.check_key(key, true);
+            let v: Value = serde_json::from_str(&o.stdout).unwrap();
+            assert_eq!(v["reserved_key"], key, "{v}");
+            assert_eq!(o.code, 1);
+        }
+    }
+
+    #[test]
+    fn a_box_keyed_scratch_is_not_a_finding_yet() {
+        let r = Repo::with_key("scratch");
+        let f = findings(r.0.path(), "scratch").unwrap();
+        assert_eq!(f.reserved_key, None, "{f:?}");
+        assert!(f.is_empty(), "a note is not a finding: {f:?}");
+        assert_eq!(f.notes.len(), 1, "{f:?}");
+        let (text, o) = r.check_key("scratch", false);
+        assert_eq!(o.code, 0, "a note alone leaves the exit at 0: {text}");
+        assert!(text.contains("no findings."), "{text}");
+        assert!(
+            text.contains("notes (1):\n- the key `scratch` is reserved"),
+            "{text}"
+        );
+        let (_, o) = r.check_key("scratch", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
+        assert_eq!(v["reserved_key"], Value::Null, "{v}");
+        assert_eq!(o.code, 0);
+        // An ordinary box has neither.
+        let (_, o) = Repo::new().check(true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["notes"], json!([]), "{v}");
+        assert_eq!(v["reserved_key"], Value::Null, "{v}");
     }
 
     #[test]
@@ -295,6 +839,83 @@ mod tests {
             "{text}"
         );
     }
+    const PROMOTING_README: &str = "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, promoted: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    /// A box whose readme declares `promoted: terminal`, with one entry `a` of status `promoted`
+    /// whose body is `body`.
+    fn promoted_entry(body: &str) -> Repo {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", PROMOTING_README);
+        r.write(
+            "docs/trackers/ledgers/l/a.md",
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: promoted\nstatus_since: 2026-11-10\ncreated: 2026-11-10\nclosed: 2026-11-10\n---\n{body}"
+            ),
+        );
+        r
+    }
+
+    #[test]
+    fn check_reports_a_promoted_entry_with_no_promoted_to_line() {
+        let r = promoted_entry("The text of the entry.\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains(
+                "- a has the status promoted and no **Promoted to:** line; add the line or set another status\n"
+            ),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.promoted_without_target, ["a"]);
+    }
+
+    #[test]
+    fn check_accepts_a_promoted_entry_with_a_promoted_to_line() {
+        let r = promoted_entry("**Promoted to:** [[other]]\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(findings(r.0.path(), "l")
+            .unwrap()
+            .promoted_without_target
+            .is_empty());
+    }
+
+    #[test]
+    fn check_accepts_a_promoted_to_line_with_a_file_path() {
+        let r = promoted_entry("**Promoted to:** docs/x.md\n");
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
+    }
+
+    #[test]
+    fn a_promoted_to_label_that_is_prose_or_code_does_not_count() {
+        for body in [
+            "Note: **Promoted to:** [[other]]\n",
+            "```\n**Promoted to:** [[other]]\n```\n",
+        ] {
+            let r = promoted_entry(body);
+            let (text, o) = r.check(false);
+            assert_eq!(o.code, 1, "{body}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_not_promoted_needs_no_promoted_to_line() {
+        let r = Repo::new();
+        r.entry("a", "open", &[]);
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(f.promoted_without_target.is_empty());
+    }
+
+    #[test]
+    fn the_promoted_finding_is_in_json() {
+        let r = promoted_entry("The text of the entry.\n");
+        let (_, o) = r.check(true);
+        assert_eq!(o.code, 1, "{}", o.stdout);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["promoted_without_target"], serde_json::json!(["a"]));
+    }
 
     #[test]
     fn the_scope_line_comes_first() {
@@ -303,8 +924,166 @@ mod tests {
         let (text, _) = r.check(false);
         assert_eq!(
             text.lines().next().unwrap(),
-            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; a cited target in another folder is not checked."
+            "check: l (docs/trackers/ledgers/l). Scope: this collection folder and the names of the box's scripts; for its decisions, the documents they cite in other folders."
         );
+    }
+
+    /// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
+    const DECISION_README: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+
+    impl Repo {
+        /// A decision of the box `boxname`: `extra` is more frontmatter lines, `body` the text below.
+        fn decision(
+            &self,
+            boxname: &str,
+            name: &str,
+            status: &str,
+            created: &str,
+            extra: &str,
+            body: &str,
+        ) {
+            self.write(
+                &format!("docs/trackers/ledgers/{boxname}/{name}.md"),
+                &format!(
+                    "---\nentry_kind: decision\ntitle: t\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{extra}---\n{body}\n"
+                ),
+            );
+        }
+
+        /// The decision `name` of `boxname`, superseded on `on` (it names no successor).
+        fn superseded(&self, boxname: &str, name: &str, created: &str, on: &str) {
+            self.decision(
+                boxname,
+                name,
+                "superseded",
+                created,
+                &format!(
+                    "closed: {on}\nlog:\n  - \"{created} open created me\"\n  - \"{on} open -> superseded me\"\n"
+                ),
+                "",
+            );
+        }
+
+        /// The check of the box `key`: the report as text, and the outcome.
+        fn check_of(&self, key: &str, json: bool) -> (String, Outcome) {
+            let mut out = Vec::new();
+            let o = check_box(Err("none"), self.0.path(), key, json, &[], &mut out).unwrap();
+            (String::from_utf8(out).unwrap(), o)
+        }
+    }
+
+    #[test]
+    fn a_suspect_decision_is_a_finding_of_its_own_box_only() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
+        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        // `A` of box `l` rests on `b` of box `s`, which left force after `A` was set.
+        r.decision(
+            "l",
+            "2026-11-01-a",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-b]]",
+        );
+        r.superseded("s", "2026-11-02-b", "2026-11-02", "2026-11-10");
+        // `c` of box `s` names `A` as where it came from (a backward label: it rests on nothing),
+        // so `A` is loaded into the check of `s` and must still not be a finding of `s`.
+        r.decision(
+            "s",
+            "2026-11-03-c",
+            "open",
+            "2026-11-03",
+            "",
+            "**Promoted from:** [[2026-11-01-a]]",
+        );
+
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("suspect decisions (1):\n- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert_eq!(f.suspect.len(), 1, "{f:?}");
+        assert!(f.supersedes_target_live.is_empty(), "{f:?}");
+
+        // The suspect decision belongs to `l`: the box `s`, which holds the superseded `b` and the
+        // fresh `c`, has no finding.
+        let (text, o) = r.check_of("s", false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+
+        // `--json`: both new keys are arrays of strings.
+        let (_, o) = r.check_of("l", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["suspect"], json!([f.suspect[0]]), "{v}");
+        assert_eq!(v["supersedes_target_live"], json!([]), "{v}");
+        let (_, o) = r.check_of("s", true);
+        let v: Value = serde_json::from_str(&o.stdout).unwrap();
+        assert_eq!(v["suspect"], json!([]), "{v}");
+    }
+
+    #[test]
+    fn a_hand_written_supersedes_line_on_a_live_target_is_a_finding_that_names_the_command() {
+        let r = Repo::new();
+        r.write("docs/trackers/ledgers/l/readme.md", DECISION_README);
+        r.write("docs/trackers/ledgers/s/readme.md", DECISION_README);
+        r.decision("l", "2026-11-01-old", "open", "2026-11-01", "", "");
+        r.decision(
+            "l",
+            "2026-11-05-new",
+            "open",
+            "2026-11-05",
+            "",
+            "**Supersedes:** [[2026-11-01-old]]",
+        );
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 1, "{text}");
+        assert!(
+            text.contains("supersedes with a live target (1):\n- docs/trackers/ledgers/l/2026-11-05-new.md: supersedes [[2026-11-01-old]], which is still in force; run `codescout box l close 2026-11-01-old superseded`\n"),
+            "{text}"
+        );
+        let f = findings(r.0.path(), "l").unwrap();
+        assert!(
+            f.suspect.is_empty(),
+            "a supersession is a note, not a reason: {f:?}"
+        );
+
+        // The command names the box that holds the target: here another box.
+        r.decision("s", "2026-11-02-far", "open", "2026-11-02", "", "");
+        r.decision(
+            "l",
+            "2026-11-06-newer",
+            "open",
+            "2026-11-06",
+            "",
+            "**Supersedes:** [[2026-11-02-far]]",
+        );
+        let (text, _) = r.check_of("l", false);
+        assert!(
+            text.contains("2026-11-06-newer.md: supersedes [[2026-11-02-far]], which is still in force; run `codescout box s close 2026-11-02-far superseded`"),
+            "{text}"
+        );
+
+        // Closing the targets as superseded clears both findings.
+        r.superseded("l", "2026-11-01-old", "2026-11-01", "2026-11-05");
+        r.superseded("s", "2026-11-02-far", "2026-11-02", "2026-11-06");
+        let (text, o) = r.check_of("l", false);
+        assert_eq!(o.code, 0, "{text}");
+        assert!(text.contains("no findings."), "{text}");
+    }
+
+    #[test]
+    fn a_box_with_no_decision_is_judged_without_listing_the_repository() {
+        // A directory with no repository: the listing would fail. The box holds no decision, so
+        // none is made, and the report is the one it always was.
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("docs/trackers/ledgers/l");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("readme.md"), README).unwrap();
+        let f = findings(dir.path(), "l").unwrap();
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
@@ -339,7 +1118,7 @@ mod tests {
         let f = findings(r.0.path(), "l").unwrap();
         assert_eq!(f.shadowed, [".codescout/scripts/l/find.py".to_string()]);
         assert!(!f.is_empty(), "a shadowed script alone is a finding");
-        let text = render_text(&f);
+        let text = render_text(&f, None);
         assert!(
             text.contains(
                 "- .codescout/scripts/l/find.py: a script with the name of a core verb is never run; give it another name\n"

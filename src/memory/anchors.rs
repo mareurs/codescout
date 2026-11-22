@@ -120,7 +120,7 @@ pub fn extract_paths(content: &str) -> Vec<String> {
 /// declaration of what does not travel, so it states the invariant instead of
 /// enumerating today's instances of it. Most of `.codescout/` is tracked —
 /// `memories/*.md`, `system-prompt.md`, `librarian.toml` — and stays anchorable.
-fn machine_local(ignore: Option<&ignore::gitignore::Gitignore>, rel_path: &str) -> bool {
+pub(crate) fn machine_local(ignore: Option<&ignore::gitignore::Gitignore>, rel_path: &str) -> bool {
     crate::util::gitignore::is_machine_local(ignore, rel_path)
 }
 
@@ -458,35 +458,47 @@ pub(crate) fn update_anchors_on_section_write(
     Ok(())
 }
 
+/// What [`refresh_hashes`] did to a sidecar besides storing the new hashes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Refreshed {
+    /// Dropped because `.gitignore` declares them machine-local.
+    pub dropped_machine_local: Vec<String>,
+    /// Kept, and whose stored hash differed from the file on disk. These are the paths the call
+    /// recorded as reviewed: a caller who changed one file and called `reviewed` can see here
+    /// every other file whose drift it also accepted.
+    pub changed: Vec<String>,
+}
+
 /// Re-hash all anchored files without changing the anchor list.
 /// Used to acknowledge "I reviewed this memory, it's still accurate."
 ///
-/// Returns the paths dropped because `.gitignore` declares them machine-local, so
-/// the caller can say why the anchor set shrank. This is the path that wrote the
+/// Returns what the call did beyond re-hashing, see [`Refreshed`].
+///
+/// `dropped_machine_local` names the paths dropped because `.gitignore` declares them
+/// machine-local, so the caller can say why the anchor set shrank. This is the path that wrote the
 /// bad anchors in the first place: it never re-seeds, so `refresh_anchors` on a
 /// sidecar carrying an ignored path re-hashed that path against the *local* file
 /// and committed the result — a faithful refresh of an anchor that should not
 /// exist. Files that are simply gone are still dropped silently; that is
 /// pre-existing behaviour and needs no explanation.
-pub fn refresh_hashes(
-    project_root: &Path,
-    memories_dir: &Path,
-    topic: &str,
-) -> Result<Vec<String>> {
+pub fn refresh_hashes(project_root: &Path, memories_dir: &Path, topic: &str) -> Result<Refreshed> {
     let sidecar_path = anchor_path_for_topic(memories_dir, topic);
     let mut anchor_file = read_anchor_file(&sidecar_path)?;
     let ignore = crate::util::gitignore::build_root_gitignore(project_root);
-    let mut dropped = Vec::new();
+    let mut refreshed = Refreshed::default();
 
     // Re-hash existing paths, remove entries for deleted files
     anchor_file.anchors.retain_mut(|a| {
         if machine_local(ignore.as_ref(), &a.path) {
-            dropped.push(a.path.clone());
+            refreshed.dropped_machine_local.push(a.path.clone());
             return false;
         }
         let full = project_root.join(&a.path);
         if let Ok(hash) = super::hash::hash_file(&full) {
-            a.hash = hash;
+            if a.hash != hash {
+                refreshed.changed.push(a.path.clone());
+                a.hash = hash;
+            }
             true
         } else {
             false // file deleted, drop anchor
@@ -494,7 +506,7 @@ pub fn refresh_hashes(
     });
 
     write_anchor_file(&sidecar_path, &anchor_file)?;
-    Ok(dropped)
+    Ok(refreshed)
 }
 
 #[cfg(test)]
@@ -1276,7 +1288,9 @@ mod tests {
         )
         .unwrap();
 
-        let dropped = refresh_hashes(root, &memories_dir, "arch").unwrap();
+        let dropped = refresh_hashes(root, &memories_dir, "arch")
+            .unwrap()
+            .dropped_machine_local;
 
         assert_eq!(
             dropped,
@@ -1289,6 +1303,63 @@ mod tests {
         assert_ne!(
             reread.anchors[0].hash, "stale",
             "the surviving anchor must still be re-hashed"
+        );
+    }
+    /// `refresh_hashes` names the anchors whose stored hash differed from the file, and only
+    /// those. Before this it said nothing about them, so a caller who changed one anchored file
+    /// and called `reviewed` also accepted, unseen, every other file that had drifted.
+    #[test]
+    fn refresh_hashes_names_the_anchors_whose_hash_changed_and_only_those() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let memories_dir = root.join(".codescout/memories");
+        std::fs::create_dir_all(&memories_dir).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(root.join(format!("src/{name}.rs")), name).unwrap();
+        }
+        let current = |name: &str| {
+            crate::memory::hash::hash_file(&root.join(format!("src/{name}.rs"))).unwrap()
+        };
+        let sidecar = anchor_path_for_topic(&memories_dir, "arch");
+        write_anchor_file(
+            &sidecar,
+            &AnchorFile {
+                anchors: vec![
+                    PathAnchor {
+                        path: "src/a.rs".into(),
+                        hash: "stale".into(),
+                    },
+                    PathAnchor {
+                        path: "src/b.rs".into(),
+                        hash: current("b"),
+                    },
+                    PathAnchor {
+                        path: "src/c.rs".into(),
+                        hash: "stale".into(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+
+        let refreshed = refresh_hashes(root, &memories_dir, "arch").unwrap();
+
+        assert_eq!(
+            refreshed.changed,
+            vec!["src/a.rs".to_string(), "src/c.rs".to_string()],
+            "the unchanged anchor src/b.rs is not named"
+        );
+        assert!(refreshed.dropped_machine_local.is_empty());
+        let reread = read_anchor_file(&sidecar).unwrap();
+        for (anchor, name) in reread.anchors.iter().zip(["a", "b", "c"]) {
+            assert_eq!(anchor.hash, current(name), "{} is re-hashed", anchor.path);
+        }
+
+        // Nothing is left to report on a second call.
+        assert_eq!(
+            refresh_hashes(root, &memories_dir, "arch").unwrap(),
+            Refreshed::default()
         );
     }
 
@@ -1675,7 +1746,8 @@ mod bounded_anchor_tests {
         let dropped = within_deadline("refresh_hashes over a FIFO", move || {
             refresh_hashes(&r, &m, "arch")
         })
-        .unwrap();
+        .unwrap()
+        .dropped_machine_local;
         assert!(dropped.is_empty(), "nothing is gitignored: {dropped:?}");
         let after = read_anchor_file(&anchor_path_for_topic(&memories_dir, "arch")).unwrap();
         let paths: Vec<_> = after.anchors.iter().map(|a| a.path.as_str()).collect();

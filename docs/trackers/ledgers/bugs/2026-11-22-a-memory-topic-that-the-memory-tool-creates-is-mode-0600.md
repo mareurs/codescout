@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A memory topic that the memory tool creates is mode 0600, while its anchor sidecar from the same write is 0644
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:e15cfd75-25a3-45d1-a567-17b50775b833'
 severity: low
 status_since: 2026-11-22
 unverified: 'Not checked: macOS; Windows has no Unix mode; whether any reader of the memory directory runs as another user.'
@@ -53,11 +55,13 @@ See Symptom. `git ls-files -s` shows `100644` for `artifact-identity-state.md` a
 
 ## Fix
 
-Not started. A likely fix: when the target does not exist, set the staging file's mode to `0o666 & !umask` before `persist`, or create the staging file through `util::fs` so both writers share one rule. A test should assert that a new topic and its sidecar get the same mode under a fixed umask. Whether existing `0600` topics are repaired is the operator's call.
+`WriteTransaction::write` (`src/memory/write_transaction.rs`) now creates the staging file with `tempfile::Builder::permissions(0o666)`, so a new topic gets `0666 & !umask` like its sidecar. An existing topic still takes its own mode from the `set_permissions` call after the staging file is created. Topics that are already `0600` are not repaired; that stays the operator's call (`chmod 644 .codescout/memories/*.md`).
 
 ## Tests added
 
-None yet.
+`src/memory/write_transaction.rs`, module `tests`:
+- `a_new_topic_gets_the_mode_of_a_plain_new_file`: compares the topic with a file that `std::fs::write` creates in the same directory, so it needs no umask value. Red before the fix (`384` vs `420`, i.e. `0600` vs `0644`).
+- `an_existing_private_topic_stays_private_after_a_write`: a `0600` topic stays `0600` after a second write.
 
 ## Workarounds
 
@@ -65,7 +69,12 @@ None yet.
 
 ## Resume
 
-Write a failing test in `src/memory/write_transaction.rs` tests: set umask `0o022` (or compare with a file that `std::fs::write` creates in the same directory), write a new topic through `MemoryStore`, and assert the topic file's mode equals that comparison mode. Then change `WriteTransaction::write`.
+None. Fixed. Optionally run `chmod 644` on the existing `0600` topics.
+
+## Fix provenance
+
+- **SHA:** ae9549968 (experiments)
+- **patch-id:** 63d15760c27071d4472d1082173b66e09c0065af
 
 ## References
 

@@ -4,14 +4,18 @@
 prints one line per finding and exits 1 when there is one, 0 when there is none (it prints nothing
 then). Read-only: it writes nothing.
 
-Findings:
+Findings (entry tags that differ only in spelling are reported by the core `check`, before this script):
   - one `FR-N` held by two entries, in the `fr` field or the first `## FR-N — ` heading;
   - an entry whose `fr` field and first-heading token differ;
-  - an entry with status `open`, `fixing` or `fixed-verified` and no `FR-N` in either place.
+  - an entry with status `open`, `fixing` or `fixed-verified` and no `FR-N` in either place;
+  - a tag used by one entry that `## Known tags` does not list, and tags that differ only in
+    spelling when one of them is listed there (both skipped when the template or its section is
+    missing).
 An `inbox`, `wontfix`, `not-a-friction` or `duplicate` entry may have no `FR-N`.
 """
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,11 +60,51 @@ def findings(docs):
     return found
 
 
+def tag_key(tag):
+    """What two spellings of one tag share: lower case, no `-`, `_` or `/`, one trailing `s` dropped.
+    The core `check` uses the same key for the tags of the entries."""
+    key = re.sub(r"[-_/]", "", tag.lower())
+    return key[:-1] if key.endswith("s") and len(key) > 1 else key
+
+
+def tag_findings(docs, known):
+    """What the vocabulary adds to the core `check`: a tag used by one entry that `known` does not
+    list, and tags that differ only in spelling when one of them is listed in `known`.
+
+    `docs` are the entries read in full; `known` is `note.known_tags(root)`: None when the
+    vocabulary is missing, which skips both findings. Entry tags that drift among themselves, with
+    no listed tag among them, are a finding of `codescout box <key> check` itself, which runs before
+    this script, so they are not reported twice.
+    """
+    if known is None:
+        return []
+    users = {}
+    for doc in docs:
+        for tag in dict.fromkeys(doc.get("tags") or []):
+            users.setdefault(tag, []).append(admit.key_of(doc))
+    groups = {}
+    for tag in [*users, *known]:
+        groups.setdefault(tag_key(tag), set()).add(tag)
+    found = [
+        "tags " + " and ".join(repr(s) for s in sorted(group)) + " differ only in spelling; keep one"
+        for _, group in sorted(groups.items())
+        if len(group) > 1 and group & set(known)
+    ]
+    found += [
+        f"tag {tag!r} is used once, by {keys[0]}, and is not in Known tags ({admit.note.TEMPLATE_REL})"
+        for tag, keys in sorted(users.items())
+        if len(keys) == 1 and tag not in known
+    ]
+    return found
+
+
 def main(argv=None):
     root = os.environ.get("CODESCOUT_PROJECT", "")
     try:
-        docs = [codescout.doc.get(id=r["id"], full=True) for r in admit.entry_rows(root)]
-        found = findings(docs)
+        docs = [
+            codescout.doc.get(id=admit.note.ref_of(r), full=True) for r in admit.entry_rows(root)
+        ]
+        found = findings(docs) + tag_findings(docs, admit.note.known_tags(root))
     except codescout.CodescoutError as e:
         print(f"{REFUSAL}codescout failed: {e}")
         return 2

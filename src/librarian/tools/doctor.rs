@@ -7921,7 +7921,7 @@ fn fix_anchor_remedy(gap: FixAnchorGap) -> &'static str {
 /// It informs and never refuses: the operator chose "learn the rule and decide" over a refusal on
 /// 2026-11-03. Measured that day: 95 of 165 `fixed`/`mitigated` closings since 2026-10-17 carried
 /// no anchor, and every archived bug carried one because the archive guard refuses the rest.
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 pub(crate) fn closing_advisory(
     kind: &str,
     abs_path: &Path,

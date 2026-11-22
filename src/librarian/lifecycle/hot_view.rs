@@ -3,10 +3,12 @@
 //! An entry is hot when it is `open` (its status class) or when it is `blocked` or `deferred` and
 //! its `revisit_by` date has passed (`entry::revisit_due`). The view ranks the hot entries, caps
 //! them at the collection's `hot_cap`, flags the stale ones (an `open` entry idle for longer than
-//! `stale_after`) and renders the result.
+//! `stale_after`) and the suspect decisions, and renders the result.
 //!
-//! Pure: it reads an already-loaded collection and a date, and reads no file.
+//! Pure: it reads an already-loaded collection, a date and the suspect decisions the caller judged,
+//! and reads no file.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Write as _;
 
@@ -32,6 +34,10 @@ pub enum HotReason {
     /// It is `blocked` or `deferred` and its `revisit_by` is before today; the date is
     /// `row.revisit_by`.
     RevisitDue,
+    /// It is a decision in force that has gone suspect and its status is not live (a `done`
+    /// decision): the thing it rested on changed after it was carried out. `HotEntry::suspect`
+    /// holds the reason.
+    Suspect,
 }
 
 /// One hot entry, with the flags the view adds to its row.
@@ -45,6 +51,10 @@ pub struct HotEntry {
     pub stale: bool,
     /// Days from `status_since` to today; negative when `status_since` is after today.
     pub idle_days: i64,
+    /// The first reason a decision in force is suspect (what it rested on changed); `None` for an
+    /// entry that is not a suspect decision. Left out of the JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suspect: Option<String>,
 }
 
 /// The hot view of one collection.
@@ -61,7 +71,7 @@ pub struct HotView {
     pub hot: usize,
     /// `hot - entries.len()`.
     pub hidden: usize,
-    /// Hidden entries that are revisit due or stale.
+    /// Hidden entries that are revisit due, stale or suspect.
     pub hidden_flagged: usize,
     /// Live (not archived) entries of the collection, hot or not. An entry file the tree could not
     /// parse is not an entry of the tree, so it is counted in neither `live` nor `unclassified`
@@ -97,12 +107,20 @@ impl std::error::Error for ArchivedCollection {}
 
 /// The hot view of `loaded` as of `today`.
 ///
-/// Rank: revisit-due entries first, then stale `open` entries, then the other `open` entries;
-/// inside a group `status_since` descending, then key ascending. `hot_cap` keeps the first
-/// `hot_cap` of that order.
+/// `suspect` holds, by entry key, the first reason of each decision in force of this collection
+/// that has gone suspect (the caller judges them; this function reads no file). A suspect decision
+/// whose status is live keeps its reason and carries the flag; one whose status is not live (a
+/// `done` decision, or a `blocked` one not yet due) is hot for being suspect. An entry that is
+/// not a decision, or not suspect, is not in the map and is ranked as before.
+///
+/// Rank: revisit-due entries first, then the flagged `open` entries (stale or suspect) and the
+/// suspect decisions that are not live, then the other `open` entries; inside a group
+/// `status_since` descending, then key ascending. `hot_cap` keeps the first `hot_cap` of that
+/// order.
 pub fn hot_view(
     loaded: &LoadedCollection,
     today: NaiveDate,
+    suspect: &BTreeMap<Key, String>,
 ) -> Result<HotView, ArchivedCollection> {
     let node = loaded.node();
     if node.archived {
@@ -117,7 +135,7 @@ pub fn hot_view(
     let live = rows.len();
 
     let mut unclassified = 0;
-    // (rank group, entry): group 0 revisit due, 1 stale open, 2 other open.
+    // (rank group, entry): group 0 revisit due, 1 stale or suspect, 2 other open.
     let mut hot: Vec<(u8, HotEntry)> = Vec::new();
     for row in rows {
         let Some(class) = row.class else {
@@ -125,10 +143,11 @@ pub fn hot_view(
             continue;
         };
         let idle_days = (today - row.status_since).num_days();
+        let flag = suspect.get(&row.key).cloned();
         match class {
             StatusClass::Open => {
                 let stale = stale_after_days.is_some_and(|n| idle_days > i64::from(n));
-                let group = if stale { 1 } else { 2 };
+                let group = if stale || flag.is_some() { 1 } else { 2 };
                 hot.push((
                     group,
                     HotEntry {
@@ -136,6 +155,7 @@ pub fn hot_view(
                         reason: HotReason::Open,
                         stale,
                         idle_days,
+                        suspect: flag,
                     },
                 ));
             }
@@ -148,13 +168,23 @@ pub fn hot_view(
                             reason: HotReason::RevisitDue,
                             stale: false,
                             idle_days,
+                            suspect: flag,
                         },
                     ));
-                } else if row.revisit_by.is_none() {
-                    unclassified += 1;
+                } else {
+                    if row.revisit_by.is_none() {
+                        unclassified += 1;
+                    }
+                    if let Some(why) = flag {
+                        hot.push((1, suspect_entry(row, why, idle_days)));
+                    }
                 }
             }
-            StatusClass::Terminal => {}
+            StatusClass::Terminal => {
+                if let Some(why) = flag {
+                    hot.push((1, suspect_entry(row, why, idle_days)));
+                }
+            }
         }
     }
     hot.sort_by(|(ga, a), (gb, b)| {
@@ -168,7 +198,7 @@ pub fn hot_view(
     let hidden_entries = entries.split_off(keep.min(hot_count));
     let hidden_flagged = hidden_entries
         .iter()
-        .filter(|e| e.stale || e.reason == HotReason::RevisitDue)
+        .filter(|e| e.stale || e.reason == HotReason::RevisitDue || e.suspect.is_some())
         .count();
     Ok(HotView {
         collection: loaded.key.clone(),
@@ -182,6 +212,17 @@ pub fn hot_view(
         cap,
         stale_after_days,
     })
+}
+
+/// A decision in force that is suspect and whose status is not live: hot for that alone.
+fn suspect_entry(row: EntryRow, why: String, idle_days: i64) -> HotEntry {
+    HotEntry {
+        row,
+        reason: HotReason::Suspect,
+        stale: false,
+        idle_days,
+        suspect: Some(why),
+    }
 }
 
 /// The view as the markdown the `hot-view` command prints: a one-line header, one line per shown
@@ -212,6 +253,15 @@ pub fn render_markdown(view: &HotView) -> String {
                 let due = e.row.revisit_by.map(|d| d.to_string()).unwrap_or_default();
                 let _ = write!(out, "{}, revisit was due {due}", e.row.status);
             }
+            HotReason::Suspect => {
+                let _ = write!(out, "{} since {}", e.row.status, e.row.status_since);
+            }
+        }
+        if let Some(why) = &e.suspect {
+            // One line: a reason can carry the text of an error. `[[key]]` stays as written, so the
+            // reader can follow the citation.
+            let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+            let _ = write!(out, ", SUSPECT: {why}");
         }
         out.push('\n');
     }
@@ -235,6 +285,7 @@ pub fn render_markdown(view: &HotView) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
 
     use chrono::NaiveDate;
@@ -283,7 +334,20 @@ mod tests {
     }
 
     fn view(readme_text: &str, entries: &[(&str, String)]) -> HotView {
-        hot_view(&loaded(readme_text, entries), today()).unwrap()
+        view_with(readme_text, entries, &[])
+    }
+
+    /// The view when the entries named in `suspect` (key, first reason) are suspect decisions.
+    fn view_with(
+        readme_text: &str,
+        entries: &[(&str, String)],
+        suspect: &[(&str, &str)],
+    ) -> HotView {
+        let suspect: BTreeMap<Key, String> = suspect
+            .iter()
+            .map(|(k, why)| (Key::parse(k).unwrap(), (*why).to_string()))
+            .collect();
+        hot_view(&loaded(readme_text, entries), today(), &suspect).unwrap()
     }
 
     fn keys(v: &HotView) -> Vec<String> {
@@ -545,7 +609,7 @@ mod tests {
             &readme(""),
             &[("a-open", entry("open", "2026-10-20", "2026-10-20", ""))],
         );
-        let err = hot_view(&l, today()).unwrap_err();
+        let err = hot_view(&l, today(), &BTreeMap::new()).unwrap_err();
         assert_eq!(err, ArchivedCollection { dir: dir.into() });
         assert_eq!(
             err.to_string(),
@@ -650,5 +714,112 @@ hot view: l (docs/trackers/ledgers/l): 1 of 1 hot, 1 live. Scope: this collectio
         assert_eq!(json["entries"][0]["row"]["revisit_by"], "2026-11-01");
         assert_eq!(json["entries"][0]["stale"], false);
         assert_eq!(json["cap"], serde_json::Value::Null);
+    }
+    #[test]
+    fn a_suspect_open_decision_is_flagged_and_a_suspect_done_decision_becomes_hot() {
+        let anchor = "anchor src/lib.rs#alpha changed";
+        let rests = "rests on [[x]], which closed 2026-11-10";
+        let entries = [
+            ("a-open", entry("open", "2026-10-20", "2026-10-20", "")),
+            (
+                "b-done",
+                entry("fixed", "2026-10-01", "2026-10-30", "closed: 2026-10-30\n"),
+            ),
+            (
+                "c-done",
+                entry("fixed", "2026-10-01", "2026-10-30", "closed: 2026-10-30\n"),
+            ),
+            ("d-open", entry("open", "2026-10-21", "2026-10-21", "")),
+        ];
+        let v = view_with(
+            &readme(""),
+            &entries,
+            &[("a-open", anchor), ("b-done", rests)],
+        );
+        // `c-done` is not suspect and is terminal: not hot. `d-open` is not suspect: as before.
+        assert_eq!(keys(&v), ["b-done", "a-open", "d-open"]);
+        let by_key = |key: &str| {
+            v.entries
+                .iter()
+                .find(|e| e.row.key.to_string() == key)
+                .unwrap()
+        };
+        // A live suspect decision keeps its reason and is only flagged.
+        assert_eq!(by_key("a-open").reason, HotReason::Open);
+        assert_eq!(by_key("a-open").suspect.as_deref(), Some(anchor));
+        // A suspect decision whose status is not live is hot for that.
+        assert_eq!(by_key("b-done").reason, HotReason::Suspect);
+        assert_eq!(by_key("b-done").suspect.as_deref(), Some(rests));
+        assert_eq!(by_key("d-open").suspect, None);
+        assert_eq!((v.hot, v.hidden, v.live), (3, 0, 4));
+
+        let md = render_markdown(&v);
+        assert!(
+            md.contains(
+                "- [[a-open]] t: open since 2026-10-20, SUSPECT: anchor src/lib.rs#alpha changed\n"
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("- [[b-done]] t: fixed since 2026-10-30, SUSPECT: rests on [[x]], which closed 2026-11-10\n"),
+            "{md}"
+        );
+        assert!(
+            md.contains("- [[d-open]] t: open since 2026-10-21\n"),
+            "{md}"
+        );
+
+        // JSON: the reason is `suspect`; an entry that is not suspect has no `suspect` key.
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["entries"][0]["reason"], "suspect");
+        assert_eq!(json["entries"][0]["suspect"], rests);
+        assert_eq!(json["entries"][1]["suspect"], anchor);
+        assert!(json["entries"][2].get("suspect").is_none(), "{json}");
+    }
+
+    #[test]
+    fn the_hot_view_keeps_a_suspect_entry_under_the_cap() {
+        let entries = [
+            ("new-a", entry("open", "2026-11-09", "2026-11-09", "")),
+            ("new-b", entry("open", "2026-11-10", "2026-11-10", "")),
+            ("old-s", entry("open", "2026-10-01", "2026-10-01", "")),
+            (
+                "gone-s",
+                entry("fixed", "2026-09-01", "2026-09-05", "closed: 2026-09-05\n"),
+            ),
+        ];
+        // No suspect: the newest open entry is the one the cap keeps.
+        let plain = view(&readme("hot_cap: 1\n"), &entries);
+        assert_eq!(keys(&plain), ["new-b"]);
+        assert_eq!(plain.hidden_flagged, 0);
+
+        // `old-s` is not stale (no `stale_after`) and is the oldest open entry; flagged, it is kept.
+        let one = view_with(&readme("hot_cap: 1\n"), &entries, &[("old-s", "why")]);
+        assert_eq!(keys(&one), ["old-s"]);
+        assert_eq!((one.hot, one.hidden, one.hidden_flagged), (3, 2, 0));
+
+        // A suspect decision that is not live is kept the same way, and a hidden suspect entry
+        // counts as flagged, as a hidden stale one does.
+        let two = view_with(
+            &readme("hot_cap: 1\n"),
+            &entries,
+            &[("old-s", "why"), ("gone-s", "why")],
+        );
+        assert_eq!((two.hot, two.hidden, two.hidden_flagged), (4, 3, 1));
+        assert_eq!(two.entries.len(), 1);
+        assert!(two.entries[0].suspect.is_some());
+    }
+
+    #[test]
+    fn a_suspect_flag_never_changes_a_view_without_one() {
+        let entries = capped_fixture();
+        let none = view(&readme("stale_after: 30d\nhot_cap: 2\n"), &entries);
+        let ignored = view_with(
+            &readme("stale_after: 30d\nhot_cap: 2\n"),
+            &entries,
+            &[("no-such-entry", "why")],
+        );
+        assert_eq!(none, ignored);
+        assert!(!render_markdown(&none).contains("SUSPECT"));
     }
 }

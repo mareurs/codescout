@@ -177,7 +177,12 @@ async fn reviewed_clears_staleness_as_refresh_anchors_does() {
         .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
         .await
         .unwrap();
-    assert_eq!(result, json!("ok"));
+    assert_eq!(result["status"], "ok");
+    assert_eq!(
+        result["rehashed_changed"],
+        json!(["src/a.rs"]),
+        "the changed anchor is named: {result}"
+    );
     let af = crate::memory::anchors::read_anchor_file(&sidecar).unwrap();
     assert!(
         crate::memory::anchors::check_path_staleness(dir.path(), &af)
@@ -188,6 +193,93 @@ async fn reviewed_clears_staleness_as_refresh_anchors_does() {
         std::fs::read_to_string(memories_dir.join("t.md")).unwrap(),
         "References `src/a.rs`.",
         "reviewed leaves the text as it is"
+    );
+}
+/// The bug's case: two anchored paths both drifted, and `reviewed` names both. Before, it answered
+/// `"ok"`, so a caller who had changed one file also accepted the other without being told.
+#[tokio::test]
+async fn reviewed_names_every_anchored_path_whose_hash_had_changed() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a1").unwrap();
+    std::fs::write(dir.path().join("src/b.rs"), "b1").unwrap();
+    Memory
+        .call(
+            json!({ "action": "write", "topic": "t",
+                    "content": "References `src/a.rs` and `src/b.rs`." }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a2").unwrap();
+    std::fs::write(dir.path().join("src/b.rs"), "b2").unwrap();
+
+    let result = Memory
+        .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result["rehashed_changed"],
+        json!(["src/a.rs", "src/b.rs"]),
+        "{result}"
+    );
+    assert!(result["hint"].as_str().is_some(), "{result}");
+}
+
+/// With nothing changed since the last review the answer stays the plain `"ok"`: the response is
+/// silent when it has nothing to say.
+#[tokio::test]
+async fn reviewed_on_a_topic_with_no_changed_anchor_answers_plain_ok() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "a1").unwrap();
+    Memory
+        .call(
+            json!({ "action": "write", "topic": "t", "content": "References `src/a.rs`." }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+
+    let result = Memory
+        .call(json!({ "action": "reviewed", "topic": "t" }), &ctx)
+        .await
+        .unwrap();
+
+    assert_eq!(result, json!("ok"));
+}
+/// A section verb that meets a store another writer holds for its whole wait answers a refusal
+/// that says to retry, not a plain error that would reach the client as `isError: true`. The
+/// refusal is found by the type of the timeout, so a `.context(...)` laid over it later cannot
+/// hide it. The test waits out the 5 s of the lock limit and asserts no upper bound, so a loaded
+/// host only makes it slower.
+#[tokio::test]
+async fn a_section_verb_on_a_store_another_writer_holds_is_a_refusal_that_says_to_retry() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let text = "# Notes\n\n## Keep\n\nkept\n";
+    seed(&memories(&dir), "notes", text);
+    let store = crate::memory::MemoryStore::from_dir(memories(&dir)).unwrap();
+    let _held = crate::memory::hold_lease(&store, "notes").unwrap();
+
+    let err = Memory
+        .call(
+            json!({ "action": "add", "topic": "notes", "subject": "New", "content": "first" }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+
+    let r = refusal(&err);
+    assert!(r.message.contains("was not changed"), "{r}");
+    assert!(
+        r.hint().is_some_and(|h| h.contains("retry the call")),
+        "{r}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(memories(&dir).join("notes.md")).unwrap(),
+        text,
+        "the refused call wrote nothing"
     );
 }
 
@@ -876,6 +968,98 @@ mod with_a_doc_tool {
             .unwrap()
             .contains("## Closed\n\nmeasured"));
     }
+    /// `close` of an entry that is closed already is refused by the box function, as it is on the
+    /// command line: a refusal naming the entry and its status, and nothing is written.
+    #[tokio::test]
+    async fn close_of_an_entry_that_is_closed_already_is_a_refusal_and_writes_nothing() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Lock wait", "content": "The lock waits five seconds.\n"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+        let close = |reason: &str| {
+            json!({
+                "action": "close", "box": "notes", "subject": "Lock wait",
+                "status": "done", "content": reason
+            })
+        };
+        Memory
+            .call(close("measured"), &ctx)
+            .await
+            .unwrap_or_else(|e| panic!("the first close: {e:#}"));
+        let closed = std::fs::read_to_string(&path).unwrap();
+
+        let err = Memory
+            .call(close("measured again"), &ctx)
+            .await
+            .unwrap_err();
+
+        let r = refusal(&err);
+        assert!(
+            r.message.contains("closed already") && r.message.contains("its status is `done`"),
+            "{r}"
+        );
+        assert!(
+            r.guidance
+                .as_ref()
+                .is_some_and(|g| g.text().contains("`edit`")),
+            "the refusal says what to do instead: {r}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            closed,
+            "a refused close writes nothing"
+        );
+    }
+
+    /// `list` with `box` leaves out the closed entry and says how many: `not_listed` in the answer.
+    #[tokio::test]
+    async fn list_with_a_box_counts_the_closed_entries_it_leaves_out() {
+        let (_tmp, _root, ctx) = fixture().await;
+        for subject in ["Open one", "Closed one"] {
+            Memory
+                .call(
+                    json!({
+                        "action": "add", "box": "notes", "kind": "finding",
+                        "subject": subject, "content": "body\n"
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("add: {e:#}"));
+        }
+        Memory
+            .call(
+                json!({
+                    "action": "close", "box": "notes", "subject": "Closed one",
+                    "status": "done", "content": "measured"
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("close: {e:#}"));
+
+        let listed = Memory
+            .call(json!({ "action": "list", "box": "notes" }), &ctx)
+            .await
+            .unwrap();
+
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        assert_eq!(listed["entries"][0]["title"], json!("Open one"), "{listed}");
+        assert_eq!(
+            listed["not_listed"],
+            json!({ "terminal": 1, "archived": 0 }),
+            "{listed}"
+        );
+    }
+
     /// An entry whose `Now` and `Closed` are `###` headings under a `##` goal: `now` and `close`
     /// replace them where they are, through the tool, and add no `## Now` or `## Closed`.
     #[tokio::test]
@@ -993,6 +1177,97 @@ mod with_a_doc_tool {
         assert!(std::fs::read_to_string(&path)
             .unwrap()
             .contains("## Now\n\nfresh"));
+    }
+    /// An entry whose body has a `# Now` heading (a title) and no `Now` section: `now` creates the
+    /// section beside the entry's others. It is not refused as "the document title", a refusal whose
+    /// remedy ("choose another name") a verb that fixes its name cannot follow.
+    #[tokio::test]
+    async fn now_on_an_entry_whose_body_has_a_title_named_now_creates_the_section() {
+        let (_tmp, _root, ctx) = fixture().await;
+        let body = "# Now\n\ntitle text\n\n## Goal\n\ng\n";
+        let added = Memory
+            .call(
+                json!({
+                    "action": "add", "box": "notes", "kind": "finding",
+                    "subject": "Title named now", "content": body
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("add: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+
+        Memory
+        .call(
+            json!({ "action": "now", "box": "notes", "subject": "Title named now", "content": "fresh" }),
+            &ctx,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("now: {e:#}"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# Now\n\ntitle text\n\n## Goal\n\ng\n"),
+            "the title and its text are as they were: {text}"
+        );
+        assert!(text.contains("## Now\n\nfresh\n"), "{text}");
+    }
+
+    /// A refusal of a section verb on a box entry names lines of the entry's body (the text after the
+    /// frontmatter), and the entry's file holds its frontmatter before them. The scope prefix says where
+    /// line 1 is, and the claim is true: the line the refusal names is that line of the body, found in
+    /// the file after the closing `---` of the frontmatter.
+    #[tokio::test]
+    async fn a_box_refusal_that_names_a_line_says_where_line_1_of_the_body_is_in_the_file() {
+        // The file the box writes has a blank line between the closing `---` and the body; a file
+        // written by hand may have none. Either way the scope prefix says where body line 1 is.
+        for blank_after_frontmatter in [true, false] {
+            let (_tmp, _root, ctx) = fixture().await;
+            let body = "## Goal\n\ng\n\n## Now\n\n```\nstate\n";
+            let added = Memory
+                .call(
+                    json!({
+                        "action": "add", "box": "notes", "kind": "finding",
+                        "subject": "Counted fence", "content": body
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("add: {e:#}"));
+            let path = added["entry"]["path"].as_str().unwrap().to_string();
+            if !blank_after_frontmatter {
+                let file = std::fs::read_to_string(&path).unwrap();
+                let edited = file.replacen("---\n\n## Goal", "---\n## Goal", 1);
+                assert_ne!(file, edited, "the file had a blank line to remove: {file}");
+                std::fs::write(&path, edited).unwrap();
+            }
+            let file = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = file.lines().collect();
+
+            let err = Memory
+                .call(
+                    json!({ "action": "now", "box": "notes", "subject": "Counted fence", "content": "fresh" }),
+                    &ctx,
+                )
+                .await
+                .unwrap_err();
+            let r = refusal(&err);
+            let number_after = |marker: &str| -> usize {
+                r.message
+                    .split(marker)
+                    .nth(1)
+                    .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("the refusal holds `{marker}` and a number: {r}"))
+            };
+            let starts = number_after("line 1 of its body is line ");
+            let named = number_after("opened on its line ");
+            assert_eq!(
+                lines[starts + named - 2],
+                "```",
+                "blank_after_frontmatter={blank_after_frontmatter}: body line {named} is file line {}: {r}",
+                starts + named - 1
+            );
+        }
     }
 
     #[tokio::test]

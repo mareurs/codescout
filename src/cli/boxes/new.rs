@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
+use super::root::is_reserved_key;
 use super::templates::{self, Lifetime, Origin, Template, TEMPLATES_DIR};
 use super::{not_done, wants_json, BoxArgs};
 use crate::cli::hot_view::Outcome;
@@ -14,12 +15,26 @@ use crate::librarian::identity::key_space::KEY_SPACE_FILE_REL;
 use crate::librarian::lifecycle::layout::TRACKERS_DIR;
 use crate::librarian::lifecycle::schema::KEY_TEMPLATE;
 
-/// Words that are not box keys at the key position: `codescout box help` and `codescout box new`
-/// are the binary's own commands, and `scratch` is the folder scratch boxes live under. A box
+/// Words that are not box keys at the key position: `codescout box flush`, `codescout box help`,
+/// `codescout box new`, `codescout box decisions` and `codescout box timeline` are the binary's own
+/// commands, `scratch` is the folder scratch boxes live under, and `batched` is the state folder of
+/// the batched records (`.codescout/state/batched`, beside the state folders of the boxes). A box
 /// cannot be made under one of them. It lives here, beside the one function that refuses them
 /// ([`door_input`]), so `core.rs` (which prints [`NEW_USAGE`]) and this file do not import each
 /// other.
-pub const RESERVED_KEYS: &[&str] = &["help", "new", "scratch"];
+pub const RESERVED_KEYS: &[&str] = &[
+    "batched",
+    "decisions",
+    "flush",
+    "help",
+    "new",
+    "scratch",
+    "timeline",
+];
+
+/// The key of the root box's own ledger. It lives here, beside [`RESERVED_KEYS`], so that `names`
+/// and `root` both read it without reading each other; `root` re-exports it.
+pub const ROOT_LEDGER: &str = "runtime";
 
 /// The usage of `codescout box new`, the answer of every spelling of its help.
 pub const NEW_USAGE: &str = concat!(
@@ -247,6 +262,16 @@ pub fn door_input(t: &Template, a: &NewArgs) -> Result<(String, Value), String> 
         return Err(format!(
             "the key {key:?} is reserved ({}); give another key",
             RESERVED_KEYS.join(", ")
+        ));
+    }
+    if is_reserved_key(&key) {
+        return Err(format!(
+            "the key {key:?} is reserved (a core verb name: {}); give another key",
+            super::core::CORE
+                .iter()
+                .map(|v| v.name)
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     if a.exit_when.is_some() && t.lifetime == Lifetime::Ledger {
@@ -773,7 +798,20 @@ mod tests {
         let stream = worklog();
         let no_key = args_of(None, "T");
         assert!(door_input(&stream, &no_key).unwrap_err().contains("key"));
-        for reserved in ["new", "help", "scratch"] {
+        // The list is sorted, and every word the dispatcher answers itself is in it.
+        assert_eq!(
+            RESERVED_KEYS,
+            [
+                "batched",
+                "decisions",
+                "flush",
+                "help",
+                "new",
+                "scratch",
+                "timeline"
+            ]
+        );
+        for &reserved in RESERVED_KEYS {
             let err = door_input(&stream, &args_of(Some(reserved), "T")).unwrap_err();
             assert!(err.contains(reserved), "{reserved}: {err}");
         }

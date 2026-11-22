@@ -1,13 +1,18 @@
 //! Plain names and verb discovery for `codescout box`.
 //!
 //! A box key and a verb name are plain names: they are checked before a path is built from them.
-//! A verb is a file `.codescout/scripts/<box-key>/<verb>.py` (the root box: directly in
-//! `.codescout/scripts/`). Its name is the file stem and its description is the first line of its
-//! module docstring, read as text: the binary never starts Python to list verbs.
+//! A verb is a file `.codescout/scripts/<box-key>/<verb>.py` (the root box and its ledger
+//! `runtime`: directly in `.codescout/scripts/`). Its name is the file stem and its description is
+//! the first line of its module docstring, read as text: the binary never starts Python to list
+//! verbs.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::core;
+use super::new::ROOT_LEDGER;
+use crate::librarian::lifecycle::collection::is_live_collection;
+use crate::librarian::lifecycle::layout::{Lifecycle, TRACKERS_DIR};
 
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
@@ -48,12 +53,18 @@ pub fn plain_name(s: &str) -> Result<&str, String> {
     ))
 }
 
-/// The folder that holds the verbs of `box_key`; `None` is the root box.
-fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
+/// The folder that holds the verbs of `box_key`, repo-relative; `None` is the root box. The root
+/// ledger's verbs are the root verbs, so its key names the root folder too.
+fn scripts_rel(box_key: Option<&str>) -> String {
     match box_key {
-        Some(key) => root.join(SCRIPTS_DIR).join(key),
-        None => root.join(SCRIPTS_DIR),
+        Some(key) if key != ROOT_LEDGER => format!("{SCRIPTS_DIR}/{key}"),
+        _ => SCRIPTS_DIR.to_string(),
     }
+}
+
+/// [`scripts_rel`] under `root`.
+fn scripts_dir(root: &Path, box_key: Option<&str>) -> PathBuf {
+    root.join(scripts_rel(box_key))
 }
 
 /// Every `.py` file of `box_key` (`None`: the root box), sorted by name, the files that never run
@@ -94,12 +105,20 @@ fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
 }
 
 /// The own verbs of `box_key` (`None`: the root box), sorted by name: its scripts without the ones
-/// named like a core verb, which the binary answers.
+/// named like a core verb, which the binary answers, and, for the root ledger, without the ones a
+/// live box has as its key ([`a_box_has_the_name`]).
 pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     scripts(root, box_key)
         .into_iter()
-        .filter(|v| !core::is_core(&v.name))
+        .filter(|v| !core::is_core(&v.name) && !a_box_has_the_name(root, box_key, &v.name))
         .collect()
+}
+
+/// Whether the script `name` of `box_key` never runs because a live box has `name` as its key: true
+/// only for the root ledger, whose scripts are the root scripts. `codescout box <name>` opens that
+/// box, so `codescout box runtime <name>` does not run the script either.
+fn a_box_has_the_name(root: &Path, box_key: Option<&str>, name: &str) -> bool {
+    box_key == Some(ROOT_LEDGER) && is_live_collection(root, name)
 }
 
 /// The scripts of the box `key` that never run because a core verb has their name, as
@@ -108,16 +127,18 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
     scripts(root, Some(key))
         .into_iter()
         .filter(|v| core::never_runs_a_script(&v.name))
-        .map(|v| format!("{SCRIPTS_DIR}/{key}/{}.py", v.name))
+        .map(|v| format!("{}/{}.py", scripts_rel(Some(key)), v.name))
         .collect()
 }
 
 /// The script `name` of `box_key` (`None`: the root box) that can run: `None` for a name that
-/// never runs a script ([`core::never_runs_a_script`]: `find`, `help`, `list`, `show`), even when
-/// the file exists. `check` finds `check.py` through it, because `check.py` runs after the core
-/// `check`. [`shadowed`] reads the files that never run.
+/// never runs a script ([`core::never_runs_a_script`]: every core verb but `check`: `add`, `close`,
+/// `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede`,
+/// `timeline`), even when the file exists. `check` finds `check.py` through it, because `check.py`
+/// runs after the core `check`. [`shadowed`] reads the files that never run. A root script that a
+/// live box has as its key is no script of the root ledger ([`a_box_has_the_name`]).
 pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
-    if core::never_runs_a_script(name) {
+    if core::never_runs_a_script(name) || a_box_has_the_name(root, box_key, name) {
         return None;
     }
     scripts(root, box_key).into_iter().find(|v| v.name == name)
@@ -140,6 +161,18 @@ pub fn folders(root: &Path, base: &str) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+/// The keys of the folders of every live collection (ledgers, streams and temp collections), sorted.
+/// A folder with no readme is among them: loading it says it is no collection.
+pub fn live_keys(root: &Path) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for lc in [Lifecycle::Ledger, Lifecycle::Stream, Lifecycle::Temp] {
+        for name in folders(root, &format!("{TRACKERS_DIR}/{}", lc.dir_name())) {
+            keys.insert(name);
+        }
+    }
+    keys
 }
 
 /// The first line of the module docstring of `text`: the first non-empty line after an opening
@@ -290,6 +323,42 @@ mod tests {
             assert_eq!(plain_name(good), Ok(good));
         }
     }
+    #[test]
+    fn the_scripts_of_the_root_ledger_are_the_root_scripts() {
+        let root = Path::new("/r");
+        assert_eq!(scripts_dir(root, Some(ROOT_LEDGER)), root.join(SCRIPTS_DIR));
+        assert_eq!(scripts_dir(root, None), root.join(SCRIPTS_DIR));
+        assert_eq!(
+            scripts_dir(root, Some("frictions")),
+            root.join(SCRIPTS_DIR).join("frictions")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join(SCRIPTS_DIR);
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("list.py"), "print(1)\n").unwrap();
+        assert_eq!(
+            shadowed(dir.path(), ROOT_LEDGER),
+            [format!("{SCRIPTS_DIR}/list.py")]
+        );
+    }
+    #[test]
+    fn the_root_ledger_has_no_script_named_like_a_live_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let scripts = root.join(SCRIPTS_DIR);
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("frictions.py"), "print(1)\n").unwrap();
+        std::fs::write(scripts.join("hello.py"), "print(1)\n").unwrap();
+        let ledger = root.join("docs/trackers/ledgers/frictions");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("readme.md"), "---\ntitle: F\n---\n").unwrap();
+        let names = |list: Vec<Verb>| list.into_iter().map(|v| v.name).collect::<Vec<_>>();
+        assert_eq!(names(verbs(root, Some(ROOT_LEDGER))), ["hello"]);
+        assert!(script(root, Some(ROOT_LEDGER), "frictions").is_none());
+        assert!(script(root, Some(ROOT_LEDGER), "hello").is_some());
+        // The root box itself lists every root script, as before.
+        assert_eq!(names(verbs(root, None)), ["frictions", "hello"]);
+    }
 
     #[test]
     fn the_docstring_line_is_the_first_nonempty_line() {
@@ -413,10 +482,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join(".codescout/scripts/l");
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["check", "find", "help", "list", "show", "note"] {
+        for name in [
+            "add", "check", "close", "edit", "end", "find", "help", "list", "now", "promote",
+            "show", "note",
+        ] {
             std::fs::write(dir.join(format!("{name}.py")), "").unwrap();
         }
-        for name in ["find", "help", "list", "show"] {
+        for name in [
+            "add", "close", "edit", "end", "find", "help", "list", "now", "promote", "show",
+        ] {
             assert!(
                 script(d.path(), Some("l"), name).is_none(),
                 "{name}.py never runs, so `script` must not return it"
@@ -426,6 +500,6 @@ mod tests {
         assert!(script(d.path(), Some("l"), "check").is_some());
         assert!(script(d.path(), Some("l"), "note").is_some());
         // `shadowed` still sees every file that never runs.
-        assert_eq!(shadowed(d.path(), "l").len(), 4);
+        assert_eq!(shadowed(d.path(), "l").len(), 10);
     }
 }

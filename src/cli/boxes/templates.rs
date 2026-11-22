@@ -2,7 +2,7 @@
 //!
 //! A template is one Markdown file. Its frontmatter holds the header keys `lifetime`,
 //! `singleton` and `summary`, then the schema keys of a collection readme; its body is the
-//! readme body, which may hold `{title}`. The binary ships `worklog`; a repository adds its own
+//! readme body, which may hold `{title}`. The binary ships `issues`, `runtime` and `worklog`; a repository adds its own
 //! as `.codescout/templates/<name>.md`, and a repository file replaces a built-in one of the
 //! same name. The name of a template is the file stem and is a key.
 //!
@@ -179,7 +179,7 @@ fn take_singleton(extra: &mut BTreeMap<String, Value>) -> Result<bool, String> {
     }
 }
 
-/// The templates the binary ships.
+/// The templates the binary ships, in name order (the order [`load`] lists them in).
 pub fn builtin() -> Vec<Template> {
     let issues = parse(
         "issues",
@@ -187,6 +187,12 @@ pub fn builtin() -> Vec<Template> {
         Origin::Builtin,
     )
     .expect("the built-in issues template parses");
+    let runtime = parse(
+        "runtime",
+        include_str!("templates/runtime.md"),
+        Origin::Builtin,
+    )
+    .expect("the built-in runtime template parses");
     let worklog = parse(
         "worklog",
         include_str!("templates/worklog.md"),
@@ -194,7 +200,7 @@ pub fn builtin() -> Vec<Template> {
     )
     .expect("the built-in worklog template parses");
     // Alphabetical: `load` sorts by name, and tests compare its list with this one.
-    vec![issues, worklog]
+    vec![issues, runtime, worklog]
 }
 
 /// The built-in templates and the `*.md` files directly in `<root>/.codescout/templates`, sorted
@@ -320,13 +326,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_builtin_set_is_issues_and_worklog_and_each_parses() {
+    fn the_builtin_set_is_issues_runtime_and_worklog_and_each_parses() {
         let all = builtin();
         assert_eq!(
             all.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
-            ["issues", "worklog"]
+            ["issues", "runtime", "worklog"]
         );
-        let w = &all[1];
+        let w = &builtin_named("worklog");
         assert_eq!(
             (w.lifetime, w.singleton, w.origin),
             (Lifetime::Stream, false, Origin::Builtin)
@@ -413,6 +419,96 @@ mod tests {
     fn the_issues_readme_body_is_at_most_2000_bytes() {
         let t = builtin_named("issues");
         assert!(t.body.len() <= 2000, "{} bytes", t.body.len());
+    }
+
+    #[test]
+    fn the_runtime_template_is_built_in_and_parses() {
+        use crate::librarian::lifecycle::schema::{FieldType, KeyStyle, StatusClass};
+
+        let r = builtin_named("runtime");
+        assert!(r.singleton);
+        assert_eq!(r.lifetime, Lifetime::Ledger);
+        assert_eq!(r.origin, Origin::Builtin);
+
+        let fm = Frontmatter {
+            title: Some("Runtime".into()),
+            extra: r.extra.clone(),
+            ..Default::default()
+        };
+        let schema = crate::librarian::lifecycle::schema::parse_schema(Lifecycle::Ledger, &fm)
+            .expect("the runtime schema parses");
+        // The whole schema of spec D4.
+        assert_eq!(
+            schema.entry_kinds,
+            [
+                "note",
+                "question",
+                "idea",
+                "lesson",
+                "residual",
+                "script",
+                "decision",
+                "measurement"
+            ]
+        );
+        assert_eq!(
+            schema.fields,
+            [
+                ("topics".to_string(), FieldType::List),
+                ("source".to_string(), FieldType::Scalar),
+                ("not_a_box".to_string(), FieldType::Scalar),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            schema.statuses,
+            [
+                ("open".to_string(), StatusClass::Open),
+                ("blocked".to_string(), StatusClass::Blocked),
+                ("done".to_string(), StatusClass::Terminal),
+                ("promoted".to_string(), StatusClass::Terminal),
+                ("dropped".to_string(), StatusClass::Terminal),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(schema.initial_status, "open");
+        assert_eq!(schema.key_style, KeyStyle::Dated);
+        assert_eq!(schema.hot_cap, Some(12));
+        assert_eq!(schema.stale_after_days, Some(30));
+        assert_eq!(
+            schema.commit,
+            crate::librarian::lifecycle::schema::CommitMode::NewEntries
+        );
+        assert_eq!(schema.exit_when, None);
+        assert_eq!(schema.candidate_min, Some(5));
+    }
+    #[test]
+    fn the_runtime_entry_template_is_read_by_the_lifecycle_reader() {
+        let r = builtin_named("runtime");
+        let t = crate::librarian::lifecycle::write::entry_template(&r.body).unwrap();
+        assert!(
+            t.starts_with("**What:**")
+                && t.contains("**Why it matters:**")
+                && t.contains("**Next step:**"),
+            "{t}"
+        );
+    }
+
+    /// The runtime readme names only verbs that exist: a lesson that held up ends through
+    /// `close <entry> promoted`.
+    #[test]
+    fn the_runtime_readme_names_only_verbs_that_exist() {
+        let r = builtin_named("runtime");
+        assert!(
+            !r.body
+                .split(|c: char| !c.is_alphanumeric() && c != '-')
+                .any(|word| word == "promote"),
+            "{}",
+            r.body
+        );
+        assert!(r.body.contains("codescout box close <entry>"), "{}", r.body);
     }
 
     #[test]
@@ -520,7 +616,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes", "worklog"]
+            ["issues", "notes", "runtime", "worklog"]
         );
         let w = loaded
             .templates
@@ -558,7 +654,7 @@ mod tests {
                 .iter()
                 .map(|t| t.name.as_str())
                 .collect::<Vec<_>>(),
-            ["issues", "notes"]
+            ["issues", "notes", "runtime"]
         );
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].0, "worklog.md");

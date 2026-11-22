@@ -57,6 +57,17 @@ fn box_command(
     session: Option<&str>,
     args: &[&str],
 ) -> Command {
+    box_command_with(fx, dir, session, args, &[])
+}
+
+/// [`box_command`] with the environment variables `extra` set last, so they win over the fixture's.
+fn box_command_with(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+    extra: &[(&str, &std::path::Path)],
+) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.arg("box")
         .args(args)
@@ -74,7 +85,13 @@ fn box_command(
         .env("CODESCOUT_QDRANT_URL", "http://127.0.0.1:1")
         .env_remove("LIBRARIAN_EMBED_MODEL")
         .env_remove("LIBRARIAN_EMBED_URL")
-        .env_remove("LIBRARIAN_EMBED_API_KEY");
+        .env_remove("LIBRARIAN_EMBED_API_KEY")
+        .env_remove("CODESCOUT_EMBEDDING_MODEL")
+        .env_remove("CODESCOUT_EMBEDDER_MODEL")
+        .env_remove("CODESCOUT_EMBED_MODEL");
+    for (name, value) in extra {
+        cmd.env(name, value);
+    }
     match session {
         Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
         None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
@@ -84,7 +101,20 @@ fn box_command(
 
 /// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
 fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
-    box_command(fx, dir, session, args).output().unwrap()
+    boxed_at_with(fx, dir, session, args, &[])
+}
+
+/// [`boxed_at`] with the environment variables `extra` set last, so they win over the fixture's.
+fn boxed_at_with(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+    extra: &[(&str, &std::path::Path)],
+) -> Output {
+    box_command_with(fx, dir, session, args, extra)
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -133,9 +163,9 @@ fn the_root_reports_the_branch_the_head_and_the_dirty_count_of_a_real_repository
     let out = boxed(&fx, &[]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("branch: trunk\n"), "{stdout}");
-    assert!(stdout.contains(&format!("head: {head}\n")), "{stdout}");
-    assert!(stdout.contains("dirty paths: 1\n"), "{stdout}");
+    assert!(stdout.contains("branch: trunk;"), "{stdout}");
+    assert!(stdout.contains(&format!("head: {head};")), "{stdout}");
+    assert!(stdout.contains("dirty paths: 1;"), "{stdout}");
 }
 
 #[test]
@@ -159,6 +189,40 @@ fn a_collection_box_opens_through_the_binary() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("NOT SHOWN — "));
     assert!(!fx.state.path().join("codescout/venvs").exists());
+}
+
+#[test]
+fn list_and_find_filter_on_a_tag_through_the_binary() {
+    let fx = fixture();
+    let dir = fx.root.join("docs/trackers/ledgers/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBody.\n",
+    )
+    .unwrap();
+    for (name, tags) in [("2026-11-10-one", "[system]"), ("2026-11-09-two", "[]")] {
+        std::fs::write(
+            dir.join(format!("{name}.md")),
+            format!("---\nentry_kind: f\ntitle: Entry {name}\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ntags: {tags}\n---\n"),
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["l", "list", "--tag", "system"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.starts_with("2026-11-10-one  open  Entry 2026-11-10-one\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("two"), "{stdout}");
+    let out = boxed(&fx, &["l", "find", "entry", "--tag", "system"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("1 of 1 live entries of l hold \"entry\" (title and body; tag system;"),
+        "{stdout}"
+    );
 }
 
 // ---- running a verb ---------------------------------------------------------------------------
@@ -357,9 +421,131 @@ fn doc_create_records_the_created_file() {
     );
     assert!(fx.root.join(line).is_file(), "{line} was created");
 }
+
+#[test]
+fn a_verb_writes_its_box_through_the_helpers_of_the_core_verbs() {
+    let fx = fixture();
+    box_with_verb(
+        &fx,
+        "tour",
+        "import codescout\n\
+         box = codescout.box\n\
+         key = box.add(entry_kind='f', title='First', body='Alpha beta.')\n\
+         print(key)\n\
+         try:\n\
+         \x20   box.add(entry_kind='f', title='first', body='again')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, e.error)\n\
+         print(box.now(key, 'under\\tway') == key)\n\
+         print(box.edit(key, 'Alpha', 'Gamma') == key)\n\
+         print(box.close(key, 'fixed', 'done') == key)\n\
+         try:\n\
+         \x20   box.close(key, 'fixed')\n\
+         except codescout.CodescoutError as e:\n\
+         \x20   print('refused', e.exit_code, e.error)\n",
+    );
+    let out = boxed(&fx, &["l", "tour"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{stdout}",
+        text(&out.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    let key = lines[0];
+    assert!(
+        key.ends_with("-first"),
+        "the key of the new entry: {stdout}"
+    );
+    assert!(
+        lines[1].starts_with("refused 2 a live entry already has this title"),
+        "{stdout}"
+    );
+    assert_eq!(&lines[2..5], ["True", "True", "True"], "{stdout}");
+    assert!(
+        lines[5].starts_with("refused 2 ") && lines[5].contains("closed already"),
+        "{stdout}"
+    );
+    let file = std::fs::read_to_string(
+        fx.root
+            .join("docs/trackers/ledgers/l")
+            .join(format!("{key}.md")),
+    )
+    .unwrap();
+    assert!(file.contains("status: fixed"), "{file}");
+    assert!(file.contains("Gamma beta."), "{file}");
+    assert!(file.contains("under\tway"), "a tab stays a tab: {file}");
+    assert!(file.contains("## Closed"), "{file}");
+    // No helper commits or stages: the box does not say `commit: new-entries`.
+    // What the core printed for each of now, edit and close reaches the verb's stderr as the user
+    // sees it: the one line to run of each, and the note of add's commit step.
+    let stderr = text(&out.stderr);
+    let path = format!("docs/trackers/ledgers/l/{key}.md");
+    for verb in ["now", "edit", "close"] {
+        let line = format!(
+            "git add -- {path} && git commit -m 'docs(trackers): l: {verb} {key}' -- {path}"
+        );
+        assert_eq!(
+            stderr.lines().filter(|l| *l == line).count(),
+            1,
+            "the commit line of {verb}: {stderr}"
+        );
+    }
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|l| l.starts_with("not committed: "))
+            .collect::<Vec<_>>(),
+        ["not committed: the box's readme does not say commit: new-entries"],
+        "the note of add's commit step: {stderr}"
+    );
+    let dirty = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+    assert_eq!(dirty.lines().count(), 1, "one untracked entry: {dirty}");
+    assert!(git(&fx.root, &["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn a_verb_that_files_through_the_add_helper_in_a_committing_box_commits_one_entry_once() {
+    let fx = fixture();
+    committing_box(&fx);
+    std::fs::write(
+        fx.root.join(".codescout/scripts/l/mk.py"),
+        "import codescout\n\
+         print(codescout.box.add(entry_kind='f', title='First', body='b'))\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", ".codescout/scripts/l/mk.py"]);
+    git(&fx.root, &["commit", "-q", "-m", "the verb"]);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["l", "mk"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    assert!(
+        text(&out.stderr).contains("committed ") && text(&out.stderr).contains("1 new file(s)"),
+        "the note of the commit step reaches the verb's stderr: {}",
+        text(&out.stderr)
+    );
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.lines().count(), 1, "{files}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
 /// The ledger `l` with a verb that files one entry, `commit: new-entries` in its readme, and a
 /// local identity and hooks folder so no machine configuration is read.
 fn committing_box(fx: &Fixture) {
+    committing_box_as(fx, "new-entries");
+}
+
+/// [`committing_box`] with `commit: <mode>` in the readme.
+fn committing_box_as(fx: &Fixture, mode: &str) {
     box_with_verb(
         fx,
         "mk",
@@ -372,7 +558,7 @@ fn committing_box(fx: &Fixture) {
         &readme,
         text.replace(
             "initial_status: open\n",
-            "initial_status: open\ncommit: new-entries\n",
+            &format!("initial_status: open\ncommit: {mode}\n"),
         ),
     )
     .unwrap();
@@ -386,6 +572,71 @@ fn committing_box(fx: &Fixture) {
     );
     git(&fx.root, &["add", "docs/trackers/ledgers/l/readme.md"]);
     git(&fx.root, &["commit", "-q", "-m", "commit on"]);
+}
+
+/// The script verb of a batched box (`frictions note` is one) files its entry through
+/// `codescout.doc.create`: the entry is recorded, nothing is committed, and `box flush` commits it.
+#[test]
+fn frictions_note_style_verb_records_and_flush_commits() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed_in(&fx, Some("s-batch"), &["l", "mk"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert!(
+        text(&out.stderr)
+            .contains("pending: committed at the end of the turn (codescout box flush)"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(
+        !text(&out.stderr).contains("batched"),
+        "the refusal text of the commit step does not reach the person: {}",
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit yet");
+    let record = std::fs::read_to_string(fx.root.join(".codescout/state/batched/s-batch.jsonl"))
+        .expect("a record file for the session");
+    assert_eq!(record.lines().count(), 1, "{record}");
+    assert!(
+        record.contains("\"verb\":\"mk\"") && record.contains("-first.md"),
+        "{record}"
+    );
+    assert!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"])
+            .starts_with("?? docs/trackers/ledgers/l/"),
+        "the entry is in the working tree, untracked"
+    );
+
+    let out = boxed_in(&fx, Some("s-batch"), &["flush"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.lines().count() == 1
+            && files.starts_with("docs/trackers/ledgers/l/")
+            && files.ends_with("-first.md"),
+        "{files}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    assert!(
+        !fx.root
+            .join(".codescout/state/batched/s-batch.jsonl")
+            .exists(),
+        "the flush removed the committed record"
+    );
 }
 
 #[test]
@@ -644,6 +895,63 @@ fn findings_with_a_failing_check_py_exit_with_the_script_code() {
     assert_eq!(out.status.code(), Some(3), "{stdout}");
 }
 
+/// The ledger `key` with a readme body of `body_bytes` bytes (after the frontmatter, untrimmed).
+fn ledger_with_body(fx: &Fixture, key: &str, body_bytes: usize) {
+    let dir = fx.root.join("docs/trackers/ledgers").join(key);
+    std::fs::create_dir_all(&dir).unwrap();
+    let readme = LEDGER.replace("Body.\n", &format!("{}\n", "x".repeat(body_bytes - 1)));
+    std::fs::write(dir.join("readme.md"), readme).unwrap();
+}
+
+#[test]
+fn check_reports_a_readme_body_above_2000_bytes_through_the_binary() {
+    let fx = fixture();
+    ledger_with_body(&fx, "l", 2001);
+    let out = boxed(&fx, &["l", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("readme over budget (1):\n- docs/trackers/ledgers/l/readme.md: the body is 2001 bytes, above the limit of 2000 bytes"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["--json", "l", "check"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(
+        v["readme_over_budget"],
+        serde_json::json!({"path": "docs/trackers/ledgers/l/readme.md", "bytes": 2001, "limit": 2000}),
+        "{v}"
+    );
+    // 2,000 bytes is within the budget.
+    ledger_with_body(&fx, "l", 2000);
+    let out = boxed(&fx, &["l", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(text(&out.stdout).contains("no findings."));
+    assert!(
+        !fx.state.path().join("codescout/venvs").exists(),
+        "no Python ran"
+    );
+}
+
+#[test]
+fn check_notes_a_box_keyed_scratch_and_exits_0_through_the_binary() {
+    let fx = fixture();
+    ledger_with_body(&fx, "scratch", 100);
+    let out = boxed(&fx, &["scratch", "check"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("no findings.\n"), "{stdout}");
+    assert!(
+        stdout.contains("notes (1):\n- the key `scratch` is reserved"),
+        "{stdout}"
+    );
+    let out = boxed(&fx, &["--json", "scratch", "check"]);
+    assert_eq!(out.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    assert_eq!(v["notes"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["reserved_key"], serde_json::Value::Null, "{v}");
+}
+
 #[test]
 fn a_box_without_check_py_reports_ran_false_and_an_unknown_box_is_not_shown() {
     let fx = fixture();
@@ -680,7 +988,8 @@ fn names_that_are_not_plain_are_not_done_through_the_binary() {
 }
 
 const CARD_START: &str = "box core: the verbs every box has";
-const CORE_LINE: &str = "core: check find help list show (codescout box help)\n";
+const CORE_LINE: &str =
+    "core: add check close decisions edit end find help list now promote reaffirm show supersede timeline (codescout box help)\n";
 
 #[test]
 fn the_card_is_printed_at_the_first_box_call_of_a_session_through_the_binary() {
@@ -1463,6 +1772,21 @@ fn new_issues_makes_a_ledger_that_opens_lists_and_checks_clean_with_a_zombie_ent
 }
 
 #[test]
+fn box_new_runtime_makes_the_root_ledger() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "runtime", "--title", "Runtime"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
+    let readme = std::fs::read_to_string(fx.root.join("docs/trackers/ledgers/runtime/readme.md"))
+        .unwrap_or_else(|e| panic!("the readme is written: {e}\n{shown}"));
+    for needle in ["candidate_min: 5", "template: runtime", "topics:"] {
+        assert!(readme.contains(needle), "{needle:?} missing in\n{readme}");
+    }
+    let check = boxed(&fx, &["runtime", "check"]);
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+}
+
+#[test]
 fn a_second_new_with_the_same_key_is_refused_and_changes_nothing() {
     let fx = repo_fixture();
     assert_eq!(
@@ -1488,7 +1812,7 @@ fn new_refuses_on_one_line_and_writes_nothing() {
     for (args, needle) in [
         (
             &["new", "nope", "k", "--title", "T"][..],
-            "no template named \"nope\"; the templates are: issues, worklog",
+            "no template named \"nope\"; the templates are: issues, runtime, worklog",
         ),
         (&["new", "worklog", "k"][..], "--title is required"),
         (
@@ -1497,15 +1821,15 @@ fn new_refuses_on_one_line_and_writes_nothing() {
         ),
         (
             &["new", "worklog", "new", "--title", "T"][..],
-            "the key \"new\" is reserved (help, new, scratch)",
+            "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "help", "--title", "T"][..],
-            "the key \"help\" is reserved (help, new, scratch)",
+            "the key \"help\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "scratch", "--title", "T"][..],
-            "the key \"scratch\" is reserved (help, new, scratch)",
+            "the key \"scratch\" is reserved (batched, decisions, flush, help, new, scratch, timeline)",
         ),
         (
             &["new", "worklog", "Bad_Key", "--title", "T"][..],
@@ -2098,7 +2422,7 @@ fn a_refusal_under_json_is_one_not_done_object() {
     assert_eq!(v["done"], false);
     assert_eq!(
         v["not_done"].as_str().unwrap(),
-        "the key \"new\" is reserved (help, new, scratch); give another key",
+        "the key \"new\" is reserved (batched, decisions, flush, help, new, scratch, timeline); give another key",
         "{v}"
     );
 }
@@ -2310,4 +2634,4150 @@ fn a_file_that_is_not_utf8_does_not_close_the_box_to_readers_and_writers_stay_st
         .collect();
     files_after.sort();
     assert_eq!(files_after, files_before, "nothing was written");
+}
+
+// ---- `decisions` and `timeline` ----------------------------------------------------------------
+
+use codescout::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+
+/// A box that holds decisions: a decision ends as `superseded` or `dropped`, or is carried out as `done`.
+const DECISION_BOX: &str = "---\ntitle: D\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal, superseded: terminal, dropped: terminal}\ninitial_status: open\n---\nBody.\n";
+
+const LIB_RS: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
+
+fn put(fx: &Fixture, rel: &str, text: &str) {
+    let path = fx.root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A decision file: `extra` is more frontmatter lines (newline-terminated).
+fn decision_file(title: &str, status: &str, created: &str, extra: &str, body: &str) -> String {
+    format!(
+        "---\nentry_kind: decision\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\ncreated: {created}\n{extra}---\n{body}\n"
+    )
+}
+
+/// The frontmatter block that anchors `target` of `source` as it is.
+fn anchors_of(source: &str, target: &str) -> String {
+    let hash = hash_text(&target_text(source, &parse_target(target).unwrap()).unwrap());
+    format!("anchors:\n  - \"{target} sha256:{hash}\"\n")
+}
+
+/// The frontmatter of a decision superseded on `on`, created on `created`.
+fn superseded_on(created: &str, on: &str) -> String {
+    format!(
+        "closed: {on}\nlog:\n  - \"{created} open created me\"\n  - \"{on} open -> superseded me\"\n"
+    )
+}
+
+fn commit_all(fx: &Fixture) {
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "state"]);
+}
+
+/// The box `l` with three decisions, committed: one fresh (anchored on `alpha`), one anchored on
+/// `beta`, and one superseded on 2026-11-10 (created 2026-11-03).
+fn decisions_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-fresh.md",
+        &decision_file(
+            "Fresh one",
+            "open",
+            "2026-11-01",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-02-moved.md",
+        &decision_file(
+            "Moved one",
+            "open",
+            "2026-11-02",
+            &anchors_of(LIB_RS, "src/lib.rs#beta"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-03-old.md",
+        &decision_file(
+            "Old one",
+            "superseded",
+            "2026-11-03",
+            &superseded_on("2026-11-03", "2026-11-10"),
+            "",
+        ),
+    );
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn a_decision_whose_key_is_also_a_plan_file_stem_is_still_judged_suspect() {
+    let fx = decisions_repo();
+    // A plan whose file stem is the key of the decision `2026-11-02-moved`: the key names two files.
+    put(
+        &fx,
+        "docs/plans/2026-11-02-moved.md",
+        "---\ntitle: The plan\n---\nA plan.\n",
+    );
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n")
+            && shown.contains("    anchor src/lib.rs#beta changed\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn decisions_lists_the_decisions_in_force_with_their_state() {
+    let fx = decisions_repo();
+    // The code under the second decision changes after the commit: the working tree is what is read.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l", "decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "decisions: l (docs/trackers/ledgers/l): 2 in force, 1 suspect, 1 hidden (superseded or dropped)\n\
+         - [[2026-11-02-moved]] open since 2026-11-02, suspect: Moved one\n\
+         \x20   anchor src/lib.rs#beta changed\n\
+         - [[2026-11-01-fresh]] open since 2026-11-01, fresh: Fresh one\n"
+    );
+    // `--json` carries the same facts.
+    let out = boxed(&fx, &["l", "decisions", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let b = &v["boxes"][0];
+    assert_eq!(
+        (
+            b["in_force"].as_u64(),
+            b["suspect"].as_u64(),
+            b["hidden"].as_u64()
+        ),
+        (Some(2), Some(1), Some(1)),
+        "{v}"
+    );
+    assert_eq!(b["decisions"][0]["state"], "suspect", "{v}");
+    assert_eq!(
+        b["decisions"][0]["reasons"][0]["kind"], "anchor_changed",
+        "{v}"
+    );
+    assert_eq!(b["decisions"][1]["state"], "fresh", "{v}");
+    // A box with no decision still answers.
+    put(&fx, "docs/trackers/ledgers/e/readme.md", DECISION_BOX);
+    let out = boxed(&fx, &["e", "decisions"]);
+    assert_eq!(
+        text(&out.stdout),
+        "decisions: e (docs/trackers/ledgers/e): 0 in force, 0 suspect, 0 hidden (superseded or dropped)\n"
+    );
+}
+
+#[test]
+fn decisions_at_a_date_lists_what_was_in_force_then() {
+    let fx = decisions_repo();
+    // 2026-11-03 old (created) .. 2026-11-10 (left force); fresh and moved are created earlier.
+    let at = |date: &str| text(&boxed(&fx, &["l", "decisions", "--at", date]).stdout);
+    let nov5 = at("2026-11-05");
+    assert!(
+        nov5.starts_with("decisions: l (docs/trackers/ledgers/l) on 2026-11-05: 3 in force\n"),
+        "{nov5}"
+    );
+    assert!(
+        nov5.contains("- [[2026-11-03-old]] created 2026-11-03: Old one\n"),
+        "{nov5}"
+    );
+    let nov10 = at("2026-11-10");
+    assert!(
+        nov10.contains(": 2 in force\n") && !nov10.contains("2026-11-03-old"),
+        "left force that day: {nov10}"
+    );
+    let nov1 = at("2026-11-01");
+    assert!(
+        nov1.contains(": 1 in force\n") && nov1.contains("[[2026-11-01-fresh]]"),
+        "{nov1}"
+    );
+    assert!(
+        !nov5.contains("fresh,") && !nov5.contains("suspect"),
+        "no state in the past: {nov5}"
+    );
+    // The date is a flag of the verb at the root too, and `--json` may follow it.
+    let out = boxed(&fx, &["decisions", "--at", "2026-11-05", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert_eq!(v["at"], "2026-11-05", "{v}");
+    assert_eq!(v["boxes"][0]["in_force"], 3, "{v}");
+}
+
+/// Two boxes: `a` holds a decision superseded on 2026-11-10 by one of `b`, and `b` another.
+fn chain_repo() -> Fixture {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/b/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-old.md",
+        &decision_file(
+            "Old",
+            "superseded",
+            "2026-11-01",
+            &superseded_on("2026-11-01", "2026-11-10"),
+            "**Superseded by:** [[2026-11-10-new]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-10-new.md",
+        &decision_file(
+            "New",
+            "open",
+            "2026-11-10",
+            "",
+            "**Supersedes:** [[2026-11-01-old]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-02-other.md",
+        &decision_file("Other", "open", "2026-11-02", "", ""),
+    );
+    commit_all(&fx);
+    fx
+}
+
+#[test]
+fn timeline_entry_follows_a_chain_across_two_boxes() {
+    let fx = chain_repo();
+    let out = boxed(&fx, &["a", "timeline", "--entry", "old"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "timeline: chain [[2026-11-01-old]] -> [[2026-11-10-new]]: 4 items\n\
+         2026-11-01 [[2026-11-01-old]] (a) created open\n\
+         2026-11-10 [[2026-11-01-old]] (a) open -> superseded\n\
+         2026-11-10 [[2026-11-01-old]] (a) superseded by [[2026-11-10-new]] (b)\n\
+         2026-11-10 [[2026-11-10-new]] (b) created open\n",
+        "the unrelated decision of b is not on the chain"
+    );
+    // The same chain from the other end, and a date that cuts the history.
+    let out = boxed(
+        &fx,
+        &[
+            "b",
+            "timeline",
+            "--entry",
+            "2026-11-10-new",
+            "--since",
+            "2026-11-10",
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert!(
+        shown.starts_with(
+            "timeline: chain [[2026-11-01-old]] -> [[2026-11-10-new]] since 2026-11-10: 3 items\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("created open\n2026-11-10 [[2026-11-01-old]]"),
+        "{shown}"
+    );
+    // The box's own timeline lists its decisions only, oldest first.
+    let out = boxed(&fx, &["b", "timeline"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        shown,
+        "timeline: b (docs/trackers/ledgers/b): 2 items\n\
+         2026-11-02 [[2026-11-02-other]] (b) created open\n\
+         2026-11-10 [[2026-11-10-new]] (b) created open\n"
+    );
+    // A fragment that fits no decision of the box is refused, not guessed.
+    let out = boxed(&fx, &["b", "timeline", "--entry", "zzz"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stdout).starts_with("NOT SHOWN — no decision matches \"zzz\""),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn the_root_decisions_and_timeline_cover_every_box_and_an_archived_stream() {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/a/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/a/2026-11-01-live.md",
+        &decision_file("Live one", "open", "2026-11-01", "", ""),
+    );
+    put(
+        &fx,
+        "docs/trackers/streams/archive/z/readme.md",
+        DECISION_BOX,
+    );
+    put(
+        &fx,
+        "docs/trackers/streams/archive/z/2026-11-02-kept.md",
+        &decision_file("Kept one", "done", "2026-11-02", "", ""),
+    );
+    commit_all(&fx);
+    let out = boxed(&fx, &["decisions"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("decisions: a (docs/trackers/ledgers/a): 1 in force, 0 suspect, 0 hidden")
+            && shown
+                .contains("- [[2026-11-01-live]] open since 2026-11-01, unanchored: Live one\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("decisions: z (docs/trackers/streams/archive/z): 1 in force")
+            && shown
+                .contains("- [[2026-11-02-kept]] done since 2026-11-02, unanchored: Kept one\n"),
+        "a decision in force in an archived stream stays in force: {shown}"
+    );
+    let out = boxed(&fx, &["timeline"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        shown,
+        "timeline: every box: 2 items\n\
+         2026-11-01 [[2026-11-01-live]] (a) created open\n\
+         2026-11-02 [[2026-11-02-kept]] (z) created done\n"
+    );
+    // The root views answer to their own names: `decisions` is no box key.
+    assert!(!shown.contains("NOT SHOWN"), "{shown}");
+}
+
+/// Every file under `dir` but the repository's own `.git`, by path, with its bytes.
+fn snapshot(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn a_read_changes_no_file_and_two_runs_give_the_same_json() {
+    let fx = chain_repo();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(
+        &fx,
+        "docs/trackers/ledgers/b/2026-11-03-anchored.md",
+        &decision_file(
+            "Anchored",
+            "open",
+            "2026-11-03",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "**Rests on:** [[2026-11-01-old]]",
+        ),
+    );
+    commit_all(&fx);
+    let before = snapshot(&fx.root);
+    let status_before = git(&fx.root, &["status", "--porcelain"]);
+    let runs: [&[&str]; 8] = [
+        &["b", "decisions", "--json"],
+        &["b", "timeline", "--json"],
+        &["decisions", "--json"],
+        &["timeline", "--json"],
+        &["decisions", "--at", "2026-11-05", "--json"],
+        &["a", "timeline", "--entry", "old", "--json"],
+        &["b", "decisions"],
+        &["timeline"],
+    ];
+    for args in runs {
+        let first = boxed(&fx, args);
+        let second = boxed(&fx, args);
+        assert_eq!(
+            first.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&first.stdout)
+        );
+        assert_eq!(
+            first.stdout, second.stdout,
+            "{args:?}: the same bytes twice"
+        );
+        let shown = text(&first.stdout);
+        assert!(
+            !shown.contains(fx.root.to_str().unwrap()),
+            "{args:?}: no absolute path in the output: {shown}"
+        );
+        if args.contains(&"--json") {
+            serde_json::from_str::<serde_json::Value>(&shown).expect("one JSON object");
+        }
+    }
+    assert_eq!(snapshot(&fx.root), before, "a read changes no file");
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), status_before);
+}
+
+#[test]
+fn a_box_named_decisions_or_timeline_is_refused_by_box_new() {
+    let fx = repo_fixture();
+    for key in ["decisions", "timeline"] {
+        let out = boxed(&fx, &["new", "worklog", key, "--title", "T"]);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{key}: {shown}");
+        assert!(
+            shown.starts_with(&format!(
+                "NOT DONE — the key \"{key}\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+            )),
+            "{shown}"
+        );
+    }
+    assert!(
+        !fx.root.join("docs/trackers").exists(),
+        "nothing was written"
+    );
+}
+
+#[test]
+fn the_open_view_counts_decisions_only_in_a_box_that_holds_one() {
+    let fx = decisions_repo();
+    // A box that declares no decision kind, and one that declares it and holds none.
+    put(&fx, "docs/trackers/ledgers/p/readme.md", LEDGER);
+    put(&fx, "docs/trackers/ledgers/q/readme.md", DECISION_BOX);
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    2\n", "    3\n"));
+    let out = boxed(&fx, &["l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains("\ndecisions: 2 in force, 1 suspect (codescout box l decisions)\n"),
+        "{shown}"
+    );
+    for key in ["p", "q"] {
+        let shown = text(&boxed(&fx, &[key]).stdout);
+        assert!(!shown.contains("decisions:"), "{key}: {shown}");
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["l", "--json"]).stdout)).unwrap();
+    assert_eq!(
+        v["decisions"],
+        serde_json::json!({"in_force": 2, "suspect": 1}),
+        "{v}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["p", "--json"]).stdout)).unwrap();
+    assert!(v.get("decisions").is_none(), "{v}");
+}
+
+#[test]
+fn decisions_and_timeline_refuse_a_bad_date_with_not_shown_and_exit_2() {
+    let fx = decisions_repo();
+    for args in [
+        &["l", "decisions", "--at", "2026-13-01"][..],
+        &["l", "decisions", "--at", "yesterday"],
+        &["l", "decisions", "--at", "2026-11-5"],
+        &["l", "decisions", "--at"],
+        &["l", "timeline", "--since", "11/05/2026"],
+        &["l", "timeline", "--since", "2026-11-05T10:00"],
+        &["decisions", "--at", "nope"],
+        &["timeline", "--since", "nope"],
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+        assert!(shown.starts_with("NOT SHOWN — "), "{args:?}: {shown}");
+        assert_eq!(shown.lines().count(), 1, "{args:?}: {shown}");
+        assert!(
+            shown.contains("usage: codescout box [<key>] "),
+            "{args:?}: {shown}"
+        );
+    }
+    let out = boxed(&fx, &["l", "decisions", "--at", "nope", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert!(
+        v["not_shown"].as_str().unwrap().contains("YYYY-MM-DD"),
+        "{v}"
+    );
+}
+
+#[test]
+fn decisions_and_timeline_leave_a_call_box_row_like_the_other_core_reads() {
+    let fx = decisions_repo();
+    with_usage_db(&fx);
+    for args in [
+        &["l", "decisions", "--at", "2026-11-05", "--json"][..],
+        &["l", "timeline"],
+        &["decisions"],
+        &["timeline", "--since", "2026-11-01", "--json"],
+        &["l", "decisions", "--at", "nope"],
+        &["decisions", "--help"],
+        &["l", "timeline", "--help"],
+    ] {
+        boxed_in(&fx, Some("sess-tl"), args);
+    }
+    let rows = box_rows(&fx);
+    let seen: Vec<(String, String, String, serde_json::Value)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.input["key"].to_string(),
+                r.input["verb"].as_str().unwrap().to_string(),
+                r.outcome.clone(),
+                r.input["args"].clone(),
+            )
+        })
+        .collect();
+    let want = |key: &str, verb: &str, outcome: &str, args: serde_json::Value| {
+        (key.to_string(), verb.to_string(), outcome.to_string(), args)
+    };
+    assert_eq!(
+        seen,
+        vec![
+            want(
+                "\"l\"",
+                "decisions",
+                "success",
+                serde_json::json!(["--at", "2026-11-05"])
+            ),
+            want("\"l\"", "timeline", "success", serde_json::json!([])),
+            want("null", "decisions", "success", serde_json::json!([])),
+            want(
+                "null",
+                "timeline",
+                "success",
+                serde_json::json!(["--since", "2026-11-01"])
+            ),
+            want(
+                "\"l\"",
+                "decisions",
+                "error",
+                serde_json::json!(["--at", "nope"])
+            ),
+            want("null", "help", "success", serde_json::json!(["decisions"])),
+            want("\"l\"", "help", "success", serde_json::json!(["timeline"])),
+        ],
+        "{rows:?}"
+    );
+    assert!(
+        rows[4]
+            .error_msg
+            .as_deref()
+            .is_some_and(|m| m.contains("YYYY-MM-DD")),
+        "{:?}",
+        rows[4]
+    );
+    assert!(rows
+        .iter()
+        .all(|r| r.cc_session_id.as_deref() == Some("sess-tl")));
+}
+
+#[test]
+fn the_help_of_decisions_and_timeline_is_their_usage_at_the_root_and_in_a_box() {
+    let fx = decisions_repo();
+    for (args, usage) in [
+        (
+            &["decisions", "--help"][..],
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        ),
+        (
+            &["l", "decisions", "--help"],
+            "codescout box [<key>] decisions [--at YYYY-MM-DD] [--json]",
+        ),
+        (&["help", "decisions"], "codescout box [<key>] decisions"),
+        (
+            &["timeline", "-h"],
+            "codescout box [<key>] timeline [--since YYYY-MM-DD] [--entry <entry>] [--json]",
+        ),
+        (&["l", "help", "timeline"], "codescout box [<key>] timeline"),
+    ] {
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {shown}");
+        assert!(shown.starts_with(usage), "{args:?}: {shown}");
+    }
+    // The text names the history of a log-less entry.
+    let shown = text(&boxed(&fx, &["help", "timeline"]).stdout);
+    assert!(
+        shown.contains("an entry with no log shows one `created <status>` line"),
+        "{shown}"
+    );
+}
+
+// ---- the core `add` ------------------------------------------------------------------------------
+
+const RESIDUALS: &str = "---\ntitle: Residuals\ncommit: new-entries\nentry_kinds: [residual, finding]\nfields:\n  direction:\n    type: enum\n    values: [collections, box, code-mode]\nstatuses: {new: open, open: open, blocked: blocked, done: terminal}\ninitial_status: new\n---\nBody.\n";
+
+/// The box `residuals` (a ledger with `commit: new-entries`, two kinds and the `direction` field)
+/// in a real git repository with everything committed, a local identity and a hooks folder of its
+/// own, so no machine configuration is read.
+fn residuals_box(fx: &Fixture) {
+    identity_repo(fx);
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), RESIDUALS).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// Replace the fixture's empty `.git` folder by a real repository with a local identity and a
+/// hooks folder of its own, so a commit works on any machine and reads no machine configuration.
+fn identity_repo(fx: &Fixture) {
+    std::fs::remove_dir_all(fx.root.join(".git")).unwrap();
+    git(&fx.root, &["init", "-q", "-b", "trunk"]);
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    git(&fx.root, &["config", "commit.gpgsign", "false"]);
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+}
+
+/// A body file outside the project, for `--text body <file>` in a run whose stdin is closed.
+fn body_file(fx: &Fixture, text: &str) -> String {
+    let path = fx.state.path().join("body.md");
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn core_add_files_an_entry_in_residuals_and_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // The JSON that `residuals add` takes, on stdin, as `codescout box residuals add < entry.json`;
+    // its status is not the readme's initial one, so the entry shows that it went through.
+    let payload = r#"{"entry_kind":"residual","title":"The core add files this","body":"b\n","status":"open","fields":{"direction":"box"}}"#;
+    let out = boxed_stdin(&fx, &["residuals", "add"], payload);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "the key alone: {stdout}");
+    let key = stdout.trim_end();
+    assert!(key.ends_with("-the-core-add-files-this"), "{stdout}");
+    assert!(
+        text(&out.stderr)
+            .lines()
+            .any(|l| l.starts_with("committed ") && l.ends_with(": 1 new file(s)")),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(
+        git(&fx.root, &["rev-parse", "HEAD~1"]),
+        head,
+        "one commit on top"
+    );
+    let rel = format!("docs/trackers/ledgers/residuals/{key}.md");
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]),
+        rel,
+        "the commit holds the new entry alone"
+    );
+    assert_eq!(
+        git(&fx.root, &["log", "-1", "--format=%s"]),
+        "docs(trackers): residuals: add filed 1 entry"
+    );
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("\nstatus: open\n"), "{entry}");
+    assert!(entry.contains("direction: box"), "{entry}");
+    assert!(entry.contains("b\n"), "{entry}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn a_core_write_is_recorded_as_a_call_box_row_with_its_verb() {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let body = body_file(&fx, "b\n");
+    let args = [
+        "residuals",
+        "add",
+        "--title",
+        "Rowed",
+        "--kind",
+        "residual",
+        "--text",
+        "body",
+        &body,
+    ];
+    let out = boxed(&fx, &args);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    // The same title again: refused, and the row keeps the reason.
+    let out = boxed(&fx, &[&args[..], &["--json"][..]].concat());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap().to_string();
+    assert!(
+        reason.starts_with("a live entry already has this title: "),
+        "{reason}"
+    );
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "one row per run: {rows:?}");
+    let input = serde_json::json!({
+        "key": "residuals",
+        "verb": "add",
+        "args": ["--title", "Rowed", "--kind", "residual", "--text", "body", body],
+    });
+    assert_eq!(rows[0].input, input, "{:?}", rows[0]);
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(
+        rows[1].input, input,
+        "`--json` is not recorded: {:?}",
+        rows[1]
+    );
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+fn core_add_names_the_closed_entry_that_holds_the_key_of_the_new_one() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let body = body_file(&fx, "b\n");
+    let args = [
+        "residuals",
+        "add",
+        "--title",
+        "Cache policy",
+        "--kind",
+        "residual",
+        "--text",
+        "body",
+        &body,
+    ];
+    let out = boxed(&fx, &args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let key = text(&out.stdout).trim_end().to_string();
+    // Close it by hand: a terminal entry does not block its title, but it holds the key.
+    let path = fx
+        .root
+        .join(format!("docs/trackers/ledgers/residuals/{key}.md"));
+    let entry = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, entry.replace("\nstatus: new\n", "\nstatus: done\n")).unwrap();
+    let out = boxed(&fx, &args);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — box `residuals` has a closed entry at "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("/{key}.md (`Cache policy`, status `done`)")),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        2,
+        "the readme and the closed entry: nothing was written"
+    );
+}
+
+#[test]
+fn core_add_refuses_what_the_box_does_not_declare_and_writes_nothing() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // Each input breaks one rule that the real `doc` or the grammar of `add` holds; the answer is
+    // one `NOT DONE` line that names what the box declares.
+    for (input, wants) in [
+        (
+            r#"{"entry_kind":"bogus","title":"T","body":"b"}"#,
+            "NOT DONE — the entry cannot be created: entry_kind \"bogus\" is not declared in the collection readme",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","fields":{"nope":"1"}}"#,
+            "NOT DONE — the entry cannot be created: field \"nope\" is not a writable field of this collection",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","status":"zzz"}"#,
+            "NOT DONE — the entry cannot be created: status \"zzz\" is not declared in the collection readme",
+        ),
+        (
+            r#"{"entry_kind":"residual","title":"T","body":"b","source":"docs/x.md"}"#,
+            "NOT DONE — `source` is not a key of an entry; the keys are: entry_kind (or kind), title, body, status, fields",
+        ),
+        (
+            r#"{"title":"T","body":"b"}"#,
+            "NOT DONE — no entry kind was given, and box `residuals` declares 2 entry kinds: residual, finding",
+        ),
+    ] {
+        let out = boxed_stdin(&fx, &["residuals", "add"], input);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{input}: {stdout}");
+        assert!(stdout.starts_with(wants), "{input}: {stdout}");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "{input}: only the readme"
+        );
+    }
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+}
+
+#[test]
+fn core_add_files_a_title_that_only_the_readme_of_the_box_has() {
+    let fx = fixture();
+    residuals_box(&fx);
+    // The readme of `residuals` is titled `Residuals`: it is the schema, not an entry.
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "add"],
+        r#"{"entry_kind":"residual","title":"Residuals","body":"b\n"}"#,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.trim_end().ends_with("-residuals"), "{stdout}");
+    assert!(fx
+        .root
+        .join(format!(
+            "docs/trackers/ledgers/residuals/{}.md",
+            stdout.trim_end()
+        ))
+        .exists());
+}
+
+// ---- the core `now` and `edit` -------------------------------------------------------------------
+
+/// The key of a new entry of `residuals` whose body is `body`, filed by `add` (which commits it).
+fn residual_with_body(fx: &Fixture, title: &str, body: &str) -> String {
+    let file = body_file(fx, body);
+    let out = boxed(
+        fx,
+        &[
+            "residuals",
+            "add",
+            "--title",
+            title,
+            "--kind",
+            "residual",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    text(&out.stdout).trim_end().to_string()
+}
+
+fn entry_rel(key: &str) -> String {
+    format!("docs/trackers/ledgers/residuals/{key}.md")
+}
+
+const SECTIONS: &str = "## Goal\n\nkeep me\n\n## Now\n\nold state\n";
+
+/// Run the printed commit line (a shell line) in the fixture project.
+fn run_printed_commit(fx: &Fixture, line: &str) -> std::process::Output {
+    Command::new("sh")
+        .args(["-c", line])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap()
+}
+
+// mutation: make `now` or `edit` commit the entry itself (HEAD moves), or print no line.
+#[test]
+fn core_now_and_edit_change_the_entry_and_print_a_commit_line_that_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    // `now`: the entry is named by a fragment of its title, the text comes raw from stdin.
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "now", "cache pol", "--text", "body", "-"],
+        "fresh state\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: now {key}' -- {rel}"
+    );
+    assert_eq!(lines, [key.as_str(), commit.as_str()], "{stdout}");
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("## Now\n\nfresh state"), "{entry}");
+    assert!(entry.contains("## Goal\n\nkeep me\n"), "{entry}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("M {rel}")
+    );
+    // The printed line is runnable and commits that file alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): residuals: now {key}\n\n{rel}")
+    );
+
+    // `edit`: one occurrence, by flags.
+    let out = boxed(
+        &fx,
+        &[
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: edit {key}' -- {rel}"
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [key.as_str(), commit.as_str()]
+    );
+    assert!(std::fs::read_to_string(fx.root.join(&rel))
+        .unwrap()
+        .contains("## Goal\n\nkept\n"));
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    let done = run_printed_commit(&fx, stdout.lines().nth(1).unwrap());
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+
+    // A `now` on an entry with no `## Now` section adds one.
+    let bare = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let out = boxed_stdin(
+        &fx,
+        &["residuals", "now", &bare, "{\"text\": \"started\"}"],
+        "",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let entry = std::fs::read_to_string(fx.root.join(entry_rel(&bare))).unwrap();
+    assert!(entry.contains("## Goal\n\ng\n"), "{entry}");
+    assert!(entry.contains("## Now\n\nstarted"), "{entry}");
+
+    // An occurrence count other than one refuses, says how many, and writes nothing.
+    let before = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    for (old, says) in [
+        ("absent text", "was not found in the entry"),
+        ("e", "times in the entry"),
+    ] {
+        let out = boxed(
+            &fx,
+            &["residuals", "edit", &key, "--old", old, "--new", "x"],
+        );
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+        assert!(stdout.contains(says), "{stdout}");
+        assert_eq!(std::fs::read_to_string(fx.root.join(&rel)).unwrap(), before);
+    }
+}
+
+const PLAIN: &str = "---\ntitle: Plain\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+// mutation: print `git commit … -- <path>` without the `git add -- <path> &&` before it.
+#[test]
+fn the_printed_line_commits_an_entry_that_git_does_not_track_yet() {
+    let fx = fixture();
+    residuals_box(&fx);
+    // A box whose readme does not say `commit: new-entries`: `add` leaves its entry untracked.
+    let dir = fx.root.join("docs/trackers/ledgers/plain");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), PLAIN).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "plain box"]);
+    let file = body_file(&fx, "## Goal\n\nkeep me\n");
+    let out = boxed(
+        &fx,
+        &["plain", "add", "--title", "Fresh", "--text", "body", &file],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let key = text(&out.stdout).trim_end().to_string();
+    let rel = format!("docs/trackers/ledgers/plain/{key}.md");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("?? {rel}"),
+        "the entry is not tracked"
+    );
+    for args in [
+        vec!["plain", "now", &key, "{\"text\": \"fresh\"}"],
+        vec!["plain", "edit", &key, "--old", "keep me", "--new", "kept"],
+    ] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+        let line = stdout.lines().nth(1).unwrap();
+        assert_eq!(stdout.lines().count(), 2, "one line: {stdout}");
+        assert!(
+            line.starts_with(&format!("git add -- {rel} && git commit -m ")),
+            "{line}"
+        );
+        // A file that a peer staged stays out of the commit.
+        std::fs::write(fx.root.join("peer.txt"), "peer\n").unwrap();
+        git(&fx.root, &["add", "peer.txt"]);
+        let done = run_printed_commit(&fx, line);
+        assert!(done.status.success(), "{line}\n{}", text(&done.stderr));
+        assert_eq!(
+            git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]),
+            rel,
+            "the commit holds the entry alone"
+        );
+        assert_eq!(
+            git(&fx.root, &["diff", "--cached", "--name-only"]),
+            "peer.txt"
+        );
+        git(&fx.root, &["reset", "-q", "peer.txt"]);
+        std::fs::remove_file(fx.root.join("peer.txt")).unwrap();
+    }
+}
+
+/// The holder record a test process leaves while it holds the project write lock: take the
+/// OS-level flock of `.codescout/write.lock`, then write the record that names `holder`, in the
+/// order `write_guard::acquire` uses. Dropping the file releases the lock.
+fn hold_the_lock(fx: &Fixture, holder: &str) -> std::fs::File {
+    use fs4::fs_std::FileExt;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fx.root.join(".codescout/write.lock"))
+        .unwrap();
+    lock.try_lock_exclusive()
+        .expect("the test process takes the lock uncontested");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    std::fs::write(
+        fx.root.join(".codescout/write.lock.holder"),
+        format!("{now_ms}\t{holder}"),
+    )
+    .unwrap();
+    lock
+}
+
+/// Every file of the box `residuals` with its bytes, in path order.
+fn residuals_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let dir = fx.root.join("docs/trackers/ledgers/residuals");
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Run a write verb of `residuals` with the project write lock held by another process: it is
+/// refused with exit 2, names the holder, and the box is as it was.
+fn assert_a_held_lock_refuses(fx: &Fixture, args: &[&str]) {
+    let before = residuals_files(fx);
+    let lock = hold_the_lock(fx, "codescout:sid-beta append_entry");
+    let out = boxed(fx, args);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("codescout:sid-beta append_entry"),
+        "the refusal names the holder: {stdout}"
+    );
+    assert_eq!(
+        residuals_files(fx),
+        before,
+        "a refused write changes nothing"
+    );
+    drop(lock);
+}
+
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_now_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let body = body_file(&fx, "fresh state\n");
+    assert_a_held_lock_refuses(&fx, &["residuals", "now", &key, "--text", "body", &body]);
+}
+
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_edit_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+    );
+}
+// mutation: remove the `write_lock::take` call from `write::rewrite_run`; the verb then exits 0.
+#[test]
+fn core_close_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let body = body_file(&fx, "shipped\n");
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "close",
+            &key,
+            "done",
+            "--text",
+            "reason",
+            &body,
+        ],
+    );
+}
+
+// mutation: leave `close` out of the dispatch of `write` in `src/cli/boxes/mod.rs`; drop the
+// terminal-status check from `box_close_with`; drop the `git add -- <path> &&` of the commit line;
+// drop the already-closed refusal of `box_close_with`.
+#[test]
+fn core_close_moves_an_entry_to_a_terminal_status_and_prints_a_commit_line_that_commits_it() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    // The entry is named by a fragment of its title; the reason comes raw from stdin.
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "residuals",
+            "close",
+            "cache pol",
+            "done",
+            "--text",
+            "reason",
+            "-",
+        ],
+        "shipped in 1.2\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let commit = format!(
+        "git add -- {rel} && git commit -m 'docs(trackers): residuals: close {key}' -- {rel}"
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [key.as_str(), commit.as_str()],
+        "{stdout}"
+    );
+    let entry = std::fs::read_to_string(fx.root.join(&rel)).unwrap();
+    assert!(entry.contains("\nstatus: done\n"), "{entry}");
+    assert!(entry.contains("## Goal\n\nkeep me\n"), "{entry}");
+    assert!(
+        entry.ends_with("\n## Closed\n\nshipped in 1.2\n"),
+        "{entry}"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        format!("M {rel}")
+    );
+    // The printed line is runnable and commits that file alone.
+    let done = run_printed_commit(&fx, stdout.lines().nth(1).unwrap());
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): residuals: close {key}\n\n{rel}")
+    );
+
+    // An entry that is closed already refuses, whichever terminal status is asked for, and names
+    // the status it has.
+    let out = boxed(&fx, &["residuals", "close", &key, "done"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "NOT DONE — the entry {key} is closed already: its status is `done`"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+
+    // A status the readme does not declare terminal refuses and lists the terminal ones.
+    let other = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let other_rel = entry_rel(&other);
+    let before = std::fs::read_to_string(fx.root.join(&other_rel)).unwrap();
+    for (status, says) in [
+        (
+            "open",
+            "`open` is a `open` status of box `residuals`, not a terminal one",
+        ),
+        (
+            "blocked",
+            "`blocked` is a `blocked` status of box `residuals`, not a terminal one",
+        ),
+        (
+            "bogus",
+            "`bogus` is not a status that box `residuals` declares",
+        ),
+    ] {
+        let out = boxed(&fx, &["residuals", "close", &other, status]);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{status}: {stdout}");
+        assert!(stdout.starts_with("NOT DONE — "), "{status}: {stdout}");
+        assert!(stdout.contains(says), "{status}: {stdout}");
+        assert!(
+            stdout.contains("close with a terminal status: done"),
+            "{status}: {stdout}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fx.root.join(&other_rel)).unwrap(),
+            before,
+            "{status}: nothing was written"
+        );
+    }
+
+    // Without a reason only the status changes.
+    let out = boxed(&fx, &["residuals", "close", &other, "done"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let entry = std::fs::read_to_string(fx.root.join(&other_rel)).unwrap();
+    let body_of = |text: &str| text[text[3..].find("\n---\n").unwrap() + 8..].to_string();
+    assert!(entry.contains("\nstatus: done\n"), "{entry}");
+    assert_eq!(body_of(&entry), body_of(&before), "the body is as it was");
+}
+// mutation: drop the already-closed refusal of `box_close_with` (`src/memory/intent/boxes.rs`); the
+// second close then exits 0 and writes the entry again.
+#[test]
+fn core_close_twice_the_second_is_refused_names_the_status_and_leaves_the_entry_alone() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rel = entry_rel(&key);
+    let first = boxed_stdin(
+        &fx,
+        &["residuals", "close", &key, "done", "--text", "reason", "-"],
+        "shipped in 1.2\n",
+    );
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}{}",
+        text(&first.stdout),
+        text(&first.stderr)
+    );
+    let closed = std::fs::read(fx.root.join(&rel)).unwrap();
+
+    let second = boxed_stdin(
+        &fx,
+        &["residuals", "close", &key, "done", "--text", "reason", "-"],
+        "a second reason\n",
+    );
+
+    let stdout = text(&second.stdout);
+    assert_eq!(second.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "NOT DONE — the entry {key} is closed already: its status is `done`"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("`edit` changes what a closed entry says"),
+        "the refusal says what to do instead: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read(fx.root.join(&rel)).unwrap(),
+        closed,
+        "the entry is byte-identical"
+    );
+}
+
+// ---- the core `promote` --------------------------------------------------------------------------
+
+const NOTES: &str = "---\ntitle: Notes\ncommit: new-entries\nentry_kinds: [note]\nstatuses: {open: open, promoted: terminal, done: terminal}\ninitial_status: open\n---\nBody.\n";
+const LESSONS: &str = "---\ntitle: Lessons\ncommit: new-entries\nentry_kinds: [lesson]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The boxes `notes` (declares `promoted: terminal`) and `lessons` beside `residuals` (which does
+/// not), all committed, and one entry `Cache rule` in `notes`; its key.
+fn promote_boxes(fx: &Fixture) -> String {
+    residuals_box(fx);
+    for (key, readme) in [("notes", NOTES), ("lessons", LESSONS)] {
+        let dir = fx.root.join(format!("docs/trackers/ledgers/{key}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), readme).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "boxes"]);
+    let file = body_file(fx, "Cache everything.\n");
+    let out = boxed(
+        fx,
+        &[
+            "notes",
+            "add",
+            "--title",
+            "Cache rule",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &file,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    text(&out.stdout).trim_end().to_string()
+}
+
+// mutation: leave `promote` out of the dispatch of `write` in `src/cli/boxes/mod.rs`; commit the
+// target through `write::file` (a target in a `commit: new-entries` box is committed alone); drop
+// either label line; print a line that names one path.
+#[test]
+fn core_promote_writes_both_ends_and_prints_one_commit_line_that_commits_them_together() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let source_rel = format!("docs/trackers/ledgers/notes/{source}.md");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // The source was filed today, so the title it gives the target makes the key it has itself
+    // (keys are repository-wide): the target step refuses, and nothing is written.
+    let out = boxed(&fx, &["notes", "promote", "cache rule", "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("keys are repository-wide"), "{stdout}");
+    assert!(
+        stdout.lines().last().unwrap().starts_with(&format!(
+            "codescout box notes promote {source} --to lessons --title '<new title>'"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    let out = boxed(
+        &fx,
+        &[
+            "notes",
+            "promote",
+            "cache rule",
+            "--to",
+            "lessons",
+            "--title",
+            "Cache lesson",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "the target key and one commit line: {stdout}"
+    );
+    let target = lines[0];
+    let target_rel = format!("docs/trackers/ledgers/lessons/{target}.md");
+    assert_eq!(
+        lines[1],
+        format!(
+            "git add -- {source_rel} {target_rel} && git commit -m 'docs(trackers): notes: promote {source}' -- {source_rel} {target_rel}"
+        )
+    );
+    // Both ends are written, in the files the box functions write.
+    let t = std::fs::read_to_string(fx.root.join(&target_rel)).unwrap();
+    assert!(t.contains("title: Cache lesson"), "{t}");
+    assert!(
+        t.ends_with(&format!(
+            "Cache everything.\n\n**Promoted from:** [[{source}]]\n"
+        )),
+        "{t}"
+    );
+    let s = std::fs::read_to_string(fx.root.join(&source_rel)).unwrap();
+    assert!(s.contains("\nstatus: promoted\n"), "{s}");
+    assert!(s.contains(&format!("**Promoted to:** [[{target}]]")), "{s}");
+    // Nothing is committed, though the target readme says `commit: new-entries`, and nothing staged.
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The line commits the two files in one commit.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    // `git show` lists the paths in its own order.
+    let mut committed: Vec<String> = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"])
+        .lines()
+        .map(str::to_string)
+        .collect();
+    committed.sort();
+    let mut both = vec![source_rel.clone(), target_rel.clone()];
+    both.sort();
+    assert_eq!(committed, both);
+    // The promoted entry has its target: the box has no finding.
+    let out = boxed(&fx, &["notes", "check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // The entry is closed now: a second promotion refuses and makes no second target.
+    let out = boxed(&fx, &["notes", "promote", &source, "--to", "lessons"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("closed already"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+// mutation: write the source before the target; skip the target's own check of the kind.
+#[test]
+fn core_promote_to_a_box_that_refuses_the_kind_leaves_the_source_and_the_target_folder_unchanged() {
+    let fx = fixture();
+    let source = promote_boxes(&fx);
+    let source_rel = fx
+        .root
+        .join(format!("docs/trackers/ledgers/notes/{source}.md"));
+    let lessons = fx.root.join("docs/trackers/ledgers/lessons");
+    let before = std::fs::read(&source_rel).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(
+        &fx,
+        &[
+            "notes", "promote", &source, "--to", "lessons", "--kind", "bogus",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    // The refusal is the real `doc(create)` of the target box, which only the target step reaches.
+    assert!(
+        stdout.starts_with(
+            "NOT DONE — the entry cannot be created: entry_kind \"bogus\" is not declared"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read(&source_rel).unwrap(),
+        before,
+        "the source is byte-identical"
+    );
+    assert_eq!(
+        std::fs::read_dir(&lessons).unwrap().count(),
+        1,
+        "only the readme"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+}
+
+#[test]
+fn core_promote_refuses_a_source_box_that_does_not_declare_promoted_terminal() {
+    let fx = fixture();
+    promote_boxes(&fx);
+    let key = residual_with_body(&fx, "Retry budget", "## Goal\n\ng\n");
+    let before = std::fs::read(fx.root.join(entry_rel(&key))).unwrap();
+    let out = boxed(&fx, &["residuals", "promote", &key, "--to", "lessons"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT DONE — box `residuals` does not declare the status `promoted`"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("promoted: terminal"), "{stdout}");
+    assert_eq!(
+        std::fs::read(fx.root.join(entry_rel(&key))).unwrap(),
+        before
+    );
+    assert_eq!(
+        std::fs::read_dir(fx.root.join("docs/trackers/ledgers/lessons"))
+            .unwrap()
+            .count(),
+        1,
+        "no target was written"
+    );
+}
+
+// mutation: remove the `write_lock::take` call from `write::add`; the verb then exits 0.
+#[test]
+fn core_add_waits_for_the_write_lock_and_names_its_holder() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let body = body_file(&fx, "b\n");
+    assert_a_held_lock_refuses(
+        &fx,
+        &[
+            "residuals",
+            "add",
+            "--title",
+            "Locked out",
+            "--kind",
+            "residual",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+}
+
+/// An entry file of `residuals` written by hand, so the catalog has no row for it.
+fn hand_written_entry(fx: &Fixture) -> String {
+    let key = "2026-11-20-by-hand";
+    std::fs::write(
+        fx.root.join(entry_rel(key)),
+        format!("---\nentry_kind: residual\ntitle: By hand\nstatus: open\nstatus_since: 2026-11-20\ncreated: 2026-11-20\n---\n{SECTIONS}"),
+    )
+    .unwrap();
+    key.to_string()
+}
+
+// mutation: drop the `without_a_catalog_row` mapping of `rewrite` in `src/memory/intent/boxes.rs`;
+// the refusal is then the catalog's bare `unknown artifact id`.
+#[test]
+fn core_now_edit_and_close_on_an_entry_file_with_no_catalog_row_name_the_catalog_and_reindex() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let key = hand_written_entry(&fx);
+    let before = residuals_files(&fx);
+    let body = body_file(&fx, "fresh state\n");
+    for args in [
+        vec!["residuals", "now", &key, "--text", "body", &body],
+        vec![
+            "residuals",
+            "edit",
+            &key,
+            "--old",
+            "keep me",
+            "--new",
+            "kept",
+        ],
+        vec![
+            "residuals",
+            "close",
+            &key,
+            "done",
+            "--text",
+            "reason",
+            &body,
+        ],
+    ] {
+        let out = boxed(&fx, &args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+        let first = stdout.lines().next().unwrap();
+        assert!(first.starts_with("NOT DONE — "), "{stdout}");
+        assert!(
+            first.contains("has no catalog row") && first.contains(&entry_rel(&key)),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("librarian(action=\"reindex\")"),
+            "the hint names the repair: {stdout}"
+        );
+        assert_eq!(residuals_files(&fx), before, "nothing was written");
+    }
+}
+
+#[test]
+fn a_now_run_and_its_refusal_are_recorded_as_call_box_rows_with_the_verb_and_the_reason() {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let rows_before = box_rows(&fx).len();
+    let body = body_file(&fx, "fresh state\n");
+    let args = ["residuals", "now", &key, "--text", "body", &body];
+    let out = boxed(&fx, &args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    // An entry that is not there: refused, and the row keeps the reason.
+    let missing = ["residuals", "now", "zzz-nothing", "--text", "body", &body];
+    let out = boxed(&fx, &[&missing[..], &["--json"][..]].concat());
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    let reason = v["not_done"].as_str().unwrap().to_string();
+    assert!(
+        reason.starts_with("no entry matches \"zzz-nothing\""),
+        "{reason}"
+    );
+    let rows = box_rows(&fx);
+    let rows = &rows[rows_before..];
+    assert_eq!(rows.len(), 2, "one row per run: {rows:?}");
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": "residuals", "verb": "now",
+            "args": [key, "--text", "body", body],
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[0].outcome, "success", "{:?}", rows[0]);
+    assert_eq!(rows[1].input["verb"], "now", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].input["args"],
+        serde_json::json!(["zzz-nothing", "--text", "body", body]),
+        "`--json` is not recorded: {:?}",
+        rows[1]
+    );
+    assert_eq!(rows[1].outcome, "error", "{:?}", rows[1]);
+    assert_eq!(
+        rows[1].error_msg.as_deref(),
+        Some(format!("exit code 2: {reason}").as_str()),
+        "{:?}",
+        rows[1]
+    );
+}
+#[test]
+fn an_edit_and_a_close_run_and_their_refusals_are_recorded_as_call_box_rows_with_the_verb_and_the_reason(
+) {
+    let fx = fixture();
+    residuals_box(&fx);
+    with_usage_db(&fx);
+    let key = residual_with_body(&fx, "Cache policy", SECTIONS);
+    let other = residual_with_body(&fx, "Retry budget", SECTIONS);
+    let rows_before = box_rows(&fx).len();
+    let body = body_file(&fx, "shipped\n");
+    // (the arguments, the reason of the refusal when the run is refused). A refused run is asked
+    // for with `--json`, which is not recorded; the reason is the one the answer holds.
+    let runs: Vec<(Vec<&str>, bool)> = vec![
+        (
+            vec![
+                "residuals",
+                "edit",
+                &key,
+                "--old",
+                "keep me",
+                "--new",
+                "kept",
+            ],
+            true,
+        ),
+        (
+            vec![
+                "residuals",
+                "edit",
+                "zzz-nothing",
+                "--old",
+                "a",
+                "--new",
+                "b",
+            ],
+            false,
+        ),
+        (
+            vec![
+                "residuals",
+                "close",
+                &key,
+                "done",
+                "--text",
+                "reason",
+                &body,
+            ],
+            true,
+        ),
+        (vec!["residuals", "close", &other, "open"], false),
+    ];
+    let mut reasons = Vec::new();
+    for (args, ok) in &runs {
+        let mut full = args.clone();
+        if !ok {
+            full.push("--json");
+        }
+        let out = boxed(&fx, &full);
+        if *ok {
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                text(&out.stdout)
+            );
+        } else {
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{args:?}: {}",
+                text(&out.stdout)
+            );
+            let v: serde_json::Value =
+                serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+            reasons.push(v["not_done"].as_str().unwrap().to_string());
+        }
+    }
+    let rows = box_rows(&fx);
+    let rows = &rows[rows_before..];
+    assert_eq!(rows.len(), runs.len(), "one row per run: {rows:?}");
+    let mut refused = reasons.iter();
+    for ((args, ok), row) in runs.iter().zip(rows) {
+        assert_eq!(
+            row.input,
+            serde_json::json!({"key": "residuals", "verb": args[1], "args": &args[2..]}),
+            "{row:?}"
+        );
+        if *ok {
+            assert_eq!(row.outcome, "success", "{row:?}");
+            assert_eq!(row.error_msg, None, "{row:?}");
+        } else {
+            let reason = refused.next().unwrap();
+            assert_eq!(row.outcome, "error", "{row:?}");
+            assert_eq!(
+                row.error_msg.as_deref(),
+                Some(format!("exit code 2: {reason}").as_str()),
+                "{row:?}"
+            );
+        }
+    }
+    assert!(reasons[1].contains("not a terminal one"), "{reasons:?}");
+}
+
+// ---- `find --meaning` ----------------------------------------------------------------------------
+
+/// The files of the project under `docs/`, with their bytes, in path order.
+fn docs_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![fx.root.join("docs")];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                dirs.push(e.path());
+            } else {
+                files.push((
+                    e.path().display().to_string(),
+                    std::fs::read(e.path()).unwrap(),
+                ));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+// mutation: make `find_by_meaning` take the project write lock; the refusal then names the holder.
+// mutation: leave `meaning_run` out of `run`; the synchronous refusal of `--meaning` prints.
+// mutation: skip `record_box_run` for a `--meaning` call; the second assertion on the rows is red.
+#[test]
+fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
+    let fx = fixture();
+    box_with_verb(&fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/2026-11-05-retries.md"),
+        "---\nentry_kind: f\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    )
+    .unwrap();
+    with_usage_db(&fx);
+    let docs = docs_files(&fx);
+    // A query reads and writes nothing, so a project write lock held by a peer does not stop it.
+    let lock = hold_the_lock(&fx, "codescout:sid-beta append_entry");
+    let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
+    drop(lock);
+    let stdout = text(&out.stdout);
+    // Nothing here has an embedding service or a semantic index: a refusal that says what was
+    // searched and that nothing was, never a bare "no results".
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
+    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    for scope in [
+        "nothing was searched",
+        "\"how do retries end\"",
+        "box l",
+        "docs/trackers/ledgers/l",
+        "semantic",
+        "no semantic index answered",
+        "codescout box l find <text>",
+    ] {
+        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+    }
+    assert!(
+        !stdout.contains("sid-beta"),
+        "the query took no write lock: {stdout}"
+    );
+    assert_eq!(docs_files(&fx), docs, "a query writes nothing");
+
+    // The folder path of `find` is the default and needs no index: the same box answers a text.
+    let out = boxed(&fx, &["l", "find", "retry"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains(
+            "2026-11-05-retries  open  Retries end late\n  L8: The retry budget runs out."
+        ),
+        "{stdout}"
+    );
+
+    // One `call:box` row per run, both under the verb `find`; the flag is among the arguments, and
+    // the refusal keeps its text.
+    let rows = box_rows(&fx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        rows[0].input,
+        serde_json::json!({
+            "key": "l", "verb": "find", "args": ["--meaning", "how do retries end"]
+        }),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[0].outcome, "error", "{:?}", rows[0]);
+    assert_eq!(
+        rows[0].error_msg.as_deref(),
+        Some(format!("exit code 2: {}", reason.lines().next().unwrap()).as_str()),
+        "{:?}",
+        rows[0]
+    );
+    assert_eq!(rows[1].outcome, "success", "{:?}", rows[1]);
+    assert_eq!(rows[1].input["verb"], "find", "{:?}", rows[1]);
+
+    // `--json`: one object with the same reason.
+    let out = boxed(&fx, &["l", "find", "--meaning", "q", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).expect("one JSON object");
+    assert_eq!(v["done"], false, "{v}");
+    assert!(
+        v["not_done"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was searched"),
+        "{v}"
+    );
+}
+
+/// The box `l` of [`box_with_verb`] with one entry, `retries`, committed.
+fn box_with_an_entry(fx: &Fixture) {
+    box_with_verb(fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/2026-11-05-retries.md"),
+        "---\nentry_kind: f\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "an entry"]);
+}
+
+// mutation: make `is_meaning` true for every `find` (and so `meaning_run` open the context for a
+// plain `find`); plain `find` then exits 2 here. The unit test
+// `only_a_find_with_meaning_takes_the_async_path_and_a_plain_find_does_not` is red for it too.
+#[test]
+fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_does() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    // A catalog that cannot be opened: the librarian context fails to open.
+    let broken = fx.state.path().join("not-a-catalog");
+    std::fs::create_dir_all(&broken).unwrap();
+    let env = [("LIBRARIAN_DB", broken.as_path())];
+    let out = boxed_at_with(&fx, &fx.root, None, &["l", "find", "retry"], &env);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains(
+            "2026-11-05-retries  open  Retries end late\n  L8: The retry budget runs out."
+        ),
+        "{stdout}"
+    );
+    // The same setup, `--meaning`: the context is needed, and its failure is a refusal.
+    let out = boxed_at_with(
+        &fx,
+        &fx.root,
+        None,
+        &["l", "find", "--meaning", "retry"],
+        &env,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+    assert!(
+        stdout.contains("opening librarian tool context"),
+        "{stdout}"
+    );
+}
+
+// mutation: remove the refusal of `--meaning=` and `--limit` from `read::find_args`; both are then
+// searched as text, and exit 0 with "no entry" for a text no one asked for.
+#[test]
+fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    for args in [
+        &["l", "find", "--meaning=retries"][..],
+        &["l", "find", "--limit", "3", "retries"][..],
+        &["l", "find", "--limit=3", "retries"][..],
+    ] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(
+            stdout.starts_with("NOT DONE — nothing was searched: "),
+            "{args:?}: {stdout}"
+        );
+        assert!(
+            stdout.contains("`--meaning \"<query>\"`"),
+            "{args:?}: the refusal names the right spelling: {stdout}"
+        );
+    }
+}
+
+// mutation: remove the `worktree_meaning_refusal` calls from `read::find_by_meaning` and
+// `read::find_through`; the worktree query then runs the index and exits 2 with another text.
+#[test]
+fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text_works() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    let main = main.to_str().unwrap();
+
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &["l", "find", "--meaning", "how do retries end"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
+    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    for scope in [
+        "nothing was searched",
+        "\"how do retries end\"",
+        "box l",
+        &format!("main checkout {main}"),
+        "linked worktree ",
+        "`codescout box l find <text>` reads this worktree's box folder",
+        &format!("codescout box --project {main} l find --meaning"),
+    ] {
+        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+    }
+
+    // The text search reads the worktree's own box.
+    let out = boxed_at(&fx, &wt, None, &["l", "find", "retry"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "{stdout}"
+    );
+
+    // The main checkout is not affected: its query is the one of a project with no index here.
+    let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("no semantic index answered"), "{stdout}");
+    assert!(!stdout.contains("linked worktree"), "{stdout}");
+}
+
+// ---- `supersede`, `reaffirm` and `add --anchor` ------------------------------------------------
+
+/// A repository with the boxes `a` and `b` (both hold decisions), `n` (no `superseded` status) and
+/// `f` (findings only), `src/lib.rs`, a local identity and no hooks, all committed.
+fn decision_repo() -> Fixture {
+    let fx = repo_fixture();
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&fx.root, &["config", k, v]);
+    }
+    let hooks = fx.root.join(".git/no-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    put(&fx, "src/lib.rs", LIB_RS);
+    for key in ["a", "b"] {
+        put(
+            &fx,
+            &format!("docs/trackers/ledgers/{key}/readme.md"),
+            DECISION_BOX,
+        );
+    }
+    put(
+        &fx,
+        "docs/trackers/ledgers/n/readme.md",
+        "---\ntitle: N\nentry_kinds: [decision]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/f/readme.md",
+        "---\ntitle: F\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n",
+    );
+    commit_all(&fx);
+    fx
+}
+
+/// Files a decision in box `key` with `args` after `add` and returns its key.
+fn add_a_decision(fx: &Fixture, key: &str, title: &str, extra: &[&str]) -> String {
+    let mut args = vec![
+        key, "add", "--kind", "decision", "--title", title, "--text", "body", "-",
+    ];
+    args.extend_from_slice(extra);
+    let out = boxed_stdin(fx, &args, "We decided.\n");
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    shown.lines().next().unwrap().to_string()
+}
+
+/// The files under `docs/` and `src/`, by path, with their bytes (`.codescout/` holds the usage
+/// database, which every run changes).
+fn tracked_snapshot(fx: &Fixture) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut all = snapshot(&fx.root.join("docs"));
+    all.extend(
+        snapshot(&fx.root.join("src"))
+            .into_iter()
+            .map(|(k, v)| (format!("src/{k}"), v)),
+    );
+    all
+}
+
+fn entry_text(fx: &Fixture, box_key: &str, key: &str) -> String {
+    std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/{box_key}/{key}.md")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line() {
+    let fx = decision_repo();
+    let old = add_a_decision(&fx, "a", "Old cache", &[]);
+    commit_all(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "b",
+            "supersede",
+            &old,
+            "--title",
+            "New cache",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs#alpha",
+        ],
+        "It is faster.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 2, "{shown}");
+    let new = lines[0];
+    let (new_rel, old_rel) = (
+        format!("docs/trackers/ledgers/b/{new}.md"),
+        format!("docs/trackers/ledgers/a/{old}.md"),
+    );
+    assert_eq!(
+        lines[1],
+        format!(
+            "git add -- {new_rel} {old_rel} && git commit -m 'docs(trackers): b: supersede {new}' -- {new_rel} {old_rel}"
+        ),
+        "{shown}"
+    );
+    // The new decision, the closed old one, and nothing committed.
+    let new_text = entry_text(&fx, "b", new);
+    assert!(
+        new_text.contains(&format!("\n**Supersedes:** [[{old}]]\n")),
+        "{new_text}"
+    );
+    assert!(new_text.contains("src/lib.rs#alpha sha256:"), "{new_text}");
+    let old_text = entry_text(&fx, "a", &old);
+    assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+    assert!(
+        old_text.contains(&format!("## Closed\n\n**Superseded by:** [[{new}]]\n")),
+        "{old_text}"
+    );
+    assert!(old_text.contains("-> superseded"), "{old_text}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The printed line is runnable and commits the two files alone.
+    let done = run_printed_commit(&fx, lines[1]);
+    assert!(done.status.success(), "{}", text(&done.stderr));
+    assert_eq!(
+        git(&fx.root, &["show", "--name-only", "--format=%s", "HEAD"]),
+        format!("docs(trackers): b: supersede {new}\n\n{old_rel}\n{new_rel}")
+    );
+    // The views follow: `a` hides the old decision, and the chain crosses the boxes.
+    let hidden = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(hidden.contains("1 hidden"), "{hidden}");
+    let chain = text(&boxed(&fx, &["a", "timeline", "--entry", &old]).stdout);
+    assert!(
+        chain.contains(&format!("[[{old}]] (a) superseded by [[{new}]] (b)")),
+        "{chain}"
+    );
+}
+
+#[test]
+fn core_supersede_refuses_with_nothing_written_and_exits_2() {
+    let fx = decision_repo();
+    let live = add_a_decision(&fx, "a", "Live one", &[]);
+    let in_n = add_a_decision(&fx, "n", "In a box without superseded", &[]);
+    commit_all(&fx);
+    // An anchored file that differs from HEAD.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("1", "11"));
+    let cases: [(&str, &[&str], &str); 4] = [
+        (
+            "no entry has the key",
+            &["b", "supersede", "2026-01-01-nothing", "--title", "T"],
+            "NOT DONE — no entry of this repository has the key `2026-01-01-nothing`",
+        ),
+        (
+            "a box that does not declare superseded",
+            &["b", "supersede", &in_n, "--title", "T"],
+            "NOT DONE — `{in_n}` cannot be superseded: box `n` does not declare the status `superseded`",
+        ),
+        (
+            "an anchor that differs from HEAD",
+            &["b", "supersede", &live, "--title", "T", "--anchor", "src/lib.rs#alpha"],
+            "NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD",
+        ),
+        (
+            "a box without superseded as the new box",
+            &["n", "supersede", &live, "--title", "T"],
+            "NOT DONE — `supersede` cannot file a decision in box `n`",
+        ),
+    ];
+    for (name, args, says) in cases {
+        let before = tracked_snapshot(&fx);
+        let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+        let out = boxed_stdin(&fx, args, "");
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{name}: {shown}");
+        assert!(
+            shown.starts_with(&says.replace("{in_n}", &in_n)),
+            "{name}: {shown}"
+        );
+        assert!(
+            !shown.contains(fx.root.to_str().unwrap()),
+            "{name}: {shown}"
+        );
+        assert_eq!(tracked_snapshot(&fx), before, "{name}: nothing was written");
+        assert_eq!(
+            git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+            status,
+            "{name}"
+        );
+    }
+    // The readme line to add is named.
+    let out = boxed_stdin(&fx, &["b", "supersede", &in_n, "--title", "T"], "");
+    assert!(
+        text(&out.stdout).contains("docs/trackers/ledgers/n/readme.md"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn core_reaffirm_rehashes_and_a_second_run_on_the_same_day_succeeds() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    // `alpha` changes and is committed: the decision is suspect.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    commit_all(&fx);
+    let before = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        before.contains("suspect") && before.contains("anchor src/lib.rs#alpha changed"),
+        "{before}"
+    );
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+
+    let out = boxed_stdin(
+        &fx,
+        &["a", "reaffirm", &key, "--text", "reason", "-"],
+        "alpha still returns a number.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let rel = format!("docs/trackers/ledgers/a/{key}.md");
+    assert_eq!(
+        shown.lines().collect::<Vec<_>>(),
+        [
+            key.as_str(),
+            format!(
+                "git add -- {rel} && git commit -m 'docs(trackers): a: reaffirm {key}' -- {rel}"
+            )
+            .as_str()
+        ],
+        "{shown}"
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert!(entry.contains("open confirmed"), "{entry}");
+    assert!(entry.contains("## Reaffirmed\n\n"), "{entry}");
+    assert!(entry.contains("alpha still returns a number."), "{entry}");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let after = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(
+        after.contains("1 in force, 0 suspect") && after.contains(", fresh:"),
+        "{after}"
+    );
+
+    // The same day again: the status step adds nothing, the anchors changed, and the run succeeds.
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    200\n"));
+    commit_all(&fx);
+    let again = boxed(&fx, &["a", "reaffirm", &key]);
+    assert_eq!(
+        again.status.code(),
+        Some(0),
+        "{}{}",
+        text(&again.stdout),
+        text(&again.stderr)
+    );
+    let entry = entry_text(&fx, "a", &key);
+    assert_eq!(entry.matches("open confirmed").count(), 1, "{entry}");
+    let fresh = text(&boxed(&fx, &["a", "decisions"]).stdout);
+    assert!(fresh.contains("fresh"), "{fresh}");
+
+    // A decision that left force is refused, with nothing written.
+    let old = add_a_decision(&fx, "a", "Soon replaced", &[]);
+    let done = boxed_stdin(
+        &fx,
+        &["a", "supersede", &old, "--title", "Its successor"],
+        "",
+    );
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stdout));
+    let before = tracked_snapshot(&fx);
+    let out = boxed(&fx, &["a", "reaffirm", &old]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with(&format!(
+            "NOT DONE — `{old}` has left force: its status is `superseded`"
+        )),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_reaffirm_names_the_repair_for_a_stored_target_it_cannot_hash() {
+    let fx = decision_repo();
+    let key = add_a_decision(&fx, "a", "Rely on alpha", &["--anchor", "src/lib.rs#alpha"]);
+    commit_all(&fx);
+    put(&fx, "src/lib.rs", &LIB_RS.replace("    1\n", "    100\n"));
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed(&fx, &["a", "reaffirm", &key]);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — anchor `src/lib.rs#alpha`: the file differs from HEAD"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("codescout box a reaffirm {key} --anchor <target>")),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before);
+}
+
+#[test]
+fn core_add_with_an_anchor_is_refused_for_a_kind_other_than_decision() {
+    let fx = decision_repo();
+    let before = tracked_snapshot(&fx);
+
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "f",
+            "add",
+            "--title",
+            "Seen",
+            "--text",
+            "body",
+            "-",
+            "--anchor",
+            "src/lib.rs",
+        ],
+        "Seen it.\n",
+    );
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — `--anchor` is only for an entry of kind `decision`, and this entry is of kind `finding`"),
+        "{shown}"
+    );
+    assert_eq!(tracked_snapshot(&fx), before, "nothing was written");
+    // A decision takes the anchor, and `help` teaches the verbs.
+    let key = add_a_decision(&fx, "a", "Pick", &["--anchor", "src/lib.rs"]);
+    assert!(entry_text(&fx, "a", &key).contains("src/lib.rs sha256:"));
+    let help = text(&boxed(&fx, &["help", "supersede"]).stdout);
+    assert!(
+        help.contains("codescout box <key> supersede <old>..."),
+        "{help}"
+    );
+    let help = text(&boxed(&fx, &["help", "reaffirm"]).stdout);
+    assert!(
+        help.contains("codescout box <key> reaffirm <entry>"),
+        "{help}"
+    );
+}
+
+// ---- `check` and the hot view report suspect decisions --------------------------------------------
+
+#[test]
+fn check_reports_a_suspect_decision_in_its_own_box_only() {
+    let fx = repo_fixture();
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(&fx, "docs/trackers/ledgers/s/readme.md", DECISION_BOX);
+    // `a` of box `l` rests on `b` of box `s`, which left force after `a` was set.
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-a.md",
+        &decision_file(
+            "A",
+            "open",
+            "2026-11-01",
+            "",
+            "**Rests on:** [[2026-11-02-b]]",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-02-b.md",
+        &decision_file(
+            "B",
+            "superseded",
+            "2026-11-02",
+            &superseded_on("2026-11-02", "2026-11-10"),
+            "",
+        ),
+    );
+    // `c` of box `s` names `a` as where it came from (a backward label), so `a` is loaded into
+    // the check of `s` and must still not be a finding of `s`.
+    put(
+        &fx,
+        "docs/trackers/ledgers/s/2026-11-03-c.md",
+        &decision_file(
+            "C",
+            "open",
+            "2026-11-03",
+            "",
+            "**Promoted from:** [[2026-11-01-a]]",
+        ),
+    );
+    commit_all(&fx);
+
+    let out = boxed(&fx, &["l", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- docs/trackers/ledgers/l/2026-11-01-a.md: suspect: rests on [[2026-11-02-b]], which was superseded\n"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["s", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("no findings."), "{shown}");
+    // The same finding in `--json`, as an array of strings.
+    let out = boxed(&fx, &["l", "check", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["suspect"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["suspect"][0].is_string(), "{v}");
+    assert_eq!(v["supersedes_target_live"], serde_json::json!([]), "{v}");
+}
+
+#[test]
+fn the_open_view_flags_a_suspect_decision_and_lists_a_suspect_done_decision() {
+    let fx = repo_fixture();
+    put(&fx, "src/lib.rs", LIB_RS);
+    put(&fx, "docs/trackers/ledgers/l/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-01-live.md",
+        &decision_file(
+            "Live",
+            "open",
+            "2026-11-01",
+            &anchors_of(LIB_RS, "src/lib.rs#alpha"),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-02-carried.md",
+        &decision_file(
+            "Carried",
+            "done",
+            "2026-11-02",
+            &format!(
+                "closed: 2026-11-03\n{}",
+                anchors_of(LIB_RS, "src/lib.rs#beta")
+            ),
+            "",
+        ),
+    );
+    put(
+        &fx,
+        "docs/trackers/ledgers/l/2026-11-03-steady.md",
+        &decision_file("Steady", "done", "2026-11-03", "closed: 2026-11-03\n", ""),
+    );
+    commit_all(&fx);
+    // Both anchored functions change after the commit.
+    put(
+        &fx,
+        "src/lib.rs",
+        &LIB_RS.replace("1\n", "10\n").replace("2\n", "20\n"),
+    );
+
+    let out = boxed(&fx, &["l"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("- [[2026-11-01-live]] Live: open since 2026-11-01, SUSPECT: anchor src/lib.rs#alpha changed\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("- [[2026-11-02-carried]] Carried: done since 2026-11-02, SUSPECT: anchor src/lib.rs#beta changed\n"),
+        "a suspect done decision is hot: {shown}"
+    );
+    assert!(
+        !shown.contains("steady"),
+        "a done decision that is not suspect is not hot: {shown}"
+    );
+}
+
+/// The `statuses:` block of the front matter of a readme of this repository, one `name: class`
+/// pair per line.
+fn repository_statuses(readme: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme);
+    let body = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let front = body
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .unwrap_or_else(|| panic!("{readme}: no front matter"))
+        .0;
+    front
+        .lines()
+        .skip_while(|l| *l != "statuses:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// `supersede` closes an old decision as `superseded`, and it refuses a box whose readme does not
+/// declare that status terminal. A box of this repository that holds decisions must declare it.
+#[test]
+fn the_decision_boxes_of_this_repository_declare_superseded() {
+    for readme in [
+        "docs/trackers/ledgers/horizon/readme.md",
+        "docs/trackers/streams/residuals/readme.md",
+        "docs/trackers/streams/context-migration/readme.md",
+    ] {
+        let statuses = repository_statuses(readme);
+        assert!(
+            statuses.iter().any(|s| s == "superseded: terminal"),
+            "{readme} declares no `superseded: terminal`: {statuses:?}"
+        );
+        let body =
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(readme))
+                .unwrap();
+        assert!(
+            body.lines().any(|l| l == "- decision"),
+            "{readme} does not declare the kind decision"
+        );
+    }
+}
+
+// ---- `codescout box flush` -------------------------------------------------------------------
+
+/// A fixture whose `.git` is a real repository with one commit and the identity a commit needs
+/// (HOME is a scratch directory, so there is no global one). The commit holds `old.md` of a box.
+fn flush_fixture() -> Fixture {
+    let fx = repo_fixture();
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    let dir = fx.root.join("docs/trackers/ledgers/bugs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("old.md"), "old\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+const BUG_A: &str = "docs/trackers/ledgers/bugs/a.md";
+const FRICTION_F: &str = "docs/trackers/ledgers/frictions/f.md";
+const BUG_OLD: &str = "docs/trackers/ledgers/bugs/old.md";
+
+/// What the batched verbs do for one write: put `text` in `rel`, and append the record of the
+/// write to the file of `session` under `.codescout/state/batched/`. The blob is written with
+/// `git hash-object -w`, as the record format wants; `at` is the fixed 27-character form, and
+/// `n` (under 60) orders the records.
+fn recorded_write(fx: &Fixture, session: &str, box_key: &str, rel: &str, text: &str, n: u32) {
+    let file = fx.root.join(rel);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let pre = if file.exists() {
+        git(&fx.root, &["hash-object", "-w", rel])
+    } else {
+        "absent".to_string()
+    };
+    std::fs::write(&file, text).unwrap();
+    let post = git(&fx.root, &["hash-object", "-w", rel]);
+    let dir = fx.root.join(".codescout/state/batched");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".gitignore"), "*\n").unwrap();
+    let record = serde_json::json!({
+        "box": box_key,
+        "path": rel,
+        "verb": if pre == "absent" { "new" } else { "edit" },
+        "pre": pre,
+        "post": post,
+        "session": session,
+        "pid": null,
+        "at": format!("2026-11-22T06:25:{n:02}.000000Z"),
+    });
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(format!("{session}.jsonl")))
+        .unwrap();
+    writeln!(f, "{record}").unwrap();
+}
+
+fn session_records(fx: &Fixture, session: &str) -> Option<String> {
+    std::fs::read_to_string(
+        fx.root
+            .join(".codescout/state/batched")
+            .join(format!("{session}.jsonl")),
+    )
+    .ok()
+}
+
+fn commit_count(fx: &Fixture) -> usize {
+    git(&fx.root, &["rev-list", "--count", "HEAD"])
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn box_flush_commits_pending_entries_once() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    recorded_write(&fx, "s1", "frictions", FRICTION_F, "f\n", 2);
+    let before = commit_count(&fx);
+
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown} {}", text(&out.stderr));
+    let sha7 = git(&fx.root, &["rev-parse", "--short=7", "HEAD"]);
+    assert_eq!(
+        shown,
+        format!("committed 2 entries in bugs, frictions: {sha7}\n  {BUG_A}\n  {FRICTION_F}\n")
+    );
+    assert_eq!(commit_count(&fx), before + 1, "one commit");
+    assert_eq!(git(&fx.root, &["show", &format!("HEAD:{BUG_A}")]), "a");
+    assert_eq!(git(&fx.root, &["show", &format!("HEAD:{FRICTION_F}")]), "f");
+    assert_eq!(session_records(&fx, "s1"), None, "the records are gone");
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain", "--", "docs"]),
+        "",
+        "the shared index holds the committed blobs"
+    );
+
+    // A second flush finds nothing.
+    let again = boxed_in(&fx, Some("s1"), &["flush"]);
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(text(&again.stdout), "nothing to commit\n");
+    assert_eq!(commit_count(&fx), before + 1);
+}
+
+#[test]
+fn box_flush_is_not_a_first_box_call() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(
+        !text(&out.stdout).contains("box core:"),
+        "flush prints no card: {}",
+        text(&out.stdout)
+    );
+    // The next box call is still the session's first: it carries the card.
+    let next = boxed_in(&fx, Some("s1"), &[]);
+    assert!(
+        text(&next.stdout).starts_with("box core:"),
+        "flush recorded a first call: {}",
+        text(&next.stdout)
+    );
+}
+
+#[test]
+fn two_flushes_at_once_commit_once() {
+    let fx = flush_fixture();
+    for i in 0..20u32 {
+        recorded_write(
+            &fx,
+            "s1",
+            "bugs",
+            &format!("docs/trackers/ledgers/bugs/n{i}.md"),
+            "x\n",
+            i,
+        );
+    }
+    let before = commit_count(&fx);
+    let spawn = || {
+        box_command(&fx, &fx.root, Some("s1"), &["flush"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (one, two) = (spawn(), spawn());
+    let outs = [
+        one.wait_with_output().unwrap(),
+        two.wait_with_output().unwrap(),
+    ];
+    for o in &outs {
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "neither fails: {} {}",
+            text(&o.stdout),
+            text(&o.stderr)
+        );
+    }
+    assert_eq!(commit_count(&fx), before + 1, "one commit in git log");
+    let shown: Vec<String> = outs.iter().map(|o| text(&o.stdout)).collect();
+    let committed = shown
+        .iter()
+        .filter(|s| s.starts_with("committed 20 entries in bugs: "))
+        .count();
+    let nothing = shown.iter().filter(|s| *s == "nothing to commit\n").count();
+    assert_eq!((committed, nothing), (1, 1), "{shown:?}");
+    assert_eq!(session_records(&fx, "s1"), None);
+}
+
+#[test]
+fn box_flush_without_a_session_id_is_not_done() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let records = session_records(&fx, "s1");
+    let before = commit_count(&fx);
+    let out = boxed(&fx, &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — flush needs a session id; "),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert_eq!(commit_count(&fx), before);
+    assert_eq!(session_records(&fx, "s1"), records);
+    // A flag cannot stand in for the missing environment id.
+    let flag = boxed(&fx, &["flush", "--session", "s1"]);
+    assert_eq!(flag.status.code(), Some(2), "{}", text(&flag.stdout));
+    assert_eq!(commit_count(&fx), before);
+    // Under --json the refusal is one object.
+    let json = boxed(&fx, &["flush", "--json"]);
+    assert_eq!(json.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_str(&text(&json.stdout)).unwrap();
+    assert!(v["not_done"]
+        .as_str()
+        .unwrap()
+        .starts_with("flush needs a session id; "));
+}
+
+#[test]
+fn box_flush_refuses_a_session_flag_that_differs_from_the_environment() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    recorded_write(&fx, "s2", "bugs", BUG_OLD, "old two\n", 2);
+    let before = commit_count(&fx);
+    let out = boxed_in(&fx, Some("s1"), &["flush", "--session", "s2"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — flush needs a session id; "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("s1") && shown.contains("s2"),
+        "both ids: {shown}"
+    );
+    assert_eq!(commit_count(&fx), before, "nothing is committed");
+    assert!(session_records(&fx, "s1").is_some() && session_records(&fx, "s2").is_some());
+
+    // The flag that repeats the environment id is accepted, in either spelling.
+    let same = boxed_in(&fx, Some("s1"), &["flush", "--session", "s1"]);
+    assert_eq!(same.status.code(), Some(0), "{}", text(&same.stdout));
+    assert!(text(&same.stdout).starts_with("committed 1 entries in bugs: "));
+    let equals = boxed_in(&fx, Some("s2"), &["flush", "--session=s2", "--json"]);
+    assert_eq!(equals.status.code(), Some(0), "{}", text(&equals.stdout));
+    assert_eq!(commit_count(&fx), before + 2);
+}
+
+#[test]
+fn flush_is_a_reserved_key() {
+    let fx = repo_fixture();
+    let before = git(&fx.root, &["status", "--porcelain"]);
+    let out = boxed(&fx, &["new", "worklog", "flush", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with(
+            "NOT DONE — the key \"flush\" is reserved (batched, decisions, flush, help, new, scratch, timeline)"
+        ),
+        "{shown}"
+    );
+    assert_eq!(
+        git(&fx.root, &["status", "--porcelain"]),
+        before,
+        "nothing was written"
+    );
+}
+
+#[test]
+fn box_flush_prints_stuck_paths_and_exits_0() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    // A write by hand after the record: the working file is not what the chain ends with.
+    recorded_write(&fx, "s1", "bugs", BUG_OLD, "old edited\n", 2);
+    std::fs::write(fx.root.join(BUG_OLD), "old edited by hand\n").unwrap();
+    let records = session_records(&fx, "s1").unwrap();
+    let out = boxed_in(&fx, Some("s1"), &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stuck paths are not errors: {shown}"
+    );
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines[0].starts_with("committed 1 entries in bugs: "),
+        "{shown}"
+    );
+    assert_eq!(lines[1], format!("  {BUG_A}"), "{shown}");
+    let stuck: Vec<&&str> = lines
+        .iter()
+        .filter(|l| l.starts_with(&format!("stuck: {BUG_OLD}: ")))
+        .collect();
+    assert_eq!(stuck.len(), 1, "{shown}");
+    assert_eq!(lines.len(), 3, "{shown}");
+    // Only the committed path's record is gone.
+    let left = session_records(&fx, "s1").unwrap();
+    assert!(left.contains(BUG_OLD) && !left.contains(BUG_A), "{left}");
+    assert!(records.contains(BUG_A));
+}
+
+#[test]
+fn box_flush_json_carries_the_report() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let out = boxed_in(&fx, Some("s1"), &["flush", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&out.stdout)).unwrap();
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    assert_eq!(v["flush"]["sha"], head.as_str(), "{v}");
+    assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_A]));
+    assert_eq!(v["flush"]["boxes"], serde_json::json!(["bugs"]));
+    assert_eq!(v["flush"]["stuck"], serde_json::json!([]));
+    assert_eq!(
+        v["sweep"]["committed"],
+        serde_json::json!([]),
+        "the sweep ran: {v}"
+    );
+    assert!(v["sweep_error"].is_null(), "{v}");
+    // `--json` before the session flag is the same call.
+    recorded_write(&fx, "s1", "bugs", BUG_OLD, "old two\n", 3);
+    let before = boxed_in(&fx, Some("s1"), &["flush", "--json", "--session", "s1"]);
+    assert_eq!(before.status.code(), Some(0), "{}", text(&before.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&before.stdout)).unwrap();
+    assert_eq!(v["flush"]["committed"], serde_json::json!([BUG_OLD]));
+}
+
+// mutation: drop the `linked_worktree` test from `flush::flush_run_at`; the flush then exits 0 with
+// nothing to commit in this fixture (the worktree holds no records), and the main checkout's record stays.
+#[test]
+fn flush_in_a_linked_worktree_is_refused_naming_the_main_checkout() {
+    let fx = flush_fixture();
+    recorded_write(&fx, "s1", "bugs", BUG_A, "a\n", 1);
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    let main = main.to_str().unwrap();
+    let wt_canon = std::fs::canonicalize(&wt).unwrap();
+    let wt_canon = wt_canon.to_str().unwrap();
+    let records = session_records(&fx, "s1");
+    assert!(records.is_some());
+    let before = commit_count(&fx);
+    let wt_before = git(&wt, &["rev-parse", "HEAD"]);
+
+    let out = boxed_at(&fx, &wt, Some("s1"), &["flush", "--session", "s1"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(shown.lines().count(), 1, "one line: {shown}");
+    let reason = shown.strip_prefix("NOT DONE — ").expect(&shown);
+    for fact in [
+        "linked worktree",
+        wt_canon,
+        &format!("main checkout {main}"),
+        &format!("codescout box --project {main} flush"),
+    ] {
+        assert!(reason.contains(fact), "{fact:?} missing: {reason}");
+    }
+    assert_eq!(session_records(&fx, "s1"), records, "the record stays");
+    assert_eq!(
+        commit_count(&fx),
+        before,
+        "the main checkout has no new commit"
+    );
+    assert_eq!(
+        git(&wt, &["rev-parse", "HEAD"]),
+        wt_before,
+        "the worktree has no new commit"
+    );
+
+    // Under --json the refusal is one object.
+    let json = boxed_at(
+        &fx,
+        &wt,
+        Some("s1"),
+        &["flush", "--session", "s1", "--json"],
+    );
+    assert_eq!(json.status.code(), Some(2), "{}", text(&json.stdout));
+    let v: serde_json::Value = serde_json::from_str(&text(&json.stdout)).unwrap();
+    assert_eq!(v["done"], false, "{v}");
+    assert!(
+        v["not_done"].as_str().unwrap().contains("linked worktree"),
+        "{v}"
+    );
+    assert_eq!(session_records(&fx, "s1"), records);
+
+    // The main checkout still flushes the same record.
+    let ok = boxed_in(&fx, Some("s1"), &["flush"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stdout));
+    assert_eq!(commit_count(&fx), before + 1);
+}
+// mutation: move the `linked_worktree` test of `flush::flush_run_at` before the parse of the words; a
+// `flush --help` run from a linked worktree is then refused with NOT DONE and exit 2.
+#[test]
+fn flush_help_is_answered_in_a_linked_worktree() {
+    let fx = flush_fixture();
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let out = boxed_at(&fx, &wt, Some("s1"), &["flush", "--help"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.starts_with("codescout box flush [--project <root>]"),
+        "{shown}"
+    );
+}
+
+// mutation: leave `flush` out of the names `as_root_verb` never rewrites; a `flush.py` root verb then
+// runs in place of the binary's own `codescout box flush`.
+#[test]
+fn a_root_script_named_flush_does_not_shadow_the_flush_command() {
+    let fx = flush_fixture();
+    let dir = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("flush.py"),
+        "\"\"\"F.\"\"\"\nprint('RAN flush.py')\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["flush"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.starts_with("NOT DONE — flush needs a session id; "),
+        "{shown}"
+    );
+    assert!(!shown.contains("RAN flush.py"), "{shown}");
+}
+
+/// Records one batched entry of the ledger `l` for the session `sid` (`mk` files it) and returns the
+/// path of the session's record file.
+fn batched_entry_by(fx: &Fixture, sid: &str) -> std::path::PathBuf {
+    let out = boxed_in(fx, Some(sid), &["l", "mk"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    fx.root
+        .join(format!(".codescout/state/batched/{sid}.jsonl"))
+}
+
+/// Makes the file look unchanged for two hours: past the quiet hour of the sweep.
+fn age(file: &std::path::Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+// mutation: leave the `pending::read` call out of `open_root` or `open_box`; the root view then has no
+// `pending:` line and the box view no `stuck:` line.
+#[test]
+fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-view");
+    let entry = std::fs::read_to_string(&record).unwrap();
+    assert_eq!(entry.lines().count(), 1, "{entry}");
+
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(
+        root.lines()
+            .any(|l| l == "pending: 1 records of session s-view"),
+        "{root}"
+    );
+    assert!(!root.contains("stuck:"), "{root}");
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["--json"]).stdout)).unwrap();
+    assert_eq!(
+        v["pending"],
+        serde_json::json!([{"session": "s-view", "records": 1}]),
+        "{v}"
+    );
+
+    // An unrecorded write to the entry breaks its chain: stuck, in the root and in the box view.
+    let rel = git(
+        &fx.root,
+        &["ls-files", "--others", "--exclude-standard", "docs"],
+    );
+    let rel = rel.lines().next().unwrap().to_string();
+    std::fs::write(fx.root.join(&rel), "edited by hand\n").unwrap();
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(root.contains(&format!("stuck: {rel}: ")), "{root}");
+    assert!(root.contains(&format!("commit {rel} by hand")), "{root}");
+    let view = text(&boxed(&fx, &["l"]).stdout);
+    assert_eq!(
+        view.trim_end()
+            .lines()
+            .last()
+            .map(|l| l.starts_with(&format!("stuck: {rel}: "))),
+        Some(true),
+        "{view}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&text(&boxed(&fx, &["l", "--json"]).stdout)).unwrap();
+    assert_eq!(v["stuck"][0]["path"], rel.as_str(), "{v}");
+}
+
+// mutation: run `pending::sweep` after the view is built (after the dispatch in `run`): the root
+// view then still lists `pending: 1 records of session s-dead`. Leave the sweep out of `run`: nothing
+// is committed. A box view never prints `pending:`, so the root view is the one that shows the order.
+#[test]
+fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-dead");
+    age(&record);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let view = text(&out.stdout);
+    assert_ne!(
+        git(&fx.root, &["rev-parse", "HEAD"]),
+        head,
+        "the sweep committed"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    assert!(!record.exists(), "the record is gone");
+    assert!(
+        !view.contains("records of session s-dead"),
+        "the sweep ran before the view: {view}"
+    );
+    // The sweep block (the `sweep:` line and the indented path under it) closes the view.
+    let tail: Vec<&str> = view
+        .trim_end()
+        .lines()
+        .skip_while(|l| !l.starts_with("sweep: "))
+        .collect();
+    assert_eq!(tail.len(), 2, "the sweep block closes the view: {view}");
+    assert!(
+        tail[0].starts_with("sweep: committed 1 entries in l: ") && tail[1].starts_with("  docs/"),
+        "{view}"
+    );
+}
+
+// mutation: print the sweep lines on stdout for every call; `l list --json` is then not JSON.
+#[test]
+fn a_call_that_is_not_a_view_gets_its_sweep_lines_on_stderr_only() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    age(&batched_entry_by(&fx, "s-dead"));
+    let out = boxed(&fx, &["l", "list", "--all", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    serde_json::from_str::<serde_json::Value>(&text(&out.stdout)).unwrap_or_else(|e| {
+        panic!(
+            "stdout stays the verb's own JSON ({e}): {}",
+            text(&out.stdout)
+        )
+    });
+    assert!(
+        !text(&out.stdout).contains("sweep:"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        text(&out.stderr).contains("sweep: committed 1 entries in l: "),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+// mutation: drop the `linked_worktree` test from `pending::sweep_at`; a view from a worktree then
+// sweeps the worktree's own batched folder.
+#[test]
+fn a_view_in_a_linked_worktree_neither_flushes_nor_sweeps() {
+    let fx = fixture();
+    committing_box_as(&fx, "batched");
+    let record = batched_entry_by(&fx, "s-dead");
+    age(&record);
+    let wt = fx.root.parent().unwrap().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let copy = wt.join(".codescout/state/batched");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(&record, copy.join("s-dead.jsonl")).unwrap();
+    age(&copy.join("s-dead.jsonl"));
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed_at(&fx, &wt, None, &["l"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !text(&out.stdout).contains("sweep:"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert!(
+        !text(&out.stderr).contains("sweep:"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert!(record.exists() && copy.join("s-dead.jsonl").exists());
+}
+
+// ---- the core `end` ------------------------------------------------------------------------------
+
+const WORK_STREAM: &str = "---\ntitle: Work\nentry_kinds: [task]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nexit_when: it ships\n---\nBody.\n";
+
+fn stream_entry(status: &str) -> String {
+    format!(
+        "---\nentry_kind: task\ntitle: A task\nstatus: {status}\nstatus_since: 2026-11-17\ncreated: 2026-11-17\n---\nDo it.\n"
+    )
+}
+
+/// A committed stream `work` with one entry of `status`; the repository of `residuals_box`.
+fn work_stream(fx: &Fixture, status: &str) {
+    residuals_box(fx);
+    let dir = fx.root.join("docs/trackers/streams/work");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), WORK_STREAM).unwrap();
+    std::fs::write(dir.join("2026-11-17-a-task.md"), stream_entry(status)).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "work stream"]);
+}
+
+// mutation: leave `end` out of the dispatch of `write`; rename the folder to another path than
+// `streams/archive/<key>`; print one line for the stage and the commit, or a line that names one folder.
+#[test]
+fn core_end_moves_a_finished_stream_and_prints_the_lines_that_commit_the_move() {
+    let fx = fixture();
+    work_stream(&fx, "done");
+    // The root view offers it.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(root.contains("\ncan end: work\n"), "{root}");
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["work", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let (old, new) = (
+        "docs/trackers/streams/work",
+        "docs/trackers/streams/archive/work",
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], new, "{stdout}");
+    assert_eq!(lines[1], format!("git add -A -- {old} {new}"), "{stdout}");
+    assert_eq!(
+        lines[2],
+        format!("git commit -m 'docs(trackers): work: ended' -- {old} {new}"),
+        "{stdout}"
+    );
+    assert!(!fx.root.join(old).exists(), "the old folder is gone");
+    assert!(fx.root.join(new).join("readme.md").is_file());
+    assert!(fx.root.join(new).join("2026-11-17-a-task.md").is_file());
+    // Nothing is committed or staged by the verb.
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    // The printed lines run as printed and commit both folders in one commit.
+    for line in &lines[1..3] {
+        let done = run_printed_commit(&fx, line);
+        assert!(done.status.success(), "{line}: {}", text(&done.stderr));
+    }
+    let mut committed: Vec<String> = git(
+        &fx.root,
+        &["show", "--name-only", "--no-renames", "--format=", "HEAD"],
+    )
+    .lines()
+    .map(str::to_string)
+    .collect();
+    committed.sort();
+    assert_eq!(committed.len(), 4, "{committed:?}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // The stream has ended: the root no longer offers it, and a second end says so.
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("can end:"), "{root}");
+    let again = boxed(&fx, &["work", "end"]);
+    assert_eq!(again.status.code(), Some(2), "{}", text(&again.stdout));
+    assert!(text(&again.stdout).contains("has ended already"));
+}
+
+#[test]
+fn core_end_refuses_a_stream_with_an_open_entry_and_moves_nothing() {
+    let fx = fixture();
+    work_stream(&fx, "open");
+    let root = text(&boxed(&fx, &[]).stdout);
+    assert!(!root.contains("can end:"), "{root}");
+    let out = boxed(&fx, &["work", "end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(
+        stdout.contains("docs/trackers/streams/work/2026-11-17-a-task.md"),
+        "{stdout}"
+    );
+    assert!(fx
+        .root
+        .join("docs/trackers/streams/work/readme.md")
+        .is_file());
+    assert!(!fx.root.join("docs/trackers/streams/archive").exists());
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // A ledger is refused too.
+    let out = boxed(&fx, &["residuals", "end"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stdout).contains("is a ledger"),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+// ---- key-less verbs act on the root ledger `runtime` -------------------------------------------
+
+/// The root ledger `runtime`, made by `codescout box new runtime`, in a real git repository with
+/// everything committed ([`identity_repo`]). `scripts` are root scripts `(stem, text)`, committed
+/// with it.
+fn runtime_box(fx: &Fixture, scripts: &[(&str, &str)]) {
+    identity_repo(fx);
+    let out = boxed(fx, &["new", "runtime", "--title", "Runtime"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let dir = fx.root.join(".codescout/scripts");
+    for (stem, body) in scripts {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{stem}.py")), body).unwrap();
+    }
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+}
+
+/// The entry files of the ledger `runtime` (its readme left out), sorted.
+fn runtime_entries(fx: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(fx.root.join("docs/trackers/ledgers/runtime"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md") && n != "readme.md")
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn keyless_add_files_an_entry_in_runtime() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "add",
+            "--title",
+            "Lock wait",
+            "--kind",
+            "question",
+            "--text",
+            "body",
+            "-",
+        ],
+        "The lock waits.\n",
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let entries = runtime_entries(&fx);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(format!("{}.md", stdout.trim_end()), entries[0], "{stdout}");
+}
+
+#[test]
+fn runtime_add_is_the_same_write() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let add = |words: &[&str]| {
+        let out = boxed(&fx, words);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        text(&out.stdout).trim_end().to_string()
+    };
+    let keyed = add(&[
+        "runtime", "add", "--title", "X", "--kind", "note", "--text", "body", &body,
+    ]);
+    let keyless = add(&[
+        "add", "--title", "Y", "--kind", "note", "--text", "body", &body,
+    ]);
+    // Both land in the ledger's folder, with the same frontmatter keys.
+    assert_eq!(runtime_entries(&fx), {
+        let mut both = vec![format!("{keyed}.md"), format!("{keyless}.md")];
+        both.sort();
+        both
+    });
+    let keys_of = |key: &str| -> Vec<String> {
+        let entry = std::fs::read_to_string(
+            fx.root
+                .join(format!("docs/trackers/ledgers/runtime/{key}.md")),
+        )
+        .unwrap();
+        let front = entry.split("\n---").next().unwrap();
+        let mut keys: Vec<String> = front
+            .lines()
+            .filter_map(|l| l.split_once(':').map(|(k, _)| k))
+            .filter(|k| !k.is_empty() && !k.starts_with([' ', '-']))
+            .map(str::to_string)
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys_of(&keyed), keys_of(&keyless));
+    assert!(keys_of(&keyed).contains(&"status".to_string()));
+}
+
+#[test]
+fn keyless_add_takes_json_and_a_trailing_json_flag() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed(
+        &fx,
+        &[
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n","fields":{"topics":["gate"]}}"#,
+            "--json",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(v["box"], "runtime", "{v}");
+    let key = v["key"].as_str().expect("the new key").to_string();
+    let entry = std::fs::read_to_string(
+        fx.root
+            .join(format!("docs/trackers/ledgers/runtime/{key}.md")),
+    )
+    .unwrap();
+    let front = entry.split("\n---").next().unwrap();
+    assert!(
+        front.contains("topics: [gate]") || front.contains("topics:\n- gate"),
+        "{entry}"
+    );
+    // The flags in the place of the JSON, the `--json` last.
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "add", "--title", "T2", "--kind", "note", "--text", "body", &body, "--json",
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(v["box"], "runtime", "{v}");
+}
+
+// clap reads `--json` before the verb's first argument as the flag of `box`, and a later one
+// lands among the verb's arguments, where a core verb reads it: both orders print one object.
+#[test]
+fn keyless_add_takes_a_leading_json_flag() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "add", "--json", "--title", "T", "--kind", "note", "--text", "body", &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["done"].as_bool(), v["box"].as_str()),
+        (Some(true), Some("runtime")),
+        "{v}"
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+}
+
+#[test]
+fn the_project_flag_goes_before_the_keyless_verb() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let root = fx.root.to_str().unwrap();
+    let body = body_file(&fx, "b\n");
+    // From a folder outside the repository: `--project` names it.
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "--project",
+            root,
+            "add",
+            "--title",
+            "T",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+    // After the verb's arguments it is among them, and `add` refuses it with where it goes.
+    let out = boxed(
+        &fx,
+        &[
+            "add",
+            "--title",
+            "T2",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+            "--project",
+            root,
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
+    assert_eq!(runtime_entries(&fx).len(), 1, "nothing written");
+    // Before the verb's first argument clap takes it as the flag of `box`, as it does in
+    // `codescout box runtime add --project <dir> …`: the call names its repository and writes.
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "add",
+            "--project",
+            root,
+            "--title",
+            "T3",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 2);
+}
+
+#[test]
+fn old_forms_are_unchanged() {
+    let fx = fixture();
+    residuals_box(&fx);
+    let out = boxed(&fx, &["residuals", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["shown"].as_bool(), v["key"].as_str()),
+        (Some(true), Some("residuals")),
+        "{v}"
+    );
+    let out = boxed(&fx, &["--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Usage: codescout box"), "{stdout}");
+    assert!(stdout.contains("Project root override"), "{stdout}");
+    // The key's help says what a key-less word does at head: a core verb acts on the root ledger,
+    // a root script runs as a root verb.
+    assert!(
+        !stdout.contains("root script in its place acts on the root ledger"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("runs as a root verb"), "{stdout}");
+    let out = boxed(&fx, &["frobnicate"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(
+        stdout.starts_with("NOT SHOWN — no collection \"frobnicate\""),
+        "{stdout}"
+    );
+    // A verb of a live box with a trailing `--json`: one object, as before.
+    let out = boxed(&fx, &["residuals", "list", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("one JSON object");
+    assert_eq!(
+        (v["shown"].as_bool(), v["key"].as_str()),
+        (Some(true), Some("residuals")),
+        "{v}"
+    );
+    // An unknown flag in the verb's place is a verb the box does not have: one refusal line.
+    let out = boxed(&fx, &["residuals", "--unknown"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    assert!(stdout.contains("no verb \"--unknown\""), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+}
+
+// mutation: let `root::root_form` move a root script stem to `runtime`; with no root ledger the
+// key-less run then refuses with the remedy instead of printing `hi`.
+#[test]
+fn a_root_script_runs_without_a_key() {
+    // With the root ledger.
+    let fx = fixture();
+    runtime_box(&fx, &[("hello", "print('hi')\n")]);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "hi\n");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    // With no root ledger: a root script is a root verb and needs none.
+    let fx = fixture();
+    identity_repo(&fx);
+    let dir = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(text(&out.stdout), "hi\n");
+}
+
+// mutation: drop `as_root_verb` from `moved` (the key-less word is then read as a box key and
+// refused NOT SHOWN), or let `root_form` move the script stem (the key-less run then gets the box
+// variables of `runtime` and a row with key `runtime`).
+#[test]
+fn a_keyless_root_script_is_a_root_verb_and_the_runtime_form_is_a_verb_of_the_ledger() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "hello",
+            "import os\nprint('box=' + os.environ.get('CODESCOUT_BOX_KEY', 'none'))\n",
+        )],
+    );
+    with_usage_db(&fx);
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    // Key-less: the root-verb path, with no box variables, no commit step and a `null` key.
+    let out = boxed(&fx, &["hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "box=none\n");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], serde_json::Value::Null, "{last:?}");
+    assert_eq!(last.input["verb"], "hello", "{last:?}");
+    // Keyed: a verb of the root ledger, which gets the box variables of `runtime`.
+    let out = boxed(&fx, &["runtime", "hello"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "box=runtime\n");
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], "runtime", "{last:?}");
+    assert_eq!(last.input["verb"], "hello", "{last:?}");
+}
+
+// mutation: drop the root ledger from `names::scripts_rel` (the keyed form then finds no script),
+// or run a key-less root script through the box commit step (its entry is then committed too).
+#[test]
+fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does_not() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[(
+            "mk",
+            "import sys\nimport codescout\n\
+             codescout.doc.create(collection='runtime', kind='note', title=sys.argv[1])\n",
+        )],
+    );
+    // `codescout box runtime mk`: a verb of the root ledger, whose readme says
+    // `commit: new-entries`, so the entry it created is committed.
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["runtime", "mk", "Keyed"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD~1"]), head, "one commit");
+    let files = git(&fx.root, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(
+        files.trim().starts_with("docs/trackers/ledgers/runtime/")
+            && files.trim().ends_with("-keyed.md"),
+        "{files}"
+    );
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "--", "docs"]), "");
+    // `codescout box mk`: a root verb, with no commit step: the entry stays in the working tree.
+    let head = git(&fx.root, &["rev-parse", "HEAD"]);
+    let out = boxed(&fx, &["mk", "Keyless"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head, "no commit");
+    let status = git(&fx.root, &["status", "--porcelain", "--", "docs"]);
+    assert!(
+        status.starts_with("?? docs/trackers/ledgers/runtime/")
+            && status.trim().ends_with("-keyless.md"),
+        "{status}"
+    );
+}
+
+#[test]
+fn keyless_without_a_runtime_ledger_names_the_remedy() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["add", "--title", "T"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "NOT DONE — this repository has no root ledger; make it with: codescout box new runtime --title Runtime\n"
+    );
+    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+    // The sync path (a read) and the semantic search refuse the same way; the help of a key-less
+    // verb needs no ledger.
+    for words in [&["list"][..], &["show", "x"][..]] {
+        let out = boxed(&fx, words);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{words:?}: {shown}");
+        assert!(
+            shown.starts_with("NOT DONE — this repository has no root ledger;"),
+            "{words:?}: {shown}"
+        );
+    }
+    // `find --meaning` searches one box: it refuses with its own line, ledger or not.
+    let out = boxed(&fx, &["find", "--meaning", "q"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — find --meaning searches one box;"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["add", "--help"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.starts_with("codescout box <key> add"), "{shown}");
+}
+
+/// The ledger `runtime` with an entry titled `Lock wait`, and a second ledger `aa` with one entry
+/// titled `lock wait elsewhere`, written beside it.
+fn aa_box_with_a_lock_entry(fx: &Fixture) {
+    runtime_box(fx, &[]);
+    let added = boxed_stdin(
+        fx,
+        &[
+            "add",
+            "--title",
+            "Lock wait",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            "-",
+        ],
+        "The lock waits.\n",
+    );
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}{}",
+        text(&added.stdout),
+        text(&added.stderr)
+    );
+    let dir = fx.root.join("docs/trackers/ledgers/aa");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: A\nentry_kinds: [f]\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBox aa.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("2026-11-10-lock.md"),
+        "---\nentry_kind: f\ntitle: lock wait elsewhere\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn keyless_find_searches_every_box_and_runtime_find_only_the_ledger() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let out = boxed(&fx, &["find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown
+            .lines()
+            .any(|l| l == "aa  2026-11-10-lock  open  lock wait elsewhere"),
+        "{shown}"
+    );
+    assert!(
+        shown
+            .lines()
+            .any(|l| l.starts_with("runtime  ") && l.ends_with("  Lock wait")),
+        "{shown}"
+    );
+}
+
+#[test]
+fn runtime_find_searches_only_runtime() {
+    let fx = fixture();
+    aa_box_with_a_lock_entry(&fx);
+
+    let out = boxed(&fx, &["runtime", "find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("  Lock wait\n"), "{shown}");
+    assert!(
+        !shown.contains("elsewhere"),
+        "only the ledger is searched: {shown}"
+    );
+    assert!(
+        shown.contains("live entries of runtime hold \"lock\""),
+        "{shown}"
+    );
+}
+
+#[test]
+fn keyless_find_meaning_refuses_with_the_remedy() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        shown,
+        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    );
+}
+
+// Key-less `find` searches every live box and never reads the root ledger: a repository with boxes
+// and no `runtime` can search them.
+#[test]
+fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
+    let fx = repo_fixture();
+    write_ledger(&fx, "a");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/a/2026-11-10-lock.md"),
+        "---\nentry_kind: f\ntitle: lock wait\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n---\n",
+    )
+    .unwrap();
+    let out = boxed(&fx, &["find", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown
+            .lines()
+            .any(|l| l == "a  2026-11-10-lock  open  lock wait"),
+        "{shown}"
+    );
+    let out = boxed(&fx, &["find", "--meaning", "lock"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert_eq!(
+        shown,
+        "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+    );
+}
+
+#[test]
+fn new_refuses_a_reserved_word_as_key() {
+    let fx = repo_fixture();
+    let out = boxed(&fx, &["new", "worklog", "list", "--title", "X"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — the key \"list\" is reserved"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    assert!(!fx.root.join("docs/trackers").exists(), "nothing written");
+}
+
+#[test]
+fn the_usage_row_key_is_null_for_the_keyless_form() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    with_usage_db(&fx);
+    let body = body_file(&fx, "b\n");
+    let add = |title: &str| {
+        vec![
+            "add".to_string(),
+            "--title".into(),
+            title.into(),
+            "--kind".into(),
+            "note".into(),
+            "--text".into(),
+            "body".into(),
+            body.clone(),
+        ]
+    };
+    let words = add("Keyless");
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let out = boxed(&fx, &words);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], serde_json::Value::Null, "{last:?}");
+    assert_eq!(last.input["verb"], "add", "{last:?}");
+    let words = [vec!["runtime".to_string()], add("Keyed")].concat();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let out = boxed(&fx, &words);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let rows = box_rows(&fx);
+    let last = rows.last().expect("a row");
+    assert_eq!(last.input["key"], "runtime", "{last:?}");
+    assert_eq!(last.input["verb"], "add", "{last:?}");
+}
+
+// ---- fix round 1: the runtime alias, core-name boxes, and the clap boundary ----------------------
+
+/// The ledger `key` (the fixture readme [`LEDGER`]) written into the fixture project, uncommitted.
+fn write_ledger(fx: &Fixture, key: &str) {
+    let dir = fx.root.join(format!("docs/trackers/ledgers/{key}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+}
+
+// mutation: drop the live-collection filter of `names::script`/`names::verbs` for `runtime`; the
+// alias then runs `frictions.py` and lists it.
+#[test]
+fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
+    let fx = fixture();
+    write_ledger(&fx, "frictions");
+    runtime_box(
+        &fx,
+        &[(
+            "frictions",
+            "\"\"\"Runs as frictions.\"\"\"\nprint('the script ran')\n",
+        )],
+    );
+    let out = boxed(&fx, &["runtime", "frictions"]);
+    let stdout = text(&out.stdout);
+    assert!(!stdout.contains("the script ran"), "{stdout}");
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    let out = boxed(&fx, &["runtime"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("Runs as frictions."), "{stdout}");
+    // The key-less word is the box, as before.
+    let out = boxed(&fx, &["frictions"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("the script ran"), "{stdout}");
+}
+
+// mutation: let `as_root_verb` test the key with a strict `load_collection`; a key held by two live
+// folders (an ambiguous load) then runs `k.py`, while `check` says that script never runs.
+#[test]
+fn a_live_box_key_that_fails_a_strict_load_still_wins_over_a_root_script_of_its_name() {
+    let fx = fixture();
+    identity_repo(&fx);
+    write_ledger(&fx, "k");
+    let stream = fx.root.join("docs/trackers/streams/k");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join("readme.md"), LEDGER).unwrap();
+    let scripts = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("k.py"), "print('the script ran')\n").unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let out = boxed(&fx, &["k"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        !stdout.contains("the script ran"),
+        "{stdout}{}",
+        text(&out.stderr)
+    );
+    assert!(!text(&out.stderr).contains("the script ran"));
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT SHOWN — "), "{stdout}");
+}
+
+// mutation: drop the core-name collision check of `root::refusal`; `box list` then lists the root
+// ledger, and with no ledger it names `codescout box new runtime`.
+#[test]
+fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
+    let fx = fixture();
+    write_ledger(&fx, "list");
+    write_ledger(&fx, "show");
+    write_ledger(&fx, "add");
+    runtime_box(&fx, &[]);
+    with_usage_db(&fx);
+    let before = docs_files(&fx);
+    let body = body_file(&fx, "b\n");
+    for (word, words) in [
+        ("list", vec!["list"]),
+        ("show", vec!["show", "x"]),
+        (
+            "add",
+            vec![
+                "add", "--title", "T", "--kind", "note", "--text", "body", &body,
+            ],
+        ),
+    ] {
+        let out = boxed(&fx, &words);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{words:?}: {shown}");
+        assert_eq!(
+            shown,
+            format!(
+                "NOT DONE — \"{word}\" is a core verb and also the key of a box; rename the box (a core verb name is reserved), or use codescout box runtime {word}\n"
+            ),
+            "{words:?}"
+        );
+        let rows = box_rows(&fx);
+        let row = rows.last().expect("a row");
+        assert_eq!(row.outcome, "error", "{row:?}");
+        assert_eq!(
+            row.error_msg.as_deref(),
+            Some(
+                format!(
+                    "exit code 2: {}",
+                    shown.trim_start_matches("NOT DONE — ").trim_end()
+                )
+                .as_str()
+            ),
+            "{row:?}"
+        );
+    }
+    assert_eq!(docs_files(&fx), before, "nothing written");
+    // With no root ledger the collision is what the line names, not the missing ledger.
+    std::fs::remove_dir_all(fx.root.join("docs/trackers/ledgers/runtime")).unwrap();
+    let out = boxed(&fx, &["list"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — \"list\" is a core verb and also the key of a box;"),
+        "{shown}"
+    );
+}
+
+// The remedy the collision refusal names: `codescout box runtime list` lists the ledger even when a
+// live box is named `list`.
+#[test]
+fn runtime_list_lists_the_ledger_when_a_box_is_named_list() {
+    let fx = fixture();
+    write_ledger(&fx, "list");
+    runtime_box(&fx, &[]);
+    let body = body_file(&fx, "b\n");
+    let out = boxed(
+        &fx,
+        &[
+            "runtime",
+            "add",
+            "--title",
+            "In the ledger",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed(&fx, &["runtime", "list"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.lines().any(|l| l.ends_with("  open  In the ledger")),
+        "{shown}"
+    );
+    assert!(shown.contains("1 live of 1 entries"), "{shown}");
+}
+
+// The accepted boundary of the key-less form: clap fills the key slot with the verb, so the verb's
+// first argument sits in the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that
+// follows it is still taken by `box`, not handed to the verb. `codescout box runtime add '<json>'
+// --project D` refuses through `add`; the key-less `codescout box add '<json>' --project D` writes
+// into D. Argv order is not recovered.
+#[test]
+fn keyless_flags_after_the_first_argument_are_taken_by_box() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
+    );
+    let root = fx.root.to_str().unwrap();
+    // The keyed form: the verb slot is `add`, so the flag after the JSON is among `add`'s
+    // arguments, and `add` refuses it with where it goes. Nothing is written.
+    let out = boxed(
+        &fx,
+        &[
+            "runtime",
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            "--project",
+            root,
+        ],
+    );
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
+    assert!(shown.starts_with("NOT DONE — "), "{shown}");
+    assert!(shown.contains("codescout box --project <dir>"), "{shown}");
+    assert_eq!(runtime_entries(&fx).len(), 0, "nothing written");
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            "--project",
+            root,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+    // A key-less root script: `--help` after its first argument prints its help, and it does not run.
+    let out = boxed(&fx, &["hello", "x", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(stdout, "Say hi.\n");
+}
+
+// The root `check` reports the ledger's findings, then the four root findings and the box
+// candidates. `codescout box runtime check` keeps the ledger's own findings only.
+#[test]
+fn root_check_reports_findings_and_candidates() {
+    let fx = fixture();
+    runtime_box(&fx, &[("frictions", "print('f')\n")]);
+    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    let entry = |name: &str, extra: &str| {
+        std::fs::write(
+            ledger.join(format!("2026-11-10-{name}.md")),
+            format!("---\nentry_kind: note\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{extra}---\n"),
+        )
+        .unwrap();
+    };
+    entry("bare", "");
+    for i in 1..=5 {
+        entry(&format!("g{i}"), "topics: [gate]\n");
+    }
+    // A folder of scripts under the root ledger's name, a root script a box shadows, and a live
+    // collection that a reserved word names.
+    let scripts = fx.root.join(".codescout/scripts");
+    std::fs::create_dir_all(scripts.join("runtime")).unwrap();
+    std::fs::write(scripts.join("runtime/x.py"), "print('x')\n").unwrap();
+    let out = boxed(&fx, &["new", "worklog", "frictions", "--title", "F"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let list = fx.root.join("docs/trackers/ledgers/list");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("readme.md"), "---\ntitle: L\n---\n").unwrap();
+
+    let out = boxed(&fx, &["check", "--json"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{stdout}\n{}",
+        text(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    assert_eq!(v["no_topic"], serde_json::json!(["2026-11-10-bare"]), "{v}");
+    let problems: Vec<&str> = v["root_problems"]
+        .as_array()
+        .expect(&stdout)
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(problems.len(), 3, "{v}");
+    for needle in [
+        ".codescout/scripts/runtime/",
+        ".codescout/scripts/frictions.py",
+        "the box list",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "{needle:?} in {problems:?}"
+        );
+    }
+    let candidates = v["candidates"].as_array().expect(&stdout);
+    assert_eq!(candidates.len(), 1, "{v}");
+    assert_eq!(candidates[0]["topic"], "gate");
+    assert_eq!(candidates[0]["open"], 5);
+    assert_eq!(candidates[0]["entries"].as_array().unwrap().len(), 5);
+    assert_eq!(v["findings"]["problems"], serde_json::json!([]), "{v}");
+    // `shown` and `box_check` stand once, at the top: the ledger's object carries neither.
+    assert_eq!(v["shown"], true, "{v}");
+    assert!(v["findings"].get("shown").is_none(), "{v}");
+    assert!(v["findings"].get("box_check").is_none(), "{v}");
+    assert_eq!(
+        v["box_check"],
+        serde_json::json!({"code": null, "ran": false}),
+        "{v}"
+    );
+    // The scope names what the root check read.
+    let scope = v["scope"].as_str().expect(&stdout);
+    for needle in [
+        "docs/trackers/ledgers/runtime",
+        ".codescout/scripts/",
+        "live collections",
+    ] {
+        assert!(scope.contains(needle), "{needle:?} in {scope}");
+    }
+
+    // The text report names them too, scope line first.
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(shown.starts_with("check: runtime ("), "{shown}");
+    assert!(
+        shown
+            .lines()
+            .next()
+            .unwrap()
+            .contains(".codescout/scripts/"),
+        "{shown}"
+    );
+    for needle in [
+        "entries with no topic (1)",
+        "root problems (3)",
+        "box candidates (1):\n- gate: 5 open entries",
+    ] {
+        assert!(shown.contains(needle), "{needle:?} in\n{shown}");
+    }
+
+    // The keyed form reports the ledger's own findings only: here there are none.
+    let out = boxed(&fx, &["runtime", "check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    assert!(shown.contains("no findings."), "{shown}");
+    assert!(!shown.contains("candidates"), "{shown}");
+}
+
+// Candidates are a report, not a finding: a ledger whose only news is a candidate checks exit 0.
+#[test]
+fn root_check_with_candidates_only_exits_0() {
+    let fx = fixture();
+    runtime_box(&fx, &[]);
+    let ledger = fx.root.join("docs/trackers/ledgers/runtime");
+    for i in 1..=5 {
+        std::fs::write(
+            ledger.join(format!("2026-11-10-g{i}.md")),
+            "---\nentry_kind: note\ntitle: t\nstatus: open\nstatus_since: 2026-11-10\ncreated: 2026-11-10\ntopics: [gate]\n---\n",
+        )
+        .unwrap();
+    }
+    let out = boxed(&fx, &["check"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(shown.contains("no findings.\n"), "{shown}");
+    assert!(
+        shown.contains("box candidates (1):\n- gate: 5 open entries"),
+        "{shown}"
+    );
 }

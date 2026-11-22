@@ -1,0 +1,626 @@
+//! What the views of `codescout box` show of the batched boxes, and the sweep every call makes.
+//!
+//! A batched box records its writes and a flush commits them at the end of a turn
+//! ([`super::flush`]). Two things must not stay unseen in between: records that wait, and paths
+//! that a flush cannot commit (stuck). [`read`] lists both for the views, read-only: it takes no
+//! lock, commits nothing and removes no record. [`sweep`] is the other half: every call in the
+//! main checkout first flushes the chains of sessions that are gone ([`Flusher::DeadSweep`]), so
+//! records never pile up behind a session that was killed.
+//!
+//! Neither costs anything where nothing is batched: both return before any registry, git or lock
+//! use when `.codescout/state/batched/` does not exist.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::{json, Value};
+
+use super::batch::{self, Verdict, BATCH_DIR};
+use super::flush::{
+    flush, head_commit, held_once, hold_exists, liveness_from, run_lines, swept_sessions,
+    verdict_of, Flusher,
+};
+use super::open::one_line_bytes;
+use super::{Answer, BoxArgs};
+use crate::cli::hot_view::{one_line, Outcome};
+
+/// How many lines of each kind the root view shows, and how long one may be: the root view has a
+/// byte cap ([`super::open::ROOT_VIEW_CAP`]).
+const ROOT_SHOWN: usize = 3;
+const ROOT_LINE_BYTES: usize = 240;
+
+/// What the views say of the batched boxes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Pending {
+    /// `(session id, records)` for each session that has records, in id order.
+    pub sessions: Vec<(String, usize)>,
+    /// `(path, reason)` for each chain a flush would leave alone; the reason names the hand commit.
+    pub stuck: Vec<(String, String)>,
+    /// `(session file name, 1-based line)` of each line that is not a record.
+    pub torn: Vec<(String, usize)>,
+    /// Lines that say why the state could not be read in full; each starts with `sweep: `.
+    pub notes: Vec<String>,
+}
+
+/// The first eight characters of a session id.
+fn sid8(sid: &str) -> String {
+    sid.chars().take(8).collect()
+}
+
+/// The pending records and the stuck paths of the repository at `root`, judged against its current
+/// `HEAD` and working tree: the inputs a flush uses. Nothing is written. A state that cannot be
+/// read is a note, never an error: a view always works.
+pub(super) fn read(root: &Path) -> Pending {
+    // The guard comes first: a checkout with no batched box does no git call and no registry load.
+    if !root.join(BATCH_DIR).is_dir() {
+        return Pending::default();
+    }
+    let set = match batch::read_records(root) {
+        Ok(set) => set,
+        Err(e) => {
+            return Pending {
+                notes: vec![format!("sweep: pending records not read: {}", one_line(&e))],
+                ..Pending::default()
+            }
+        }
+    };
+    let mut out = Pending {
+        sessions: set
+            .by_session
+            .iter()
+            .filter(|(_, records)| !records.is_empty())
+            .map(|(sid, records)| (sid.clone(), records.len()))
+            .collect(),
+        torn: set.torn.clone(),
+        ..Pending::default()
+    };
+    let all = batch::chains(&set);
+    if all.is_empty() {
+        return out;
+    }
+    let base = match head_commit(root) {
+        Ok(base) => base,
+        Err(e) => {
+            out.notes.push(format!(
+                "sweep: stuck paths not judged, HEAD is unreadable: {}",
+                one_line(&e)
+            ));
+            return out;
+        }
+    };
+    // Each session's hold is looked up once.
+    let held = held_once(|sid: &str| hold_exists(root, sid));
+    for chain in &all {
+        if let Verdict::Stuck(why) = verdict_of(root, &base, chain, &held) {
+            out.stuck.push((chain.path.clone(), why));
+        }
+    }
+    out
+}
+
+impl Pending {
+    /// The stuck paths inside the folder `dir` (repo-relative) of a box.
+    fn stuck_in(&self, dir: &str) -> impl Iterator<Item = &(String, String)> {
+        let prefix = format!("{}/", dir.trim_end_matches('/'));
+        self.stuck
+            .iter()
+            .filter(move |(path, _)| path.starts_with(&prefix))
+    }
+
+    fn stuck_json<'a>(stuck: impl Iterator<Item = &'a (String, String)>) -> Value {
+        Value::Array(
+            stuck
+                .map(|(path, reason)| json!({"path": path, "reason": reason}))
+                .collect(),
+        )
+    }
+
+    /// The lines of the root view: `pending:` per session, `stuck:` per path, the torn lines and
+    /// the notes, each group bounded ([`ROOT_SHOWN`] lines, each clipped), so the root view's byte
+    /// cap holds; a group that has more says how many it left out, and the root view's JSON has
+    /// them all. Empty when nothing waits.
+    pub(super) fn root_text(&self) -> String {
+        let mut t = String::new();
+        for (sid, n) in self.sessions.iter().take(ROOT_SHOWN) {
+            t.push_str(&format!("pending: {n} records of session {}\n", sid8(sid)));
+        }
+        if let Some(more) = self
+            .sessions
+            .len()
+            .checked_sub(ROOT_SHOWN)
+            .filter(|n| *n > 0)
+        {
+            t.push_str(&format!("pending: and {more} more sessions\n"));
+        }
+        for (path, why) in self.stuck.iter().take(ROOT_SHOWN) {
+            let line = format!("stuck: {path}: {why}");
+            t.push_str(&format!("{}\n", one_line_bytes(&line, ROOT_LINE_BYTES)));
+        }
+        if let Some(more) = self.stuck.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
+            t.push_str(&format!(
+                "stuck: and {more} more paths (codescout box --json)\n"
+            ));
+        }
+        for (file, line) in self.torn.iter().take(ROOT_SHOWN) {
+            t.push_str(&format!("torn: {file}:{line} skipped\n"));
+        }
+        if let Some(more) = self.torn.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
+            t.push_str(&format!("torn: and {more} more lines skipped\n"));
+        }
+        for note in self.notes.iter().take(ROOT_SHOWN) {
+            t.push_str(&format!("{}\n", one_line_bytes(note, ROOT_LINE_BYTES)));
+        }
+        t
+    }
+
+    /// The one line that stands for [`Pending::root_text`] when the root view has no room for it;
+    /// empty when nothing waits.
+    pub(super) fn root_summary(&self) -> String {
+        if self.root_text().is_empty() {
+            return String::new();
+        }
+        let records: usize = self.sessions.iter().map(|(_, n)| n).sum();
+        format!(
+            "pending: {records} records in {} sessions; stuck: {} paths (codescout box --json)\n",
+            self.sessions.len(),
+            self.stuck.len()
+        )
+    }
+
+    /// Add the root view's keys to its JSON object: `pending` and `stuck` always; `torn` and
+    /// `sweep` (the notes) only when there are some.
+    pub(super) fn root_json(&self, value: &mut Value) {
+        value["pending"] = Value::Array(
+            self.sessions
+                .iter()
+                .map(|(sid, n)| json!({"session": sid, "records": n}))
+                .collect(),
+        );
+        value["stuck"] = Self::stuck_json(self.stuck.iter());
+        if !self.torn.is_empty() {
+            value["torn"] = Value::Array(
+                self.torn
+                    .iter()
+                    .map(|(file, line)| json!({"file": file, "line": line}))
+                    .collect(),
+            );
+        }
+        if !self.notes.is_empty() {
+            value["sweep"] = json!(self.notes);
+        }
+    }
+
+    /// The lines at the end of a box's view: its own stuck paths, then the notes.
+    pub(super) fn box_text(&self, dir: &str) -> String {
+        let mut t = String::new();
+        for (path, why) in self.stuck_in(dir) {
+            t.push_str(&format!("stuck: {path}: {why}\n"));
+        }
+        for note in &self.notes {
+            t.push_str(&format!("{note}\n"));
+        }
+        t
+    }
+
+    /// Add the box view's keys to its JSON object: `stuck` always, `sweep` when there are notes.
+    pub(super) fn box_json(&self, dir: &str, value: &mut Value) {
+        value["stuck"] = Self::stuck_json(self.stuck_in(dir));
+        if !self.notes.is_empty() {
+            value["sweep"] = json!(self.notes);
+        }
+    }
+}
+
+// ---- the sweep ----------------------------------------------------------------------------------
+
+/// The sweep of one `codescout box` call: the lines to show. A call that is `flush` sweeps already,
+/// and a call whose root cannot be resolved is the call's own refusal.
+pub(super) async fn sweep(args: &BoxArgs, cwd: &Path) -> Vec<String> {
+    if super::flush::is_flush(args) {
+        return Vec::new();
+    }
+    let Ok(root) = super::project_root(args, cwd) else {
+        return Vec::new();
+    };
+    sweep_at(&root, crate::platform::home_dir(), SystemTime::now()).await
+}
+
+/// [`sweep`] for the checkout at `root`, with the home directory whose registry says which
+/// sessions are live and `now` for the quiet hour. The lines are the words of the flush of the
+/// sessions that are gone, each starting with `sweep: `; a sweep that failed is one such line, never
+/// an error. Stuck paths are not repeated here: the views list them.
+///
+/// It takes no lock itself. What a flush would do is read first, without the lock: a session is due
+/// when its file is quiet and the registry does not call it live, and a flush is called only when
+/// a chain of a due session is eligible or done. A dead session whose chains are stuck or held,
+/// or whose file holds no record, would make every call wait for the lock and drop the result.
+pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime) -> Vec<String> {
+    if !root.join(BATCH_DIR).is_dir()
+        || crate::memory::intent::boxes::linked_worktree(root).is_some()
+    {
+        return Vec::new();
+    }
+    let failed = |e: &anyhow::Error| vec![format!("sweep: {}", one_line(e))];
+    let set = match batch::read_records(root) {
+        Ok(set) => set,
+        Err(e) => return failed(&e),
+    };
+    if set.by_session.is_empty() {
+        return Vec::new();
+    }
+    let liveness = liveness_from(home);
+    let due = match swept_sessions(root, &set, &*liveness, now) {
+        Ok(due) if due.is_empty() => return Vec::new(),
+        Ok(due) => due,
+        Err(e) => return failed(&e),
+    };
+    // The chains a flush of the due sessions would take, each judged as the flush judges it.
+    let taken: Vec<_> = batch::chains(&set)
+        .into_iter()
+        .filter(|c| c.records.iter().any(|r| due.contains(&r.session)))
+        .collect();
+    if taken.is_empty() {
+        return Vec::new();
+    }
+    let base = match head_commit(root) {
+        Ok(base) => base,
+        Err(e) => return failed(&e),
+    };
+    let held = held_once(|sid: &str| hold_exists(root, sid));
+    let worth_a_flush = taken
+        .iter()
+        .any(|c| !matches!(verdict_of(root, &base, c, &held), Verdict::Stuck(_)));
+    if !worth_a_flush {
+        return Vec::new();
+    }
+    let held = |sid: &str| hold_exists(root, sid);
+    match flush(root, &Flusher::DeadSweep, &*liveness, &held, now).await {
+        Ok(mut report) => {
+            report.stuck.clear();
+            let mut lines = Vec::new();
+            run_lines(&report, true, &mut lines);
+            lines
+        }
+        Err(e) => failed(&e),
+    }
+}
+
+/// Put the sweep's `lines` where the call's reader sees them. A view (the root or a box, shown)
+/// carries them as its last lines, or as `"sweep"` under `--json`; any other call prints them on
+/// stderr, so its stdout and its exit code stay the script's or the command's own.
+pub(super) fn attach(args: &BoxArgs, out: &mut Outcome, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    if super::answer_of(args) == Answer::View && out.code == 0 {
+        if super::wants_json(args) {
+            if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&out.stdout) {
+                let mut all: Vec<Value> = match map.remove("sweep") {
+                    Some(Value::Array(a)) => a,
+                    _ => Vec::new(),
+                };
+                all.extend(lines.iter().map(|l| json!(l)));
+                map.insert("sweep".into(), Value::Array(all));
+                out.stdout = format!("{}\n", Value::Object(map));
+                return;
+            }
+        } else {
+            if !out.stdout.ends_with('\n') {
+                out.stdout.push('\n');
+            }
+            for l in lines {
+                out.stdout.push_str(l);
+                out.stdout.push('\n');
+            }
+            return;
+        }
+    }
+    for l in lines {
+        eprintln!("{l}");
+    }
+}
+
+#[cfg(test)]
+pub(super) mod fixtures {
+    use super::super::batch::{self, BatchRecord};
+    use super::super::commit::tests::T;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// A valid record time `n` seconds past a fixed minute.
+    fn at(n: u64) -> String {
+        batch::record_time(UNIX_EPOCH + Duration::from_secs(1_700_000_000 + n))
+    }
+
+    /// One write to `rel` by session `sid` as a batched verb of the box `l` makes it: the file is
+    /// written (`None`: removed) and the record names the blob before and after.
+    pub(in crate::cli::boxes) fn write_as(t: &T, sid: &str, rel: &str, text: Option<&str>, n: u64) {
+        let root = t.repo.path();
+        let pre = batch::blob_of(root, rel).unwrap();
+        match text {
+            Some(s) => t.write(rel, s),
+            None => std::fs::remove_file(root.join(rel)).unwrap(),
+        }
+        let post = batch::blob_of(root, rel).unwrap();
+        batch::record_write(
+            root,
+            &BatchRecord {
+                box_key: "l".into(),
+                path: rel.into(),
+                verb: "new".into(),
+                pre,
+                post,
+                session: sid.into(),
+                pid: Some(7),
+                at: at(n),
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::write_as;
+    use super::*;
+    use crate::cli::boxes::commit::tests::{readme_line, repo_with_readme, T};
+    use std::time::Duration;
+
+    const A: &str = "docs/trackers/ledgers/l/a.md";
+
+    fn repo() -> T {
+        repo_with_readme(&readme_line("commit: batched\n"))
+    }
+
+    fn later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(2 * 3600)
+    }
+
+    fn record_file(t: &T, sid: &str) -> PathBuf {
+        t.repo.path().join(BATCH_DIR).join(format!("{sid}.jsonl"))
+    }
+
+    fn commits(t: &T) -> usize {
+        t.g(&["rev-list", "--count", "HEAD"]).parse().unwrap()
+    }
+
+    // mutation: skip the sweep (return no lines before flush), or flush with `Flusher::Session`.
+    #[tokio::test]
+    async fn any_box_call_in_the_main_checkout_flushes_a_dead_sessions_old_records() {
+        let t = repo();
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        let before = commits(&t);
+        // No registry (`home: None`) makes every session unknown, and `later()` is past the quiet hour.
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert_eq!(
+            commits(&t),
+            before + 1,
+            "the sweep made one commit: {lines:?}"
+        );
+        assert!(
+            t.g(&["show", "--name-only", "--format=", "HEAD"])
+                .contains(A),
+            "the entry is in the commit"
+        );
+        assert!(!record_file(&t, "dead-1").exists(), "its record is gone");
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.starts_with("sweep: ") || l.starts_with("  ")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .first()
+                .is_some_and(|l| l.starts_with("sweep: committed 1 entries")),
+            "{lines:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_file_changed_within_the_quiet_hour_is_left_alone() {
+        let t = repo();
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        let before = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, SystemTime::now()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(commits(&t), before);
+        assert!(record_file(&t, "dead-1").exists());
+    }
+
+    // mutation: drop the `linked_worktree` test from `sweep_at`; the worktree's own batched folder is
+    // then swept, and its record file is gone.
+    #[tokio::test]
+    async fn a_box_call_in_a_linked_worktree_neither_flushes_nor_sweeps() {
+        let t = repo();
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        let wt = t.home.path().join("wt");
+        t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        // A batched folder in the worktree, with a dead session's record that is due.
+        let copy = wt.join(BATCH_DIR);
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::copy(record_file(&t, "dead-1"), copy.join("dead-1.jsonl")).unwrap();
+        let before = commits(&t);
+        let lines = sweep_at(&wt, None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(commits(&t), before, "no commit");
+        assert!(
+            copy.join("dead-1.jsonl").exists(),
+            "the worktree's records stay"
+        );
+        assert!(
+            record_file(&t, "dead-1").exists(),
+            "the main checkout's records stay"
+        );
+    }
+
+    // The guard: a checkout with no batched folder returns before the registry, git or the lock.
+    // `home` names a directory that does not exist and `root` is not a repository, so any use of
+    // either would fail loudly.
+    #[tokio::test]
+    async fn a_checkout_with_no_batched_folder_sweeps_nothing_and_touches_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let lines = sweep_at(d.path(), Some(d.path().join("no-home")), later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(read(d.path()) == Pending::default());
+        assert_eq!(
+            std::fs::read_dir(d.path()).unwrap().count(),
+            0,
+            "nothing was created"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_sweep_is_one_sweep_line_not_an_error() {
+        let t = repo();
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        // A commit hook that refuses makes the commit step fail.
+        let hook = t.repo.path().join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(!lines.is_empty(), "{lines:?}");
+        assert!(lines.iter().all(|l| l.starts_with("sweep: ")), "{lines:?}");
+        assert!(
+            record_file(&t, "dead-1").exists(),
+            "the record stays for the next flush"
+        );
+    }
+
+    /// The project file of a checkout whose write-lock wait is one second, so a call that waits for
+    /// the lock fails fast.
+    fn short_lock_wait(t: &T) {
+        t.write(
+            ".codescout/project.toml",
+            "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+        );
+    }
+
+    // mutation: call `flush` for every due session, as the first version did; the call then waits
+    // for the lock, and its timeout is a `sweep:` line.
+    #[tokio::test]
+    async fn a_dead_sessions_stuck_chain_takes_no_lock_and_keeps_its_records() {
+        let t = repo();
+        short_lock_wait(&t);
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        t.write(A, "a, edited by hand\n"); // an unrecorded write: the chain is stuck
+        let _lock = crate::cli::write_lock::take_at(
+            t.repo.path(),
+            Duration::from_secs(1),
+            "the test holds the lock",
+        )
+        .await
+        .unwrap();
+        let before = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(commits(&t), before);
+        assert!(record_file(&t, "dead-1").exists(), "the records stay");
+    }
+
+    #[tokio::test]
+    async fn a_dead_sessions_held_chain_takes_no_lock_and_keeps_its_records() {
+        let t = repo();
+        short_lock_wait(&t);
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        t.g(&["update-ref", "refs/holds/dead-1", "HEAD"]);
+        let _lock = crate::cli::write_lock::take_at(
+            t.repo.path(),
+            Duration::from_secs(1),
+            "the test holds the lock",
+        )
+        .await
+        .unwrap();
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(record_file(&t, "dead-1").exists(), "the records stay");
+    }
+
+    #[tokio::test]
+    async fn a_session_file_with_only_torn_lines_is_not_due() {
+        let t = repo();
+        short_lock_wait(&t);
+        std::fs::create_dir_all(t.repo.path().join(BATCH_DIR)).unwrap();
+        std::fs::write(record_file(&t, "dead-1"), "{not json\n").unwrap();
+        let _lock = crate::cli::write_lock::take_at(
+            t.repo.path(),
+            Duration::from_secs(1),
+            "the test holds the lock",
+        )
+        .await
+        .unwrap();
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    // mutation: ask `liveness` before the file's age in `swept_sessions`; the registry is then read
+    // for every session on every call.
+    #[test]
+    fn the_registry_is_asked_only_about_sessions_whose_file_is_older_than_the_quiet_hour() {
+        let t = repo();
+        write_as(&t, "young-1", A, Some("a\n"), 1);
+        let set = batch::read_records(t.repo.path()).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let liveness = |_: &str| {
+            asked.set(asked.get() + 1);
+            super::super::flush::Liveness::Dead
+        };
+        let due = swept_sessions(t.repo.path(), &set, &liveness, SystemTime::now()).unwrap();
+        assert!(due.is_empty());
+        assert_eq!(
+            asked.get(),
+            0,
+            "a young file is not due, whatever the registry says"
+        );
+        let due = swept_sessions(t.repo.path(), &set, &liveness, later()).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn a_sweep_line_goes_last_in_a_text_view_and_into_sweep_in_json() {
+        let args = |json| BoxArgs {
+            key: None,
+            verb: None,
+            args: Vec::new(),
+            project: None,
+            json,
+            help: false,
+            root_form: false,
+        };
+        let lines = vec!["sweep: committed 1 entries in l: abc1234".to_string()];
+        let mut out = Outcome {
+            code: 0,
+            stdout: "head: x\n".into(),
+        };
+        attach(&args(false), &mut out, &lines);
+        assert_eq!(
+            out.stdout,
+            "head: x\nsweep: committed 1 entries in l: abc1234\n"
+        );
+        let mut out = Outcome {
+            code: 0,
+            stdout: "{\"shown\":true}\n".into(),
+        };
+        attach(&args(true), &mut out, &lines);
+        let v: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["sweep"], json!(lines));
+        assert_eq!(v["shown"], true);
+        // Not a view: stdout and the code stay as they were.
+        let script = BoxArgs {
+            key: Some("l".into()),
+            verb: Some("mk".into()),
+            ..args(false)
+        };
+        let mut out = Outcome {
+            code: 3,
+            stdout: "out\n".into(),
+        };
+        attach(&script, &mut out, &lines);
+        assert_eq!((out.code, out.stdout.as_str()), (3, "out\n"));
+    }
+}

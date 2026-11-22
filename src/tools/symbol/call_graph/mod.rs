@@ -1359,7 +1359,7 @@ mod tests {
         tokio::time::Instant::now() + std::time::Duration::from_secs(3_600)
     }
 
-    /// BUG ab203e25e52bf8c0: on a cold language server the first `call_graph` ran into the
+    /// BUG 7bb565987d2f25c7: on a cold language server the first `call_graph` ran into the
     /// server's tool timeout, which discards everything the walk had found. A hop still waiting
     /// for the language server at the call's deadline must end THERE: no edges, the reason
     /// recorded where the result's warning reads it (`analysis_failures`), and the call goes on.
@@ -1775,7 +1775,7 @@ mod tests {
         (dir, ctx)
     }
 
-    /// BUG ab203e25e52bf8c0, through the tool's real call surface. The project's tool timeout is
+    /// BUG 7bb565987d2f25c7, through the tool's real call surface. The project's tool timeout is
     /// 6 s, so the call may wait 1 s (that less the margin) for the language server; the mock's
     /// call hierarchy answers only after an hour. The call must END, with the reason in the
     /// result's warning, instead of running until the server cuts it and discards the answer.

@@ -1829,7 +1829,7 @@ fn hot_item(git_root: &Path, key: &str, today: NaiveDate) -> Result<(), String> 
             problems.join(" | ")
         ));
     }
-    hot_view(&loaded, today)
+    hot_view(&loaded, today, &BTreeMap::new())
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

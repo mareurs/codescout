@@ -14,6 +14,8 @@ topic: multi-session coordination
 
 # Reaching a peer session — the long form
 
+**Status, 2026-11-22:** the skill this page tells you to run, `/codescout-companion:reaching-peer-sessions`, was retired in claude-plugins `496e592` and replaced by `session-bridge:coordinating-sessions`. The measurements below stand. The steps and the addressing table were written for the retired skill and were not re-checked against the new one.
+
 Several agent sessions share this checkout. `CLAUDE.md` § *Reaching a Peer Session* points here; this page keeps the full argument and the measurements behind the rules, moved here unchanged from that section on 2026-10-02.
 
 Several agent sessions routinely share this checkout. **Messaging the wrong one is the common

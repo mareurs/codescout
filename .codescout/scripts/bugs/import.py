@@ -87,13 +87,18 @@ def normalise(title):
     return " ".join(re.sub(r"[^\w\s]", "", title.lower()).split())
 
 
+def path_of(row):
+    """Where the row lives: its `rel_path`, else the older `abs_path`; empty when it names neither."""
+    return str(row.get("rel_path") or row.get("abs_path") or "")
+
+
 def live_titles():
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     return [
         (str(r.get("title", "")), r)
         for r in rows
-        if os.path.basename(str(r.get("abs_path", ""))) not in NOT_ENTRIES
+        if os.path.basename(path_of(r)) not in NOT_ENTRIES
     ]
 
 
@@ -117,7 +122,7 @@ def import_bug():
     wanted = normalise(title)
     for existing, row in live_titles():
         if normalise(existing) == wanted:
-            where = row.get("abs_path") or row.get("id", "?")
+            where = path_of(row) or row.get("id") or row.get("key") or "?"
             raise Refusal(
                 f"a live entry already has this title: {where}; "
                 "do not file it again, update that entry instead"

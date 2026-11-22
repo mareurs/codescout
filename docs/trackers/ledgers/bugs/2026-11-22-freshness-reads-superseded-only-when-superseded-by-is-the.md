@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: freshness reads Superseded only when superseded_by is the latest event, so any later event hides a supersession
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
-unverified: 'no test was run: the cause is read from the code, and the 5 affected artifacts are counted by SQL on the live catalog, not shown through doc(get)'
+unverified: 'RESOLVED: the cause is the newest-event input, read in the code and reproduced by a test. Not run: the 5 live artifacts through a rebuilt binary.'
 ---
 
 ## Summary
@@ -21,7 +23,7 @@ unverified: 'no test was run: the cause is read from the code, and the 5 affecte
 
 ## Reproduction
 
-Record `superseded_by` on an artifact, then a `note` on the same artifact, then `doc(get)`: `freshness` is not `superseded`. Not run as a test (see `unverified`).
+Run as a test in this session: a `superseded_by` event at time 5 and a `note` at time 7, then `state_at` at time 10 gave `freshness_at_as_of` `unknown`; the same for `doc(get)`.
 
 ## Environment
 
@@ -29,7 +31,7 @@ Record `superseded_by` on an artifact, then a `note` on the same artifact, then 
 
 ## Root cause
 
-`replay_state_at` (`src/librarian/tools/state_at.rs`) sets `latest_kind` to the kind of each event in turn and passes the last one; `compute` checks only that value. The `superseded_by` value is kept in `superseded_by` and `supersession_chain`, but `compute` never receives it.
+`freshness::compute` took the kind of the newest event, and each caller passed it: `get.rs`, `state_at.rs` (replay and now) and `workspace_state_at.rs`. A supersession was therefore visible only while it was the last event. Measured by the failing test above.
 
 ## Evidence
 
@@ -41,11 +43,11 @@ N/A
 
 ## Fix
 
-Unknown — under investigation. A likely shape: pass "superseded at any time up to the cutoff" to `compute`, not the latest kind. Decide first whether any event kind (a `reviewed`?) is meant to revive a superseded artifact.
+`FreshnessInputs.latest_event_kind` is now `superseded: bool`. `get`, `state_at` (now) and `workspace_state_at` ask `events::has_kind(cat, id, "superseded_by")`; the replay sets it when it meets a `superseded_by` event up to the cutoff, by the kind and not by the payload. Decision made in this session: a supersession is permanent. No event in the model undoes it (a grep for revive and clear paths found none), so no event kind revives an artifact. If one is added later, it must clear the bool.
 
 ## Tests added
 
-None yet.
+`a_later_event_does_not_hide_a_supersession` in `src/librarian/tools/state_at.rs` (at the cutoff and before it) and `get_reports_a_supersession_that_a_later_event_follows` in `src/librarian/tools/get.rs`. A mutation that drops the replay flag fails the first; one that passes `false` to `compute` in `get` fails the second. The suite `librarian::` has 4276 green tests.
 
 ## Workarounds
 
@@ -53,8 +55,13 @@ Read `supersession_chain` from `state_at` instead of `freshness`.
 
 ## Resume
 
-Found while designing the box timeline (`docs/superpowers/specs/2026-11-22-box-timeline-design.md`, session log [[box-timeline-session-log]] W-1). Not worked.
+none. The 5 artifacts counted in the live catalog now read `superseded` through `doc(get)`; not re-counted on a rebuilt binary.
 
 ## References
 
 - `src/librarian/freshness.rs`, `src/librarian/tools/state_at.rs`, `src/librarian/tools/get.rs`
+
+## Fix provenance
+
+- **SHA:** `6ec445696` (`experiments`)
+- **patch-id:** `42a5a5cb6f7ea08ffdf64ebd22f5872a05cf2fda`

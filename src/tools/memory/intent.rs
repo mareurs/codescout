@@ -10,7 +10,7 @@
 //! worktree refuses and names the main checkout; box reads work there.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -266,7 +266,7 @@ fn applied(
                 );
                 return Err(e);
             }
-            if e.to_string() == crate::memory::LOCK_TIMED_OUT {
+            if e.downcast_ref::<crate::memory::LockTimedOut>().is_some() {
                 return Err(refuse(
                     format!("topic `{topic}` was not changed: {e}"),
                     "another process is writing this memory store; retry the call",
@@ -315,20 +315,68 @@ fn box_doc(ctx: &ToolContext, key: &str) -> anyhow::Result<Arc<dyn Tool>> {
     })
 }
 
+/// The `memory(box=…)` route's door to `doc`: the registered `doc` tool, called with the `memory`
+/// call's own context, so the nested call resolves against the same `workspace` pin or active
+/// project. It takes no write lock: the server holds the one of the `memory` call.
+pub(crate) struct AdapterDoor<'a> {
+    doc: Arc<dyn Tool>,
+    ctx: &'a ToolContext,
+    root: PathBuf,
+}
+
+impl<'a> AdapterDoor<'a> {
+    /// The door over `doc` for the call whose context is `ctx`; its root is [`box_root`].
+    pub(crate) async fn new(doc: Arc<dyn Tool>, ctx: &'a ToolContext) -> anyhow::Result<Self> {
+        let root = box_root(ctx).await?;
+        Ok(Self { doc, ctx, root })
+    }
+}
+
+#[async_trait::async_trait]
+impl boxes::DocDoor for AdapterDoor<'_> {
+    async fn call(&self, input: Value) -> anyhow::Result<Value> {
+        self.doc.call(input, self.ctx).await
+    }
+
+    fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+/// The checkout whose box folders the memory route reads: the root the nested `doc` call resolves
+/// against (`LibrarianAdapter::call`: the call's `workspace` pin, else the active project),
+/// canonical. In a linked git worktree it is the same place in the main checkout, because there
+/// `doc` resolves a box key to the main checkout's readme and lists the main checkout's entries
+/// ([`refuse_box_write_in_a_worktree`]).
+async fn box_root(ctx: &ToolContext) -> anyhow::Result<PathBuf> {
+    let root = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await?;
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
+        return Ok(root);
+    };
+    Ok(match root.strip_prefix(&checkout) {
+        Ok(inside) if !inside.as_os_str().is_empty() => main.join(inside),
+        _ => main,
+    })
+}
+
 /// `add`, `edit`, `now` or `close` on the live entry `subject` of the box `box`.
 async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let key = require_str_param(input, "box")?;
     refuse_topic_scope_params(action, key, input)?;
     let doc = box_doc(ctx, key)?;
-    let doc = &*doc;
     refuse_box_write_in_a_worktree(action, key, ctx).await?;
+    let door = AdapterDoor::new(doc, ctx).await?;
+    let door = &door;
     let subject = require_str_param(input, "subject")?;
     match action {
         "add" => {
             let fields = input.get("fields").filter(|v| !v.is_null());
             boxes::box_add(
-                doc,
-                ctx,
+                door,
                 key,
                 require_str_param(input, "kind")?,
                 subject,
@@ -339,8 +387,7 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
         }
         "edit" => {
             boxes::box_edit(
-                doc,
-                ctx,
+                door,
                 key,
                 subject,
                 require_str_param(input, "old_string")?,
@@ -348,11 +395,10 @@ async fn box_verb(action: &str, input: &Value, ctx: &ToolContext) -> anyhow::Res
             )
             .await
         }
-        "now" => boxes::box_now(doc, ctx, key, subject, require_str_param(input, "content")?).await,
+        "now" => boxes::box_now(door, key, subject, require_str_param(input, "content")?).await,
         "close" => {
             boxes::box_close(
-                doc,
-                ctx,
+                door,
                 key,
                 subject,
                 require_str_param(input, "status")?,
@@ -401,29 +447,21 @@ fn refuse_topic_scope_params(action: &str, key: &str, input: &Value) -> anyhow::
 /// write runs there, as a topic section verb never writes a topic the main checkout holds.
 ///
 /// The root is the one the nested `doc` call resolves against (`LibrarianAdapter::call`): the
-/// call's `workspace` pin, else the active project; the worktree test is the adapter's
-/// (`LibrarianAdapter::derive_ctx`). A call pinned to the main checkout resolves there and writes
-/// the main entry, which is the remedy the hint names.
+/// call's `workspace` pin, else the active project; the worktree test is
+/// [`boxes::linked_worktree`], the one the command line's box writes ask too. A call pinned to the
+/// main checkout resolves there and writes the main entry, which is the remedy the hint names.
 async fn refuse_box_write_in_a_worktree(
     action: &str,
     key: &str,
     ctx: &ToolContext,
 ) -> anyhow::Result<()> {
-    use crate::util::path_security::{is_linked_worktree, worktree_main_root};
     let root = ctx
         .agent
         .require_project_root_for(ctx.workspace_override.as_deref())
         .await?;
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
-    let checkout =
-        crate::librarian::current_project::lookup_git_root(&root).unwrap_or_else(|| root.clone());
-    if !is_linked_worktree(&checkout) {
-        return Ok(());
-    }
-    let Some(main) = worktree_main_root(&checkout) else {
+    let Some(boxes::LinkedWorktree { checkout, main }) = boxes::linked_worktree(&root) else {
         return Ok(());
     };
-    let main = std::fs::canonicalize(&main).unwrap_or(main);
     let slash = crate::util::fs::to_forward_slash;
     let (checkout, main) = (slash(&checkout), slash(&main));
     Err(refuse(
@@ -468,14 +506,15 @@ async fn read_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
             }
         },
     };
-    boxes::box_query(&*doc, ctx, key, query, limit).await
+    boxes::box_query(&AdapterDoor::new(doc, ctx).await?, key, query, limit).await
 }
 
-/// `list` with `box`: the live entries of that box.
+/// `list` with `box`: the live entries of that box, and in `not_listed` how many closed and
+/// archived entries it leaves out.
 async fn list_box(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let key = box_and_no_topic("list", input)?;
     let doc = box_doc(ctx, key)?;
-    boxes::box_list(&*doc, ctx, key).await
+    boxes::box_list(&AdapterDoor::new(doc, ctx).await?, key).await
 }
 
 /// The `box` of a `read` or `list`, refused when a topic is named too, or a parameter that

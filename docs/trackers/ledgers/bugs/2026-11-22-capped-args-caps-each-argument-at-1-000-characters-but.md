@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: capped_args caps each argument at 1,000 characters, but nothing caps how many arguments a call:box or call:py row stores or what they hold
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: low
 status_since: 2026-11-22
+unverified: 'RESOLVED: the cause is the per-argument unit of the cap, read in the code and measured by a test with 50,000 arguments. Not run: a real call with many arguments on a rebuilt binary.'
 ---
 
 ## Summary
@@ -23,7 +26,8 @@ Not yet reproducible as a failure — best lead: `codescout box <key> <verb> $(s
 experiments at `ac236872e`.
 
 ## Root cause
-Read from `src/usage/door.rs:257-269`: `args.iter().map(...).collect()`. The unit of the cap is the argument. Nothing downstream in `src/usage` bounds the row (see the grep above). Not measured with a large call.
+
+`capped_args` (`src/usage/door.rs`) mapped every argument and kept all of them. The unit of its cap was the argument. Measured by a test that passed 50,000 short arguments and got 50,000 back.
 
 ## Evidence
 The test `capped_args_cut_a_long_argument_and_keep_the_rest` (`src/usage/door.rs`) pins the per-argument cut and nothing else.
@@ -32,16 +36,24 @@ The test `capped_args_cut_a_long_argument_and_keep_the_rest` (`src/usage/door.rs
 1. **Hypothesis:** a later layer truncates `input_json`. **Test:** the grep above. **Verdict:** rejected for `src/usage`; other crates not searched.
 
 ## Fix
-Not started. Options: cap the number of arguments and say how many were left out (`…and 4,990 more`), and decide whether a flag such as `--token` or a `KEY=value` argument needs redaction. Redaction is a separate decision: the `call:doc` rows hold their input as typed too.
+
+`ARG_COUNT_CAP` is 64: a run of more arguments keeps the first 64 and one marker, `…and N more`. The number 64 is a choice made in this session, not a measured limit; change the constant to change it. Redaction of an argument that holds a secret is not part of this fix; it is the entry `a-run-argument-that-holds-a-secret-a-token-flag-a-key-value`.
 
 ## Tests added
-N/A — not fixed.
+
+`capped_args_keep_a_bounded_number_of_arguments_and_say_how_many_were_left_out` in `src/usage/door.rs`. A mutation that keeps one argument more fails it. `tests/result_caps.rs` accepts the new `cap-class` constant.
 
 ## Workarounds
 None needed for normal use; a verb call has a handful of arguments.
 
 ## Resume
-Write a failing test: `capped_args` of 50,000 short arguments must return at most N entries plus a marker. Then decide N with the operator.
+
+none for the count. The cap of 64 is open to the operator; the secret case has its own entry.
 
 ## References
 `src/usage/door.rs`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md` (Task 3, "Known costs").
+
+## Fix provenance
+
+- **SHA:** `1425a3702` (`experiments`)
+- **patch-id:** `b1bd7baa4439890968a6243325839ec5d135d16e`

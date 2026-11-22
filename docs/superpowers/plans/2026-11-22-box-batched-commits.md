@@ -39,7 +39,7 @@ Box core part 2 (`docs/superpowers/plans/2026-11-21-box-core-part-2-writes.md`, 
 
 1. **A torn last record line** (a crash mid-append): the reader skips it, names the file and line in the flush output, and flushes the rest. Test in Task 2.
 2. **Two flushes at once** (the `Stop` hook and another session's dead sweep): the second waits on the lock and finds nothing left to commit. Test in Task 4.
-3. **A pending entry deleted by hand** (`rm`) before flush: the working blob is absent and the chain's last `post` is not, so the chain is stuck and shown; nothing is committed for it. Test in Task 2 (judge) and Task 6 (view).
+3. **An existing entry deleted by hand** (`rm`) before flush: the working blob is absent, `HEAD` holds the entry and the chain's last `post` is not absent, so the chain is stuck and shown with how to restore the file; nothing is committed for it. A pending NEW entry deleted by hand (`HEAD` lacks it, the working file is gone) is done by rule 7 of the spec: its records are dropped and nothing is committed (ruling 2026-11-22: `judge` returns `Done` first when the working blob equals the `HEAD` blob). Test in Task 2 (judge) and Task 6 (view).
 4. **Hundreds of pending records**: one commit; the body lists every path. Test in Task 4 with 300 records.
 5. **A chain whose records sit in two session files** (two live sessions edit one entry): one flush commits it with a `Co-Authored-Session-Id` and removes the records from both files. Test in Task 4.
 
@@ -73,8 +73,9 @@ Box core part 2 (`docs/superpowers/plans/2026-11-21-box-core-part-2-writes.md`, 
   - `pub enum Blob { Absent, Id(String) }`, serialised as the string `"absent"` or the hex id.
   - `pub struct BatchRecord { #[serde(rename = "box")] pub box_key: String, pub path: String, pub verb: String, pub pre: Blob, pub post: Blob, pub session: String, pub pid: Option<i64>, pub at: String }`.
   - `pub fn blob_of(root: &Path, rel: &str) -> Result<Blob>`: `git hash-object -w -- <rel>` (absent file gives `Blob::Absent`; a symbolic link or a non-file is an error).
-  - `pub fn head_blob(root: &Path, base: &str, rel: &str) -> Result<Blob>`: `git rev-parse --verify --quiet <base>:./<rel>`.
-  - `pub fn record_write(root: &Path, rec: &BatchRecord) -> Result<()>`: append one JSON line to `<root>/BATCH_DIR/<session>.jsonl`; create the folder with a `.gitignore` of `*` on first use (as `run_verb::make_state_dir` does). The caller holds the write lock.
+  - `pub fn head_blob(root: &Path, base: &str, rel: &str) -> Result<Blob>`: `git rev-parse --verify --quiet <base>:./<rel>`, after checking that `<base>` resolves to a commit (a bad base or a repository with no commit is an error, a missing path is `Absent`); both blob functions refuse an absolute path and a `..` component.
+  - `pub fn record_write(root: &Path, rec: &BatchRecord) -> Result<()>`: append one JSON line to `<root>/BATCH_DIR/<session>.jsonl`; create the folder with a `.gitignore` of `*` on first use (as `run_verb::make_state_dir` does). The caller holds the write lock. The `at` of a record is `record_time(now)`; `record_write` refuses any other shape.
+  - `pub fn record_time(now: SystemTime) -> String`: fixed width UTC with microseconds and a trailing `Z` (27 characters). Records of one chain are ordered by comparing `at` as text.
   - `pub struct RecordSet { pub by_session: BTreeMap<String, Vec<BatchRecord>>, pub torn: Vec<(String, usize)> }`; `pub fn read_records(root: &Path) -> Result<RecordSet>` (a line that does not parse is listed in `torn` by file name and 1-based line, and skipped).
   - `pub struct Chain { pub path: String, pub records: Vec<BatchRecord> }`; `pub fn chains(set: &RecordSet) -> Vec<Chain>` (one chain per path, records ordered by `at`, ties kept in file order).
   - `pub enum Verdict { Eligible, Done, Stuck(String) }`; `pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict`.
@@ -89,7 +90,7 @@ Box core part 2 (`docs/superpowers/plans/2026-11-21-box-core-part-2-writes.md`, 
   - `a_peer_commit_of_another_blob_is_stuck_and_says_head_changed`.
   - `a_gap_in_the_chain_is_stuck` (a record's `pre` differs from the previous `post`).
   - `a_held_session_in_the_chain_is_stuck_and_names_it`.
-  - `a_deleted_pending_entry_is_stuck` (work `Absent`, last post an id; Review Focus 3).
+  - `an_existing_entry_deleted_by_hand_is_stuck` (head and first pre `v1`, last post `v2`, work `Absent`; Review Focus 3) and `a_pending_new_entry_deleted_by_hand_is_done` (head, first pre and work `Absent`, last post an id).
   - Records: `record_write_creates_the_folder_and_its_gitignore`; `a_torn_last_line_is_listed_and_skipped` (Review Focus 1); `chains_merge_records_of_two_sessions_by_time`; `remove_paths_deletes_an_emptied_file_and_keeps_other_records`; `blob_of_writes_the_object` (`git cat-file -e <id>` succeeds after the call).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- cli::boxes::batch` — FAIL.
 - [ ] **Step 3: Implement** `batch.rs`. `judge` checks, in this order, and the `Stuck` text names the first failed condition: held session; links between records; `head == first pre` (else, if `work == head`, `Done`); `work == last post`.
@@ -177,7 +178,7 @@ Box core part 2 (`docs/superpowers/plans/2026-11-21-box-core-part-2-writes.md`, 
 - Consumes: `flush(root, &Flusher::DeadSweep, …)` (Task 4), `read_records`, `chains`, `judge` (Task 2).
 - Produces: the root view's lines `pending: <n> records of session <sid8>` (one per session) and `stuck: <path>: <reason>` (one per stuck chain), and the same `stuck:` lines at the end of a box's view for paths in that box. JSON: `"pending": [{"session":…,"records":…}]`, `"stuck": [{"path":…,"reason":…}]`.
 
-- [ ] **Step 1: Write the failing tests:** `root_view_lists_pending_records_per_session`; `root_view_lists_a_stuck_path_with_its_commit_line`; `any_box_call_in_the_main_checkout_flushes_a_dead_sessions_old_records`; `a_box_call_in_a_linked_worktree_neither_flushes_nor_sweeps`; `a_deleted_pending_entry_is_shown_stuck` (Review Focus 3).
+- [ ] **Step 1: Write the failing tests:** `root_view_lists_pending_records_per_session`; `root_view_lists_a_stuck_path_with_its_commit_line`; `any_box_call_in_the_main_checkout_flushes_a_dead_sessions_old_records`; `a_box_call_in_a_linked_worktree_neither_flushes_nor_sweeps`; `an_existing_entry_deleted_by_hand_is_shown_stuck` (Review Focus 3).
 - [ ] **Step 2: Run** `scripts/with-slot.sh cargo test --lib -- cli::boxes::open` and `--test cli_box view` — FAIL.
 - [ ] **Step 3: Implement.** The sweep runs before the view is built, so the view shows what is left. A sweep failure is one `sweep:` line in the view, never a failed view.
 - [ ] **Step 4: Run** — PASS.

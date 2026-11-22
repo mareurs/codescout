@@ -19,7 +19,7 @@ tool: run_command
 
 **Expected:** The refusal should say that the job may still run, and name where its log is (or give the process id), so the caller can wait for the old job or stop it before a re-run.
 
-**What I did:** Found the orphan by its working directory and its log file under the cache directory, then waited on its process id. No second gate was started.
+**Fixed 2026-11-22** in `52225ebe4` (patch-id `6602977fa4dbd8ae5e6110faa51aad6f8a53089e`): the refusal now lists up to three jobs of that handle whose server is gone and which still run (pid, start time, log, command cut to 100 characters), read from the job records, and says to wait for the job or stop it before a re-run. A record of a live server is another session's and is not listed; the record directory is read only when it is owner-only. With no such job the hint is the plain advice. Checked by tests and four mutants, not on a live `/mcp` reconnect.\n\n**What I did:** Found the orphan by its working directory and its log file under the cache directory, then waited on its process id. No second gate was started.
 
 **Second finding, same call:** Filing this very note failed once. The shell command line held the literal handle text, and the gate that scans for `@bg_` handles ran before the shell and refused the call with the same expired-handle error. The hint does offer a quoted heredoc, which is what this note uses. A note about a handle cannot be written with `--body` on the command line.
 

@@ -3,21 +3,31 @@
 //! ([`resolve`]) and the one-line clip of a title. They read the folder of the collection through
 //! `load_collection_lenient` and the entry files in it, so they need no catalog, no server and no
 //! Python. An entry file that cannot be read does not close the box: it is named, with its reason.
+//! `find --meaning` is the one read that asks the semantic index: it goes through the `doc` door,
+//! which is async ([`find_through`]), and takes no write lock.
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
 use super::core::CORE;
+use super::door::LibrarianDoor;
+use super::names::live_keys;
 use super::not_done;
-use crate::cli::hot_view::Outcome;
+use super::root::{declares_topics, topic_counts};
+use crate::cli::hot_view::{one_line, Outcome};
 use crate::librarian::frontmatter;
-use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
+use crate::librarian::lifecycle::collection::{
+    load_collection_lenient, CollectionLoadError, LoadedCollection, Unread,
+};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
-use crate::memory::intent::boxes::{entry_section_heading, normalise};
+use crate::memory::intent::boxes::{
+    box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
+};
 use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
+use crate::tools::RecoverableError;
 
 /// The longest title a `list` line shows, in characters, the `…` that marks a cut included.
 const TITLE_CLIP: usize = 100;
@@ -29,6 +39,10 @@ const HEADING_LIST: usize = 40;
 const MATCH_CLIP: usize = 120;
 /// The longest path an unread-file line shows, in characters, the `…` that marks a cut included.
 pub(crate) const UNREAD_PATH_CLIP: usize = 200;
+/// The longest reason `find` without a key gives for a box it could not search, in characters.
+const REASON_CLIP: usize = 160;
+/// The most topics the `topics:` line of `list` names; `--json` lists every one.
+const TOPIC_LIST: usize = 20;
 
 /// One entry of a box and whether it is live.
 pub struct Row<'a> {
@@ -102,7 +116,7 @@ pub(crate) fn clipped_to(text: &str, max: usize) -> String {
 }
 /// The files of `node().unparsed` that `loaded.unread` does not name: an unread file is in both
 /// lists, and the read verbs say it once, with its reason, as unread.
-fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
+pub(crate) fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
     loaded
         .node()
         .unparsed
@@ -112,7 +126,7 @@ fn unparsed_only(loaded: &LoadedCollection) -> Vec<&String> {
 }
 
 /// The `unread` array of a `--json` answer: `{path, reason}` per file.
-pub(super) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
+pub(crate) fn unread_json(unread: &[Unread]) -> Vec<serde_json::Value> {
     unread
         .iter()
         .map(|u| json!({"path": u.rel_path, "reason": u.reason}))
@@ -235,6 +249,8 @@ fn tie(wanted: &str, many: &[&Row<'_>]) -> String {
 struct ListArgs {
     status: Option<String>,
     all: bool,
+    /// Keep the entries whose `tags` hold this word.
+    tag: Option<String>,
 }
 
 /// The arguments after `list`, or the reason one is refused.
@@ -242,6 +258,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
     let mut out = ListArgs {
         status: None,
         all: false,
+        tag: None,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -256,9 +273,14 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
                     ))
                 }
             },
-            other => match other.strip_prefix("--status=") {
-                Some(word) => out.status = Some(word.to_string()),
-                None => {
+            "--tag" => set_tag(&mut out.tag, rest.next().map(String::as_str), "list")?,
+            other => match (
+                other.strip_prefix("--status="),
+                other.strip_prefix("--tag="),
+            ) {
+                (Some(word), _) => out.status = Some(word.to_string()),
+                (_, Some(word)) => set_tag(&mut out.tag, Some(word), "list")?,
+                (None, None) => {
                     return Err(format!(
                         "`list` takes no argument {other:?}; usage: {}",
                         usage("list")
@@ -270,11 +292,68 @@ fn list_args(args: &[String]) -> Result<ListArgs, String> {
     Ok(out)
 }
 
+/// Store the word of `--tag` in `slot`, or the refusal: the word is missing or empty, or `--tag` is
+/// given twice (one tag per call). `verb` is the verb whose usage the refusal ends with.
+fn set_tag(slot: &mut Option<String>, word: Option<&str>, verb: &str) -> Result<(), String> {
+    let word = word.map(str::trim).filter(|w| !w.is_empty());
+    let Some(word) = word else {
+        return Err(format!("`--tag` needs a tag word; usage: {}", usage(verb)));
+    };
+    if slot.is_some() {
+        return Err(format!(
+            "`--tag` is given twice; one tag per call; usage: {}",
+            usage(verb)
+        ));
+    }
+    *slot = Some(word.to_string());
+    Ok(())
+}
+
+/// Whether the entry carries `tag` (any entry when `tag` is `None`).
+fn has_tag(row: &Row<'_>, tag: Option<&str>) -> bool {
+    tag.is_none_or(|t| row.node.meta.tags.iter().any(|x| x == t))
+}
+
+/// The tags the entries of the box carry, sorted and without repeats, as the clause a refusal to find
+/// anything adds: `tags in use: a, b`, or `no entry carries a tag`.
+fn tags_in_use(rows: &[Row<'_>]) -> String {
+    let mut tags: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.node.meta.tags.iter().map(String::as_str))
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    if tags.is_empty() {
+        "no entry carries a tag".to_string()
+    } else {
+        format!("tags in use: {}", tags.join(", "))
+    }
+}
+
+/// The `topics:` line of `list`: each topic with its count, most held first, at most
+/// [`TOPIC_LIST`] of them and then how many more; `topics: none` when no live entry holds one.
+fn topics_line(topics: &[(String, usize)]) -> String {
+    if topics.is_empty() {
+        return "topics: none\n".to_string();
+    }
+    let mut named: Vec<String> = topics
+        .iter()
+        .take(TOPIC_LIST)
+        .map(|(topic, count)| format!("{topic} ({count})"))
+        .collect();
+    if topics.len() > TOPIC_LIST {
+        named.push(format!("and {} more", topics.len() - TOPIC_LIST));
+    }
+    format!("topics: {}\n", named.join(", "))
+}
+
 /// `list`: the live entries of the box `key`, one line each, newest first, then a footer that
 /// counts what is not shown and names the flag that shows it. `--status S` keeps one status (a
 /// terminal one is shown when asked for by name; archived entries still need `--all`). An entry
 /// file that does not parse is counted in the footer, which names `check`; an entry file that
-/// cannot be read is counted and named there with its reason (and in `unread` of `--json`).
+/// cannot be read is counted and named there with its reason (and in `unread` of `--json`). A box
+/// whose schema declares `topics` as a list gets a `topics:` line after the footer that sums the
+/// topics of its live entries ([`topics_line`]), and `topics: [{topic, count}]` in `--json`.
 pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
     let opts = match list_args(&args) {
@@ -305,28 +384,32 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 row.live
             }
     };
-    // The status asked for, when there is one: the rows of other statuses are not what `--all`
-    // would add, so they are counted in neither hidden number.
-    let of_status = |row: &Row<'_>| {
+    // The status and the tag asked for, when there are any: the rows of other statuses or other tags
+    // are not what `--all` would add, so they are counted in neither hidden number.
+    let asked_for = |row: &Row<'_>| {
         opts.status
             .as_deref()
             .is_none_or(|word| row.node.meta.status == word)
+            && has_tag(row, opts.tag.as_deref())
     };
     let shown: Vec<&Row<'_>> = all
         .iter()
         .filter(|row| searched(row))
-        .filter(|row| of_status(row))
+        .filter(|row| asked_for(row))
         .collect();
     let live = all.iter().filter(|row| row.live).count();
     // A row that is not live and not archived is terminal.
     let hidden_terminal = all
         .iter()
-        .filter(|row| of_status(row) && !searched(row) && !row.node.archived)
+        .filter(|row| asked_for(row) && !searched(row) && !row.node.archived)
         .count();
     let hidden_archived = all
         .iter()
-        .filter(|row| of_status(row) && !searched(row) && row.node.archived)
+        .filter(|row| asked_for(row) && !searched(row) && row.node.archived)
         .count();
+    // The topics in use, for a box that declares them: the live entries, whatever was asked for.
+    let topics = declares_topics(&node.schema)
+        .then(|| topic_counts(all.iter().filter(|row| row.live).map(|row| &row.node.meta)));
 
     let stdout = if json {
         let entries: Vec<_> = shown
@@ -339,17 +422,25 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                     "kind": row.node.meta.entry_kind,
                     "path": row.node.rel_path,
                     "archived": row.node.archived,
+                    "tags": row.node.meta.tags,
                 })
             })
             .collect();
-        let value = json!({
+        let mut value = json!({
             "shown": true,
             "key": key,
+            "tag": opts.tag,
             "entries": entries,
             "hidden": {"terminal": hidden_terminal, "archived": hidden_archived},
             "unparsed": unparsed_only(&loaded),
             "unread": unread_json(&loaded.unread),
         });
+        if let Some(topics) = &topics {
+            value["topics"] = topics
+                .iter()
+                .map(|(topic, count)| json!({"topic": topic, "count": count}))
+                .collect();
+        }
         format!("{value}\n")
     } else {
         let mut text = String::new();
@@ -361,11 +452,20 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
                 clipped(&row.node.meta.title)
             ));
         }
-        if let (true, Some(word)) = (shown.is_empty(), &opts.status) {
+        if shown.is_empty() && (opts.status.is_some() || opts.tag.is_some()) {
             let searched_count = all.iter().filter(|row| searched(row)).count();
+            let asked = match (&opts.status, &opts.tag) {
+                (Some(word), Some(tag)) => format!("the status {word} and the tag {tag}"),
+                (Some(word), None) => format!("the status {word}"),
+                (None, Some(tag)) => format!("the tag {tag}"),
+                (None, None) => unreachable!("one of the two is set"),
+            };
             text.push_str(&format!(
-                "no entry has the status {word} among the {searched_count} entries searched"
+                "no entry has {asked} among the {searched_count} entries searched"
             ));
+            if opts.tag.is_some() {
+                text.push_str(&format!("; {}", tags_in_use(&all)));
+            }
             if hidden_archived > 0 {
                 text.push_str(&format!(
                     "; --all searches the {hidden_archived} archived ones too"
@@ -381,6 +481,9 @@ pub fn list(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outco
             )
         };
         text.push_str(&format!("{live} live of {} entries; {tail}\n", all.len()));
+        if let Some(topics) = &topics {
+            text.push_str(&topics_line(topics));
+        }
         let unparsed = unparsed_only(&loaded);
         if !unparsed.is_empty() {
             text.push_str(&format!(
@@ -609,25 +712,60 @@ fn heading_list(headings: &[String]) -> String {
 struct FindArgs {
     text: String,
     all: bool,
+    /// Search only the entries whose `tags` hold this word.
+    tag: Option<String>,
 }
 
 /// The arguments after `find`: `--all` is the flag, and every other argument is the text, joined
-/// with one space. Text that is empty or only white space is refused.
+/// with one space. Text that is empty or only white space is refused. An argument that is the
+/// misspelling of the semantic search is refused too, and nothing is searched: `--meaning=<query>`
+/// (the query is the next argument of `--meaning`) and `--limit` or `--limit=N` (it belongs to
+/// `--meaning`). There is no way to look for such a text, since every other argument is text and
+/// there is no escape; each refusal names the right spelling.
 fn find_args(args: &[String]) -> Result<FindArgs, String> {
-    let all = args.iter().any(|a| a == "--all");
-    let text = args
-        .iter()
-        .filter(|a| *a != "--all")
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
+    for arg in args {
+        let why = if arg.starts_with("--meaning=") {
+            format!(
+                "{} is not a flag: `--meaning` takes the query as the next argument, \
+                 `--meaning \"<query>\"`",
+                clipped(arg)
+            )
+        } else if arg == "--limit" || arg.starts_with("--limit=") {
+            format!(
+                "{} belongs to `--meaning`, and no `--meaning` is given: \
+                 `--meaning \"<query>\"` takes `--limit N`",
+                clipped(arg)
+            )
+        } else {
+            continue;
+        };
+        return Err(format!(
+            "nothing was searched: {why}; usage: {}",
+            usage("find")
+        ));
+    }
+    let mut all = false;
+    let mut tag = None;
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--all" => all = true,
+            "--tag" => set_tag(&mut tag, rest.next().map(String::as_str), "find")?,
+            other => match other.strip_prefix("--tag=") {
+                Some(word) => set_tag(&mut tag, Some(word), "find")?,
+                None => words.push(other),
+            },
+        }
+    }
+    let text = words.join(" ");
     if text.trim().is_empty() {
         return Err(format!(
             "`find` needs a text to look for; usage: {}",
             usage("find")
         ));
     }
-    Ok(FindArgs { text, all })
+    Ok(FindArgs { text, all, tag })
 }
 
 /// The first line of `body` that holds `needle` (already lowercase, compared with the line in
@@ -657,8 +795,11 @@ fn find_in(
     let all = rows(loaded);
     // A literal, case-insensitive substring: both sides in lowercase, no pattern built.
     let needle = opts.text.to_lowercase();
-    let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) =
-        all.iter().partition(|row| opts.all || row.live);
+    // With `--tag`, an entry of another tag is neither searched nor left out: `--all` would not add it.
+    let (searched, left_out): (Vec<&Row<'_>>, Vec<&Row<'_>>) = all
+        .iter()
+        .filter(|row| has_tag(row, opts.tag.as_deref()))
+        .partition(|row| opts.all || row.live);
     // A row that is left out and not archived is terminal.
     let not_terminal = left_out.iter().filter(|row| !row.node.archived).count();
     let not_archived = left_out.len() - not_terminal;
@@ -705,6 +846,7 @@ fn find_in(
             "shown": true,
             "key": key,
             "text": opts.text,
+            "tag": opts.tag,
             "hits": hits,
             "searched": searched.len(),
             "not_searched": {"terminal": not_terminal, "archived": not_archived},
@@ -731,6 +873,12 @@ fn find_in(
         }
         // The scope: what was searched, what was left out and the flag that adds it.
         let mut scope = vec!["title and body".to_string()];
+        if let Some(tag) = &opts.tag {
+            scope.push(format!("tag {tag}"));
+            if searched.is_empty() && left_out.is_empty() {
+                scope.push(format!("no entry has the tag; {}", tags_in_use(&all)));
+            }
+        }
         if not_read > 0 {
             let files = if not_read == 1 { "file" } else { "files" };
             scope.push(format!("{not_read} {files} not read"));
@@ -768,12 +916,524 @@ fn find_in(
 /// was left out and the flag that adds it. No hit is exit 0.
 pub fn find(root: &Path, key: &str, args: &[String], json: bool) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
+    // A semantic query goes through the async door of `run`; this path reads the folder only.
+    if asks_for_meaning(&args) {
+        return Ok(not_done(
+            json,
+            "`--meaning` asks the semantic index through the `doc` door, which runs in `run`, \
+             not in `evaluate`: nothing is searched here",
+        ));
+    }
     let opts = match find_args(&args) {
         Ok(opts) => opts,
         Err(why) => return Ok(not_done(json, &why)),
     };
     let loaded = load_collection_lenient(root, key)?;
     Ok(find_in(root, key, &loaded, &opts, json))
+}
+/// `find` without a box key: the live entries of every live box whose title or body holds the text,
+/// as [`find`] reads one box. A hit line is `<box>  <entry key>  <status>  <title>`, then
+/// `  L<n>: <the first matching line>` when the match is in the body. A box that cannot be loaded
+/// does not stop the search: it is named, with its reason, as `not searched:` and in the scope line,
+/// which is always the last line and says how many entries of how many boxes were searched, what
+/// `--all` adds and which entry files do not parse (per box, with the count). In `--json`,
+/// `unparsed` lists those paths for every box, as single-box `find` and `list` do, `unparsed_count`
+/// counts them and `unparsed_boxes` groups them by box. `--meaning` searches
+/// one box and is refused. No hit is exit 0.
+pub fn find_all(root: &Path, args: &[String], json: bool) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    if asks_for_meaning(&args) {
+        return Ok(not_done(
+            json,
+            "find --meaning searches one box; give its key: codescout box <key> find --meaning <text>",
+        ));
+    }
+    let opts = match find_args(&args) {
+        Ok(opts) => opts,
+        Err(why) => return Ok(not_done(json, &why)),
+    };
+    let count = |v: &serde_json::Value, path: &str| -> usize {
+        v.pointer(path)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    };
+    let mut hits: Vec<serde_json::Value> = Vec::new();
+    // `(box, line)` of each file a loaded box could not read.
+    let mut unread: Vec<(String, String)> = Vec::new();
+    let mut unread_all: Vec<serde_json::Value> = Vec::new();
+    let mut not_searched: Vec<(String, String)> = Vec::new();
+    // `(box, unparsed files)` of each box with an entry file that does not parse.
+    let mut unparsed: Vec<(String, Vec<String>)> = Vec::new();
+    let (mut boxes, mut searched, mut terminal, mut archived, mut not_read) = (0, 0, 0, 0, 0);
+    for key in live_keys(root) {
+        let loaded = match load_collection_lenient(root, &key) {
+            Ok(loaded) => loaded,
+            Err(CollectionLoadError::NotFound(_) | CollectionLoadError::BadKey(_)) => continue,
+            Err(e) => {
+                not_searched.push((key, clipped_to(&one_line(&anyhow!(e)), REASON_CLIP)));
+                continue;
+            }
+        };
+        let one: serde_json::Value =
+            serde_json::from_str(&find_in(root, &key, &loaded, &opts, true).stdout)?;
+        boxes += 1;
+        searched += count(&one, "/searched");
+        terminal += count(&one, "/not_searched/terminal");
+        archived += count(&one, "/not_searched/archived");
+        not_read += count(&one, "/not_read");
+        let files: Vec<String> = one["unparsed"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !files.is_empty() {
+            unparsed.push((key.clone(), files));
+        }
+        for mut hit in one["hits"].as_array().cloned().unwrap_or_default() {
+            hit["box"] = json!(key);
+            hits.push(hit);
+        }
+        for file in &loaded.unread {
+            unread.push((key.clone(), unread_line(file)));
+        }
+        unread_all.extend(unread_json(&loaded.unread).into_iter().map(|mut u| {
+            u["box"] = json!(key);
+            u
+        }));
+    }
+    let unparsed_total: usize = unparsed.iter().map(|(_, files)| files.len()).sum();
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "text": opts.text,
+            "hits": hits,
+            "boxes_searched": boxes,
+            "searched": searched,
+            "not_searched": {"terminal": terminal, "archived": archived},
+            "not_searched_boxes": not_searched.iter()
+                .map(|(key, reason)| json!({"key": key, "reason": reason}))
+                .collect::<Vec<_>>(),
+            "not_read": not_read,
+            "unparsed": unparsed.iter()
+                .flat_map(|(_, files)| files.iter())
+                .collect::<Vec<_>>(),
+            "unparsed_count": unparsed_total,
+            "unparsed_boxes": unparsed.iter()
+                .map(|(key, files)| json!({"key": key, "count": files.len(), "files": files}))
+                .collect::<Vec<_>>(),
+            "unread": unread_all,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for hit in &hits {
+            text.push_str(&format!(
+                "{}  {}  {}  {}\n",
+                hit["box"].as_str().unwrap_or_default(),
+                hit["key"].as_str().unwrap_or_default(),
+                hit["status"].as_str().unwrap_or_default(),
+                clipped(hit["title"].as_str().unwrap_or_default())
+            ));
+            if let Some(n) = hit["line"].as_u64() {
+                text.push_str(&format!(
+                    "  L{n}: {}\n",
+                    clipped_to(hit["match"].as_str().unwrap_or_default(), MATCH_CLIP)
+                ));
+            }
+        }
+        for (key, line) in &unread {
+            text.push_str(&format!("not read: {key}: {line}\n"));
+        }
+        for (key, reason) in &not_searched {
+            text.push_str(&format!("not searched: {key}: {reason}\n"));
+        }
+        let mut scope = vec!["title and body".to_string()];
+        if not_read > 0 {
+            let files = if not_read == 1 { "file" } else { "files" };
+            scope.push(format!("{not_read} {files} not read"));
+        }
+        match unparsed_total {
+            0 => {}
+            n => {
+                let which: Vec<String> = unparsed
+                    .iter()
+                    .map(|(key, files)| format!("{key} ({})", files.len()))
+                    .collect();
+                let verb = if n == 1 {
+                    "file does not parse"
+                } else {
+                    "files do not parse"
+                };
+                scope.push(format!(
+                    "{n} {verb}: {}; codescout box <key> check",
+                    which.join(", ")
+                ));
+            }
+        }
+        let which = if opts.all {
+            scope.push("live, terminal and archived searched".to_string());
+            "entries"
+        } else {
+            scope.push(format!(
+                "{terminal} terminal and {archived} archived not searched: --all"
+            ));
+            "live entries"
+        };
+        match not_searched.len() {
+            0 => {}
+            n => {
+                let names: Vec<&str> = not_searched.iter().map(|(k, _)| k.as_str()).collect();
+                let word = if n == 1 { "box" } else { "boxes" };
+                scope.push(format!("{n} {word} not searched: {}", names.join(", ")));
+            }
+        }
+        text.push_str(&format!(
+            "{} of {searched} {which} of {boxes} {} hold \"{}\" ({})\n",
+            hits.len(),
+            if boxes == 1 { "box" } else { "boxes" },
+            clipped(&opts.text),
+            scope.join("; ")
+        ));
+        text
+    };
+    Ok(Outcome { code: 0, stdout })
+}
+
+/// The entries a `find --meaning` shows when `--limit` is not given: the number `memory(read, box,
+/// query)` shows too.
+const MEANING_SHOWN: usize = 5;
+
+/// What `find --meaning` was asked for.
+struct MeaningArgs {
+    query: String,
+    limit: usize,
+}
+
+/// Whether the `find` arguments ask the semantic index: `--meaning` is among them.
+pub(super) fn asks_for_meaning(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--meaning")
+}
+
+/// The arguments of `find` when `--meaning` is among them (`None`: it is not, and `find_args`
+/// reads them as the text to look for). `--meaning` takes the query as its value; `--limit N`
+/// (default [`MEANING_SHOWN`]) is the most entries shown. Anything else is refused: text next to
+/// `--meaning` would be a second question, and `--all` has nothing to add (archived entries are not
+/// searched by meaning and closed ones always are). Each refusal is one line that ends with the
+/// usage. A query cannot begin with `--`, and the text `--meaning` cannot be looked for by
+/// `find`, which reads it as this flag: both are said where they are refused.
+fn meaning_args(args: &[String]) -> Result<Option<MeaningArgs>, String> {
+    if !asks_for_meaning(args) {
+        return Ok(None);
+    }
+    let refuse = |why: String| format!("{why}; usage: {}", usage("find"));
+    let mut query: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--meaning" => {
+                if query.is_some() {
+                    return Err(refuse("`--meaning` is given twice".to_string()));
+                }
+                match rest.next() {
+                    None => {
+                        return Err(refuse(
+                            "`--meaning` takes the query as its value (to look for the text \
+                             `--meaning` itself, look for `meaning`)"
+                                .to_string(),
+                        ))
+                    }
+                    Some(value) if value.starts_with("--") => {
+                        return Err(refuse(format!(
+                            "`--meaning` takes the query as its value, and a query does not \
+                             begin with `--` (got {}); start it with a word",
+                            clipped(value)
+                        )))
+                    }
+                    Some(value) if value.trim().is_empty() => {
+                        return Err(refuse(
+                            "`--meaning` needs a query that is not empty".to_string(),
+                        ))
+                    }
+                    Some(value) => query = Some(value.clone()),
+                }
+            }
+            "--limit" => {
+                let value = rest.next().and_then(|v| v.parse::<usize>().ok());
+                match (limit, value) {
+                    (Some(_), _) => return Err(refuse("`--limit` is given twice".to_string())),
+                    (None, Some(n)) if n >= 1 => limit = Some(n),
+                    _ => {
+                        return Err(refuse(
+                            "`--limit` of `--meaning` takes a whole number of at least 1"
+                                .to_string(),
+                        ))
+                    }
+                }
+            }
+            "--all" => {
+                return Err(refuse(
+                    "`--all` does not apply to `--meaning`: archived entries are not searched by \
+                     meaning and closed ones always are"
+                        .to_string(),
+                ))
+            }
+            other => {
+                return Err(refuse(format!(
+                    "`--meaning` takes the query as its value, and {} is left over: quote the \
+                     query as one argument",
+                    clipped(other)
+                )))
+            }
+        }
+    }
+    // `asks_for_meaning` found the flag, and the loop set `query` for it or returned.
+    let query = query.unwrap_or_default();
+    Ok(Some(MeaningArgs {
+        query,
+        limit: limit.unwrap_or(MEANING_SHOWN),
+    }))
+}
+
+/// `find` of the box `key` through `door`: the folder path of [`find`] without `--meaning`, which
+/// never calls the door, and with it the entries the semantic index ranks ([`find_meaning`]).
+pub async fn find_through(
+    door: &dyn DocDoor,
+    key: &str,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    match meaning_args(&args) {
+        Ok(None) => find(door.root(), key, &args, json),
+        Ok(Some(opts)) => match worktree_meaning_refusal(door.root(), key, &opts, json) {
+            Some(refused) => Ok(refused),
+            None => find_meaning(door, key, &opts, json).await,
+        },
+        Err(why) => Ok(not_done(json, &why)),
+    }
+}
+
+/// The refusal of a `--meaning` query whose checkout `root` is a linked git worktree
+/// ([`linked_worktree`], the check the box writes ask): the semantic index covers the main
+/// checkout and never a worktree, so a query here would rank nothing whatever the box holds, and
+/// the answer would not say why. `None` for any other root. It runs before any door call.
+fn worktree_meaning_refusal(
+    root: &Path,
+    key: &str,
+    opts: &MeaningArgs,
+    json: bool,
+) -> Option<Outcome> {
+    let wt = linked_worktree(root)?;
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
+    Some(not_done(
+        json,
+        &format!(
+            "nothing was searched: the semantic query \"{}\" over box {key} needs the semantic \
+             index, which covers the main checkout {main} and not this linked worktree {checkout}; \
+             `codescout box {key} find <text>` reads this worktree's box folder, or run \
+             `codescout box --project {main} {key} find --meaning \"<query>\"` in the main checkout",
+            clipped(&opts.query)
+        ),
+    ))
+}
+
+/// `find` of the project at `root` for the arguments `args`, which hold `--meaning`: the context of
+/// `cli::open_ctx`, the `doc` door on it, and [`find_through`]. A query reads and writes nothing,
+/// so it takes no project write lock. An argument that is refused is refused before the context is
+/// opened.
+pub async fn find_by_meaning(
+    root: &Path,
+    key: &str,
+    args: &[String],
+    json: bool,
+) -> Result<Outcome> {
+    let (args, json) = without_json(args, json);
+    match meaning_args(&args) {
+        Err(why) => return Ok(not_done(json, &why)),
+        Ok(Some(opts)) => {
+            if let Some(refused) = worktree_meaning_refusal(root, key, &opts, json) {
+                return Ok(refused);
+            }
+        }
+        // The dispatcher (`is_meaning`) sends no such call here. One that arrives is the plain
+        // `find` through the same route, so a dispatch that sent every `find` here would need the
+        // context for it, which a test with a context that cannot open shows.
+        Ok(None) => {}
+    }
+    let ctx = super::write::context_of(root).await?;
+    let door = LibrarianDoor::new(&ctx)?;
+    find_through(&door, key, &args, json).await
+}
+
+/// The entries of the box `key` that the semantic index ranks for `opts.query`, best first, at most
+/// `opts.limit`: `box_query` through the door, which the memory route runs too. A query asks for
+/// meaning, not state, so a closed entry is ranked with the rest and each line carries its status;
+/// archived entries and other boxes are not searched. A box that cannot be opened is the error the
+/// folder path gives. A query that did not run (no embedding service, no vector store) is a refusal
+/// and not an empty answer: no index answered, so no entry was ruled out.
+async fn find_meaning(
+    door: &dyn DocDoor,
+    key: &str,
+    opts: &MeaningArgs,
+    json: bool,
+) -> Result<Outcome> {
+    let answer = match box_query(door, key, &opts.query, opts.limit).await {
+        Ok(answer) => answer,
+        Err(e) => {
+            // The box itself may be what cannot be opened: that is the refusal of the folder path.
+            let loaded = load_collection_lenient(door.root(), key)?;
+            let why = match e.downcast_ref::<RecoverableError>() {
+                Some(refusal) => refusal.message.clone(),
+                None => one_line(&e),
+            };
+            return Ok(not_done(
+                json,
+                &format!(
+                    "nothing was searched: the semantic query \"{}\" over box {key} (folder {}) \
+                     did not run, so no semantic index answered ({}); `codescout box {key} find \
+                     <text>` reads the box folder without one",
+                    clipped(&opts.query),
+                    loaded.dir,
+                    clipped_to(&why, 300)
+                ),
+            ));
+        }
+    };
+    // An answer with no entry says what the folder holds that the index did not rank: an entry
+    // that is not embedded is never ranked, and this is the only sign of it.
+    let unranked = match answer["entries"].as_array() {
+        Some(entries) if !entries.is_empty() => 0,
+        _ => load_collection_lenient(door.root(), key).map_or(0, |loaded| {
+            rows(&loaded)
+                .iter()
+                .filter(|row| !row.node.archived)
+                .count()
+        }),
+    };
+    Ok(meaning_outcome(
+        door.root(),
+        key,
+        opts,
+        &answer,
+        unranked,
+        json,
+    ))
+}
+
+/// `abs` (an absolute `/`-separated path) relative to `root`; `abs` itself when it is not under it.
+fn relative_to(root: &Path, abs: &str) -> String {
+    let root = crate::util::fs::to_forward_slash(root);
+    abs.strip_prefix(root.as_str())
+        .map_or(abs, |rest| rest.trim_start_matches('/'))
+        .to_string()
+}
+
+/// The answer of [`find_meaning`] for the `box_query` answer `answer`: one line per entry
+/// (`<key>  <status>  <title>`, the key being the file name without `.md`), then the scope: how many
+/// entries came back, the folder of the semantic index, what it includes and leaves out, and, when
+/// `box_query` says rows past the page were not seen, that more may match. No entry is exit 0.
+fn meaning_outcome(
+    root: &Path,
+    key: &str,
+    opts: &MeaningArgs,
+    answer: &serde_json::Value,
+    unranked: usize,
+    json: bool,
+) -> Outcome {
+    let hits: Vec<serde_json::Value> = answer["entries"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|entry| {
+            let path = entry["path"].as_str().unwrap_or_default();
+            let stem = Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            json!({
+                "key": stem,
+                "status": entry["status"],
+                "title": entry["title"],
+                "path": relative_to(root, path),
+            })
+        })
+        .collect();
+    let has_more = answer["has_more"].as_bool().unwrap_or(false);
+    let unparsed = answer["unparsed"].as_array().map_or(0, Vec::len);
+    let unread: &[serde_json::Value] = answer["unread"].as_array().map_or(&[][..], Vec::as_slice);
+    let dir = relative_to(root, answer["dir"].as_str().unwrap_or_default());
+    let mut scope = vec![
+        format!("semantic index of {dir}"),
+        "closed entries included".to_string(),
+        "archived entries and other boxes not searched".to_string(),
+    ];
+    if !unread.is_empty() {
+        let files = if unread.len() == 1 { "file" } else { "files" };
+        scope.push(format!("{} {files} not read", unread.len()));
+    }
+    match unparsed {
+        0 => {}
+        1 => scope.push(format!("1 file does not parse: codescout box {key} check")),
+        n => scope.push(format!("{n} files do not parse: codescout box {key} check")),
+    }
+    if unranked > 0 {
+        let entries = if unranked == 1 { "entry" } else { "entries" };
+        scope.push(format!(
+            "none of the {unranked} {entries} of the folder ranked, and an entry the index has not \
+             embedded is never ranked: codescout box {key} find <text> reads the folder"
+        ));
+    }
+    if has_more {
+        scope.push(format!(
+            "more entries may match than the {} shown: raise --limit, or ask a narrower query",
+            opts.limit
+        ));
+    }
+    let scope = scope.join("; ");
+    let stdout = if json {
+        let value = json!({
+            "shown": true,
+            "key": key,
+            "meaning": opts.query,
+            "limit": opts.limit,
+            "hits": hits,
+            "has_more": has_more,
+            "scope": scope,
+            "unparsed": answer["unparsed"].as_array().cloned().unwrap_or_default(),
+            "unread": unread,
+        });
+        format!("{value}\n")
+    } else {
+        let mut text = String::new();
+        for hit in &hits {
+            text.push_str(&format!(
+                "{}  {}  {}\n",
+                hit["key"].as_str().unwrap_or_default(),
+                hit["status"].as_str().unwrap_or_default(),
+                clipped(hit["title"].as_str().unwrap_or_default())
+            ));
+        }
+        for file in unread {
+            text.push_str(&format!(
+                "not read: {}: {}\n",
+                clipped_to(file["path"].as_str().unwrap_or_default(), UNREAD_PATH_CLIP),
+                clipped(file["reason"].as_str().unwrap_or_default())
+            ));
+        }
+        let entries = if hits.len() == 1 { "entry" } else { "entries" };
+        text.push_str(&format!(
+            "{} {entries} of {key} ranked for \"{}\" ({scope})\n",
+            hits.len(),
+            clipped(&opts.query)
+        ));
+        text
+    };
+    Outcome { code: 0, stdout }
 }
 
 #[cfg(test)]
@@ -1068,6 +1728,7 @@ mod tests {
                 "kind": "f",
                 "path": "docs/trackers/ledgers/k/2026-11-05-new.md",
                 "archived": false,
+                "tags": [],
             })
         );
         assert_eq!(
@@ -1118,6 +1779,95 @@ mod tests {
         let out = call(&r, Some("nope"), Some("list"), &[], false, false);
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT SHOWN — "), "{out:?}");
+    }
+    /// A ledger `t` whose schema declares `topics` as a list, with the given entries: each is
+    /// `(stem, status, the topics line or "")`.
+    fn topics_box(entries: &[(&str, &str, &str)]) -> Repo {
+        let r = Repo::new();
+        r.write(
+            "docs/trackers/ledgers/t/readme.md",
+            "---\ntitle: T\nentry_kinds: [f]\nfields:\n  topics:\n    type: list\nstatuses: {open: open, fixed: terminal}\ninitial_status: open\n---\n",
+        );
+        for (stem, status, topics) in entries {
+            r.write(
+                &format!("docs/trackers/ledgers/t/{stem}.md"),
+                &format!("---\nentry_kind: f\ntitle: {stem}\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{topics}---\n"),
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn list_sums_the_topics_of_the_live_entries_when_the_box_declares_them() {
+        let r = topics_box(&[
+            ("a", "open", "topics: [\"Gate \"]\n"),
+            ("b", "open", "topics: [gate]\n"),
+            ("c", "open", "topics: [docs]\n"),
+            // A string, not a list: no topic.
+            ("d", "open", "topics: gate\n"),
+            // A terminal entry is not live: its topic is not counted.
+            ("e", "fixed", "topics: [gate, old]\n"),
+        ]);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.starts_with("topics: "))
+                .collect::<Vec<_>>(),
+            [&"topics: gate (2), docs (1)"],
+            "{out:?}"
+        );
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(
+            parse(&out)["topics"],
+            serde_json::json!([{"topic": "gate", "count": 2}, {"topic": "docs", "count": 1}])
+        );
+    }
+
+    #[test]
+    fn the_topics_line_names_at_most_twenty_and_counts_the_rest() {
+        // 22 topics: `t00` held by three entries, `t01` by two, the other twenty by one each.
+        let mut entries: Vec<(String, String)> = (0..22)
+            .map(|i| (format!("e{i:02}"), format!("topics: [t{i:02}]\n")))
+            .collect();
+        entries.push(("x1".into(), "topics: [t00, t01]\n".into()));
+        entries.push(("x2".into(), "topics: [t00]\n".into()));
+        let borrowed: Vec<(&str, &str, &str)> = entries
+            .iter()
+            .map(|(s, t)| (s.as_str(), "open", t.as_str()))
+            .collect();
+        let r = topics_box(&borrowed);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("topics: "))
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert!(
+            line.starts_with("topics: t00 (3), t01 (2), t02 (1), t03 (1), "),
+            "{line}"
+        );
+        assert!(line.ends_with(", t19 (1), and 2 more"), "{line}");
+        // JSON is for programs: every topic.
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(parse(&out)["topics"].as_array().unwrap().len(), 22);
+    }
+
+    #[test]
+    fn a_box_that_declares_no_topics_lists_no_topics() {
+        let r = box_of_four();
+        let out = list_of(&r, &[]);
+        assert!(!out.stdout.contains("topics"), "{out:?}");
+        let out = call(&r, Some("k"), Some("list"), &[], false, true);
+        assert!(parse(&out).get("topics").is_none(), "{out:?}");
+        // Declared, but no live entry holds a topic.
+        let r = topics_box(&[("a", "open", "")]);
+        let out = call(&r, Some("t"), Some("list"), &[], false, false);
+        assert!(out.stdout.contains("\ntopics: none\n"), "{out:?}");
+        let out = call(&r, Some("t"), Some("list"), &[], false, true);
+        assert_eq!(parse(&out)["topics"], serde_json::json!([]));
     }
 
     #[test]
@@ -1692,6 +2442,209 @@ mod tests {
     fn find_of(r: &Repo, rest: &[&str]) -> Outcome {
         call(r, Some("k"), Some("find"), rest, false, false)
     }
+    /// `find_all` in `r` for `rest`.
+    fn find_all_of(r: &Repo, rest: &[&str], json: bool) -> Outcome {
+        let args: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+        find_all(r.path(), &args, json).unwrap()
+    }
+
+    #[test]
+    fn find_all_names_the_box_of_each_hit() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("runtime");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.entry_with(
+            "runtime",
+            "2026-11-06-r1",
+            "lock wait",
+            "open",
+            "2026-11-06",
+            false,
+        );
+        r.entry_with(
+            "a",
+            "2026-11-07-a2",
+            "unrelated",
+            "open",
+            "2026-11-07",
+            false,
+        );
+        let out = find_all_of(&r, &["lock"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert!(
+            lines.contains(&"a  2026-11-05-a1  open  lock wait"),
+            "{out:?}"
+        );
+        assert!(
+            lines.contains(&"runtime  2026-11-06-r1  open  lock wait"),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("unrelated"), "{out:?}");
+        let scope = lines.last().unwrap();
+        assert!(
+            scope.starts_with("2 of 3 live entries of 2 boxes hold \"lock\""),
+            "{scope}"
+        );
+    }
+
+    #[test]
+    fn find_all_names_a_box_it_could_not_search_with_its_reason() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        r.write(
+            "docs/trackers/ledgers/bad/readme.md",
+            "---\ntitle: [unclosed\n---\n",
+        );
+        let out = find_all_of(&r, &["lock"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  open  lock wait\n"),
+            "{out:?}"
+        );
+        let line = out
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("not searched: bad: "))
+            .unwrap_or_else(|| panic!("{out:?}"));
+        assert!(line.contains("readme.md"), "{line}");
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(scope.contains("1 box not searched: bad"), "{scope}");
+        let json = parse(&find_all_of(&r, &["lock"], true));
+        assert_eq!(json["not_searched_boxes"][0]["key"], "bad", "{json}");
+        assert_eq!(json["hits"][0]["box"], "a", "{json}");
+        assert_eq!(json["hits"][0]["key"], "2026-11-05-a1", "{json}");
+    }
+    #[test]
+    fn find_all_names_the_files_that_do_not_parse_in_its_scope_and_json() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.ledger("b");
+        r.entry_with(
+            "a",
+            "2026-11-05-a1",
+            "lock wait",
+            "open",
+            "2026-11-05",
+            false,
+        );
+        // No `title` and no `created`: the file is no entry.
+        r.write(
+            "docs/trackers/ledgers/b/2026-11-06-bad.md",
+            "---\nentry_kind: f\nstatus: open\n---\n",
+        );
+        let out = find_all_of(&r, &["zzz"], false);
+        assert_eq!(out.code, 0, "{out:?}");
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(
+            scope.contains("1 file does not parse: b (1); codescout box <key> check"),
+            "{scope}"
+        );
+        let json = parse(&find_all_of(&r, &["zzz"], true));
+        // `unparsed` is the paths of every box, as single-box `find` and `list` give them; the
+        // count beside it.
+        assert_eq!(
+            json["unparsed"],
+            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            "{json}"
+        );
+        assert_eq!(json["unparsed_count"], 1, "{json}");
+        assert_eq!(json["unparsed_boxes"][0]["key"], "b", "{json}");
+        assert_eq!(json["unparsed_boxes"][0]["count"], 1, "{json}");
+        assert_eq!(
+            json["unparsed_boxes"][0]["files"],
+            serde_json::json!(["docs/trackers/ledgers/b/2026-11-06-bad.md"]),
+            "{json}"
+        );
+        // A tree whose files all parse says nothing of it.
+        let clean = Repo::new();
+        clean.ledger("a");
+        let out = find_all_of(&clean, &["zzz"], false);
+        assert!(!out.stdout.contains("do not parse"), "{out:?}");
+        let v = parse(&find_all_of(&clean, &["zzz"], true));
+        assert_eq!(v["unparsed"], serde_json::json!([]), "{v}");
+        assert_eq!(v["unparsed_count"], 0, "{v}");
+    }
+
+    #[test]
+    fn find_all_counts_the_terminal_and_archived_entries_of_every_box() {
+        let r = box_of_four();
+        r.ledger("b");
+        r.entry_with("b", "2026-11-01-b1", "B one", "open", "2026-11-01", false);
+        r.entry_with("b", "2026-11-02-b2", "B two", "fixed", "2026-11-02", false);
+        r.entry_with(
+            "b",
+            "2026-11-03-b3",
+            "B three",
+            "fixed",
+            "2026-11-03",
+            false,
+        );
+        r.entry_with("b", "2026-10-01-b4", "B four", "fixed", "2026-10-01", true);
+        // `k`: 2 live, 1 terminal, 1 archived; `b`: 1 live, 2 terminal, 1 archived.
+        let out = find_all_of(&r, &["zzz"], false);
+        let scope = out.stdout.lines().last().unwrap();
+        assert!(
+            scope.starts_with("0 of 3 live entries of 2 boxes hold \"zzz\""),
+            "{scope}"
+        );
+        assert!(
+            scope.contains("3 terminal and 2 archived not searched: --all"),
+            "{scope}"
+        );
+        let v = parse(&find_all_of(&r, &["zzz"], true));
+        assert_eq!(v["searched"], 3, "{v}");
+        assert_eq!(
+            v["not_searched"],
+            serde_json::json!({"terminal": 3, "archived": 2}),
+            "{v}"
+        );
+        // With `--all` every entry is searched.
+        let v = parse(&find_all_of(&r, &["zzz", "--all"], true));
+        assert_eq!(v["searched"], 8, "{v}");
+    }
+
+    #[test]
+    fn find_all_takes_all_and_refuses_meaning_and_an_empty_text() {
+        let r = Repo::new();
+        r.ledger("a");
+        r.entry_with("a", "2026-11-05-a1", "lock", "fixed", "2026-11-05", false);
+        let out = find_all_of(&r, &["lock"], false);
+        assert!(!out.stdout.contains("  fixed  "), "{out:?}");
+        let out = find_all_of(&r, &["lock", "--all"], false);
+        assert!(
+            out.stdout.contains("a  2026-11-05-a1  fixed  lock\n"),
+            "{out:?}"
+        );
+        let out = find_all_of(&r, &["--meaning", "q"], false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "NOT DONE — find --meaning searches one box; give its key: codescout box <key> find --meaning <text>\n"
+        );
+        let out = find_all_of(&r, &["  "], false);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with("NOT DONE — `find` needs a text"),
+            "{out:?}"
+        );
+    }
 
     #[test]
     fn find_matches_title_and_body_without_case() {
@@ -1800,6 +2753,41 @@ mod tests {
     }
 
     #[test]
+    fn find_refuses_a_meaning_equals_and_a_limit_without_meaning_and_searches_nothing() {
+        let r = box_of_four();
+        for rest in [
+            &["--meaning=retries"][..],
+            &["--limit", "3", "retries"][..],
+            &["--limit=3", "retries"][..],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.starts_with("NOT DONE — nothing was searched: "),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("`--meaning \"<query>\"`"),
+                "{rest:?}: {out:?}"
+            );
+        }
+        // `--json` is the same refusal.
+        let out = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["--limit", "3", "x"],
+            false,
+            true,
+        );
+        assert_eq!(out.code, 2);
+        assert_eq!(parse(&out)["done"], false);
+        // A text that merely holds the words is still searched.
+        let out = find_of(&r, &["meaning", "limit"]);
+        assert_eq!(out.code, 0, "{out:?}");
+    }
+
+    #[test]
     fn find_reads_an_entry_whose_body_is_not_utf8_as_no_match_and_counts_it() {
         // The lenient loader refuses no box for an entry file that is not UTF-8, so a file that
         // `find_in` cannot read is one that changed after the box was loaded. The file is changed
@@ -1820,6 +2808,7 @@ mod tests {
         let opts = FindArgs {
             text: "needle".to_string(),
             all: false,
+            tag: None,
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         assert_eq!(out.code, 0, "{out:?}");
@@ -1905,6 +2894,7 @@ mod tests {
         let opts = FindArgs {
             text: "needle".to_string(),
             all: false,
+            tag: None,
         };
         let out = find_in(r.path(), "k", &loaded, &opts, false);
         let last = out.stdout.lines().last().unwrap();
@@ -2066,6 +3056,7 @@ mod tests {
                 "shown": true,
                 "key": "k",
                 "text": "needle",
+                "tag": null,
                 "hits": [
                     {"key": "2026-11-07-title", "status": "open", "title": "A needle title",
                      "path": "docs/trackers/ledgers/k/2026-11-07-title.md",
@@ -2177,5 +3168,804 @@ mod tests {
         );
         let json = parse(&call(&r, Some("k"), Some("find"), &["needle"], false, true));
         assert_eq!(json["hits"][0]["match"], line.as_str());
+    }
+
+    // ---- `find --meaning` ------------------------------------------------------------------
+
+    use crate::memory::intent::boxes::DocDoor;
+    use crate::tools::RecoverableError;
+    use serde_json::Value;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    /// The refusal `doc(find, semantic=…)` gives when no embedding service is configured.
+    const NO_EMBEDDER: &str =
+        "semantic search requires an embedding service, which is not configured";
+
+    /// A door that answers `doc(find, semantic=…)` as the librarian does: a page of rows in rank
+    /// order, each with the id, the absolute path, the title and the status of its artifact. The
+    /// readme of the box and a second chunk of the best entry are among them, as a real page has
+    /// them. It records every input it is given. `fails` is the refusal `doc` gives instead of a
+    /// page.
+    struct RankedDoor {
+        root: PathBuf,
+        /// `(file stem, status, title)`, best first.
+        ranked: Vec<(&'static str, &'static str, &'static str)>,
+        fails: Option<&'static str>,
+        calls: Mutex<Vec<Value>>,
+    }
+
+    impl RankedDoor {
+        fn new(r: &Repo, ranked: &[(&'static str, &'static str, &'static str)]) -> RankedDoor {
+            RankedDoor {
+                root: std::fs::canonicalize(r.path()).unwrap(),
+                ranked: ranked.to_vec(),
+                fails: None,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn failing(r: &Repo, why: &'static str) -> RankedDoor {
+            RankedDoor {
+                fails: Some(why),
+                ..RankedDoor::new(r, &[])
+            }
+        }
+
+        fn calls(&self) -> Vec<Value> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        fn row(&self, file: &str, status: &str, title: &str) -> Value {
+            let abs = self.root.join(format!("docs/trackers/ledgers/k/{file}.md"));
+            json!({
+                "id": crate::librarian::ids::artifact_id_from_abs(&abs),
+                "abs_path": crate::util::fs::to_forward_slash(&abs),
+                "title": title,
+                "status": status,
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for RankedDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.calls.lock().unwrap().push(input);
+            if let Some(why) = self.fails {
+                return Err(RecoverableError::with_hint(
+                    why,
+                    "Retry without the `semantic` param, or configure an embedder.",
+                )
+                .into());
+            }
+            let mut items = vec![self.row("readme", "", "L")];
+            for (i, (file, status, title)) in self.ranked.iter().enumerate() {
+                items.push(self.row(file, status, title));
+                if i == 0 {
+                    // The second chunk of the best entry: the entry is listed once, at its rank.
+                    items.push(self.row(file, status, title));
+                }
+            }
+            Ok(json!({ "items": items }))
+        }
+
+        fn root(&self) -> &Path {
+            &self.root
+        }
+    }
+
+    /// A door whose every call is a failure of the test: the folder path never reaches it.
+    struct PanicDoor {
+        root: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl DocDoor for PanicDoor {
+        async fn call(&self, input: Value) -> Result<Value> {
+            panic!("the door was called: {input}");
+        }
+
+        fn root(&self) -> &Path {
+            &self.root
+        }
+    }
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// `find` of the box `k` through `door` with `args`.
+    async fn found_through(door: &dyn DocDoor, args: &[&str], json: bool) -> Result<Outcome> {
+        find_through(door, "k", &strings(args), json).await
+    }
+
+    /// Every file under the box `k` with its bytes, in path order.
+    fn files_of_k(r: &Repo) -> Vec<(String, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut dirs = vec![r.path().join("docs/trackers/ledgers/k")];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() {
+                    dirs.push(e.path());
+                } else {
+                    files.push((
+                        e.path().display().to_string(),
+                        std::fs::read(e.path()).unwrap(),
+                    ));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[tokio::test]
+    async fn find_meaning_ranks_through_the_door_and_prints_key_status_title() {
+        let r = box_of_four();
+        let before = files_of_k(&r);
+        let door = RankedDoor::new(
+            &r,
+            &[
+                ("2026-11-03-done", "fixed", "Done one"),
+                ("2026-11-05-new", "open", "New one"),
+                ("2026-11-01-old", "open", "Old one"),
+            ],
+        );
+        let out = found_through(&door, &["--meaning", "how retries end"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        // One line per entry in rank order (the closed one included, once), then the scope.
+        assert_eq!(
+            out.stdout,
+            "2026-11-03-done  fixed  Done one\n\
+             2026-11-05-new  open  New one\n\
+             2026-11-01-old  open  Old one\n\
+             3 entries of k ranked for \"how retries end\" (semantic index of \
+             docs/trackers/ledgers/k; closed entries included; archived entries and other boxes \
+             not searched)\n"
+        );
+        // One read: `doc(find)` with the query, in the box folder. Nothing is written.
+        let calls = door.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0]["action"], "find", "{calls:?}");
+        assert_eq!(calls[0]["semantic"], "how retries end", "{calls:?}");
+        // The folder is repository-relative: the derived index compares a `rel_path` filter with
+        // the repository-relative path, the old catalog with the absolute one (both match it).
+        assert_eq!(
+            calls[0]["filter"]["rel_path"]["contains"], "docs/trackers/ledgers/k/",
+            "{calls:?}"
+        );
+        assert_eq!(files_of_k(&r), before, "a query writes nothing");
+    }
+
+    #[tokio::test]
+    async fn find_meaning_without_a_librarian_says_what_was_searched_and_that_nothing_was() {
+        let r = box_of_four();
+        let door = RankedDoor::failing(&r, NO_EMBEDDER);
+        let out = found_through(&door, &["--meaning", "how retries end"], false)
+            .await
+            .unwrap();
+        // A refusal, not an empty result: no index answered, so no entry was ruled out.
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+        let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+        for scope in [
+            "nothing was searched",
+            "\"how retries end\"",
+            "box k",
+            "docs/trackers/ledgers/k",
+            "semantic",
+            "no semantic index answered",
+            NO_EMBEDDER,
+            "codescout box k find <text>",
+        ] {
+            assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        }
+        // Under `--json` the same reason.
+        let out = found_through(&door, &["--meaning", "q", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["done"], false, "{v}");
+        assert!(v["not_done"].as_str().unwrap().contains("semantic"), "{v}");
+    }
+
+    #[tokio::test]
+    async fn find_without_meaning_never_calls_the_door() {
+        let r = box_of_four();
+        let door = PanicDoor {
+            root: std::fs::canonicalize(r.path()).unwrap(),
+        };
+        // Each is a `find` of part 1: a plain text and `--all`, with the answer the folder path
+        // gives.
+        for args in [&["one"][..], &["--all", "gone"], &["new", "--json"]] {
+            let out = found_through(&door, args, false).await.unwrap();
+            let direct = find(r.path(), "k", &strings(args), false).unwrap();
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            assert_eq!(out.stdout, direct.stdout, "{args:?}");
+        }
+        // `--limit` is a flag of `--meaning` only: without it the refusal is the folder path's, and
+        // the door is not called.
+        let out = found_through(&door, &["--limit", "3"], false)
+            .await
+            .unwrap();
+        let direct = find(r.path(), "k", &strings(&["--limit", "3"]), false).unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout, direct.stdout);
+        assert!(out.stdout.contains("nothing was searched"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn find_meaning_shows_at_most_limit_entries_and_says_more_may_match() {
+        let r = box_of_four();
+        let ranked = [
+            ("2026-11-05-new", "open", "New one"),
+            ("2026-11-01-old", "open", "Old one"),
+            ("2026-11-03-done", "fixed", "Done one"),
+        ];
+        let door = RankedDoor::new(&r, &ranked);
+        let out = found_through(&door, &["--meaning", "q", "--limit", "2"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "two entries and the scope: {out:?}");
+        assert!(lines[0].starts_with("2026-11-05-new  open  "), "{out:?}");
+        assert!(lines[1].starts_with("2026-11-01-old  open  "), "{out:?}");
+        assert!(
+            lines[2].contains("more entries may match than the 2 shown: raise --limit"),
+            "{out:?}"
+        );
+        // The default shows five: all three fit, nothing more is claimed.
+        let out = found_through(&door, &["--meaning", "q"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.stdout.lines().count(), 4, "{out:?}");
+        assert!(!out.stdout.contains("more entries may match"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn find_meaning_with_no_hit_is_exit_0_and_names_the_scope() {
+        let r = box_of_four();
+        let door = RankedDoor::new(&r, &[]);
+        let out = found_through(&door, &["--meaning", "zzz"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            out.stdout,
+            "0 entries of k ranked for \"zzz\" (semantic index of docs/trackers/ledgers/k; \
+             closed entries included; archived entries and other boxes not searched; none of the \
+             3 entries of the folder ranked, and an entry the index has not embedded is never \
+             ranked: codescout box k find <text> reads the folder)\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn find_meaning_json_is_one_object_with_the_shape() {
+        let r = box_of_four();
+        let door = RankedDoor::new(&r, &[("2026-11-03-done", "fixed", "Done one")]);
+        let out = found_through(&door, &["--meaning", "q", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let v = parse(&out);
+        assert_eq!(v["shown"], true, "{v}");
+        assert_eq!(v["key"], "k", "{v}");
+        assert_eq!(v["meaning"], "q", "{v}");
+        assert_eq!(v["limit"], 5, "{v}");
+        assert_eq!(v["has_more"], false, "{v}");
+        assert_eq!(
+            v["hits"],
+            json!([{
+                "key": "2026-11-03-done",
+                "status": "fixed",
+                "title": "Done one",
+                "path": "docs/trackers/ledgers/k/2026-11-03-done.md",
+            }]),
+            "{v}"
+        );
+        assert!(
+            v["scope"].as_str().unwrap().contains("semantic index"),
+            "{v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn find_meaning_refuses_what_it_cannot_read_and_never_calls_the_door() {
+        let r = box_of_four();
+        let door = PanicDoor {
+            root: std::fs::canonicalize(r.path()).unwrap(),
+        };
+        for args in [
+            &["--meaning"][..],
+            &["--meaning", "  "],
+            &["--meaning", "--limit", "3"],
+            &["--meaning", "q", "extra"],
+            &["extra", "--meaning", "q"],
+            &["--meaning", "q", "--all"],
+            &["--meaning", "q", "--limit"],
+            &["--meaning", "q", "--limit", "0"],
+            &["--meaning", "q", "--limit", "many"],
+            &["--meaning", "q", "--meaning", "r"],
+            &["--meaning", "q", "--tag", "x"],
+            &["--tag", "x", "--meaning", "q"],
+        ] {
+            let out = found_through(&door, args, false).await.unwrap();
+            assert_eq!(out.code, 2, "{args:?}: {out:?}");
+            let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+            assert_eq!(out.stdout.lines().count(), 1, "{args:?}: {out:?}");
+            assert!(reason.contains("--meaning"), "{args:?}: {reason}");
+            assert!(
+                reason.contains("usage: codescout box <key> find"),
+                "{args:?}: {reason}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn find_meaning_of_a_box_that_does_not_exist_names_the_box_not_the_index() {
+        let r = box_of_four();
+        let door = RankedDoor::failing(&r, NO_EMBEDDER);
+        let err = find_through(&door, "nope", &strings(&["--meaning", "q"]), false)
+            .await
+            .unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("nope"), "{text}");
+        assert!(!text.contains("semantic"), "{text}");
+    }
+
+    #[test]
+    fn find_meaning_on_the_synchronous_path_is_refused_and_searches_nothing() {
+        let r = box_of_four();
+        let out = find_of(&r, &["--meaning", "x"]);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
+        assert!(out.stdout.contains("runs in `run`"), "{out:?}");
+    }
+
+    /// `git <args>` in `dir` with an identity, offline, and without the variables that redirect git.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .arg("-C")
+            .arg(dir)
+            .args(args);
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn find_meaning_in_a_linked_worktree_refuses_before_any_door_call_and_plain_find_works() {
+        let r = box_of_four();
+        git_in(r.path(), &["add", "-A"]);
+        git_in(r.path(), &["commit", "-q", "-m", "first"]);
+        let wt = r.path().join("wt");
+        git_in(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
+        let checkout = crate::util::fs::to_forward_slash(&std::fs::canonicalize(&wt).unwrap());
+        let door = PanicDoor {
+            root: std::fs::canonicalize(&wt).unwrap(),
+        };
+
+        // A refusal that names the scope: no index covers this worktree. The door panics when
+        // called, so the check ran before any door call.
+        let out = found_through(&door, &["--meaning", "how retries end"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+        let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+        for scope in [
+            "nothing was searched",
+            "\"how retries end\"",
+            "box k",
+            &format!("main checkout {main}"),
+            &format!("linked worktree {checkout}"),
+            "`codescout box k find <text>` reads this worktree's box folder",
+            &format!("codescout box --project {main} k find --meaning"),
+        ] {
+            assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        }
+        // Under `--json` the same reason.
+        let out = found_through(&door, &["--meaning", "q", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            parse(&out)["not_done"]
+                .as_str()
+                .unwrap()
+                .contains("linked worktree"),
+            "{out:?}"
+        );
+
+        // The folder path of `find` reads this worktree's box, whatever the door.
+        let out = found_through(&door, &["one"], false).await.unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("2026-11-05-new  open  New one"),
+            "{out:?}"
+        );
+
+        // The main checkout is not affected: its query reaches the door.
+        let main_door = RankedDoor::new(&r, &[("2026-11-05-new", "open", "New one")]);
+        let out = found_through(&main_door, &["--meaning", "q"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-11-05-new  open  New one\n"),
+            "{out:?}"
+        );
+        assert_eq!(main_door.calls().len(), 1);
+    }
+
+    /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a vector store that
+    /// hold every entry of two boxes: the query lists the entries of the box asked for and no
+    /// entry of the other, each with its status, as `memory(box=…, query=…)` lists them.
+    #[tokio::test]
+    async fn find_meaning_through_the_librarian_door_ranks_the_entries_of_a_real_index() {
+        use super::super::door::LibrarianDoor;
+        use crate::librarian::artifact_store::test_support::InMemoryArtifactStore;
+        use crate::librarian::artifact_store::ArtifactVectorStore;
+        use crate::librarian::catalog::{chunk, Catalog};
+        use crate::librarian::embedding::EmbeddingService;
+        use crate::librarian::tools::TestToolContextBuilder;
+        use crate::librarian::workspace::{Root, WorkspaceConfig};
+        use crate::memory::intent::boxes::box_add;
+        use std::sync::Arc;
+
+        // One vector for every text: which entries come back is the filter's doing, not a model's.
+        const VECTOR: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+        struct UnitEmbedder;
+        #[async_trait::async_trait]
+        impl codescout_embed::Embedder for UnitEmbedder {
+            fn dimensions(&self) -> usize {
+                VECTOR.len()
+            }
+            async fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+                Ok(texts.iter().map(|_| VECTOR.to_vec()).collect())
+            }
+        }
+
+        let r = Repo::new();
+        let root = std::fs::canonicalize(r.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        for key in ["probe", "other"] {
+            r.write(
+                &format!("docs/trackers/ledgers/{key}/readme.md"),
+                "---\nkind: collection\ntitle: Box\nentry_kinds: [finding]\n\
+                 statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+            );
+        }
+        let project =
+            crate::librarian::current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let store = Arc::new(InMemoryArtifactStore::default());
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_embedding(Arc::new(EmbeddingService::new(Arc::new(UnitEmbedder))))
+            .with_artifact_store(store.clone())
+            .build();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        for (key, title) in [
+            ("probe", "Retry budget runs out"),
+            ("probe", "Backoff is too short"),
+            ("other", "Elsewhere"),
+        ] {
+            box_add(&door, key, "finding", title, "Body.\n", None)
+                .await
+                .unwrap_or_else(|e| panic!("adding {title}: {e:#}"));
+        }
+        // Chunk and embed every catalog row, as a reindex with an embedder does.
+        let rows: Vec<(String, String)> = {
+            let cat = ctx.catalog.lock();
+            let mut stmt = cat
+                .conn
+                .prepare("SELECT id, abs_path FROM artifact")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            rows
+        };
+        for (id, abs_path) in rows {
+            let text = std::fs::read_to_string(&abs_path).unwrap();
+            let chunks = {
+                let cat = ctx.catalog.lock();
+                let built = chunk::build_chunks(&id, &text, 2048, 0);
+                chunk::replace_chunks(&cat, &id, &built).unwrap()
+            };
+            for c in chunks {
+                store
+                    .upsert(
+                        &root.to_string_lossy(),
+                        &c.chunk_id,
+                        &c.artifact_id,
+                        &VECTOR,
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+
+        let out = find_through(&door, "probe", &strings(&["--meaning", "retries"]), false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        let lines: Vec<&str> = out.stdout.lines().collect();
+        assert_eq!(
+            lines.len(),
+            3,
+            "two entries of probe and the scope: {out:?}"
+        );
+        let mut hits: Vec<&str> = lines[..2].to_vec();
+        hits.sort();
+        assert!(
+            hits[0].ends_with("-backoff-is-too-short  open  Backoff is too short"),
+            "{out:?}"
+        );
+        assert!(
+            hits[1].ends_with("-retry-budget-runs-out  open  Retry budget runs out"),
+            "{out:?}"
+        );
+        assert!(
+            lines[2].starts_with("2 entries of probe ranked for \"retries\" (semantic index of "),
+            "{out:?}"
+        );
+        assert!(!out.stdout.contains("Elsewhere"), "{out:?}");
+    }
+
+    /// A box `k` of five entries with tags: `new` (system, harness-script), `old` (system), `done`
+    /// (terminal, system), `gone` (archived, harness-script) and `plain` (no tag).
+    fn tagged_box() -> Repo {
+        let r = Repo::new();
+        r.ledger("k");
+        for (dir, name, title, status, created, tags) in [
+            (
+                "",
+                "2026-11-05-new",
+                "New one",
+                "open",
+                "2026-11-05",
+                "[system, harness-script]",
+            ),
+            (
+                "",
+                "2026-11-01-old",
+                "Old one",
+                "open",
+                "2026-11-01",
+                "[system]",
+            ),
+            (
+                "",
+                "2026-11-03-done",
+                "Done one",
+                "fixed",
+                "2026-11-03",
+                "[system]",
+            ),
+            (
+                "archive/",
+                "2026-10-01-gone",
+                "Gone one",
+                "open",
+                "2026-10-01",
+                "[harness-script]",
+            ),
+            (
+                "",
+                "2026-11-02-plain",
+                "Plain one",
+                "open",
+                "2026-11-02",
+                "[]",
+            ),
+        ] {
+            r.write(
+                &format!("docs/trackers/ledgers/k/{dir}{name}.md"),
+                &format!(
+                    "---\nentry_kind: f\ntitle: {title}\nstatus: {status}\nstatus_since: {created}\n\
+                     created: {created}\ntags: {tags}\n---\n"
+                ),
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn list_tag_keeps_the_entries_that_carry_the_tag_and_counts_only_theirs_as_hidden() {
+        let r = tagged_box();
+        for rest in [&["--tag", "harness-script"][..], &["--tag=harness-script"]] {
+            let out = list_of(&r, rest);
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert_eq!(
+                out.stdout,
+                "2026-11-05-new  open  New one\n\
+                 3 live of 5 entries; 0 terminal and 1 archived are not shown (--all)\n",
+                "{rest:?}"
+            );
+        }
+        let out = list_of(&r, &["--tag", "system"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-new  open  New one\n\
+             2026-11-01-old  open  Old one\n\
+             3 live of 5 entries; 1 terminal and 0 archived are not shown (--all)\n"
+        );
+        let out = list_of(&r, &["--all", "--tag", "system"]);
+        assert_eq!(
+            out.stdout,
+            "2026-11-05-new  open  New one\n\
+             2026-11-03-done  fixed  Done one\n\
+             2026-11-01-old  open  Old one\n\
+             3 live of 5 entries; all shown\n"
+        );
+    }
+
+    #[test]
+    fn list_tag_that_no_entry_carries_names_the_tag_the_scope_and_the_tags_in_use() {
+        let r = tagged_box();
+        let out = list_of(&r, &["--tag", "nope"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the tag nope among the 3 entries searched; \
+                 tags in use: harness-script, system\n"
+            ),
+            "{out:?}"
+        );
+        let out = list_of(&r, &["--status", "open", "--tag", "nope"]);
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the status open and the tag nope among the 4 entries searched; \
+                 tags in use: harness-script, system\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn list_tag_combines_with_status_and_a_box_without_tags_says_so() {
+        let r = tagged_box();
+        let out = list_of(&r, &["--status", "fixed", "--tag", "system"]);
+        assert!(
+            out.stdout.starts_with("2026-11-03-done  fixed  Done one\n"),
+            "{out:?}"
+        );
+        let r = box_of_four();
+        let out = list_of(&r, &["--tag", "x"]);
+        assert!(
+            out.stdout.starts_with(
+                "no entry has the tag x among the 2 entries searched; no entry carries a tag\n"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn list_tag_without_a_word_is_refused_with_the_usage() {
+        let r = tagged_box();
+        for rest in [&["--tag"][..], &["--tag="], &["--tag", ""]] {
+            let out = list_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("`--tag` needs a tag word"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("--tag")
+                    && out.stdout.contains("usage: codescout box <key> list"),
+                "{rest:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_json_carries_the_tags_of_each_entry_and_the_tag_asked_for() {
+        let r = tagged_box();
+        let out = call(
+            &r,
+            Some("k"),
+            Some("list"),
+            &["--tag", "harness-script"],
+            false,
+            true,
+        );
+        let v = parse(&out);
+        assert_eq!(v["tag"], "harness-script");
+        assert_eq!(v["entries"][0]["tags"], json!(["system", "harness-script"]));
+        let v = parse(&list_of(&r, &["--json"]));
+        assert!(v["tag"].is_null(), "{v}");
+    }
+
+    #[test]
+    fn find_tag_searches_only_the_entries_that_carry_it() {
+        let r = tagged_box();
+        let last = "1 of 1 live entries of k hold \"one\" \
+                    (title and body; tag harness-script; 0 terminal and 1 archived not searched: --all)\n";
+        for rest in [
+            &["one", "--tag", "harness-script"][..],
+            &["--tag", "harness-script", "one"],
+            &["one", "--tag=harness-script"],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 0, "{rest:?}: {out:?}");
+            assert_eq!(
+                out.stdout,
+                format!("2026-11-05-new  open  New one\n{last}"),
+                "{rest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_tag_that_no_entry_carries_names_the_tag_and_the_tags_in_use() {
+        let r = tagged_box();
+        let out = find_of(&r, &["one", "--tag", "nope"]);
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(
+                "0 of 0 live entries of k hold \"one\" (title and body; tag nope; \
+                 no entry has the tag; tags in use: harness-script, system"
+            ),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn find_tag_without_a_word_or_without_a_text_is_refused_with_the_usage() {
+        let r = tagged_box();
+        for rest in [
+            &["one", "--tag"][..],
+            &["one", "--tag="],
+            &["--tag", "system"],
+        ] {
+            let out = find_of(&r, rest);
+            assert_eq!(out.code, 2, "{rest:?}: {out:?}");
+            assert!(out.stdout.starts_with("NOT DONE — "), "{rest:?}: {out:?}");
+            assert!(
+                out.stdout.contains("`--tag` needs a tag word")
+                    || out.stdout.contains("`find` needs a text"),
+                "{rest:?}: {out:?}"
+            );
+            assert!(
+                out.stdout.contains("usage: codescout box <key> find"),
+                "{rest:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_json_names_the_tag_asked_for() {
+        let r = tagged_box();
+        let out = call(
+            &r,
+            Some("k"),
+            Some("find"),
+            &["one", "--tag", "system"],
+            false,
+            true,
+        );
+        let v = parse(&out);
+        assert_eq!(v["tag"], "system");
+        assert!(parse(&find_of(&r, &["one", "--json"]))["tag"].is_null());
     }
 }

@@ -52,6 +52,24 @@ pub fn resolve(active_path: &Path, ws: &WorkspaceConfig) -> Option<CurrentProjec
     })
 }
 
+/// The current project for one call. An explicit `LIBRARIAN_CWD` (`env_cwd`) is taken as given.
+/// The process cwd is a place the shell happens to be in, so it resolves to the repository root at
+/// or above it: a call from `docs/issues` must find the same collections as one from the root.
+pub fn current_project_for(
+    env_cwd: Option<PathBuf>,
+    process_cwd: Option<PathBuf>,
+    ws: &WorkspaceConfig,
+) -> Option<CurrentProject> {
+    match env_cwd {
+        Some(cwd) => resolve(&cwd, ws),
+        None => {
+            let cwd = process_cwd?;
+            let start = std::fs::canonicalize(&cwd).ok()?;
+            resolve(&lookup_git_root(&start).unwrap_or(start), ws)
+        }
+    }
+}
+
 pub fn lookup_git_root(start: &Path) -> Option<PathBuf> {
     let mut cur = start;
     loop {
@@ -422,5 +440,43 @@ mod tests {
         };
         let cp = resolve(&wt, &ws).unwrap();
         assert_eq!(cp.umbrella.as_deref(), Some("u"));
+    }
+
+    // mutation: skip the walk to the git root for the process cwd; apply the walk to an explicit
+    // `LIBRARIAN_CWD` too; take the nearest `.git` below the repository instead of the nearest above.
+    #[test]
+    fn a_process_cwd_in_a_subfolder_resolves_to_the_repository_root() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let sub = tmp.path().join("docs/issues");
+        std::fs::create_dir_all(&sub).unwrap();
+        let cp = current_project_for(None, Some(sub), &WorkspaceConfig::default()).unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        assert_eq!(cp.abs_path, root);
+        assert_eq!(cp.git_root, root);
+    }
+
+    #[test]
+    fn an_explicit_cwd_is_taken_as_given_even_in_a_subfolder() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let sub = tmp.path().join("docs/issues");
+        std::fs::create_dir_all(&sub).unwrap();
+        let cp = current_project_for(
+            Some(sub.clone()),
+            Some(tmp.path().to_path_buf()),
+            &WorkspaceConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(cp.abs_path, std::fs::canonicalize(&sub).unwrap());
+    }
+
+    #[test]
+    fn a_process_cwd_outside_any_repository_stays_itself() {
+        let tmp = TempDir::new().unwrap();
+        let sub = tmp.path().join("a");
+        std::fs::create_dir_all(&sub).unwrap();
+        let cp = current_project_for(None, Some(sub.clone()), &WorkspaceConfig::default()).unwrap();
+        assert_eq!(cp.abs_path, std::fs::canonicalize(&sub).unwrap());
     }
 }

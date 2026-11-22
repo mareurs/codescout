@@ -1,30 +1,21 @@
 ---
-id: d25024261adb4d7c
-kind: bug
+kind: entry
 status: investigating
 title: Rust semantic retrieval surfaces standalone test attributes as entire chunks
-tags:
-- cluster/unclassified
-- effort-steering
-- retrieval
-topic: effort-steering
-opened: 2026-11-12
-owner: marius
+created: 2026-11-22
+entry_kind: bug
+log:
+- '2026-11-22 investigating created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 related:
 - c157bac9ef052351
 severity: medium
+status_since: 2026-11-22
 unverified: 'Minimal unrelated Rust repro now produces2standalone #[test] chunks among6stored chunks with source unchanged and owned cleanup. Current-main AST file is byte-identical to e6f07e9a6 by git diff, but current-main runtime and retrieval/repair effects remain untested.'
 ---
-
-# BUG: Standalone Rust test attributes occupy complete semantic results
 
 ## Summary
 
 On the projected Skim native cache, the query SkimItem trait text display preview output fuzzy matching returns three chunks whose entire content is a blank line plus #[test]. Repeating with detail_level:full returns those same complete chunks, so full formatting does not add a navigable declaration or behavior.
-
-## Class fit
-
-Unclassified retrieval/index-granularity issue: the code store includes standalone syntax decorations with no symbol or behavior context. This differs from missing vectors, stale Git state or failed source onboarding: file/vector/memory coverage is complete and actual LSP navigation works.
 
 ## Symptom (Effect)
 

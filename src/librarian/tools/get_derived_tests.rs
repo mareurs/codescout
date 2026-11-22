@@ -706,6 +706,40 @@ async fn get_on_a_derived_checkout_reports_superseded_freshness_when_the_status_
     assert_eq!(live["status"], "active", "{live}");
     assert_eq!(live["freshness"], "unknown", "no reviewed event: {live}");
 }
+/// The derived `get` reads a supersession from the whole history, as the old catalog's
+/// `has_kind` does: a `superseded_by` event section followed by a later `note` section keeps
+/// `freshness: "superseded"` though the status is `active` and the newest event is the note.
+///
+/// mutation: read only the newest event's kind for the derived `superseded`; drop the event-section
+/// half of `Derived::superseded` (keep only the status).
+#[tokio::test]
+async fn get_on_a_derived_checkout_reports_a_supersession_that_a_later_event_follows() {
+    use crate::librarian::catalog::event_text::{render_event_section, EventText};
+    let event = |id: &str, kind: &str, at: i64| EventText {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        created_at_ms: 1_794_637_800_000 + at * 60_000,
+        author: Some("alice".to_owned()),
+        anchor_commit: None,
+        head_commit: None,
+        parent: None,
+        resolves: None,
+        source: None,
+        mutates: Vec::new(),
+        payload: json!({"text": id}),
+    };
+    let mut text =
+        String::from("---\nkind: spec\nstatus: active\ntitle: Old\n---\n# Old\n\n## Events\n\n");
+    text.push_str(&render_event_section(&event("e1", "superseded_by", 0)));
+    text.push_str(&render_event_section(&event("e2", "note", 1)));
+    let (_tmp, root) = opted_in(&[("docs/old.md", &text)]);
+    let ctx = derived_ctx(plain(&root), &[]);
+
+    let old = got(&ctx, json!({"id": "old"})).await;
+    assert_eq!(old["status"], "active", "{old}");
+    assert_eq!(old["latest_event"]["kind"], "note", "{old}");
+    assert_eq!(old["freshness"], "superseded", "{old}");
+}
 
 /// The fixture of the `get` links tests (E4d-R6): `plan` cites `other` and the entry `R-1` of
 /// `ledger`; `other` and the keyless `docs/Bad_Name.md` cite `plan`. The old catalog holds a row

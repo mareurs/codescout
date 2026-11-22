@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: '`doc(find)` with `semantic` tells the caller that a short page is "every matching artifact that exists" when the KNN candidate cap was reached'
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
-unverified: 'Not established: the behaviour on the Qdrant backend (cap 8000; only the sqlite-vec backend was run); whether a real catalog reaches the cap in practice (the probe used 4100 chunk vectors of one axis; how many artifacts the live catalog holds was not counted); the `box_query` consequence (`has_more` false on a capped short page) is read from the code and was not run; that no test references the capped state in `find.rs` (the greps covered `src/librarian` and `docs/issues`). No fix exists, so there is no regression test.'
+unverified: 'RESOLVED: the cause is the dropped candidates_capped, read in the code and reproduced by the probe as a test on the sqlite-vec backend. Not run: the Qdrant backend, and a real catalog that reaches the cap.'
 ---
 
 ## Summary
@@ -45,14 +47,7 @@ Linux, Rust workspace, lean build, the in-memory catalog and the sqlite-vec arti
 
 ## Root cause
 
-Re-read by the filer on 2026-11-19:
-
-- `semantic_find` (`src/librarian/catalog/find.rs`) takes `k_cap = K_CAP.min(store.max_knn_k())` (`:356-357`, `K_CAP` is 8000), widens `k` until the page fills, and at the cap returns `exhausted: !enough` and `candidates_capped: !enough && capped && !store_exhausted` (`:476-477`). `SemanticPage.candidates_capped` (`:293`) is documented as "Candidate discovery reached its K budget with a short artifact page; farther candidates may still exist".
-- `find.rs` in the tools (`src/librarian/tools/find.rs:1008`) builds `starvation = (page.widenings, page.exhausted)` and nothing else from the page; `candidates_capped` is not read anywhere in that file (a grep of `src/librarian` on 2026-11-19 finds `candidates_capped` only in `catalog/find.rs`, `tools/context.rs` and a test in `adapter.rs`).
-- When `exhausted` is true the hint is inserted unconditionally (`:1237-1245`): "this is every matching ARTIFACT that exists, not a truncated page".
-- `box_query` (`src/memory/intent/boxes.rs:286-288`) derives `has_more` from `items.len() >= room`, so it inherits a short page as "no more entries".
-
-Only three archived issues mention `K_CAP` or `candidates_capped` (a grep of `docs/issues` on 2026-11-19 for `K_CAP|candidates_capped`: `archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md`, `archive/2026-08-27-semantic-find-fills-the-page-past-relevance-with-no-score.md`, `archive/2026-10-16-sqlite-artifact-knn-rejects-topic-context-widening.md`). The last fixed the same marker for `context` (`tools/context.rs:713` forwards it) and not for `find`.
+`call` in `src/librarian/tools/find.rs` built `starvation = (page.widenings, page.exhausted)` and read nothing else from the page, so `candidates_capped` never reached the hints. When `exhausted` was true the hint always said the page was every matching artifact. Measured by the probe of 2026-11-19, now a test: 4100 notes and 2 trackers gave a short page with `semantic_candidates_capped` absent.
 
 ## Evidence
 
@@ -64,11 +59,11 @@ None beyond the measurement. Source: whole-branch review of `feat/memory-intent-
 
 ## Fix
 
-Not started. Read `candidates_capped` in `find.rs` and, when it is true, replace `semantic_exhausted_hint` with a hint that the KNN cap was reached and the list may be incomplete (name the recovery: a narrower filter on the semantic query, or the non-semantic `find` with the same filter). Add a field `semantic_candidates_capped` beside `semantic_exhausted`. `box_query` should treat the capped case as `has_more`.
+The tuple has a third field, `candidates_capped`. `exhausted_hint(capped)` words the hint: for a capped search it says farther matches may exist and names the recovery (a narrower query, or the same filter without `semantic`); for a corpus that ran out it keeps the sentence that the page is every matching artifact, without the false half that the cap was reached. A capped page adds `semantic_candidates_capped: true` beside `semantic_exhausted`. Not changed: `box_query` still derives `has_more` from the item count (`src/memory/intent/boxes.rs`); that is the entry `doc-find-returns-a-page-shorter-than-its-limit-after`, which concerns the same page. The Qdrant backend (cap 8000) was not run.
 
 ## Tests added
 
-None. The bug is open.
+`a_page_short_because_the_candidate_cap_was_reached_does_not_claim_to_be_complete` in `src/librarian/tools/find.rs` (the probe, 7.8 s: 4100 notes, 2 trackers) and `the_exhausted_hint_claims_completeness_only_when_the_corpus_ran_out` (pure). A mutation that passes `false` for the capped state at the call fails the first. The suite `librarian::` has 4283 green tests.
 
 ## Workarounds
 
@@ -76,7 +71,7 @@ When a semantic `find` with a selective filter returns fewer rows than expected 
 
 ## Resume
 
-Turn the scratch test into a permanent one beside `a_filter_that_excludes_the_nearest_matches_reports_starvation` in `src/librarian/tools/find.rs` (4100 notes and 2 trackers; it asserts that the capped state is reported and the "every matching ARTIFACT" sentence is absent), then read `candidates_capped` at `:1008`. Check `docs/trackers/ledgers/bugs/2026-11-22-doc-find-returns-a-page-shorter-than-its-limit-after.md` first: it concerns the same page.
+none for the hint. `box_query` has_more on a capped page is the open entry named above.
 
 ## References
 
@@ -85,3 +80,8 @@ Turn the scratch test into a permanent one beside `a_filter_that_excludes_the_ne
 - `docs/issues/archive/2026-10-16-sqlite-artifact-knn-rejects-topic-context-widening.md`
 - `docs/issues/2026-11-19-the-memory-tool-cannot-append-to-or-edit-a-topic-every-change-resends-the-whole-file.md` (the branch that found it)
 - `docs/adrs/2026-08-27-negative-results-name-their-scope.md`
+
+## Fix provenance
+
+- **SHA:** `5230da41e` (`experiments`)
+- **patch-id:** `e5461fc59d9febca4b53e82d1508072ea9135bdd`

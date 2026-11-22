@@ -1,0 +1,22 @@
+---
+kind: entry
+status: open
+title: Small defects in the anchor and timeline verbs found by the task reviews
+created: 2026-11-22
+direction: box
+entry_kind: residual
+log:
+- '2026-11-22 open created codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
+source: task reviews of the box timeline, 2026-11-22
+status_since: 2026-11-22
+---
+
+**Open.** Each is small; none changes a verdict.
+
+- `anchor.rs`: a tree-sitter parse failure is reported as `BadForm` (`bad anchor target`); `NotFound` and `Ambiguous` texts do not name the file (callers prefix the target); a `./src/x.rs` or `src//x.rs` spelling is refused as Untracked with a misleading text (no wrong hash); a `u32` subtraction; `BadAnchor(0)` is a sentinel; no round-trip test for a heading with spaces.
+- `prepare`: files marked assume-unchanged or skip-worktree defeat the HEAD rule; only the root `.gitignore` is read, not nested ones. A `PreparedAnchors` newtype would enforce that the binary hashes (every in-crate caller goes through `prepare`, the seam is `pub(crate)`).
+- `timeline/load.rs`: after deleting one of two same-key files the survivor resolves to `Err(One)`; `hash_in_worktree` builds a whole `Loader` per call; data types sit in the I/O module.
+- `timeline.rs`: per-box `timeline` filters by collection key, not folder, so a live and an archived stream that share a key leak items into each other; a dead `--help` branch; `flag_value` takes a following flag as its value; a repeated `--at` is not refused.
+- `check.rs`: the lines for `AnchorGone` and `RestsOnUnreadable` reasons and the `not judged: {e}` problems line are not flattened or clipped.
+- `help decisions` lists only `decisions`, but the card sends a reader of `supersede` there.
+- `write.rs` tests: no test for a failed `set_anchors` in `supersede`; no `add --anchor` test under `commit: new-entries` showing the committed file holds the anchor; one test comment claims an archived refusal it does not exercise.

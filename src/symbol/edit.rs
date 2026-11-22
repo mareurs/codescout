@@ -652,6 +652,23 @@ pub fn find_ast_name_path(
     None
 }
 
+/// Whether a blank line follows the inserted `code` lines in an insert next to a symbol.
+///
+/// `before`: the new code is one item and the symbol another, so a blank line separates them, with
+/// one exception. A body made only of attribute, decorator and doc-comment lines (`#[cfg(unix)]`,
+/// `@pytest.fixture`, `/// Doc.`) belongs to the symbol it precedes: a blank line would cut it off
+/// (and leave rustfmt a change to make). A multi-line attribute is not recognised and keeps the blank
+/// line. `after`: a blank line separates the new code from the next line when that line holds text.
+pub fn blank_follows_insert(position: &str, code: &[&str], next: Option<&str>) -> bool {
+    if position != "before" {
+        return next.is_some_and(|l| !l.trim().is_empty());
+    }
+    let mut text = code.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let attached = |l: &str| l.starts_with("#[") || l.starts_with("///") || l.starts_with('@');
+    let first = text.next();
+    !(first.is_some_and(attached) && text.all(attached))
+}
+
 /// Walk backwards from `symbol_start` past attributes, decorators, and doc comments.
 ///
 /// This is the **fallback** heuristic used when the LSP doesn't provide a separate

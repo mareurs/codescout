@@ -20,11 +20,11 @@ The laws for reading a green or red result → [`docs/conventions/testing-discip
 
 ## Bug Tracking
 
-Every bug noticed during work gets its own file in `docs/issues/`, copied from [`docs/issues/_TEMPLATE.md`](docs/issues/_TEMPLATE.md), which holds the procedure. It alone holds bug-file rules; `get_guide` guides stay repo-neutral (a test enforces it and names the remedy).
+Every bug noticed during work is one entry of the bugs box. `codescout box bugs` shows how to add one; its readme alone holds the entry rules, and `get_guide` guides stay repo-neutral (a test enforces it and names the remedy). Search first: `codescout box bugs find "<words>"`. Older bugs stay in `docs/issues/`.
 
 ## Session Intelligence Trackers
 
-Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Conventions (entry ids, archiving, params writes) → `get_guide("tracker-conventions")` and `get_guide("librarian")`. Write trackers in English.
+Every tracker prefix, with its file, append call and promotion path → [`docs/TAXONOMY.md`](docs/TAXONOMY.md). Conventions (entry ids, archiving, params writes) → `get_guide("tracker-conventions")` and `get_guide("librarian")`. Write trackers, issues, bugs, memories, prompts and every other text of this repository in English, whatever language the conversation uses.
 
 ## Git Workflow
 
@@ -32,7 +32,7 @@ Commit your own finished work at once; do not ask. The one index is shared, so s
 
 ## Reaching a Peer Session — address by scope, not by the list you were handed
 
-Before any peer count or peer routing is load-bearing, run `/codescout-companion:reaching-peer-sessions`. The rules and measurements → [`docs/conventions/reaching-a-peer-session.md`](docs/conventions/reaching-a-peer-session.md).
+Before any peer count or peer routing is load-bearing, use the `session-bridge:coordinating-sessions` skill. The rules and measurements, written for the retired `reaching-peer-sessions` skill → [`docs/conventions/reaching-a-peer-session.md`](docs/conventions/reaching-a-peer-session.md).
 
 ## Observer Blindness — when care is the wrong instrument
 
@@ -61,6 +61,8 @@ See codescout memory `gotchas` (LSP section) when a language server misbehaves.
 ## Boxes
 
 A box is a folder that teaches its own use. Run `codescout box` for the state, and `codescout box <key>` before working in a box. The harness index: [`.codescout/harness.md`](.codescout/harness.md).
+
+A verb is code this repository maintains: it has a test, changes with its box, and goes when nothing uses it (`harness.md`, "Add a verb"). After you move documents, repoint their citations, dry run first: `codescout box repoint '<json>'` for catalog documents, `scripts/repoint_files.py` for other tracked files.
 
 ## Docs
 

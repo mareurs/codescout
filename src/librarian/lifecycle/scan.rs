@@ -57,7 +57,7 @@ pub struct LifecycleReport {
 ///   parsed): with either, `ls-files` lists only the files under `docs/trackers`.
 /// - `GIT_GLOB_PATHSPECS`: `ls-files` lists no Markdown file in a subfolder outside
 ///   `docs/trackers`.
-fn git(root: &Path) -> Command {
+pub(super) fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
     for var in GIT_REDIRECTING_ENV.iter().chain(&PATHSPEC_ENV) {
@@ -78,7 +78,7 @@ const PATHSPEC_ENV: [&str; 3] = [
 
 /// Builds the `git` command a scan runs against a directory. Production passes [`git`]; a test
 /// passes one that also shuts out the machine's git configuration.
-type GitFor<'a> = &'a dyn Fn(&Path) -> Command;
+pub(super) type GitFor<'a> = &'a dyn Fn(&Path) -> Command;
 
 /// Run `cmd` and return its stdout. A failed run is an error whose own message says what was
 /// attempted and why it failed (git's stderr, or the OS error): a tool returns only the
@@ -98,7 +98,7 @@ fn stdout_of(mut cmd: Command, what: &str) -> anyhow::Result<Vec<u8>> {
 
 /// `project_root` must be the top of its checkout: git prints paths relative to its working
 /// directory, so one run from a subdirectory would hand back paths that are not repo-relative.
-fn require_top_level(project_root: &Path, git_for: GitFor) -> anyhow::Result<()> {
+pub(super) fn require_top_level(project_root: &Path, git_for: GitFor) -> anyhow::Result<()> {
     let shown = project_root.display();
     let mut cmd = git_for(project_root);
     cmd.args(["rev-parse", "--show-toplevel"]);
@@ -228,7 +228,7 @@ fn is_markdown(rel_path: &str) -> bool {
     rel_path.to_ascii_lowercase().ends_with(".md")
 }
 
-fn is_tracker_file(rel_path: &str) -> bool {
+pub(super) fn is_tracker_file(rel_path: &str) -> bool {
     rel_path
         .strip_prefix(TRACKERS_DIR)
         .is_some_and(|rest| rest.starts_with('/'))
@@ -238,7 +238,7 @@ fn is_tracker_file(rel_path: &str) -> bool {
 /// absolute path, and a tool's error or a `skipped` row should read the same on every machine.
 /// The file's own `<root>/<rel_path>: ` prefix goes (the caller names the file), and any other
 /// path under a root loses its `<root>/`.
-fn portable_reason(e: &ReadError, roots: &[&Path], rel_path: &str) -> String {
+pub(super) fn portable_reason(e: &ReadError, roots: &[&Path], rel_path: &str) -> String {
     let mut text = e.to_string();
     for root in roots {
         let root = root.display();

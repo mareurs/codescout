@@ -2,14 +2,17 @@
 kind: entry
 status: done
 title: buddy gates.md Law 6 is not synced to source.md
+anchors:
+- src/prompts/source.md sha256:84d6f3dc5c895cd507c62c7ba1ccc9253d0fe6ae4f691fa2b9483cb4533ebf9a
 closed: 2026-11-18
 created: 2026-11-18
 direction: code-mode
 entry_kind: decision
 log:
 - '2026-11-18 done created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
+- '2026-11-22 done confirmed codescout:c49182f2-8453-42a6-ac0e-5ec4bc58f43a'
 source: 'claude-plugins: buddy/data/gates.md'
-status_since: 2026-11-18
+status_since: 2026-11-22
 ---
 
 **Decision:** leave it. The file calls itself an at-a-glance cheat sheet and says the canonical text wins on any disagreement. Its Law 6 reads `Subagents see only what you brief them with.` and `src/prompts/source.md` reads `Subagents see only your brief.` and adds `Re-discovery is your dispatch defect, not theirs.` The meaning is the same except for that last sentence.

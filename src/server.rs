@@ -10852,7 +10852,7 @@ mod tests {
             "file must not have been created in pinned workspace A"
         );
     }
-    /// docs/issues/2026-10-06-edit-file-heading-grammar-reported-ignoring-workspace-on-managed-markdown.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-edit-file-s-heading-grammar-was-reported-writing-to-the-main.md
     ///
     /// A subagent reported `edit_file(workspace=<worktree>, heading=..., action=...)` on
     /// librarian-managed markdown landing in the MAIN checkout, each response carrying a
@@ -13538,7 +13538,7 @@ pub(crate) mod test_support {
     /// What a test prints when a `usage.db` row it expected is missing: the contents of
     /// `<dir>/.codescout/usage-dropped-rows.log`, which `UsageRecorder::note_dropped_row` appends
     /// to when the write of a row fails. An absent file means no write was reported as failed.
-    /// docs/issues/2026-11-12-usage-row-tests-fail-when-the-row-is-not-written-yet-under-load.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tests-that-read-a-usage-db-row-after-a-refused-call-fail.md
     pub(crate) fn dropped_rows_log(dir: &std::path::Path) -> String {
         match std::fs::read_to_string(dir.join(".codescout").join("usage-dropped-rows.log")) {
             Ok(text) => text.trim_end().replace('\n', " | "),
@@ -18401,7 +18401,7 @@ mod guide_hint_tests {
     /// § The shrink guard only after the THIRD call had run (measured). Here the sequence is
     /// driven end to end, and each call is asserted on its own: the warning is in the first
     /// update's delivery, and no update is claimed by tracker-conventions.
-    /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn a_status_update_keeps_the_librarians_anti_wipe_sections_first() {
         let (_dir, server) = make_server().await;
@@ -18752,7 +18752,7 @@ mod guide_hint_tests {
     /// cannot see the result); the identical re-issue executes and ships the
     /// `tracker-conventions` sections the result's paths select. Each tracker case gets a
     /// fresh server, since sections already spent in a session are not served again.
-    /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn moving_a_tracker_ships_the_archive_sections_and_a_bug_file_ships_none() {
         /// `(guide text served with the hold, guide text served after the executed move,

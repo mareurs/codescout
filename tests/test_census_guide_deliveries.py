@@ -1,6 +1,6 @@
 """Coverage for scripts/census_guide_deliveries.py: one row per guide delivery in a transcript.
 
-docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md: the older probe
+docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md: the older probe
 (scripts/probe_guide_section_use.py) scores a topic as if it were delivered whole, so its
 "never engaged" share is an upper bound. The census counts what was delivered: one row per
 injected block, with the block's real byte size, the call that triggered it and what the

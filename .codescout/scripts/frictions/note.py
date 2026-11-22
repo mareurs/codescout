@@ -1,21 +1,26 @@
 """File one friction in the frictions inbox, with the caller's recent failed calls attached.
 
 Input is either flags or one JSON object on stdin (stdin is read only when `--title` is absent):
-    --title "..." --tool grep [--body "..."] [--kind other] [--severity low]
-    {"title": "...", "tool": "grep", "body": "...", "kind": "other", "severity": "low"}
+    --title "..." --tool grep [--body "..."] [--kind other] [--severity low] [--tag system ...]
+    {"title": "...", "tool": "grep", "body": "...", "kind": "other", "severity": "low", "tags": ["system"]}
 Other flags: `--no-evidence` (attach nothing), `--minutes 30` and `--rows 5` (the window and the
 most rows attached), `--db <path>` (default: the usage database of the main checkout).
+`--tag` is repeatable and joins the JSON `tags`; repeats are filed once. A tag is lowercase letters
+and digits joined by single hyphens, at most 32 characters. A tag needs no registration.
 
 The entry starts as `inbox` (the readme's `initial_status`). Unless `--no-evidence` is given, the
 verb adds an `## Evidence (auto)` section: the failed calls of your root session in the last
 `--minutes` minutes, one line each, as `- row <id> · <tool> · <family> · <time> · <message>`.
 
 Output, one item per line: the new entry's key; `evidence: <n> rows from session <id>` or
-`evidence: none (<reason>)`; then `candidates:` and up to three lines `- <path>: <title>` (open bugs
+`evidence: none (<reason>)`; for each tag given, `tags: a, b (known)` and one `new tag: x (...)` line
+per tag outside the vocabulary (`tags: ... (vocabulary not found)` when the template has no
+`## Known tags`); then `candidates:` and up to three lines `- <path>: <title>` (open bugs
 and frictions that look like the same finding), or `candidates: none`. The entry is filed either way.
 
 A refusal prints `NOT DONE — <reason>` and exits 2:
   - the title or the tool is missing, or the kind or the severity is not in its list;
+  - a tag has a bad shape, or `tags` is not a list of strings;
   - another absolute path is left in the title or body after the checkout root became `<project>`;
   - a live entry of this collection has the same title (case, spacing and punctuation aside).
 The entry is created through `codescout.doc.create`, the one write door; the usage database is
@@ -40,6 +45,12 @@ KINDS = [
     "other",
 ]
 SEVERITIES = ["low", "med", "high"]
+# A tag is lowercase words joined by single hyphens. Core imposes no shape; only `note` does.
+TAG_SHAPE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+MAX_TAG_LEN = 32
+# The vocabulary of known tags: a section of the entry template, edited by hand, one bullet per tag.
+TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
+KNOWN_TAG_BULLET = re.compile(r"^- `([^`]+)`\s*[—-]\s*(.+)$")
 OPEN_BUG_STATUSES = ["open", "taken", "investigating"]
 CLOSED_FRICTION_STATUSES = {"fixed-verified", "wontfix", "not-a-friction", "duplicate"}
 NOT_ENTRIES = {"readme.md"}
@@ -49,8 +60,12 @@ WIDTH = 200
 REFUSAL = "NOT DONE — "
 # The calls of this box's own verbs. A refusal of `note` (a duplicate title) is the box teaching, and
 # attached to the next `note` it would be a loop, so these rows are neither evidence nor part of a run.
+# `note` also creates its entry through the door, which writes a `call:doc` row that names the
+# collection: a create that fails there is the box's own failure, so the second clause leaves it out.
 OWN_BOX_ROWS = (
     "NOT (tool_name = 'call:box' AND COALESCE(json_extract(input_json, '$.key'), '') = 'frictions')"
+    " AND NOT (tool_name = 'call:doc'"
+    " AND COALESCE(json_extract(input_json, '$.collection'), '') = 'frictions')"
 )
 
 # A path that belongs to someone's machine: a home or temp directory, or a Windows drive path.
@@ -219,6 +234,7 @@ def parse(argv):
     p.add_argument("--body")
     p.add_argument("--kind")
     p.add_argument("--severity")
+    p.add_argument("--tag", action="append", default=[])
     p.add_argument("--db")
     p.add_argument("--minutes", type=int, default=30)
     p.add_argument("--rows", type=int, default=5)
@@ -260,7 +276,58 @@ def read_fields(args):
         raise Refusal(f"`kind` must be one of: {', '.join(KINDS)}")
     if out["severity"] not in SEVERITIES:
         raise Refusal(f"`severity` must be one of: {', '.join(SEVERITIES)}")
+    out["tags"] = read_tags(args.tag, data.get("tags", []))
     return out
+
+
+def read_tags(flagged, given):
+    """The tags from the `--tag` flags, then from the JSON `tags` list: each checked, repeats dropped."""
+    if not isinstance(given, list) or not all(isinstance(t, str) for t in given):
+        raise Refusal("`tags` must be a list of strings")
+    tags = list(dict.fromkeys([*flagged, *given]))
+    for tag in tags:
+        if len(tag) > MAX_TAG_LEN or not TAG_SHAPE.fullmatch(tag):
+            raise Refusal(
+                f"the tag {tag!r} is not allowed; a tag is lowercase letters and digits [a-z0-9] "
+                f"joined by single hyphens, at most {MAX_TAG_LEN} characters"
+            )
+    return tags
+
+
+def known_tags(root):
+    """The tags of `## Known tags` in the entry template, each with its meaning; None when the
+    file or the section is missing. A bullet is ``- `tag` — meaning``; reading stops at the next `## `."""
+    try:
+        text = (Path(root) / TEMPLATE_REL).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    found, inside, seen = {}, False, False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line[3:].strip().lower() == "known tags"
+            seen = seen or inside
+            continue
+        match = KNOWN_TAG_BULLET.match(line) if inside else None
+        if match:
+            found[match.group(1)] = match.group(2).strip()
+    return found if seen else None
+
+
+def tag_lines(tags, known):
+    """The lines `note` prints about the tags it filed: the known ones in one line, each new one in
+    its own line, or one line saying the vocabulary was not found."""
+    if not tags:
+        return []
+    if known is None:
+        return [f"tags: {', '.join(tags)} (vocabulary not found)"]
+    lines = []
+    old = [t for t in tags if t in known]
+    if old:
+        lines.append(f"tags: {', '.join(old)} (known)")
+    for tag in tags:
+        if tag not in known:
+            lines.append(f"new tag: {tag} (add it to Known tags in {TEMPLATE_REL} if it should stay)")
+    return lines
 
 
 def normalise(title):
@@ -272,18 +339,40 @@ def words(title):
     return {w for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) >= 3 and w not in STOPWORDS}
 
 
+def file_path(row, root):
+    """Where the row's file is: its `abs_path`, else its `rel_path` under the checkout root (the
+    derived read of an opted-in checkout names a file by `rel_path`, git-root-relative, and drops
+    `abs_path`); None when it names neither."""
+    path = row.get("abs_path")
+    if isinstance(path, str) and path:
+        return path
+    rel = row.get("rel_path")
+    if isinstance(rel, str) and rel and not row.get("repo"):
+        return os.path.join(root, rel) if root else rel
+    return None
+
+
+def ref_of(row):
+    """What names the row in the next `doc` call: its `id`, else its `key` (the derived read drops
+    `id` where the key addresses the document)."""
+    return row.get("id") or row.get("key")
+
+
 def relative(row, root):
-    """The row's path relative to the checkout; the row id when the path lies outside it."""
+    """The row's path relative to the checkout; the row id (else key) when the path lies outside it."""
+    rel = row.get("rel_path")
+    if isinstance(rel, str) and rel and not row.get("abs_path") and not row.get("repo"):
+        return rel
     path = row.get("abs_path")
     if isinstance(path, str):
         for r in roots(root):
             if path.startswith(r + "/"):
                 return path[len(r) + 1 :]
-    return str(row.get("id", "?"))
+    return str(ref_of(row) or "?")
 
 
 def is_entry(row, root):
-    path = row.get("abs_path")
+    path = file_path(row, root)
     name = os.path.basename(path if isinstance(path, str) else relative(row, root))
     return name not in NOT_ENTRIES
 
@@ -293,6 +382,8 @@ def live_entries(root):
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     return [r for r in rows if is_entry(r, root)]
+
+
 def open_box_bugs():
     """Open bugs of the bugs box, read by its folder: the catalog has no `entry_kind` column.
 
@@ -357,7 +448,8 @@ def file_note(argv):
     if session:
         extra["session"] = session
     result = codescout.doc.create(
-        collection=COLLECTION, kind=ENTRY_KIND, title=title, extra=extra, body=body
+        collection=COLLECTION, kind=ENTRY_KIND, title=title, extra=extra, body=body,
+        **({"tags": fields["tags"]} if fields["tags"] else {}),
     )
     key = result.get("key") if isinstance(result, dict) else None
     if not key:
@@ -365,6 +457,8 @@ def file_note(argv):
 
     print(key)
     print(evidence_line)
+    for line in tag_lines(fields["tags"], known_tags(root)):
+        print(line)
     if found:
         print("candidates:")
         for _, path, row_title in found:

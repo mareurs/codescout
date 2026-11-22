@@ -14,6 +14,8 @@ statuses:
   open: open
   blocked: blocked
   done: terminal
+  superseded: terminal
+  promoted: terminal
 ---
 
 # Context migration
@@ -29,9 +31,7 @@ The working record of the move of flat trackers into lifecycle collections (Plan
 
 ## Statuses
 
-- `open`: not dealt with. Open entries show in the session-start hot view.
-- `blocked`: waiting on something named in the entry. Needs a `revisit_by` date.
-- `done`: dealt with. Terminal.
+`blocked` names what it waits on and needs a `revisit_by` date. `done` means dealt with.
 
 ## Rules
 

@@ -230,15 +230,8 @@ fn old_state_at(ctx: &ToolContext, a: &Args) -> Result<Value> {
 
             let state = replay_state_at(&cat, art, cutoff_ts)?;
 
-            let latest_any: Option<String> = cat
-                .conn
-                .query_row(
-                    "SELECT kind FROM events WHERE artifact_id=?1 \
-                     ORDER BY created_at DESC, id DESC LIMIT 1",
-                    params![art.id],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()?;
+            let superseded =
+                crate::librarian::catalog::events::has_kind(&cat, &art.id, "superseded_by")?;
             let latest_reviewed_now: Option<i64> = cat
                 .conn
                 .query_row(
@@ -252,7 +245,7 @@ fn old_state_at(ctx: &ToolContext, a: &Args) -> Result<Value> {
 
             let fn_now = crate::librarian::freshness::compute(
                 crate::librarian::freshness::FreshnessInputs {
-                    latest_event_kind: latest_any.as_deref(),
+                    superseded,
                     latest_reviewed_at: latest_reviewed_now,
                     file_updated_at: art.file_mtime,
                     topo_distance_from_head: None,
@@ -279,6 +272,7 @@ fn old_state_at(ctx: &ToolContext, a: &Args) -> Result<Value> {
             "id": art.id,
             "kind": art.kind,
             "status_at_as_of": state.status,
+            "status_from_current_row": state.seeded_from_current_row.iter().any(|f| f == "status"),
             "freshness_at_as_of": state.freshness_at_as_of,
             "freshness_now": freshness_now,
             "freshness_changed": state.freshness_at_as_of != freshness_now,
@@ -790,6 +784,38 @@ mod tests {
         TestEventRowBuilder::new(artifact_id, kind)
             .with_created_at(ts)
             .build()
+    }
+    /// An entry says when its status is the one the row holds now, because no status event is at
+    /// or before the cutoff.
+    #[tokio::test]
+    async fn an_entry_says_when_its_status_is_the_value_of_the_current_row() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        {
+            let cat = ctx.catalog.lock();
+            let row = TestArtifactRowBuilder::new("w1")
+                .with_status("done")
+                .build();
+            art_insert(&cat, &row).unwrap();
+            let event = TestEventRowBuilder::new("w1", "status_change")
+                .with_payload(json!({"to": "done"}).to_string())
+                .with_created_at(10)
+                .build();
+            ev_insert(&cat, &event).unwrap();
+        }
+
+        for (cutoff, from_row) in [(5, true), (20, false)] {
+            let result = call(&ctx, json!({"timestamp": cutoff, "scope": "all"}))
+                .await
+                .unwrap();
+            let entry = result["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == "w1")
+                .unwrap_or_else(|| panic!("w1 missing at {cutoff}: {result}"));
+            assert_eq!(entry["status_from_current_row"], json!(from_row), "{entry}");
+        }
     }
 
     /// freshness_at_as_of vs freshness_now differ when the cutoff is before a review
@@ -2172,6 +2198,7 @@ mod tests {
                 "kind",
                 "latest_event_at_as_of",
                 "status_at_as_of",
+                "status_from_current_row",
                 "supersession_chain",
             ]),
             "{v}"

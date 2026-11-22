@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: the frictions loop guard leaves out the call:box rows of the box only, so a failed doc.create inside note is attached to the next note
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: low
 status_since: 2026-11-22
-unverified: The call:doc row of a failed create is read from code (note.py:350), not produced by a real failing create.
+unverified: 'RESOLVED: the call:doc row names the collection in input_json, read from usage.db rows of earlier creates. Not produced: a real failing create inside note.'
 ---
 
 ## Summary
@@ -24,7 +26,8 @@ Not yet reproducible on demand — best lead: make `codescout.doc.create` fail i
 experiments at `ac236872e`, Linux, `codescout box frictions`.
 
 ## Root cause
-Inferred from `.codescout/scripts/frictions/note.py:51-53` and `:350` — not measured with a failing create. The predicate is `NOT (tool_name = 'call:box' AND key = 'frictions')`. Rows of other door tools that the verb itself calls are not named.
+
+`OWN_BOX_ROWS` in `.codescout/scripts/frictions/note.py` matched `call:box` rows with key `frictions` and no `call:doc` row. `note` creates its entry through `codescout.doc.create`; the door writes a `call:doc` row whose `input_json` names `"collection": "frictions"` (read from `usage.db` rows of earlier creates). The test with a `call:doc` row of that collection showed it attached: 4 rows instead of 3.
 
 ## Evidence
 Code citations above.
@@ -33,16 +36,24 @@ Code citations above.
 1. **Hypothesis:** `recent.py` is safe because it only reads. **Test:** read `recent.py:62`; it applies `note.OWN_BOX_ROWS` to its window. **Verdict:** `recent` writes no `call:doc` row, but it reads rows that an earlier failed `note` wrote, so it shows them.
 
 ## Fix
-Not started. Options: leave out any row whose `cc_session_id` and time window equal a run of the box (needs the run id), or add `call:doc` rows whose input names the box's collection.
+
+`OWN_BOX_ROWS` has a second clause that leaves out `call:doc` rows whose `$.collection` is `frictions`. `recent.py` reads the same constant, so it leaves them out too.
 
 ## Tests added
-N/A — not fixed.
+
+`test_a_failed_create_into_the_frictions_collection_is_not_evidence` in `tests/test_box_frictions_note.py`. A mutation that renames the tool in the new clause fails it. `recent.py` has no test of its own for this clause; it shares the constant.
 
 ## Workarounds
 None needed for normal use; a failed create is rare.
 
 ## Resume
-Write a test in `tests/` or the Python suite that inserts a failed `call:doc` row with the box's collection in its input and expects `failed_rows` to leave it out; then widen `OWN_BOX_ROWS`.
+
+none. A real failing create inside `note` was not produced; the test models the row on the shape read from `usage.db`.
 
 ## References
 `.codescout/scripts/frictions/note.py`, `.codescout/scripts/frictions/recent.py`; plan `docs/superpowers/plans/2026-11-21-frictions-box-usage-rows.md` (Task 4).
+
+## Fix provenance
+
+- **SHA:** `ff62cbc6a` (`experiments`)
+- **patch-id:** `39b0a9d25225c8bdc513bbcb1528a48c986c62b3`

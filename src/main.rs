@@ -216,17 +216,33 @@ enum Commands {
     /// Open a box: the repository's root box, or the box of one collection. A view starts with the
     /// core line of the verbs every box has (the card, at the first call of a Claude Code session),
     /// then what the box declares, its own verbs (`.codescout/scripts/<key>/<verb>.py`, listed from
-    /// the file names and the first docstring line), the hot view and the readme. The root view
-    /// has instead the index, the state of the checkout (branch, head, dirty paths, codescout
-    /// version, Python environment, OS), the collections with their lifecycle and hot count, the
-    /// root verbs, the number of memory topics and the folders whose box is gone. Exit 0 shown;
-    /// exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
+    /// the file names and the first docstring line), the hot view and the readme. The root view is
+    /// short and routes: the head of the index, the hot view of the root ledger `runtime`, one line
+    /// per box, the box candidates, the root verbs, the templates and one line of state. It is
+    /// capped at 4,000 bytes besides the core card, and `codescout box --json` is the full view.
+    /// Exit 0 shown; exit 2 with a `NOT SHOWN — <reason>` line (or `NOT DONE — <reason>`) not.
     ///
-    /// `codescout box <key> <verb> [args]`: the binary answers `check`, `find`, `help`, `list` and
-    /// `show` itself, in every box, with no Python, except that `check` then runs the box's
-    /// `check.py` when it has one. A `find.py`, `help.py`, `list.py` or `show.py` never runs.
+    /// Without a key, `codescout box <verb> [args]` acts on the root ledger `runtime` for a core
+    /// verb (`add`, `list`, `show`, `now`, `close`, `edit`, `find`, `check`); `codescout box runtime
+    /// <verb>` is the same ledger as a normal box. The key-less `find` searches every live box, and
+    /// the key-less `check` also reports the box candidates. A root script
+    /// `.codescout/scripts/<verb>.py` runs as `codescout box <verb>` as a root verb (no ledger
+    /// needed, nothing is committed); `codescout box runtime <verb>` runs it as a verb of the root
+    /// ledger, which commits the entries it creates. Flags of `box` itself (`--project`, `--json`,
+    /// `--help`) go before the verb.
+    ///
+    /// `codescout box <key> <verb> [args]`: the binary answers the fifteen core verbs itself, in
+    /// every box, with no Python: `add`, `check`, `close`, `decisions`, `edit`, `end`, `find`,
+    /// `help`, `list`, `now`, `promote`, `reaffirm`, `show`, `supersede` and `timeline`, except that
+    /// `check` then runs the box's `check.py` when it has one. A script named after one of the
+    /// other fourteen
+    /// (`add.py`, `close.py`, ...) never runs. `add` files one entry through the `doc` door and
+    /// prints its key, and commits it when the readme says `commit: new-entries`; `now`, `edit`,
+    /// `close`, `supersede` and `reaffirm` change entries, commit nothing and print the one
+    /// `git commit` line to run. `decisions` and `timeline` also run with no key, over every box.
+    /// A box write is refused in a linked git worktree.
     /// `codescout box help` prints the card; `codescout box <key> help check` adds the first
-    /// docstring line of `check.py`. Any other verb runs the script
+    /// docstring line of `check.py`. A verb that is not a core verb runs the script
     /// `.codescout/scripts/<key>/<verb>.py` through `codescout py`; its exit code passes through,
     /// 70 is the runner's failure. `codescout box <key> check` prints the findings, then runs
     /// `check.py` (exit 1 findings). A script verb's new files are committed when the readme says
@@ -236,6 +252,11 @@ enum Commands {
     /// `codescout box new` lists the templates (built in, or a file `.codescout/templates/<name>.md`
     /// of the repository); `codescout box new <template> <key> --title "<title>"` makes the box and
     /// prints the commit line. `codescout box new -h` prints its usage.
+    ///
+    /// `codescout box flush [--session <id>] [--json]` commits the entries this session wrote in
+    /// batched boxes (`commit: batched`), in one commit, and the entries of sessions that are gone.
+    /// The session is `CLAUDE_CODE_SESSION_ID`; `--session` must name the same id. Exit 0 flush
+    /// ran (stuck paths are printed, not errors); 1 the commit step failed; 2 `NOT DONE`.
     ///
     /// A verb runs with your full rights. A permission rule that allows every `codescout box` call
     /// allows every script in the repository.

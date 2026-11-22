@@ -10,9 +10,10 @@ pub enum Freshness {
 }
 
 #[derive(Debug, Clone)]
-pub struct FreshnessInputs<'a> {
-    /// Newest event on the artifact (any kind), or None if no events.
-    pub latest_event_kind: Option<&'a str>,
+pub struct FreshnessInputs {
+    /// A `superseded_by` event exists on the artifact (up to the cutoff, for a replay). Nothing in the
+    /// event model undoes a supersession, so a later event of any kind does not clear it.
+    pub superseded: bool,
     /// Newest 'reviewed' event's created_at, or None if no reviewed event yet.
     pub latest_reviewed_at: Option<i64>,
     /// File mtime in ms epoch.
@@ -29,8 +30,8 @@ pub struct FreshnessInputs<'a> {
 /// constant is effectively unused in v1 — it is plumbed for v1.1.
 pub const FRESHNESS_HORIZON_DEFAULT: i64 = 50;
 
-pub fn compute(input: FreshnessInputs<'_>) -> Freshness {
-    if input.latest_event_kind == Some("superseded_by") {
+pub fn compute(input: FreshnessInputs) -> Freshness {
+    if input.superseded {
         return Freshness::Superseded;
     }
     let Some(reviewed_at) = input.latest_reviewed_at else {
@@ -51,9 +52,9 @@ pub fn compute(input: FreshnessInputs<'_>) -> Freshness {
 mod tests {
     use super::*;
 
-    fn base() -> FreshnessInputs<'static> {
+    fn base() -> FreshnessInputs {
         FreshnessInputs {
-            latest_event_kind: Some("reviewed"),
+            superseded: false,
             latest_reviewed_at: Some(100),
             file_updated_at: 50,
             topo_distance_from_head: Some(0),
@@ -64,7 +65,7 @@ mod tests {
     #[test]
     fn superseded_short_circuits() {
         let mut i = base();
-        i.latest_event_kind = Some("superseded_by");
+        i.superseded = true;
         assert_eq!(compute(i), Freshness::Superseded);
     }
 

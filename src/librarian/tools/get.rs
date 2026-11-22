@@ -328,6 +328,8 @@ struct DerivedEvents {
     latest_event: Option<LatestEvent>,
     latest_reviewed_at: Option<i64>,
     reviewed_head_commit: Option<String>,
+    /// `superseded_by` anywhere in the history, or `status: superseded` (`get_derived::Derived`).
+    superseded: bool,
 }
 
 pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
@@ -373,6 +375,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     latest_event,
                     latest_reviewed_at,
                     reviewed_head_commit,
+                    superseded,
                     links,
                 } = *derived;
                 let events = DerivedEvents {
@@ -384,6 +387,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                     }),
                     latest_reviewed_at,
                     reviewed_head_commit,
+                    superseded,
                 };
                 (row.id.clone(), Some(row), Some(head), Some(events), links)
             }
@@ -398,6 +402,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         links_json,
         entry_links_json,
         latest_event_row,
+        superseded,
         latest_reviewed_at,
         aug,
         refreshed_at_commit,
@@ -496,8 +501,15 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             None
         };
 
-        let (latest_event_row, latest_reviewed_at) = match &derived_events {
-            Some(events) => (events.latest_event.clone(), events.latest_reviewed_at),
+        // A supersession is read from the whole history, not from the newest event: a note
+        // written after it must not hide it. The derived arm applies the same rule over the
+        // document's event sections (`get_derived::Derived::superseded`).
+        let (latest_event_row, superseded, latest_reviewed_at) = match &derived_events {
+            Some(events) => (
+                events.latest_event.clone(),
+                events.superseded,
+                events.latest_reviewed_at,
+            ),
             None => (
                 crate::librarian::catalog::events::latest_for_artifact(&cat, &id)?.map(|e| {
                     LatestEvent {
@@ -507,6 +519,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                         head_commit: e.head_commit,
                     }
                 }),
+                crate::librarian::catalog::events::has_kind(&cat, &id, "superseded_by")?,
                 cat.conn
                     .query_row(
                         "SELECT MAX(created_at) FROM events WHERE artifact_id=?1 AND kind='reviewed'",
@@ -568,6 +581,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             links_json,
             entry_links_json,
             latest_event_row,
+            superseded,
             latest_reviewed_at,
             aug,
             refreshed_at_commit,
@@ -637,20 +651,17 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         out["links_note"] = json!(super::get_derived::LINKS_NOTE);
     }
 
-    // `superseded_by` has no event section on the derived path (E4b2-R4), so a derived subject is
-    // superseded when its status says so (E4b2-R5, as `state_at` does, E4b2-R6); the old catalog's
-    // `latest_event_kind` decides for every other subject.
-    let freshness = if derived_events.is_some() && row.status == "superseded" {
-        crate::librarian::freshness::Freshness::Superseded
-    } else {
+    // `superseded`: a `superseded_by` event anywhere in the history (old catalog: `has_kind`); a
+    // derived subject also when its status says so, since `superseded_by` has no event section on
+    // the derived path (E4b2-R4, E4b2-R5, as `state_at` does, E4b2-R6).
+    let freshness =
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-            latest_event_kind: latest_event_row.as_ref().map(|e| e.kind.as_str()),
+            superseded,
             latest_reviewed_at,
             file_updated_at: row.file_mtime,
             topo_distance_from_head: commits_behind_head,
             freshness_horizon: crate::librarian::freshness::FRESHNESS_HORIZON_DEFAULT,
-        })
-    };
+        });
     out["freshness"] = serde_json::to_value(freshness)?;
     out["latest_event"] = match latest_event_row {
         Some(ref e) => json!({
@@ -1100,6 +1111,36 @@ mod tests {
             msg.contains("move") && msg.contains("find"),
             "error must point at the moved/re-keyed recovery path: {msg}"
         );
+    }
+
+    /// `doc(get)` reads a supersession from the whole history: a note written after it does not
+    /// bring the artifact back to `unknown`, `stale` or `fresh`.
+    // mutation: pass only the newest event to the freshness rule.
+    #[tokio::test]
+    async fn get_reports_a_supersession_that_a_later_event_follows() {
+        use crate::librarian::catalog::events::{insert, TestEventRowBuilder};
+        let cat = Catalog::open_in_memory().unwrap();
+        artifact::upsert(&cat, &mk_row("a")).unwrap();
+        insert(
+            &cat,
+            &TestEventRowBuilder::new("a", "superseded_by")
+                .with_payload(json!({"target_artifact_id": "b"}).to_string())
+                .with_created_at(5)
+                .build(),
+        )
+        .unwrap();
+        insert(
+            &cat,
+            &TestEventRowBuilder::new("a", "note")
+                .with_payload(json!({"text": "later"}).to_string())
+                .with_created_at(7)
+                .build(),
+        )
+        .unwrap();
+        let ctx = mk_ctx(cat);
+        let v = call(&ctx, json!({"id": "a"})).await.unwrap();
+        assert_eq!(v["freshness"], json!("superseded"), "{v}");
+        assert_eq!(v["latest_event"]["kind"], json!("note"), "{v}");
     }
 
     #[tokio::test]

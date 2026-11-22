@@ -8,10 +8,34 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The message of the error [`WriteTransaction::begin`] returns when another process held the
-/// store's write lock for its whole wait. A caller that can tell the agent to retry matches on it.
-pub(crate) const LOCK_TIMED_OUT: &str =
-    "memory write lock timed out; another process is writing this store";
+/// The message of [`LockTimedOut`]. Not a way to recognise the error: a caller finds it by its
+/// type, because a text comparison stops matching as soon as anyone adds a `.context(...)`.
+const LOCK_TIMED_OUT: &str = "memory write lock timed out; another process is writing this store";
+
+/// The error [`WriteTransaction::begin`] returns when another process held the store's write
+/// lock for its whole wait. A caller that can tell the agent to retry finds it with
+/// `downcast_ref::<LockTimedOut>()`, which sees through any `.context(...)` laid over it; its
+/// message is [`LOCK_TIMED_OUT`].
+#[derive(Debug)]
+pub(crate) struct LockTimedOut;
+
+impl std::fmt::Display for LockTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(LOCK_TIMED_OUT)
+    }
+}
+
+impl std::error::Error for LockTimedOut {}
+
+/// A write lease held by a test, so that a second writer meets a contended lock.
+#[cfg(test)]
+pub(crate) struct HeldLease(#[allow(dead_code)] WriteTransaction);
+
+/// Take the write lease of `store` and keep it until the value is dropped.
+#[cfg(test)]
+pub(crate) fn hold_lease(store: &MemoryStore, topic: &str) -> Result<HeldLease> {
+    WriteTransaction::begin(store, topic).map(HeldLease)
+}
 
 pub(super) struct WriteTransaction {
     // Independent open-file descriptions contend even inside the same process.
@@ -58,7 +82,7 @@ impl WriteTransaction {
                 Ok(()) => break,
                 Err(e) if e.raw_os_error() == fs4::lock_contended_error().raw_os_error() => {
                     if started.elapsed() >= Duration::from_secs(5) {
-                        bail!(LOCK_TIMED_OUT);
+                        return Err(LockTimedOut.into());
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
@@ -133,7 +157,16 @@ impl WriteTransaction {
             sync_directory(&backup_dir)?;
         }
         let parent = self.path.parent().context("memory target has no parent")?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent).context("stage memory write")?;
+        // A new topic gets the default `0666 & !umask` of a plain new file (the umask still
+        // narrows it). `NamedTempFile::new_in` alone would leave the staging file `0600`, and
+        // `persist` would carry that into place. An existing topic keeps its own mode below.
+        let mut staging = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staging.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut staged = staging.tempfile_in(parent).context("stage memory write")?;
         if let Ok(meta) = std::fs::symlink_metadata(&self.path) {
             staged.as_file().set_permissions(meta.permissions())?;
         }
@@ -272,4 +305,63 @@ fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A new topic gets the mode a plain new file gets under the same umask, not the 0600 of the
+    /// staging file. Compared with a file that `std::fs::write` creates in the same directory, so
+    /// the test needs no umask value.
+    #[test]
+    fn a_new_topic_gets_the_mode_of_a_plain_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        let plain = dir.path().join("plain.txt");
+        std::fs::write(&plain, "x").unwrap();
+
+        store.write("new-topic", "# t\n\n## A\n\nx\n").unwrap();
+
+        assert_eq!(mode_of(&store.topic_path("new-topic")), mode_of(&plain));
+    }
+
+    /// An existing topic keeps its own mode across a write, so a private topic stays private.
+    #[test]
+    fn an_existing_private_topic_stays_private_after_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        store.write("private-topic", "# t\n\n## A\n\nx\n").unwrap();
+        let topic = store.topic_path("private-topic");
+        std::fs::set_permissions(&topic, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        store.write("private-topic", "# t\n\n## A\n\ny\n").unwrap();
+
+        assert_eq!(mode_of(&topic), 0o600);
+    }
+
+    /// A caller finds the lock timeout by its type, so a `.context(...)` that a later change lays
+    /// over it cannot hide it. The test waits out the 5 s of the lock limit; it asserts no upper
+    /// bound, so a loaded host only makes it slower.
+    #[test]
+    fn a_contended_lease_gives_the_typed_timeout_through_added_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::from_dir(dir.path().to_path_buf()).unwrap();
+        let _held = WriteTransaction::begin(&store, "t").unwrap();
+
+        let Err(error) = WriteTransaction::begin(&store, "t") else {
+            panic!("a second writer must not get the lease while the first holds it");
+        };
+        let wrapped = error.context("a layer added later");
+
+        assert!(
+            wrapped.downcast_ref::<LockTimedOut>().is_some(),
+            "the timeout is not found through the context: {wrapped:#}"
+        );
+    }
 }

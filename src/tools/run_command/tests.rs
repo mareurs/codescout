@@ -2359,7 +2359,7 @@ async fn run_in_background_returns_bg_handle() {
 }
 /// Two background calls started at the same time each get the handle of THEIR OWN command.
 ///
-/// `docs/issues/2026-11-06-parallel-background-replies-mismatch-job-handles.md` saw a pair of
+/// `docs/trackers/ledgers/bugs/2026-11-22-parallel-background-command-replies-can-name-each-other-s.md` saw a pair of
 /// concurrent calls whose replies named each other's handles. In this server the reply, the stored
 /// job and the record file are all written by one call from one `ref_id`, so a swap cannot arise
 /// here. This test pins that: the reply of each call, the job behind its handle and the record at
@@ -2464,6 +2464,34 @@ async fn a_failed_background_job_reports_its_exit_code_through_the_envelope() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("background job never reported its terminal state; last seen: {last:?}");
+}
+/// FR-2, gap (1), the supervisor's half: the job's exit reaches `usage::job_ends` under the key
+/// the start result names as `record`. No usage row is registered here, so the end waits under
+/// its key, and `forget` finds it there. Without the supervisor's report this never arrives.
+#[tokio::test]
+async fn a_background_job_reports_its_end_to_the_usage_recorder_under_its_record_key() {
+    let (_dir, ctx) = project_ctx().await;
+    let res = RunCommand
+        .call(
+            json!({ "command": "exit 7", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let key = res["record"]
+        .as_str()
+        .expect("the start result names its record")
+        .to_string();
+
+    let mut seen = None;
+    for _ in 0..200 {
+        seen = crate::usage::job_ends::forget(&key);
+        if seen.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen, Some(true), "the end was never reported under {key}");
 }
 
 /// The reader's exit code and the job's outcome are DIFFERENT NUMBERS, and the

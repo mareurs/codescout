@@ -448,12 +448,12 @@ pub async fn build_tool_context_with(
         None
     };
 
-    let current_project = env
-        .cwd
-        .clone()
-        .or_else(|| std::env::current_dir().ok())
-        .and_then(|cwd| current_project::resolve(&cwd, &ws_arc))
-        .map(std::sync::Arc::new);
+    let current_project = current_project::current_project_for(
+        env.cwd.clone(),
+        std::env::current_dir().ok(),
+        &ws_arc,
+    )
+    .map(std::sync::Arc::new);
     if let Some(cp) = current_project.as_deref() {
         tracing::info!(
             "current project resolved: abs_path={} git_root={} umbrella={:?}",

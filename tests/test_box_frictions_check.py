@@ -62,7 +62,7 @@ class FakeCodescout(types.ModuleType):
         self.doc = Doc()
         self.box = Box()
 
-    def add(self, key, status="open", fr=None, heading=None):
+    def add(self, key, status="open", fr=None, heading=None, tags=()):
         extra = {"entry_kind": "friction"}
         if fr:
             extra["fr"] = fr
@@ -74,6 +74,7 @@ class FakeCodescout(types.ModuleType):
             "abs_path": f"{ROOT}/{BOX_DIR}/{key}.md",
             "extra": extra,
             "body": body,
+            "tags": list(tags),
         }
 
 
@@ -153,3 +154,84 @@ def test_the_module_docstring_first_line_is_the_description(world):
         "Check the frictions collection: an FR-N held twice, an fr that disagrees with its heading,"
         " a verified status with no FR-N."
     )
+
+
+TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
+
+
+def with_vocabulary(monkeypatch, tmp_path, *known):
+    path = tmp_path / TEMPLATE_REL
+    path.parent.mkdir(parents=True)
+    bullets = "".join(f"- `{tag}` — meaning\n" for tag in known)
+    path.write_text(f"# T\n\n## Known tags\n\n{bullets}\n## Next\n", encoding="utf-8")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+
+
+def test_a_tag_used_once_and_not_known_is_a_finding(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path, "system")
+    world.add("2026-11-10-a", status="inbox", tags=["system", "brand-new"])
+    code, out = run(world, monkeypatch, capsys)
+    assert code == 1, out
+    assert out.splitlines() == [
+        "tag 'brand-new' is used once, by 2026-11-10-a, and is not in Known tags "
+        "(docs/trackers/frictions/entry-template.md)"
+    ]
+
+
+def test_a_tag_used_once_and_known_is_clean(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path, "system")
+    world.add("2026-11-10-a", status="inbox", tags=["system"])
+    assert run(world, monkeypatch, capsys) == (0, "")
+
+
+def test_a_tag_used_twice_is_clean_even_when_unknown(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path, "system")
+    world.add("2026-11-10-a", status="inbox", tags=["brand-new"])
+    world.add("2026-11-10-b", status="inbox", tags=["brand-new"])
+    assert run(world, monkeypatch, capsys) == (0, "")
+
+
+def test_a_missing_vocabulary_skips_the_tag_finding(world, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    world.add("2026-11-10-a", status="inbox", tags=["brand-new"])
+    assert run(world, monkeypatch, capsys) == (0, "")
+
+
+def test_entries_without_tags_add_no_finding(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path, "system")
+    world.add("2026-11-10-a", status="inbox")
+    assert run(world, monkeypatch, capsys) == (0, "")
+
+
+def test_an_entry_tag_that_drifts_from_a_known_tag_is_a_finding(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path, "os-package")
+    world.add("2026-11-10-a", status="inbox", tags=["os-packages"])
+    world.add("2026-11-10-b", status="inbox", tags=["os-packages"])
+    code, out = run(world, monkeypatch, capsys)
+    assert code == 1, out
+    assert out.splitlines() == [
+        "tags 'os-package' and 'os-packages' differ only in spelling; keep one"
+    ]
+
+
+def test_two_known_tags_that_differ_only_in_spelling_are_a_finding(
+    world, monkeypatch, capsys, tmp_path
+):
+    with_vocabulary(monkeypatch, tmp_path, "os-package", "os_package")
+    world.add("2026-11-10-a", status="inbox")
+    code, out = run(world, monkeypatch, capsys)
+    assert code == 1, out
+    assert out.splitlines() == [
+        "tags 'os-package' and 'os_package' differ only in spelling; keep one"
+    ]
+
+
+def test_entry_tags_that_drift_among_themselves_are_left_to_the_core_check(
+    world, monkeypatch, capsys, tmp_path
+):
+    with_vocabulary(monkeypatch, tmp_path, "system")
+    world.add("2026-11-10-a", status="inbox", tags=["python-env", "system"])
+    world.add("2026-11-10-b", status="inbox", tags=["python_env", "system"])
+    world.add("2026-11-10-c", status="inbox", tags=["python-env"])
+    world.add("2026-11-10-d", status="inbox", tags=["python_env"])
+    assert run(world, monkeypatch, capsys) == (0, "")

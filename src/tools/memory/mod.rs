@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 mod intent;
 mod recall_view;
 
+/// The box tests of `memory::intent::boxes` run the box functions on the door this route builds.
+#[cfg(test)]
+pub(crate) use intent::AdapterDoor;
+
 /// Render a `memory(action="read")` result.
 ///
 /// Normally the memory text verbatim. When the topic resolved from the project's
@@ -1069,7 +1073,9 @@ impl Tool for Memory {
              - `read`: a topic (`sections` narrows it). With `query` and no `topic` or `box`, \
              searches the memory topics by meaning. With `box` and `query`, searches that box \
              (`limit`, default 5).\n\
-             - `list`: the topics; with `box`, the live entries of that box.\n\
+             - `list`: the topics; with `box`, the live entries of that box. `not_listed` counts \
+             the closed and archived entries left out; `codescout box <key> list --all` in a \
+             shell lists them.\n\
              - `add`: topic: appends `content` to the section `subject`, creating the section at \
              the end when it is missing. Box: files a new entry of `kind` titled `subject`, with \
              `content` as its body and `fields` as its declared fields; refused when a live entry \
@@ -1079,13 +1085,16 @@ impl Tool for Memory {
              - `now`: box only. Replaces the `## Now` section of the entry `subject` with \
              `content`, adding it when missing.\n\
              - `close`: box only. Sets the terminal `status` of the entry `subject` and writes \
-             `content`, the reason, as its `## Closed` section.\n\
+             `content`, the reason, as its `## Closed` section. An entry that is closed already \
+             is refused.\n\
              - `drop`: topic only. Removes the section `subject` with its subsections.\n\
              - `write`: writes a whole topic. It REPLACES the topic, so a write keeping less than \
              half of it is refused unless `force=true`; add or edit change one section.\n\
              - `delete`: removes a topic.\n\
              - `reviewed`: re-hashes a topic's code anchors without changing its text, clearing \
-             its staleness: the topic was reviewed and is still accurate.\n\
+             its staleness: the topic was reviewed and is still accurate. It answers `ok` when no \
+             anchored file had changed, and otherwise `rehashed_changed`, the anchored paths it \
+             recorded as reviewed, so you can see every file it accepted.\n\
              \n\
              ## Linked worktrees\n\
              \n\
@@ -1586,20 +1595,36 @@ impl Tool for Memory {
                     .into());
                 }
 
-                let dropped =
+                let refreshed =
                     crate::memory::anchors::refresh_hashes(&root, &memories_dir, topic)?;
-                if dropped.is_empty() {
+                if refreshed.dropped_machine_local.is_empty() && refreshed.changed.is_empty() {
                     return Ok(json!("ok"));
                 }
-                // Silent when there is nothing to say; when the anchor set shrank,
-                // nothing else would tell the caller why.
-                Ok(json!({
-                    "status": "ok",
-                    "dropped_machine_local": dropped,
-                    "hint": "These paths are gitignored, so their hashes could not travel \
-                             with this sidecar and made the memory stale by construction. \
-                             They are no longer anchored.",
-                }))
+                // Silent when there is nothing to say. Two things are worth saying. The anchor
+                // set shrank: nothing else would tell the caller why. Some anchored files
+                // differed from their stored hash: the call recorded them as reviewed, and a
+                // caller who changed one file would otherwise accept the others' drift unseen.
+                let mut answer = json!({ "status": "ok" });
+                let mut hints: Vec<&str> = Vec::new();
+                if !refreshed.dropped_machine_local.is_empty() {
+                    answer["dropped_machine_local"] = json!(refreshed.dropped_machine_local);
+                    hints.push(
+                        "These paths are gitignored, so their hashes could not travel with this \
+                         sidecar and made the memory stale by construction. They are no longer \
+                         anchored.",
+                    );
+                }
+                if !refreshed.changed.is_empty() {
+                    answer["rehashed_changed"] = json!(refreshed.changed);
+                    hints.push(
+                        "rehashed_changed lists the anchored paths whose file differed from the \
+                         stored hash. They are now recorded as reviewed. If you did not check \
+                         the memory against each of them, it has not been checked against that \
+                         change.",
+                    );
+                }
+                answer["hint"] = json!(hints.join(" "));
+                Ok(answer)
             }
             _ => Err(RecoverableError::with_hint(
                 format!(

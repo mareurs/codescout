@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COLLECTION = ROOT / "docs" / "trackers" / "ledgers" / "frictions"
 README = COLLECTION / "readme.md"
+TEMPLATE = ROOT / "docs" / "trackers" / "frictions" / "entry-template.md"
 LABELS = ["**Query:**", "**Window:**", "**Corpus:**", "**Recovery sample:**"]
 
 
@@ -36,7 +37,9 @@ def test_the_readme_declares_the_inbox_tier():
 
 
 def test_the_template_names_the_four_evidence_labels():
-    text = README.read_text(encoding="utf-8")
+    # The template is in a tracker beside the ledger; the readme links it from its `admit` line.
+    assert "entry-template.md" in README.read_text(encoding="utf-8")
+    text = TEMPLATE.read_text(encoding="utf-8")
     template = text.split("## Template for new entries", 1)[1]
     for label in LABELS:
         assert label in template, f"the template lacks {label}"

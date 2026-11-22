@@ -47,6 +47,9 @@ pub(super) struct Derived {
     /// The `head_commit` of the newest `reviewed` event section that carries one: the
     /// `refreshed_at_commit` of the provenance when the augmentation has none.
     pub reviewed_head_commit: Option<String>,
+    /// The document is superseded: its status is `superseded`, or a `superseded_by` event section
+    /// exists anywhere in its history (the old catalog's `has_kind` rule).
+    pub superseded: bool,
     /// The document's links, when the call asked for them (E4d-R6).
     pub links: Option<DerivedLinks>,
 }
@@ -236,6 +239,19 @@ pub(super) async fn subject(
     )?;
     let latest_reviewed_at = reviewed.first().map(|e| e.created_at_ms);
     let reviewed_head_commit = reviewed.into_iter().find_map(|e| e.head_commit);
+    // The old catalog's rule, over the whole history: a `superseded_by` event section anywhere,
+    // not only the newest one, so a later event does not hide it. The index has no such section
+    // today (E4b2-R4), so the status says it too (E4b2-R5).
+    let superseded = document.status == "superseded"
+        || !query::events_of(
+            &fresh.conn,
+            &target.rel_path,
+            Some(&["superseded_by".to_owned()]),
+            None,
+            None,
+            1,
+        )?
+        .is_empty();
     let links = match links {
         Some(q) => {
             let ids = old_ids(ctx, project)?;
@@ -272,6 +288,7 @@ pub(super) async fn subject(
         latest_event,
         latest_reviewed_at,
         reviewed_head_commit,
+        superseded,
         links,
     })))
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which SECTIONS of an auto-injected guide topic does a session go on to engage?
 
-Motivating question (docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md):
+Motivating question (docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md):
 `tracker-conventions` is ~39 KB delivered whole. Splitting it is gated on knowing which of
 its sections real sessions actually engage. This probe measures that.
 

@@ -397,6 +397,7 @@ async fn the_old_catalog_read_paths_gain_no_new_field() {
             "kind",
             "latest_event_at_as_of",
             "status_at_as_of",
+            "status_from_current_row",
             "supersession_chain",
         ]),
         "{wsa}"
@@ -704,6 +705,7 @@ async fn the_old_catalog_read_paths_are_unchanged() {
                 "kind",
                 "latest_event_at_as_of",
                 "status_at_as_of",
+                "status_from_current_row",
                 "supersession_chain",
             ]),
             "{wsa}"

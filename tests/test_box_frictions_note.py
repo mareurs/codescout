@@ -288,6 +288,29 @@ def test_the_frictions_boxs_own_refusals_are_not_evidence(world, monkeypatch, ca
     assert evidence_tools(world.creates[0]["body"]) == ["call:box horizon/add"]
     assert "evidence: 1 rows" in out
 
+# `note` creates its entry through the door, which writes a `call:doc` row naming the collection. A
+# create that fails there is the box's own failure, so it is not evidence either; a failed `doc`
+# call that names another collection (or none) is.
+def test_a_failed_create_into_the_frictions_collection_is_not_evidence(
+    world, monkeypatch, capsys, tmp_path
+):
+    own = json.dumps({"action": "create", "collection": "frictions", "kind": "friction"})
+    other = json.dumps({"action": "create", "collection": "bugs", "kind": "bug"})
+    no_collection = json.dumps({"action": "find", "scope": "project"})
+    db = make_db(
+        tmp_path / "usage.db",
+        [
+            {"id": 1, "tool_name": "call:doc", "input_json": own},
+            {"id": 2, "tool_name": "call:doc", "input_json": other},
+            {"id": 3, "tool_name": "call:doc", "input_json": no_collection},
+            {"id": 4, "tool_name": "call:doc"},
+        ],
+    )
+    code, out = run(world, monkeypatch, capsys, base_argv(**{"--no-evidence": False, "--db": db}))
+    assert code == 0, out
+    assert evidence_tools(world.creates[0]["body"]) == ["call:doc"] * 3
+    assert "evidence: 3 rows" in out
+
 
 def test_a_row_with_no_input_json_keeps_its_tool_name(world, monkeypatch, capsys, tmp_path):
     db = make_db(
@@ -476,3 +499,140 @@ def test_the_module_docstring_first_line_is_the_box_description(world):
     assert first == (
         "File one friction in the frictions inbox, with the caller's recent failed calls attached."
     )
+
+
+def tagged(*tags):
+    argv = base_argv()
+    for tag in tags:
+        argv.append(f"--tag={tag}")  # the `=` form: argparse reads `--tag -x` as two flags
+    return argv
+
+
+def test_a_tag_flag_reaches_doc_create(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, tagged("system", "harness-script"))
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["system", "harness-script"]
+
+
+def test_tags_in_the_json_input_reach_doc_create(world, monkeypatch, capsys):
+    stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": ["system"]})
+    code, out = run(world, monkeypatch, capsys, ["--no-evidence"], stdin=stdin)
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["system"]
+
+
+def test_a_repeated_tag_is_filed_once(world, monkeypatch, capsys):
+    stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": ["a", "b"]})
+    argv = ["--no-evidence", "--tag", "a", "--tag", "a"]
+    code, out = run(world, monkeypatch, capsys, argv, stdin=stdin)
+    assert code == 0, out
+    assert world.creates[-1]["tags"] == ["a", "b"]
+
+
+def test_no_tag_passes_no_tags_key(world, monkeypatch, capsys):
+    code, out = run(world, monkeypatch, capsys, base_argv())
+    assert code == 0, out
+    assert "tags" not in world.creates[-1]
+
+
+@pytest.mark.parametrize("bad", ["Env", "python env", "python_env", "-x", "x-", "a" * 33, ""])
+def test_a_tag_with_a_bad_shape_is_refused(world, monkeypatch, capsys, bad):
+    code, out = run(world, monkeypatch, capsys, tagged(bad))
+    assert code == 2, out
+    assert out.startswith(REFUSAL), out
+    assert "tag" in out and "a-z0-9" in out, out
+    assert world.creates == []
+
+
+def test_tags_must_be_a_list_of_strings(world, monkeypatch, capsys):
+    for bad in ("system", ["ok", 3]):
+        stdin = json.dumps({"title": "A script failed", "tool": "scripts/x.sh", "tags": bad})
+        code, out = run(world, monkeypatch, capsys, ["--no-evidence"], stdin=stdin)
+        assert code == 2, out
+        assert out.startswith(REFUSAL) and "tags" in out, out
+    assert world.creates == []
+
+
+TEMPLATE_REL = "docs/trackers/frictions/entry-template.md"
+VOCABULARY = """# Frictions — entry template and vocabularies
+
+## Vocabularies
+
+- `not-a-tag` — a bullet outside the section is not read
+
+## Known tags
+
+Say what a tag means in one line.
+
+- `system` — anything outside a codescout tool
+- `os-package` — a missing OS package
+
+## Template for new entries
+
+- `after-the-section` — not read either
+"""
+
+
+def with_vocabulary(monkeypatch, tmp_path, text=VOCABULARY):
+    path = tmp_path / TEMPLATE_REL
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+
+
+def test_known_tags_reads_the_bullets_of_the_section(world, monkeypatch, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    assert world.verb.known_tags(str(tmp_path)) == {
+        "system": "anything outside a codescout tool",
+        "os-package": "a missing OS package",
+    }
+
+
+def test_known_tags_is_none_without_the_file_or_the_section(world, monkeypatch, tmp_path):
+    assert world.verb.known_tags(str(tmp_path)) is None
+    with_vocabulary(monkeypatch, tmp_path, text="# T\n\n## Vocabularies\n\n- `x` — y\n")
+    assert world.verb.known_tags(str(tmp_path)) is None
+
+
+def test_note_prints_the_tags_as_known(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system", "os-package"))
+    assert code == 0, out
+    assert "tags: system, os-package (known)" in out.splitlines()
+
+
+def test_note_names_a_new_tag_and_still_files(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system", "brand-new"))
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "tags: system (known)" in lines
+    assert (
+        "new tag: brand-new (add it to Known tags in "
+        "docs/trackers/frictions/entry-template.md if it should stay)"
+    ) in lines
+    assert world.creates[-1]["tags"] == ["system", "brand-new"]
+
+
+def test_note_says_when_the_vocabulary_is_missing(world, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("CODESCOUT_PROJECT", str(tmp_path))
+    code, out = run(world, monkeypatch, capsys, tagged("system"))
+    assert code == 0, out
+    assert "tags: system (vocabulary not found)" in out.splitlines()
+
+
+def test_note_without_tags_prints_no_tag_line(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, base_argv())
+    assert code == 0, out
+    assert not [line for line in out.splitlines() if line.startswith(("tags:", "new tag:"))]
+
+
+def test_the_tag_lines_come_before_the_candidates(world, monkeypatch, capsys, tmp_path):
+    with_vocabulary(monkeypatch, tmp_path)
+    code, out = run(world, monkeypatch, capsys, tagged("system"))
+    lines = out.splitlines()
+    assert lines[0] == "2026-11-21-a-friction"
+    assert lines[1].startswith("evidence:")
+    assert lines[2] == "tags: system (known)"
+    assert lines[3].startswith("candidates:")

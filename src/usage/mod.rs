@@ -2,6 +2,7 @@ pub(crate) mod attribution_outcome;
 pub mod db;
 pub(crate) mod deliveries;
 pub(crate) mod door;
+pub(crate) mod job_ends;
 pub(crate) mod observed;
 
 /// What every `tool_calls` reader must say beside a count or a zero.
@@ -20,6 +21,29 @@ use anyhow::Result;
 use rmcp::model::Content;
 use serde_json::Value;
 use std::time::Instant;
+
+/// The build a dropped-row line names: the `sha`, with `+dirty` when the tree was not clean.
+pub(crate) fn build_label() -> String {
+    let build = db::BuildProvenance::current();
+    format!("{}{}", build.sha, if build.dirty { "+dirty" } else { "" })
+}
+
+/// One line of `usage-dropped-rows.log`, newline included: `started_at`, tool, pin (`-` when
+/// none), the error chain, the process id, the build and `wait_ms`, separated by tabs. The server's
+/// recorder and the door write the same line through this function, so the two cannot drift; the
+/// tool name tells a reader which one dropped the row (the door's carries the `call:` prefix).
+pub(crate) fn dropped_row_line(
+    started_at: &str,
+    tool_name: &str,
+    pin: Option<&std::path::Path>,
+    chain: &str,
+    pid: u32,
+    build: &str,
+    wait_ms: u128,
+) -> String {
+    let pin = pin.map_or_else(|| "-".to_string(), |p| p.display().to_string());
+    format!("{started_at}\t{tool_name}\t{pin}\t{chain}\t{pid}\t{build}\t{wait_ms}\n")
+}
 
 pub struct UsageRecorder {
     agent: Agent,
@@ -235,7 +259,7 @@ impl UsageRecorder {
     /// clean) and `wait_ms`, how long the write attempt ran before it failed. A lock that
     /// outlasts the 5 s `busy_timeout` shows as a `wait_ms` near 5000; the build and the pid
     /// say which server process was waiting, which is the half of a lock the log can name.
-    /// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     async fn note_dropped_row(
         &self,
         tool_name: &str,
@@ -245,8 +269,7 @@ impl UsageRecorder {
         wait_ms: u128,
     ) {
         let chain = format!("{error:#}").replace(['\n', '\r', '\t'], " ");
-        let build = db::BuildProvenance::current();
-        let build = format!("{}{}", build.sha, if build.dirty { "+dirty" } else { "" });
+        let build = build_label();
         tracing::warn!(
             tool = tool_name,
             pin = ?workspace_override,
@@ -258,10 +281,15 @@ impl UsageRecorder {
         let Some(root) = self.agent.project_root().await else {
             return;
         };
-        let pin = workspace_override.map_or_else(|| "-".to_string(), |p| p.display().to_string());
-        let pid = std::process::id();
-        let line =
-            format!("{started_at}\t{tool_name}\t{pin}\t{chain}\t{pid}\t{build}\t{wait_ms}\n");
+        let line = dropped_row_line(
+            started_at,
+            tool_name,
+            workspace_override,
+            &chain,
+            std::process::id(),
+            &build,
+            wait_ms,
+        );
         let Ok(mut file) = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -414,9 +442,16 @@ impl UsageRecorder {
                 output_bytes: facts.output_bytes,
                 command_exit: facts.command_exit,
                 command_timed_out: facts.command_timed_out,
+                command_held: facts.command_held,
                 client_name: self.client_name.as_deref(),
             },
         )?;
+        // A background start: the job ends later, so its row cannot hold the exit now. Hand the
+        // row to `job_ends`, which writes the exit when the supervisor reports it, or now when
+        // the job has already ended.
+        if let Some(key) = &facts.command_job {
+            job_ends::row_written(&conn, key, &db_root, conn.last_insert_rowid());
+        }
         Ok(())
     }
 }
@@ -522,6 +557,10 @@ struct ResultFacts {
     output_bytes: Option<i64>,
     command_exit: Option<i64>,
     command_timed_out: Option<bool>,
+    command_held: Option<bool>,
+    /// The key of a background job this call started (its `record` path), when the result names
+    /// one. The supervisor reports the job's exit under the same key (`job_ends`).
+    command_job: Option<String>,
 }
 
 /// The size of the text the caller received, and, for `run_command`, the `exit_code` and
@@ -554,6 +593,19 @@ fn result_facts(tool_name: &str, result: &Result<Vec<Content>>) -> ResultFacts {
         if let Some(v) = parsed {
             facts.command_exit = v.get("exit_code").and_then(Value::as_i64);
             facts.command_timed_out = v.get("timed_out").and_then(Value::as_bool);
+            // A held command ran nothing: say so, so a reader can tell it from a background start.
+            if v.get("pending_ack").is_some() {
+                facts.command_held = Some(true);
+            }
+            // A background start: the job's end is reported later under the key its record
+            // path gives. Only a start whose record was written has one.
+            let is_start = v
+                .get("output_id")
+                .and_then(Value::as_str)
+                .is_some_and(|h| h.starts_with("@bg_"));
+            if is_start {
+                facts.command_job = v.get("record").and_then(Value::as_str).map(str::to_string);
+            }
         }
     }
     facts
@@ -899,6 +951,8 @@ mod content_tests {
                 output_bytes: Some(failed.len() as i64),
                 command_exit: Some(101),
                 command_timed_out: None,
+                command_held: None,
+                command_job: None,
             }
         );
 
@@ -932,6 +986,57 @@ mod content_tests {
             (f.output_bytes, f.command_exit),
             (Some("plain text, no json".len() as i64), None)
         );
+    }
+
+    /// A refusal that holds a command for acknowledgement runs nothing, yet its row reads
+    /// `success`. `command_held` is how a reader tells it from a background start, which also
+    /// carries no exit. Only `run_command` can hold, and only a top-level `pending_ack` counts:
+    /// a command's own stdout that mentions the word is not a hold.
+    #[test]
+    fn result_facts_marks_a_run_command_held_for_acknowledgement() {
+        let text = |s: &str| Ok(vec![Content::text(s.to_string())]);
+
+        let held = r#"{"pending_ack":"@ack_00000001","reason":"recursive delete","hint":"run_command(\"@ack_00000001\") to execute"}"#;
+        let f = result_facts("run_command", &text(held));
+        assert_eq!(
+            (f.command_held, f.command_exit, f.command_timed_out),
+            (Some(true), None, None)
+        );
+
+        // A background start is not a hold; a command that ran is not a hold.
+        let bg = r#"{"output_id":"@bg_00000001","hint":"Started"}"#;
+        assert_eq!(result_facts("run_command", &text(bg)).command_held, None);
+        let ran = r#"{"exit_code":0,"stdout":"{\"pending_ack\":1}"}"#;
+        assert_eq!(result_facts("run_command", &text(ran)).command_held, None);
+
+        // Another tool's `pending_ack` (a write outside the project) is not a command hold.
+        assert_eq!(result_facts("create_file", &text(held)).command_held, None);
+    }
+
+    /// A background start names its job by the `record` path; a start with no record, a command
+    /// that ran and another tool's `output_id` name none.
+    #[test]
+    fn result_facts_names_the_job_a_background_start_began() {
+        let text = |s: &str| Ok(vec![Content::text(s.to_string())]);
+
+        let start = r#"{"output_id":"@bg_00000003","record":"/tmp/x/1-ab-bg_00000003.json"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(start))
+                .command_job
+                .as_deref(),
+            Some("/tmp/x/1-ab-bg_00000003.json")
+        );
+        let no_record = r#"{"output_id":"@bg_00000003"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(no_record)).command_job,
+            None
+        );
+        let buffered = r#"{"output_id":"@cmd_00000003","record":"/tmp/x"}"#;
+        assert_eq!(
+            result_facts("run_command", &text(buffered)).command_job,
+            None
+        );
+        assert_eq!(result_facts("grep", &text(start)).command_job, None);
     }
 
     /// The control for the test above: the command fields are read only from `run_command`.
@@ -1198,7 +1303,7 @@ mod content_tests {
     /// A row that cannot be written leaves a line in `usage-dropped-rows.log`, and the call's
     /// answer is untouched. The control is the same call with a writable database: it leaves
     /// no log, so the first half cannot pass because the file always exists.
-    /// docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
     #[tokio::test]
     async fn a_row_that_cannot_be_written_leaves_a_line_in_the_dropped_rows_log() {
         let recorder_for = |dir: &std::path::Path| {
@@ -2077,6 +2182,16 @@ mod content_tests {
                 Ok(vec![Content::text("ok")])
             })
             .await;
+        // A command held for acknowledgement ran nothing; its row says so in `command_held`.
+        let held_body = r#"{"pending_ack":"@ack_00000001"}"#;
+        let _ = named
+            .record_content(
+                "run_command",
+                &json!({"command": "rm -rf x"}),
+                None,
+                || async { Ok(vec![Content::text(held_body)]) },
+            )
+            .await;
 
         let conn = crate::usage::db::open_db(dir.path()).unwrap();
         type Row = (
@@ -2118,8 +2233,81 @@ mod content_tests {
                     None,
                 ),
                 ("grep".to_string(), None, None, None, Some(2), None),
+                (
+                    "run_command".to_string(),
+                    Some("codex".to_string()),
+                    None,
+                    None,
+                    Some(held_body.len() as i64),
+                    None,
+                ),
             ]
         );
+        let held: Vec<Option<i64>> = conn
+            .prepare("SELECT command_held FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(held, vec![None, None, Some(1)]);
+    }
+    /// FR-2, gap (1): a background start's row gets the job's exit in either order. The supervisor
+    /// reports the end through `job_ends::job_ended`; a job such as `exit 7` can end before the
+    /// recorder has written the row, so the end must wait for it, and a slow job's end must find
+    /// the row already there.
+    #[tokio::test]
+    async fn a_background_starts_row_gets_the_exit_whichever_comes_first() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+        let start = |key: &str| format!(r#"{{"output_id":"@bg_00000001","record":"{key}"}}"#);
+        let (ends_after, ends_before) = ("test-job-row-then-end", "test-job-end-then-row");
+
+        // Row first, end later.
+        let body = start(ends_after);
+        let _ = recorder
+            .record_content(
+                "run_command",
+                &json!({"command": "sleep 1"}),
+                None,
+                || async { Ok(vec![Content::text(body)]) },
+            )
+            .await;
+        job_ends::job_ended(ends_after, Some(7));
+
+        // End first, row later.
+        job_ends::job_ended(ends_before, Some(3));
+        let body = start(ends_before);
+        let _ = recorder
+            .record_content(
+                "run_command",
+                &json!({"command": "exit 3"}),
+                None,
+                || async { Ok(vec![Content::text(body)]) },
+            )
+            .await;
+
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let exits: Vec<Option<i64>> = conn
+            .prepare("SELECT command_exit FROM tool_calls ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(exits, vec![Some(7), Some(3)]);
     }
 
     /// The other half of the same wiring: a client that sent no `claudecode/toolUseId`

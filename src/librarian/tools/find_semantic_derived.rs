@@ -36,8 +36,9 @@ pub(super) struct DerivedSemanticPage {
     /// The page is short: the store, or the KNN's budget, ran out (`semantic_exhausted`).
     pub exhausted: bool,
     /// The KNN reached its budget with a short page; farther candidates may exist. Kept beside
-    /// `exhausted` as the old path's `SemanticPage` keeps it; `context` reads it (`find` does not:
-    /// bug 2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is).
+    /// `exhausted` as the old path's `SemanticPage` keeps it; `context` reads it, and `find` passes
+    /// it to `exhausted_hint` as it does the old page's (bug
+    /// 2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is).
     pub candidates_capped: bool,
     /// Chunks of matched documents dropped by `max_per_doc` (`cap_suppressed`).
     pub cap_suppressed: usize,
@@ -684,6 +685,38 @@ mod tests {
             "{d:?}: {v}"
         );
         assert_eq!(v["hints"]["cap_suppressed"], 1, "{v}");
+    }
+    /// A derived page that came back short because the KNN reached its budget does not claim to be
+    /// every match: `find` passes the derived page's `candidates_capped` to `exhausted_hint` as it
+    /// does the old page's (bug 2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is).
+    // mutation: pass `false` for the derived page's `capped` in `find::call`.
+    #[tokio::test]
+    async fn a_derived_page_short_at_the_knn_budget_does_not_claim_to_be_complete() {
+        let a = md("plan", "active", "A", "");
+        let b = md("spec", "active", "B", "");
+        let (tmp, root) = opted_in(&[("docs/a.md", &a), ("docs/b.md", &b)]);
+        // The KNN can ask for one candidate only: the page is short because of the budget.
+        let store = Arc::new(InMemoryDerivedStore::new().with_max_knn_k(1));
+        let ctx = derived_ctx(plain(&root), Some(store.clone()));
+        let fx = Fx {
+            _tmp: tmp,
+            root,
+            store,
+            ctx,
+        };
+        let ac = chunks_in(&fx.root, "docs/a.md");
+        let bc = chunks_in(&fx.root, "docs/b.md");
+        fx.stage(&[(&ac[0], near(0.1)), (&bc[0], near(0.2))], true)
+            .await;
+
+        let v = semantic(&fx.ctx, json!({"scope": "project", "limit": 10})).await;
+        assert_eq!(rel_paths(&v), ["docs/a.md"], "{v}");
+        assert_eq!(v["hints"]["semantic_candidates_capped"], json!(true), "{v}");
+        let text = v["hints"]["semantic_exhausted_hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no semantic_exhausted_hint: {v}"));
+        assert!(text.contains("farther matches may exist"), "{text}");
+        assert!(!text.contains("every matching"), "{text}");
     }
 
     /// A filter on `kind` that excludes the nearest chunks widens the KNN until the page is full,

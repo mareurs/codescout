@@ -983,6 +983,35 @@ pub(crate) const PROBE_ROWS: &[ProbeRow] = &[
              corpus and never drives the candidate pool near the K_CAP threshold",
         ),
     },
+    // -- src/cli/boxes/open.rs --
+    ProbeRow {
+        // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited test
+        // seeds 20 boxes of 200-character summaries, a 3,000-byte index paragraph and 30 hot
+        // entries, which pass `ROOT_VIEW_CAP` 4,000. Marker written by production in
+        // `open_root` (`… N more boxes (codescout box --json)`). Mutation re-run after the
+        // bound-everything change (the marker emission disabled with `&& false`): the cited test
+        // went red. A text that is still over the cap with no box line left is cut by
+        // `fit_to_cap`, whose closing line says `capped`; the tests of that path are
+        // `fit_to_cap_cuts_on_a_line_boundary_keeps_the_head_and_says_so` and the `hold_the_cap`
+        // cases.
+        id: "box_root.view_bytes",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("more boxes"),
+            mutation: Mutation::Killed,
+            cited_test: "the_root_view_fits_the_cap_on_a_heavy_tree",
+        },
+    },
+    ProbeRow {
+        // BOUND: the cited test seeds 30 open runtime entries against `ROOT_HOT_LINES` 8. The
+        // first line of the ledger section says how many of how many (`8 of 30 hot`), written
+        // by production in `open_root`.
+        id: "box_root.hot_lines",
+        coverage: Coverage::Probed {
+            marker: Marker::TextContains("8 of 30 hot"),
+            mutation: Mutation::Killed,
+            cited_test: "the_root_view_says_how_many_hot_entries_it_shows_of_how_many",
+        },
+    },
     // -- src/librarian/preview/default.rs --
     ProbeRow {
         // BOUND (the condition `probed_rows_cite_a_real_test` cannot check): the cited

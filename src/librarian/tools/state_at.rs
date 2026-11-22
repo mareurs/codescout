@@ -21,6 +21,10 @@ use crate::librarian::lifecycle::log::LogItem;
 pub(crate) struct ReplayedState {
     pub(crate) status: Value,
     pub(crate) frontmatter: Map<String, Value>,
+    /// The fields of `frontmatter` that no event up to the cutoff set. Their value is the one the
+    /// artifact row holds now, so it says nothing about the cutoff: a change after the cutoff, or a
+    /// change that no event recorded, is not undone in it.
+    pub(crate) seeded_from_current_row: Vec<String>,
     pub(crate) freshness_at_as_of: crate::librarian::freshness::Freshness,
     pub(crate) latest_event_summary: Option<Value>,
     pub(crate) supersession_chain: Vec<String>,
@@ -93,16 +97,18 @@ pub(crate) fn replay_state_at(
 
     let mut latest_event_row: Option<events::EventRow> = None;
     let mut latest_reviewed_at: Option<i64> = None;
-    let mut latest_kind: Option<String> = None;
+    let mut superseded = false;
     let mut superseded_by: Option<String> = None;
+    // The fields an event up to the cutoff set; every other field is still the row's value.
+    let mut replayed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for ev in filtered {
-        latest_kind = Some(ev.kind.clone());
         let p: Value = serde_json::from_str(&ev.payload).unwrap_or(Value::Null);
         match ev.kind.as_str() {
             "status_change" => {
                 if let Some(s) = p.get("to").and_then(|v| v.as_str()) {
                     frontmatter.insert("status".into(), Value::String(s.into()));
+                    replayed.insert("status".into());
                 }
             }
             "field_patch" => {
@@ -111,12 +117,16 @@ pub(crate) fn replay_state_at(
                     p.get("to").cloned(),
                 ) {
                     frontmatter.insert(field.into(), to);
+                    replayed.insert(field.into());
                 }
             }
             "reviewed" => {
                 latest_reviewed_at = Some(ev.created_at);
             }
             "superseded_by" => {
+                // Set by the kind, not by the payload: an event with no readable target still says the
+                // artifact was superseded, and nothing later undoes it.
+                superseded = true;
                 superseded_by = p
                     .get("target_artifact_id")
                     .and_then(|v| v.as_str())
@@ -129,7 +139,7 @@ pub(crate) fn replay_state_at(
 
     let freshness_at_as_of =
         crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-            latest_event_kind: latest_kind.as_deref(),
+            superseded,
             latest_reviewed_at,
             file_updated_at: art.file_mtime,
             topo_distance_from_head: None,
@@ -150,6 +160,11 @@ pub(crate) fn replay_state_at(
 
     Ok(ReplayedState {
         status: status_now,
+        seeded_from_current_row: frontmatter
+            .keys()
+            .filter(|k| !replayed.contains(*k))
+            .cloned()
+            .collect(),
         frontmatter,
         freshness_at_as_of,
         latest_event_summary,
@@ -217,15 +232,8 @@ fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
         let art = artifact::get(&cat, id)?.ok_or_else(|| anyhow!("artifact not found: {}", id))?;
         let state = replay_state_at(&cat, &art, cutoff_ts)?;
 
-        let latest_any: Option<String> = cat
-            .conn
-            .query_row(
-                "SELECT kind FROM events WHERE artifact_id=?1 \
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
-                params![art.id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?;
+        let superseded =
+            crate::librarian::catalog::events::has_kind(&cat, &art.id, "superseded_by")?;
         let latest_reviewed_now: Option<i64> = cat
             .conn
             .query_row(
@@ -239,7 +247,7 @@ fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
 
         let fn_now =
             crate::librarian::freshness::compute(crate::librarian::freshness::FreshnessInputs {
-                latest_event_kind: latest_any.as_deref(),
+                superseded,
                 latest_reviewed_at: latest_reviewed_now,
                 file_updated_at: art.file_mtime,
                 topo_distance_from_head: None,
@@ -261,6 +269,10 @@ fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
             state.frontmatter.remove(*k);
         }
         state.status = Value::Null;
+        let kept = &state.frontmatter;
+        state
+            .seeded_from_current_row
+            .retain(|k| kept.contains_key(k));
         format!("{why:#}")
     });
 
@@ -268,6 +280,7 @@ fn old_state_at(ctx: &ToolContext, a: &Args, id: &str) -> Result<Value> {
         "as_of": cutoff_ts,
         "status_at_as_of": state.status,
         "frontmatter": Value::Object(state.frontmatter),
+        "seeded_from_current_row": state.seeded_from_current_row,
         "freshness_at_as_of": state.freshness_at_as_of,
         "freshness_now": freshness_now,
         "freshness_changed": state.freshness_at_as_of != freshness_now,
@@ -479,8 +492,8 @@ fn committed_at_head(
 }
 
 /// The document's freshness now on the derived path (E4b2-R5): `Superseded` when its status now is
-/// `superseded`, else `freshness::compute` over the current index's event sections (the latest,
-/// the latest `reviewed`) and the file's mtime on disk, with no commit distance. `get` also passes
+/// `superseded`, else `freshness::compute` over the current index's event sections (a
+/// `superseded_by` section anywhere in the history, the latest `reviewed`) and the file's mtime on disk, with no commit distance. `get` also passes
 /// `commits_behind_head` (its provenance's distance from `HEAD`), so `get` can say `stale` where
 /// this says `fresh`.
 pub(crate) fn freshness_now(
@@ -491,7 +504,17 @@ pub(crate) fn freshness_now(
     if row.status == "superseded" {
         return Ok(Freshness::Superseded);
     }
-    let latest = query::events_of(&fresh.conn, rel_path, None, None, None, 1)?;
+    // A supersession is read from the whole history, as the old catalog's `has_kind` reads it: a
+    // later event section does not hide a `superseded_by` one.
+    let superseded = !query::events_of(
+        &fresh.conn,
+        rel_path,
+        Some(&["superseded_by".to_owned()]),
+        None,
+        None,
+        1,
+    )?
+    .is_empty();
     let reviewed = query::events_of(
         &fresh.conn,
         rel_path,
@@ -506,7 +529,7 @@ pub(crate) fn freshness_now(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64);
     Ok(freshness::compute(FreshnessInputs {
-        latest_event_kind: latest.first().map(|e| e.kind.as_str()),
+        superseded,
         latest_reviewed_at: reviewed.first().map(|e| e.created_at_ms),
         file_updated_at: file_mtime,
         topo_distance_from_head: None,
@@ -657,7 +680,9 @@ pub(crate) fn state_from_parsed(
             HistoryAt::NoRow => (Freshness::Unknown, Some(NO_ROW_NOTE)),
             HistoryAt::Row { file_updated_at_ms } => (
                 freshness::compute(FreshnessInputs {
-                    latest_event_kind: latest.map(|e| e.kind.as_str()),
+                    // The whole history up to the cutoff, not the latest event: a later event
+                    // section does not hide a `superseded_by` one.
+                    superseded: events.iter().any(|e| e.kind == "superseded_by"),
                     latest_reviewed_at,
                     file_updated_at: *file_updated_at_ms,
                     topo_distance_from_head: None,
@@ -705,6 +730,8 @@ pub(crate) fn state_from_parsed(
         state: ReplayedState {
             status: Value::String(status),
             frontmatter,
+            // The frontmatter is the file's at the cutoff commit: no field comes from a current row.
+            seeded_from_current_row: Vec::new(),
             freshness_at_as_of,
             latest_event_summary,
             supersession_chain,
@@ -784,6 +811,70 @@ mod tests {
             "at ts=5 status should be active"
         );
     }
+    /// The row is as the event left it, `done`; the cutoff is before the event. Nothing says what
+    /// the status was then, so the result names it as the row's value of today.
+    #[tokio::test]
+    async fn a_status_changed_only_after_the_cutoff_is_named_as_taken_from_the_current_row() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        {
+            let cat = ctx.catalog.lock();
+            let row = TestArtifactRowBuilder::new("c1")
+                .with_status("done")
+                .build();
+            art_insert(&cat, &row).unwrap();
+            ev_insert(&cat, &ev("c1", "status_change", json!({"to": "done"}), 10)).unwrap();
+        }
+
+        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 5}))
+            .await
+            .unwrap();
+        let seeded = before["seeded_from_current_row"].as_array().unwrap();
+        assert!(seeded.contains(&json!("status")), "{before}");
+
+        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 20}))
+            .await
+            .unwrap();
+        let seeded = after["seeded_from_current_row"].as_array().unwrap();
+        assert!(!seeded.contains(&json!("status")), "{after}");
+        assert_eq!(after["status_at_as_of"], "done", "{after}");
+    }
+
+    /// A field an event patched by the cutoff is replayed, so it is not named; the fields no event
+    /// touched are, and the field a later event patches is named at a cutoff before it.
+    #[tokio::test]
+    async fn only_the_fields_no_event_set_by_the_cutoff_are_named_as_seeded() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        {
+            let cat = ctx.catalog.lock();
+            let row = TestArtifactRowBuilder::new("c2").with_title("Now").build();
+            art_insert(&cat, &row).unwrap();
+            let patch = json!({"field": "title", "to": "Now"});
+            ev_insert(&cat, &ev("c2", "field_patch", patch, 10)).unwrap();
+        }
+
+        let after = call(&ctx, json!({"artifact_id": "c2", "timestamp": 20}))
+            .await
+            .unwrap();
+        let seeded: Vec<&str> = after["seeded_from_current_row"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!seeded.contains(&"title"), "{after}");
+        assert!(
+            seeded.contains(&"status") && seeded.contains(&"kind"),
+            "{after}"
+        );
+
+        let before = call(&ctx, json!({"artifact_id": "c2", "timestamp": 5}))
+            .await
+            .unwrap();
+        let seeded = before["seeded_from_current_row"].as_array().unwrap();
+        assert!(seeded.contains(&json!("title")), "{before}");
+    }
 
     #[tokio::test]
     async fn superseded_by_listed_in_chain() {
@@ -811,6 +902,49 @@ mod tests {
         let chain = result["supersession_chain"].as_array().unwrap();
         assert!(!chain.is_empty(), "supersession_chain should not be empty");
         assert_eq!(chain[0], "other");
+    }
+
+    /// Nothing in the event model undoes a supersession, so an event written after it (a note, a
+    /// field patch) must not hide it. `freshness_at_as_of` follows the cutoff: before the
+    /// supersession the artifact is not superseded, after it it is, whatever came later.
+    // mutation: pass the kind of the newest event to `compute`, as the callers did; read the
+    // supersession from the events after the cutoff.
+    #[tokio::test]
+    async fn a_later_event_does_not_hide_a_supersession() {
+        let tmp = TempDir::new().unwrap();
+        let ctx = mk_ctx(tmp.path().to_path_buf());
+        seed(&ctx, "c1");
+        {
+            let cat = ctx.catalog.lock();
+            ev_insert(
+                &cat,
+                &ev(
+                    "c1",
+                    "superseded_by",
+                    json!({"target_artifact_id": "other"}),
+                    5,
+                ),
+            )
+            .unwrap();
+            ev_insert(&cat, &ev("c1", "note", json!({"text": "later"}), 7)).unwrap();
+        }
+
+        let after = call(&ctx, json!({"artifact_id": "c1", "timestamp": 10}))
+            .await
+            .unwrap();
+        assert_eq!(after["freshness_at_as_of"], json!("superseded"), "{after}");
+        assert_eq!(after["freshness_now"], json!("superseded"), "{after}");
+
+        let before = call(&ctx, json!({"artifact_id": "c1", "timestamp": 3}))
+            .await
+            .unwrap();
+        assert_ne!(
+            before["freshness_at_as_of"],
+            json!("superseded"),
+            "{before}"
+        );
+        assert_eq!(before["freshness_now"], json!("superseded"), "{before}");
+        assert_eq!(before["freshness_changed"], json!(true), "{before}");
     }
 
     /// The `(message, hint)` a refused call carries. Both refusals under test are input-driven,
@@ -1748,6 +1882,28 @@ mod derived_tests {
         assert_eq!(old["freshness_now"], "superseded", "{old}");
         assert_eq!(old["freshness_changed"], false);
     }
+    /// A `superseded_by` event section followed by a later `note` section supersedes the document
+    /// at the cutoff and now, though its status is `active`: the derived path reads a supersession
+    /// from the whole history, as the old catalog's `has_kind` does.
+    // mutation: read only the latest event's kind in `past_state` or in `freshness_now`.
+    #[tokio::test]
+    async fn state_at_reports_a_supersession_that_a_later_event_follows() {
+        let h = History::new();
+        let events = [
+            event("s", "superseded_by", T0 * 1000),
+            event("n", "note", T0 * 1000 + 1),
+        ];
+        let v1 = h.commit(
+            T0 + 10,
+            &[(NOTES, &text("title: Notes\nstatus: active\n", &events))],
+        );
+        let ctx = h.ctx();
+
+        let v = stated(&ctx, json!({"id": "notes", "commit": prefix(v1)})).await;
+        assert_eq!(v["status_at_as_of"], "active", "{v}");
+        assert_eq!(v["freshness_at_as_of"], "superseded", "{v}");
+        assert_eq!(v["freshness_now"], "superseded", "{v}");
+    }
 
     // mutation: take events strictly before the cutoff, or every event, or break a tie of one
     // millisecond by the earlier section.
@@ -1914,6 +2070,7 @@ mod derived_tests {
                 "freshness_now",
                 "frontmatter",
                 "latest_event_at_as_of",
+                "seeded_from_current_row",
                 "status_at_as_of",
                 "supersession_chain",
             ]

@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A dropped door row leaves no line in usage-dropped-rows.log
+closed: 2026-11-22
 created: 2026-11-22
 entry_kind: bug
 log:
 - '2026-11-22 open created codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
+- '2026-11-22 open -> fixed codescout:5443bcbc-7b96-44df-a06c-1956269648bb'
 severity: medium
 status_since: 2026-11-22
-unverified: Not fixed and no test exists; the loss rate at a 250 ms busy timeout was measured with a lock holder in a harness, not in daily use.
+unverified: 'RESOLVED: the loss was reproduced by a test that holds the lock past the busy timeout. Not re-measured: the loss rate in daily use.'
 ---
 
 ## Summary
@@ -29,7 +31,7 @@ Branch `feat/door-usage-20261118`. The server's writer is `UsageRecorder::note_d
 
 ## Root cause
 
-`note_dropped_row` is a method of the server's `UsageRecorder` and runs only on the server's write path (it needs `self.agent.project_root()`). The door has no recorder and no agent, and its error path only logs. Nothing in the door builds or appends the log line.
+`note_dropped_row` is a method of the server recorder and runs only on the server write path. The door (`record_call` in `src/usage/door.rs`) had no recorder, and its callers only printed a `WARN`. Measured by a test that held the lock for longer than 250 ms: `record_call` returned an `Err` and `usage-dropped-rows.log` had 0 lines.
 
 ## Evidence
 
@@ -41,13 +43,11 @@ N/A. The gap follows from where `note_dropped_row` lives.
 
 ## Fix
 
-Append the same tab-separated line from the door when `record_call` returns an `Err`, only when `<db root>/.codescout/` already exists (the door never creates a directory). Share the line builder with `note_dropped_row` so the two writers cannot drift: a free function that takes `started_at`, tool, pin, the error chain, the pid, the build and `wait_ms` and returns the line. The door's tool name carries the `call:` prefix, which tells a reader which writer dropped the row.
-
-Not fixed yet; no fix commit.
+`record_call` writes one line through `note_dropped_door_row` when its write returns an `Err`. `record_run` calls `record_call`, so `codescout py` and `box` get it too. The server and the door build the line with one function, `dropped_row_line` (`src/usage/mod.rs`), and the build with `build_label`. The door appends only to a `.codescout/` folder that exists, which it does when `usage.db` is there. The tool name carries the `call:` prefix. `record_call`'s body moved into a closure, so the diff is mostly reindentation.
 
 ## Tests added
 
-None yet. A fix needs a test that holds the lock beyond 250 ms, runs a door call and asserts that one line with the `call:` tool name lands in `usage-dropped-rows.log`, and a second that asserts no `.codescout/` is created in a project that has none.
+`a_dropped_door_row_leaves_one_line_in_the_dropped_rows_log` in `src/usage/door.rs`: a lock held past 250 ms, one line with seven fields from `record_call` and one with `call:box` from `record_run`. A mutation that drops the call fails it. The existing `no_database_means_no_row_and_no_file` and `record_run_without_a_database_writes_nothing_and_creates_nothing` cover the no-directory rule.
 
 ## Workarounds
 
@@ -55,10 +55,15 @@ Count the `WARN ... was not written` lines on stderr of the door call, which `co
 
 ## Resume
 
-Start at `src/usage/mod.rs` (`note_dropped_row`, the line format), factor out the builder, then call it from `call_tool`'s `Err` branch in `src/cli/call.rs` or from `record_call`. Run `cargo test --lib usage::` and `cargo test --test cli_call`.
+none. The `WARN` on stderr stays as the other sink.
 
 ## References
 
 - `docs/research/2026-11-19-door-usage-measurement-3-the-lean-write-and-the-bounded-log.md` (lock holder series)
 - `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md` (the server's log line)
 - `src/usage/mod.rs` (`note_dropped_row`), `src/usage/door.rs`, `src/cli/call.rs`
+
+## Fix provenance
+
+- **SHA:** `1a17588e1` (`experiments`)
+- **patch-id:** `6e0db039250d9842c7f53bfacd8b60520bfabfd0`

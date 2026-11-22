@@ -22,17 +22,24 @@
 //! output still reaches the caller, and the verb's own exit code is the result.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-use super::commit::{commit_new_entries, CommitOutcome};
+use super::commit::CommitOutcome;
 use super::names::{plain_name, script, verbs, STATE_DIR};
+use super::record::{
+    record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes, PENDING,
+};
+use super::write::worktree_refusal_text;
 use crate::cli::py::signals::Watch;
 use crate::cli::tee::{reason_of, Sink, Tee};
 use crate::librarian::lifecycle::collection::load_collection;
+use crate::librarian::lifecycle::schema::CommitMode;
+use crate::memory::intent::boxes::linked_worktree;
 
 /// A refusal: the verb did not start. The text is the reason of a `NOT DONE` line.
 #[derive(Debug, PartialEq, Eq)]
@@ -76,7 +83,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// Make `dir` and, once, a `.gitignore` of `*` in it, so git ignores the state of the box and the
 /// `.gitignore` itself. Unlike the vector-index stores, a failure is an error: a verb that writes
 /// its cursor into a folder git can see would dirty the tree the commit step reads.
-fn make_state_dir(dir: &Path) -> Result<()> {
+pub(super) fn make_state_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let marker = dir.join(".gitignore");
     if !marker.exists() {
@@ -93,7 +100,7 @@ fn make_state_dir(dir: &Path) -> Result<()> {
 /// `/` separators: entries live in subfolders such as `archive/` too. Symbolic links are not
 /// followed. The collection was just loaded, so a folder that cannot be read is an error and not an
 /// empty set: an empty set would silently turn off the check that a created file is new.
-fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
+pub(super) fn files_in(root: &Path, dir: &str) -> Result<BTreeSet<String>> {
     fn walk(abs: &Path, rel: &str, out: &mut BTreeSet<String>) -> Result<()> {
         let read = std::fs::read_dir(abs)
             .with_context(|| format!("cannot read the box folder {}", abs.display()))?;
@@ -177,17 +184,116 @@ pub fn run_verb_with(
         .tempfile()
         .context("cannot create the file the verb reports its created files in")?;
 
+    let (code, stdout_tail, stderr_tail) = launch(
+        exe,
+        root,
+        &found.path,
+        args,
+        &[
+            ("CODESCOUT_BOX_KEY", OsStr::new(key)),
+            ("CODESCOUT_BOX_DIR", OsStr::new(&loaded.dir)),
+            ("CODESCOUT_BOX_STATE", state.as_os_str()),
+            ("CODESCOUT_BOX_CREATED", created.path().as_os_str()),
+        ],
+        stdout,
+    )?;
+
+    let text = std::fs::read_to_string(created.path()).unwrap_or_default();
+    Ok(VerbRun {
+        code,
+        created: text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+        before,
+        stdout_tail,
+        stderr_tail,
+    })
+}
+
+/// Run the root verb `verb` (`.codescout/scripts/<verb>.py`, which belongs to no box) with `args`,
+/// through `exe py`, as [`run_verb`] runs a box's verb. A root verb gets no box variable, no state
+/// folder and no created-files channel: it is not a box, so nothing it writes is committed here.
+/// A name that is not a root verb, or that is a core name, is a [`NotDone`] that names the root verbs.
+pub fn run_root_verb(exe: &Path, root: &Path, verb: &str, args: &[String]) -> Result<VerbRun> {
+    run_root_verb_with(exe, root, verb, args, Sink::Stdout)
+}
+
+/// [`run_root_verb`] with the verb's stdout sent to `stdout`, as [`run_verb_with`] does.
+pub fn run_root_verb_with(
+    exe: &Path,
+    root: &Path,
+    verb: &str,
+    args: &[String],
+    stdout: Sink,
+) -> Result<VerbRun> {
+    let refuse = |reason: String| anyhow::Error::new(NotDone(reason));
+    plain_name(verb).map_err(refuse)?;
+    let Some(found) = script(root, None, verb) else {
+        let list = verbs(root, None);
+        let have = if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(refuse(format!(
+            "no root verb {verb:?}; the root verbs: {have}"
+        )));
+    };
+    let (code, stdout_tail, stderr_tail) = launch(exe, root, &found.path, args, &[], stdout)?;
+    Ok(VerbRun {
+        code,
+        created: Vec::new(),
+        before: BTreeSet::new(),
+        stdout_tail,
+        stderr_tail,
+    })
+}
+
+/// Run a root verb as [`run_root_verb`] does and return its exit code. When the verb exits non-zero,
+/// `reason` is set to the one line [`reason_of`] makes of the end of its output.
+pub fn run_root_and_report(
+    exe: &Path,
+    root: &Path,
+    verb: &str,
+    args: &[String],
+    reason: &mut String,
+) -> Result<i32> {
+    let ran = run_root_verb(exe, root, verb, args)?;
+    if ran.code != 0 {
+        *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
+    }
+    Ok(ran.code)
+}
+
+/// Start `<exe> py --project <root> <script> <args…>` with `env` added, wait for it, and return its
+/// exit code and the last bytes of its two streams. Both streams pass through a [`Tee`] (stdout to
+/// `stdout`, stderr to this process's stderr), `PYTHONUNBUFFERED=1` is set because the streams are
+/// pipes, and the signals that reach this process go on to the child.
+fn launch(
+    exe: &Path,
+    root: &Path,
+    script: &Path,
+    args: &[String],
+    env: &[(&str, &OsStr)],
+    stdout: Sink,
+) -> Result<(i32, String, String)> {
     let watch = Watch::start();
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .arg("py")
         .arg("--project")
         .arg(root)
-        .arg(&found.path)
-        .args(args)
-        .env("CODESCOUT_BOX_KEY", key)
-        .env("CODESCOUT_BOX_DIR", &loaded.dir)
-        .env("CODESCOUT_BOX_STATE", &state)
-        .env("CODESCOUT_BOX_CREATED", created.path())
+        .arg(script)
+        .args(args);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let mut child = command
         // The verb's stdout is a pipe (the tee needs it), and Python block-buffers a pipe: a line
         // printed without a flush would reach the caller only when the verb ends.
         .env("PYTHONUNBUFFERED", "1")
@@ -204,19 +310,7 @@ pub fn run_verb_with(
     // Only after the child ended: its streams are closed then, and `finish` does not wait long.
     let stdout_tail = out_tee.map(Tee::finish).unwrap_or_default();
     let stderr_tail = err_tee.map(Tee::finish).unwrap_or_default();
-
-    let text = std::fs::read_to_string(created.path()).unwrap_or_default();
-    Ok(VerbRun {
-        code: exit_code(status),
-        created: text
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        before,
-        stdout_tail,
-        stderr_tail,
-    })
+    Ok((exit_code(status), stdout_tail, stderr_tail))
 }
 /// Run the verb as [`run_verb`] does and, when it exits 0, commit the entries it created if the
 /// box's readme says `commit: new-entries` and every condition of spec § 6 holds. Returns the
@@ -227,24 +321,36 @@ pub fn run_verb_with(
 /// `reason` is set to the one line [`reason_of`] makes of the end of the verb's output when the verb
 /// exited non-zero, and to the words of the commit step when the verb exited 0 and the step failed;
 /// otherwise it is left as it was.
-pub fn run_and_commit(
+pub(super) fn run_and_commit(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
+    rec: &Recorder,
     reason: &mut String,
 ) -> Result<i32> {
-    run_and_commit_to(exe, root, key, verb, args, &mut std::io::stderr(), reason)
+    run_and_commit_to(
+        exe,
+        root,
+        key,
+        verb,
+        args,
+        rec,
+        &mut std::io::stderr(),
+        reason,
+    )
 }
 
 /// [`run_and_commit`] printing what the commit step did to `out`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_and_commit_to(
     exe: &Path,
     root: &Path,
     key: &str,
     verb: &str,
     args: &[String],
+    rec: &Recorder,
     out: &mut dyn std::io::Write,
     reason: &mut String,
 ) -> Result<i32> {
@@ -258,6 +364,19 @@ pub(super) fn run_and_commit_to(
             .find(|c| c.dir == loaded.dir)?;
         Some((loaded.dir.clone(), node.schema.clone()))
     });
+    // A batched box records its files for a flush that commits on this checkout's `HEAD`: from a
+    // linked worktree the entries would not be reachable from the next call, so a verb that
+    // creates them is refused before it runs, as a core write is.
+    if schema
+        .as_ref()
+        .is_some_and(|(_, s)| s.commit == CommitMode::Batched)
+    {
+        if let Some(wt) = linked_worktree(root) {
+            return Err(anyhow::Error::new(NotDone(worktree_refusal_text(
+                key, verb, &wt,
+            ))));
+        }
+    }
     let ran = run_verb(exe, root, key, verb, args)?;
     if ran.code != 0 {
         *reason = reason_of(ran.code, &ran.stdout_tail, &ran.stderr_tail);
@@ -270,9 +389,33 @@ pub(super) fn run_and_commit_to(
     // From here the verb has run and may have created files: whatever goes wrong is reported with
     // those paths and is never a `NOT DONE`, which would invite a second run and duplicates. A
     // failed commit step hands its reason to the row: the text on `out` is for the person.
-    let result = commit_new_entries(root, &dir, &schema, key, verb, &ran);
-    *reason = commit_reason(&result);
-    Ok(conclude(result, &ran, out))
+    let landing = Landing {
+        root,
+        dir: &dir,
+        schema: &schema,
+        key,
+        verb,
+        rec,
+        // The verb ran unlocked (its own door calls take the lock); the records are written under it.
+        lock: Lock::Take,
+    };
+    match record_or_commit(&landing, Writes::Created(&ran)) {
+        Step::Commit(result) => {
+            *reason = commit_reason(&result);
+            Ok(conclude(result, &ran, out))
+        }
+        Step::Pending => {
+            let _ = writeln!(out, "{PENDING}");
+            Ok(ran.code)
+        }
+        // The files are written: a record that failed is said with the lines that commit them,
+        // never a `NOT DONE`.
+        Step::NotRecorded(why) => {
+            say_not_recorded(out, key, verb, &why, &ran.created);
+            Ok(ran.code)
+        }
+        Step::Line => Ok(ran.code),
+    }
 }
 
 /// A verb that exited non-zero is never committed. When it created files first, say so: they stay
@@ -290,7 +433,7 @@ fn say_failed_verb(ran: &VerbRun, out: &mut dyn std::io::Write) {
 /// The reason a run's row keeps when the verb exited 0 and its commit step failed, worded as
 /// [`conclude`] prints it, and empty when the step did not fail (the paths are on `out`, the reason
 /// is for the row).
-fn commit_reason(result: &Result<CommitOutcome>) -> String {
+pub(super) fn commit_reason(result: &Result<CommitOutcome>) -> String {
     match result {
         Ok(CommitOutcome::Failed { reason, .. }) => format!("not committed: {reason}"),
         Ok(CommitOutcome::CommitStands { reason, .. }) => {
@@ -304,7 +447,11 @@ fn commit_reason(result: &Result<CommitOutcome>) -> String {
 /// Say what the commit step did and give the exit code: the verb's own, or 1 when a commit was
 /// attempted and failed, or when the commit stands but a later step failed, or when the step
 /// could not run.
-fn conclude(result: Result<CommitOutcome>, ran: &VerbRun, out: &mut dyn std::io::Write) -> i32 {
+pub(super) fn conclude(
+    result: Result<CommitOutcome>,
+    ran: &VerbRun,
+    out: &mut dyn std::io::Write,
+) -> i32 {
     let mut say = |text: String| {
         let _ = writeln!(out, "{text}");
     };
@@ -727,7 +874,16 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 3);
         assert_eq!(
-            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            run_and_commit(
+                &exe,
+                r.path(),
+                "l",
+                "file",
+                &[],
+                &Recorder::none(),
+                &mut String::new()
+            )
+            .unwrap(),
             3
         );
     }
@@ -768,6 +924,7 @@ mod tests {
             "l",
             "file",
             &[],
+            &Recorder::none(),
             &mut out,
             &mut String::new(),
         )
@@ -788,7 +945,16 @@ mod tests {
         let r = repo();
         let exe = stub(r.path(), 0);
         assert_eq!(
-            run_and_commit(&exe, r.path(), "l", "file", &[], &mut String::new()).unwrap(),
+            run_and_commit(
+                &exe,
+                r.path(),
+                "l",
+                "file",
+                &[],
+                &Recorder::none(),
+                &mut String::new()
+            )
+            .unwrap(),
             0
         );
     }
@@ -803,12 +969,225 @@ mod tests {
             "l",
             "nope",
             &[],
+            &Recorder::none(),
             &mut String::new(),
         ));
         assert!(reason.contains("\"nope\""), "{reason}");
     }
 
+    // mutation: set the box variables for a root verb; create the state folder; look the script up in
+    // a box folder instead of the root; accept a script with a core name.
+    #[test]
+    fn a_root_verb_runs_through_py_with_the_project_and_no_box_variables() {
+        let r = repo();
+        std::fs::write(
+            r.path().join(".codescout/scripts/top.py"),
+            "\"\"\"Top.\"\"\"\n",
+        )
+        .unwrap();
+        let exe = stub(r.path(), 0);
+        let ran = run_root_verb(&exe, r.path(), "top", &["{}".to_string()]).unwrap();
+        assert_eq!(ran.code, 0);
+        let record = std::fs::read_to_string(format!("{}.record", exe.display())).unwrap();
+        let lines: Vec<&str> = record.lines().collect();
+        assert_eq!(lines[0], "py");
+        assert_eq!(lines[1], "--project");
+        assert_eq!(lines[2], r.path().to_str().unwrap());
+        assert!(lines[3].ends_with(".codescout/scripts/top.py"), "{lines:?}");
+        assert_eq!(lines[4], "{}");
+        for unset in ["KEY=", "DIR=", "STATE="] {
+            assert!(lines.contains(&unset), "{unset} must be empty: {lines:?}");
+        }
+        assert!(!r.path().join(".codescout/state").exists(), "no box state");
+    }
+
+    #[test]
+    fn a_missing_root_verb_is_refused_and_the_root_verbs_are_named() {
+        let r = repo();
+        std::fs::write(
+            r.path().join(".codescout/scripts/top.py"),
+            "\"\"\"Top.\"\"\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            r.path().join(".codescout/scripts/list.py"),
+            "\"\"\"L.\"\"\"\n",
+        )
+        .unwrap();
+        let exe = stub(r.path(), 0);
+        let why = not_done(run_root_verb(&exe, r.path(), "nope", &[]));
+        assert!(why.contains("\"nope\"") && why.contains("top"), "{why}");
+        // A core name never runs a script, so `list.py` is not a root verb either.
+        let why = not_done(run_root_verb(&exe, r.path(), "list", &[]));
+        assert!(why.contains("\"list\""), "{why}");
+    }
+
     fn not_done_code(r: Result<i32>) -> String {
         r.unwrap_err().downcast::<NotDone>().unwrap().0
+    }
+    // ---- a batched box records the files a script verb created ---------------------------------
+
+    use super::super::batch::{self, Blob};
+    use super::super::commit::tests::{readme_line, repo_with_readme, T};
+
+    const NEW_A: &str = "docs/trackers/ledgers/l/new-a.md";
+    const NEW_B: &str = "docs/trackers/ledgers/l/new-b.md";
+
+    /// A stand-in for the `codescout` binary that really writes `files` (repo-relative) in the
+    /// project it is given, reports each as created and exits with `code`. It lives in `dir`.
+    fn stub_writing(dir: &Path, files: &[&str], code: i32) -> std::path::PathBuf {
+        let path = dir.join("stub-writing.sh");
+        let mut text = String::from("#!/bin/sh\n");
+        for f in files {
+            // `$3` is the project: the argv is `py --project <root> <script>`.
+            text.push_str(&format!(
+                "printf 'made\\n' > \"$3/{f}\"\necho {f} >> \"$CODESCOUT_BOX_CREATED\"\n"
+            ));
+        }
+        text.push_str(&format!("exit {code}\n"));
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// A git repository with the box `l` (`commit: batched`) and its verb `file`.
+    fn batched_repo() -> T {
+        let t = repo_with_readme(&readme_line("commit: batched\n"));
+        t.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        t
+    }
+
+    fn session(sid: &str) -> Recorder {
+        Recorder::new(Some(sid.to_string()), None)
+    }
+
+    /// `run_and_commit_to` in `t` as the session `rec`; the exit code and what went to `out`.
+    fn run_in(
+        exe: &Path,
+        root: &Path,
+        rec: &Recorder,
+        reason: &mut String,
+    ) -> Result<(i32, String)> {
+        let mut out = Vec::new();
+        let code = run_and_commit_to(exe, root, "l", "file", &[], rec, &mut out, reason)?;
+        Ok((code, String::from_utf8(out).unwrap()))
+    }
+
+    // mutation: `run_and_commit_to` commits a batched box's files, or records none.
+    #[test]
+    fn run_and_commit_records_the_files_a_script_verb_created_in_a_batched_box() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A, NEW_B], 0);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            out,
+            "pending: committed at the end of the turn (codescout box flush)\n"
+        );
+        assert_eq!(t.g(&["rev-parse", "HEAD"]), head, "no commit");
+        let set = batch::read_records(t.repo.path()).unwrap();
+        let recs: Vec<_> = set.by_session.get("s1").cloned().unwrap_or_default();
+        let paths: Vec<&str> = recs.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, [NEW_A, NEW_B]);
+        for r in &recs {
+            assert_eq!((r.verb.as_str(), r.box_key.as_str()), ("file", "l"));
+            assert_eq!(r.pre, Blob::Absent);
+            assert_eq!(r.post, Blob::Id(t.g(&["hash-object", &r.path])), "{r:?}");
+        }
+    }
+
+    // mutation: a script verb of a batched box with no session id records instead of committing.
+    #[test]
+    fn a_script_verb_of_a_batched_box_without_a_session_id_commits_at_once() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let head = t.g(&["rev-parse", "HEAD"]);
+        let (code, out) =
+            run_in(&exe, t.repo.path(), &Recorder::none(), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(out.starts_with("committed "), "{out}");
+        assert!(!out.contains("batched"), "{out}");
+        assert_eq!(t.g(&["rev-parse", "HEAD~1"]), head);
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: the filter of `commit::refusal` is skipped for a recorded file.
+    #[test]
+    fn a_file_the_commit_step_would_refuse_is_not_recorded() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        // The verb reports a file that was there before it ran.
+        t.write(NEW_A, "mine\n");
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.starts_with(&format!(
+                "not committed: {NEW_A} existed before the verb ran\n  {NEW_A}\n"
+            )),
+            "{out}"
+        );
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    #[test]
+    fn a_script_verb_that_creates_nothing_records_nothing() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[], 0);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!((code, out.as_str()), (0, ""));
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    #[test]
+    fn a_failing_script_verb_records_nothing() {
+        let t = batched_repo();
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 3);
+        let (code, out) = run_in(&exe, t.repo.path(), &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 3);
+        assert!(out.contains("not committed: the verb exited 3"), "{out}");
+        assert!(!t.repo.path().join(batch::BATCH_DIR).exists(), "no record");
+    }
+
+    // mutation: the worktree check is skipped, or runs after the verb.
+    #[test]
+    fn a_script_verb_of_a_batched_box_is_refused_in_a_linked_worktree() {
+        let t = batched_repo();
+        let wt = t.repo.path().join("wt");
+        t.g(&["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let tools = tempfile::tempdir().unwrap();
+        let exe = stub_writing(tools.path(), &[NEW_A], 0);
+        let main =
+            crate::util::fs::to_forward_slash(&std::fs::canonicalize(t.repo.path()).unwrap());
+        let wt = std::fs::canonicalize(&wt).unwrap();
+        // The worktree holds the readme but not the untracked verb: the refusal comes first.
+        let reason =
+            not_done(run_in(&exe, &wt, &session("s1"), &mut String::new()).map(|_| unreachable!()));
+        assert!(
+            reason.contains(&format!("linked worktree of the main checkout {main}:")),
+            "{reason}"
+        );
+        // The stub writes `NEW_A` when it runs: absent here, present in the control run below.
+        assert!(!wt.join(NEW_A).exists(), "the verb did not run");
+        // A box that is not batched keeps running in a worktree (as it did before).
+        let plain = repo_with_readme(&readme_line(""));
+        plain.write(".codescout/scripts/l/file.py", "\"\"\"File.\"\"\"\n");
+        let pwt = plain.repo.path().join("wt");
+        plain.g(&["worktree", "add", "-q", pwt.to_str().unwrap()]);
+        let pwt = std::fs::canonicalize(&pwt).unwrap();
+        std::fs::create_dir_all(pwt.join(".codescout/scripts/l")).unwrap();
+        std::fs::write(
+            pwt.join(".codescout/scripts/l/file.py"),
+            "\"\"\"File.\"\"\"\n",
+        )
+        .unwrap();
+        let (code, out) = run_in(&exe, &pwt, &session("s1"), &mut String::new()).unwrap();
+        assert_eq!(code, 0, "{out}");
+        assert!(pwt.join(NEW_A).is_file(), "the control run ran the verb");
     }
 }

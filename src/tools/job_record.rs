@@ -165,6 +165,45 @@ fn remove_with_sidecars(path: &Path) {
 fn read_record(path: &Path) -> Option<JobRecord> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
+/// The background jobs of `handle` that outlived the server that started them and still run,
+/// newest first.
+///
+/// A caller whose `@bg_N` handle has expired (the server restarted, so its handle table is
+/// empty) has no other way to learn that the job it waits for was not stopped. A record is
+/// listed when it names `handle`, says `running`, its server is gone (`!is_alive(server_pid)`)
+/// and its job is alive (`is_alive(job_pid)`). A record whose server is alive belongs to another
+/// session that issued the same handle number, so it is not listed; a record with no `job_pid`
+/// cannot be checked and is not listed either.
+///
+/// Read only when `dir` is owner-only ([`is_private_dir`]), the test the sweeps apply: the
+/// directory name is fixed and predictable, and the text of a record reaches the caller's
+/// screen, so a record another user could have planted is not read.
+pub fn orphaned_running_jobs(
+    dir: &Path,
+    handle: &str,
+    is_alive: impl Fn(u32) -> bool,
+) -> Vec<JobRecord> {
+    if !is_private_dir(dir) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<JobRecord> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter_map(|p| read_record(&p))
+        .filter(|r| {
+            r.handle == handle
+                && r.state == RecordState::Running
+                && !is_alive(r.server_pid)
+                && r.job_pid.is_some_and(&is_alive)
+        })
+        .collect();
+    found.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    found
+}
 
 /// Write `record` to `path` atomically, creating the parent directory owner-only.
 pub fn write_record(path: &Path, record: &JobRecord) -> std::io::Result<()> {
@@ -670,6 +709,125 @@ mod tests {
             std::fs::write(sidecar(&path, ".delivered"), b"").unwrap();
         }
         path
+    }
+    /// Write a record with chosen pids, for the orphan lookup.
+    fn seed_job(
+        dir: &Path,
+        token: &str,
+        handle: &str,
+        state: RecordState,
+        server_pid: u32,
+        job_pid: Option<u32>,
+        started_at: &str,
+    ) -> PathBuf {
+        let path = record_path(dir, token, handle);
+        let mut rec = JobRecord::running(handle, "cargo test", job_pid);
+        rec.state = state;
+        rec.server_pid = server_pid;
+        rec.started_at = started_at.to_string();
+        write_record(&path, &rec).unwrap();
+        path
+    }
+
+    /// An expired handle needs to learn that its job may still run. A record is listed only for
+    /// the handle asked, while `running`, with a server that is gone and a job that lives; the
+    /// newest comes first. A live server's record is another session's, a finished job is
+    /// finished, a dead job is dead, and a record with no job pid cannot be judged.
+    #[test]
+    fn orphaned_running_jobs_lists_only_a_running_job_of_a_dead_server() {
+        let dir = private_tempdir();
+        let (dead_server, live_server) = (900, 222);
+        let alive = |pid: u32| pid == 111 || pid == 222;
+        let h = "@bg_00000053";
+        let (t0, t1) = ("2026-11-21T10:00:00+00:00", "2026-11-21T11:00:00+00:00");
+        seed_job(
+            dir.path(),
+            "a",
+            h,
+            RecordState::Running,
+            dead_server,
+            Some(111),
+            t0,
+        );
+        seed_job(dir.path(), "b", h, RecordState::Running, 901, Some(222), t1);
+        // Excluded, one reason each.
+        seed_job(
+            dir.path(),
+            "c",
+            h,
+            RecordState::Running,
+            live_server,
+            Some(111),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "d",
+            h,
+            RecordState::Exited,
+            dead_server,
+            Some(111),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "e",
+            h,
+            RecordState::Running,
+            dead_server,
+            Some(999),
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "f",
+            h,
+            RecordState::Running,
+            dead_server,
+            None,
+            t1,
+        );
+        seed_job(
+            dir.path(),
+            "g",
+            "@bg_00000054",
+            RecordState::Running,
+            dead_server,
+            Some(111),
+            t1,
+        );
+
+        let got = orphaned_running_jobs(dir.path(), h, alive);
+        let pids: Vec<Option<u32>> = got.iter().map(|r| r.job_pid).collect();
+        assert_eq!(
+            pids,
+            vec![Some(222), Some(111)],
+            "newest first, and only the two orphans"
+        );
+        assert!(got.iter().all(|r| r.handle == h));
+    }
+
+    /// A directory other users can reach may hold a record they planted, and the text of a record
+    /// reaches the caller's screen: it is not read.
+    #[cfg(unix)]
+    #[test]
+    fn orphaned_running_jobs_does_not_read_a_directory_others_can_reach() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_tempdir();
+        let h = "@bg_00000053";
+        seed_job(
+            dir.path(),
+            "a",
+            h,
+            RecordState::Running,
+            900,
+            Some(111),
+            "2026-11-21T10:00:00+00:00",
+        );
+        assert_eq!(orphaned_running_jobs(dir.path(), h, |p| p == 111).len(), 1);
+
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(orphaned_running_jobs(dir.path(), h, |p| p == 111).is_empty());
     }
 
     #[test]

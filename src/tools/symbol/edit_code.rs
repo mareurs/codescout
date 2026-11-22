@@ -1999,13 +1999,12 @@ impl EditCode {
         let mut new_lines = Vec::new();
         new_lines.extend_from_slice(&lines[..insert_at]);
         new_lines.extend(code_lines.iter().copied());
-        if position == "before" {
+        if crate::symbol::edit::blank_follows_insert(
+            position,
+            &code_lines,
+            lines.get(insert_at).copied(),
+        ) {
             new_lines.push("");
-        } else {
-            let needs_blank = lines.get(insert_at).is_some_and(|l| !l.trim().is_empty());
-            if needs_blank {
-                new_lines.push("");
-            }
         }
         new_lines.extend_from_slice(&lines[insert_at..]);
 
@@ -2026,7 +2025,11 @@ impl EditCode {
             let mut rl: Vec<&str> = Vec::new();
             rl.extend_from_slice(&lines[..insert_at]);
             rl.extend(decoded_lines.iter().copied());
-            if position == "before" || lines.get(insert_at).is_some_and(|l| !l.trim().is_empty()) {
+            if crate::symbol::edit::blank_follows_insert(
+                position,
+                &decoded_lines,
+                lines.get(insert_at).copied(),
+            ) {
                 rl.push("");
             }
             rl.extend_from_slice(&lines[insert_at..]);

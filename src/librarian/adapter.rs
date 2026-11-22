@@ -772,7 +772,7 @@ pub(crate) fn librarian_content_topic(result: &Value) -> &'static str {
 /// wrote. Still unnamed, and so still `librarian`'s: EVERY `update`, status change included
 /// (naming one delayed librarian's § *Choosing a mode* and § *The shrink guard*, the warnings
 /// against wiping a body), `delete`, `rekey_prefix`, `state_at`, `event_*`, `graph`, `gather`. See
-/// `docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md`.
+/// `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.
 ///
 /// Each shape is enumerated explicitly because a missing one fails as a *wrong guide*
 /// rather than as an error — see

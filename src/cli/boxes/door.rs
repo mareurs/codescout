@@ -1,0 +1,312 @@
+//! The command line's door to `doc` for the box functions of [`crate::memory::intent::boxes`]: the
+//! librarian `doc` tool on the context of [`crate::cli::open_ctx`], so `codescout box <key>` and
+//! `memory(box=…)` run one implementation.
+//!
+//! The door calls the tool and nothing else. It writes no `usage.db` row: the `call:box` row of the
+//! verb is the record of the run, as the server's row of the `memory` call is on the other route.
+//! It takes no write lock: a write verb takes the project write lock once
+//! ([`crate::cli::write_lock::take`]) and holds it across every `find`, `get` and `update` the verb
+//! makes, as the server holds the lock of the `memory` call. A second take in the same process
+//! waits for the first and is refused at the timeout (`write_lock::take_at` opens its own file
+//! description), so the door does not go through `cli::call::run_recorded`, whose `run_tool` takes
+//! the lock for each write call.
+//!
+//! The door also implements [`DocDoor::set_anchors`], the one seam that writes a decision's
+//! reserved `anchors` key: it calls the in-crate writer of
+//! [`crate::librarian::tools::lifecycle_anchors`], which takes no lock either.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{anyhow, Result};
+use serde_json::Value;
+
+use crate::librarian::adapter::bridge_recoverable_error;
+use crate::librarian::lifecycle::anchor::Anchor;
+use crate::librarian::tools::lifecycle_anchors::write_anchors;
+use crate::librarian::tools::{all_tools, Tool, ToolContext};
+use crate::memory::intent::boxes::DocDoor;
+
+/// The librarian `doc` tool on a command-line context, as a [`DocDoor`].
+pub struct LibrarianDoor<'a> {
+    doc: Arc<dyn Tool>,
+    ctx: &'a ToolContext,
+    root: PathBuf,
+}
+
+impl<'a> LibrarianDoor<'a> {
+    /// The door over the librarian `doc` tool on `ctx`. Its root is the project `ctx` resolved
+    /// (`current_project.abs_path`, canonical), the root `doc(create)` files a box entry under, so
+    /// the readme the door reads and the folder `doc` writes in are one folder.
+    pub fn new(ctx: &'a ToolContext) -> Result<Self> {
+        let root = ctx
+            .current_project
+            .as_ref()
+            .map(|p| p.abs_path.clone())
+            .ok_or_else(|| {
+                anyhow!(
+                    "no project to open a box in; run it inside a project or pass `--project <dir>`"
+                )
+            })?;
+        let doc = all_tools()
+            .into_iter()
+            .find(|t| t.name() == "doc")
+            .ok_or_else(|| anyhow!("the librarian `doc` tool is not registered"))?;
+        Ok(Self { doc, ctx, root })
+    }
+}
+
+#[async_trait::async_trait]
+impl DocDoor for LibrarianDoor<'_> {
+    /// The tool's own `call`, with its refusal bridged to the host `RecoverableError`, as the
+    /// memory route's adapter bridges it, so a refusal reads the same on both routes.
+    async fn call(&self, input: Value) -> Result<Value> {
+        self.doc
+            .call(self.ctx, input)
+            .await
+            .map_err(bridge_recoverable_error)
+    }
+
+    fn root(&self) -> &Path {
+        &self.root
+    }
+    /// The in-crate writer of the anchors ([`write_anchors`]) on this door's context. Its refusal
+    /// is bridged to the host `RecoverableError`, as [`DocDoor::call`] bridges `doc`'s.
+    async fn set_anchors(&self, id: &str, anchors: &[Anchor]) -> Result<Value> {
+        write_anchors(self.ctx, id, anchors)
+            .await
+            .map_err(bridge_recoverable_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use crate::librarian::catalog::Catalog;
+    use crate::librarian::current_project;
+    use crate::librarian::tools::TestToolContextBuilder;
+    use crate::librarian::workspace::{Root, WorkspaceConfig};
+    use crate::memory::intent::boxes::{box_add, box_list, box_now};
+    use crate::tools::RecoverableError;
+
+    /// A git checkout in a tempdir with the box `probe` written to disk by hand, so the catalog has
+    /// no row for its readme, and a librarian context whose current project is the checkout, as
+    /// `open_ctx` resolves it.
+    fn checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
+        let tmp = TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("proj");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        git2::Repository::init(&root).unwrap();
+        let dir = root.join("docs/trackers/ledgers/probe");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "---\nkind: collection\ntitle: Probe\nentry_kinds: [finding, question]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        )
+        .unwrap();
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .build();
+        (tmp, root, ctx)
+    }
+
+    #[tokio::test]
+    async fn a_box_the_catalog_has_no_row_for_takes_an_entry_through_the_librarian_door() {
+        let (_tmp, root, ctx) = checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        assert_eq!(door.root(), root.as_path());
+
+        let added = box_add(&door, "probe", "finding", "First probe", "Body.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add through the librarian door: {e:#}"));
+        let path = added["entry"]["path"].as_str().unwrap().to_string();
+        assert!(
+            path.starts_with(&format!("{}/docs/trackers/ledgers/probe/", root.display())),
+            "the entry is filed in the box folder of the door's root: {added}"
+        );
+
+        let listed = box_list(&door, "probe").await.unwrap();
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        assert_eq!(listed["entries"][0]["title"], json!("First probe"));
+
+        box_now(&door, "probe", "First probe", "measuring")
+            .await
+            .unwrap_or_else(|e| panic!("now through the librarian door: {e:#}"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("## Now\n\nmeasuring"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_doc_through_the_librarian_door_names_what_the_box_declares() {
+        let (_tmp, _root, ctx) = checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+
+        let err = box_add(&door, "probe", "bogus", "Title", "body\n", None)
+            .await
+            .unwrap_err();
+
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can correct, not a failure: {err:#}"));
+        assert!(
+            refusal
+                .message
+                .contains("(box `probe` declares entry_kinds: finding, question)"),
+            "{refusal:?}"
+        );
+    }
+    /// An opted-in checkout (a committed root `.gitignore` that holds `/.codescout/derived.db*`)
+    /// with the box `log` (a decision and a finding kind) written by hand, and a librarian context
+    /// that reads its derived index, as `open_ctx` builds one for this repository.
+    fn opted_in_checkout_with_a_box() -> (TempDir, PathBuf, ToolContext) {
+        let (tmp, root) = crate::librarian::derived::testkit::opted_in(&[(
+            "docs/trackers/ledgers/log/readme.md",
+            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        )]);
+        let project = current_project::resolve(&root, &WorkspaceConfig::default()).unwrap();
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap())
+            .with_root(Root {
+                name: "r".into(),
+                path: root.clone(),
+            })
+            .with_current_project(Arc::new(project))
+            .with_derived_reads()
+            .build();
+        assert!(
+            crate::librarian::tools::derived_checkout(&ctx)
+                .unwrap()
+                .is_some(),
+            "precondition: the context reads the checkout's derived index"
+        );
+        (tmp, root, ctx)
+    }
+
+    /// On an opted-in checkout `doc(create)` names a new entry by `key` and `rel_path` and leaves
+    /// out `id` and `abs_path` (E4c-2). The box writes of the command line still reach it: `add`
+    /// files it and names it by its key, `now` and `close` rewrite it, `list` lists it, and the
+    /// anchors of a decision are written by the old catalog's id that `created_old_id` gives.
+    // mutation: `created_path` reads only `abs_path`; `created_old_id` reads only `id`.
+    #[tokio::test]
+    async fn box_writes_through_the_librarian_door_work_on_an_opted_in_checkout() {
+        use crate::memory::intent::boxes::{
+            box_close, created_old_id, created_path, file_entry, NewBoxEntry,
+        };
+        let (_tmp, root, ctx) = opted_in_checkout_with_a_box();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+
+        let added = box_add(&door, "log", "finding", "Saw Y", "## Now\n\nold\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add on an opted-in checkout: {e:#}"));
+        let key = added["entry"]["key"].as_str().unwrap().to_string();
+        assert_eq!(
+            added["entry"]["id"],
+            json!(key),
+            "named by its key: {added}"
+        );
+        let path = root.join(added["entry"]["path"].as_str().unwrap());
+        assert!(path.is_file(), "{added}");
+
+        box_now(&door, "log", "Saw Y", "measuring")
+            .await
+            .unwrap_or_else(|e| panic!("now on an opted-in checkout: {e:#}"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("## Now\n\nmeasuring"));
+        let listed = box_list(&door, "log").await.unwrap();
+        assert_eq!(listed["count"], json!(1), "{listed}");
+        box_close(&door, "log", "Saw Y", "done", "seen")
+            .await
+            .unwrap_or_else(|e| panic!("close on an opted-in checkout: {e:#}"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("status: done"));
+
+        let created = file_entry(
+            &door,
+            "log",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                title: "Pick X",
+                body: "Body.\n",
+                status: None,
+                fields: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            created.get("abs_path").is_none() && created.get("id").is_none(),
+            "precondition: the derived answer names no abs_path and no id: {created}"
+        );
+        let file = created_path(door.root(), &created);
+        assert!(Path::new(&file).is_file(), "{file}: {created}");
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+        let done = door
+            .set_anchors(&created_old_id(door.root(), &created), &[anchor])
+            .await
+            .unwrap_or_else(|e| panic!("anchors by the old id of a derived answer: {e:#}"));
+        assert_eq!(done["anchors"], json!(1), "{done}");
+    }
+
+    /// The anchor seam on the command-line door: a decision of a box takes the list, and an entry of
+    /// another kind is refused with the host `RecoverableError` the memory route's refusals use.
+    #[tokio::test]
+    async fn the_librarian_door_writes_anchors_on_a_decision_and_bridges_its_refusal() {
+        let (_tmp, root, ctx) = checkout_with_a_box();
+        let dir = root.join("docs/trackers/ledgers/log");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("readme.md"),
+            "---\nkind: collection\ntitle: Log\nentry_kinds: [decision, finding]\n\
+             statuses: {open: open, done: terminal}\ninitial_status: open\n---\nA box.\n",
+        )
+        .unwrap();
+        let door = LibrarianDoor::new(&ctx).unwrap();
+        let decision = box_add(&door, "log", "decision", "Pick X", "Body.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add a decision: {e:#}"));
+        let finding = box_add(&door, "log", "finding", "Saw Y", "Body.\n", None)
+            .await
+            .unwrap_or_else(|e| panic!("add a finding: {e:#}"));
+        let anchor = Anchor::parse(&format!("src/a.rs#f sha256:{}", "c".repeat(64))).unwrap();
+
+        let id = decision["entry"]["id"].as_str().unwrap();
+        let done = door
+            .set_anchors(id, std::slice::from_ref(&anchor))
+            .await
+            .unwrap();
+        assert_eq!(done["anchors"], json!(1), "{done}");
+        let path = decision["entry"]["path"].as_str().unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(
+            text.contains(&format!("- {}", anchor.render()))
+                || text.contains(&format!("- '{}'", anchor.render())),
+            "{text}"
+        );
+
+        let id = finding["entry"]["id"].as_str().unwrap();
+        let err = door.set_anchors(id, &[anchor]).await.unwrap_err();
+        let refusal = err
+            .downcast_ref::<RecoverableError>()
+            .unwrap_or_else(|| panic!("a refusal the agent can correct, not a failure: {err:#}"));
+        assert!(refusal.message.contains("decision"), "{refusal:?}");
+    }
+
+    #[test]
+    fn the_librarian_door_needs_a_resolved_project() {
+        let ctx = TestToolContextBuilder::new(Catalog::open_in_memory().unwrap()).build();
+        let err = LibrarianDoor::new(&ctx).err().expect("no project, no door");
+        assert!(format!("{err:#}").contains("--project <dir>"), "{err:#}");
+    }
+}

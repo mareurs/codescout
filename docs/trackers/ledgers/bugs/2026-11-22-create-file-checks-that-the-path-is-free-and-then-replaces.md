@@ -71,6 +71,9 @@ Residual, LOW: a file system without hard links, or a `protected_hardlinks` EPER
 
 Open for one part only: `create_file(overwrite: true)` of an existing file. It reads the file for the shrink guard (`src/tools/create_file.rs`) and then replaces it, and a change made between the read and the rename is replaced by content that was judged against the old bytes. A rename has no compare-and-swap, so the window can be narrowed, not closed: compare the file's size and modification time (`OverwriteGuard` already records both) just before the rename, and decide separately whether `overwrite: true` may replace a read-only file (today `atomic_write` replaces it, because a rename needs no permission on the file). The no-clobber half is fixed (see `## Fix provenance`).
 
+
+Deferred by the operator on 2026-11-22; the entry stays open on purpose. The narrowing needs a precondition step in the publish of `atomic_write` (`src/util/fs.rs`), which every write tool uses, so it is an API change with a wide reach and not a change inside `create_file`. Measured by reading `src/tools/create_file.rs` `call`: with `overwrite: true` the file is read for the shrink guard, then `write_utf8` stages the new bytes and renames, so the window includes the staging write. A check of size and modification time just before the rename would cut it to the gap between that check and the rename. No test can show the narrowing without a seam; a test could only show that a change between the read and the check is caught. Take it up with the `atomic_write` precondition design, not alone.
+
 ## References
 - `src/tools/create_file.rs:78`, `src/tools/create_file.rs:110`, `src/tools/create_file.rs:139`
 - `src/util/fs.rs` (`write_utf8`, `atomic_write`, `refuse_unwritable_existing`)

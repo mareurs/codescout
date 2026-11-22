@@ -90,7 +90,7 @@ def cited_rows(root):
     prefix = codescout.box.dir().rstrip("/") + "/"
     rows = codescout.doc.find_iter(filter={"rel_path": {"contains": prefix}})
     for row in rows:
-        path = row.get("abs_path")
+        path = note.file_path(row, root)
         if not note.is_entry(row, root) or not isinstance(path, str) or not os.path.isfile(path):
             continue
         key = Path(path).stem

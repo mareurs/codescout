@@ -260,7 +260,7 @@ impl std::fmt::Display for Finding {
 
 /// The key a relation cites in this repo: a `File` or `Entry` citation with no repo qualifier.
 /// A `repo/key` citation names a document of another repo, which this tree cannot date.
-fn local_target(relation: &Relation) -> Option<&Key> {
+pub(super) fn local_target(relation: &Relation) -> Option<&Key> {
     match &relation.reference {
         Reference::File { repo: None, key }
         | Reference::Entry {

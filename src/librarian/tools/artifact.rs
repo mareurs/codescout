@@ -194,7 +194,7 @@ fn refuse_dry_run(action: &str, args: &Value) -> Result<()> {
 /// `resolve_write_target` before writing it, so from a worktree session the file written (and
 /// named) is the destination's shadow.
 ///
-/// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+/// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 struct WriteTarget {
     /// The id the caller passed; `name_the_target` resolves it through the worktree overlay
     /// (`peek_write_target`) before naming it.
@@ -695,7 +695,7 @@ pub(crate) mod tests {
     /// paths lack, and a worktree session cannot allocate an id at all.
     /// Mutation sites: `write_target_id` keys,
     /// `name_the_target`'s `peek_write_target` call.
-    /// docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+    /// docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
     #[tokio::test]
     async fn a_write_names_the_row_it_landed_on_in_a_worktree_session_and_the_artifact_otherwise() {
         use crate::librarian::catalog::artifact::{upsert, TestArtifactRowBuilder};

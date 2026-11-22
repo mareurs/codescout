@@ -721,6 +721,100 @@ fn a_reserved_key_is_refused_here() {
         }
     }
 }
+fn two_anchors() -> Vec<crate::librarian::lifecycle::anchor::Anchor> {
+    let h = "b".repeat(64);
+    ["src/a.rs#f", "scripts/g.sh"]
+        .iter()
+        .map(|t| {
+            crate::librarian::lifecycle::anchor::Anchor::parse(&format!("{t} sha256:{h}")).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn set_anchors_writes_then_an_empty_list_removes_the_key() {
+    let anchors = two_anchors();
+    let written = set_anchors(&doc("open"), &anchors).unwrap();
+    // The `#` of a symbol target stays inside one scalar: the read-back is the input, in order.
+    assert_eq!(read_entry(&written).unwrap().anchors, anchors);
+    let cleared = set_anchors(&written, &[]).unwrap();
+    assert!(!cleared.contains("anchors:"), "{cleared}");
+    assert!(read_entry(&cleared).unwrap().anchors.is_empty());
+}
+
+#[test]
+fn set_anchors_replaces_the_list_and_leaves_the_rest_of_the_entry() {
+    let anchors = two_anchors();
+    let first = set_anchors(&doc("open"), &anchors).unwrap();
+    let second = set_anchors(&first, &anchors[1..]).unwrap();
+    let m = read_entry(&second).unwrap();
+    assert_eq!(m.anchors, anchors[1..].to_vec());
+    assert_eq!(m.status, "open");
+    assert_eq!(m.entry_kind, read_entry(&doc("open")).unwrap().entry_kind);
+}
+
+#[test]
+fn set_anchors_replaces_a_list_that_does_not_read_and_refuses_another_defect() {
+    let anchors = two_anchors();
+    let with = |item: &str| doc("open").replacen("---\n", &format!("---\nanchors: {item}\n"), 1);
+    for bad in ["5", "['not an anchor']"] {
+        let broken = with(bad);
+        assert!(
+            read_entry(&broken).is_err(),
+            "the fixture is corrupt: {bad}"
+        );
+        let repaired = set_anchors(&broken, &anchors).unwrap();
+        assert_eq!(read_entry(&repaired).unwrap().anchors, anchors, "{bad}");
+    }
+    let two_faults = with("5").replacen("status: open\n", "", 1);
+    assert!(
+        set_anchors(&two_faults, &anchors).is_err(),
+        "a missing status still refuses"
+    );
+}
+
+#[test]
+fn set_anchors_on_a_document_with_no_frontmatter_is_refused() {
+    let problems = set_anchors("just text\n", &two_anchors()).unwrap_err();
+    assert!(
+        problems.contains(&WriteProblem::NoFrontmatter),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn anchors_is_refused_as_a_field_on_create_and_update() {
+    let mut i = input("friction", "Anchored");
+    i.fields
+        .insert("anchors".into(), json!(["src/a.rs sha256:x"]));
+    let problems = make(&i).unwrap_err();
+    assert!(
+        problems.contains(&WriteProblem::FieldReserved("anchors".into())),
+        "{problems:?}"
+    );
+    for edit in [Some(json!(["x"])), None, Some(Value::Null)] {
+        let got = change_fields(
+            &doc("open"),
+            &schema(),
+            &edits(&[("anchors", edit.clone())]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            got,
+            vec![WriteProblem::FieldReserved("anchors".into())],
+            "{edit:?}"
+        );
+    }
+    let got = upd(
+        &doc("open"),
+        &with_fields(&[("anchors", Some(json!(["x"])))]),
+    )
+    .unwrap_err();
+    assert!(
+        got.contains(&WriteProblem::FieldReserved("anchors".into())),
+        "{got:?}"
+    );
+}
 
 #[test]
 fn a_wrongly_typed_value_is_invalid() {
@@ -798,6 +892,75 @@ fn a_stray_undeclared_key_can_be_deleted() {
         alter(&stray, &[("colour", Some(json!("blue")))]).unwrap_err(),
         vec![WriteProblem::FieldUndeclared("colour".into())]
     );
+}
+
+/// The table columns no declared field may take and `is_reserved_name` does not list: `key`,
+/// `class`, `archived`, `fields`.
+fn table_only_names() -> Vec<&'static str> {
+    crate::librarian::lifecycle::schema::TABLE_COLUMNS
+        .iter()
+        .copied()
+        .filter(|n| !is_reserved_name(n))
+        .collect()
+}
+
+// mutation: leave the table columns out of both checks; refuse the delete of a carried stray
+// table-column key too; drop the columns from the text.
+#[test]
+fn a_table_column_name_is_reserved_when_set_on_either_write_path() {
+    let names = table_only_names();
+    assert!(
+        names.contains(&"archived") && names.contains(&"class"),
+        "{names:?}"
+    );
+    for name in names {
+        // The field-edit path.
+        assert_eq!(
+            alter(&bare(), &[(name, Some(json!("x")))]).unwrap_err(),
+            vec![WriteProblem::FieldReserved(name.into())],
+            "{name}"
+        );
+        // The create path.
+        let mut i = input("friction", "Reserved column");
+        i.fields.insert(name.into(), json!("x"));
+        let problems = make(&i).unwrap_err();
+        assert!(
+            problems.contains(&WriteProblem::FieldReserved(name.into())),
+            "{name}: {problems:?}"
+        );
+        assert!(
+            !problems.contains(&WriteProblem::FieldUndeclared(name.into())),
+            "{name}: its remedy, declare it under fields, cannot work: {problems:?}"
+        );
+    }
+}
+
+/// A stray key a person put in by hand is repaired by deleting it, and that stays true for a name
+/// that is a table column: reserving the name for a SET must not take the repair away.
+#[test]
+fn a_stray_table_column_key_can_still_be_deleted() {
+    for name in table_only_names() {
+        let stray = bare().replacen("status: open\n", &format!("status: open\n{name}: x\n"), 1);
+        assert!(stray.contains(&format!("{name}: x")), "{name}");
+        for gone in [None, Some(Value::Null)] {
+            let fixed = alter(&stray, &[(name, gone)]).unwrap();
+            assert!(!fixed.contains(&format!("{name}: x")), "{name}: {fixed}");
+        }
+    }
+}
+
+#[test]
+fn the_reserved_text_lists_the_table_columns() {
+    let text = WriteProblem::FieldReserved("created".into()).to_string();
+    let list = text
+        .split("(reserved: ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .unwrap();
+    let listed: Vec<&str> = list.split(", ").collect();
+    for name in table_only_names() {
+        assert!(listed.contains(&name), "{name} missing from: {list}");
+    }
 }
 
 #[test]

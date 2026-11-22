@@ -18,7 +18,7 @@ path = "src/tools/symbol/references_page.rs"
 hash = "b8031ca14fa45e937a2072078e8fb9956a1e02b0c9ac27f981d412092aff587d"
 
 [[anchors]]
-path = "docs/issues/2026-11-17-response-shape-batch-references-summary-memory-recall-and-collection-create-guide.md"
+path = "docs/trackers/ledgers/bugs/2026-11-22-four-response-shape-defects-re-checked-from-albert-s-batch.md"
 hash = "08ca5176406d0d11b8f6b5a63a17c705e2abd4f3a3ef626c700b509517c14f9d"
 
 [[anchors]]
