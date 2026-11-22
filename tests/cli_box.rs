@@ -57,6 +57,17 @@ fn box_command(
     session: Option<&str>,
     args: &[&str],
 ) -> Command {
+    box_command_with(fx, dir, session, args, &[])
+}
+
+/// [`box_command`] with the environment variables `extra` set last, so they win over the fixture's.
+fn box_command_with(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+    extra: &[(&str, &std::path::Path)],
+) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.arg("box")
         .args(args)
@@ -78,6 +89,9 @@ fn box_command(
         .env_remove("CODESCOUT_EMBEDDING_MODEL")
         .env_remove("CODESCOUT_EMBEDDER_MODEL")
         .env_remove("CODESCOUT_EMBED_MODEL");
+    for (name, value) in extra {
+        cmd.env(name, value);
+    }
     match session {
         Some(id) => cmd.env("CLAUDE_CODE_SESSION_ID", id),
         None => cmd.env_remove("CLAUDE_CODE_SESSION_ID"),
@@ -87,7 +101,20 @@ fn box_command(
 
 /// `codescout box <args>` run in `dir` (a folder of the fixture project), in the session `session`.
 fn boxed_at(fx: &Fixture, dir: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
-    box_command(fx, dir, session, args).output().unwrap()
+    boxed_at_with(fx, dir, session, args, &[])
+}
+
+/// [`boxed_at`] with the environment variables `extra` set last, so they win over the fixture's.
+fn boxed_at_with(
+    fx: &Fixture,
+    dir: &std::path::Path,
+    session: Option<&str>,
+    args: &[&str],
+    extra: &[(&str, &std::path::Path)],
+) -> Output {
+    box_command_with(fx, dir, session, args, extra)
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -3245,4 +3272,102 @@ fn find_meaning_with_no_semantic_index_refuses_and_names_what_was_searched() {
             .contains("nothing was searched"),
         "{v}"
     );
+}
+
+/// The box `l` of [`box_with_verb`] with one entry, `retries`, committed.
+fn box_with_an_entry(fx: &Fixture) {
+    box_with_verb(fx, "note", "print('RAN note')\n");
+    std::fs::write(
+        fx.root.join("docs/trackers/ledgers/l/2026-11-05-retries.md"),
+        "---\nentry_kind: f\ntitle: Retries end late\nstatus: open\nstatus_since: 2026-11-05\ncreated: 2026-11-05\n---\nThe retry budget runs out.\n",
+    )
+    .unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "an entry"]);
+}
+
+// mutation: make `is_meaning` true for every `find` (and so `meaning_run` open the context for a
+// plain `find`); plain `find` then exits 2 here. The unit test
+// `only_a_find_with_meaning_takes_the_async_path_and_a_plain_find_does_not` is red for it too.
+#[test]
+fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_does() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    // A catalog that cannot be opened: the librarian context fails to open.
+    let broken = fx.state.path().join("not-a-catalog");
+    std::fs::create_dir_all(&broken).unwrap();
+    let env = [("LIBRARIAN_DB", broken.as_path())];
+    let out = boxed_at_with(&fx, &fx.root, None, &["l", "find", "retry"], &env);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains(
+            "2026-11-05-retries  open  Retries end late\n  L8: The retry budget runs out."
+        ),
+        "{stdout}"
+    );
+    // The same setup, `--meaning`: the context is needed, and its failure is a refusal.
+    let out = boxed_at_with(
+        &fx,
+        &fx.root,
+        None,
+        &["l", "find", "--meaning", "retry"],
+        &env,
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.starts_with("NOT SHOWN — ") || stdout.starts_with("NOT DONE — "),
+        "{stdout}"
+    );
+}
+
+// mutation: remove the `worktree_meaning_refusal` calls from `read::find_by_meaning` and
+// `read::find_through`; the worktree query then runs the index and exits 2 with another text.
+#[test]
+fn find_meaning_in_a_linked_worktree_refuses_and_names_the_scope_while_find_text_works() {
+    let fx = fixture();
+    box_with_an_entry(&fx);
+    let wt = fx.state.path().join("wt");
+    git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    let main = main.to_str().unwrap();
+
+    let out = boxed_at(
+        &fx,
+        &wt,
+        None,
+        &["l", "find", "--meaning", "how do retries end"],
+    );
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "one line: {stdout}");
+    let reason = stdout.strip_prefix("NOT DONE — ").expect(&stdout);
+    for scope in [
+        "nothing was searched",
+        "\"how do retries end\"",
+        "box l",
+        &format!("main checkout {main}"),
+        "linked worktree ",
+        "`codescout box l find <text>` reads this worktree's box folder",
+        &format!("codescout box --project {main} l find --meaning"),
+    ] {
+        assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+    }
+
+    // The text search reads the worktree's own box.
+    let out = boxed_at(&fx, &wt, None, &["l", "find", "retry"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+    assert!(
+        stdout.contains("2026-11-05-retries  open  Retries end late"),
+        "{stdout}"
+    );
+
+    // The main checkout is not affected: its query is the one of a project with no index here.
+    let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("no semantic index answered"), "{stdout}");
+    assert!(!stdout.contains("linked worktree"), "{stdout}");
 }

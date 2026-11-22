@@ -19,7 +19,9 @@ use crate::librarian::frontmatter;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, LoadedCollection, Unread};
 use crate::librarian::lifecycle::schema::StatusClass;
 use crate::librarian::lifecycle::tree::EntryNode;
-use crate::memory::intent::boxes::{box_query, entry_section_heading, normalise, DocDoor};
+use crate::memory::intent::boxes::{
+    box_query, entry_section_heading, linked_worktree, normalise, DocDoor,
+};
 use crate::tools::file_summary::{extract_markdown_section, parse_all_headings, HeadingQuery};
 use crate::tools::RecoverableError;
 
@@ -894,9 +896,37 @@ pub async fn find_through(
     let (args, json) = without_json(args, json);
     match meaning_args(&args) {
         Ok(None) => find(door.root(), key, &args, json),
-        Ok(Some(opts)) => find_meaning(door, key, &opts, json).await,
+        Ok(Some(opts)) => match worktree_meaning_refusal(door.root(), key, &opts, json) {
+            Some(refused) => Ok(refused),
+            None => find_meaning(door, key, &opts, json).await,
+        },
         Err(why) => Ok(not_done(json, &why)),
     }
+}
+
+/// The refusal of a `--meaning` query whose checkout `root` is a linked git worktree
+/// ([`linked_worktree`], the check the box writes ask): the semantic index covers the main
+/// checkout and never a worktree, so a query here would rank nothing whatever the box holds, and
+/// the answer would not say why. `None` for any other root. It runs before any door call.
+fn worktree_meaning_refusal(
+    root: &Path,
+    key: &str,
+    opts: &MeaningArgs,
+    json: bool,
+) -> Option<Outcome> {
+    let wt = linked_worktree(root)?;
+    let slash = crate::util::fs::to_forward_slash;
+    let (checkout, main) = (slash(&wt.checkout), slash(&wt.main));
+    Some(not_done(
+        json,
+        &format!(
+            "nothing was searched: the semantic query \"{}\" over box {key} needs the semantic \
+             index, which covers the main checkout {main} and not this linked worktree {checkout}; \
+             `codescout box {key} find <text>` reads this worktree's box folder, or run \
+             `codescout box --project {main} {key} find --meaning \"<query>\"` in the main checkout",
+            clipped(&opts.query)
+        ),
+    ))
 }
 
 /// `find` of the project at `root` for the arguments `args`, which hold `--meaning`: the context of
@@ -910,8 +940,17 @@ pub async fn find_by_meaning(
     json: bool,
 ) -> Result<Outcome> {
     let (args, json) = without_json(args, json);
-    if let Err(why) = meaning_args(&args) {
-        return Ok(not_done(json, &why));
+    match meaning_args(&args) {
+        Err(why) => return Ok(not_done(json, &why)),
+        Ok(Some(opts)) => {
+            if let Some(refused) = worktree_meaning_refusal(root, key, &opts, json) {
+                return Ok(refused);
+            }
+        }
+        // The dispatcher (`is_meaning`) sends no such call here. One that arrives is the plain
+        // `find` through the same route, so a dispatch that sent every `find` here would need the
+        // context for it, which a test with a context that cannot open shows.
+        Ok(None) => {}
     }
     let ctx = super::write::context_of(root).await?;
     let door = LibrarianDoor::new(&ctx)?;
@@ -2839,6 +2878,90 @@ mod tests {
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.stdout.starts_with("NOT DONE — "), "{out:?}");
         assert!(out.stdout.contains("runs in `run`"), "{out:?}");
+    }
+
+    /// `git <args>` in `dir` with an identity, offline, and without the variables that redirect git.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .arg("-C")
+            .arg(dir)
+            .args(args);
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn find_meaning_in_a_linked_worktree_refuses_before_any_door_call_and_plain_find_works() {
+        let r = box_of_four();
+        git_in(r.path(), &["add", "-A"]);
+        git_in(r.path(), &["commit", "-q", "-m", "first"]);
+        let wt = r.path().join("wt");
+        git_in(r.path(), &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        let main = crate::util::fs::to_forward_slash(&std::fs::canonicalize(r.path()).unwrap());
+        let checkout = crate::util::fs::to_forward_slash(&std::fs::canonicalize(&wt).unwrap());
+        let door = PanicDoor {
+            root: std::fs::canonicalize(&wt).unwrap(),
+        };
+
+        // A refusal that names the scope: no index covers this worktree. The door panics when
+        // called, so the check ran before any door call.
+        let out = found_through(&door, &["--meaning", "how retries end"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.stdout.lines().count(), 1, "one line: {out:?}");
+        let reason = out.stdout.strip_prefix("NOT DONE — ").expect(&out.stdout);
+        for scope in [
+            "nothing was searched",
+            "\"how retries end\"",
+            "box k",
+            &format!("main checkout {main}"),
+            &format!("linked worktree {checkout}"),
+            "`codescout box k find <text>` reads this worktree's box folder",
+            &format!("codescout box --project {main} k find --meaning"),
+        ] {
+            assert!(reason.contains(scope), "{scope:?} missing: {reason}");
+        }
+        // Under `--json` the same reason.
+        let out = found_through(&door, &["--meaning", "q", "--json"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            parse(&out)["not_done"]
+                .as_str()
+                .unwrap()
+                .contains("linked worktree"),
+            "{out:?}"
+        );
+
+        // The folder path of `find` reads this worktree's box, whatever the door.
+        let out = found_through(&door, &["one"], false).await.unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains("2026-11-05-new  open  New one"),
+            "{out:?}"
+        );
+
+        // The main checkout is not affected: its query reaches the door.
+        let main_door = RankedDoor::new(&r, &[("2026-11-05-new", "open", "New one")]);
+        let out = found_through(&main_door, &["--meaning", "q"], false)
+            .await
+            .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.starts_with("2026-11-05-new  open  New one\n"),
+            "{out:?}"
+        );
+        assert_eq!(main_door.calls().len(), 1);
     }
 
     /// The real `doc` tool behind the real `LibrarianDoor`, with an embedder and a vector store that

@@ -1905,6 +1905,56 @@ mod tests {
             Some(json!({"key": "k", "verb": "add", "args": ["--title", "T"]}))
         );
     }
+    /// The one rule that keeps a plain `find` off the door: only a `find` with `--meaning` takes the
+    /// async path (`meaning_run`, which opens the context); every other `find` stays in the sync
+    /// `evaluate`.
+    #[test]
+    fn only_a_find_with_meaning_takes_the_async_path_and_a_plain_find_does_not() {
+        let find = |rest: &[&str], help| args_of(Some("k"), Some("find"), rest, help);
+        assert!(is_meaning(&find(&["--meaning", "how retries end"], false)));
+        assert!(is_meaning(&find(&["q", "--meaning", "x"], false)));
+        assert!(is_meaning(&find(&["--meaning", "q", "--json"], false)));
+        // Each is a `find` of the folder path: a text, `--all`, `--limit` (text without
+        // `--meaning`), no argument at all.
+        for rest in [
+            &["retry"][..],
+            &["--all", "x"],
+            &["--limit", "3"],
+            &["--json", "retry"],
+            &[],
+        ] {
+            assert!(!is_meaning(&find(rest, false)), "{rest:?}");
+        }
+        // Its help, in each spelling, is answered by `evaluate` and asks nothing.
+        assert!(!is_meaning(&find(&["--meaning", "--help"], false)));
+        assert!(!is_meaning(&find(&["--meaning", "-h"], false)));
+        assert!(!is_meaning(&find(&["--meaning", "q"], true)));
+        // `--meaning` belongs to `find` of a box: not to another verb, not after a reserved key.
+        assert!(!is_meaning(&args_of(
+            Some("k"),
+            Some("list"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            Some("new"),
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            Some("help"),
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
+        assert!(!is_meaning(&args_of(
+            None,
+            Some("find"),
+            &["--meaning", "q"],
+            false
+        )));
+    }
 
     #[test]
     fn box_help_prints_the_card() {

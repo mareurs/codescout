@@ -397,8 +397,8 @@ fn worktree_refusal(key: &str, verb: &str, wt: &LinkedWorktree) -> Refusal {
              reachable from the next call, so box writes are refused here"
         ),
         hint: Some(format!(
-            "run it in the main checkout: codescout box --project {main} {key} {verb} …; the reads \
-             (list, show, find) work from this worktree"
+            "run it in the main checkout: codescout box --project {main} {key} {verb} …; list, show \
+             and `find <text>` read this worktree's box folder"
         )),
     }
 }
