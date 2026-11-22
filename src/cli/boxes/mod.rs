@@ -142,11 +142,10 @@ fn show(
     reason: &mut String,
     session: &Session,
 ) -> Result<Outcome> {
-    // The help of a key-less verb needs no ledger; anything else it does acts on the ledger.
-    if !asks_for_help(args) {
-        if let Some(refused) = root::missing_ledger(args, root) {
-            return Ok(not_done(json, &refused));
-        }
+    // A key-less verb's refusal: a core verb that a box has as its key, or no root ledger (which
+    // the help of a key-less verb does not need).
+    if let Some(refused) = root::refusal(args, root, asks_for_help(args)) {
+        return Ok(not_done(json, &refused));
     }
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
@@ -661,7 +660,7 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
-            let out = match root::missing_ledger(args, &root) {
+            let out = match root::refusal(args, &root, false) {
                 Some(refused) => not_done(json, &refused),
                 None => read::find_by_meaning(&root, key, &rest, json)
                     .await
@@ -692,7 +691,7 @@ async fn write(
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
-    if let Some(refused) = root::missing_ledger(args, root) {
+    if let Some(refused) = root::refusal(args, root, false) {
         return Ok(not_done(json, &refused));
     }
     let (rest, _) = read::without_json(&args.args, json);

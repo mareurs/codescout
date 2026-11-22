@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::core;
 use super::root::ROOT_LEDGER;
+use crate::librarian::lifecycle::collection::is_live_collection;
 
 /// Where verbs live, repo-relative.
 pub const SCRIPTS_DIR: &str = ".codescout/scripts";
@@ -102,12 +103,20 @@ fn scripts(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
 }
 
 /// The own verbs of `box_key` (`None`: the root box), sorted by name: its scripts without the ones
-/// named like a core verb, which the binary answers.
+/// named like a core verb, which the binary answers, and, for the root ledger, without the ones a
+/// live box has as its key ([`a_box_has_the_name`]).
 pub fn verbs(root: &Path, box_key: Option<&str>) -> Vec<Verb> {
     scripts(root, box_key)
         .into_iter()
-        .filter(|v| !core::is_core(&v.name))
+        .filter(|v| !core::is_core(&v.name) && !a_box_has_the_name(root, box_key, &v.name))
         .collect()
+}
+
+/// Whether the script `name` of `box_key` never runs because a live box has `name` as its key: true
+/// only for the root ledger, whose scripts are the root scripts. `codescout box <name>` opens that
+/// box, so `codescout box runtime <name>` does not run the script either.
+fn a_box_has_the_name(root: &Path, box_key: Option<&str>, name: &str) -> bool {
+    box_key == Some(ROOT_LEDGER) && is_live_collection(root, name)
 }
 
 /// The scripts of the box `key` that never run because a core verb has their name, as
@@ -124,9 +133,10 @@ pub fn shadowed(root: &Path, key: &str) -> Vec<String> {
 /// never runs a script ([`core::never_runs_a_script`]: every core verb but `check`: `add`, `close`,
 /// `decisions`, `edit`, `find`, `help`, `list`, `now`, `reaffirm`, `show`, `supersede`,
 /// `timeline`), even when the file exists. `check` finds `check.py` through it, because `check.py`
-/// runs after the core `check`. [`shadowed`] reads the files that never run.
+/// runs after the core `check`. [`shadowed`] reads the files that never run. A root script that a
+/// live box has as its key is no script of the root ledger ([`a_box_has_the_name`]).
 pub fn script(root: &Path, box_key: Option<&str>, name: &str) -> Option<Verb> {
-    if core::never_runs_a_script(name) {
+    if core::never_runs_a_script(name) || a_box_has_the_name(root, box_key, name) {
         return None;
     }
     scripts(root, box_key).into_iter().find(|v| v.name == name)
@@ -316,6 +326,24 @@ mod tests {
             shadowed(dir.path(), ROOT_LEDGER),
             [format!("{SCRIPTS_DIR}/list.py")]
         );
+    }
+    #[test]
+    fn the_root_ledger_has_no_script_named_like_a_live_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let scripts = root.join(SCRIPTS_DIR);
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("frictions.py"), "print(1)\n").unwrap();
+        std::fs::write(scripts.join("hello.py"), "print(1)\n").unwrap();
+        let ledger = root.join("docs/trackers/ledgers/frictions");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::write(ledger.join("readme.md"), "---\ntitle: F\n---\n").unwrap();
+        let names = |list: Vec<Verb>| list.into_iter().map(|v| v.name).collect::<Vec<_>>();
+        assert_eq!(names(verbs(root, Some(ROOT_LEDGER))), ["hello"]);
+        assert!(script(root, Some(ROOT_LEDGER), "frictions").is_none());
+        assert!(script(root, Some(ROOT_LEDGER), "hello").is_some());
+        // The root box itself lists every root script, as before.
+        assert_eq!(names(verbs(root, None)), ["frictions", "hello"]);
     }
 
     #[test]

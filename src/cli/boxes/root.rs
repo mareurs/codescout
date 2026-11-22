@@ -28,6 +28,10 @@ pub fn is_reserved_key(word: &str) -> bool {
 /// The moved call has `key` [`ROOT_LEDGER`], `verb` the word, `args` the old verb (when there was
 /// one) and the old arguments, and `root_form` set. Any other call comes back unchanged, so a call
 /// that names a box keeps its meaning; a reserved key (`help`, `new`, `scratch`) never moves.
+///
+/// Flags of `box` itself (`--project`, `--json`, `--help`) go before the verb. The verb sits in the
+/// key slot, so its first argument fills the verb slot, and clap still hands such a flag after that
+/// first argument to `box`, not to the verb.
 pub fn root_form(args: BoxArgs) -> BoxArgs {
     let Some(word) = args.key.as_deref() else {
         return args;
@@ -55,10 +59,26 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
     }
 }
 
-/// The refusal of a moved call ([`root_form`]) in a repository whose root ledger is not a live
-/// collection; `None` for any other call, and for a moved call when the ledger is there.
-pub fn missing_ledger(args: &BoxArgs, root: &Path) -> Option<String> {
-    (args.root_form && !is_live_collection(root, ROOT_LEDGER)).then(|| {
+/// The refusal of a moved call ([`root_form`]), or `None` when it may run. A core verb that is also
+/// the key of a live box is refused whatever the call asks: the reserved name wins, as `help` does,
+/// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
+/// request (`asks_for_help`) is refused when the root ledger is not a live collection. A call that
+/// was not moved is never refused here.
+pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<String> {
+    if !args.root_form {
+        return None;
+    }
+    if let Some(word) = args
+        .verb
+        .as_deref()
+        .filter(|w| core::is_core(w) && is_live_collection(root, w))
+    {
+        return Some(format!(
+            "{word:?} is a core verb and also the key of a box; rename the box (a core verb name is \
+             reserved), or use codescout box {ROOT_LEDGER} {word}"
+        ));
+    }
+    (!asks_for_help && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         format!(
             "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER} --title Runtime"
         )

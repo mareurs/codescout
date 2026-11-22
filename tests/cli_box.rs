@@ -6249,3 +6249,139 @@ fn the_usage_row_key_is_null_for_the_keyless_form() {
     assert_eq!(last.input["key"], "runtime", "{last:?}");
     assert_eq!(last.input["verb"], "add", "{last:?}");
 }
+
+// ---- fix round 1: the runtime alias, core-name boxes, and the clap boundary ----------------------
+
+/// The ledger `key` (the fixture readme [`LEDGER`]) written into the fixture project, uncommitted.
+fn write_ledger(fx: &Fixture, key: &str) {
+    let dir = fx.root.join(format!("docs/trackers/ledgers/{key}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+}
+
+// mutation: drop the live-collection filter of `names::script`/`names::verbs` for `runtime`; the
+// alias then runs `frictions.py` and lists it.
+#[test]
+fn the_runtime_alias_never_runs_a_root_script_that_a_box_key_names() {
+    let fx = fixture();
+    write_ledger(&fx, "frictions");
+    runtime_box(
+        &fx,
+        &[(
+            "frictions",
+            "\"\"\"Runs as frictions.\"\"\"\nprint('the script ran')\n",
+        )],
+    );
+    let out = boxed(&fx, &["runtime", "frictions"]);
+    let stdout = text(&out.stdout);
+    assert!(!stdout.contains("the script ran"), "{stdout}");
+    assert_eq!(out.status.code(), Some(2), "{stdout}{}", text(&out.stderr));
+    assert!(stdout.starts_with("NOT DONE — "), "{stdout}");
+    let out = boxed(&fx, &["runtime"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("Runs as frictions."), "{stdout}");
+    // The key-less word is the box, as before.
+    let out = boxed(&fx, &["frictions"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("the script ran"), "{stdout}");
+}
+
+// mutation: drop the core-name collision check of `root::refusal`; `box list` then lists the root
+// ledger, and with no ledger it names `codescout box new runtime`.
+#[test]
+fn a_box_named_like_a_core_verb_refuses_the_keyless_verb_in_one_line() {
+    let fx = fixture();
+    write_ledger(&fx, "list");
+    write_ledger(&fx, "show");
+    write_ledger(&fx, "add");
+    runtime_box(&fx, &[]);
+    with_usage_db(&fx);
+    let before = docs_files(&fx);
+    let body = body_file(&fx, "b\n");
+    for (word, words) in [
+        ("list", vec!["list"]),
+        ("show", vec!["show", "x"]),
+        (
+            "add",
+            vec![
+                "add", "--title", "T", "--kind", "note", "--text", "body", &body,
+            ],
+        ),
+    ] {
+        let out = boxed(&fx, &words);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{words:?}: {shown}");
+        assert_eq!(
+            shown,
+            format!(
+                "NOT DONE — \"{word}\" is a core verb and also the key of a box; rename the box (a core verb name is reserved), or use codescout box runtime {word}\n"
+            ),
+            "{words:?}"
+        );
+        let rows = box_rows(&fx);
+        let row = rows.last().expect("a row");
+        assert_eq!(row.outcome, "error", "{row:?}");
+        assert_eq!(
+            row.error_msg.as_deref(),
+            Some(
+                format!(
+                    "exit code 2: {}",
+                    shown.trim_start_matches("NOT DONE — ").trim_end()
+                )
+                .as_str()
+            ),
+            "{row:?}"
+        );
+    }
+    assert_eq!(docs_files(&fx), before, "nothing written");
+    // With no root ledger the collision is what the line names, not the missing ledger.
+    std::fs::remove_dir_all(fx.root.join("docs/trackers/ledgers/runtime")).unwrap();
+    let out = boxed(&fx, &["list"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.starts_with("NOT DONE — \"list\" is a core verb and also the key of a box;"),
+        "{shown}"
+    );
+}
+
+// The accepted boundary of the key-less form: clap fills the key slot with the verb, so the verb's
+// first argument sits in the verb slot, and a flag of `box` (`--project`, `--help`, `--json`) that
+// follows it is still taken by `box`, not handed to the verb. `codescout box runtime add '<json>'
+// --project D` refuses through `add`; the key-less `codescout box add '<json>' --project D` writes
+// into D. Argv order is not recovered.
+#[test]
+fn keyless_flags_after_the_first_argument_are_taken_by_box() {
+    let fx = fixture();
+    runtime_box(
+        &fx,
+        &[("hello", "\"\"\"Say hi.\"\"\"\nprint('the script ran')\n")],
+    );
+    let root = fx.root.to_str().unwrap();
+    let out = boxed_at(
+        &fx,
+        fx.state.path(),
+        None,
+        &[
+            "add",
+            r#"{"title":"T","kind":"note","body":"b\n"}"#,
+            "--project",
+            root,
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert_eq!(runtime_entries(&fx).len(), 1);
+    // A key-less root script: `--help` after its first argument prints its help, and it does not run.
+    let out = boxed(&fx, &["hello", "x", "--help"]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(stdout, "Say hi.\n");
+}
