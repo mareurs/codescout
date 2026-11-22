@@ -127,7 +127,7 @@ The operator chose A on 2026-11-20.
 
 - **A (chosen): a schema-driven function at both entry points, and domain repairs in the tool.** One place for the generic repairs, two real callers, and a report through the existing `corrections` field. It depends on the schema being precise, and nested objects (the filter AST, `patch`) are handled by the domain repairs, not the generic ones.
 - **B (rejected): a lenient serde deserializer on each field of the about 35 librarian `Args` structs.** Precise, but a deserializer cannot report a correction to its caller, which is the defect the ADR amendment found in the path helpers that return `&str`; and a field is easy to miss.
-- **C (rejected): catch the error and retry with a coerced value.** The error text does not name the field (measured: `invalid type: string "3", expected usize`), and recognising a failure by its message text is already a filed bug class (`docs/issues/2026-11-19-the-memory-write-lock-timeout-is-recognised-by-comparing-the-error-message-text.md`).
+- **C (rejected): catch the error and retry with a coerced value.** The error text does not name the field (measured: `invalid type: string "3", expected usize`), and recognising a failure by its message text is already a filed bug class (`docs/trackers/ledgers/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md`).
 
 ## Constraints
 

@@ -57,7 +57,7 @@ The staged path follows the accepted decision in `docs/trackers/tracker-manageme
 | Prose rules for writing a tracker entry or a bug file | about 34; 6 fully enforced by a mechanism, about 18 on attention alone | sweep, over `get_guide("tracker-conventions")`, `docs/TAXONOMY.md`, `docs/issues/_TEMPLATE.md` |
 | Trackers missing from `docs/TAXONOMY.md` | 53 of 90 | sweep, HY-32 |
 | Manual upkeep that decayed | `refresh_count=0` on 21 of 23 augmented trackers; 106 closed bugs not archived | verified, `docs/trackers/tracker-management-redesign.md:40` |
-| Seeing the rule at the right moment | unanchored closings: 17% when the session saw the closing section, 42% when it did not | sweep, bug `2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable` |
+| Seeing the rule at the right moment | unanchored closings: 17% when the session saw the closing section, 42% when it did not | sweep, bug `2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared` |
 | Wrong-route access to guarded files | 200 refusal rows; 25 followed by a shell read that bypasses the guard | sweep, FR-8 |
 | `CLAUDE.md` size | 5,895 bytes of a 5,900-byte budget | verified, `wc -c`; `CLAUDE_MD_BYTE_BUDGET` in `src/prompts/mod.rs` |
 | `doc` tool surface | 57,599 of 57,664 characters used | sweep, tools part 1 spec |

@@ -76,7 +76,7 @@ When a semantic `find` with a selective filter returns fewer rows than expected 
 
 ## Resume
 
-Turn the scratch test into a permanent one beside `a_filter_that_excludes_the_nearest_matches_reports_starvation` in `src/librarian/tools/find.rs` (4100 notes and 2 trackers; it asserts that the capped state is reported and the "every matching ARTIFACT" sentence is absent), then read `candidates_capped` at `:1008`. Check `docs/issues/2026-11-19-doc-find-returns-a-page-shorter-than-its-limit-after-dropping-rows-and-the-box-listing-reads-a-short-page-as-the-last.md` first: it concerns the same page.
+Turn the scratch test into a permanent one beside `a_filter_that_excludes_the_nearest_matches_reports_starvation` in `src/librarian/tools/find.rs` (4100 notes and 2 trackers; it asserts that the capped state is reported and the "every matching ARTIFACT" sentence is absent), then read `candidates_capped` at `:1008`. Check `docs/trackers/ledgers/bugs/2026-11-22-doc-find-returns-a-page-shorter-than-its-limit-after.md` first: it concerns the same page.
 
 ## References
 

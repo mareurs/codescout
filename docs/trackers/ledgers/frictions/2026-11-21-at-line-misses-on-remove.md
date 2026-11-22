@@ -15,6 +15,6 @@ tool: edit_code
 
 **Observed:** 5 rows (for example 192677)
 
-**Why it waits:** May be the open bug `docs/issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md`; unverified.
+**Why it waits:** May be the open bug `docs/trackers/ledgers/bugs/2026-11-22-symbols-returns-stale-ranges-and-mismatched-bodies-after.md`; unverified.
 
 Source: the Watchlist of the frictions ledger, moved on 2026-11-21.

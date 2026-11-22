@@ -68,4 +68,4 @@ Decide the direction with the controller. Start at `lock_root` in `src/cli/write
 
 - `src/usage/door.rs` (`record_call`), `src/cli/write_lock.rs` (`lock_root`), `src/cli/py/env.rs`, `src/cli/py/run.rs`
 - `src/agent/mod.rs` (`activate_within_workspace`, `Agent::new`), `src/server.rs` near :3538, `src/usage/mod.rs` (`write_content`)
-- `docs/issues/2026-11-19-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md` (a sibling door-usage gap)
+- `docs/trackers/ledgers/bugs/2026-11-22-a-dropped-door-row-leaves-no-line-in-usage-dropped-rows-log.md` (a sibling door-usage gap)

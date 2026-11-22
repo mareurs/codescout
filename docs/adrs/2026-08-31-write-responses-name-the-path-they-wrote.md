@@ -139,7 +139,7 @@ change, not a field addition.
 ## Amendment 2026-10-17 — the `doc` tool names the row it wrote, taking the path from the catalog
 
 - **Status:** accepted extension of the decision. **Trigger:**
-  `docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md`.
+  `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`.
 - **What happened.** `annotate_write_path` captures `input["path"]`, and the `doc` tool has no
   such input: it names its target by `id` (`src_id` for `link`). Four `doc` writes —
   `append_entry`, `update_entry`, `augment`, `link` — therefore answered `{id, …}` or a bare

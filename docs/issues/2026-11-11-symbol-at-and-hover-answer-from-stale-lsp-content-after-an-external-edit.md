@@ -189,4 +189,4 @@ Link: `58a45860b802a477`, `bug-fix-session-log:F-235`. Found on the way to the m
 
 - `src/lsp/client.rs`: `LspClient::resync_if_drifted`, `did_open`, `hover`, `document_symbols`
 - `docs/issues/archive/2026-08-11-symbols-stale-after-external-git-checkout.md`
-- `docs/issues/2026-11-10-symbols-stale-ranges-after-source-formatting.md`
+- `docs/trackers/ledgers/bugs/2026-11-22-symbols-returns-stale-ranges-and-mismatched-bodies-after.md`

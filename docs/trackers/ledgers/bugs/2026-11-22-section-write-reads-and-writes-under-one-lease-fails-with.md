@@ -47,7 +47,7 @@ The report lines quoted in Symptom. No log of the failing run was kept beyond th
 
 ## Fix
 
-Not started. Options for the operator: make the lock-wait limit injectable (a parameter of `prepare`) so the test can pass a generous one; or make the test tolerate the timeout (retry the call) since the production refusal is the designed answer to a contended lock. Do not widen the production limit for a test. The related bug `docs/issues/2026-11-19-the-memory-write-lock-timeout-is-recognised-by-comparing-the-error-message-text.md` touches the same constant.
+Not started. Options for the operator: make the lock-wait limit injectable (a parameter of `prepare`) so the test can pass a generous one; or make the test tolerate the timeout (retry the call) since the production refusal is the designed answer to a contended lock. Do not widen the production limit for a test. The related bug `docs/trackers/ledgers/bugs/2026-11-22-the-memory-write-lock-timeout-is-recognised-by-comparing-the.md` touches the same constant.
 
 ## Tests added
 

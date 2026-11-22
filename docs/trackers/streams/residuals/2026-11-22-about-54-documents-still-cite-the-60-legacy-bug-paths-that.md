@@ -15,4 +15,4 @@ Each moved entry has a new id and a new key, so a citation of the old path or th
 
 **Resume:** list the citations again with `git show --name-status -M 69fea5e42` against `grep -rn <old stem>`, then repoint each live one to the new entry key. An archived document may keep its old citation. Two files named in the hook output cite a moved bug from inside the bugs box itself.
 
-**Not moved:** two legacy files were never tracked by git, so they stayed in `docs/issues/`: `2026-11-05-nested-memory-mount-parent-unwritable.md` and `2026-11-19-deleted-rust-worktree-retains-swapped-lsp-state-until-idle-eviction.md`. Their entries exist in the box, so each bug now has two copies until the untracked file is removed.
+**Not moved:** two legacy files were never tracked by git, so they stayed in `docs/issues/`: `2026-11-22-nested-read-only-memory-mount-leaves-member-configuration.md` and `2026-11-22-deleted-rust-worktree-retains-5-2-gib-swapped-lsp-state.md`. Their entries exist in the box, so each bug now has two copies until the untracked file is removed.

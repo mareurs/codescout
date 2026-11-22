@@ -12,6 +12,7 @@ entry_prefix:
 entry_high_water_F: 39
 entry_high_water_W: 19
 ---
+
 # Session Log — Artifact Identity (internal uid, portable key)
 
 > **Purpose:** Two-sided observation log for a multi-session work stream.
@@ -135,7 +136,7 @@ entry_high_water_W: 19
 | F-33 | 2026-11-16 | low | self-friction | fixed-verified | **A gate red in the lean lane was first blamed on the shell's embedder variables; an unset run and the plain tip showed the fixture needs `remote-embed`** — the merge added no failure; fixed by the peer in `0e53e96ab` |
 | F-34 | 2026-11-17 | high | plan-drift | fixed-verified | **The Plan E3 scope resolves keys through the derived index, which the E1-R9 tripwire forbids and no checkout has** — the E3 plan resolves over the old catalog with the `grammar_form_of` collision rule; landed on `experiments` as `63ec66c60`, gate green, tripwire test unchanged |
 | F-35 | 2026-11-17 | high | plan-drift | fixed-verified | **Plan E3's first draft resolved a key against the main checkout only, which misses the worktree overlay's shadows and worktree-only documents** — the plan now resolves over the session's view: main rows overlaid by worktree rows; landed as `63ec66c60` with the worktree tests; E7 deletes the overlay rule |
-| F-36 | 2026-11-17 | low | landing-friction | fixed-verified | **Landing E3 took three gates because `experiments` moved twice, and the first gate had one unrelated flaky red** — the post-gate ancestor check caught both moves; bug `a08b8d70c5867f5d` for the flaky test |
+| F-36 | 2026-11-17 | low | landing-friction | fixed-verified | **Landing E3 took three gates because `experiments` moved twice, and the first gate had one unrelated flaky red** — the post-gate ancestor check caught both moves; bug `6c1347bf8669bc68` for the flaky test |
 | F-37 | 2026-11-17 | high | cross-task-seam | fixed-verified | **Seven task reviews missed that internal callers of `get` and `find` swallow errors, which the derived read made reachable (params history wiped, verdict prose overwritten); the whole-branch review found it** — fixed in the E4a fix wave; the opt-in rule also changed to the committed `.gitignore` line |
 | F-38 | 2026-11-17 | low | plan-ordering | fixed-verified | **The plan put the `get` skip in `resolve_doc_refs` one task before `get` resolved its own id, and I ruled "nothing triggers it yet" from memory; at that commit `doc(get, id=<key>)` over MCP was refused** — the skip moved into Task 5; Task 4 leaves `resolve_doc_refs` as E3 left it, pinned by a test |
 | F-39 | 2026-11-17 | med | plan-estimate | mitigated | **The plan estimated the first build at 15 s and a refresh after an edit at about 1 s; measured on the finished branch: 18.8 s and 1.8 s (9 percent under the plan's own 2 s limit), growing with the repository and inside the 60 s tool timeout** — E4b gates: seed new worktrees' indexes, refresh proportional to the changed paths |
@@ -1437,7 +1438,7 @@ Also seen: the doc comment of `ToolContext::current_project` (`src/librarian/too
 
 **Valid:** dated 2026-11-17
 
-**Observed:** Landing E3 took three gates, not one. `experiments` moved twice while the branch was being gated: first to `829673302`, then to `c5e8734f4` (the cutover-fields branch landed as `9b8d6f3ea`). A `--ff-only` after the first green gate would have been refused, and the gate itself would have covered a tree that no longer matched the tip. Separately, the first gate on `f4ff6d7c0` had one red default-lane test (`tools::provenance_fence_context::tests::native_formatter_sanitizes_the_actual_shell_environment`) that passed alone 3 of 3 and on a full rerun; bug `a08b8d70c5867f5d`, cause not established. Also: `scripts/worktree-remove.sh` refused at first (exit 3) because two language-server muxes held the worktree; both exited on their idle timeout and the plain rerun removed it, so `--stop` was never needed.
+**Observed:** Landing E3 took three gates, not one. `experiments` moved twice while the branch was being gated: first to `829673302`, then to `c5e8734f4` (the cutover-fields branch landed as `9b8d6f3ea`). A `--ff-only` after the first green gate would have been refused, and the gate itself would have covered a tree that no longer matched the tip. Separately, the first gate on `f4ff6d7c0` had one red default-lane test (`tools::provenance_fence_context::tests::native_formatter_sanitizes_the_actual_shell_environment`) that passed alone 3 of 3 and on a full rerun; bug `6c1347bf8669bc68`, cause not established. Also: `scripts/worktree-remove.sh` refused at first (exit 3) because two language-server muxes held the worktree; both exited on their idle timeout and the plain rerun removed it, so `--stop` was never needed.
 
 **Cost:** two extra full gates (about 8 minutes each) and one extra merge; no wrong code reached `experiments`.
 

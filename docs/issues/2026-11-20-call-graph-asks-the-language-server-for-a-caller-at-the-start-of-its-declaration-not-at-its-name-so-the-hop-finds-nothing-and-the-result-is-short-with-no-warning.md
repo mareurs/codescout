@@ -30,7 +30,7 @@ On a fresh linked worktree (`lsp_root_for`, `callers`, 7 calls), the live check 
 
 ## Reproduction
 
-1. Make a fresh worktree and run the probe of bug `ab203e25e52bf8c0` with `RUST_LOG='info,codescout::lsp=debug,codescout::tools=debug'` on a binary that contains commit `3924d249a` (the per-hop debug lines).
+1. Make a fresh worktree and run the probe of bug `7bb565987d2f25c7` with `RUST_LOG='info,codescout::lsp=debug,codescout::tools=debug'` on a binary that contains commit `3924d249a` (the per-hop debug lines).
 2. In the server log, grep `call_graph hop resolved` and `prepareCallHierarchy gave no item`.
 
 Script of the run: `run_cg_hoplog_20261120.sh` in the session scratchpad; the server log was `call-graph-hoplog-20261120.server.log` (3828 lines, not kept).
@@ -100,7 +100,7 @@ Ask `call_graph` with a seed that is the symbol of interest, or use `references`
 
 ## Resume
 
-Live check, 2026-11-20 07:17, on the binary built 07:16:51 (after `4315a8de5`), fresh worktree, the probe of bug `ab203e25e52bf8c0` with the per-hop debug lines (script `run_cg_poscheck_20261120.sh`, server log `call-graph-poscheck-20261120.server.log`, scratchpad, not kept). Before = the same probe at 06:28 on the binary without the fix.
+Live check, 2026-11-20 07:17, on the binary built 07:16:51 (after `4315a8de5`), fresh worktree, the probe of bug `7bb565987d2f25c7` with the per-hop debug lines (script `run_cg_poscheck_20261120.sh`, server log `call-graph-poscheck-20261120.server.log`, scratchpad, not kept). Before = the same probe at 06:28 on the binary without the fix.
 
 | | before | after |
 |---|---|---|
@@ -113,7 +113,7 @@ Live check, 2026-11-20 07:17, on the binary built 07:16:51 (after `4315a8de5`), 
 | result of calls 2 to 7 | 9 edges in 6 files, no warning | 29 edges in 10 files |
 | call 1 | 55.0 s, warning for 3 hops | 55.1 s, warning for 1 hop (`call`) |
 
-The three hops now ask at the name column, the server gives each a hierarchy item, and the warm calls have 5 hops that each finish in under 10 ms. Caution on the totals: a run of 2026-11-19 09:43 (run 3 of bug `ab203e25e52bf8c0`, before any fix) also gave 29 edges and 0.5 s for calls 3 to 7, so the totals alone do not show the fix; the per-hop positions and the hop with no item do.
+The three hops now ask at the name column, the server gives each a hierarchy item, and the warm calls have 5 hops that each finish in under 10 ms. Caution on the totals: a run of 2026-11-19 09:43 (run 3 of bug `7bb565987d2f25c7`, before any fix) also gave 29 edges and 0.5 s for calls 3 to 7, so the totals alone do not show the fix; the per-hop positions and the hop with no item do.
 
 What the run still shows: the seed `lsp_root_for` (1204:7, its name) was asked for a call hierarchy item once, 0.36 s after the server finished initialising (05:17:56.72 initialised, 05:17:57.07 asked), and the answer was `[]`; its `references` fallback then took 18.6 s. The seed is never asked again in calls 2 to 7, because its 9 edges are cached after call 1. So `[]` is shown only for a server in its first fraction of a second; whether a loaded server gives the seed an item is NOT shown. In call 1 the three hops named `call` (`symbols.rs:205:13`, `call_graph/mod.rs:736:13`, `edit_code.rs:245:13`, each at the name) waited 34.6 s and ended at the budget with the warning; in call 2 they took 17.3 s and returned 123, 110 and 31 edges. That is a cold server working, not a position problem, and the warning says so.
 
@@ -121,5 +121,5 @@ Open: whether a `[]` from `prepareCallHierarchy` in the cold window should be as
 
 ## References
 
-- Bug `ab203e25e52bf8c0` (the call-level time bound, fixed in `4bd546161`); the per-hop debug lines are `3924d249a`.
+- Bug `7bb565987d2f25c7` (the call-level time bound, fixed in `4bd546161`); the per-hop debug lines are `3924d249a`.
 - `src/tools/symbol/call_graph/mod.rs` `CachedResolver::lookup_pos`, `src/lsp/client.rs` `LspClient::workspace_symbols`, `src/tools/symbol/call_edges/resolver.rs` `resolve_via_ts`.

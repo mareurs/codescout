@@ -186,5 +186,5 @@ semver-breaking change for library consumers even though nothing in this repo ca
 - `d482ca8a` — the commit that removed the destructive DELETE from the real path
 - `src/librarian/indexer.rs:666` — `index_repo` hardcoding `false, false`
 - Found while investigating
-  `docs/issues/2026-08-25-sdd-ledger-and-catalog-rows-vanished.md`
+  `docs/trackers/ledgers/bugs/2026-11-22-sdd-ledger-directory-and-this-work-stream-s-catalog-rows.md`
   (`open-issue-work-queue:BL-56`) as a candidate cause; **acquitted** there, twice over.

@@ -81,4 +81,4 @@ Decide between the two candidates under Fix. For the first one, read `inner.rs` 
 
 - `docs/trackers/ledgers/frictions/2026-11-10-run-command-timeouts-and-failing-commands-are-recorded-as.md` — `FR-2`, the measurement problem this gap limits.
 - `scripts/friction-probe.py` — `command_failures`, which names the cause of each row with no exit (commit `e1d1d49af`).
-- `docs/issues/2026-11-21-memory-reviewed-re-hashes-every-anchor-of-a-topic-and-answers-ok-without-naming-the-ones-that-had-changed.md` — another record that reads `ok` without having checked.
+- `docs/trackers/ledgers/bugs/2026-11-22-memory-action-reviewed-re-hashes-every-anchor-of-a-topic-and.md` — another record that reads `ok` without having checked.

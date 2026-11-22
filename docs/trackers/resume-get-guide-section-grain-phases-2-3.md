@@ -323,7 +323,7 @@ splitter or the matcher.
 **Status:** open — filed as a bug, sequenced with this stream
 **Valid:** dated 2026-08-27
 
-Bug `docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`
+Bug `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 (`7579b32b1cd2362f`): 63% of the corpus auto-injected in one session, and three
 guides already cite sections the API cannot serve.
 
@@ -341,7 +341,7 @@ what GG-1 declares.
 
 **Observed.** The distribution probe that gated Phase 2 ran 2026-08-31 —
 `scripts/probe_guide_section_use.py`, n=166 sessions across two machines (see
-`docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md`
+`docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md`
 § *The DISTRIBUTION probe ran*). Its findings are real but the sample is
 **commit-mixed**: 84% of it predates the 2026-08-27 section-grain ship, and
 against **today's** code the sample is **n=1 main, n=1 subagent**. So the two

@@ -60,5 +60,5 @@ Start at `src/usage/mod.rs` (`note_dropped_row`, the line format), factor out th
 ## References
 
 - `docs/research/2026-11-19-door-usage-measurement-3-the-lean-write-and-the-bounded-log.md` (lock holder series)
-- `docs/issues/2026-11-09-concurrent-pinned-calls-leave-no-usage-row.md` (the server's log line)
+- `docs/trackers/ledgers/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md` (the server's log line)
 - `src/usage/mod.rs` (`note_dropped_row`), `src/usage/door.rs`, `src/cli/call.rs`

@@ -20,7 +20,7 @@ end-of-segment boundary, and a read-only `grep` is refused as a destructive git 
 The sharper half is the refusal text: both escapes it prints are addressed to someone
 running a git command. The refused party ran a `grep`. `git -C <path> <verb>` is not
 expressible for a `grep`, and the `cd`-chain form is stripped before the hook sees it
-(`docs/issues/2026-09-13-worktree-guards-cd-chain-remedy-is-stripped-before-the-guard-sees-it.md`).
+(`docs/trackers/ledgers/bugs/2026-11-22-the-worktree-guard-s-cd-chain-remedy-is-stripped-before-the.md`).
 **A reader who follows the message has no working option.**
 
 ## Symptom (Effect)
@@ -134,7 +134,7 @@ because the parse it would have explained no longer happens.
 
 Five worktree-guard bugs precede this; four archived and fixed, one open.
 
-- `docs/issues/2026-09-13-worktree-guards-cd-chain-remedy-is-stripped-before-the-guard-sees-it.md` — **open**, composes with this one
+- `docs/trackers/ledgers/bugs/2026-11-22-the-worktree-guard-s-cd-chain-remedy-is-stripped-before-the.md` — **open**, composes with this one
 - `docs/issues/archive/2026-09-03-worktree-guard-word-boundary-blocks-read-only-git-plumbing.md`
 - `docs/issues/archive/2026-09-02-worktree-guard-refuses-writes-and-lets-unpinned-reads-through.md`
 - `docs/issues/archive/2026-09-02-a-git-verb-regex-swallows-longer-subcommands-sharing-its-prefix.md`

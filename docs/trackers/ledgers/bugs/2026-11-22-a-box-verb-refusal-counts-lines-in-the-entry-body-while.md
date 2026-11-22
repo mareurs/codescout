@@ -56,7 +56,7 @@ Subtract the frontmatter's length from the file line, or search the file for the
 
 ## Resume
 
-Add the two tests in Reproduction, then fix the box layer in `src/memory/intent/boxes.rs`. Read `docs/issues/2026-11-20-some-section-verb-refusals-name-a-cause-that-is-false-for-the-edit-that-fired-them.md` first: it concerns the same refusals.
+Add the two tests in Reproduction, then fix the box layer in `src/memory/intent/boxes.rs`. Read `docs/trackers/ledgers/bugs/2026-11-22-some-section-verb-refusals-name-a-cause-that-is-false-for.md` first: it concerns the same refusals.
 
 ## References
 

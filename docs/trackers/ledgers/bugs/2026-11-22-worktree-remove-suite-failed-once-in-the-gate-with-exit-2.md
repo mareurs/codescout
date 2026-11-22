@@ -64,5 +64,5 @@ Open. Next step: make a failed `eq` on an exit code print `$ERR` in `tests/workt
 ## References
 
 - Spec `9189852e75f80f08` (the removal helper) and bug `3dde1548c3e5c310` (the helper's own bug).
-- `docs/issues/2026-10-31-eight-lib-tests-fail-under-16-to-1-cpu-oversubscription-through-wall-clock-windows.md` — a known family of load-sensitive failures in this gate; not shown to be the same.
+- `docs/trackers/ledgers/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md` — a known family of load-sensitive failures in this gate; not shown to be the same.
 - SDD ledger for the lifecycle cleanup, ruling R6 (scratch, not committed).

@@ -59,7 +59,7 @@ None needed today. Until it is fixed, do not add `.context()` to the timeout pat
 
 ## Resume
 
-Add a test that holds the lease from a second `WriteTransaction` in a thread, calls a section verb, and asserts the answer is the refusal with the retry hint (note that this takes the five seconds of the limit, or needs the limit made injectable). Then introduce the typed error. Check `docs/issues/2026-11-19-section-write-reads-and-writes-under-one-lease-fails-with-lock-timed-out-on-a-loaded-host.md` first: it concerns the same limit.
+Add a test that holds the lease from a second `WriteTransaction` in a thread, calls a section verb, and asserts the answer is the refusal with the retry hint (note that this takes the five seconds of the limit, or needs the limit made injectable). Then introduce the typed error. Check `docs/trackers/ledgers/bugs/2026-11-22-section-write-reads-and-writes-under-one-lease-fails-with.md` first: it concerns the same limit.
 
 ## References
 

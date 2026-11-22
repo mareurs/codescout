@@ -21,7 +21,7 @@ delivery paths:
 
 There is **no byte budget on the push path**: a 34 KB guide is appended whole.
 
-The open question — filed as `docs/issues/2026-08-27-guide-topics-are-atomic-nodes-in-an-unmodelled-graph.md` —
+The open question — filed as `docs/trackers/ledgers/bugs/2026-11-22-guide-topics-are-atomic-nodes-in-a-graph-nobody-modelled-63.md` —
 is that delivery has been measured but **use never has**. That is your job.
 
 ### Guide corpus (exact bytes on disk, 2026-08-27)

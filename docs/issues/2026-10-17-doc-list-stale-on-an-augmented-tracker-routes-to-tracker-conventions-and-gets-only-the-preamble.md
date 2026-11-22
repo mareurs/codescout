@@ -12,7 +12,7 @@ closed: 2026-10-17
 owner: marius
 severity: low
 related:
-- docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md
+- docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md
 - docs/issues/2026-10-16-observed-shapes-gate-skips-every-doc-shape.md
 ---
 
@@ -148,6 +148,6 @@ and the `doc.gather` follow-up.
 
 ## References
 
-- `docs/issues/2026-10-16-tracker-conventions-write-sections-are-declared-but-unreachable.md`
+- `docs/trackers/ledgers/bugs/2026-11-22-tracker-conventions-sections-that-a-write-needs-are-declared.md`
 - `docs/issues/2026-10-16-observed-shapes-gate-skips-every-doc-shape.md`
 - `src/prompts/mod.rs` `TRACKER_DOC_SHAPES_UNSERVED`

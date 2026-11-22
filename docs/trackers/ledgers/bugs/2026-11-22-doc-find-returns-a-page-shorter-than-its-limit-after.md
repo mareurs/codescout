@@ -50,7 +50,7 @@ None beyond reading. Source: whole-branch review of `feat/memory-intent-core-202
 
 ## Fix
 
-Not started. Two layers. In `doc(find)`: apply the refusal and the twin exclusion before the page is cut (in SQL or by refilling the page), or report the number of rows dropped after the cut (`dropped_after_page`) so that a caller can tell. In the box verbs: do not stop a listing on `items.len() < PAGE`; stop when `doc(find)` says the page was the last (a count, or a `has_more`), and refuse or say when the offset clamp bites. The related bug `docs/issues/2026-11-19-doc-find-with-semantic-says-every-matching-artifact-is-listed-when-the-knn-candidate-cap-was-reached.md` is the same page-length blindness on the semantic path.
+Not started. Two layers. In `doc(find)`: apply the refusal and the twin exclusion before the page is cut (in SQL or by refilling the page), or report the number of rows dropped after the cut (`dropped_after_page`) so that a caller can tell. In the box verbs: do not stop a listing on `items.len() < PAGE`; stop when `doc(find)` says the page was the last (a count, or a `has_more`), and refuse or say when the offset clamp bites. The related bug `docs/trackers/ledgers/bugs/2026-11-22-doc-find-with-semantic-tells-the-caller-that-a-short-page-is.md` is the same page-length blindness on the semantic path.
 
 ## Tests added
 
